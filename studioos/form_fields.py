@@ -4,7 +4,7 @@ import re
 
 from sqlalchemy import select
 
-from .db import CustomFieldValue, FieldRule, add_audit
+from .db import CustomFieldValue, FieldRule, User, add_audit
 
 
 PROJECT_FIELDS = {
@@ -31,6 +31,8 @@ PRIORITIES = ('Low', 'Medium', 'High', 'Urgent')
 PROJECT_TYPES = ('Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other')
 RULE_TYPE = 'field_rule_change'
 RULE_FIELDS = {'form', 'field', 'label', 'required', 'add'}
+PERSON_VALUES_TYPE = 'person_custom_fields'
+OWNER_ONLY_TYPES = frozenset({RULE_TYPE, PERSON_VALUES_TYPE})
 TICKET_FORMS = {'create_project': 'project', 'create_task': 'task'}
 _FORMS = {'project': PROJECT_FIELDS, 'task': TASK_FIELDS, 'person': PERSON_FIELDS}
 _FORM_NAMES = {'projects': 'project', 'tasks': 'task', 'people': 'person'}
@@ -154,13 +156,12 @@ def validate_rule(db, data):
     fields = form_specs(db)[form]['fields']
     field = next((value for value in fields if name in (value['name'], _slug(value['label']))), None)
     if data.get('add') is True:
-        if form == 'person':
-            raise ValueError('You can change which existing person fields are required.')
         label = data.get('label')
         if not isinstance(label, str) or not 2 <= len(label.strip()) <= 60 or not name or _slug(label) != name:
             raise ValueError('Give the new field a name of 2 to 60 characters.')
         reserved = {'id', 'client', 'client_id', 'company_id', 'budget', 'stage', 'custom', 'request_key',
-                    'start_date', 'amount_paise', 'project', 'progress', 'status'}
+                    'start_date', 'amount_paise', 'project', 'progress', 'status',
+                    'user_id', 'password_hash', 'new_password', 'totp_secret', 'active', 'two_factor'}
         if field or name in reserved:
             raise ValueError('This name is already used by the form.')
         return {'form': form, 'field': name, 'label': label.strip(), 'field_type': 'text',
@@ -214,3 +215,44 @@ def checked_custom_values(db, form, data):
 
 def save_custom_values(db, form, record_id, values):
     db.add_all(CustomFieldValue(form=form, record_id=record_id, field=key, value=value) for key, value in values.items())
+
+
+def validate_person_values(db, data):
+    person_id = data.get('user_id')
+    person = db.get(User, person_id) if type(person_id) is int else None
+    if not person or person.role == 'admin' or not person.active:
+        raise ValueError('Choose an active staff account.')
+    person_data = {**record_details(person, PERSON_FIELDS), 'username': person.username,
+                   'display_name': person.display_name, 'role': person.role, 'password': True,
+                   'custom': data.get('custom', {})}
+    values = checked_custom_values(db, 'person', person_data)
+    if not values:
+        raise ValueError('Enter at least one extra person field.')
+    existing = db.scalar(select(CustomFieldValue.id).where(
+        CustomFieldValue.form == 'person', CustomFieldValue.record_id == person.id,
+        CustomFieldValue.field.in_(values),
+    ).limit(1))
+    if existing is not None:
+        raise ValueError('An extra field in this request is already saved.')
+    return values
+
+
+def apply_person_values(db, item, actor):
+    data = item.after_data
+    person_id = data['user_id']
+    save_custom_values(db, 'person', person_id, validate_person_values(db, data))
+    add_audit(db, 'set_person_custom_fields', 'user', person_id, 'Approved extra person fields', actor=actor)
+    return {'type': 'person_custom_fields', 'id': person_id, 'item_id': item.id}
+
+
+def person_values(db):
+    field_labels = {field['name']: field['label'] for field in form_specs(db)['person']['fields'] if field.get('custom')}
+    if not field_labels:
+        return {}
+    values = {}
+    rows = db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == 'person', CustomFieldValue.field.in_(field_labels),
+    ).order_by(CustomFieldValue.field))
+    for row in rows:
+        values.setdefault(row.record_id, []).append({'name': row.field, 'label': field_labels[row.field], 'value': row.value})
+    return values

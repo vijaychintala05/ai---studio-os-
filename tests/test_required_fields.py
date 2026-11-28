@@ -103,3 +103,33 @@ def test_owner_can_add_person_details_without_exposing_them_on_sign_in(admin):
         me = staff.get('/api/auth/me').json()['user']
         assert not (me.keys() & profile.keys())
         assert staff.get('/api/users').status_code == 403
+
+
+def test_custom_person_values_require_approval_and_are_owner_private(admin):
+    add_user(admin, 'fictional.person.manager', 'manager')
+    with client_for('fictional.person.manager') as manager:
+        rule = write(admin, 'post', '/api/chat', {'message': 'Add a required field Desk code to people'})
+        assert rule.status_code == 200 and rule.json().get('ticket_id'), rule.text
+        assert write(admin, 'post', f'/api/tickets/{rule.json()["ticket_id"]}/approve-and-save').status_code == 200
+        person = {
+            'username': 'fictional.person.custom', 'display_name': 'Fictional Custom Person', 'role': 'architect',
+            'password': 'Fixture-Strong-Moss7!Keystone',
+        }
+        invalid = write(admin, 'post', '/api/users', person)
+        assert invalid.status_code == 400 and 'Desk code' in invalid.text
+        created = write(admin, 'post', '/api/users', {**person, 'custom': {'desk_code': 'FICT-PERSON-7'}})
+        assert created.status_code == 200, created.text
+        account = created.json()
+        ticket_url = f'/api/tickets/{account["ticket_id"]}'
+        assert person['password'] not in admin.get(ticket_url).text
+        assert manager.get(ticket_url).status_code in (403, 404)
+        assert account['ticket_id'] not in [row['id'] for row in manager.get('/api/tickets').json()]
+        assert 'FICT-PERSON-7' not in admin.get('/api/users').text
+        approved = write(admin, 'post', ticket_url + '/approve-and-save')
+        assert approved.status_code == 200, approved.text
+        users = admin.get('/api/users').json()
+        assert next(row for row in users if row['id'] == account['id'])['custom_fields'] == [
+            {'name': 'desk_code', 'label': 'Desk code', 'value': 'FICT-PERSON-7'},
+        ]
+    with client_for(person['username']) as staff:
+        assert 'FICT-PERSON-7' not in staff.get('/api/auth/me').text

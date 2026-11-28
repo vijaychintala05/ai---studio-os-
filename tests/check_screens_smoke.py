@@ -608,3 +608,35 @@ def test_bank_csv_remembers_column_mapping_for_the_selected_bank(admin, browser,
         assert not screen.errors, sorted(screen.errors)
     finally:
         context.close()
+
+
+def test_add_person_form_shows_custom_details_after_approval(admin, browser):
+    rule = write(admin, 'post', '/api/chat', {'message': 'Add a required field Studio desk to people'}).json()
+    assert write(admin, 'post', f'/api/tickets/{rule["ticket_id"]}/approve-and-save').status_code == 200
+    context = browser.new_context(service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('team')
+        page.locator('[data-action="user"]').click()
+        custom = page.get_by_label('Studio desk')
+        expect(custom).to_have_attribute('required', '')
+        page.locator('#f-username').fill('fictional.desk.person')
+        page.locator('#f-display_name').fill('Fictional Desk Person')
+        page.locator('#f-password').fill('Fixture-Strong-Moss7!Keystone')
+        custom.fill('FICTIONAL-DESK-12')
+        with page.expect_response(lambda response: response.url.endswith('/api/users') and response.request.method == 'POST') as created:
+            page.locator('#saveEntry').click()
+        assert created.value.ok
+        ticket = created.value.json()['ticket_id']
+        expect(page.get_by_text('Staff account created. Extra details were sent for approval.', exact=True)).to_be_visible()
+        assert 'FICTIONAL-DESK-12' not in admin.get('/api/users').text
+        assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').status_code == 200
+        page.reload()
+        screen.open_view('team')
+        row = page.get_by_role('row').filter(has_text='Fictional Desk Person')
+        row.get_by_text('Extra details', exact=True).click()
+        expect(row).to_contain_text('FICTIONAL-DESK-12')
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()

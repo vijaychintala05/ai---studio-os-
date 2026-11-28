@@ -26,7 +26,7 @@ from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
 from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLAccount,TicketRecordLink,TicketRecordEvent,
     Config,Project,ProjectParty,Task,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
-    ChatMessage,NewTypeInbox,SchemaDesign,RecordType,add_audit,now)
+    ChatMessage,NewTypeInbox,SchemaDesign,RecordType,User,add_audit,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
 from . import project_parties
@@ -53,10 +53,11 @@ FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bil
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|{DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
-            'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE}
+            'site_update','generic_record','suggest_schema','propose_data_type'} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
  form_fields.RULE_TYPE: form_fields.RULE_FIELDS,
+ form_fields.PERSON_VALUES_TYPE: {'user_id', 'custom'},
  'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom'} | set(form_fields.PROJECT_FIELDS),
  'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id'},
  'create_client':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
@@ -158,7 +159,7 @@ def policy(db:Session):
     if x:
         try:stored=json.loads(x.value)
         except (ValueError,TypeError):pass
-    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE) or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
+    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type') or t in form_fields.OWNER_ONLY_TYPES or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
     return {**rules, **dict.fromkeys(project_parties.FIELDS, ['admin', 'manager'])}
 
 # v0.10.0: a type may let managers (or accounts) approve its records and links; types, links
@@ -243,6 +244,19 @@ def lock_approver(db:Session,user_id:int)->None:
     if db.get_bind().dialect.name=='postgresql':
         from sqlalchemy import text
         db.execute(text('SELECT pg_advisory_xact_lock(:k)'),{'k':int(user_id)+7_000_000})
+
+def visible_ticket_query(user):
+    query = select(ApprovalTicket)
+    if user is None or user.role == 'admin':
+        return query
+    if user.role != 'manager':
+        return query.where(ApprovalTicket.submitter_id == user.id)
+    private = select(ApprovalTicketItem.id).where(
+        ApprovalTicketItem.ticket_id == ApprovalTicket.id,
+        ApprovalTicketItem.item_type == form_fields.PERSON_VALUES_TYPE,
+    ).exists()
+    return query.where(~private)
+
 
 def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     # Every supported policy already includes the owner. Avoid rebuilding the
@@ -377,6 +391,8 @@ def validate_item(db:Session,item):
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.validate_rule(db, item.after_data or {})
+    if item.item_type == form_fields.PERSON_VALUES_TYPE:
+        return form_fields.validate_person_values(db, item.after_data or {})
     if item.item_type in project_parties.FIELDS:
         return project_parties.validate(db, item.item_type, item.after_data or {})
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS:
@@ -630,6 +646,8 @@ def apply_item(db:Session,item,actor):
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.apply_rule(db, item, actor)
+    if item.item_type == form_fields.PERSON_VALUES_TYPE:
+        return form_fields.apply_person_values(db, item, actor)
     if item.item_type in project_parties.FIELDS:
         return project_parties.apply(db, item, actor)
     if item.item_type in WORK_TYPES:
@@ -825,6 +843,11 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return item.flags or []
     def display_values(item):
         data = item.after_data or {}
+        if item.item_type == form_fields.PERSON_VALUES_TYPE:
+            ident = data.get('user_id')
+            person = db.get(User, ident) if type(ident) is int else None
+            labels = {field['name']: field['label'] for field in form_fields.form_specs(db)['person']['fields'] if field.get('custom')}
+            return {'person_fields': labels, 'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type in TRANSFER_JOURNAL_TYPES:
             return {'display_values': tj_display(db, data)}
         if item.item_type in DIRECT_BILL_TYPES:

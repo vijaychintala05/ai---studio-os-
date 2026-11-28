@@ -838,9 +838,8 @@ def handle_query(intent,data,db,user=None):
         if not bp: return 'No matching projects or budgets found.'
         return '\n'.join(f"{b['name']}: approved budget {_fmt_inr(b['budget'])}; incurred costs {_fmt_inr(b['actual'])}; open purchase commitments {_fmt_inr(b['commitments'])}; known costs {_fmt_inr(b['known_costs'])}; unallocated budget {_fmt_inr(b['remaining'])}. This is not a final completion forecast." for b in bp)
     if intent=='query_approvals':
-        stmt=select(ApprovalTicket).where(ApprovalTicket.status.notin_(('committed','reversed'))).order_by(ApprovalTicket.id.desc())
-        if user is not None and user.role not in ('admin','manager'):
-            stmt=stmt.where(ApprovalTicket.submitter_id==user.id)
+        from .tickets import visible_ticket_query
+        stmt=visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed','reversed'))).order_by(ApprovalTicket.id.desc())
         open_tickets=db.scalars(stmt.limit(20)).all()
         if not open_tickets:
             return 'No approvals are waiting right now.'
@@ -1875,13 +1874,6 @@ def typed_record_proposal(v:TypedRecordProposal,user:User=Depends(permit('admin'
     except ValueError as ex:raise HTTPException(422,str(ex))
 
 
-def _visible_tickets(user):
-    stmt = select(ApprovalTicket)
-    if user.role not in ('admin', 'manager'):
-        stmt = stmt.where(ApprovalTicket.submitter_id == user.id)
-    return stmt
-
-
 def _waiting_ticket_filter():
     # New record-type designs have their own queue under Waiting for a place.
     active_item = select(ApprovalTicketItem.id).where(
@@ -1894,8 +1886,10 @@ def _waiting_ticket_filter():
 
 @app.get('/api/tickets')
 def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    from .tickets import visible_ticket_query
+
     if not 1<=limit<=200 or offset<0:raise HTTPException(422,'Invalid ticket page')
-    stmt=_visible_tickets(user).order_by(ApprovalTicket.id.desc())
+    stmt=visible_ticket_query(user).order_by(ApprovalTicket.id.desc())
     # Hide empty drafts (older versions created one for every chat). A ticket is
     # shown if it has proposal items or parked new-information evidence.
     has_items=select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id==ApprovalTicket.id).exists()
@@ -1914,7 +1908,9 @@ def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
     items are all decided and only need saving, tickets with an item sent back for correction, and parked new-information items.
     Admin and Manager see everything; everyone else sees what they started."""
     from sqlalchemy import exists
-    visible = _visible_tickets(user).with_only_columns(func.count(), maintain_column_froms=True)
+    from .tickets import visible_ticket_query
+
+    visible = visible_ticket_query(user).with_only_columns(func.count(), maintain_column_froms=True)
     live=ApprovalTicket.status.not_in(['committed','reversed'])
     def has(status):return exists().where(ApprovalTicketItem.ticket_id==ApprovalTicket.id,ApprovalTicketItem.status==status)
     def count(*conds):return int(db.scalar(visible.where(live,*conds)) or 0)
@@ -1938,7 +1934,7 @@ def set_ticket_policy(v:TicketPolicyIn,user:User=Depends(permit('admin')),db:Ses
     if set(v.approvers)!=ITEM_TYPES:raise HTTPException(400,'Policy must specify every ticket item type')
     for typ,roles in v.approvers.items():
         if not roles or not set(roles).issubset(set(ROLES)):raise HTTPException(400,'Invalid approval roles')
-        if (typ in ('suggest_schema','propose_data_type','reverse_saved_ticket') or typ.startswith(('metadata_','finance_'))) and set(roles)!={'admin'}:
+        if (typ in ('suggest_schema','propose_data_type','reverse_saved_ticket') or typ in form_fields.OWNER_ONLY_TYPES or typ.startswith(('metadata_','finance_'))) and set(roles)!={'admin'}:
             raise HTTPException(400,'Only admin (owner) may approve schema changes')
     data={t:sorted(set(roles)|{'admin'}) for t,roles in v.approvers.items()}
     entry=db.get(Config,'ticket_approvers')
@@ -2049,6 +2045,10 @@ def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depen
     if not ticket:raise HTTPException(404,'Ticket not found')
     if user.role not in ('admin','manager') and ticket.submitter_id!=user.id:
         raise HTTPException(403,'Not allowed to view this ticket')
+    if user.role == 'manager':
+        from .tickets import visible_ticket_query
+        if db.scalar(visible_ticket_query(user).where(ApprovalTicket.id == ticket_id)) is None:
+            raise HTTPException(404, 'Ticket not found')
     return ticket_view(db,user,ticket,include_conversation=True)
 
 def _reviewer_may_see(db,user,item):
