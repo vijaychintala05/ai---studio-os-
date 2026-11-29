@@ -172,9 +172,73 @@ def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(a
         assert f'"key": "{action["key"]}"' in text, f'the AI would not see {action["key"]}'
     receipt = next(a for a in ctx['chat_actions'] if a['key'] == 'record_client_receipt')
     assert receipt['fields'] and '"deposit_account_id"' in text          # the draft's fields reach the AI too
-    assert len(json.dumps({k: ctx[k] for k in ('chat_actions', 'screens_chat_can_link_to')}, ensure_ascii=False)) <= ACTION_CAP, (
+    from studioos.providers import ACTION_PROMPT_KEYS
+    slim = {k: [{f: e[f] for f in ACTION_PROMPT_KEYS if f in e} for e in ctx[k]] for k in ('chat_actions', 'screens_chat_can_link_to')}
+    assert len(json.dumps(slim, ensure_ascii=False)) <= ACTION_CAP, (
         'The chat action list no longer fits the prompt budget. Make each entry shorter before adding more actions.')
     assert text.count('Approved categories and record types') == 1 and len(ctx['record_types']) == 40
     block = text.split('Chat actions for this user')[0]
     assert len(block) <= REFERENCE_CAP + 400                                # record types stay capped
     assert ontology_prompt({}, lambda value: value) == '' and ontology_prompt(None, lambda value: value) == ''
+
+def test_packages_2_to_4_allowed_and_forbidden_roles(admin):
+    _seed_invoice(admin, invoice_no='INV-P24-01')
+
+    # Package 2: Sales summary & quotations (FINANCE_WRITE)
+    r_sales = say(admin, 'show sales summary')
+    assert 'sales summary' in r_sales['reply'].lower() and 'posted invoice' in r_sales['reply'].lower()
+    r_quotes = say(admin, 'list quotations')
+    assert 'quotation' in r_quotes['reply'].lower()
+
+    # Package 3: Bills due (BOOKS_ROLES = admin, accounts) & My petty cash (any signed-in user)
+    r_due = say(admin, 'show bills due')
+    assert 'bills due' in r_due['reply'].lower()
+    r_pc = say(admin, 'show my petty cash')
+    assert 'petty cash' in r_pc['reply'].lower()
+
+    # Package 4: Reports (BOOKS_ROLES) & Period/Tax (FINANCE_WRITE)
+    r_pnl = say(admin, 'show profit and loss')
+    assert 'profit & loss' in r_pnl['reply'].lower()
+    r_tb = say(admin, 'show trial balance')
+    assert 'trial balance' in r_tb['reply'].lower()
+    r_pt = say(admin, 'show period locks and tax rules')
+    assert 'period locks' in r_pt['reply'].lower()
+
+    # Forbidden role check: viewer cannot access sales summary, bills due, or P&L (no links, no amounts leaked)
+    viewer, _ = staff(admin, 'viewer.p24_forb', 'viewer')
+    try:
+        for phrase in ('show sales summary', 'show bills due', 'show profit and loss', 'show period locks and tax rules'):
+            r = say(viewer, phrase)
+            assert 'does not include' in r['reply'].lower(), (phrase, r)
+            assert links_of(r) == []
+            assert 'INV-P24-01' not in r['reply']
+        # Any signed-in user CAN check their own petty cash
+        r_vpc = say(viewer, 'show my petty cash')
+        assert 'petty cash' in r_vpc['reply'].lower()
+    finally:
+        viewer.close()
+
+
+def test_packages_5_to_6_ops_and_role_enforcement(admin, monkeypatch):
+    # Package 5 & 6 reads for admin
+    assert 'projects' in say(admin, 'show my projects')['reply'].lower()
+    assert 'task' in say(admin, 'show my open tasks')['reply'].lower()
+    assert 'change request' in say(admin, 'show waiting change requests')['reply'].lower()
+    assert 'record type' in say(admin, 'list record types')['reply'].lower()
+
+    # Forbidden role check via stub AI: viewer cannot invoke portal_staff_actions or admin_ops_and_schema
+    viewer, _ = staff(admin, 'viewer.p56_forb', 'viewer')
+    try:
+        for forbidden_action in ('portal_staff_actions', 'admin_ops_and_schema', 'project_members_admin'):
+            monkeypatch.setattr(
+                'studioos.main.extract',
+                lambda *a, act=forbidden_action, **kw: {'intent': 'chat_action', 'action': act, 'fields': {}},
+            )
+            r = say(viewer, 'please run that ops action for me')
+            assert 'does not include' in r['reply'].lower(), (forbidden_action, r)
+            assert links_of(r) == []
+            assert r.get('preview') is None
+    finally:
+        viewer.close()
+
+

@@ -1,4 +1,4 @@
 {
- "later": 269,
- "note": "Number of routes still labelled later in studioos/chat_coverage.py. Lower it when a phase of CHAT_EVERYTHING_PLAN.md lands; never raise it."
+  "later": 0,
+  "note": "Number of routes still labelled later in studioos/chat_coverage.py. Lower it when a phase of CHAT_EVERYTHING_PLAN.md lands; never raise it."
 }

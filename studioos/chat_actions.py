@@ -69,6 +69,77 @@ ACTIONS = (
      'about': 'Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved.'},
     {'key': 'go_to_screen', 'label': 'Go to a settings screen', 'kind': 'screen', 'roles': None,
      'about': 'A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these.'},
+    # ---- Package 2: Sales ----
+    {'key': 'sales_summary', 'label': 'Sales summary', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Total invoiced, received, and still owed across posted client invoices.'},
+    {'key': 'sales_quotes_list', 'label': 'List quotations', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Lists recent client quotations with their status and totals.'},
+    {'key': 'sales_unbilled_expenses', 'label': 'Unbilled expenses', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Lists recent billable expenses that can be added to a client invoice.'},
+    {'key': 'draft_sales_quote', 'label': 'Draft or accept a quotation', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a new client quotation or accepts an existing quotation for approval.'},
+    {'key': 'draft_sales_invoice', 'label': 'Draft a sales invoice', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a client tax invoice for approval. Nothing posts until approved.'},
+    {'key': 'draft_sales_credit_note', 'label': 'Draft a credit note or vendor credit', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a client credit note or supplier vendor credit for approval.'},
+    {'key': 'draft_sales_advance', 'label': 'Draft or allocate a client advance', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a client retainer/advance or allocates an existing advance against an invoice.'},
+    # ---- Package 3: Purchases & banking ----
+    {'key': 'books_bills_due', 'label': 'Bills due and Books home', 'kind': 'read', 'roles': ('admin', 'accounts'),
+     'about': 'Summarises overdue bills, bills due this week, and bank reconciliation status.'},
+    {'key': 'books_project_accounting', 'label': 'Project accounting summary', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Shows recorded expenses and accounting totals for a project you can access.'},
+    {'key': 'books_journal_or_transfer_draft', 'label': 'Draft a Books entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval.'},
+    {'key': 'books_ledger_query', 'label': 'Ledger and contact lookup', 'kind': 'read', 'roles': None,
+     'about': 'Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role.'},
+    {'key': 'books_ledger_draft', 'label': 'Draft a ledger or bank reconciliation entry', 'kind': 'draft', 'roles': None,
+     'about': 'Drafts a finance-ledger proposal or bank reconciliation match for approval.'},
+    {'key': 'costs_and_payments', 'label': 'View or draft costs and payments', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Lists recorded costs and payments or drafts a new payment for approval.'},
+    {'key': 'cost_payment_review', 'label': 'Review or reverse a cost or payment', 'kind': 'draft', 'roles': ('admin', 'manager'),
+     'about': 'Drafts an approval, correction, rejection, or reversal for a cost or payment.'},
+    {'key': 'my_petty_cash_and_claims', 'label': 'My petty cash and reimbursements', 'kind': 'read', 'roles': None,
+     'about': 'Shows your petty cash balance and what the company owes you in reimbursements.'},
+    {'key': 'site_expense_draft', 'label': 'Draft a site expense', 'kind': 'draft', 'roles': ('admin', 'manager', 'site_engineer'),
+     'about': 'Drafts a site expense for approval (within the ₹5,000 site limit).'},
+    # ---- Package 4: Reports & tax ----
+    {'key': 'books_reports', 'label': 'Financial and tax reports', 'kind': 'read', 'roles': ('admin', 'accounts'),
+     'about': 'Summarises P&L, Balance Sheet, Cash Flow, Trial Balance, AR Ageing, GSTR-1/3B, TDS Register, and Project Profitability.'},
+    {'key': 'period_and_tax_read', 'label': 'Period locks and tax rules', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Checks period-close readiness, active period locks, and configured GST/TDS tax rules.'},
+    {'key': 'period_and_tax_draft', 'label': 'Propose a period lock or tax rule change', 'kind': 'draft', 'roles': ('admin', 'accounts'),
+     'about': 'Drafts a period close/lock or tax-rule change for approval.'},
+    {'key': 'ledger_reports', 'label': 'Ledger reports and integrity', 'kind': 'read', 'roles': None,
+     'about': 'Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role.'},
+    # ---- Package 5: Projects & work ----
+    {'key': 'projects_and_tasks_read', 'label': 'Projects, tasks, time and site work', 'kind': 'read', 'roles': None,
+     'about': 'Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items.'},
+    {'key': 'project_budget_and_rates', 'label': 'Project budgets and time rates', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Views project budgets, money totals, and billable time rates.'},
+    {'key': 'time_and_status_propose', 'label': 'Log time or daily status', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Proposes a time entry or daily status update for approval.'},
+    {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
+     'about': 'Checks team workload and capacity before assigning tasks.'},
+    {'key': 'timer_and_work_propose', 'label': 'Timers and work structure', 'kind': 'draft', 'roles': ('admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Starts or stops a task timer and proposes work structure changes.'},
+    {'key': 'project_and_work_manage', 'label': 'Manage project work and budgets', 'kind': 'draft', 'roles': ('admin', 'manager'),
+     'about': 'Views project members, recycle bin, templates, transitions, and proposes project budgets.'},
+    {'key': 'project_members_admin', 'label': 'Administer project members and jobs', 'kind': 'draft', 'roles': ADMIN_ONLY,
+     'about': 'Updates project members and runs administrative rhythm or waiting checks.'},
+    # ---- Package 6a/6b/6c: Approvals, records, views, portal ----
+    {'key': 'tickets_and_approvals_read', 'label': 'Waiting change requests and approvals', 'kind': 'read', 'roles': None,
+     'about': 'Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes".'},
+    {'key': 'approvals_manager_review', 'label': 'Review approvals and proposals', 'kind': 'draft', 'roles': ('admin', 'manager'),
+     'about': 'Views approvals, portal decisions, schema suggestions, and submits or reviews proposals.'},
+    {'key': 'viewspecs_and_dashboards', 'label': 'Saved views and dashboards', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Previews, validates, and proposes saved views and dashboard templates.'},
+    {'key': 'records_and_views_read', 'label': 'Custom record types, views and intake', 'kind': 'read', 'roles': None,
+     'about': 'Reads custom record types, graph/universal records, saved views, dashboards, form fields, and intake items.'},
+    {'key': 'portal_staff_actions', 'label': 'Client portal (staff)', 'kind': 'draft', 'roles': ('admin', 'architect', 'manager'),
+     'about': 'Views client portal status, deliverables, and conversations, and proposes client-visible updates.'},
+    {'key': 'admin_ops_and_schema', 'label': 'Admin schema, AI logs and portal setup', 'kind': 'draft', 'roles': ADMIN_ONLY,
+     'about': 'Admin-only operations for portal setup, AI call logs, record-type dictionary, and schema improvements.'},
 )
 EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'open_statement': 'open statement for Fictional Tile House',
@@ -86,7 +157,40 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'supplier_bill_draft': 'supplier bill from Fictional Tile House invoice T-9 for 12000 due 2026-12-30',
     'bill_payment_draft': 'paid bill T-9 ref UTR55 from <bank name>',
     'go_to_screen': 'change my logo and brand colour',
-    'capabilities': 'what can you do'}
+    'capabilities': 'what can you do',
+    'sales_summary': 'show sales summary',
+    'sales_quotes_list': 'list quotations',
+    'sales_unbilled_expenses': 'show unbilled expenses',
+    'draft_sales_quote': 'draft a quotation for Fictional Residency Client',
+    'draft_sales_invoice': 'draft an invoice for Fictional Residency Client',
+    'draft_sales_credit_note': 'draft a credit note for invoice INV-12',
+    'draft_sales_advance': 'record a client advance for Fictional Residency Client',
+    'books_bills_due': 'show bills due',
+    'books_project_accounting': 'show project accounting for Kapoor Villa',
+    'books_journal_or_transfer_draft': 'draft a transfer of 20000 between accounts',
+    'books_ledger_query': 'show chart of accounts',
+    'books_ledger_draft': 'draft a bank reconciliation match',
+    'costs_and_payments': 'show recent payments',
+    'cost_payment_review': 'reverse payment #12',
+    'my_petty_cash_and_claims': 'show my petty cash',
+    'site_expense_draft': 'log site expense 1200 for cement',
+    'books_reports': 'show profit and loss',
+    'period_and_tax_read': 'show period locks and tax rules',
+    'period_and_tax_draft': 'propose closing period 2026-10',
+    'ledger_reports': 'show trial balance',
+    'projects_and_tasks_read': 'show my projects',
+    'project_budget_and_rates': 'show project budget for Kapoor Villa',
+    'time_and_status_propose': 'log 2 hours on Kapoor Villa',
+    'time_workload_read': 'check team workload',
+    'timer_and_work_propose': 'start timer on task #1',
+    'project_and_work_manage': 'show recycle bin',
+    'project_members_admin': 'update project members',
+    'tickets_and_approvals_read': 'show waiting change requests',
+    'approvals_manager_review': 'show pending approvals',
+    'viewspecs_and_dashboards': 'list saved view templates',
+    'records_and_views_read': 'list record types',
+    'portal_staff_actions': 'show client portal status',
+    'admin_ops_and_schema': 'show AI call logs'}
 ACTION_KEYS = tuple(a['key'] for a in ACTIONS)
 # Taxonomy: governed names the AI must use instead of inventing its own (also listed in ONTOLOGY.md).
 PAYMENT_ROW_KINDS = ('payment', 'tds', 'advance', 'credit')
@@ -746,7 +850,27 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
                 return _reply(f'{label} is changed on its own screen, not in chat, so nothing is changed here.',
                               [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}])
         return _reply('I could not match that settings screen. Ask "what can you do" to see available screens.')
+    from .chat_actions_finance import dispatch_finance_action
+    fin = dispatch_finance_action(db, user, key, fields, source_id)
+    if fin is not None:
+        return fin
+    from .chat_actions_ops import dispatch_ops_action
+    ops = dispatch_ops_action(db, user, key, fields, source_id)
+    if ops is not None:
+        return ops
     return _reply(f'To use {action["label"]}, phrase it directly (for example: "{EXAMPLES.get(key, "")}").')
+
+
+SALES_SUMMARY_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\b.*\bsales summary\b', re.I)
+QUOTES_LIST_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|what are)\b.*\b(?:quotations?|quotes?)\b', re.I)
+BILLS_DUE_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|what)\b.*\bbills? due\b', re.I)
+MY_PETTY_CASH_Q = re.compile(r'^\s*(?:please\s+)?(?:show|what(?:\'s| is))\b.*\b(?:my petty cash|company owes me|my reimbursements?)\b', re.I)
+PNL_OR_TB_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\b.*\b(?P<kind>profit and loss|p&l|trial balance|balance sheet|gstr-?[13]b?|tds register)\b', re.I)
+PERIOD_TAX_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|check)\b.*\b(?:period locks?|tax rules?)\b', re.I)
+MY_PROJECTS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy projects\b', re.I)
+MY_TASKS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy open tasks\b', re.I)
+WAITING_APPROVALS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\b(?:waiting change requests?|pending approvals?)\b', re.I)
+RECORD_TYPES_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\brecord types\b', re.I)
 
 
 def is_action_message(message: str) -> bool:
@@ -754,7 +878,9 @@ def is_action_message(message: str) -> bool:
     The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
     msg = message.strip()
     if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
-            or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)):
+            or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)
+            or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)
+            or MY_PROJECTS_Q.match(msg) or MY_TASKS_Q.match(msg) or WAITING_APPROVALS_Q.match(msg) or RECORD_TYPES_Q.match(msg)):
         return True
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return True
@@ -800,4 +926,30 @@ def chat_action_reply(db, user, message: str, source_id: int):
         return _find_amount(db, user, m)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return _overdue(db, user)
+    from .chat_actions_finance import (
+        handle_bills_due, handle_books_report, handle_my_petty_cash_and_claims,
+        handle_period_and_tax_read, handle_sales_quotes_list, handle_sales_summary,
+    )
+    if SALES_SUMMARY_Q.match(msg):
+        return handle_sales_summary(db, user)
+    if QUOTES_LIST_Q.match(msg):
+        return handle_sales_quotes_list(db, user)
+    if BILLS_DUE_Q.match(msg):
+        return handle_bills_due(db, user)
+    if MY_PETTY_CASH_Q.match(msg):
+        return handle_my_petty_cash_and_claims(db, user)
+    m = PNL_OR_TB_Q.match(msg)
+    if m:
+        return handle_books_report(db, user, m.group('kind'))
+    if PERIOD_TAX_Q.match(msg):
+        return handle_period_and_tax_read(db, user)
+    from .chat_actions_ops import handle_projects_and_tasks, handle_record_types_read, handle_tickets_and_approvals
+    if MY_PROJECTS_Q.match(msg):
+        return handle_projects_and_tasks(db, user, 'projects')
+    if MY_TASKS_Q.match(msg):
+        return handle_projects_and_tasks(db, user, 'tasks')
+    if WAITING_APPROVALS_Q.match(msg):
+        return handle_tickets_and_approvals(db, user)
+    if RECORD_TYPES_Q.match(msg):
+        return handle_record_types_read(db, user)
     return _screen_reply(db, user, msg)

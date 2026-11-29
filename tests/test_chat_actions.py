@@ -65,7 +65,9 @@ def test_ai_context_lists_only_what_the_role_may_use(admin):
     try:
         with SessionLocal() as db:
             eng = db.query(User).filter_by(username='site.ctxactions').one()
-            assert {a['key'] for a in actions_for(eng)} == {'go_to_screen', 'capabilities'}        # nothing financial
+            eng_keys = {a['key'] for a in actions_for(eng)}
+            assert 'go_to_screen' in eng_keys and 'capabilities' in eng_keys and 'site_expense_draft' in eng_keys
+            assert not (eng_keys & {'open_pdf', 'sales_summary', 'books_bills_due', 'books_reports', 'record_client_receipt'})
             assert screens_for(eng) == []
     finally:
         site.close()
