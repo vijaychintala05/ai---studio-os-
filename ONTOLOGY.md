@@ -115,14 +115,23 @@ Rules every action follows:
 | Action | Kind | Roles | What it does |
 | --- | --- | --- | --- |
 | `open_pdf` | read | admin, manager, accounts | Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history. |
-| `open_statement` | read | admin, accounts, manager | Link to the statement PDF of a vendor. |
+| `open_statement` | read | admin, accounts, manager | Link to the statement PDF of a vendor (what is owed to them, bills and payments). |
+| `open_client_statement` | read | admin, manager, accounts | Link to the statement PDF of a client: what is owed and every invoice. |
 | `payment_history` | read | admin, manager, accounts | Total, settled, still owed and the part-payments on one bill or invoice. |
 | `overdue_invoices` | read | admin, manager, accounts | Client invoices past their due date with the balance still owed. |
 | `remind_client` | read | admin, manager, accounts | A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS. |
+| `find_by_amount` | read | admin, manager, accounts | Finds invoices, bills, receipts and payments by an exact amount or part of a number. |
+| `recurring_entries` | read | admin, manager, accounts | Lists the approved recurring templates and when each is next due. |
+| `draft_recurring_entry` | draft | admin, manager, accounts | Makes the next draft from an approved recurring template. Nothing posts until it is approved. |
+| `bank_lines` | read | admin, manager, accounts | Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen. |
+| `month_end` | read | admin, manager, accounts | What to look at before a month is closed: open requests, unmatched bank lines, overdue items, balance. Closing is a separate approved step. |
+| `copy_document` | screen | admin, manager, accounts | A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval. |
 | `record_client_receipt` | draft | admin, manager, accounts | Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved. |
 | `go_to_screen` | screen | everyone with a screen role (the link is shown only if the role may open the screen) | A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these. |
 
-PDF look (logo, brand colour, company block, payment-history default) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
+PDF look (logo, brand colour, company block, payment-history default, and a Standard or Compact layout style for each document) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
+
+Read-only helpers behind these actions: `studioos/bookkeeping_find.py` (find by amount or number, also used by the search box), `studioos/month_end.py` (the Month-end checklist screen, `monthend`), `studioos/bookkeeping_share.py` (reminder and payment-note messages).
 
 ---
 
@@ -134,7 +143,8 @@ PDF look (logo, brand colour, company block, payment-history default) is a displ
 2. **Always include `"Other"`:** Every governed list includes `"Other"` so staff and AI never invent labels or force a wrong match.
 3. **Governed file categories (`Document.category`):** `Drawing`, `Render`, `Material selection`, `Quotation`, `Contract`, `Invoice`, `Site photo`, `Report`, `Other` — changed only via approved `document_categorize` tickets.
 4. **Governed names for documents and payments (used by chat and the PDFs):**
-   - PDF document kinds: `invoice`, `bill`, `receipt`, `credit note`, `quotation`, `purchase order`, `payment voucher` (plus vendor statement).
+   - PDF document kinds: `invoice`, `bill`, `receipt`, `credit note`, `quotation`, `purchase order`, `payment voucher` (plus vendor statement and client statement).
+   - PDF layout styles: `standard`, `compact` (chosen per document kind).
    - Payment-history row kinds: `payment`, `tds`, `advance`, `credit`. A reversed row is shown as Reversed and never counted.
    - Document statuses: `Paid`, `Partially paid`, `Overdue`, `Unpaid`, `Void`.
 

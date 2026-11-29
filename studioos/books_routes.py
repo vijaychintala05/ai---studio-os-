@@ -1167,6 +1167,30 @@ def supplier_bill_pdf(bill_id: int, payments: bool | None = Query(None),
                     headers={'Content-Disposition': f'inline; filename="bill-{safe_no}.pdf"'})
 
 
+@router.get('/month-end')
+def month_end_checklist(entity_id: int, year_month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+                        user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Read-only month-end checklist for one company and month."""
+    from .month_end import month_checklist
+    try:
+        return month_checklist(db, entity_id, year_month, _today().isoformat())
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get('/bills/{bill_id}/copy-template')
+def supplier_bill_copy_template(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """What the New supplier bill form needs to start a copy of a posted bill. It is only a starting point: the person enters the
+    new invoice number and dates, and the copy goes for approval like any other bill. The purchase order link is not copied."""
+    bill = _posted_bill_for(db, user, bill_id)
+    lines = db.scalars(select(FinanceDirectBillLine).where(FinanceDirectBillLine.bill_id == bill.id).order_by(FinanceDirectBillLine.id)).all()
+    return {'copied_from': bill.invoice_number, 'entity_id': bill.entity_id, 'supplier_id': bill.supplier_id,
+            'supply_type': bill.supply_type or 'intra', 'tds_section': bill.tds_section or '', 'tds_paise': bill.tds_paise or 0,
+            'payment_terms_days': bill.payment_terms_days,
+            'lines': [{'account_id': ln.account_id, 'project_id': ln.project_id, 'description': ln.description or '',
+                       'amount_paise': ln.amount_paise, 'tax_rate_bps': ln.tax_rate_bps or 0} for ln in lines]}
+
+
 @router.get('/bills/{bill_id}/payment-history')
 def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Every payment, credit and advance applied to one supplier bill, with how many part-payments were made."""
@@ -1180,8 +1204,10 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
     subject, body = compose_message('bill', party=vendor.name if vendor else '', company=company.name if company else '',
                                     number=bill.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=bill.due_date)
     accounts = [{'id': a['id'], 'name': a['name']} for a in list_accounts(db, bill.entity_id, user) if a.get('kind') in ('bank', 'cash')]
+    from .expense_images import for_record
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': bill.entity_id,
-            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(vendor, subject, body)}
+            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(vendor, subject, body),
+            'attachments': for_record(db, 'direct_bill', bill.id)}
 
 
 @router.get('/payments/{payment_id}/pdf')

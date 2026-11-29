@@ -113,7 +113,7 @@ def test_logo_is_checked_and_redrawn():
 
 def test_settings_save_read_preview_and_permissions(admin):
     first = admin.get('/api/settings/pdf-branding').json()
-    assert first['colour'] == '#1E293B' and first['has_logo'] is False and len(first['documents']) == 8
+    assert first['colour'] == '#1E293B' and first['has_logo'] is False and len(first['documents']) == 9
 
     saved = write(admin, 'put', '/api/settings/pdf-branding', {
         'display_name': 'Fictional Studio LLP', 'colour': '#0f766e', 'footer': 'Fictional footer',

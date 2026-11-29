@@ -224,6 +224,8 @@
   "POST /api/books/clients",
   "GET /api/books/purchase-orders/{po_id}/pdf",
   "GET /api/books/bills/{bill_id}/pdf",
+  "GET /api/books/month-end",
+  "GET /api/books/bills/{bill_id}/copy-template",
   "GET /api/books/bills/{bill_id}/payment-history",
   "GET /api/books/payments/{payment_id}/pdf",
   "GET /api/books/projects/{project_id}/accounting",
@@ -243,6 +245,7 @@
   "POST /api/sales/advances",
   "POST /api/sales/advances/allocate",
   "GET /api/sales/clients/{client_id}/statement",
+  "GET /api/sales/clients/{client_id}/statement.pdf",
   "POST /api/sales/vendor-credits",
   "POST /api/sales/credit-notes",
   "GET /api/sales/unbilled-expenses",
@@ -424,7 +427,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 376,
+ "route_count": 379,
  "routes": [
   {
    "dependencies": [],
@@ -920,6 +923,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "supplier_bill_copy_template",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills/{bill_id}/copy-template",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "supplier_bill_payment_history",
    "methods": [
     "GET"
@@ -990,6 +1006,19 @@
     "POST"
    ],
    "path": "/api/books/manual-journals",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "month_end_checklist",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/month-end",
    "status_code": null
   },
   {
@@ -3330,6 +3359,19 @@
     "GET"
    ],
    "path": "/api/sales/clients/{client_id}/statement",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "get_customer_statement_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/clients/{client_id}/statement.pdf",
    "status_code": null
   },
   {

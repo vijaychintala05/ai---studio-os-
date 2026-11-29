@@ -26,11 +26,13 @@ class PdfBrandingIn(BaseModel):
     colour: str | None = Field(default=None, max_length=7)
     logo_png_base64: str | None = Field(default=None, max_length=420_000)   # '' removes the logo
     show_payments_default: bool | None = None
+    styles: dict[str, str] | None = None          # {document key: 'standard' or 'compact'}
 
 
 def _public(brand: dict) -> dict:
     return {**brand, 'has_logo': bool(brand['logo_png_base64']),
-            'documents': [{'key': k, 'label': label, 'about': about} for k, label, about in DOCUMENT_TYPES]}
+            'documents': [{'key': k, 'label': label, 'about': about, 'style': brand['styles'].get(k, 'standard')}
+                          for k, label, about in DOCUMENT_TYPES]}
 
 
 @router.get('')

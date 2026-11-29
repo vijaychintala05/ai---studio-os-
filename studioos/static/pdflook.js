@@ -33,6 +33,8 @@ function plView() {
     gkInput('Address', 'address', 'maxlength="300"', 'text', d.address) +
     gkInput('Phone or email', 'contact', 'maxlength="160"', 'text', d.contact) +
     gkInput('Footer line (for example: thank you note or bank details)', 'footer', 'maxlength="200"', 'text', d.footer) +
+    `<fieldset class="pl-styles"><legend>Layout style for each document</legend><p class="muted">Standard is roomy. Compact fits more on a page, which suits long bills and statements.</p>` +
+    saved.documents.map(doc => gkSelect(doc.label, `style_${doc.key}`, [['standard', 'Standard'], ['compact', 'Compact']], (d.styles || {})[doc.key] || doc.style)).join('') + `</fieldset>` +
     `<label class="checkbox-row"><input type="checkbox" name="show_payments_default"${d.show_payments_default ? ' checked' : ''}> <span>Show payment history on bill and invoice PDFs by default (you can still switch it on or off for each PDF)</span></label>` +
     `<div><button type="submit" class="btn btn-primary btn-sm">Save look</button></div></form>`;
   const rows = saved.documents.map(doc => {
@@ -51,7 +53,8 @@ function plView() {
 function plRemember(form) {
   const v = gkValues(form);
   state.gk.ui.plDraft = {...(state.gk.ui.plDraft || {}), display_name: v.display_name, address: v.address,
-    contact: v.contact, footer: v.footer, colour: v.colour, show_payments_default: form.elements.show_payments_default.checked};
+    contact: v.contact, footer: v.footer, colour: v.colour, show_payments_default: form.elements.show_payments_default.checked,
+    styles: Object.fromEntries(Object.keys(v).filter(k => k.startsWith('style_')).map(k => [k.slice(6), v[k]]))};
 }
 
 async function plPickLogo(input) {
@@ -73,7 +76,7 @@ async function plSave(form) {
   plRemember(form);
   const d = state.gk.ui.plDraft;
   const body = {display_name: d.display_name, address: d.address, contact: d.contact, footer: d.footer,
-    colour: d.colour, show_payments_default: d.show_payments_default};
+    colour: d.colour, show_payments_default: d.show_payments_default, styles: d.styles};
   if (state.gk.ui.plLogoChanged) body.logo_png_base64 = d.logo_png_base64 || '';
   await api(PL_URL, {method: 'PUT', body: JSON.stringify(body)});
   state.gk.ui.plDraft = null;

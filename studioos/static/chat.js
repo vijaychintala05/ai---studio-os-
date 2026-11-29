@@ -179,6 +179,7 @@ function cxLinks(links) {
   const ok = (links || []).map(l => {
     const label = esc(l.label || 'Open');
     if (l.kind === 'screen' && /^[a-z]+$/.test(l.view || '')) return `<button type="button" class="btn btn-secondary btn-sm" data-view="${esc(l.view)}">${label}</button>`;
+    if (l.kind === 'copy' && ['bill', 'invoice'].includes(l.what) && Number.isInteger(l.id)) return `<button type="button" class="btn btn-secondary btn-sm" data-dp-chat-copy="${esc(l.what)}" data-dp-id="${Number(l.id)}">${label}</button>`;
     if (l.kind === 'pdf' && /^\/api\/[A-Za-z0-9\/._?=&-]+$/.test(l.href || '')) return `<a class="btn btn-secondary btn-sm" href="${esc(l.href)}" target="_blank" rel="noopener">${label}</a>`;
     if (l.kind === 'external' && /^(https:\/\/wa\.me\/|mailto:)/.test(l.href || '')) return `<a class="btn btn-secondary btn-sm" href="${esc(l.href)}" target="_blank" rel="noopener">${label}</a>`;
     return '';

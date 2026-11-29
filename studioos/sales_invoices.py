@@ -264,4 +264,4 @@ def apply(db: Session, item, actor) -> dict:
 def render_sales_invoice_pdf(data: dict, brand: dict | None = None, history: dict | None = None) -> bytes:
     """A4 GST Tax Invoice in the saved brand. `history` (from pdf_branding.invoice_payment_history) adds the payments block."""
     from .pdf_templates import Look, render_invoice
-    return render_invoice(data, Look(brand, data.get('company_name') or '', data.get('company_gstin') or ''), history)
+    return render_invoice(data, Look(brand, data.get('company_name') or '', data.get('company_gstin') or '', 'sales_invoice'), history)

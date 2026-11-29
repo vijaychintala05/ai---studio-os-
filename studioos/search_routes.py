@@ -65,5 +65,8 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
         if permitted is not None:
             stmt = stmt.where(Party.id.in_(permitted or [-1]))
         groups['contacts'] = [{'type': 'party', 'id': x.id, 'title': x.name, 'detail': x.kind, 'project_id': None} for x in db.scalars(stmt.order_by(Party.name).limit(PER_GROUP))]
+    if project_id is None:
+        from .bookkeeping_find import find_money
+        groups['invoices and bills'] = find_money(db, user, q)       # finance roles only; matches a number or an exact amount
     groups = {k: v for k, v in groups.items() if v}
     return {'query': q, 'project_id': project_id, 'groups': groups, 'total': sum(len(v) for v in groups.values())}

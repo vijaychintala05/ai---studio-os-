@@ -27,6 +27,7 @@ from .db import (
     FinanceReversal, GLAccount, Party, SalesCreditNote, SalesInvoice, SalesQuote, SalesReceipt,
 )
 from .finance_text import read_entry
+from .project_links import CLIENT_KINDS
 from .security import FINANCE_WRITE
 
 AMOUNT_ROLES = ('admin', 'accounts', 'manager')
@@ -37,13 +38,27 @@ ACTIONS = (
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history.'},
     {'key': 'open_statement', 'label': 'Open a vendor statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
-     'about': 'Link to the statement PDF of a vendor.'},
+     'about': 'Link to the statement PDF of a vendor (what is owed to them, bills and payments).'},
+    {'key': 'open_client_statement', 'label': 'Open a client statement', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Link to the statement PDF of a client: what is owed and every invoice.'},
     {'key': 'payment_history', 'label': 'Payment history', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Total, settled, still owed and the part-payments on one bill or invoice.'},
     {'key': 'overdue_invoices', 'label': 'Overdue invoices', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Client invoices past their due date with the balance still owed.'},
     {'key': 'remind_client', 'label': 'Remind a client', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS.'},
+    {'key': 'find_by_amount', 'label': 'Find by amount or number', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Finds invoices, bills, receipts and payments by an exact amount or part of a number.'},
+    {'key': 'recurring_entries', 'label': 'Recurring entries', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Lists the approved recurring templates and when each is next due.'},
+    {'key': 'draft_recurring_entry', 'label': 'Draft a recurring entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Makes the next draft from an approved recurring template. Nothing posts until it is approved.'},
+    {'key': 'bank_lines', 'label': 'Unmatched bank lines', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen.'},
+    {'key': 'month_end', 'label': 'Month-end checklist', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'What to look at before a month is closed: open requests, unmatched bank lines, overdue items, balance. Closing is a separate approved step.'},
+    {'key': 'copy_document', 'label': 'Copy a bill or invoice as new', 'kind': 'screen', 'roles': FINANCE_WRITE,
+     'about': 'A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval.'},
     {'key': 'record_client_receipt', 'label': 'Record a client receipt', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved.'},
     {'key': 'go_to_screen', 'label': 'Go to a settings screen', 'kind': 'screen', 'roles': None,
@@ -68,6 +83,12 @@ SCREEN_ASK = re.compile(r'^\s*(?:please\s+)?(?:can i |how (?:do|can) i |i want t
 # A question about the current look is answered, with the link to change it.
 PDF_LOOK_QUESTION = re.compile(r'\b(?:what|which)\b.*\b(?:colou?r|logo)\b.*\bpdfs?\b|\bpdf\b.*\b(?:colou?r|logo)\b.*\b(?:set|now|currently)\b', re.I)
 
+FIND_AMOUNT = re.compile(r'^\s*(?:please\s+)?(?:find|search for|look up|which (?:invoice|bill|payment|receipt|entry) (?:is|was))\b.*?(?<![\w-])(?:₹\s*|rs\.?\s*)?(?P<amt>\d[\d,]*(?:\.\d{1,2})?)\s*\??$', re.I)
+RECURRING_LIST = re.compile(r'^\s*(?:please\s+)?(?:show|list|what are|which are|any)\b.*\brecurring\b', re.I)
+RECURRING_DRAFT = re.compile(r'^\s*(?:please\s+)?(?:generate|make|create|draft|run)\b.*\brecurring\b(?:\s+(?:entry|template|bill|invoice))?\s*[:\-]?\s*(?P<title>.+?)\s*$', re.I)
+BANK_LINES = re.compile(r'^\s*(?:please\s+)?(?:show|list|what|which|any|how many)\b.*\b(?:unmatched|unreconciled|uncategori[sz]ed|not matched)\b.*\bbank\b|\bbank (?:lines|feed|matches)\b.*\b(?:to match|unmatched|waiting)', re.I)
+MONTH_END = re.compile(r'\bmonth[- ]?end\b|\bclose (?:the )?(?:month|books)\b|\bclosing checklist\b', re.I)
+MONTH = re.compile(r'\b(20\d{2})-(0[1-9]|1[0-2])\b')
 REF = r'(?P<ref>(?=[\w./-]*\d)[\w./-]+)'
 NUMBER = r'(?:number\s+|no\.\s*|no\s+|#\s*)?'
 DOC_WORDS = (
@@ -87,6 +108,7 @@ REMIND = re.compile(r'^\s*(?:please\s+)?(?:remind|send (?:a )?reminder (?:for|ab
 RECEIPT_REQUEST = re.compile(r'^\s*(?:(?:record|log|add)\s+(?:a\s+)?(?:client\s+)?(?:receipt|payment)\b|received\b|got\s+(?:a\s+)?payment\b).*\binvoice\s+' + NUMBER + REF, re.I)
 REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|transaction|cheque(?: no\.?)?)\s*[:#]?\s*(?P<ref>(?=[\w-]*\d)[\w-]+)', re.I)
 TDS_WORD = re.compile(r'\btds\b', re.I)
+COPY_DOC = re.compile(r'^\s*(?:please\s+)?(?:copy|duplicate|clone|repeat|make (?:a )?(?:copy|duplicate) of)\s+(?:the\s+|my\s+)?(?:(?P<invoice>invoice)|(?P<bill>bill))\s+' + NUMBER + r'(?P<ref>(?=[\w./-]*\d)[\w./-]+)(?:\s+(?:as|to|into)\s+(?:a\s+)?new.*)?\s*$', re.I)
 
 
 def actions_for(user) -> list[dict]:
@@ -206,13 +228,23 @@ def _open_pdf(db, user, match, message) -> dict:
 
 
 def _open_statement(db, user, match) -> dict:
-    if not _may(user, 'open_statement'):
-        return _no('vendor statements')
+    """Vendor statement (amount roles) or client statement (finance roles), whichever contact the name matches."""
     from .books_chat import _visible_vendors
     name = match.group('name').strip().strip('"\'')
     vendors = [p for p in _visible_vendors(db, user) if p.name.casefold() == name.casefold()]
-    if len(vendors) != 1:
-        return _reply('Which vendor? Use the name exactly as it appears in Contacts.')
+    clients = list(db.scalars(select(Party).where(func.lower(Party.name) == name.casefold(), Party.deleted_at.is_(None),
+                                                  Party.kind.in_(CLIENT_KINDS))))
+    if len(vendors) + len(clients) != 1:
+        if not vendors and not clients:
+            return _reply('Which contact? Use the name exactly as it appears in Contacts.')
+        return _reply('That name matches more than one contact. Open the statement from the contact page.')
+    if clients:
+        if not _may(user, 'open_client_statement'):
+            return _no('client statements')
+        return _reply(f'Here is the statement for {clients[0].name}.',
+                      [_pdf_link(f'Open statement for {clients[0].name}', f'/api/sales/clients/{clients[0].id}/statement.pdf')])
+    if not _may(user, 'open_statement'):
+        return _no('vendor statements')
     return _reply(f'Here is the statement for {vendors[0].name}.',
                   [_pdf_link(f'Open statement for {vendors[0].name}', f'/api/books/parties/{vendors[0].id}/statement.pdf')])
 
@@ -296,6 +328,108 @@ def _remind(db, user, match) -> dict:
     return _reply(f'Message for {share["party_name"]} (nothing is sent until you press send in your own app):{note}\n\n{subject}\n\n{body}', links)
 
 
+def _find_amount(db, user, match) -> dict:
+    if not _may(user, 'find_by_amount'):
+        return _no('looking up invoices and bills')
+    from .bookkeeping_find import find_money, parse_amount_query
+    amt = match.group('amt')
+    if parse_amount_query(amt) is None:
+        return _reply('I could not read that amount. Try "find 1180" or "find 1,180.50".')
+    hits = find_money(db, user, amt)
+    if not hits:
+        return _reply(f'Nothing matches {amt} exactly (invoice totals, bill totals, receipts and payments).')
+    links = []
+    for h in hits[:5]:
+        href = (PDF_PATH['sales_invoice'] if h['type'] == 'invoice' else PDF_PATH['supplier_bill']).format(id=h['id'])
+        links.append(_pdf_link(f"Open {h['title']} PDF", href))
+    return _reply('Found:\n' + '\n'.join(f"- {h['title']}: {h['detail']}" for h in hits), links)
+
+
+def _recurring_list(db, user) -> dict:
+    if not _may(user, 'recurring_entries'):
+        return _no('recurring entries')
+    from .db import FinanceRecurringEntry
+    rows = list(db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.next_run_date)))
+    if not rows:
+        return _reply('No recurring entries are set up. They are created on the Books screen and approved like any other change.')
+    return _reply('Recurring entries:\n' + '\n'.join(f'- {r.title} ({r.entry_kind.replace("_", " ")}, {r.cadence}): next due {r.next_run_date}' for r in rows)
+                  + '\nSay "generate recurring <title>" to make the next draft for approval.')
+
+
+def _recurring_draft(db, user, match, source_id):
+    if not _may(user, 'draft_recurring_entry'):
+        return _no('drafting recurring entries')
+    import uuid
+    from .db import FinanceRecurringEntry
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    title = match.group('title').strip().strip('"\'')
+    rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)))
+            if r.title.casefold() == title.casefold()]
+    if len(rows) != 1:
+        return _reply('Which recurring entry? Say "show recurring entries" and use its title exactly.')
+    entry = rows[0]
+    kind = ENTRY_KIND_TO_ITEM[entry.entry_kind]
+    payload = dict(entry.payload_json or {})
+    if kind == 'finance_manual_journal' and 'idempotency_key' not in payload:
+        payload['idempotency_key'] = f'rec:{entry.id}:{uuid.uuid4().hex[:12]}'
+    return kind, payload, [], f'Draft made from the recurring entry "{entry.title}". Nothing has been posted.'
+
+
+def _bank_lines(db, user) -> dict:
+    if not _may(user, 'bank_lines'):
+        return _no('bank statements')
+    from .bank_feed import bank_feed_for_bank
+    from .db import RegisteredBank
+    lines, total = [], 0
+    for bank in db.scalars(select(RegisteredBank).order_by(RegisteredBank.id)):
+        feed = bank_feed_for_bank(db, bank.id)
+        for row in feed['uncategorised']:
+            total += 1
+            if len(lines) < 8:
+                matches = len(row.get('match_suggestions') or []) + (1 if row.get('rule_suggestion') else 0)
+                amount = row.get('signed_amount_paise', 0)
+                lines.append(f'- {bank.display_name} {row.get("booking_date", "")}: {("in " if amount > 0 else "out ")}{_rs(abs(amount))} '
+                             f'{row.get("statement_reference", "")} ({matches} possible match{"" if matches == 1 else "es"})')
+    if not total:
+        return _reply('Every bank statement line is matched.')
+    return _reply(f'{total} bank line{"" if total == 1 else "s"} not matched yet:\n' + '\n'.join(lines) +
+                  '\nMatching is done on the Banking screen, where each match is approved.',
+                  [{'label': 'Open Banking and controls', 'view': 'bankfeed', 'kind': 'screen'}])
+
+
+def _month_end(db, user, message) -> dict:
+    if not _may(user, 'month_end'):
+        return _no('the month-end checklist')
+    from .month_end import month_checklist
+    ent = db.scalars(select(AccountingEntity).order_by(AccountingEntity.id)).all()
+    if not ent:
+        return _reply('No company is set up yet.')
+    m = MONTH.search(message)
+    today = local_today().isoformat()
+    month = f'{m.group(1)}-{m.group(2)}' if m else today[:7]
+    out = []
+    for company in ent[:3]:
+        res = month_checklist(db, company.id, month, today)
+        out.append(f'{company.name}, {month}:\n' + '\n'.join(
+            f'- [{"check" if i["status"] == "attention" else "ok"}] {i["label"]}: {i["detail"]}' for i in res['items']))
+    return _reply('\n\n'.join(out) + '\nThis only reads; closing a month is a separate approved step.',
+                  [{'label': 'Open Month-end checklist', 'view': 'monthend', 'kind': 'screen'}])
+
+
+def _copy_doc(db, user, match) -> dict:
+    if not _may(user, 'copy_document'):
+        return _no('copying bills and invoices')
+    doc = 'sales_invoice' if match.group('invoice') else 'supplier_bill'
+    ref = match.group('ref')
+    record, err = _find(db, user, doc, ref)
+    if err:
+        return err
+    what = 'invoice' if doc == 'sales_invoice' else 'bill'
+    return _reply(f'Press the button to open a new {what} with the items from {what} {ref} filled in. You enter the new number and dates, '
+                  'and nothing is saved until you send it for approval.',
+                  [{'label': f'Copy {what} {ref} as new', 'kind': 'copy', 'what': what, 'id': record.id}])
+
+
 def _screen_reply(db, user, message) -> dict | None:
     """Sensitive screens: a link for a person whose role may open them; never a change made from chat."""
     for key, view, label, roles, words in SCREENS:
@@ -351,14 +485,15 @@ def _receipt_draft(db, user, message, source_id):
     data = {'invoice_id': inv.id, 'deposit_account_id': deposit['id'], 'tds_account_id': None, 'amount_paise': amount, 'tds_paise': 0,
             'receipt_date': slots.get('date') or local_today().isoformat(), 'reference': ref_match.group('ref'),
             'idempotency_key': f'ask-receipt:{source_id}'}
-    return 'sales_receipt', data, []
+    return 'sales_receipt', data, [], 'Receipt drafted for review. Nothing has been posted.'
 
 
 def is_action_message(message: str) -> bool:
     """True when the message has the shape of one of the actions above (no database, no access check).
     The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
     msg = message.strip()
-    if (OPEN_PDF.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)):
+    if (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
+            or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)):
         return True
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return True
@@ -382,9 +517,24 @@ def chat_action_reply(db, user, message: str, source_id: int):
     m = REMIND.match(msg)
     if m:
         return _remind(db, user, m)
+    m = COPY_DOC.match(msg)
+    if m:
+        return _copy_doc(db, user, m)
     m = HISTORY_Q.match(msg)
     if m:
         return _payment_history(db, user, m)
+    m = RECURRING_DRAFT.match(msg)
+    if m and not RECURRING_LIST.match(msg):
+        return _recurring_draft(db, user, m, source_id)
+    if RECURRING_LIST.match(msg):
+        return _recurring_list(db, user)
+    if BANK_LINES.search(msg):
+        return _bank_lines(db, user)
+    if MONTH_END.search(msg):
+        return _month_end(db, user, msg)
+    m = FIND_AMOUNT.match(msg)
+    if m:
+        return _find_amount(db, user, m)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return _overdue(db, user)
     return _screen_reply(db, user, msg)

@@ -15,10 +15,12 @@
 /api/books/banks/{bank_id}/brs
 /api/books/bill-options
 /api/books/bills-due
+/api/books/bills/{bill_id}/copy-template
 /api/books/bills/{bill_id}/payment-history
 /api/books/bills/{bill_id}/pdf
 /api/books/home
 /api/books/journal-options
+/api/books/month-end
 /api/books/parties/{party_id}
 /api/books/parties/{party_id}/statement.pdf
 /api/books/payments/{payment_id}/pdf
@@ -129,6 +131,7 @@
 /api/rhythm/mine
 /api/rhythm/projects
 /api/sales/clients/{client_id}/statement
+/api/sales/clients/{client_id}/statement.pdf
 /api/sales/credit-notes/{note_id}/pdf
 /api/sales/invoices
 /api/sales/invoices/{invoice_id}/payment-history

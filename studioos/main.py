@@ -1157,7 +1157,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         if isinstance(action,dict):
             return _preview_reply(db,session,action['text'],links=action['links'])
         if action is not None:
-            kind,data,questions=action
+            kind,data,questions,said=action
             authorize_intent(user,kind)
             check_proposal_access(db,user,kind,data)
             try:
@@ -1166,7 +1166,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
                 db.rollback()
                 return _preview_reply(db,session,str(error))
             db.commit()
-            return _preview_reply(db,session,'Receipt drafted for review. Nothing has been posted.',item=item)
+            return _preview_reply(db,session,said,item=item)
         from . import chart_card
         drafted=chart_card.chat_turn(db,session,user,original,msg)
         if drafted is not None:

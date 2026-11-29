@@ -318,13 +318,13 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body)}
 
 
-def _entity_look(db: Session, entity_id: int):
+def _entity_look(db: Session, entity_id: int, doc_type: str = ''):
     from .pdf_branding import load_brand
     from .pdf_templates import Look
     ent = db.get(AccountingEntity, entity_id)
     gstin = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == entity_id)
                        .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
-    return Look(load_brand(db), ent.name if ent else '', gstin)
+    return Look(load_brand(db), ent.name if ent else '', gstin, doc_type)
 
 
 def _pdf(content: bytes, name: str) -> Response:
@@ -349,7 +349,7 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_WRIT
             'deposit_account': deposit.name if deposit else '', 'invoice_number': inv.invoice_number,
             'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': invoice_outstanding(db, inv.id),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
-    return _pdf(render_receipt(data, _entity_look(db, inv.entity_id)), f'receipt_{rec.reference}')
+    return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
 
 
 @router.get('/credit-notes/{note_id}/pdf')
@@ -365,7 +365,7 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_WRI
             'client_gstin': client.gstin if client and client.gstin else '', 'invoice_number': inv.invoice_number if inv else '',
             'reason': note.reason, 'taxable_paise': note.taxable_paise, 'tax_paise': note.tax_paise, 'total_paise': note.total_paise,
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))}
-    return _pdf(render_credit_note(data, _entity_look(db, note.entity_id)), f'credit_note_{note.note_number}')
+    return _pdf(render_credit_note(data, _entity_look(db, note.entity_id, 'credit_note')), f'credit_note_{note.note_number}')
 
 
 @router.get('/quotes/{quote_id}/pdf')
@@ -385,7 +385,7 @@ def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_WRITE)),
             'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity, 'rate_paise': l.rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines]}
-    return _pdf(render_quote(data, _entity_look(db, q.entity_id)), f'quote_{q.quote_number}_v{q.version}')
+    return _pdf(render_quote(data, _entity_look(db, q.entity_id, 'quote')), f'quote_{q.quote_number}_v{q.version}')
 
 
 class SalesReceiptIn(BaseModel):
@@ -472,6 +472,21 @@ def get_customer_statement(client_id: int, entity_id: int | None = None, user: U
         return customer_statement(db, client_id, entity_id=entity_id)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
+
+
+@router.get('/clients/{client_id}/statement.pdf')
+def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)),
+                               db: Session = Depends(get_db)):
+    """A4 client statement of account (same figures as the Customer statement screen)."""
+    from .pdf_templates import render_client_statement
+    from .sales_receipts import customer_statement
+    try:
+        data = customer_statement(db, client_id, entity_id=entity_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    company = entity_id or db.scalar(select(SalesInvoice.entity_id).where(SalesInvoice.client_id == client_id).limit(1))
+    look = _entity_look(db, company or db.scalar(select(AccountingEntity.id).order_by(AccountingEntity.id).limit(1)), 'client_statement')
+    return _pdf(render_client_statement(data, look), f"statement_{data['client']['name']}")
 
 
 class VendorCreditIn(BaseModel):

@@ -39,8 +39,8 @@ def _company_gstin(db: Session, entity_id: int) -> str:
     return (row or '').strip()
 
 
-def _look(db: Session, company, entity_id: int) -> Look:
-    return Look(load_brand(db), company.name if company else 'StudioOS', _company_gstin(db, entity_id))
+def _look(db: Session, company, entity_id: int, doc_type: str) -> Look:
+    return Look(load_brand(db), company.name if company else 'StudioOS', _company_gstin(db, entity_id), doc_type)
 
 
 def render_purchase_order_pdf(db: Session, po_id: int) -> bytes:
@@ -63,7 +63,7 @@ def render_purchase_order_pdf(db: Session, po_id: int) -> bytes:
             'vendor_gstin': vendor.gstin if vendor and vendor.gstin else '', 'project_name': proj.name if proj else '',
             'amount_paise': po.amount_paise, 'billed_paise': billed, 'remaining_paise': max(0, po.amount_paise - billed),
             'ticket_id': po.ticket_id, 'lines': rows}
-    return render_po(data, _look(db, company, po.entity_id))
+    return render_po(data, _look(db, company, po.entity_id, 'purchase_order'))
 
 
 def render_supplier_bill_pdf(db: Session, bill_id: int, *, show_payments: bool | None = None) -> bytes:
@@ -95,7 +95,7 @@ def render_supplier_bill_pdf(db: Session, bill_id: int, *, show_payments: bool |
                    'project': projs.get(ln.project_id) or 'Office', 'description': ln.description or '-',
                    'amount_paise': ln.amount_paise, 'tax_paise': ln.tax_paise or 0} for ln in lines],
     }
-    return render_bill(data, Look(brand, company.name if company else 'StudioOS', _company_gstin(db, bill.entity_id)),
+    return render_bill(data, Look(brand, company.name if company else 'StudioOS', _company_gstin(db, bill.entity_id), 'supplier_bill'),
                        history if show_payments else None)
 
 
@@ -130,4 +130,4 @@ def render_payment_voucher_pdf(db: Session, payment_id: int, *, kind: str = 'dir
     data = {'reference': ref, 'vendor_name': vendor.name if vendor else '', 'vendor_gstin': vendor.gstin if vendor and vendor.gstin else '',
             'amount_paise': amt, 'payment_date': pdate, 'paid_through': paid_through, 'invoice_number': inv_no,
             'bill_total_paise': bill_total, 'bill_balance_paise': bill_balance, 'journal_id': jid, 'ticket_id': tid}
-    return render_voucher(data, _look(db, company, entity_id))
+    return render_voucher(data, _look(db, company, entity_id, 'payment_voucher'))

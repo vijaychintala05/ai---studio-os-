@@ -47,9 +47,10 @@ def document_status(total_paise: int, owed_paise: int, due_date: str | None, *, 
 class Look:
     """Brand values prepared for ReportLab."""
 
-    def __init__(self, brand: dict | None, company: str = '', gstin: str = ''):
+    def __init__(self, brand: dict | None, company: str = '', gstin: str = '', doc_type: str = ''):
         from reportlab.lib import colors
         brand = brand or {}
+        self.compact = (brand.get('styles') or {}).get(doc_type) == 'compact'   # chosen per document in Settings
         self.colour = colors.HexColor(brand.get('colour') or DEFAULT_COLOUR)
         # White text on dark brand colours, near-black on light ones, so headings never vanish.
         lum = 0.299 * self.colour.red + 0.587 * self.colour.green + 0.114 * self.colour.blue
@@ -70,14 +71,14 @@ class Look:
 def _styles(look: Look):
     from reportlab.lib import colors
     from reportlab.lib.styles import ParagraphStyle
-    base = dict(fontName='Helvetica', fontSize=9, leading=12, textColor=colors.HexColor('#0F172A'))
+    base = dict(fontName='Helvetica', fontSize=8 if look.compact else 9, leading=10.5 if look.compact else 12, textColor=colors.HexColor('#0F172A'))
     return {
         'n': ParagraphStyle('n', **base),
         'small': ParagraphStyle('small', **{**base, 'fontSize': 8, 'leading': 10, 'textColor': colors.HexColor('#475569')}),
         'big': ParagraphStyle('big', **{**base, 'fontSize': 18, 'leading': 24}),
         'right': ParagraphStyle('r', **{**base, 'alignment': 2}),
         'brand': ParagraphStyle('b', **{**base, 'fontName': 'Helvetica-Bold', 'fontSize': 13, 'leading': 16}),
-        'title': ParagraphStyle('t', **{**base, 'fontName': 'Helvetica-Bold', 'fontSize': 20, 'leading': 24,
+        'title': ParagraphStyle('t', **{**base, 'fontName': 'Helvetica-Bold', 'fontSize': 15 if look.compact else 20, 'leading': 18 if look.compact else 24,
                                          'alignment': 2, 'textColor': look.text}),
         'h': ParagraphStyle('h', **{**base, 'fontName': 'Helvetica-Bold', 'fontSize': 10, 'leading': 14,
                                      'textColor': look.text, 'spaceBefore': 10, 'spaceAfter': 4}),
@@ -150,6 +151,7 @@ def _info_boxes(st, left_title: str, left_lines: list[str], right_rows: list[tup
 
 
 def _grid(rows, widths, look: Look, right_from: int = 1, size: float = 8.5):
+    size = size - 1 if look.compact else size
     from reportlab.lib import colors
     from reportlab.platypus import Table, TableStyle
     t = Table(rows, colWidths=widths, repeatRows=1)
@@ -160,7 +162,7 @@ def _grid(rows, widths, look: Look, right_from: int = 1, size: float = 8.5):
         ('LINEBELOW', (0, 0), (-1, -1), 0.3, colors.HexColor('#E2E8F0')),
         ('ALIGN', (right_from, 0), (-1, -1), 'RIGHT'), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('LEFTPADDING', (0, 0), (-1, -1), 6), ('RIGHTPADDING', (0, 0), (-1, -1), 6),
-        ('TOPPADDING', (0, 0), (-1, -1), 5), ('BOTTOMPADDING', (0, 0), (-1, -1), 5)]))
+        ('TOPPADDING', (0, 0), (-1, -1), 2 if look.compact else 5), ('BOTTOMPADDING', (0, 0), (-1, -1), 2 if look.compact else 5)]))
     return t
 
 
@@ -171,7 +173,7 @@ def _totals(rows: list[tuple[str, str]], look: Look, *, strong_last: bool = True
     t = Table([[k, v] for k, v in rows], colWidths=[200, 120], hAlign='RIGHT')
     style = [('FONTSIZE', (0, 0), (-1, -1), 9), ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
              ('LINEBELOW', (0, 0), (-1, -2), 0.3, colors.HexColor('#E2E8F0')),
-             ('TOPPADDING', (0, 0), (-1, -1), 4), ('BOTTOMPADDING', (0, 0), (-1, -1), 4)]
+             ('TOPPADDING', (0, 0), (-1, -1), 2 if look.compact else 4), ('BOTTOMPADDING', (0, 0), (-1, -1), 2 if look.compact else 4)]
     for i in highlight:
         style += [('BACKGROUND', (0, i), (-1, i), look.colour), ('TEXTCOLOR', (0, i), (-1, i), look.on_colour),
                   ('FONTNAME', (0, i), (-1, i), 'Helvetica-Bold')]
@@ -471,6 +473,36 @@ def render_quote(data: dict, look: Look) -> bytes:
     return _build(story, look, f"Quotation {data['quote_number']}")
 
 
+def render_client_statement(data: dict, look: Look) -> bytes:
+    """Client statement of account: what is owed, every invoice with its balance, and unused retainers."""
+    st = _styles(look)
+    client = data['client']
+    story = _header(look, st, 'STATEMENT', '', None)
+    lines = [client['name']] + ([f"GSTIN: {client['gstin']}"] if client.get('gstin') else [])
+    story += [_Gap(10), _info_boxes(st, 'Statement for', lines,
+                                    [('Open receivable', rs(data.get('receivable_paise', 0))),
+                                     ('Unused retainers', rs(data.get('unallocated_advance_paise', 0)))], look), _Gap(10)]
+    story.append(_p('Invoices', st['h']))
+    invoices = data.get('invoices') or []
+    if invoices:
+        rows = [['Invoice', 'Date', 'Due date', 'Total', 'Still owed']]
+        for inv in invoices:
+            rows.append([xe_short(inv['invoice_number'], 32), str(inv.get('invoice_date') or '-'), str(inv.get('due_date') or '-'),
+                         rs(inv['total_paise']), rs(inv['owed_paise'])])
+        story.append(_grid(rows, [150, 80, 80, 105, 108], look, right_from=3))
+    else:
+        story.append(_p('No invoices recorded.', st['n']))
+    advances = data.get('advances') or []
+    if advances:
+        story.append(_p('Retainers', st['h']))
+        rows = [['Reference', 'Date', 'Amount', 'Still available']]
+        for adv in advances:
+            rows.append([xe_short(adv['reference'], 36), str(adv.get('receipt_date') or '-'), rs(adv['amount_paise']), rs(adv['remaining_paise'])])
+        story.append(_grid(rows, [200, 90, 115, 118], look, right_from=2))
+    story += [_Gap(12), _p('Please tell us if any entry looks wrong.', st['note'])]
+    return _build(story, look, f"Statement {client['name']}")
+
+
 # ---- fictional sample data, used by Settings -> "Preview" ------------------------------------------------------
 
 def _sample_history(total: int, parts: list[int]) -> dict:
@@ -483,7 +515,7 @@ def _sample_history(total: int, parts: list[int]) -> dict:
 
 def sample_pdf(doc_type: str, brand: dict, *, with_payments: bool = False) -> bytes:
     """A made-up document wearing the saved brand, so the owner can see the look before using it for real."""
-    look = Look(brand, 'Sample Studio Pvt Ltd', '29ABCDE1234F1Z5')
+    look = Look(brand, 'Sample Studio Pvt Ltd', '29ABCDE1234F1Z5', doc_type)
     if doc_type == 'sales_invoice':
         line = {'description': 'Concept design - Sample Villa', 'sac_hsn': '998321', 'quantity': 1, 'rate_paise': 50_000_00,
                 'taxable_paise': 50_000_00, 'cgst_paise': 4_500_00, 'sgst_paise': 4_500_00, 'igst_paise': 0, 'line_total_paise': 59_000_00}
@@ -535,6 +567,11 @@ def sample_pdf(doc_type: str, brand: dict, *, with_payments: bool = False) -> by
                 'lines': [{'description': 'Concept design', 'sac_hsn': '998321', 'quantity': 1, 'rate_paise': 50_000_00,
                            'line_total_paise': 59_000_00}]}
         return render_quote(data, look)
+    if doc_type == 'client_statement':
+        data = {'client': {'name': 'Sample Client', 'gstin': '29AAAAA0000A1Z5'}, 'receivable_paise': 24_000_00, 'unallocated_advance_paise': 5_000_00,
+                'invoices': [{'invoice_number': 'SAMPLE-001', 'invoice_date': '2026-01-10', 'due_date': '2026-02-09', 'total_paise': 59_000_00, 'owed_paise': 24_000_00}],
+                'advances': [{'reference': 'RET-01', 'receipt_date': '2026-01-02', 'amount_paise': 10_000_00, 'remaining_paise': 5_000_00}]}
+        return render_client_statement(data, look)
     raise ValueError('Unknown document type.')
 
 
@@ -546,5 +583,6 @@ DOCUMENT_TYPES = (
     ('payment_receipt', 'Payment receipt', 'Client receipt: amount received, how, and what is still owed on the invoice.'),
     ('credit_note', 'Credit note', 'Credit to a client: reason, GST and the invoice it relates to.'),
     ('quote', 'Quotation', 'Offer to a client: items, GST, validity date and an accepted badge.'),
+    ('client_statement', 'Client statement', 'Account statement for a client: what is owed, every invoice, and unused retainers.'),
     ('vendor_statement', 'Vendor statement', 'Balance and ageing, every bill and the recent payments.'),
 )

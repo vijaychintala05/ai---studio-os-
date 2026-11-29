@@ -74,7 +74,7 @@ function dpPaintActions(root, ctx) {
       `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.${isBill ? '' : ' To record client TDS, use Receipts.'}</p>` +
       `<div><button type="submit" class="btn btn-primary btn-sm">Send for approval</button></div></form></details>`
     : '';
-  root.querySelector('[data-dp-actions]').innerHTML =
+  root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the vendor' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
       `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay;
 }
@@ -100,6 +100,27 @@ async function dpSubmitPay(form) {
   refresh();
 }
 
+/* "Copy as new draft": opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until the
+   person sends the copy for approval, like any other bill or invoice. */
+async function dpCopyAsNew(kind, id) {
+  dpClose();
+  if (kind === 'bill') {
+    const tpl = await api(`${DP_KINDS.bill.root}/${Number(id)}/copy-template`);
+    state.bk.billCopy = tpl;
+    state.bk.activePanel = 'bill';
+    state.bk.billPrefillVendor = tpl.supplier_id;
+    state.bk.billOpts = state.bk.billOpts || await api('/api/books/bill-options');
+    switchView('books');
+    render();
+    return;
+  }
+  const book = salesBook();
+  book.tab = 'invoices';
+  book.form = {type: 'invoice', id: null, copyId: Number(id), key: formRequestKey()};
+  switchView('sales');
+  render();
+}
+
 function dpClose() {
   const root = document.getElementById('dpSheet');
   if (!root) return;
@@ -120,7 +141,7 @@ async function dpOpen(opener) {
   root.innerHTML = `<div class="dp-backdrop" data-dp-close></div><section class="dp-sheet" role="dialog" aria-modal="true" aria-label="${esc(DP_KINDS[kind].name)} details">` +
     `<header class="dp-head"><h2>${esc(DP_KINDS[kind].name)} ${esc(opener.dataset.dpTitle || '')}</h2><button type="button" class="btn btn-secondary btn-sm" data-dp-close aria-label="Close">Close</button></header>` +
     `<div class="sr-only" role="status" aria-live="polite" data-dp-status></div><div data-dp-body><div class="loading">Loading…</div></div><div data-dp-actions></div>` +
-    `<footer class="dp-foot"><a class="btn btn-primary btn-sm" data-dp-pdf href="#" target="_blank" rel="noopener">Open PDF</a></footer></section>`;
+    `<footer class="dp-foot"><button type="button" class="btn btn-secondary btn-sm" data-dp-copy-new>Copy as new draft</button> <a class="btn btn-primary btn-sm" data-dp-pdf href="#" target="_blank" rel="noopener">Open PDF</a></footer></section>`;
   document.body.appendChild(root);
   root.querySelector('button[data-dp-close]').focus();
   try {
@@ -135,6 +156,11 @@ async function dpOpen(opener) {
 }
 
 document.addEventListener('click', e => {
+  const copyNew = e.target.closest('[data-dp-copy-new]');
+  const copyRoot = copyNew && copyNew.closest('#dpSheet');
+  if (copyRoot && copyRoot.dpCtx) { dpCopyAsNew(copyRoot.dpCtx.kind, copyRoot.dpCtx.id).catch(err => notify(err.message, true)); return; }
+  const chatCopy = e.target.closest('[data-dp-chat-copy]');
+  if (chatCopy) { dpCopyAsNew(chatCopy.dataset.dpChatCopy, chatCopy.dataset.dpId).catch(err => notify(err.message, true)); return; }
   const opener = e.target.closest('[data-dp-open]');
   if (opener) { e.preventDefault(); dpOpen(opener); return; }
   if (e.target.closest('[data-dp-close]')) dpClose();

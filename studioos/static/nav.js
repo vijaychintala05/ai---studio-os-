@@ -43,6 +43,7 @@ const NAV_SECTIONS = [
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
     {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
+    {view: 'monthend', label: 'Month-end checklist', need: 'books', inside: 'bankfeed', words: 'close month end checklist unmatched overdue balance'},
     {view: 'moneyfiles', label: 'Attachments', need: 'books', words: 'receipts proof files bill documents attach', inside: 'bankfeed'},
     {view: 'periodclose', label: 'Period close', need: 'books', words: 'lock month close legal hold gst registration', inside: 'bankfeed'},
     {view: 'findetail', label: 'Stock and purchases', need: 'books', words: 'inventory goods receipt material issue project cost purchase path supplier invoice', inside: 'bankfeed'},

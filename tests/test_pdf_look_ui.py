@@ -40,7 +40,7 @@ replies['/api/settings/pdf-branding'] = {...replies['/api/settings/pdf-branding'
 })();
 """)
     assert got['first'] == {'display_name': 'New Name', 'address': 'A', 'contact': 'c', 'footer': 'f',
-                            'colour': '#112233', 'show_payments_default': True}
+                            'colour': '#112233', 'show_payments_default': True, 'styles': {}}
     assert got['second']['logo_png_base64'] == 'QUJD'
 
 

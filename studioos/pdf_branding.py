@@ -32,7 +32,11 @@ MAX_LOGO_EDGE = 400                # stored logo is shrunk to fit this many pixe
 TEXT_LIMITS = {'display_name': 120, 'address': 300, 'contact': 160, 'footer': 200}
 _COLOUR = re.compile(r'#[0-9A-Fa-f]{6}')
 
+DOC_KEYS = ('sales_invoice', 'supplier_bill', 'purchase_order', 'payment_voucher', 'payment_receipt', 'credit_note', 'quote',
+            'client_statement', 'vendor_statement')
+STYLES = ('standard', 'compact')
 DEFAULT_BRAND = {
+    'styles': {},
     'display_name': '', 'address': '', 'contact': '', 'footer': '',
     'colour': DEFAULT_COLOUR, 'logo_png_base64': '',
     'show_payments_default': False,
@@ -57,6 +61,8 @@ def load_brand(db: Session | None) -> dict:
             if isinstance(saved.get('logo_png_base64'), str):
                 brand['logo_png_base64'] = saved['logo_png_base64']
             brand['show_payments_default'] = saved.get('show_payments_default') is True
+            if isinstance(saved.get('styles'), dict):
+                brand['styles'] = {k: v for k, v in saved['styles'].items() if k in DOC_KEYS and v in STYLES}
     return brand
 
 
@@ -110,6 +116,11 @@ def save_brand(db: Session, data: dict) -> dict:
         brand['colour'] = colour.upper()
     if 'logo_png_base64' in data and data['logo_png_base64'] is not None:
         brand['logo_png_base64'] = clean_logo(str(data['logo_png_base64']))
+    if data.get('styles') is not None:
+        styles = data['styles']
+        if not isinstance(styles, dict) or any(k not in DOC_KEYS or v not in STYLES for k, v in styles.items()):
+            raise ValueError('Each layout style must be Standard or Compact, for a document that exists.')
+        brand['styles'] = {k: v for k, v in styles.items() if v != 'standard'}
     if data.get('show_payments_default') is not None:
         brand['show_payments_default'] = bool(data['show_payments_default'])
     row = db.get(Config, BRAND_KEY)
