@@ -113,3 +113,12 @@ console.log(JSON.stringify({
     assert '/api/books/payments/5/pdf' in got['billPay'] and 'Voucher PDF' in got['billPay']
     assert '/api/sales/receipts/5/pdf' in got['invReceipt'] and '/api/sales/credit-notes/5/pdf' in got['invCredit']
     assert got['tds'] == got['reversed'] == got['billCredit'] == ''
+
+
+def test_details_sheet_keeps_keyboard_and_screen_reader_users_inside():
+    """Found with a real browser: focus must land on the Close button (not the backdrop) and Tab must stay in the sheet."""
+    js = (STATIC / 'docpreview.js').read_text(encoding='utf-8')
+    assert "querySelector('button[data-dp-close]').focus()" in js         # the backdrop also carries data-dp-close
+    assert "e.key !== 'Tab'" in js and 'e.shiftKey' in js                  # focus trap
+    assert 'role="status" aria-live="polite" data-dp-status' in js         # spoken summary on load and on toggle
+    assert 'role="switch"' in js and 'aria-modal="true"' in js

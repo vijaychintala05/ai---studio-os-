@@ -49,6 +49,7 @@ function dpPaint(root, ctx) {
     `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` +
     `<label class="dp-switch"><input type="checkbox" role="switch" data-dp-toggle${on ? ' checked' : ''}><span class="dp-track" aria-hidden="true"></span>` +
     `<span>Show payment history on the PDF</span></label>` + (on ? dpRows(h, ctx.kind) : '');
+  root.querySelector('[data-dp-status]').textContent = `${dpPartWords(h)}. Still owed ${dpRs(h.owed_paise)}. Payment history on the PDF is ${on ? 'on' : 'off'}.`;
   const link = root.querySelector('[data-dp-pdf]');
   link.href = `${dpBase(ctx.kind, ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
 }
@@ -118,10 +119,10 @@ async function dpOpen(opener) {
   root.dpOpener = opener;
   root.innerHTML = `<div class="dp-backdrop" data-dp-close></div><section class="dp-sheet" role="dialog" aria-modal="true" aria-label="${esc(DP_KINDS[kind].name)} details">` +
     `<header class="dp-head"><h2>${esc(DP_KINDS[kind].name)} ${esc(opener.dataset.dpTitle || '')}</h2><button type="button" class="btn btn-secondary btn-sm" data-dp-close aria-label="Close">Close</button></header>` +
-    `<div data-dp-body><div class="loading">Loading…</div></div><div data-dp-actions></div>` +
+    `<div class="sr-only" role="status" aria-live="polite" data-dp-status></div><div data-dp-body><div class="loading">Loading…</div></div><div data-dp-actions></div>` +
     `<footer class="dp-foot"><a class="btn btn-primary btn-sm" data-dp-pdf href="#" target="_blank" rel="noopener">Open PDF</a></footer></section>`;
   document.body.appendChild(root);
-  root.querySelector('[data-dp-close]').focus();
+  root.querySelector('button[data-dp-close]').focus();
   try {
     ctx.history = await api(`${dpBase(kind, ctx.id)}/payment-history`);
     ctx.showPayments = !!ctx.history.show_by_default;
@@ -168,4 +169,17 @@ document.addEventListener('click', e => {
   else notify('Copying is not available in this browser.', true);
 });
 
-document.addEventListener('keydown', e => { if (e.key === 'Escape') dpClose(); });
+/* Escape closes the sheet; Tab and Shift+Tab stay inside it while it is open. */
+document.addEventListener('keydown', e => {
+  const root = document.getElementById('dpSheet');
+  if (!root) return;
+  if (e.key === 'Escape') { dpClose(); return; }
+  if (e.key !== 'Tab') return;
+  const items = [...root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')]
+    .filter(el => el.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (!root.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});

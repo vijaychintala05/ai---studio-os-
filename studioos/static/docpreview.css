@@ -25,4 +25,4 @@
 .pl-logo-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .pl-logo{max-width:180px;max-height:64px;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}
 .pl-colour{width:72px;height:40px;padding:2px}
-@media (max-width:740px){.dp-sheet{width:100%}.dp-facts{grid-template-columns:1fr}}
+@media (max-width:740px){.dp-sheet{width:100%}.dp-facts{gap:6px}.dp-facts div{padding:8px 6px}.dp-facts dd{font-size:14px}}
