@@ -98,12 +98,39 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/graph/reports/\{key\}/export\.csv$', NEVER, 'A file download from the report screen.'),
     (r'^GET /api/universal/saved-views/\{key\}/export\.csv$', NEVER, 'A file download from the screen.'),
 
-    # ---- later: planned phases of CHAT_EVERYTHING_PLAN.md --------------------------------------------------------------
-    (r'^\w+ /api/sales/.*$', LATER, 2),
-    (r'^\w+ /api/books/reports/.*$', LATER, 4),
-    (r'^\w+ /api/(tax-rules|period).*$', LATER, 4),
-    (r'^\w+ /api/finance-ledger/(trial-balance|general-ledger|integrity|closed-periods|journals|payables|project-costs).*$', LATER, 4),
-    (r'^\w+ /api/(books|finance-ledger|petty-cash|reimbursements|site-expenses|payments|costs)(/.*)?$', LATER, 3),
+    # ---- ready: Package 2 (Sales) ----------------------------------------------------------------------------------
+    (r'^GET /api/sales/(summary|options)$', READY, 'sales_summary'),
+    (r'^GET /api/sales/quotes$', READY, 'sales_quotes_list'),
+    (r'^GET /api/sales/unbilled-expenses$', READY, 'sales_unbilled_expenses'),
+    (r'^GET /api/sales/clients/\{client_id\}/statement$', READY, 'open_client_statement'),
+    (r'^POST /api/sales/quotes(/\{quote_id\}/accept)?$', READY, 'draft_sales_quote'),
+    (r'^POST /api/sales/invoices$', READY, 'draft_sales_invoice'),
+    (r'^POST /api/sales/(credit-notes|vendor-credits)$', READY, 'draft_sales_credit_note'),
+    (r'^POST /api/sales/advances(/allocate)?$', READY, 'draft_sales_advance'),
+    # ---- ready: Package 3 (Purchases & banking) --------------------------------------------------------------------
+    (r'^GET /api/books/(bills-due|home|banks/\{bank_id\}/brs)$', READY, 'books_bills_due'),
+    (r'^GET /api/books/projects/\{project_id\}/accounting$', READY, 'books_project_accounting'),
+    (r'^POST /api/books/(manual-journals|transfers|accounts(/update)?|account-budgets|recurring|bills/allocate|bank-unreconcile)$', READY, 'books_journal_or_transfer_draft'),
+    (r'^GET /api/books/parties/\{party_id\}$', READY, 'books_ledger_query'),
+    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|chart|entities|inventory/po|paid-through|reversals|staff-claims|text-entries)(/.*)?$', READY, 'books_ledger_query'),
+    (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),
+    (r'^(GET /api/costs|(GET|POST) /api/payments)$', READY, 'costs_and_payments'),
+    (r'^(POST /api/costs/\{cost_id\}/(approve|correct|reject)|PATCH /api/costs/\{cost_id\}/recognize|POST /api/payments/\{payment_id\}/(approve|reject|reverse))$', READY, 'cost_payment_review'),
+    (r'^(GET /api/petty-cash/mine|POST /api/petty-cash/proposals|GET /api/reimbursements/mine)$', READY, 'my_petty_cash_and_claims'),
+    (r'^POST /api/site-expenses$', READY, 'site_expense_draft'),
+    # ---- ready: Package 4 (Reports & tax) --------------------------------------------------------------------------
+    (r'^GET /api/books/reports/(ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|pnl|project-profitability|tds-register|trial-balance)$', READY, 'books_reports'),
+    (r'^GET /api/period/(holds|tax-profiles)$', READY, 'books_reports'),
+    (r'^GET /api/(period/(check|locks)|tax-rules(/resolve)?)$', READY, 'period_and_tax_read'),
+    (r'^POST /api/(period|tax-rules)/propose$', READY, 'period_and_tax_draft'),
+    (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|payables|project-costs|trial-balance)(/.*)?$', READY, 'ledger_reports'),
+    # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
+    (r'^POST /api/books/(tax/settings|bank-rules)$', LINK, 'books'),
+    # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------
+    (r'^GET /api/(books/(bill-options|journal-options|attachments)|site-expenses/options)$', NEVER, 'Form option list or attachment list used by the screen.'),
+    (r'^POST /api/books/tax/preview$', NEVER, 'Live tax preview used by the form on the screen.'),
+    (r'^(GET|PUT|POST) /api/finance-ledger/(entry-form|legacy-expenses|chart-ideas|standards|purchase-path)/.*$', NEVER, 'Screen-only setup or form helper.'),
+    # ---- later: planned phases of CHAT_EVERYTHING_PLAN.md ----------------------------------------------------------
     (r'^\w+ /api/(projects|tasks|time|work|work-queue|site-reports|documents|budgets|home|rhythm|waiting)(/.*)?$', LATER, 5),
     (r'^\w+ /api/(tickets|approvals|my-approval-rights|portal|new-types|universal|graph|views|viewspecs|record-types|restructure|improve|intake|schema-suggestions|form-fields|ai)(/.*)?$', LATER, 6),
 )

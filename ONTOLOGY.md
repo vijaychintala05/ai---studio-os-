@@ -131,6 +131,26 @@ Rules every action follows:
 | `copy_document` | screen | admin, manager, accounts | A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval. |
 | `record_client_receipt` | draft | admin, manager, accounts | Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved. |
 | `go_to_screen` | screen | everyone with a screen role (the link is shown only if the role may open the screen) | A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these. |
+| `sales_summary` | Sales summary | read | admin, manager, accounts | Total invoiced, received, and still owed across posted client invoices. |
+| `sales_quotes_list` | List quotations | read | admin, manager, accounts | Lists recent client quotations with their status and totals. |
+| `sales_unbilled_expenses` | Unbilled expenses | read | admin, manager, accounts | Lists recent billable expenses that can be added to a client invoice. |
+| `draft_sales_quote` | Draft or accept a quotation | draft | admin, manager, accounts | Drafts a new client quotation or accepts an existing quotation for approval. |
+| `draft_sales_invoice` | Draft a sales invoice | draft | admin, manager, accounts | Drafts a client tax invoice for approval. Nothing posts until approved. |
+| `draft_sales_credit_note` | Draft a credit note or vendor credit | draft | admin, manager, accounts | Drafts a client credit note or supplier vendor credit for approval. |
+| `draft_sales_advance` | Draft or allocate a client advance | draft | admin, manager, accounts | Drafts a client retainer/advance or allocates an existing advance against an invoice. |
+| `books_bills_due` | Bills due and Books home | read | admin, accounts | Summarises overdue bills, bills due this week, and bank reconciliation status. |
+| `books_project_accounting` | Project accounting summary | read | admin, manager, accounts | Shows recorded expenses and accounting totals for a project you can access. |
+| `books_journal_or_transfer_draft` | Draft a Books entry | draft | admin, manager, accounts | Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval. |
+| `books_ledger_query` | Ledger and contact lookup | read | any signed-in user | Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role. |
+| `books_ledger_draft` | Draft a ledger or bank reconciliation entry | draft | any signed-in user | Drafts a finance-ledger proposal or bank reconciliation match for approval. |
+| `costs_and_payments` | View or draft costs and payments | draft | admin, manager, accounts | Lists recorded costs and payments or drafts a new payment for approval. |
+| `cost_payment_review` | Review or reverse a cost or payment | draft | admin, manager | Drafts an approval, correction, rejection, or reversal for a cost or payment. |
+| `my_petty_cash_and_claims` | My petty cash and reimbursements | read | any signed-in user | Shows your petty cash balance and what the company owes you in reimbursements. |
+| `site_expense_draft` | Draft a site expense | draft | admin, manager, site_engineer | Drafts a site expense for approval (within the ₹5,000 site limit). |
+| `books_reports` | Financial and tax reports | read | admin, accounts | Summarises P&L, Balance Sheet, Cash Flow, Trial Balance, AR Ageing, GSTR-1/3B, TDS Register, and Project Profitability. |
+| `period_and_tax_read` | Period locks and tax rules | read | admin, manager, accounts | Checks period-close readiness, active period locks, and configured GST/TDS tax rules. |
+| `period_and_tax_draft` | Propose a period lock or tax rule change | draft | admin, accounts | Drafts a period close/lock or tax-rule change for approval. |
+| `ledger_reports` | Ledger reports and integrity | read | any signed-in user | Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role. |
 
 PDF look (logo, brand colour, company block, payment-history default, and a Standard or Compact layout style for each document) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
 
@@ -144,16 +164,16 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 31 | Chat can do it today. |
-| `link` | 37 | Sensitive screen: chat gives a link, never a change. |
-| `never` | 45 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
-| `later` | 269 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
+| `ready` | 110 | Chat can do it today. |
+| `link` | 39 | Sensitive screen: chat gives a link, never a change. |
+| `never` | 56 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
+| `later` | 177 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 
 | Phase | Area | Routes still to do |
 | --- | --- | --- |
-| 2 | Sales | 12 |
-| 3 | Purchases and banking | 55 |
-| 4 | Reports and tax | 25 |
+| 2 | Sales | 0 |
+| 3 | Purchases and banking | 0 |
+| 4 | Reports and tax | 0 |
 | 5 | Projects and work | 41 |
 | 6 | People, approvals and records | 136 |
 | 7 | Sweep | 0 |

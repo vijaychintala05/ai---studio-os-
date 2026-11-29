@@ -178,3 +178,41 @@ def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(a
     block = text.split('Chat actions for this user')[0]
     assert len(block) <= REFERENCE_CAP + 400                                # record types stay capped
     assert ontology_prompt({}, lambda value: value) == '' and ontology_prompt(None, lambda value: value) == ''
+
+def test_packages_2_to_4_allowed_and_forbidden_roles(admin):
+    _seed_invoice(admin, invoice_no='INV-P24-01')
+
+    # Package 2: Sales summary & quotations (FINANCE_WRITE)
+    r_sales = say(admin, 'show sales summary')
+    assert 'sales summary' in r_sales['reply'].lower() and 'posted invoice' in r_sales['reply'].lower()
+    r_quotes = say(admin, 'list quotations')
+    assert 'quotation' in r_quotes['reply'].lower()
+
+    # Package 3: Bills due (BOOKS_ROLES = admin, accounts) & My petty cash (any signed-in user)
+    r_due = say(admin, 'show bills due')
+    assert 'bills due' in r_due['reply'].lower()
+    r_pc = say(admin, 'show my petty cash')
+    assert 'petty cash' in r_pc['reply'].lower()
+
+    # Package 4: Reports (BOOKS_ROLES) & Period/Tax (FINANCE_WRITE)
+    r_pnl = say(admin, 'show profit and loss')
+    assert 'profit & loss' in r_pnl['reply'].lower()
+    r_tb = say(admin, 'show trial balance')
+    assert 'trial balance' in r_tb['reply'].lower()
+    r_pt = say(admin, 'show period locks and tax rules')
+    assert 'period locks' in r_pt['reply'].lower()
+
+    # Forbidden role check: viewer cannot access sales summary, bills due, or P&L (no links, no amounts leaked)
+    viewer, _ = staff(admin, 'viewer.p24_forb', 'viewer')
+    try:
+        for phrase in ('show sales summary', 'show bills due', 'show profit and loss', 'show period locks and tax rules'):
+            r = say(viewer, phrase)
+            assert 'does not include' in r['reply'].lower(), (phrase, r)
+            assert links_of(r) == []
+            assert 'INV-P24-01' not in r['reply']
+        # Any signed-in user CAN check their own petty cash
+        r_vpc = say(viewer, 'show my petty cash')
+        assert 'petty cash' in r_vpc['reply'].lower()
+    finally:
+        viewer.close()
+
