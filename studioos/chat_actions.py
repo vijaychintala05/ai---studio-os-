@@ -37,6 +37,12 @@ ADMIN_ONLY = ('admin',)
 ACTIONS = (
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history.'},
+    {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates).'},
+    {'key': 'bill_payment_draft', 'label': 'Draft a bill payment', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a payment against a posted supplier bill for approval.'},
+    {'key': 'capabilities', 'label': 'What can you do', 'kind': 'read', 'roles': None,
+     'about': 'Lists what chat can do for the person asking, based on their role.'},
     {'key': 'open_statement', 'label': 'Open a vendor statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
      'about': 'Link to the statement PDF of a vendor (what is owed to them, bills and payments).'},
     {'key': 'open_client_statement', 'label': 'Open a client statement', 'kind': 'read', 'roles': FINANCE_WRITE,
@@ -64,6 +70,23 @@ ACTIONS = (
     {'key': 'go_to_screen', 'label': 'Go to a settings screen', 'kind': 'screen', 'roles': None,
      'about': 'A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these.'},
 )
+EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
+    'open_statement': 'open statement for Fictional Tile House',
+    'open_client_statement': 'open statement for Fictional Residency Client',
+    'payment_history': 'how much is still owed on bill B-12',
+    'overdue_invoices': 'show overdue invoices',
+    'remind_client': 'remind invoice INV-12',
+    'find_by_amount': 'find 1180',
+    'recurring_entries': 'show recurring entries',
+    'draft_recurring_entry': 'generate recurring Monthly Studio Rent',
+    'bank_lines': 'show unmatched bank lines',
+    'month_end': 'month end checklist',
+    'copy_document': 'copy bill B-12 as new',
+    'record_client_receipt': 'received 5000 on invoice INV-12 ref UTR123 into <bank name>',
+    'supplier_bill_draft': 'supplier bill from Fictional Tile House invoice T-9 for 12000 due 2026-12-30',
+    'bill_payment_draft': 'paid bill T-9 ref UTR55 from <bank name>',
+    'go_to_screen': 'change my logo and brand colour',
+    'capabilities': 'what can you do'}
 ACTION_KEYS = tuple(a['key'] for a in ACTIONS)
 # Taxonomy: governed names the AI must use instead of inventing its own (also listed in ONTOLOGY.md).
 PAYMENT_ROW_KINDS = ('payment', 'tds', 'advance', 'credit')
@@ -113,8 +136,23 @@ COPY_DOC = re.compile(r'^\s*(?:please\s+)?(?:copy|duplicate|clone|repeat|make (?
 
 def actions_for(user) -> list[dict]:
     """The actions this person may use (the list the AI is told about, and the one chat answers from)."""
-    return [{'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about']}
+    return [{'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about'], 'example': EXAMPLES.get(a['key'], '')}
             for a in ACTIONS if a['roles'] is None or (user is not None and user.role in a['roles'])]
+
+
+def legacy_for(user) -> list[dict]:
+    """The older chat intents (projects, tasks, costs, ...) this person may use. Asked of the real authorize_intent(), not copied."""
+    from types import SimpleNamespace
+    from .chat_coverage import LEGACY_INTENTS
+    from .main import authorize_intent
+    out = []
+    for intent, label in LEGACY_INTENTS.items():
+        try:
+            authorize_intent(SimpleNamespace(role=user.role), intent)
+        except HTTPException:
+            continue
+        out.append({'key': intent, 'label': label})
+    return out
 
 
 def screens_for(user) -> list[dict]:
@@ -430,6 +468,54 @@ def _copy_doc(db, user, match) -> dict:
                   [{'label': f'Copy {what} {ref} as new', 'kind': 'copy', 'what': what, 'id': record.id}])
 
 
+WHAT_CAN = re.compile(r'^\s*(?:please\s+)?(?:what can (?:you|i)(?: do| ask| say)?|what (?:do|can) you (?:do|know)|what are you able to do|'
+                      r'list (?:your |the )?(?:actions|abilities|commands)|show (?:me )?(?:what you can do|your abilities))\b', re.I)
+SECRET_PATTERNS = (
+    ('key', re.compile(r'\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}|\bAIza[0-9A-Za-z_-]{30,}')),
+    ('key', re.compile(r'\b(?:api[ _-]?key|secret|token)\s*(?:is|=|:)\s*\S{12,}', re.I)),
+    ('password', re.compile(r'\b(?:my\s+|the\s+|new\s+)?password\s*(?:is|=|:)\s*\S+', re.I)),
+    ('code', re.compile(r'\b(?:otp|2fa|two[- ]factor|verification|recovery|login)\s*(?:code|pin)?\s*(?:is|=|:)?\s*\d{6,8}\b', re.I)),
+)
+
+
+def secret_reply(user, message: str) -> dict | None:
+    """If a message has a password, API key or sign-in code in it, the reply to send INSTEAD of saving it.
+    The message is not stored: chat history is permanent, so a secret must never reach it."""
+    kind = next((k for k, pattern in SECRET_PATTERNS if pattern.search(message or '')), None)
+    if kind is None:
+        return None
+    if kind == 'key':
+        where = ('AI settings', 'settings', 'admin') 
+    else:
+        where = ('My account', 'account', None)
+    label, view, only = where
+    text = ('That looks like a ' + {'key': 'key or secret', 'password': 'password', 'code': 'sign-in code'}[kind] +
+            '. I did not save it, and please do not type these in chat. ')
+    if only and user.role != only:
+        return {'text': text + 'Ask the Admin to add it on the ' + label + ' screen.', 'links': []}
+    return {'text': text + f'Use the {label} screen instead.', 'links': [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}]}
+
+
+def _capabilities(db, user) -> dict:
+    mine = actions_for(user)
+    groups = {'read': 'Look things up or open them', 'draft': 'Draft for approval (nothing is saved until it is approved)',
+              'screen': 'Open a screen for you'}
+    lines = [f'Here is what I can do for you as {user.role.replace("_", " ")}:']
+    for kind, title in groups.items():
+        rows = [a for a in mine if a['kind'] == kind and a['key'] != 'capabilities']
+        if rows:
+            lines.append(f'\n{title}:')
+            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in rows]
+    older = legacy_for(user)
+    if older:
+        lines.append('\nAlso, in plain sentences: ' + ', '.join(x['label'].lower() for x in older) + '.')
+    screens = screens_for(user)
+    if screens:
+        lines.append('\nSettings are never changed from chat; I give you a button to: ' + ', '.join(x['label'] for x in screens) + '.')
+    lines.append('\nI only do what your role allows. For anything not listed, use its screen from the menu.')
+    return _reply('\n'.join(lines), [{'label': f'Open {x["label"]}', 'view': x['view'], 'kind': 'screen'} for x in screens][:3])
+
+
 def _screen_reply(db, user, message) -> dict | None:
     """Sensitive screens: a link for a person whose role may open them; never a change made from chat."""
     for key, view, label, roles, words in SCREENS:
@@ -492,7 +578,7 @@ def is_action_message(message: str) -> bool:
     """True when the message has the shape of one of the actions above (no database, no access check).
     The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
     msg = message.strip()
-    if (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
+    if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
             or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)):
         return True
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
@@ -506,6 +592,8 @@ def is_action_message(message: str) -> bool:
 def chat_action_reply(db, user, message: str, source_id: int):
     """None when the message is not one of these actions. Otherwise a reply dict {'text', 'links'} or a draft tuple."""
     msg = message.strip()
+    if WHAT_CAN.match(msg):
+        return _capabilities(db, user)
     m = OPEN_PDF.match(msg)
     if m:
         return _open_pdf(db, user, m, msg)

@@ -1093,6 +1093,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         session=ChatSession(id=sid,user_id=user.id,pending=None);db.add(session);db.flush()
     msg=v.message.strip()
     if not msg:raise HTTPException(400,'Empty message')
+    from .chat_actions import secret_reply
+    refused=secret_reply(user,msg)
+    if refused is not None:
+        db.rollback()    # chat history is permanent and chained, so a message holding a secret is answered but never stored
+        return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
     if v.project_id is not None:
         # The scope strip: a message that names no project is understood as being about the project in view. The person may only
