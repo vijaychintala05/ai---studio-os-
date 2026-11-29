@@ -16,14 +16,20 @@ from .db import (ApprovalTicket, ApprovalTicketItem, ChatSession, FinanceStandar
 from . import chart_of_accounts as coa
 from . import finance_text as T
 
+PO_WORDS = re.compile(r'^\s*(?:please\s+)?(?:raise|create|new|make|propose|issue|place|draft)\s+(?:an?\s+)?(?:new\s+)?(?:purchase order|po)\b', re.I)
+PO_NUMBER = re.compile(r'\b(?:po|purchase order)\s*(?:number|no\.?|#)\s*:?\s*([A-Za-z0-9][\w/-]*)', re.I)
+PAY_WORDS = re.compile(r'^\s*(?:please\s+)?(?:pay|paid|payment|make (?:a )?payment|record (?:a )?payment)\b', re.I)
+PAY_REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|cheque(?:\s*(?:no|number))?)\s*(?:no\.?|number|#)?\s*:?\s*([A-Za-z0-9][\w/-]*)', re.I)
 UNREGISTERED_PAYEE = re.compile(r'(?:;\s*)?\bno vendor\s*:\s*(?P<name>[^\r\n;]+)\s*$', re.I)
 
 
 # ------------------------------------------------------------------ from a sentence to drafts
 
 def _company(db: Session):
-    ids = sorted({x for (x,) in db.execute(select(FinanceStandardInstall.entity_id)).all()})
-    return ids
+    from .db import AccountingPolicy
+    ids = {x for (x,) in db.execute(select(FinanceStandardInstall.entity_id)).all()}
+    ids |= {x for (x,) in db.execute(select(AccountingPolicy.entity_id)).all()}
+    return sorted(ids)
 
 
 def chat_turn(db: Session, session, user, original, msg: str):
@@ -40,14 +46,20 @@ def chat_turn(db: Session, session, user, original, msg: str):
     if len(companies) > 1:
         return None   # several companies: entries are made from the Ledger screen, where the company is chosen
     entity_id = companies[0]
-    recipes = {r.key: r for r in coa.recipes(db, entity_id)}
-    if not recipes:
-        return None
     from .main import project_data
     allowed = visible_project_ids(db, user)
     projects = filter_projects(project_data(db), allowed)
     entry_text = UNREGISTERED_PAYEE.sub('', msg).strip()
     slots = T.read_entry(entry_text, [p['name'] for p in projects], coa.local_today())
+    if PO_WORDS.match(msg):
+        return _purchase_order_chat(db, session, original, msg, entity_id, slots, projects)
+    if PAY_WORDS.match(msg):
+        paid = _bill_payment_chat(db, session, user, original, msg, entity_id, slots)
+        if paid is not None:
+            return paid
+    recipes = {r.key: r for r in coa.recipes(db, entity_id)}
+    if not recipes:
+        return None
     chosen = T.choose_recipe([r.definition for r in recipes.values()], msg, slots)
     if 'expense' in recipes and re.match(r'^\s*record (?:an? )?expense\b', msg, re.I):
         chosen = recipes['expense'].definition
@@ -73,6 +85,78 @@ def chat_turn(db: Session, session, user, original, msg: str):
     item.field_evidence = marks
     db.commit()
     return {'text': summary(db, item), 'item': item}
+
+
+def _vendor_in(db: Session, msg: str):
+    """Return the registered vendor whose name appears in the sentence (longest match wins)."""
+    from .db import Party
+    low = msg.casefold()
+    names = sorted(db.scalars(select(Party).where(Party.kind == 'vendor', Party.deleted_at.is_(None))).all(), key=lambda p: -len(p.name))
+    return next((p for p in names if p.name.casefold() in low), None)
+
+
+def _purchase_order_chat(db: Session, session, original, msg: str, entity_id: int, slots: dict, projects: list[dict]):
+    """Start a Books purchase order draft (finance_po) from a plain-English chat message."""
+    from .chat_forms import next_po_number
+    from .tickets import add_proposal
+    vendor = _vendor_in(db, msg)
+    project = slots.get('project')
+    number = PO_NUMBER.search(msg)
+    data = {'entity_id': entity_id, 'po_number': number.group(1) if number else next_po_number(db, entity_id)}
+    if vendor:
+        data['supplier_id'] = vendor.id
+    project_id = next((p['id'] for p in projects if p['name'] == project), None)
+    if project_id:
+        data['project_id'] = project_id
+    if type(slots.get('amount')) is int:
+        data['amount_paise'] = slots['amount']
+    _, item = add_proposal(db, session, 'finance_po', data, original.id, provider='rules')
+    if not number:
+        item.field_evidence = {**(item.field_evidence or {}), 'po_number': {'marker': 'guessed', 'source_words': 'the next free number'}}
+    db.commit()
+    return {
+        'text': 'I started the purchase order. Fill in what is missing below, or tell me, for example “vendor Fictional Tile House, project Villa 35, amount 21000”.',
+        'item': item,
+    }
+
+
+def _bill_payment_chat(db: Session, session, user, original, msg: str, entity_id: int, slots: dict):
+    """Start a Books supplier bill payment draft when the named vendor has an unpaid bill."""
+    from .chat_forms import open_bills
+    from .paid_through import list_accounts
+    from .tickets import add_proposal
+    vendor = _vendor_in(db, msg)
+    if vendor is None:
+        return None
+    direct = [b for b in open_bills(db, entity_id, True) if b['supplier_id'] == vendor.id]
+    against_po = [b for b in open_bills(db, entity_id, False) if b['supplier_id'] == vendor.id]
+    if not direct and not against_po:
+        return None
+    use_direct = bool(direct)
+    bills = direct if use_direct else against_po
+    data = {
+        'payment_date': slots.get('date') or coa.local_today().isoformat(),
+        'idempotency_key': f'chat-pay:{session.id}:{original.id}'[:120],
+    }
+    if len(bills) == 1:
+        data['bill_id'] = bills[0]['id']
+    amount = slots.get('amount') if type(slots.get('amount')) is int else (bills[0]['owed_paise'] if len(bills) == 1 else None)
+    if amount:
+        data['amount_paise'] = amount
+    kind = 'bank' if re.search(r'\b(?:bank|upi|neft|rtgs|imps|transfer|cheque)\b', msg, re.I) else 'cash' if re.search(r'\bcash\b', msg, re.I) else None
+    paying = [a for a in list_accounts(db, entity_id, user) if kind and a.get('kind') == kind]
+    if len(paying) == 1:
+        data['paid_through_id'] = paying[0]['id']
+    ref = PAY_REFERENCE.search(msg)
+    if ref:
+        data['payment_reference'] = ref.group(1)
+    _, item = add_proposal(db, session, 'finance_direct_bill_payment' if use_direct else 'finance_payment', data, original.id, provider='rules')
+    db.commit()
+    more = f' {vendor.name} has {len(bills)} unpaid bills: choose the one you are paying below.' if len(bills) > 1 else ''
+    return {
+        'text': f'I started the payment to {vendor.name}.{more} Check the amount, account and reference, or tell me, for example “paid through cash, reference UTR123”.',
+        'item': item,
+    }
 
 
 def _direct_expense_chat(db, session, user, original, message, entity_id, slots, project_id):

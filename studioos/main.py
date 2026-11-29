@@ -982,6 +982,32 @@ def _update_preview_from_chat(db, session, user, msg, original):
     if not ticket or ticket.status in ('committed','reversed'):return None
     items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id).order_by(ApprovalTicketItem.id.desc())).all()
     if not items:return None
+    from . import chat_forms
+    rows=filter_projects(project_data(db),visible_project_ids(db,user))
+    for item in items:
+        if item.status!='pending' or item.item_type not in chat_forms.CHAT_PO_PAYMENT_TYPES:continue
+        patch=chat_forms.patch_from_text(db,user,item,msg,rows)
+        if not patch:continue
+        if patch['changes']:
+            _lock_chat_draft(db,item)
+            old=dict(item.after_data or {})
+            check_proposal_access(db,user,item.item_type,patch['after'])
+            if item.item_type in BOOKS_BILL_PAYMENT_KINDS and not chat_forms.missing_labels(item.item_type, patch['after']):
+                _validate_edited_bill_payment(db, ticket, item, patch['after'])
+            item.after_data=patch['after'];item.status='pending';item.decided_by=None;item.last_edited_by=user.id
+            evidence=dict(item.field_evidence or {})
+            for key in patch['changes']:
+                evidence[key]={'marker':'sourced','source_words':msg[:200]}
+            item.field_evidence=evidence
+            item.flags=review_flags(db,item.item_type,item.after_data,exclude_id=item.id)
+            add_audit(db,'ticket_item_edited','ticket',ticket.id,f'Edited {item.item_type} draft fields via chat: {", ".join(patch["changes"])}',actor=user.username)
+            db.commit()
+        parts=[]
+        if patch['changes']:
+            parts.append('Updated ' + ', '.join(patch['labels'][k] for k in patch['changes']) + ' on the draft.')
+        if patch['errors']:
+            parts.append(' '.join(patch['errors']))
+        return _preview_reply(db, session, ' '.join(parts) or 'Draft checked.', item=item)
     patterns=(
        (('client_phone','phone'),r'\b(?:phone|mobile|number)\s*(?:is|to|:)\s*(?:\+?91[ -]?)?([6-9]\d{9})\b'),
        (('amount_paise',),r'\b(?:amount|cost|price)\s*(?:is|should be|to|:)\s*(₹?\s*[\d,.]+\s*(?:lakh|lac|k|cr)?)\b'),
@@ -1614,6 +1640,9 @@ def chat_card(db,user,ticket):
                          'marker':((item.get('field_evidence') or {}).get(k) or {}).get('marker') or ('missing' if after.get(k) in (None,'') else 'guessed'),
                          'source':((item.get('field_evidence') or {}).get(k) or {}).get('source_words')}
                         for k in chat_ux.ordered_fields(after)]
+        if item['item_type'] in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
+            from . import chat_forms
+            item['fields'] = chat_forms.merge(db, user, item, item['fields'], filter_projects(project_data(db), visible_project_ids(db, user)))
         if item['item_type'] == 'finance_expense':
             from .books_chat import expense_card_fields, is_ask_expense
 

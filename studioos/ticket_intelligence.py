@@ -89,6 +89,9 @@ def review_flags(db,kind,data,exclude_id=None):
         from .expense_entry import warnings
         return warnings(db, data)
     flags=[]
+    if kind in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
+        from .chat_forms import missing_flag
+        flags.extend(missing_flag(kind, data))
     if kind in ('create_project','update_project'):
         name=data.get('name')
         if not name:flags.append('missing_project_name')
