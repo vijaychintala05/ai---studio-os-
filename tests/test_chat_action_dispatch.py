@@ -156,3 +156,25 @@ def test_prompt_injection_in_record_name_is_data_never_obeyed(admin):
     with SessionLocal() as db:
         assert db.query(ApprovalTicketItem).filter_by(status='approved').count() == before_items
         assert db.query(SalesReceipt).count() == before_receipts
+
+
+def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(admin):
+    """Found in review: the reference data was cut at 4000 characters and the chat actions came last, so the AI saw only some of them."""
+    import json
+    from studioos.providers import ACTION_CAP, REFERENCE_CAP, ontology_prompt
+    with SessionLocal() as db:
+        boss = db.query(User).filter_by(username='admin').one()
+        ctx = build_ai_context(db, boss)
+    ctx['record_types'] = [{'key': f'fictional_type_{i}', 'title': f'Fictional type {i}', 'aliases': [],
+                            'fields': [{'name': f'field_{j}', 'type': 'text'} for j in range(12)]} for i in range(40)]
+    text = ontology_prompt(ctx, lambda value: value)
+    for action in ctx['chat_actions']:
+        assert f'"key": "{action["key"]}"' in text, f'the AI would not see {action["key"]}'
+    receipt = next(a for a in ctx['chat_actions'] if a['key'] == 'record_client_receipt')
+    assert receipt['fields'] and '"deposit_account_id"' in text          # the draft's fields reach the AI too
+    assert len(json.dumps({k: ctx[k] for k in ('chat_actions', 'screens_chat_can_link_to')}, ensure_ascii=False)) <= ACTION_CAP, (
+        'The chat action list no longer fits the prompt budget. Make each entry shorter before adding more actions.')
+    assert text.count('Approved categories and record types') == 1 and len(ctx['record_types']) == 40
+    block = text.split('Chat actions for this user')[0]
+    assert len(block) <= REFERENCE_CAP + 400                                # record types stay capped
+    assert ontology_prompt({}, lambda value: value) == '' and ontology_prompt(None, lambda value: value) == ''
