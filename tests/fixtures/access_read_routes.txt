@@ -129,11 +129,14 @@
 /api/rhythm/mine
 /api/rhythm/projects
 /api/sales/clients/{client_id}/statement
+/api/sales/credit-notes/{note_id}/pdf
 /api/sales/invoices
 /api/sales/invoices/{invoice_id}/payment-history
 /api/sales/invoices/{invoice_id}/pdf
 /api/sales/options
 /api/sales/quotes
+/api/sales/quotes/{quote_id}/pdf
+/api/sales/receipts/{receipt_id}/pdf
 /api/sales/summary
 /api/sales/unbilled-expenses
 /api/schema-suggestions

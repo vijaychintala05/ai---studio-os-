@@ -11,6 +11,16 @@ const DP_KINDS = {
 const dpBase = (kind, id) => DP_KINDS[kind].root + '/' + Number(id);
 const dpRs = paise => inr(Number(paise || 0) / 100);
 
+/* Where each kind of history row has its own document: a bill payment has a voucher; a client receipt or credit note has a PDF. */
+function dpRowLink(kind, r) {
+  if (r.reversed) return '';
+  const href = kind === 'bill' && r.kind === 'payment' ? `/api/books/payments/${Number(r.id)}/pdf`
+    : kind === 'invoice' && r.kind === 'payment' ? `/api/sales/receipts/${Number(r.id)}/pdf`
+    : kind === 'invoice' && r.kind === 'credit' ? `/api/sales/credit-notes/${Number(r.id)}/pdf` : '';
+  const label = r.kind === 'credit' ? 'Credit note' : kind === 'bill' ? 'Voucher' : 'Receipt';
+  return href ? `<a href="${href}" target="_blank" rel="noopener">${label} PDF</a>` : '';
+}
+
 const DP_TYPE_WORDS = {payment: 'Payment', tds: 'Tax deducted', advance: 'Advance applied', credit: 'Credit note'};
 
 function dpPartWords(h) {
@@ -20,12 +30,12 @@ function dpPartWords(h) {
   return all ? `${all} payment${all === 1 ? '' : 's'}, fully paid` : 'No payments yet';
 }
 
-function dpRows(h) {
+function dpRows(h, kind) {
   if (!h.rows.length) return '<p class="muted">Nothing has been paid against this yet.</p>';
-  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>` +
+  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th class="num">Amount</th><th>Document</th></tr></thead><tbody>` +
     h.rows.map(r => `<tr${r.reversed ? ' class="dp-reversed"' : ''}><td>${esc(r.date || '-')}</td><td>${esc(r.reference || '-')}</td>` +
       `<td>${esc(r.method || DP_TYPE_WORDS[r.kind] || '')}${r.reversed ? ' ' + pill('Reversed', 'warn') : ''}</td>` +
-      `<td class="num">${esc(dpRs(r.amount_paise))}</td></tr>`).join('') + '</tbody></table></div>' +
+      `<td class="num">${esc(dpRs(r.amount_paise))}</td><td>${dpRowLink(kind, r)}</td></tr>`).join('') + '</tbody></table></div>' +
     (h.reversed_count ? '<p class="muted">Reversed entries stay on the record and are not counted in the totals.</p>' : '');
 }
 
@@ -38,7 +48,7 @@ function dpPaint(root, ctx) {
     `<dl class="dp-facts"><div><dt>Total</dt><dd>${esc(dpRs(h.total_paise))}</dd></div><div><dt>Settled</dt><dd>${esc(dpRs(h.settled_paise))}</dd></div>` +
     `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` +
     `<label class="dp-switch"><input type="checkbox" role="switch" data-dp-toggle${on ? ' checked' : ''}><span class="dp-track" aria-hidden="true"></span>` +
-    `<span>Show payment history on the PDF</span></label>` + (on ? dpRows(h) : '');
+    `<span>Show payment history on the PDF</span></label>` + (on ? dpRows(h, ctx.kind) : '');
   const link = root.querySelector('[data-dp-pdf]');
   link.href = `${dpBase(ctx.kind, ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
 }

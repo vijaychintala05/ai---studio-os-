@@ -140,13 +140,14 @@ function salesRegisterTableHtml(book) {
       const st = salesQuoteStatus(quote, group, today);
       const actions = quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
         ? salesButton('revise', 'Revise', quote.id) + ' ' + salesButton('accept', 'Mark accepted', quote.id) : '';
+      const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a>`;
       return `<tr><th scope="row">${esc(quote.quote_number)}</th>
         <td>${esc(salesName(book.options.clients, quote.client_id))}</td>
         <td>${esc(salesName(book.options.projects, quote.project_id))}</td>
         <td>v${Number(quote.version)}</td><td>${esc(quote.valid_until)}</td>
         <td class="num">${esc(salesMoney(quote.total_paise))}</td>
         <td>${pill(st.label, st.tone)}</td>
-        <td>${actions}</td></tr>`;
+        <td>${actions} ${quotePdf}</td></tr>`;
     });
     return salesTable(
       ['Quote', 'Client', 'Project', 'Version', 'Valid until', 'Total', 'Status', 'Actions'],
@@ -163,7 +164,7 @@ function salesRegisterTableHtml(book) {
       <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
-      <td><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">Details</button> <a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
+      <td><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button> <a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
   });
   return salesTable(
     ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'PDF'],

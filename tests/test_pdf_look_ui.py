@@ -99,3 +99,17 @@ const make = (kind, amount) => {
     assert bill['items'] == [{'kind': 'direct_bill', 'bill_id': 12, 'amount_paise': 25050}]
     receipt = got['receipt']
     assert receipt['invoice_id'] == 12 and receipt['deposit_account_id'] == 3 and receipt['amount_paise'] == 10000 and receipt['tds_paise'] == 0
+
+
+@needs_node
+def test_history_rows_link_to_their_own_document():
+    got = run(['docpreview.js'], r"""
+const row = (kind, extra = {}) => ({id: 5, kind, reversed: false, ...extra});
+console.log(JSON.stringify({
+  billPay: dpRowLink('bill', row('payment')), invReceipt: dpRowLink('invoice', row('payment')),
+  invCredit: dpRowLink('invoice', row('credit')), tds: dpRowLink('invoice', row('tds')),
+  reversed: dpRowLink('invoice', row('payment', {reversed: true})), billCredit: dpRowLink('bill', row('credit'))}));
+""")
+    assert '/api/books/payments/5/pdf' in got['billPay'] and 'Voucher PDF' in got['billPay']
+    assert '/api/sales/receipts/5/pdf' in got['invReceipt'] and '/api/sales/credit-notes/5/pdf' in got['invCredit']
+    assert got['tds'] == got['reversed'] == got['billCredit'] == ''

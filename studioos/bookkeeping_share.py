@@ -15,13 +15,21 @@ def _rs(paise: int) -> str:
     return f'Rs. {v // 100:,}.{v % 100:02d}'
 
 
-def compose_message(kind: str, *, party: str, company: str, number: str, total: int, owed: int, due_date: str) -> tuple[str, str]:
+def compose_message(kind: str, *, party: str, company: str, number: str, total: int, owed: int, due_date: str,
+                    today: str = '') -> tuple[str, str]:
     """(subject, body) in plain words. kind: 'invoice' (to a client) or 'bill' (payment note to a vendor)."""
     company = company or 'our studio'
     if kind == 'invoice':
         subject = f'Invoice {number} from {company}'
         if owed <= 0:
             body = f'Hello {party},\n\nThank you. Invoice {number} for {_rs(total)} is fully paid.\n\nRegards,\n{company}'
+        elif due_date and today and due_date < today:
+            from datetime import date
+            late = (date.fromisoformat(today) - date.fromisoformat(due_date)).days
+            subject = f'Reminder: invoice {number} is {late} day{"" if late == 1 else "s"} overdue'
+            body = (f'Hello {party},\n\nA gentle reminder that invoice {number} ({_rs(total)}) was due on {due_date}. '
+                    f'The balance of {_rs(owed)} is still open. If you have already paid, please share the payment reference '
+                    f'so we can match it.\n\nRegards,\n{company}')
         else:
             body = (f'Hello {party},\n\nInvoice {number} for {_rs(total)} is attached. '
                     f'The balance of {_rs(owed)} is due on {due_date or "the due date"}.\n\nRegards,\n{company}')

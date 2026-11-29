@@ -18,7 +18,7 @@ CONTENT_WIDTH = 595.27 - 2 * PAGE_MARGIN
 
 STATUS_COLOURS = {
     'PAID': '#15803D', 'PARTIALLY PAID': '#B45309', 'OVERDUE': '#B91C1C',
-    'UNPAID': '#475569', 'VOID': '#6B7280', 'REVERSED': '#6B7280',
+    'UNPAID': '#475569', 'RECEIVED': '#15803D', 'ACCEPTED': '#15803D', 'OPEN': '#475569', 'EXPIRED': '#B45309', 'VOID': '#6B7280', 'REVERSED': '#6B7280',
 }
 
 
@@ -407,6 +407,70 @@ def render_statement(data: dict, look: Look) -> bytes:
     return _build(story, look, f"Statement {party['name']}")
 
 
+def render_receipt(data: dict, look: Look) -> bytes:
+    """Client payment receipt: what was received, how, and what is still owed on the invoice."""
+    from reportlab.lib import colors
+    from reportlab.platypus import Table, TableStyle
+    st = _styles(look)
+    story = _header(look, st, 'PAYMENT RECEIPT', data['reference'], 'VOID' if data.get('reversed') else 'RECEIVED')
+    box = Table([[_p('AMOUNT RECEIVED', st['label']), _p('Received from', st['label'])],
+                 [_p(f"<font size=18><b>{xe(rs(data['amount_paise']))}</b></font>", st['big']),
+                  _p(f"<b>{xe(data.get('client_name') or '-')}</b>" + (f"<br/>GSTIN: {xe(data['client_gstin'])}" if data.get('client_gstin') else ''), st['n'])]],
+                colWidths=[CONTENT_WIDTH * 0.5] * 2)
+    box.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), look.tint), ('BOX', (0, 0), (-1, -1), 0.8, look.colour),
+                             ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                             ('LEFTPADDING', (0, 0), (-1, -1), 10)]))
+    story += [_Gap(12), box, _Gap(12),
+              _grid([['Received on', 'Reference', 'Received into', 'Against invoice'],
+                     [str(data.get('receipt_date') or '-'), xe_short(data['reference']), xe_short(data.get('deposit_account')),
+                      xe_short(data['invoice_number'])]], [90, 140, 160, 133], look, right_from=4)]
+    rows = [('Invoice total', rs(data['invoice_total_paise'])), ('This receipt', '(-) ' + rs(data['amount_paise']))]
+    if data.get('tds_paise'):
+        rows.append(('Tax deducted by client (TDS)', '(-) ' + rs(data['tds_paise'])))
+    rows.append(('Balance on the invoice now', rs(data['invoice_balance_paise'])))
+    story += [_Gap(10), _totals(rows, look, highlight=(len(rows) - 1,)), _Gap(12),
+              _p('Thank you for your payment. This is a computer-generated receipt.', st['note'])]
+    return _build(story, look, f"Receipt {data['reference']}")
+
+
+def render_credit_note(data: dict, look: Look) -> bytes:
+    """Credit note: what is being credited to the client, why, and which invoice it relates to."""
+    st = _styles(look)
+    story = _header(look, st, 'CREDIT NOTE', data['note_number'], 'VOID' if data.get('reversed') else None)
+    story += [_Gap(10), _info_boxes(st, 'Credit to',
+                                    [data.get('client_name') or '', f"GSTIN: {data['client_gstin']}" if data.get('client_gstin') else ''],
+                                    [('Credit note date', data['note_date']), ('Against invoice', data.get('invoice_number') or '-')], look), _Gap(12)]
+    story += [_grid([['Reason', 'Taxable', 'GST', 'Total credited'],
+                     [xe_short(data['reason'], 70), rs(data['taxable_paise']), rs(data['tax_paise']), rs(data['total_paise'])]],
+                    [250, 90, 80, 103], look, right_from=1), _Gap(10),
+              _totals([('Taxable value', rs(data['taxable_paise'])), ('GST', rs(data['tax_paise'])),
+                       ('Total credited', rs(data['total_paise']))], look, highlight=(2,)), _Gap(12),
+              _p('This credit reduces the amount you owe on the invoice named above.', st['note'])]
+    return _build(story, look, f"Credit note {data['note_number']}")
+
+
+def render_quote(data: dict, look: Look) -> bytes:
+    """Quotation: items and rates offered, how long the offer stands, and whether it has been accepted."""
+    st = _styles(look)
+    status = 'ACCEPTED' if data.get('accepted') else None
+    story = _header(look, st, 'QUOTATION', f"{data['quote_number']} (v{data['version']})", status)
+    story += [_Gap(10), _info_boxes(st, 'Prepared for',
+                                    [data.get('client_name') or '', f"GSTIN: {data['client_gstin']}" if data.get('client_gstin') else ''],
+                                    [('Quote date', data['quote_date']), ('Valid until', data['valid_until']),
+                                     ('Project', data.get('project_name') or '-')], look), _Gap(12)]
+    rows = [['Description', 'SAC/HSN', 'Qty', 'Rate', 'GST', 'Total']]
+    for ln in data.get('lines') or []:
+        taxable = ln['quantity'] * ln['rate_paise']
+        rows.append([xe_short(ln['description'], 44), xe_short(ln.get('sac_hsn')), str(ln['quantity']), rs(ln['rate_paise']),
+                     rs(max(0, ln['line_total_paise'] - taxable)), rs(ln['line_total_paise'])])
+    story += [_grid(rows, [175, 60, 35, 85, 75, 93], look, right_from=2), _Gap(10),
+              _totals([('Sub total', rs(data['subtotal_paise'])), ('GST', rs(data['tax_paise'])), ('Total', rs(data['total_paise']))], look, highlight=(2,))]
+    if data.get('note'):
+        story += [_p('Notes', st['h']), _p(xe(data['note']), st['n'])]
+    story += [_Gap(14), _p('This quotation is an offer, not a tax invoice. Prices hold until the date shown above.', st['note'])]
+    return _build(story, look, f"Quotation {data['quote_number']}")
+
+
 # ---- fictional sample data, used by Settings -> "Preview" ------------------------------------------------------
 
 def _sample_history(total: int, parts: list[int]) -> dict:
@@ -454,6 +518,23 @@ def sample_pdf(doc_type: str, brand: dict, *, with_payments: bool = False) -> by
                            'paid_paise': 20_000_00, 'owed_paise': 26_800_00}],
                 'payments': [{'reference': 'TXN-1001', 'payment_date': '2026-01-20', 'kind': 'bank', 'amount_paise': 20_000_00}]}
         return render_statement(data, look)
+    if doc_type == 'payment_receipt':
+        data = {'reference': 'NEFT-5001', 'client_name': 'Sample Client', 'client_gstin': '29AAAAA0000A1Z5', 'amount_paise': 20_000_00,
+                'tds_paise': 2_000_00, 'receipt_date': '2026-01-20', 'deposit_account': 'Sample Bank', 'invoice_number': 'SAMPLE-001',
+                'invoice_total_paise': 59_000_00, 'invoice_balance_paise': 37_000_00}
+        return render_receipt(data, look)
+    if doc_type == 'credit_note':
+        data = {'note_number': 'CN-0003', 'note_date': '2026-01-25', 'client_name': 'Sample Client', 'client_gstin': '29AAAAA0000A1Z5',
+                'invoice_number': 'SAMPLE-001', 'reason': 'Scope reduced by agreement', 'taxable_paise': 5_000_00, 'tax_paise': 900_00,
+                'total_paise': 5_900_00}
+        return render_credit_note(data, look)
+    if doc_type == 'quote':
+        data = {'quote_number': 'Q-0012', 'version': 2, 'quote_date': '2026-01-02', 'valid_until': '2026-02-01', 'client_name': 'Sample Client',
+                'client_gstin': '', 'project_name': 'Sample Villa', 'subtotal_paise': 50_000_00, 'tax_paise': 9_000_00, 'total_paise': 59_000_00,
+                'accepted': True, 'note': 'Sample note.',
+                'lines': [{'description': 'Concept design', 'sac_hsn': '998321', 'quantity': 1, 'rate_paise': 50_000_00,
+                           'line_total_paise': 59_000_00}]}
+        return render_quote(data, look)
     raise ValueError('Unknown document type.')
 
 
@@ -462,5 +543,8 @@ DOCUMENT_TYPES = (
     ('supplier_bill', 'Supplier bill', 'Vendor bill: expense lines by account and project, GST, TDS, amount payable and balance.'),
     ('purchase_order', 'Purchase order', 'Order sheet: items, billed so far, remaining, and a signature block.'),
     ('payment_voucher', 'Payment voucher', 'One payment: large amount box and where the bill stands afterwards.'),
+    ('payment_receipt', 'Payment receipt', 'Client receipt: amount received, how, and what is still owed on the invoice.'),
+    ('credit_note', 'Credit note', 'Credit to a client: reason, GST and the invoice it relates to.'),
+    ('quote', 'Quotation', 'Offer to a client: items, GST, validity date and an accepted badge.'),
     ('vendor_statement', 'Vendor statement', 'Balance and ageing, every bill and the recent payments.'),
 )

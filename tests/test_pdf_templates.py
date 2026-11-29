@@ -55,6 +55,9 @@ def test_every_job_has_its_own_layout():
     assert 'PURCHASE ORDER' in seen['purchase_order'] and 'Authorised signatory' in seen['purchase_order']
     assert 'PAYMENT VOUCHER' in seen['payment_voucher'] and 'Balance on the bill now' in seen['payment_voucher']
     assert '(STATEMENT)' in seen['vendor_statement'] and 'Ageing summary' in seen['vendor_statement']
+    assert 'PAYMENT RECEIPT' in seen['payment_receipt'] and 'Balance on the invoice now' in seen['payment_receipt']
+    assert 'CREDIT NOTE' in seen['credit_note'] and 'Total credited' in seen['credit_note']
+    assert 'QUOTATION' in seen['quote'] and 'ACCEPTED' in seen['quote'] and 'Valid until' in seen['quote']
     assert len({t for t in seen.values()}) == len(DOCUMENT_TYPES)
 
 
@@ -110,7 +113,7 @@ def test_logo_is_checked_and_redrawn():
 
 def test_settings_save_read_preview_and_permissions(admin):
     first = admin.get('/api/settings/pdf-branding').json()
-    assert first['colour'] == '#1E293B' and first['has_logo'] is False and len(first['documents']) == 5
+    assert first['colour'] == '#1E293B' and first['has_logo'] is False and len(first['documents']) == 8
 
     saved = write(admin, 'put', '/api/settings/pdf-branding', {
         'display_name': 'Fictional Studio LLP', 'colour': '#0f766e', 'footer': 'Fictional footer',
@@ -267,6 +270,12 @@ def test_invoice_history_counts_receipts_and_tds(admin):
     on = text_of(admin.get(f'/api/sales/invoices/{inv_id}/pdf?payments=true').content)
     assert 'NEFT-HIST-A' in on and 'NEFT-HIST-B' in on and 'Tax deducted by client (TDS)' in on
     assert 'Payments made (2) - 2 part-payments' in on
+    first_receipt = next(r for r in hist['rows'] if r['kind'] == 'payment')
+    receipt = admin.get(f"/api/sales/receipts/{first_receipt['id']}/pdf")
+    assert receipt.status_code == 200 and receipt.content.startswith(b'%PDF')
+    body = text_of(receipt.content)
+    assert 'PAYMENT RECEIPT' in body and 'NEFT-HIST-A' in body and 'Balance on the invoice now' in body
+    assert admin.get('/api/sales/receipts/99999/pdf').status_code == 404
 
 
 def test_share_links_only_appear_with_a_phone_or_email():
@@ -280,3 +289,52 @@ def test_share_links_only_appear_with_a_phone_or_email():
     none = share_block(Party(name='No Contact', phone='123', email=''), subject, body)
     assert none['whatsapp_url'] == '' and none['email_url'] == ''
     assert share_block(None, subject, body)['party_name'] == ''
+
+
+def test_quote_and_credit_note_pdfs_and_overdue_reminder_wording(admin):
+    from studioos.db import Party
+    entity_id, _, _, _, proj_id = _setup_company_and_vendor(admin)
+    sa = _setup_sales_accounts(entity_id)
+    q = write(admin, 'post', '/api/sales/quotes', {
+        'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id, 'quote_number': 'QT-PDF-1',
+        'quote_date': '2026-11-10', 'valid_until': '2026-12-10', 'note': 'Fictional terms',
+        'lines': [{'description': 'Interior design', 'sac_hsn': '998391', 'quantity': 2, 'rate_paise': 500_000, 'tax_rate_bps': 1800}]})
+    assert q.status_code == 200, q.text
+    approve(admin, q.json()['ticket_id'])
+    quote_id = admin.get(f'/api/sales/quotes?entity_id={entity_id}').json()['quotes'][0]['id']
+    body = text_of(admin.get(f'/api/sales/quotes/{quote_id}/pdf').content)
+    assert 'QUOTATION' in body and 'QT-PDF-1 (v1)' in body and 'Fictional terms' in body and 'ACCEPTED' not in body
+    acc = write(admin, 'post', f'/api/sales/quotes/{quote_id}/accept', {'accepted_date': '2026-11-12', 'note': 'ok'})
+    approve(admin, acc.json()['ticket_id'])
+    assert 'ACCEPTED' in text_of(admin.get(f'/api/sales/quotes/{quote_id}/pdf').content)
+    assert admin.get('/api/sales/quotes/99999/pdf').status_code == 404
+
+    cn = write(admin, 'post', '/api/sales/credit-notes', {
+        'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id, 'note_number': 'CN-PDF-1',
+        'note_date': '2026-11-19', 'ar_account_id': sa['ar_id'], 'income_account_id': sa['rev_id'],
+        'tax_account_id': sa['cgst_id'], 'taxable_paise': 10_000, 'tax_paise': 1_800, 'reason': 'Fictional scope discount'})
+    assert cn.status_code == 200, cn.text
+    approve(admin, cn.json()['ticket_id'])
+    from studioos.db import SalesCreditNote
+    with SessionLocal() as db:
+        note_id = db.query(SalesCreditNote).first().id
+    body = text_of(admin.get(f'/api/sales/credit-notes/{note_id}/pdf').content)
+    assert 'CREDIT NOTE' in body and 'CN-PDF-1' in body and 'Fictional scope discount' in body
+    assert admin.get('/api/sales/credit-notes/99999/pdf').status_code == 404
+
+    site, _ = staff(admin, 'site.pdfsales', 'site_engineer')
+    try:
+        for url in (f'/api/sales/quotes/{quote_id}/pdf', f'/api/sales/credit-notes/{note_id}/pdf', '/api/sales/receipts/1/pdf'):
+            assert site.get(url).status_code == 403
+    finally:
+        site.close()
+
+
+def test_overdue_invoices_get_reminder_wording():
+    from studioos.bookkeeping_share import compose_message
+    subject, body = compose_message('invoice', party='Fictional Client', company='Fictional Studio', number='INV-7',
+                                    total=118_000, owed=38_000, due_date='2026-11-01', today='2026-11-04')
+    assert subject == 'Reminder: invoice INV-7 is 3 days overdue' and 'Rs. 380.00 is still open' in body
+    _, upcoming = compose_message('invoice', party='C', company='S', number='INV-8', total=1000, owed=1000,
+                                  due_date='2026-12-01', today='2026-11-04')
+    assert 'gentle reminder' not in upcoming and 'due on 2026-12-01' in upcoming

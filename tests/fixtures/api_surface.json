@@ -236,6 +236,9 @@
   "POST /api/sales/invoices",
   "GET /api/sales/invoices/{invoice_id}/pdf",
   "GET /api/sales/invoices/{invoice_id}/payment-history",
+  "GET /api/sales/receipts/{receipt_id}/pdf",
+  "GET /api/sales/credit-notes/{note_id}/pdf",
+  "GET /api/sales/quotes/{quote_id}/pdf",
   "POST /api/sales/receipts",
   "POST /api/sales/advances",
   "POST /api/sales/advances/allocate",
@@ -421,7 +424,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 373,
+ "route_count": 376,
  "routes": [
   {
    "dependencies": [],
@@ -3348,6 +3351,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "sales_credit_note_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/credit-notes/{note_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "list_invoices",
    "methods": [
     "GET"
@@ -3452,11 +3468,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "sales_quote_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/quotes/{quote_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_sales_receipt_draft",
    "methods": [
     "POST"
    ],
    "path": "/api/sales/receipts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_receipt_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/receipts/{receipt_id}/pdf",
    "status_code": null
   },
   {

@@ -11,7 +11,7 @@ from .access import visible_project_ids
 from .chart_of_accounts import chart_rows
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
-                 SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
+                 SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
 from .deps import get_db
 from .project_links import CLIENT_KINDS
 from .security import FINANCE_READ, FINANCE_WRITE, permit
@@ -309,12 +309,83 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     client = db.get(Party, inv.client_id)
     company = db.get(AccountingEntity, inv.entity_id)
     subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
-                                    number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date)
+                                    number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date,
+                                    today=_today().isoformat())
     accounts = [{'id': a.id, 'name': a.name} for a in db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), GLAccount.active.is_(True),
         GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name))]
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body)}
+
+
+def _entity_look(db: Session, entity_id: int):
+    from .pdf_branding import load_brand
+    from .pdf_templates import Look
+    ent = db.get(AccountingEntity, entity_id)
+    gstin = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == entity_id)
+                       .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
+    return Look(load_brand(db), ent.name if ent else '', gstin)
+
+
+def _pdf(content: bytes, name: str) -> Response:
+    safe = ''.join(c if c.isalnum() or c in ('-', '_') else '_' for c in name)[:60] or 'document'
+    return Response(content=content, media_type='application/pdf',
+                    headers={'Content-Disposition': f'inline; filename="{safe}.pdf"'})
+
+
+@router.get('/receipts/{receipt_id}/pdf')
+def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A4 payment receipt for one posted client receipt."""
+    from .pdf_templates import render_receipt
+    from .sales_receipts import invoice_outstanding
+    rec = db.get(SalesReceipt, receipt_id)
+    inv = db.get(SalesInvoice, rec.invoice_id) if rec else None
+    if rec is None or inv is None or not rec.journal_id:
+        raise HTTPException(404, 'Posted receipt not found.')
+    client = db.get(Party, inv.client_id)
+    deposit = db.get(GLAccount, rec.deposit_account_id)
+    data = {'reference': rec.reference, 'client_name': client.name if client else '', 'client_gstin': client.gstin if client and client.gstin else '',
+            'amount_paise': rec.amount_paise, 'tds_paise': rec.tds_paise, 'receipt_date': rec.receipt_date,
+            'deposit_account': deposit.name if deposit else '', 'invoice_number': inv.invoice_number,
+            'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': invoice_outstanding(db, inv.id),
+            'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
+    return _pdf(render_receipt(data, _entity_look(db, inv.entity_id)), f'receipt_{rec.reference}')
+
+
+@router.get('/credit-notes/{note_id}/pdf')
+def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A4 credit note for one posted client credit note."""
+    from .pdf_templates import render_credit_note
+    note = db.get(SalesCreditNote, note_id)
+    if note is None or not note.journal_id:
+        raise HTTPException(404, 'Posted credit note not found.')
+    inv = db.get(SalesInvoice, note.invoice_id) if note.invoice_id else None
+    client = db.get(Party, note.client_id)
+    data = {'note_number': note.note_number, 'note_date': note.note_date, 'client_name': client.name if client else '',
+            'client_gstin': client.gstin if client and client.gstin else '', 'invoice_number': inv.invoice_number if inv else '',
+            'reason': note.reason, 'taxable_paise': note.taxable_paise, 'tax_paise': note.tax_paise, 'total_paise': note.total_paise,
+            'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))}
+    return _pdf(render_credit_note(data, _entity_look(db, note.entity_id)), f'credit_note_{note.note_number}')
+
+
+@router.get('/quotes/{quote_id}/pdf')
+def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A4 quotation for one quote version."""
+    from .pdf_templates import render_quote
+    q = db.get(SalesQuote, quote_id)
+    if q is None:
+        raise HTTPException(404, 'Quote not found.')
+    client = db.get(Party, q.client_id)
+    proj = db.get(Project, q.project_id) if q.project_id else None
+    lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
+    data = {'quote_number': q.quote_number, 'version': q.version, 'quote_date': q.quote_date, 'valid_until': q.valid_until,
+            'client_name': client.name if client else '', 'client_gstin': client.gstin if client and client.gstin else '',
+            'project_name': proj.name if proj else '', 'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise,
+            'total_paise': q.total_paise, 'note': q.note,
+            'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity, 'rate_paise': l.rate_paise,
+                       'line_total_paise': l.line_total_paise} for l in lines]}
+    return _pdf(render_quote(data, _entity_look(db, q.entity_id)), f'quote_{q.quote_number}_v{q.version}')
 
 
 class SalesReceiptIn(BaseModel):
