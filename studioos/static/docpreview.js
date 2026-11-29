@@ -43,6 +43,52 @@ function dpPaint(root, ctx) {
   link.href = `${dpBase(ctx.kind, ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
 }
 
+/* Painted once, so typing in the form is not lost when the switch is toggled. */
+function dpPaintActions(root, ctx) {
+  const h = ctx.history;
+  const share = h.share || {};
+  const isBill = ctx.kind === 'bill';
+  const links = [
+    share.whatsapp_url ? `<a class="btn btn-secondary btn-sm" href="${esc(share.whatsapp_url)}" target="_blank" rel="noopener">WhatsApp ${esc(share.party_name)}</a>` : '',
+    share.email_url ? `<a class="btn btn-secondary btn-sm" href="${esc(share.email_url)}">Email ${esc(share.party_name)}</a>` : '',
+    share.message ? '<button type="button" class="btn btn-secondary btn-sm" data-dp-copy>Copy message</button>' : '',
+  ].filter(Boolean).join(' ');
+  const options = (h.accounts || []).map(a => `<option value="${Number(a.id)}">${esc(a.name)}</option>`).join('');
+  const pay = Number(h.owed_paise) > 0
+    ? `<details class="dp-pay"><summary>Record a payment</summary>` +
+      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
+      `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" required></label>` +
+      `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
+      `<label class="g-field"><span>${isBill ? 'Reference (UTR or cheque no.)' : 'Reference'}</span><input class="form-input" name="reference" maxlength="120" required></label>` +
+      `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.${isBill ? '' : ' To record client TDS, use Receipts.'}</p>` +
+      `<div><button type="submit" class="btn btn-primary btn-sm">Send for approval</button></div></form></details>`
+    : '';
+  root.querySelector('[data-dp-actions]').innerHTML =
+    (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the vendor' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
+      `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay;
+}
+
+async function dpSubmitPay(form) {
+  const root = form.closest('#dpSheet');
+  const ctx = root.dpCtx;
+  const amount = gkPaise(form.elements.amount.value);
+  if (!amount || amount > Number(ctx.history.owed_paise)) throw new Error(`Enter an amount up to ${dpRs(ctx.history.owed_paise)}.`);
+  const date = form.elements.date.value;
+  const account = Number(form.elements.account.value);
+  const reference = form.elements.reference.value.trim();
+  const key = gkKey();
+  const res = ctx.kind === 'bill'
+    ? await api('/api/books/pay-selected', {method: 'POST', body: JSON.stringify({entity_id: ctx.history.entity_id, paid_through_id: account,
+        payment_date: date, payment_reference: reference, items: [{kind: 'direct_bill', bill_id: ctx.id, amount_paise: amount}], request_key: key})})
+    : await api('/api/sales/receipts', {method: 'POST', body: JSON.stringify({invoice_id: ctx.id, deposit_account_id: account,
+        amount_paise: amount, tds_paise: 0, receipt_date: date, reference, request_key: key})});
+  dpClose();
+  const ticket = res.ticket_id;
+  notify(`Payment sent for approval (change request #${ticket}).`);
+  if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(ticket, 'Payment ready');
+  refresh();
+}
+
 function dpClose() {
   const root = document.getElementById('dpSheet');
   if (!root) return;
@@ -62,7 +108,7 @@ async function dpOpen(opener) {
   root.dpOpener = opener;
   root.innerHTML = `<div class="dp-backdrop" data-dp-close></div><section class="dp-sheet" role="dialog" aria-modal="true" aria-label="${esc(DP_KINDS[kind].name)} details">` +
     `<header class="dp-head"><h2>${esc(DP_KINDS[kind].name)} ${esc(opener.dataset.dpTitle || '')}</h2><button type="button" class="btn btn-secondary btn-sm" data-dp-close aria-label="Close">Close</button></header>` +
-    `<div data-dp-body><div class="loading">Loading…</div></div>` +
+    `<div data-dp-body><div class="loading">Loading…</div></div><div data-dp-actions></div>` +
     `<footer class="dp-foot"><a class="btn btn-primary btn-sm" data-dp-pdf href="#" target="_blank" rel="noopener">Open PDF</a></footer></section>`;
   document.body.appendChild(root);
   root.querySelector('[data-dp-close]').focus();
@@ -71,6 +117,7 @@ async function dpOpen(opener) {
     ctx.showPayments = !!ctx.history.show_by_default;
     root.dpCtx = ctx;
     dpPaint(root, ctx);
+    dpPaintActions(root, ctx);
   } catch (err) {
     root.querySelector('[data-dp-body]').innerHTML = `<p class="muted">${esc(err.message)}</p>`;
   }
@@ -90,6 +137,25 @@ document.addEventListener('change', e => {
   dpPaint(root, root.dpCtx);
   const again = root.querySelector('[data-dp-toggle]');
   if (again) again.focus();
+});
+
+document.addEventListener('submit', e => {
+  const form = e.target.closest('[data-dp-pay]');
+  if (!form) return;
+  e.preventDefault();
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  dpSubmitPay(form).catch(err => { notify(err.message, true); button.disabled = false; });
+});
+
+document.addEventListener('click', e => {
+  const copy = e.target.closest('[data-dp-copy]');
+  const root = copy && copy.closest('#dpSheet');
+  if (!root || !root.dpCtx) return;
+  const text = root.dpCtx.history.share.message;
+  const done = () => notify('Message copied. Paste it into WhatsApp or email.');
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => notify('Could not copy. Select the text and copy it yourself.', true));
+  else notify('Copying is not available in this browser.', true);
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') dpClose(); });

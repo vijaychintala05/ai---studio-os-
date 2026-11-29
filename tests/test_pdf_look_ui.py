@@ -71,3 +71,31 @@ def test_scripts_are_wired_and_follow_the_security_rules():
     assert 'style="' not in js and not re.search(r'\son[a-z]+=', js) and '<iframe' not in js
     assert 'data-dp-kind="bill"' in (STATIC / 'books.js').read_text(encoding='utf-8')
     assert 'data-dp-kind="invoice"' in (STATIC / 'sales.js').read_text(encoding='utf-8')
+
+
+@needs_node
+def test_details_sheet_sends_a_payment_for_approval_and_refuses_too_much():
+    got = run(['docpreview.js'], r"""
+replies['/api/books/pay-selected'] = {ticket_id: 7, item_count: 1};
+replies['/api/sales/receipts'] = {ticket_id: 8};
+globalThis.dpClose = () => {};
+const make = (kind, amount) => {
+  const els = {amount: {value: amount}, date: {value: '2026-01-05'}, account: {value: '3'}, reference: {value: ' UTR-1 '}};
+  const root = {dpCtx: {kind, id: 12, history: {owed_paise: 50000, entity_id: 4}}};
+  return {elements: els, closest: () => root};
+};
+(async () => {
+  let refused = '';
+  try { await dpSubmitPay(make('bill', '501')); } catch (e) { refused = e.message; }
+  await dpSubmitPay(make('bill', '250.50'));
+  await dpSubmitPay(make('invoice', '100'));
+  console.log(JSON.stringify({refused, bill: calls.find(c => c[0] === '/api/books/pay-selected')[2],
+                              receipt: calls.find(c => c[0] === '/api/sales/receipts')[2]}));
+})();
+""")
+    assert 'up to' in got['refused']
+    bill = got['bill']
+    assert bill['entity_id'] == 4 and bill['paid_through_id'] == 3 and bill['payment_reference'] == 'UTR-1'
+    assert bill['items'] == [{'kind': 'direct_bill', 'bill_id': 12, 'amount_paise': 25050}]
+    receipt = got['receipt']
+    assert receipt['invoice_id'] == 12 and receipt['deposit_account_id'] == 3 and receipt['amount_paise'] == 10000 and receipt['tds_paise'] == 0

@@ -179,6 +179,10 @@ def test_bill_payment_history_counts_part_payments_and_toggles_in_the_pdf(admin)
     assert hist['payment_count'] == 2 and hist['part_payment_count'] == 2
     assert hist['settled_paise'] == 50_000 and hist['owed_paise'] == 50_000 and hist['total_paise'] == 100_000
     assert [r['reference'] for r in hist['rows']] == ['FICT-PART-A', 'FICT-PART-B']
+    # what the details sheet needs to record another payment and to tell the vendor
+    assert hist['accounts'] and all({'id', 'name'} <= set(a) for a in hist['accounts']) and hist['today']
+    assert 'FICT-HIST-1' in hist['share']['message'] and 'balance is Rs. 500.00' in hist['share']['message']
+    assert hist['share']['subject'].endswith('FICT-HIST-1')
 
     off = text_of(admin.get(f'/api/books/bills/{bill_id}/pdf').content)
     assert 'FICT-PART-A' not in off and 'PARTIALLY PAID' in off and 'Balance due' in off
@@ -252,6 +256,8 @@ def test_invoice_history_counts_receipts_and_tds(admin):
         approve(admin, rec.json()['ticket_id'])
 
     hist = admin.get(f'/api/sales/invoices/{inv_id}/payment-history').json()
+    assert hist['accounts'] and hist['entity_id'] == entity_id
+    assert 'INV-HIST-1' in hist['share']['message'] and 'balance of Rs. 380.00' in hist['share']['message']
     assert hist['payment_count'] == 2 and hist['part_payment_count'] == 2
     assert hist['settled_paise'] == 80_000 and hist['owed_paise'] == 38_000 and hist['total_paise'] == 118_000
     assert sorted(r['kind'] for r in hist['rows']) == ['payment', 'payment', 'tds']
@@ -261,3 +267,16 @@ def test_invoice_history_counts_receipts_and_tds(admin):
     on = text_of(admin.get(f'/api/sales/invoices/{inv_id}/pdf?payments=true').content)
     assert 'NEFT-HIST-A' in on and 'NEFT-HIST-B' in on and 'Tax deducted by client (TDS)' in on
     assert 'Payments made (2) - 2 part-payments' in on
+
+
+def test_share_links_only_appear_with_a_phone_or_email():
+    from studioos.bookkeeping_share import compose_message, share_block
+    from studioos.db import Party
+    subject, body = compose_message('invoice', party='Fictional Client', company='Fictional Studio', number='INV-9',
+                                    total=118_000, owed=0, due_date='2026-12-10')
+    assert 'fully paid' in body
+    both = share_block(Party(name='Fictional Client', phone='9876500002', email='client@example.test'), subject, body)
+    assert both['whatsapp_url'].startswith('https://wa.me/919876500002?text=') and both['email_url'].startswith('mailto:client%40example.test?subject=')
+    none = share_block(Party(name='No Contact', phone='123', email=''), subject, body)
+    assert none['whatsapp_url'] == '' and none['email_url'] == ''
+    assert share_block(None, subject, body)['party_name'] == ''

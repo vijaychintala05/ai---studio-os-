@@ -1170,9 +1170,18 @@ def supplier_bill_pdf(bill_id: int, payments: bool | None = Query(None),
 @router.get('/bills/{bill_id}/payment-history')
 def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Every payment, credit and advance applied to one supplier bill, with how many part-payments were made."""
+    from .bookkeeping_share import compose_message, share_block
+    from .paid_through import list_accounts
     from .pdf_branding import bill_payment_history, load_brand
-    _posted_bill_for(db, user, bill_id)
-    return {**bill_payment_history(db, bill_id), 'show_by_default': load_brand(db)['show_payments_default']}
+    bill = _posted_bill_for(db, user, bill_id)
+    hist = bill_payment_history(db, bill_id)
+    vendor = db.get(Party, bill.supplier_id)
+    company = db.get(AccountingEntity, bill.entity_id)
+    subject, body = compose_message('bill', party=vendor.name if vendor else '', company=company.name if company else '',
+                                    number=bill.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=bill.due_date)
+    accounts = [{'id': a['id'], 'name': a['name']} for a in list_accounts(db, bill.entity_id, user) if a.get('kind') in ('bank', 'cash')]
+    return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': bill.entity_id,
+            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(vendor, subject, body)}
 
 
 @router.get('/payments/{payment_id}/pdf')

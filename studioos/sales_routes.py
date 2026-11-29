@@ -300,10 +300,21 @@ def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
 @router.get('/invoices/{invoice_id}/payment-history')
 def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Every receipt, advance, TDS deduction and credit note applied to one invoice, with how many part-payments came in."""
+    from .bookkeeping_share import compose_message, share_block
     from .pdf_branding import invoice_payment_history, load_brand
-    if not db.get(SalesInvoice, invoice_id):
+    inv = db.get(SalesInvoice, invoice_id)
+    if not inv:
         raise HTTPException(404, 'Invoice not found.')
-    return {**invoice_payment_history(db, invoice_id), 'show_by_default': load_brand(db)['show_payments_default']}
+    hist = invoice_payment_history(db, invoice_id)
+    client = db.get(Party, inv.client_id)
+    company = db.get(AccountingEntity, inv.entity_id)
+    subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
+                                    number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date)
+    accounts = [{'id': a.id, 'name': a.name} for a in db.scalars(select(GLAccount).where(
+        GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), GLAccount.active.is_(True),
+        GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name))]
+    return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
+            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body)}
 
 
 class SalesReceiptIn(BaseModel):

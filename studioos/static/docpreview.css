@@ -19,6 +19,8 @@
 .dp-switch input:focus-visible~.dp-track{outline:2px solid var(--action);outline-offset:2px}
 .dp-reversed td{color:var(--muted);text-decoration:line-through}
 .dp-reversed td .tag{text-decoration:none}
+.dp-share,.dp-pay{border-top:1px solid var(--line);padding-top:12px}
+.dp-pay summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 .dp-foot{margin-top:auto;display:flex;justify-content:flex-end}
 .pl-logo-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .pl-logo{max-width:180px;max-height:64px;border:1px solid var(--line);border-radius:6px;padding:4px;background:#fff}
