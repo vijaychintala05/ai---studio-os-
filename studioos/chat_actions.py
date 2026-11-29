@@ -485,7 +485,7 @@ def secret_reply(user, message: str) -> dict | None:
     if kind is None:
         return None
     if kind == 'key':
-        where = ('AI settings', 'settings', 'admin') 
+        where = ('AI settings', 'settings', 'admin')
     else:
         where = ('My account', 'account', None)
     label, view, only = where
