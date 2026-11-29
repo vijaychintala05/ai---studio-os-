@@ -910,6 +910,16 @@
         "flags": []
       },
       "category": "site_note"
+    },
+    {
+      "id": 44,
+      "message": "what can you do",
+      "expect": {
+        "items": [],
+        "ask": [],
+        "flags": []
+      },
+      "category": "chat_action"
     }
   ],
   "contract_versions": [

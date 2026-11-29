@@ -180,6 +180,8 @@ FREE_TEXT_QUESTIONS = {
     'amount_paise': 'What is the amount in rupees?', 'vendor': 'Who is the supplier?', 'note': 'What happened on site?',
     'cost_id': 'Which bill or expense is this payment for?', 'idea': 'What would you like to track?',
     'location': 'Where is the site?', 'handover_date': 'When is handover?', 'due_date': 'When is it due?',
+    'invoice_number': 'Which invoice is this receipt for?', 'deposit_account': 'Which bank or cash account received it?',
+    'reference': 'What is the payment reference (UTR or cheque number)?', 'receipt_date': 'When was it received?',
 }
 
 
