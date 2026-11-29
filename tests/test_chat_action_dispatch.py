@@ -216,3 +216,27 @@ def test_packages_2_to_4_allowed_and_forbidden_roles(admin):
     finally:
         viewer.close()
 
+
+def test_packages_5_to_6_ops_and_role_enforcement(admin, monkeypatch):
+    # Package 5 & 6 reads for admin
+    assert 'projects' in say(admin, 'show my projects')['reply'].lower()
+    assert 'task' in say(admin, 'show my open tasks')['reply'].lower()
+    assert 'change request' in say(admin, 'show waiting change requests')['reply'].lower()
+    assert 'record type' in say(admin, 'list record types')['reply'].lower()
+
+    # Forbidden role check via stub AI: viewer cannot invoke portal_staff_actions or admin_ops_and_schema
+    viewer, _ = staff(admin, 'viewer.p56_forb', 'viewer')
+    try:
+        for forbidden_action in ('portal_staff_actions', 'admin_ops_and_schema', 'project_members_admin'):
+            monkeypatch.setattr(
+                'studioos.main.extract',
+                lambda *a, act=forbidden_action, **kw: {'intent': 'chat_action', 'action': act, 'fields': {}},
+            )
+            r = say(viewer, 'please run that ops action for me')
+            assert 'does not include' in r['reply'].lower(), (forbidden_action, r)
+            assert links_of(r) == []
+            assert r.get('preview') is None
+    finally:
+        viewer.close()
+
+

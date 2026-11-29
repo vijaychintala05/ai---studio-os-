@@ -112,6 +112,34 @@ ACTIONS = (
      'about': 'Drafts a period close/lock or tax-rule change for approval.'},
     {'key': 'ledger_reports', 'label': 'Ledger reports and integrity', 'kind': 'read', 'roles': None,
      'about': 'Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role.'},
+    # ---- Package 5: Projects & work ----
+    {'key': 'projects_and_tasks_read', 'label': 'Projects, tasks, time and site work', 'kind': 'read', 'roles': None,
+     'about': 'Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items.'},
+    {'key': 'project_budget_and_rates', 'label': 'Project budgets and time rates', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Views project budgets, money totals, and billable time rates.'},
+    {'key': 'time_and_status_propose', 'label': 'Log time or daily status', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Proposes a time entry or daily status update for approval.'},
+    {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
+     'about': 'Checks team workload and capacity before assigning tasks.'},
+    {'key': 'timer_and_work_propose', 'label': 'Timers and work structure', 'kind': 'draft', 'roles': ('admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Starts or stops a task timer and proposes work structure changes.'},
+    {'key': 'project_and_work_manage', 'label': 'Manage project work and budgets', 'kind': 'draft', 'roles': ('admin', 'manager'),
+     'about': 'Views project members, recycle bin, templates, transitions, and proposes project budgets.'},
+    {'key': 'project_members_admin', 'label': 'Administer project members and jobs', 'kind': 'draft', 'roles': ADMIN_ONLY,
+     'about': 'Updates project members and runs administrative rhythm or waiting checks.'},
+    # ---- Package 6a/6b/6c: Approvals, records, views, portal ----
+    {'key': 'tickets_and_approvals_read', 'label': 'Waiting change requests and approvals', 'kind': 'read', 'roles': None,
+     'about': 'Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes".'},
+    {'key': 'approvals_manager_review', 'label': 'Review approvals and proposals', 'kind': 'draft', 'roles': ('admin', 'manager'),
+     'about': 'Views approvals, portal decisions, schema suggestions, and submits or reviews proposals.'},
+    {'key': 'viewspecs_and_dashboards', 'label': 'Saved views and dashboards', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Previews, validates, and proposes saved views and dashboard templates.'},
+    {'key': 'records_and_views_read', 'label': 'Custom record types, views and intake', 'kind': 'read', 'roles': None,
+     'about': 'Reads custom record types, graph/universal records, saved views, dashboards, form fields, and intake items.'},
+    {'key': 'portal_staff_actions', 'label': 'Client portal (staff)', 'kind': 'draft', 'roles': ('admin', 'architect', 'manager'),
+     'about': 'Views client portal status, deliverables, and conversations, and proposes client-visible updates.'},
+    {'key': 'admin_ops_and_schema', 'label': 'Admin schema, AI logs and portal setup', 'kind': 'draft', 'roles': ADMIN_ONLY,
+     'about': 'Admin-only operations for portal setup, AI call logs, record-type dictionary, and schema improvements.'},
 )
 EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'open_statement': 'open statement for Fictional Tile House',
@@ -149,7 +177,20 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'books_reports': 'show profit and loss',
     'period_and_tax_read': 'show period locks and tax rules',
     'period_and_tax_draft': 'propose closing period 2026-10',
-    'ledger_reports': 'show trial balance'}
+    'ledger_reports': 'show trial balance',
+    'projects_and_tasks_read': 'show my projects',
+    'project_budget_and_rates': 'show project budget for Kapoor Villa',
+    'time_and_status_propose': 'log 2 hours on Kapoor Villa',
+    'time_workload_read': 'check team workload',
+    'timer_and_work_propose': 'start timer on task #1',
+    'project_and_work_manage': 'show recycle bin',
+    'project_members_admin': 'update project members',
+    'tickets_and_approvals_read': 'show waiting change requests',
+    'approvals_manager_review': 'show pending approvals',
+    'viewspecs_and_dashboards': 'list saved view templates',
+    'records_and_views_read': 'list record types',
+    'portal_staff_actions': 'show client portal status',
+    'admin_ops_and_schema': 'show AI call logs'}
 ACTION_KEYS = tuple(a['key'] for a in ACTIONS)
 # Taxonomy: governed names the AI must use instead of inventing its own (also listed in ONTOLOGY.md).
 PAYMENT_ROW_KINDS = ('payment', 'tds', 'advance', 'credit')
@@ -813,6 +854,10 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
     fin = dispatch_finance_action(db, user, key, fields, source_id)
     if fin is not None:
         return fin
+    from .chat_actions_ops import dispatch_ops_action
+    ops = dispatch_ops_action(db, user, key, fields, source_id)
+    if ops is not None:
+        return ops
     return _reply(f'To use {action["label"]}, phrase it directly (for example: "{EXAMPLES.get(key, "")}").')
 
 
@@ -822,6 +867,10 @@ BILLS_DUE_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|what)\b.*\bbills? due\
 MY_PETTY_CASH_Q = re.compile(r'^\s*(?:please\s+)?(?:show|what(?:\'s| is))\b.*\b(?:my petty cash|company owes me|my reimbursements?)\b', re.I)
 PNL_OR_TB_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\b.*\b(?P<kind>profit and loss|p&l|trial balance|balance sheet|gstr-?[13]b?|tds register)\b', re.I)
 PERIOD_TAX_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|check)\b.*\b(?:period locks?|tax rules?)\b', re.I)
+MY_PROJECTS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy projects\b', re.I)
+MY_TASKS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy open tasks\b', re.I)
+WAITING_APPROVALS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\b(?:waiting change requests?|pending approvals?)\b', re.I)
+RECORD_TYPES_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\brecord types\b', re.I)
 
 
 def is_action_message(message: str) -> bool:
@@ -830,7 +879,8 @@ def is_action_message(message: str) -> bool:
     msg = message.strip()
     if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
             or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)
-            or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)):
+            or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)
+            or MY_PROJECTS_Q.match(msg) or MY_TASKS_Q.match(msg) or WAITING_APPROVALS_Q.match(msg) or RECORD_TYPES_Q.match(msg)):
         return True
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return True
@@ -893,4 +943,13 @@ def chat_action_reply(db, user, message: str, source_id: int):
         return handle_books_report(db, user, m.group('kind'))
     if PERIOD_TAX_Q.match(msg):
         return handle_period_and_tax_read(db, user)
+    from .chat_actions_ops import handle_projects_and_tasks, handle_record_types_read, handle_tickets_and_approvals
+    if MY_PROJECTS_Q.match(msg):
+        return handle_projects_and_tasks(db, user, 'projects')
+    if MY_TASKS_Q.match(msg):
+        return handle_projects_and_tasks(db, user, 'tasks')
+    if WAITING_APPROVALS_Q.match(msg):
+        return handle_tickets_and_approvals(db, user)
+    if RECORD_TYPES_Q.match(msg):
+        return handle_record_types_read(db, user)
     return _screen_reply(db, user, msg)

@@ -151,6 +151,19 @@ Rules every action follows:
 | `period_and_tax_read` | Period locks and tax rules | read | admin, manager, accounts | Checks period-close readiness, active period locks, and configured GST/TDS tax rules. |
 | `period_and_tax_draft` | Propose a period lock or tax rule change | draft | admin, accounts | Drafts a period close/lock or tax-rule change for approval. |
 | `ledger_reports` | Ledger reports and integrity | read | any signed-in user | Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role. |
+| `projects_and_tasks_read` | Projects, tasks, time and site work | read | any signed-in user | Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items. |
+| `project_budget_and_rates` | Project budgets and time rates | read | admin, manager, accounts | Views project budgets, money totals, and billable time rates. |
+| `time_and_status_propose` | Log time or daily status | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
+| `time_workload_read` | Check team workload | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
+| `timer_and_work_propose` | Timers and work structure | draft | admin, architect, manager, site_engineer | Starts or stops a task timer and proposes work structure changes. |
+| `project_and_work_manage` | Manage project work and budgets | draft | admin, manager | Views project members, recycle bin, templates, transitions, and proposes project budgets. |
+| `project_members_admin` | Administer project members and jobs | draft | admin | Updates project members and runs administrative rhythm or waiting checks. |
+| `tickets_and_approvals_read` | Waiting change requests and approvals | read | any signed-in user | Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes". |
+| `approvals_manager_review` | Review approvals and proposals | draft | admin, manager | Views approvals, portal decisions, schema suggestions, and submits or reviews proposals. |
+| `viewspecs_and_dashboards` | Saved views and dashboards | draft | accounts, admin, architect, manager, site_engineer | Previews, validates, and proposes saved views and dashboard templates. |
+| `records_and_views_read` | Custom record types, views and intake | read | any signed-in user | Reads custom record types, graph/universal records, saved views, dashboards, form fields, and intake items. |
+| `portal_staff_actions` | Client portal (staff) | draft | admin, architect, manager | Views client portal status, deliverables, and conversations, and proposes client-visible updates. |
+| `admin_ops_and_schema` | Admin schema, AI logs and portal setup | draft | admin | Admin-only operations for portal setup, AI call logs, record-type dictionary, and schema improvements. |
 
 PDF look (logo, brand colour, company block, payment-history default, and a Standard or Compact layout style for each document) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
 
@@ -164,18 +177,18 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 110 | Chat can do it today. |
+| `ready` | 287 | Chat can do it today. |
 | `link` | 39 | Sensitive screen: chat gives a link, never a change. |
 | `never` | 56 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
-| `later` | 177 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
+| `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 
 | Phase | Area | Routes still to do |
 | --- | --- | --- |
 | 2 | Sales | 0 |
 | 3 | Purchases and banking | 0 |
 | 4 | Reports and tax | 0 |
-| 5 | Projects and work | 41 |
-| 6 | People, approvals and records | 136 |
+| 5 | Projects and work | 0 |
+| 6 | People, approvals and records | 0 |
 | 7 | Sweep | 0 |
 
 Every route has one label (`studioos/chat_coverage.py`); a test fails for a route with no label, and the number of `later` routes can only go down.
