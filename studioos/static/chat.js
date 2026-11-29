@@ -170,7 +170,20 @@ function cxMessage(m, i, lastCardIndex) {
   const meta = (stamp || copyBtn) ? `<div class="cx-meta">${stamp}${copyBtn}</div>` : '';
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
     <div class="cx-text" data-i="${i}">${text}</div>
-    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}</div></div>`;
+    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}</div></div>`;
+}
+
+/* Buttons that chat offers: a PDF, a message link the person presses themselves, or a settings screen. The address is checked
+   again here, so only StudioOS PDFs, WhatsApp and email links can ever be opened from a chat answer. */
+function cxLinks(links) {
+  const ok = (links || []).map(l => {
+    const label = esc(l.label || 'Open');
+    if (l.kind === 'screen' && /^[a-z]+$/.test(l.view || '')) return `<button type="button" class="btn btn-secondary btn-sm" data-view="${esc(l.view)}">${label}</button>`;
+    if (l.kind === 'pdf' && /^\/api\/[A-Za-z0-9\/._?=&-]+$/.test(l.href || '')) return `<a class="btn btn-secondary btn-sm" href="${esc(l.href)}" target="_blank" rel="noopener">${label}</a>`;
+    if (l.kind === 'external' && /^(https:\/\/wa\.me\/|mailto:)/.test(l.href || '')) return `<a class="btn btn-secondary btn-sm" href="${esc(l.href)}" target="_blank" rel="noopener">${label}</a>`;
+    return '';
+  }).filter(Boolean);
+  return ok.length ? `<div class="cx-links row-actions">${ok.join(' ')}</div>` : '';
 }
 
 function cxAsks(allAsks, card) {
@@ -545,7 +558,7 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
-  state.messages.push({role: 'assistant', reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
+  state.messages.push({role: 'assistant', reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
 async function sendChat(content, retryFiles = null, replaceIndex = -1) {
@@ -624,7 +637,7 @@ async function reloadCard() {
 async function openSession(id) {
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
-  state.messages = h.messages.map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', reply: cleanStored(m.content), afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
+  state.messages = h.messages.map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', reply: cleanStored(m.content), links: m.links || [], afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   const extra = h.card ? {card: h.card, ask: h.ask || []} : h.build_request ? {build_request: h.build_request} : null;
   if (extra) {
     const firstAfter = state.messages.findIndex(m => m.afterSaving);

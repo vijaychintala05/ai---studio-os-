@@ -96,6 +96,36 @@ Universal records (`flexible_records`, defined in `record_types` and linked via 
 
 ---
 
+## 3a. What chat can do with the bookkeeping features (`studioos/chat_actions.py`)
+
+One list names every chat action. Chat routing, the AI's context (`ontology_context.build_ai_context`) and this table are kept in sync by `tests/test_chat_actions.py`.
+
+Rules every action follows:
+- **Only what the person's role may do.** The roles below equal the roles of the matching screen. An action a role cannot use is not offered or mentioned to that role.
+- **Reads respect project and contact access** (the same checks as the screens).
+- **Money changes are drafts for approval.** Chat never writes a business record; the AI writes no SQL.
+- **Sensitive screens get a link, never a change.** For these screens chat replies with a button to the screen, and only to a role that may open it:
+  - `pdflook` — Document look (Admin only)
+  - `approvalrules` — Approval rules (Admin only)
+  - `team` — Team and roles (Admin only)
+  - `settings` — AI settings (Admin only)
+  - `safety` — Data safety (Admin only)
+- **Nothing is sent by StudioOS.** A reminder is a message plus WhatsApp or email links the person presses themselves.
+
+| Action | Kind | Roles | What it does |
+| --- | --- | --- | --- |
+| `open_pdf` | read | admin, manager, accounts | Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history. |
+| `open_statement` | read | admin, accounts, manager | Link to the statement PDF of a vendor. |
+| `payment_history` | read | admin, manager, accounts | Total, settled, still owed and the part-payments on one bill or invoice. |
+| `overdue_invoices` | read | admin, manager, accounts | Client invoices past their due date with the balance still owed. |
+| `remind_client` | read | admin, manager, accounts | A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS. |
+| `record_client_receipt` | draft | admin, manager, accounts | Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved. |
+| `go_to_screen` | screen | everyone with a screen role (the link is shown only if the role may open the screen) | A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these. |
+
+PDF look (logo, brand colour, company block, payment-history default) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
+
+---
+
 ## 4. Shared categories (Taxonomy rules)
 
 1. **Retire, never rename or delete:**
@@ -103,6 +133,10 @@ Universal records (`flexible_records`, defined in `record_types` and linked via 
    - Books `FinanceExpenseCategory` rows are append-only: retiring appends a new `retired=True` version so historical `FinanceExpense` records keep their category name untouched.
 2. **Always include `"Other"`:** Every governed list includes `"Other"` so staff and AI never invent labels or force a wrong match.
 3. **Governed file categories (`Document.category`):** `Drawing`, `Render`, `Material selection`, `Quotation`, `Contract`, `Invoice`, `Site photo`, `Report`, `Other` — changed only via approved `document_categorize` tickets.
+4. **Governed names for documents and payments (used by chat and the PDFs):**
+   - PDF document kinds: `invoice`, `bill`, `receipt`, `credit note`, `quotation`, `purchase order`, `payment voucher` (plus vendor statement).
+   - Payment-history row kinds: `payment`, `tds`, `advance`, `credit`. A reversed row is shown as Reversed and never counted.
+   - Document statuses: `Paid`, `Partially paid`, `Overdue`, `Unpaid`, `Void`.
 
 ---
 

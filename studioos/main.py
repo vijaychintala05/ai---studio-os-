@@ -907,9 +907,12 @@ def handle_query(intent,data,db,user=None):
         return f"{a['projects']} projects; {a['open_tasks']} open tasks; {a['budget_alerts']} projects have known costs above approved budgets; total approved budgets {_fmt_inr(a['total_budget'])}; incurred costs {_fmt_inr(a['costs']['actual'])}; purchase commitments {_fmt_inr(a['costs']['commitments'])}."
     return 'I can help create projects and tasks, record expenses or purchases, and answer budget and activity questions.'
 
+LINKS_MARK='\nCHAT-LINKS: '
+
 def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
     content=str(reply.get('reply',''))
+    if reply.get('links'):content+=LINKS_MARK+json.dumps(reply['links'],separators=(',',':'))   # kept so a reopened conversation still shows the buttons
     if reply.get('proposal'):content+='\nPROPOSED ACTION: '+str(reply['proposal'])
     db.add(ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content))
     db.flush()
@@ -938,7 +941,12 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         from . import chart_card, graph_card
         ask+=chart_card.asks(db,card['items'])
         ask+=graph_card.asks(db,card['items'],user)
-    return {'messages':[{'id':m.id,'speaker':m.speaker,'content':m.content,'created_at':m.created_at.isoformat(),
+    def split_links(content):
+        text,_,tail=content.partition(LINKS_MARK)
+        try:return text,(json.loads(tail) if tail else [])
+        except ValueError:return text,[]
+    return {'messages':[{'id':m.id,'speaker':m.speaker,'content':split_links(m.content)[0],
+                         'links':split_links(m.content)[1],'created_at':m.created_at.isoformat(),
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
             'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
             'full_original_history_preserved':True,
@@ -961,7 +969,7 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None):
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -971,6 +979,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
         obj['ticket_id']=ticket.id
         obj['preview']=ticket_view(db, db.get(User, session.user_id), ticket)
     if item:obj['item_id']=item.id
+    if links:obj['links']=links
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
     user=db.get(User,session.user_id)
@@ -1143,6 +1152,21 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             text = ('Review the original and corrected amounts. Approval reverses the original expense and posts the replacement.'
                     if kind == 'finance_correct_expense' else 'Draft ready for review. Nothing has been posted.')
             return _preview_reply(db, session, text, item=item, questions=questions)
+        from .chat_actions import chat_action_reply
+        action=chat_action_reply(db,user,msg,original.id)
+        if isinstance(action,dict):
+            return _preview_reply(db,session,action['text'],links=action['links'])
+        if action is not None:
+            kind,data,questions=action
+            authorize_intent(user,kind)
+            check_proposal_access(db,user,kind,data)
+            try:
+                _,item=add_proposal(db,session,kind,data,original.id,provider='rules')
+            except ValueError as error:
+                db.rollback()
+                return _preview_reply(db,session,str(error))
+            db.commit()
+            return _preview_reply(db,session,'Receipt drafted for review. Nothing has been posted.',item=item)
         from . import chart_card
         drafted=chart_card.chat_turn(db,session,user,original,msg)
         if drafted is not None:
