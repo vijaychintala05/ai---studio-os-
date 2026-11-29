@@ -1093,6 +1093,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         session=ChatSession(id=sid,user_id=user.id,pending=None);db.add(session);db.flush()
     msg=v.message.strip()
     if not msg:raise HTTPException(400,'Empty message')
+    from .chat_actions import secret_reply
+    refused=secret_reply(user,msg)
+    if refused is not None:
+        db.rollback()    # chat history is permanent and chained, so a message holding a secret is answered but never stored
+        return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
     if v.project_id is not None:
         # The scope strip: a message that names no project is understood as being about the project in view. The person may only
@@ -1155,7 +1160,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         from .chat_actions import chat_action_reply
         action=chat_action_reply(db,user,msg,original.id)
         if isinstance(action,dict):
-            return _preview_reply(db,session,action['text'],links=action['links'])
+            return _preview_reply(db,session,action['text'],links=action['links'],questions=action.get('questions'))
         if action is not None:
             kind,data,questions,said=action
             authorize_intent(user,kind)
@@ -1287,6 +1292,25 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     except Exception as error:
         return _preview_reply(db,session,f'AI provider error: {str(error)[:300]}. No business record changed.')
     intent=extracted.get('intent','unknown')
+    if intent == 'chat_action' or extracted.get('action'):
+        from .chat_actions import run_ai_action
+        ai_action = run_ai_action(
+            db, user, extracted.get('action') or '',
+            extracted.get('fields') if isinstance(extracted.get('fields'), dict) else (extracted.get('data') or {}),
+            original.id,
+        )
+        if isinstance(ai_action, dict):
+            return _preview_reply(db, session, ai_action['text'], links=ai_action.get('links'), questions=ai_action.get('questions'))
+        kind, data, questions, said = ai_action
+        authorize_intent(user, kind)
+        check_proposal_access(db, user, kind, data)
+        try:
+            _, item = add_proposal(db, session, kind, data, original.id, provider=provider)
+        except ValueError as error:
+            db.rollback()
+            return _preview_reply(db, session, str(error))
+        db.commit()
+        return _preview_reply(db, session, said, item=item, questions=questions)
     from .new_types import unmatched_business_information
     if unmatched_business_information(intent,extracted.get('data') or {},original.content,db):
         parked=park_new_type(db,session,user,original,original.content)

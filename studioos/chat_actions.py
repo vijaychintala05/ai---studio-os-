@@ -37,6 +37,12 @@ ADMIN_ONLY = ('admin',)
 ACTIONS = (
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history.'},
+    {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates).'},
+    {'key': 'bill_payment_draft', 'label': 'Draft a bill payment', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a payment against a posted supplier bill for approval.'},
+    {'key': 'capabilities', 'label': 'What can you do', 'kind': 'read', 'roles': None,
+     'about': 'Lists what chat can do for the person asking, based on their role.'},
     {'key': 'open_statement', 'label': 'Open a vendor statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
      'about': 'Link to the statement PDF of a vendor (what is owed to them, bills and payments).'},
     {'key': 'open_client_statement', 'label': 'Open a client statement', 'kind': 'read', 'roles': FINANCE_WRITE,
@@ -64,6 +70,23 @@ ACTIONS = (
     {'key': 'go_to_screen', 'label': 'Go to a settings screen', 'kind': 'screen', 'roles': None,
      'about': 'A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these.'},
 )
+EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
+    'open_statement': 'open statement for Fictional Tile House',
+    'open_client_statement': 'open statement for Fictional Residency Client',
+    'payment_history': 'how much is still owed on bill B-12',
+    'overdue_invoices': 'show overdue invoices',
+    'remind_client': 'remind invoice INV-12',
+    'find_by_amount': 'find 1180',
+    'recurring_entries': 'show recurring entries',
+    'draft_recurring_entry': 'generate recurring Monthly Studio Rent',
+    'bank_lines': 'show unmatched bank lines',
+    'month_end': 'month end checklist',
+    'copy_document': 'copy bill B-12 as new',
+    'record_client_receipt': 'received 5000 on invoice INV-12 ref UTR123 into <bank name>',
+    'supplier_bill_draft': 'supplier bill from Fictional Tile House invoice T-9 for 12000 due 2026-12-30',
+    'bill_payment_draft': 'paid bill T-9 ref UTR55 from <bank name>',
+    'go_to_screen': 'change my logo and brand colour',
+    'capabilities': 'what can you do'}
 ACTION_KEYS = tuple(a['key'] for a in ACTIONS)
 # Taxonomy: governed names the AI must use instead of inventing its own (also listed in ONTOLOGY.md).
 PAYMENT_ROW_KINDS = ('payment', 'tds', 'advance', 'credit')
@@ -111,10 +134,62 @@ TDS_WORD = re.compile(r'\btds\b', re.I)
 COPY_DOC = re.compile(r'^\s*(?:please\s+)?(?:copy|duplicate|clone|repeat|make (?:a )?(?:copy|duplicate) of)\s+(?:the\s+|my\s+)?(?:(?P<invoice>invoice)|(?P<bill>bill))\s+' + NUMBER + r'(?P<ref>(?=[\w./-]*\d)[\w./-]+)(?:\s+(?:as|to|into)\s+(?:a\s+)?new.*)?\s*$', re.I)
 
 
+# Lazy-loaded Pydantic request models for draft actions (avoids circular imports at module load).
+_DRAFT_MODELS: dict[str, tuple[str, str]] = {
+    'record_client_receipt': ('studioos.sales_routes', 'SalesReceiptIn'),
+}
+_SKIP_SCHEMA_FIELDS = frozenset({'request_key', 'idempotency_key'})
+
+
+def _load_draft_model(key: str):
+    spec = _DRAFT_MODELS.get(key)
+    if not spec:
+        return None
+    import importlib
+    mod = importlib.import_module(spec[0])
+    return getattr(mod, spec[1], None)
+
+
+def action_fields_schema(model_cls) -> list[dict]:
+    """Compact list of {name, type, required} from a Pydantic v2 request model."""
+    if model_cls is None or not hasattr(model_cls, 'model_fields'):
+        return []
+    out = []
+    for name, info in model_cls.model_fields.items():
+        if name in _SKIP_SCHEMA_FIELDS:
+            continue
+        ann = info.annotation
+        tname = getattr(ann, '__name__', None) or str(ann).replace('typing.', '')
+        out.append({'name': name, 'type': tname, 'required': bool(info.is_required())})
+    return out
+
+
 def actions_for(user) -> list[dict]:
     """The actions this person may use (the list the AI is told about, and the one chat answers from)."""
-    return [{'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about']}
-            for a in ACTIONS if a['roles'] is None or (user is not None and user.role in a['roles'])]
+    out = []
+    for a in ACTIONS:
+        if a['roles'] is not None and (user is None or user.role not in a['roles']):
+            continue
+        entry = {'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about'], 'example': EXAMPLES.get(a['key'], '')}
+        if a['kind'] == 'draft' and a['key'] in _DRAFT_MODELS:
+            entry['fields'] = action_fields_schema(_load_draft_model(a['key']))
+        out.append(entry)
+    return out
+
+
+def legacy_for(user) -> list[dict]:
+    """The older chat intents (projects, tasks, costs, ...) this person may use. Asked of the real authorize_intent(), not copied."""
+    from types import SimpleNamespace
+    from .chat_coverage import LEGACY_INTENTS
+    from .main import authorize_intent
+    out = []
+    for intent, label in LEGACY_INTENTS.items():
+        try:
+            authorize_intent(SimpleNamespace(role=user.role), intent)
+        except HTTPException:
+            continue
+        out.append({'key': intent, 'label': label})
+    return out
 
 
 def screens_for(user) -> list[dict]:
@@ -123,12 +198,17 @@ def screens_for(user) -> list[dict]:
 
 
 def _may(user, key: str) -> bool:
-    action = next(a for a in ACTIONS if a['key'] == key)
+    action = next((a for a in ACTIONS if a['key'] == key), None)
+    if action is None or user is None:
+        return False
     return action['roles'] is None or user.role in action['roles']
 
 
-def _reply(text: str, links: list[dict] | None = None) -> dict:
-    return {'text': text, 'links': links or []}
+def _reply(text: str, links: list[dict] | None = None, questions: list[str] | None = None) -> dict:
+    res = {'text': text, 'links': links or []}
+    if questions:
+        res['questions'] = list(questions)
+    return res
 
 
 def _no(what: str) -> dict:
@@ -430,6 +510,54 @@ def _copy_doc(db, user, match) -> dict:
                   [{'label': f'Copy {what} {ref} as new', 'kind': 'copy', 'what': what, 'id': record.id}])
 
 
+WHAT_CAN = re.compile(r'^\s*(?:please\s+)?(?:what can (?:you|i)(?: do| ask| say)?|what (?:do|can) you (?:do|know)|what are you able to do|'
+                      r'list (?:your |the )?(?:actions|abilities|commands)|show (?:me )?(?:what you can do|your abilities))\b', re.I)
+SECRET_PATTERNS = (
+    ('key', re.compile(r'\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}|\bAIza[0-9A-Za-z_-]{30,}')),
+    ('key', re.compile(r'\b(?:api[ _-]?key|secret|token)\s*(?:is|=|:)\s*\S{12,}', re.I)),
+    ('password', re.compile(r'\b(?:my\s+|the\s+|new\s+)?password\s*(?:is|=|:)\s*\S+', re.I)),
+    ('code', re.compile(r'\b(?:otp|2fa|two[- ]factor|verification|recovery|login)\s*(?:code|pin)?\s*(?:is|=|:)?\s*\d{6,8}\b', re.I)),
+)
+
+
+def secret_reply(user, message: str) -> dict | None:
+    """If a message has a password, API key or sign-in code in it, the reply to send INSTEAD of saving it.
+    The message is not stored: chat history is permanent, so a secret must never reach it."""
+    kind = next((k for k, pattern in SECRET_PATTERNS if pattern.search(message or '')), None)
+    if kind is None:
+        return None
+    if kind == 'key':
+        where = ('AI settings', 'settings', 'admin')
+    else:
+        where = ('My account', 'account', None)
+    label, view, only = where
+    text = ('That looks like a ' + {'key': 'key or secret', 'password': 'password', 'code': 'sign-in code'}[kind] +
+            '. I did not save it, and please do not type these in chat. ')
+    if only and user.role != only:
+        return {'text': text + 'Ask the Admin to add it on the ' + label + ' screen.', 'links': []}
+    return {'text': text + f'Use the {label} screen instead.', 'links': [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}]}
+
+
+def _capabilities(db, user) -> dict:
+    mine = actions_for(user)
+    groups = {'read': 'Look things up or open them', 'draft': 'Draft for approval (nothing is saved until it is approved)',
+              'screen': 'Open a screen for you'}
+    lines = [f'Here is what I can do for you as {user.role.replace("_", " ")}:']
+    for kind, title in groups.items():
+        rows = [a for a in mine if a['kind'] == kind and a['key'] != 'capabilities']
+        if rows:
+            lines.append(f'\n{title}:')
+            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in rows]
+    older = legacy_for(user)
+    if older:
+        lines.append('\nAlso, in plain sentences: ' + ', '.join(x['label'].lower() for x in older) + '.')
+    screens = screens_for(user)
+    if screens:
+        lines.append('\nSettings are never changed from chat; I give you a button to: ' + ', '.join(x['label'] for x in screens) + '.')
+    lines.append('\nI only do what your role allows. For anything not listed, use its screen from the menu.')
+    return _reply('\n'.join(lines), [{'label': f'Open {x["label"]}', 'view': x['view'], 'kind': 'screen'} for x in screens][:3])
+
+
 def _screen_reply(db, user, message) -> dict | None:
     """Sensitive screens: a link for a person whose role may open them; never a change made from chat."""
     for key, view, label, roles, words in SCREENS:
@@ -450,49 +578,182 @@ def _screen_reply(db, user, message) -> dict | None:
     return None
 
 
+def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
+    """Generic draft-and-ask validator for record_client_receipt using SalesReceiptIn.
+
+    Used by both the offline phrase matcher and the AI {action, fields} path so both enforce
+    the exact same role, access, Pydantic model, and outstanding-balance checks.
+    """
+    if not _may(user, 'record_client_receipt'):
+        return _no('recording client receipts')
+    fields = dict(fields or {})
+    if fields.get('tds_paise') or fields.get('tds_account_id') or fields.get('has_tds'):
+        return _reply('Receipts with client TDS are recorded on the Receipts screen, where the TDS account is chosen.',
+                      [{'label': 'Open Receipts', 'view': 'receipts', 'kind': 'screen'}])
+    from pydantic import ValidationError
+    from .paid_through import list_accounts
+    from .sales_receipts import invoice_outstanding
+    from .sales_routes import SalesReceiptIn
+
+    inv = None
+    ref = str(fields.get('invoice_number') or fields.get('invoice_ref') or '').strip()
+    if fields.get('invoice_id') is not None:
+        try:
+            inv = db.get(SalesInvoice, int(fields['invoice_id']))
+        except (TypeError, ValueError):
+            inv = None
+        if inv is None:
+            return _reply('I could not find that invoice. Check the invoice number as it appears on the document.')
+        ref = inv.invoice_number
+    elif ref:
+        inv, err = _find(db, user, 'sales_invoice', ref)
+        if err:
+            return err
+
+    amount = fields.get('amount_paise')
+    if amount is None and fields.get('amount_rupees') is not None:
+        try:
+            amount = int(round(float(str(fields['amount_rupees']).replace(',', '')) * 100))
+        except (TypeError, ValueError):
+            amount = None
+    if amount is not None:
+        try:
+            amount = int(amount)
+        except (TypeError, ValueError):
+            amount = None
+
+    deposit = None
+    if inv is not None:
+        accounts = [a for a in list_accounts(db, inv.entity_id, user) if a.get('kind') in ('bank', 'cash')]
+        if fields.get('deposit_account_id') is not None:
+            try:
+                did = int(fields['deposit_account_id'])
+                deposit = next((a for a in accounts if a['id'] == did), None)
+            except (TypeError, ValueError):
+                deposit = None
+        elif fields.get('deposit_account'):
+            dname = str(fields['deposit_account']).strip()
+            named = [a for a in accounts if a['name'].casefold() == dname.casefold()
+                     or re.search(r'(?<!\w)' + re.escape(a['name']) + r'(?!\w)', dname, re.I)]
+            deposit = named[0] if len(named) == 1 else None
+        elif len(accounts) == 1:
+            deposit = accounts[0]
+
+    reference = str(fields.get('reference') or '').strip()
+    receipt_date = str(fields.get('receipt_date') or local_today().isoformat()).strip()
+
+    asks, missing_keys = [], []
+    if inv is None:
+        asks.append('Which invoice is this receipt for?')
+        missing_keys.append('invoice_number')
+    if not amount or amount <= 0:
+        asks.append('How much was received?')
+        missing_keys.append('amount_paise')
+    if inv is not None and deposit is None:
+        asks.append('Which bank or cash account received it? Name it as it appears in Books.')
+        missing_keys.append('deposit_account')
+    if not reference:
+        asks.append('What is the payment reference (UTR or cheque number)? Say "ref ..." with it.')
+        missing_keys.append('reference')
+    if asks:
+        ex_ref = ref or 'INV-12'
+        return _reply(' '.join(asks) + f' Example: "received 5000 on invoice {ex_ref} ref UTR123 into <account>".',
+                      questions=missing_keys)
+
+    try:
+        validated = SalesReceiptIn.model_validate({
+            'invoice_id': inv.id,
+            'deposit_account_id': deposit['id'],
+            'tds_account_id': None,
+            'amount_paise': amount,
+            'tds_paise': 0,
+            'receipt_date': receipt_date,
+            'reference': reference,
+            'request_key': f'ask-receipt:{source_id}',
+        })
+    except ValidationError as err:
+        first = err.errors()[0]
+        return _reply(f'Could not draft the receipt: {first.get("msg", "invalid details")}. Nothing was drafted.')
+
+    owed = invoice_outstanding(db, inv.id)
+    if validated.amount_paise > owed:
+        return _reply(f'That is more than the {_rs(owed)} still owed on invoice {ref}. Nothing was drafted.')
+
+    data = {
+        'invoice_id': validated.invoice_id,
+        'deposit_account_id': validated.deposit_account_id,
+        'tds_account_id': validated.tds_account_id,
+        'amount_paise': validated.amount_paise,
+        'tds_paise': validated.tds_paise,
+        'receipt_date': validated.receipt_date,
+        'reference': validated.reference,
+        'idempotency_key': validated.request_key,
+    }
+    return 'sales_receipt', data, [], 'Receipt drafted for review. Nothing has been posted.'
+
+
 def _receipt_draft(db, user, message, source_id):
-    """Client receipt against one invoice. Returns (kind, data, questions) or a text reply. Only a complete, valid draft is created."""
+    """Client receipt against one invoice. Returns (kind, data, questions, said) or a text reply."""
     if not _may(user, 'record_client_receipt'):
         return _no('recording client receipts')
     if TDS_WORD.search(message):
         return _reply('Receipts with client TDS are recorded on the Receipts screen, where the TDS account is chosen.',
                       [{'label': 'Open Receipts', 'view': 'receipts', 'kind': 'screen'}])
-    from .paid_through import list_accounts
     ref = RECEIPT_REQUEST.match(message).group('ref')
-    inv, err = _find(db, user, 'sales_invoice', ref)
-    if err:
-        return err
     stripped = REFERENCE.sub(' ', re.sub(r'\binvoice\s+' + NUMBER + re.escape(ref), ' ', message, flags=re.I))
     slots = read_entry(stripped, [], local_today())
-    amount = slots.get('amount')
     ref_match = REFERENCE.search(message)
-    accounts = [a for a in list_accounts(db, inv.entity_id, user) if a.get('kind') in ('bank', 'cash')]
-    named = [a for a in accounts if re.search(r'(?<!\w)' + re.escape(a['name']) + r'(?!\w)', message, re.I)]
-    deposit = named[0] if len(named) == 1 else (accounts[0] if len(accounts) == 1 else None)
-    asks = []
-    if not amount:
-        asks.append('How much was received?')
-    if deposit is None:
-        asks.append('Which bank or cash account received it? Name it as it appears in Books.')
-    if not ref_match:
-        asks.append('What is the payment reference (UTR or cheque number)? Say "ref ..." with it.')
-    if asks:
-        return _reply(' '.join(asks) + f' Example: "received 5000 on invoice {ref} ref UTR123 into <account>".')
-    from .sales_receipts import invoice_outstanding
-    owed = invoice_outstanding(db, inv.id)
-    if amount > owed:
-        return _reply(f'That is more than the {_rs(owed)} still owed on invoice {ref}. Nothing was drafted.')
-    data = {'invoice_id': inv.id, 'deposit_account_id': deposit['id'], 'tds_account_id': None, 'amount_paise': amount, 'tds_paise': 0,
-            'receipt_date': slots.get('date') or local_today().isoformat(), 'reference': ref_match.group('ref'),
-            'idempotency_key': f'ask-receipt:{source_id}'}
-    return 'sales_receipt', data, [], 'Receipt drafted for review. Nothing has been posted.'
+    return _validate_and_build_receipt_draft(db, user, {
+        'invoice_number': ref,
+        'amount_paise': slots.get('amount'),
+        'deposit_account': message,
+        'reference': ref_match.group('ref') if ref_match else '',
+        'receipt_date': slots.get('date') or local_today().isoformat(),
+    }, source_id)
+
+
+def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int):
+    """Server-side dispatcher for AI-chosen {action, fields}.
+
+    Never trusts the AI: re-checks that the action exists and that user.role is allowed.
+    Returns either a reply dict {'text', 'links', ...} or a draft tuple (kind, data, questions, said).
+    """
+    key = str(action_key or '').strip()
+    action = next((a for a in ACTIONS if a['key'] == key), None)
+    if action is None:
+        return _reply('I cannot run that action. Ask "what can you do" to see what is available for your role.')
+    if not _may(user, key):
+        return _no(action['label'].lower())
+    fields = dict(fields or {})
+    if key == 'record_client_receipt':
+        return _validate_and_build_receipt_draft(db, user, fields, source_id)
+    if key == 'capabilities':
+        return _capabilities(db, user)
+    if key == 'overdue_invoices':
+        return _overdue(db, user)
+    if key == 'recurring_entries':
+        return _recurring_list(db, user)
+    if key == 'bank_lines':
+        return _bank_lines(db, user)
+    if key == 'month_end':
+        return _month_end(db, user, str(fields.get('month') or ''))
+    if key == 'go_to_screen':
+        target = str(fields.get('screen') or fields.get('label') or '').strip()
+        for skey, view, label, roles, _ in SCREENS:
+            if target.casefold() in (skey.casefold(), view.casefold(), label.casefold()):
+                if user.role not in roles:
+                    return _reply(f'Only the Admin can open {label}. Ask the Admin to make that change.')
+                return _reply(f'{label} is changed on its own screen, not in chat, so nothing is changed here.',
+                              [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}])
+        return _reply('I could not match that settings screen. Ask "what can you do" to see available screens.')
+    return _reply(f'To use {action["label"]}, phrase it directly (for example: "{EXAMPLES.get(key, "")}").')
 
 
 def is_action_message(message: str) -> bool:
     """True when the message has the shape of one of the actions above (no database, no access check).
     The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
     msg = message.strip()
-    if (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
+    if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
             or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)):
         return True
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
@@ -506,6 +767,8 @@ def is_action_message(message: str) -> bool:
 def chat_action_reply(db, user, message: str, source_id: int):
     """None when the message is not one of these actions. Otherwise a reply dict {'text', 'links'} or a draft tuple."""
     msg = message.strip()
+    if WHAT_CAN.match(msg):
+        return _capabilities(db, user)
     m = OPEN_PDF.match(msg)
     if m:
         return _open_pdf(db, user, m, msg)

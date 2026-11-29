@@ -50,7 +50,7 @@ def test_every_action_is_limited_to_the_roles_of_its_screen():
     for key in ('open_pdf', 'payment_history', 'overdue_invoices', 'remind_client', 'record_client_receipt'):
         assert tuple(by_key[key]['roles']) == tuple(FINANCE_WRITE), key
     assert set(by_key['open_statement']['roles']) == {'admin', 'accounts', 'manager'}
-    assert by_key['go_to_screen']['kind'] == 'screen' and by_key['record_client_receipt']['kind'] == 'draft'
+    assert by_key['go_to_screen']['kind'] == 'screen' and by_key['capabilities']['roles'] is None and by_key['record_client_receipt']['kind'] == 'draft'
     assert all(a['kind'] in ('read', 'draft', 'screen') for a in ACTIONS)
 
 
@@ -65,7 +65,7 @@ def test_ai_context_lists_only_what_the_role_may_use(admin):
     try:
         with SessionLocal() as db:
             eng = db.query(User).filter_by(username='site.ctxactions').one()
-            assert [a['key'] for a in actions_for(eng)] == ['go_to_screen']        # nothing financial
+            assert {a['key'] for a in actions_for(eng)} == {'go_to_screen', 'capabilities'}        # nothing financial
             assert screens_for(eng) == []
     finally:
         site.close()
@@ -253,3 +253,44 @@ def test_chat_screen_sends_these_messages_to_chat_not_to_the_report_reader(admin
                  'received 400 on invoice INV-3 ref UTR1', 'change my logo and brand colour', 'what colour are my pdfs set to'):
         r = write(admin, 'post', '/api/views/classify', {'message': text})
         assert r.status_code == 200 and r.json()['kind'] == 'entry', (text, r.json())
+
+
+# ---- "what can you do" and secrets (phase 1 of CHAT_EVERYTHING_PLAN.md) ---------------------------------------------------
+
+def test_what_can_you_do_lists_only_what_the_role_may_use(admin, books):
+    boss = say(admin, 'what can you do')['reply']
+    assert 'Open a PDF' in boss and 'Draft a supplier bill' in boss and 'Document look' in boss and 'create a project' in boss.lower()
+    assert 'example: "open invoice INV-12 with payments"' in boss
+    for role, hidden in (('accounts', 'Document look'), ('architect', 'Open a PDF'), ('site_engineer', 'Draft a supplier bill')):
+        person, _ = staff(admin, f'chat.can.{role}', role)
+        try:
+            reply = say(person, 'what can you do')
+            assert hidden not in reply['reply'] and 'only do what your role allows' in reply['reply'], role
+        finally:
+            person.close()
+    site, _ = staff(admin, 'chat.can.site2', 'site_engineer')
+    try:
+        text = say(site, 'what can you do')['reply']
+        assert 'add a site report' in text and 'create a project' not in text.lower() and 'record a cost' not in text.lower()
+    finally:
+        site.close()
+
+
+def test_secrets_typed_into_chat_are_refused_and_never_saved(admin):
+    from studioos.db import ChatMessage
+    for text, view in (('my password is hunter2hunter2', 'account'), ('use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123 for claude', 'settings'),
+                       ('the verification code is 123456', 'account'), ('api key: AIzaSyA1234567890abcdefghijklmnopqrstu', 'settings')):
+        reply = say(admin, text)
+        assert 'I did not save it' in reply['reply'] and links_of(reply)[0]['view'] == view, text
+        with SessionLocal() as db:
+            assert db.query(ChatMessage).filter(ChatMessage.content.contains(text[:24])).count() == 0, 'a secret reached the chat history'
+    accounts, _ = staff(admin, 'chat.secret.acct', 'accounts')
+    try:
+        reply = say(accounts, 'api key is sk-abcdefghijklmnopqrstuvwxyz12345')
+        assert 'Ask the Admin' in reply['reply'] and links_of(reply) == []
+    finally:
+        accounts.close()
+    for fine in ('paid bill T-9 ref 123456', 'received 5000 on invoice INV-12 ref UTR123456'):
+        assert 'I did not save it' not in say(admin, fine)['reply']
+    for text in ('what can you do', 'my password is hunter2hunter2'):
+        assert write(admin, 'post', '/api/views/classify', {'message': text}).json()['kind'] == 'entry'

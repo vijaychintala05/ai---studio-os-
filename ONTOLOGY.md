@@ -115,6 +115,9 @@ Rules every action follows:
 | Action | Kind | Roles | What it does |
 | --- | --- | --- | --- |
 | `open_pdf` | read | admin, manager, accounts | Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history. |
+| `supplier_bill_draft` | draft | admin, manager, accounts | Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates). |
+| `bill_payment_draft` | draft | admin, manager, accounts | Drafts a payment against a posted supplier bill for approval. |
+| `capabilities` | read | everyone with a screen role (the link is shown only if the role may open the screen) | Lists what chat can do for the person asking, based on their role. |
 | `open_statement` | read | admin, accounts, manager | Link to the statement PDF of a vendor (what is owed to them, bills and payments). |
 | `open_client_statement` | read | admin, manager, accounts | Link to the statement PDF of a client: what is owed and every invoice. |
 | `payment_history` | read | admin, manager, accounts | Total, settled, still owed and the part-payments on one bill or invoice. |
@@ -132,6 +135,31 @@ Rules every action follows:
 PDF look (logo, brand colour, company block, payment-history default, and a Standard or Compact layout style for each document) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
 
 Read-only helpers behind these actions: `studioos/bookkeeping_find.py` (find by amount or number, also used by the search box), `studioos/month_end.py` (the Month-end checklist screen, `monthend`), `studioos/bookkeeping_share.py` (reminder and payment-note messages).
+
+
+## 3b. How much of the application chat covers (`studioos/chat_coverage.py`)
+
+Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; sensitive screens get a link and are never changed from chat.
+
+<!-- chat-coverage:start -->
+| Label | Routes | Meaning |
+| --- | --- | --- |
+| `ready` | 31 | Chat can do it today. |
+| `link` | 37 | Sensitive screen: chat gives a link, never a change. |
+| `never` | 45 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
+| `later` | 269 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
+
+| Phase | Area | Routes still to do |
+| --- | --- | --- |
+| 2 | Sales | 12 |
+| 3 | Purchases and banking | 55 |
+| 4 | Reports and tax | 25 |
+| 5 | Projects and work | 41 |
+| 6 | People, approvals and records | 136 |
+| 7 | Sweep | 0 |
+
+Every route has one label (`studioos/chat_coverage.py`); a test fails for a route with no label, and the number of `later` routes can only go down.
+<!-- chat-coverage:end -->
 
 ---
 
