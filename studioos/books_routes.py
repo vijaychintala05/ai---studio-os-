@@ -538,9 +538,10 @@ def create_manual_journal_draft(v: ManualJournalIn, user: User = Depends(permit(
 @router.get('/parties/{party_id}/statement.pdf')
 def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""
+    from .pdf_branding import load_brand
     from .vendor_statement import render_vendor_statement_pdf
     data = party_page(party_id, user=user, db=db)
-    pdf_bytes = render_vendor_statement_pdf(data)
+    pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(
         content=pdf_bytes,
@@ -1136,11 +1137,8 @@ def purchase_order_pdf(po_id: int, user: User = Depends(permit(*FINANCE_WRITE)),
                     headers={'Content-Disposition': f'inline; filename="po-{safe_no}.pdf"'})
 
 
-@router.get('/bills/{bill_id}/pdf')
-def supplier_bill_pdf(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """Download an A4 Supplier Bill PDF with GST and TDS breakdown."""
-    import re
-    from .purchase_pdfs import render_supplier_bill_pdf
+def _posted_bill_for(db: Session, user: User, bill_id: int) -> FinanceDirectBill:
+    """The posted bill, or 404/403 when it is missing or touches a project this person may not see."""
     bill = db.get(FinanceDirectBill, bill_id)
     if bill is None or not bill.journal_id:
         raise HTTPException(404, 'Posted supplier bill not found.')
@@ -1149,13 +1147,32 @@ def supplier_bill_pdf(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE))
         pids = [p for p in db.scalars(select(FinanceDirectBillLine.project_id).where(FinanceDirectBillLine.bill_id == bill.id)).all() if p is not None]
         if any(p not in allowed for p in pids):
             raise HTTPException(403, 'You do not have access to a project on this bill.')
+    return bill
+
+
+@router.get('/bills/{bill_id}/pdf')
+def supplier_bill_pdf(bill_id: int, payments: bool | None = Query(None),
+                      user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Download an A4 Supplier Bill PDF with GST and TDS breakdown. ?payments=true adds the payment history
+    (left out, it follows the default chosen in Settings)."""
+    import re
+    from .purchase_pdfs import render_supplier_bill_pdf
+    bill = _posted_bill_for(db, user, bill_id)
     try:
-        pdf = render_supplier_bill_pdf(db, bill_id)
+        pdf = render_supplier_bill_pdf(db, bill_id, show_payments=payments)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     safe_no = re.sub(r'[^A-Za-z0-9._-]+', '_', bill.invoice_number or str(bill.id))[:80]
     return Response(content=pdf, media_type='application/pdf',
                     headers={'Content-Disposition': f'inline; filename="bill-{safe_no}.pdf"'})
+
+
+@router.get('/bills/{bill_id}/payment-history')
+def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Every payment, credit and advance applied to one supplier bill, with how many part-payments were made."""
+    from .pdf_branding import bill_payment_history, load_brand
+    _posted_bill_for(db, user, bill_id)
+    return {**bill_payment_history(db, bill_id), 'show_by_default': load_brand(db)['show_payments_default']}
 
 
 @router.get('/payments/{payment_id}/pdf')

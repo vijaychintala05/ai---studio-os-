@@ -1,0 +1,73 @@
+"""Settings -> Document look (pdflook.js) and the bill / invoice details sheet (docpreview.js). Fictional data only."""
+import re
+
+from tests.gk_harness import STATIC, assert_wired, needs_node, run
+
+BRAND = {
+    'display_name': 'Fictional Studio', 'address': '1 Sample Road', 'contact': '', 'footer': '', 'colour': '#0F766E',
+    'logo_png_base64': '', 'show_payments_default': False, 'has_logo': False,
+    'documents': [{'key': 'sales_invoice', 'label': 'Tax invoice', 'about': 'Client invoice.'},
+                  {'key': 'purchase_order', 'label': 'Purchase order', 'about': 'Order sheet.'}],
+}
+SETUP = f"replies['/api/settings/pdf-branding'] = {BRAND!r}; state.view = 'pdflook';".replace('False', 'false').replace('True', 'true')
+
+
+@needs_node
+def test_screen_shows_the_form_and_a_sample_link_for_each_layout():
+    got = run(['pdflook.js'], SETUP + r"""
+(async () => { console.log(JSON.stringify(await settle(plView))); })();
+""")
+    assert 'type="color"' in got and 'value="#0F766E"' in got and 'name="display_name"' in got
+    assert 'preview.pdf?doc=sales_invoice' in got and 'preview.pdf?doc=purchase_order' in got
+    assert 'Sample with payments' in got and got.count('Sample with payments') == 1     # only invoice (bill is not listed here)
+    assert 'Remove logo' not in got
+
+
+@needs_node
+def test_saving_sends_the_text_fields_and_the_logo_only_when_it_changed():
+    got = run(['pdflook.js'], SETUP + r"""
+replies['/api/settings/pdf-branding'] = {...replies['/api/settings/pdf-branding']};
+(async () => {
+  await settle(plView);
+  const form = {values: {display_name: ' New Name ', address: 'A', contact: 'c', footer: 'f', colour: '#112233'},
+                elements: {show_payments_default: {checked: true}}};
+  await plSave(form);                                    // no new picture: no logo key
+  const first = calls.find(c => c[1] === 'PUT')[2];
+  calls.length = 0;
+  state.gk.ui.plDraft = {logo_png_base64: 'QUJD'}; state.gk.ui.plLogoChanged = true;
+  await plSave(form);
+  console.log(JSON.stringify({first, second: calls.find(c => c[1] === 'PUT')[2]}));
+})();
+""")
+    assert got['first'] == {'display_name': 'New Name', 'address': 'A', 'contact': 'c', 'footer': 'f',
+                            'colour': '#112233', 'show_payments_default': True}
+    assert got['second']['logo_png_base64'] == 'QUJD'
+
+
+@needs_node
+def test_details_sheet_words_and_reversed_rows():
+    got = run(['docpreview.js'], r"""
+const h = {rows: [{date: '2026-01-02', reference: 'A-1', method: 'Sample Bank', kind: 'payment', amount_paise: 3000, reversed: false},
+                  {date: '2026-01-03', reference: 'A-2', method: 'Sample Bank', kind: 'payment', amount_paise: 2000, reversed: true}],
+           reversed_count: 1, payment_count: 1, part_payment_count: 1};
+console.log(JSON.stringify({two: dpPartWords({part_payment_count: 2}), one: dpPartWords({part_payment_count: 1}),
+  paid: dpPartWords({part_payment_count: 0, payment_count: 3}), none: dpPartWords({part_payment_count: 0, payment_count: 0}),
+  rows: dpRows(h), empty: dpRows({rows: [], reversed_count: 0})}));
+""")
+    assert got['two'] == '2 part-payments, balance still due' and got['one'] == '1 part-payment, balance still due'
+    assert got['paid'] == '3 payments, fully paid' and got['none'] == 'No payments yet'
+    assert 'dp-reversed' in got['rows'] and 'Reversed' in got['rows'] and 'Rs 30' in got['rows']
+    assert 'Nothing has been paid' in got['empty']
+
+
+@needs_node
+def test_scripts_are_wired_and_follow_the_security_rules():
+    assert_wired('pdflook.js', 'pdflook', accounts=False)
+    html = (STATIC / 'index.html').read_text(encoding='utf-8')
+    order = re.findall(r'<script src="/static/([^"]+)"', html)
+    assert order.index('books.js') < order.index('docpreview.js') and order.index('sales.js') < order.index('docpreview.js')
+    assert '/static/docpreview.css' in html
+    js = (STATIC / 'docpreview.js').read_text(encoding='utf-8')
+    assert 'style="' not in js and not re.search(r'\son[a-z]+=', js) and '<iframe' not in js
+    assert 'data-dp-kind="bill"' in (STATIC / 'books.js').read_text(encoding='utf-8')
+    assert 'data-dp-kind="invoice"' in (STATIC / 'sales.js').read_text(encoding='utf-8')

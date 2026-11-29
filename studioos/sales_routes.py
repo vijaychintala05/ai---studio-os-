@@ -1,7 +1,7 @@
 """Sales routes (M3): Quotes/Estimates, Client Invoices, Receipts & Retainers, Credit/Debit Notes."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -274,17 +274,36 @@ def create_invoice_draft(v: InvoiceIn, user: User = Depends(permit(*FINANCE_WRIT
 
 
 @router.get('/invoices/{invoice_id}/pdf')
-def sales_invoice_pdf(invoice_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """M3-1: Download A4 GST Tax Invoice PDF."""
+def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
+                      user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """M3-1: Download A4 GST Tax Invoice PDF. ?payments=true adds the payment history
+    (left out, it follows the default chosen in Settings)."""
+    from .pdf_branding import invoice_payment_history, load_brand
     from .sales_invoices import render_sales_invoice_pdf
     inv = db.get(SalesInvoice, invoice_id)
     if not inv:
         raise HTTPException(404, 'Invoice not found.')
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
-    pdf = render_sales_invoice_pdf(_invoice_dict(db, inv, rev_ids))
+    brand = load_brand(db)
+    history = invoice_payment_history(db, inv.id)
+    data = _invoice_dict(db, inv, rev_ids)
+    data['owed_paise'] = history['owed_paise']
+    data['company_gstin'] = (db.scalar(select(FinanceTaxSetting.gstin).where(FinanceTaxSetting.entity_id == inv.entity_id)
+                                       .order_by(FinanceTaxSetting.id.desc()).limit(1)) or '').strip()
+    show = brand['show_payments_default'] if payments is None else payments
+    pdf = render_sales_invoice_pdf(data, brand, history if show else None)
     safe = ''.join(c if c.isalnum() or c in ('-', '_') else '_' for c in inv.invoice_number)[:40] or 'invoice'
     return Response(content=pdf, media_type='application/pdf',
                     headers={'Content-Disposition': f'inline; filename="invoice_{safe}.pdf"'})
+
+
+@router.get('/invoices/{invoice_id}/payment-history')
+def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Every receipt, advance, TDS deduction and credit note applied to one invoice, with how many part-payments came in."""
+    from .pdf_branding import invoice_payment_history, load_brand
+    if not db.get(SalesInvoice, invoice_id):
+        raise HTTPException(404, 'Invoice not found.')
+    return {**invoice_payment_history(db, invoice_id), 'show_by_default': load_brand(db)['show_payments_default']}
 
 
 class SalesReceiptIn(BaseModel):

@@ -261,70 +261,7 @@ def apply(db: Session, item, actor) -> dict:
     raise ValueError(f'Unknown sales invoice item type: {typ}')
 
 
-def render_sales_invoice_pdf(data: dict) -> bytes:
-    """Render a clean A4 GST Tax Invoice PDF using ReportLab."""
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-    from xml.sax.saxutils import escape as xe
-
-    def rs(p: int) -> str:
-        sign = '-' if p < 0 else ''
-        v = abs(int(p or 0))
-        return f'{sign}Rs. {v // 100:,}.{v % 100:02d}'
-
-    buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
-    styles = getSampleStyleSheet()
-    story = [
-        Paragraph(f"<b>TAX INVOICE — {xe(data['invoice_number'])}</b>", styles['Title']),
-        Paragraph(
-            f"<b>From:</b> {xe(data.get('company_name') or 'StudioOS')}"
-            f" &nbsp;|&nbsp; <b>To:</b> {xe(data.get('client_name') or '')}"
-            + (f" (GSTIN: {xe(data['client_gstin'])})" if data.get('client_gstin') else ''),
-            styles['Normal'],
-        ),
-        Paragraph(
-            f"<b>Date:</b> {xe(data['invoice_date'])} &nbsp;|&nbsp; <b>Due:</b> {xe(data['due_date'])}"
-            f" &nbsp;|&nbsp; <b>Place of Supply:</b> {xe(data['place_of_supply'])}",
-            styles['Normal'],
-        ),
-        Spacer(1, 12),
-    ]
-    rows = [['Description', 'SAC/HSN', 'Qty', 'Rate', 'Taxable', 'GST', 'Total']]
-    for ln in data.get('lines') or []:
-        gst = ln['cgst_paise'] + ln['sgst_paise'] + ln['igst_paise']
-        rows.append([
-            str(ln['description'])[:40], str(ln['sac_hsn'] or '—'), str(ln['quantity']),
-            rs(ln['rate_paise']), rs(ln['taxable_paise']), rs(gst), rs(ln['line_total_paise']),
-        ])
-    t = Table(rows, colWidths=[150, 55, 32, 70, 75, 68, 75])
-    t.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1E293B')),
-        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#CBD5E1')),
-        ('FONTSIZE', (0, 0), (-1, -1), 8.5),
-        ('ALIGN', (2, 1), (-1, -1), 'RIGHT'),
-    ]))
-    story.append(t)
-    story.append(Spacer(1, 10))
-    summary_rows = [
-        ['Subtotal', rs(data['subtotal_paise'])],
-        ['CGST', rs(data['cgst_paise'])],
-        ['SGST', rs(data['sgst_paise'])],
-        ['IGST', rs(data['igst_paise'])],
-        ['Rounding Off (CGST Sec 170)', rs(data['rounding_paise'])],
-        ['Grand Total', rs(data['total_paise'])],
-    ]
-    st = Table(summary_rows, colWidths=[220, 120], hAlign='RIGHT')
-    st.setStyle(TableStyle([
-        ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#CBD5E1')),
-        ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
-        ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
-        ('FONTSIZE', (0, 0), (-1, -1), 9),
-    ]))
-    story.append(st)
-    doc.build(story)
-    return buf.getvalue()
+def render_sales_invoice_pdf(data: dict, brand: dict | None = None, history: dict | None = None) -> bytes:
+    """A4 GST Tax Invoice in the saved brand. `history` (from pdf_branding.invoice_payment_history) adds the payments block."""
+    from .pdf_templates import Look, render_invoice
+    return render_invoice(data, Look(brand, data.get('company_name') or '', data.get('company_gstin') or ''), history)

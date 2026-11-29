@@ -51,6 +51,7 @@ const NAV_SECTIONS = [
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
     {view: 'team', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
     {view: 'settings', label: 'AI settings', need: 'admin', words: 'provider model keys'},
+    {view: 'pdflook', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
     {view: 'aireader', label: 'AI reader', need: 'admin', words: 'fields extraction'},
     {view: 'agents', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
     {view: 'newtypes', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
