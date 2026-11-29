@@ -15,6 +15,7 @@
 /api/books/banks/{bank_id}/brs
 /api/books/bill-options
 /api/books/bills-due
+/api/books/bills/{bill_id}/payment-history
 /api/books/bills/{bill_id}/pdf
 /api/books/home
 /api/books/journal-options
@@ -129,6 +130,7 @@
 /api/rhythm/projects
 /api/sales/clients/{client_id}/statement
 /api/sales/invoices
+/api/sales/invoices/{invoice_id}/payment-history
 /api/sales/invoices/{invoice_id}/pdf
 /api/sales/options
 /api/sales/quotes
@@ -137,6 +139,8 @@
 /api/schema-suggestions
 /api/search
 /api/settings
+/api/settings/pdf-branding
+/api/settings/pdf-branding/preview.pdf
 /api/site-expenses/options
 /api/site-reports
 /api/snag-photos/{photo_id}/file

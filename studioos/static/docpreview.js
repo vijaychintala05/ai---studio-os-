@@ -5,9 +5,10 @@
    do not allow showing a PDF inside the page). Loaded after books.js and sales.js. */
 
 const DP_KINDS = {
-  bill: {name: 'Bill', base: id => `/api/books/bills/${id}`},
-  invoice: {name: 'Invoice', base: id => `/api/sales/invoices/${id}`},
+  bill: {name: 'Bill', root: '/api/books/bills'},
+  invoice: {name: 'Invoice', root: '/api/sales/invoices'},
 };
+const dpBase = (kind, id) => DP_KINDS[kind].root + '/' + Number(id);
 const dpRs = paise => inr(Number(paise || 0) / 100);
 
 const DP_TYPE_WORDS = {payment: 'Payment', tds: 'Tax deducted', advance: 'Advance applied', credit: 'Credit note'};
@@ -39,7 +40,7 @@ function dpPaint(root, ctx) {
     `<label class="dp-switch"><input type="checkbox" role="switch" data-dp-toggle${on ? ' checked' : ''}><span class="dp-track" aria-hidden="true"></span>` +
     `<span>Show payment history on the PDF</span></label>` + (on ? dpRows(h) : '');
   const link = root.querySelector('[data-dp-pdf]');
-  link.href = `${DP_KINDS[ctx.kind].base(ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
+  link.href = `${dpBase(ctx.kind, ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
 }
 
 function dpClose() {
@@ -66,7 +67,7 @@ async function dpOpen(opener) {
   document.body.appendChild(root);
   root.querySelector('[data-dp-close]').focus();
   try {
-    ctx.history = await api(`${DP_KINDS[kind].base(ctx.id)}/payment-history`);
+    ctx.history = await api(`${dpBase(kind, ctx.id)}/payment-history`);
     ctx.showPayments = !!ctx.history.show_by_default;
     root.dpCtx = ctx;
     dpPaint(root, ctx);
