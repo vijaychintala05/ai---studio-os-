@@ -211,6 +211,38 @@ function bkBillLineRow(opts, entityId, projectLinked = false) {
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="rm-line">Remove</button></div></div>`;
 }
 
+/* "Copy as new": fill the open New supplier bill form from a posted bill. The person still types the new invoice number and dates. */
+function bkApplyBillCopy() {
+  const tpl = state.bk.billCopy;
+  const form = document.getElementById('bkBillForm');
+  if (!tpl || !form || tpl.applied || !state.bk.billOpts) return;
+  tpl.applied = true;
+  form.entity_id.value = String(tpl.entity_id);
+  form.supplier_id.value = String(tpl.supplier_id);
+  form.supply_type.value = tpl.supply_type;
+  if (form.tds_section) form.tds_section.value = tpl.tds_section;
+  if (form.tds_amount) form.tds_amount.value = (tpl.tds_paise / 100).toFixed(2);
+  form.payment_terms_days.value = String(tpl.payment_terms_days);
+  const box = document.getElementById('bkBillLines');
+  box.innerHTML = tpl.lines.map(() => bkBillLineRow(state.bk.billOpts, tpl.entity_id)).join('');
+  const rows = box.querySelectorAll('.bk-bill-line');
+  tpl.lines.forEach((ln, i) => {
+    rows[i].querySelector('[name="line_account"]').value = String(ln.account_id);
+    rows[i].querySelector('[name="line_project"]').value = ln.project_id ? String(ln.project_id) : '';
+    rows[i].querySelector('[name="line_desc"]').value = ln.description;
+    rows[i].querySelector('[name="line_amount"]').value = (ln.amount_paise / 100).toFixed(2);
+    rows[i].querySelector('[name="line_gst"]').value = String(ln.tax_rate_bps);
+  });
+  bkSyncBillCompany(form, state.bk.billOpts);
+  rows.forEach((row, i) => {                      // the company sync rebuilds the pickers, so set the choices again
+    row.querySelector('[name="line_account"]').value = String(tpl.lines[i].account_id);
+    row.querySelector('[name="line_project"]').value = tpl.lines[i].project_id ? String(tpl.lines[i].project_id) : '';
+  });
+  bkUpdateBillTotal(form);
+  form.invoice_number.focus();
+  notify(`Copied from bill ${tpl.copied_from}. Enter the new invoice number and dates, then send it for approval.`);
+}
+
 function bkBillFormHtml() {
   const opts = state.bk.billOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading bill form…</div></div></section>';
@@ -223,6 +255,7 @@ function bkBillFormHtml() {
   const docOpts = '<option value="">No file attached</option>' + opts.documents.map(d => `<option value="${Number(d.id)}">${esc(d.name)}</option>`).join('');
   const today = opts.today || '';
   const due = bkAddDays(today, 30);
+  if (state.bk.billCopy && !state.bk.billCopy.applied) setTimeout(bkApplyBillCopy, 0);
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Supports GST, TDS, Asset/COGS accounts, and partial PO billing. Sends a draft for approval.</div></div></div><div class="panel-body">` +
     `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
@@ -391,7 +424,7 @@ function bkPartyView() {
     const invoiceDate = b.bill_date ? `Bill date ${esc(b.bill_date)}` : 'Date unknown';
     const terms = b.payment_terms_days === 0 ? 'Due on receipt' : `${Number(b.payment_terms_days)} days`;
     const due = b.due_date ? ` · Due ${esc(b.due_date)}${b.payment_terms_days == null ? '' : ` · ${terms}`}` : '';
-    const pdf = b.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : '';
+    const pdf = b.id ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="bill" data-dp-id="${Number(b.id)}" data-dp-title="${esc(b.invoice_number)}">Details</button> <a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : '';
     return `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span><div class="muted">${invoiceDate}${due}</div>${b.attachments?.length ? approvalFiles(b) : ''}</td><td class="num">${esc(bkRs(b.amount_paise))}</td><td class="num">${esc(bkRs(b.paid_paise))}</td><td class="num">${esc(bkRs(b.owed_paise))}</td><td class="num">${Number(b.age_days)} d</td><td>${pdf}</td></tr>`;
   }).join('');
   const hasOpenBills = (d.bills || []).some(b => Number(b.owed_paise) > 0);

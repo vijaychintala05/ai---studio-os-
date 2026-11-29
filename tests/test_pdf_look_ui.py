@@ -1,0 +1,124 @@
+"""Settings -> Document look (pdflook.js) and the bill / invoice details sheet (docpreview.js). Fictional data only."""
+import re
+
+from tests.gk_harness import STATIC, assert_wired, needs_node, run
+
+BRAND = {
+    'display_name': 'Fictional Studio', 'address': '1 Sample Road', 'contact': '', 'footer': '', 'colour': '#0F766E',
+    'logo_png_base64': '', 'show_payments_default': False, 'has_logo': False,
+    'documents': [{'key': 'sales_invoice', 'label': 'Tax invoice', 'about': 'Client invoice.'},
+                  {'key': 'purchase_order', 'label': 'Purchase order', 'about': 'Order sheet.'}],
+}
+SETUP = f"replies['/api/settings/pdf-branding'] = {BRAND!r}; state.view = 'pdflook';".replace('False', 'false').replace('True', 'true')
+
+
+@needs_node
+def test_screen_shows_the_form_and_a_sample_link_for_each_layout():
+    got = run(['pdflook.js'], SETUP + r"""
+(async () => { console.log(JSON.stringify(await settle(plView))); })();
+""")
+    assert 'type="color"' in got and 'value="#0F766E"' in got and 'name="display_name"' in got
+    assert 'preview.pdf?doc=sales_invoice' in got and 'preview.pdf?doc=purchase_order' in got
+    assert 'Sample with payments' in got and got.count('Sample with payments') == 1     # only invoice (bill is not listed here)
+    assert 'Remove logo' not in got
+
+
+@needs_node
+def test_saving_sends_the_text_fields_and_the_logo_only_when_it_changed():
+    got = run(['pdflook.js'], SETUP + r"""
+replies['/api/settings/pdf-branding'] = {...replies['/api/settings/pdf-branding']};
+(async () => {
+  await settle(plView);
+  const form = {values: {display_name: ' New Name ', address: 'A', contact: 'c', footer: 'f', colour: '#112233'},
+                elements: {show_payments_default: {checked: true}}};
+  await plSave(form);                                    // no new picture: no logo key
+  const first = calls.find(c => c[1] === 'PUT')[2];
+  calls.length = 0;
+  state.gk.ui.plDraft = {logo_png_base64: 'QUJD'}; state.gk.ui.plLogoChanged = true;
+  await plSave(form);
+  console.log(JSON.stringify({first, second: calls.find(c => c[1] === 'PUT')[2]}));
+})();
+""")
+    assert got['first'] == {'display_name': 'New Name', 'address': 'A', 'contact': 'c', 'footer': 'f',
+                            'colour': '#112233', 'show_payments_default': True, 'styles': {}}
+    assert got['second']['logo_png_base64'] == 'QUJD'
+
+
+@needs_node
+def test_details_sheet_words_and_reversed_rows():
+    got = run(['docpreview.js'], r"""
+const h = {rows: [{date: '2026-01-02', reference: 'A-1', method: 'Sample Bank', kind: 'payment', amount_paise: 3000, reversed: false},
+                  {date: '2026-01-03', reference: 'A-2', method: 'Sample Bank', kind: 'payment', amount_paise: 2000, reversed: true}],
+           reversed_count: 1, payment_count: 1, part_payment_count: 1};
+console.log(JSON.stringify({two: dpPartWords({part_payment_count: 2}), one: dpPartWords({part_payment_count: 1}),
+  paid: dpPartWords({part_payment_count: 0, payment_count: 3}), none: dpPartWords({part_payment_count: 0, payment_count: 0}),
+  rows: dpRows(h), empty: dpRows({rows: [], reversed_count: 0})}));
+""")
+    assert got['two'] == '2 part-payments, balance still due' and got['one'] == '1 part-payment, balance still due'
+    assert got['paid'] == '3 payments, fully paid' and got['none'] == 'No payments yet'
+    assert 'dp-reversed' in got['rows'] and 'Reversed' in got['rows'] and 'Rs 30' in got['rows']
+    assert 'Nothing has been paid' in got['empty']
+
+
+@needs_node
+def test_scripts_are_wired_and_follow_the_security_rules():
+    assert_wired('pdflook.js', 'pdflook', accounts=False)
+    html = (STATIC / 'index.html').read_text(encoding='utf-8')
+    order = re.findall(r'<script src="/static/([^"]+)"', html)
+    assert order.index('books.js') < order.index('docpreview.js') and order.index('sales.js') < order.index('docpreview.js')
+    assert '/static/docpreview.css' in html
+    js = (STATIC / 'docpreview.js').read_text(encoding='utf-8')
+    assert 'style="' not in js and not re.search(r'\son[a-z]+=', js) and '<iframe' not in js
+    assert 'data-dp-kind="bill"' in (STATIC / 'books.js').read_text(encoding='utf-8')
+    assert 'data-dp-kind="invoice"' in (STATIC / 'sales.js').read_text(encoding='utf-8')
+
+
+@needs_node
+def test_details_sheet_sends_a_payment_for_approval_and_refuses_too_much():
+    got = run(['docpreview.js'], r"""
+replies['/api/books/pay-selected'] = {ticket_id: 7, item_count: 1};
+replies['/api/sales/receipts'] = {ticket_id: 8};
+globalThis.dpClose = () => {};
+const make = (kind, amount) => {
+  const els = {amount: {value: amount}, date: {value: '2026-01-05'}, account: {value: '3'}, reference: {value: ' UTR-1 '}};
+  const root = {dpCtx: {kind, id: 12, history: {owed_paise: 50000, entity_id: 4}}};
+  return {elements: els, closest: () => root};
+};
+(async () => {
+  let refused = '';
+  try { await dpSubmitPay(make('bill', '501')); } catch (e) { refused = e.message; }
+  await dpSubmitPay(make('bill', '250.50'));
+  await dpSubmitPay(make('invoice', '100'));
+  console.log(JSON.stringify({refused, bill: calls.find(c => c[0] === '/api/books/pay-selected')[2],
+                              receipt: calls.find(c => c[0] === '/api/sales/receipts')[2]}));
+})();
+""")
+    assert 'up to' in got['refused']
+    bill = got['bill']
+    assert bill['entity_id'] == 4 and bill['paid_through_id'] == 3 and bill['payment_reference'] == 'UTR-1'
+    assert bill['items'] == [{'kind': 'direct_bill', 'bill_id': 12, 'amount_paise': 25050}]
+    receipt = got['receipt']
+    assert receipt['invoice_id'] == 12 and receipt['deposit_account_id'] == 3 and receipt['amount_paise'] == 10000 and receipt['tds_paise'] == 0
+
+
+@needs_node
+def test_history_rows_link_to_their_own_document():
+    got = run(['docpreview.js'], r"""
+const row = (kind, extra = {}) => ({id: 5, kind, reversed: false, ...extra});
+console.log(JSON.stringify({
+  billPay: dpRowLink('bill', row('payment')), invReceipt: dpRowLink('invoice', row('payment')),
+  invCredit: dpRowLink('invoice', row('credit')), tds: dpRowLink('invoice', row('tds')),
+  reversed: dpRowLink('invoice', row('payment', {reversed: true})), billCredit: dpRowLink('bill', row('credit'))}));
+""")
+    assert '/api/books/payments/5/pdf' in got['billPay'] and 'Voucher PDF' in got['billPay']
+    assert '/api/sales/receipts/5/pdf' in got['invReceipt'] and '/api/sales/credit-notes/5/pdf' in got['invCredit']
+    assert got['tds'] == got['reversed'] == got['billCredit'] == ''
+
+
+def test_details_sheet_keeps_keyboard_and_screen_reader_users_inside():
+    """Found with a real browser: focus must land on the Close button (not the backdrop) and Tab must stay in the sheet."""
+    js = (STATIC / 'docpreview.js').read_text(encoding='utf-8')
+    assert "querySelector('button[data-dp-close]').focus()" in js         # the backdrop also carries data-dp-close
+    assert "e.key !== 'Tab'" in js and 'e.shiftKey' in js                  # focus trap
+    assert 'role="status" aria-live="polite" data-dp-status' in js         # spoken summary on load and on toggle
+    assert 'role="switch"' in js and 'aria-modal="true"' in js

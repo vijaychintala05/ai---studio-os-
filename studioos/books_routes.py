@@ -538,9 +538,10 @@ def create_manual_journal_draft(v: ManualJournalIn, user: User = Depends(permit(
 @router.get('/parties/{party_id}/statement.pdf')
 def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""
+    from .pdf_branding import load_brand
     from .vendor_statement import render_vendor_statement_pdf
     data = party_page(party_id, user=user, db=db)
-    pdf_bytes = render_vendor_statement_pdf(data)
+    pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(
         content=pdf_bytes,
@@ -1136,11 +1137,8 @@ def purchase_order_pdf(po_id: int, user: User = Depends(permit(*FINANCE_WRITE)),
                     headers={'Content-Disposition': f'inline; filename="po-{safe_no}.pdf"'})
 
 
-@router.get('/bills/{bill_id}/pdf')
-def supplier_bill_pdf(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """Download an A4 Supplier Bill PDF with GST and TDS breakdown."""
-    import re
-    from .purchase_pdfs import render_supplier_bill_pdf
+def _posted_bill_for(db: Session, user: User, bill_id: int) -> FinanceDirectBill:
+    """The posted bill, or 404/403 when it is missing or touches a project this person may not see."""
     bill = db.get(FinanceDirectBill, bill_id)
     if bill is None or not bill.journal_id:
         raise HTTPException(404, 'Posted supplier bill not found.')
@@ -1149,13 +1147,67 @@ def supplier_bill_pdf(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE))
         pids = [p for p in db.scalars(select(FinanceDirectBillLine.project_id).where(FinanceDirectBillLine.bill_id == bill.id)).all() if p is not None]
         if any(p not in allowed for p in pids):
             raise HTTPException(403, 'You do not have access to a project on this bill.')
+    return bill
+
+
+@router.get('/bills/{bill_id}/pdf')
+def supplier_bill_pdf(bill_id: int, payments: bool | None = Query(None),
+                      user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Download an A4 Supplier Bill PDF with GST and TDS breakdown. ?payments=true adds the payment history
+    (left out, it follows the default chosen in Settings)."""
+    import re
+    from .purchase_pdfs import render_supplier_bill_pdf
+    bill = _posted_bill_for(db, user, bill_id)
     try:
-        pdf = render_supplier_bill_pdf(db, bill_id)
+        pdf = render_supplier_bill_pdf(db, bill_id, show_payments=payments)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     safe_no = re.sub(r'[^A-Za-z0-9._-]+', '_', bill.invoice_number or str(bill.id))[:80]
     return Response(content=pdf, media_type='application/pdf',
                     headers={'Content-Disposition': f'inline; filename="bill-{safe_no}.pdf"'})
+
+
+@router.get('/month-end')
+def month_end_checklist(entity_id: int, year_month: str = Query(pattern=r'^\d{4}-(0[1-9]|1[0-2])$'),
+                        user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Read-only month-end checklist for one company and month."""
+    from .month_end import month_checklist
+    try:
+        return month_checklist(db, entity_id, year_month, _today().isoformat())
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get('/bills/{bill_id}/copy-template')
+def supplier_bill_copy_template(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """What the New supplier bill form needs to start a copy of a posted bill. It is only a starting point: the person enters the
+    new invoice number and dates, and the copy goes for approval like any other bill. The purchase order link is not copied."""
+    bill = _posted_bill_for(db, user, bill_id)
+    lines = db.scalars(select(FinanceDirectBillLine).where(FinanceDirectBillLine.bill_id == bill.id).order_by(FinanceDirectBillLine.id)).all()
+    return {'copied_from': bill.invoice_number, 'entity_id': bill.entity_id, 'supplier_id': bill.supplier_id,
+            'supply_type': bill.supply_type or 'intra', 'tds_section': bill.tds_section or '', 'tds_paise': bill.tds_paise or 0,
+            'payment_terms_days': bill.payment_terms_days,
+            'lines': [{'account_id': ln.account_id, 'project_id': ln.project_id, 'description': ln.description or '',
+                       'amount_paise': ln.amount_paise, 'tax_rate_bps': ln.tax_rate_bps or 0} for ln in lines]}
+
+
+@router.get('/bills/{bill_id}/payment-history')
+def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Every payment, credit and advance applied to one supplier bill, with how many part-payments were made."""
+    from .bookkeeping_share import compose_message, share_block
+    from .paid_through import list_accounts
+    from .pdf_branding import bill_payment_history, load_brand
+    bill = _posted_bill_for(db, user, bill_id)
+    hist = bill_payment_history(db, bill_id)
+    vendor = db.get(Party, bill.supplier_id)
+    company = db.get(AccountingEntity, bill.entity_id)
+    subject, body = compose_message('bill', party=vendor.name if vendor else '', company=company.name if company else '',
+                                    number=bill.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=bill.due_date)
+    accounts = [{'id': a['id'], 'name': a['name']} for a in list_accounts(db, bill.entity_id, user) if a.get('kind') in ('bank', 'cash')]
+    from .expense_images import for_record
+    return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': bill.entity_id,
+            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(vendor, subject, body),
+            'attachments': for_record(db, 'direct_bill', bill.id)}
 
 
 @router.get('/payments/{payment_id}/pdf')

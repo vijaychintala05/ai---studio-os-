@@ -1,0 +1,540 @@
+"""What chat can do with the bookkeeping features: one list of actions, and the rules every one of them follows.
+
+Rules (see CHAT_ACTIONS in ONTOLOGY.md; tests/test_chat_actions.py enforces them):
+- Chat may do only what the person's role may do on the matching screen. Each action names its roles, and they are the
+  same role lists the screens' routes use. An action the person may not use is not mentioned to them.
+- Reads answer from the same helpers the screens use and respect project and contact access.
+- Anything that would change money is a DRAFT for approval (a ticket), never a direct write. The AI writes no SQL.
+- Sensitive screens (how PDFs look, approval rules, team and roles, AI settings, data safety) are never changed from chat:
+  chat only gives a link to the screen, and only to a person whose role may open it.
+- Nothing is sent to anyone. Reminders are a message plus WhatsApp or email links that the person presses themselves.
+- Text from records (names, notes) is shown as data and never followed as an instruction.
+Money is whole paise.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from .access import can_access_project, visible_project_ids
+from .bookkeeping_share import _rs, compose_message, share_block
+from .chart_of_accounts import local_today
+from .db import (
+    AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder,
+    FinanceReversal, GLAccount, Party, SalesCreditNote, SalesInvoice, SalesQuote, SalesReceipt,
+)
+from .finance_text import read_entry
+from .project_links import CLIENT_KINDS
+from .security import FINANCE_WRITE
+
+AMOUNT_ROLES = ('admin', 'accounts', 'manager')
+ADMIN_ONLY = ('admin',)
+
+# key, plain label, kind (read / draft / screen), roles, what it does. Kept in sync with ONTOLOGY.md by a test.
+ACTIONS = (
+    {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history.'},
+    {'key': 'open_statement', 'label': 'Open a vendor statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
+     'about': 'Link to the statement PDF of a vendor (what is owed to them, bills and payments).'},
+    {'key': 'open_client_statement', 'label': 'Open a client statement', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Link to the statement PDF of a client: what is owed and every invoice.'},
+    {'key': 'payment_history', 'label': 'Payment history', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Total, settled, still owed and the part-payments on one bill or invoice.'},
+    {'key': 'overdue_invoices', 'label': 'Overdue invoices', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Client invoices past their due date with the balance still owed.'},
+    {'key': 'remind_client', 'label': 'Remind a client', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS.'},
+    {'key': 'find_by_amount', 'label': 'Find by amount or number', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Finds invoices, bills, receipts and payments by an exact amount or part of a number.'},
+    {'key': 'recurring_entries', 'label': 'Recurring entries', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Lists the approved recurring templates and when each is next due.'},
+    {'key': 'draft_recurring_entry', 'label': 'Draft a recurring entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Makes the next draft from an approved recurring template. Nothing posts until it is approved.'},
+    {'key': 'bank_lines', 'label': 'Unmatched bank lines', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen.'},
+    {'key': 'month_end', 'label': 'Month-end checklist', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'What to look at before a month is closed: open requests, unmatched bank lines, overdue items, balance. Closing is a separate approved step.'},
+    {'key': 'copy_document', 'label': 'Copy a bill or invoice as new', 'kind': 'screen', 'roles': FINANCE_WRITE,
+     'about': 'A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval.'},
+    {'key': 'record_client_receipt', 'label': 'Record a client receipt', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved.'},
+    {'key': 'go_to_screen', 'label': 'Go to a settings screen', 'kind': 'screen', 'roles': None,
+     'about': 'A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these.'},
+)
+ACTION_KEYS = tuple(a['key'] for a in ACTIONS)
+# Taxonomy: governed names the AI must use instead of inventing its own (also listed in ONTOLOGY.md).
+PAYMENT_ROW_KINDS = ('payment', 'tds', 'advance', 'credit')
+DOCUMENT_STATUSES = ('Paid', 'Partially paid', 'Overdue', 'Unpaid', 'Void')
+
+# Sensitive screens: words that ask for them, the screen, and who may open it (the same role as the screen itself).
+SCREENS = (
+    ('pdf_look', 'pdflook', 'Document look', ADMIN_ONLY,
+     r'logo|brand colou?r|letterhead|pdf (?:look|settings|template|style|colou?r)|document look|how (?:my )?pdfs? look|colou?r.{0,30}pdfs?|pdfs?.{0,30}colou?r'),
+    ('approval_rules', 'approvalrules', 'Approval rules', ADMIN_ONLY, r'approval rules?|who (?:can|may) approve|approval limits?'),
+    ('team_roles', 'team', 'Team and roles', ADMIN_ONLY, r'team (?:and|&) roles|add (?:a )?(?:user|staff|team ?member)|change (?:a )?(?:role|password)|user roles?'),
+    ('ai_settings', 'settings', 'AI settings', ADMIN_ONLY, r'ai (?:settings|provider|key)|api key|switch (?:the )?ai'),
+    ('data_safety', 'safety', 'Data safety', ADMIN_ONLY, r'data safety|backups?|restore'),
+)
+SCREEN_ASK = re.compile(r'^\s*(?:please\s+)?(?:can i |how (?:do|can) i |i want to |i need to |let me |help me )?'
+                        r'(?:change|set|update|edit|upload|add|open|go to|show me|where (?:do i|can i|is|are)|take me to)\b', re.I)
+# A question about the current look is answered, with the link to change it.
+PDF_LOOK_QUESTION = re.compile(r'\b(?:what|which)\b.*\b(?:colou?r|logo)\b.*\bpdfs?\b|\bpdf\b.*\b(?:colou?r|logo)\b.*\b(?:set|now|currently)\b', re.I)
+
+FIND_AMOUNT = re.compile(r'^\s*(?:please\s+)?(?:find|search for|look up|which (?:invoice|bill|payment|receipt|entry) (?:is|was))\b.*?(?<![\w-])(?:₹\s*|rs\.?\s*)?(?P<amt>\d[\d,]*(?:\.\d{1,2})?)\s*\??$', re.I)
+RECURRING_LIST = re.compile(r'^\s*(?:please\s+)?(?:show|list|what are|which are|any)\b.*\brecurring\b', re.I)
+RECURRING_DRAFT = re.compile(r'^\s*(?:please\s+)?(?:generate|make|create|draft|run)\b.*\brecurring\b(?:\s+(?:entry|template|bill|invoice))?\s*[:\-]?\s*(?P<title>.+?)\s*$', re.I)
+BANK_LINES = re.compile(r'^\s*(?:please\s+)?(?:show|list|what|which|any|how many)\b.*\b(?:unmatched|unreconciled|uncategori[sz]ed|not matched)\b.*\bbank\b|\bbank (?:lines|feed|matches)\b.*\b(?:to match|unmatched|waiting)', re.I)
+MONTH_END = re.compile(r'\bmonth[- ]?end\b|\bclose (?:the )?(?:month|books)\b|\bclosing checklist\b', re.I)
+MONTH = re.compile(r'\b(20\d{2})-(0[1-9]|1[0-2])\b')
+REF = r'(?P<ref>(?=[\w./-]*\d)[\w./-]+)'
+NUMBER = r'(?:number\s+|no\.\s*|no\s+|#\s*)?'
+DOC_WORDS = (
+    ('credit_note', r'credit note'), ('payment_voucher', r'(?:payment )?voucher'), ('purchase_order', r'purchase order|po'),
+    ('quote', r'quotation|quote|estimate'), ('sales_invoice', r'invoice'), ('supplier_bill', r'bill'), ('payment_receipt', r'receipt'),
+)
+_DOC_ALT = '|'.join(f'(?P<{k}>{w})' for k, w in DOC_WORDS)
+OPEN_PDF = re.compile(r'^\s*(?:please\s+)?(?:open|show|get|download|print|send me|give me|pdf (?:of|for))\s+(?:me\s+)?(?:the\s+|my\s+|our\s+)?'
+                      r'(?:pdf\s+(?:of|for)\s+)?(?:the\s+)?(?:' + _DOC_ALT + r')\s+' + NUMBER + REF, re.I)
+OPEN_STATEMENT = re.compile(r'^\s*(?:please\s+)?(?:open|show|get|download|send me|give me)\s+(?:me\s+)?(?:the\s+)?(?:vendor\s+)?statement\s+(?:for|of)\s+(?P<name>.+?)\s*$', re.I)
+WITH_PAYMENTS = re.compile(r'\b(?:with|including|and)\s+(?:the\s+)?(?:payments?|payment history|part[- ]payments?|history)\b', re.I)
+WITHOUT_PAYMENTS = re.compile(r'\bwithout\s+(?:the\s+)?(?:payments?|payment history|history)\b', re.I)
+HISTORY_Q = re.compile(r'^\s*(?:please\s+)?(?:how|what|show|list|tell|any|which)\b.*\b(?:payments?|paid|owed|owe|balance|history|outstanding|left)\b.*'
+                       r'\b(?P<kind>bill|invoice)\s+' + NUMBER + REF, re.I)
+OVERDUE = re.compile(r'\boverdue\b.*\binvoices?\b|\binvoices?\b.*\boverdue\b|\bwho (?:owes|has(?:n\'t| not) paid)\b|\bunpaid invoices\b', re.I)
+REMIND = re.compile(r'^\s*(?:please\s+)?(?:remind|send (?:a )?reminder (?:for|about|to)|chase)\b.*\binvoice\s+' + NUMBER + REF, re.I)
+RECEIPT_REQUEST = re.compile(r'^\s*(?:(?:record|log|add)\s+(?:a\s+)?(?:client\s+)?(?:receipt|payment)\b|received\b|got\s+(?:a\s+)?payment\b).*\binvoice\s+' + NUMBER + REF, re.I)
+REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|transaction|cheque(?: no\.?)?)\s*[:#]?\s*(?P<ref>(?=[\w-]*\d)[\w-]+)', re.I)
+TDS_WORD = re.compile(r'\btds\b', re.I)
+COPY_DOC = re.compile(r'^\s*(?:please\s+)?(?:copy|duplicate|clone|repeat|make (?:a )?(?:copy|duplicate) of)\s+(?:the\s+|my\s+)?(?:(?P<invoice>invoice)|(?P<bill>bill))\s+' + NUMBER + r'(?P<ref>(?=[\w./-]*\d)[\w./-]+)(?:\s+(?:as|to|into)\s+(?:a\s+)?new.*)?\s*$', re.I)
+
+
+def actions_for(user) -> list[dict]:
+    """The actions this person may use (the list the AI is told about, and the one chat answers from)."""
+    return [{'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about']}
+            for a in ACTIONS if a['roles'] is None or (user is not None and user.role in a['roles'])]
+
+
+def screens_for(user) -> list[dict]:
+    return [{'key': key, 'view': view, 'label': label} for key, view, label, roles, _ in SCREENS
+            if user is not None and user.role in roles]
+
+
+def _may(user, key: str) -> bool:
+    action = next(a for a in ACTIONS if a['key'] == key)
+    return action['roles'] is None or user.role in action['roles']
+
+
+def _reply(text: str, links: list[dict] | None = None) -> dict:
+    return {'text': text, 'links': links or []}
+
+
+def _no(what: str) -> dict:
+    return _reply(f'Your role does not include {what}. Ask the Admin or accounts.')
+
+
+def _pdf_link(label: str, href: str) -> dict:
+    return {'label': label, 'href': href, 'kind': 'pdf'}
+
+
+# ---- finding records the person may see ---------------------------------------------------------------------
+
+def _unique(rows: list, what: str, ref: str):
+    if not rows:
+        return None, _reply(f'I could not find {what} {ref}. Check the number as it appears on the document.')
+    if len(rows) > 1:
+        return None, _reply(f'More than one {what} is numbered {ref} (different companies). Open it from Sales or Books.')
+    return rows[0], None
+
+
+def _find(db, user, doc: str, ref: str):
+    """(record, error reply). Applies the same project and role access as the screen."""
+    low = ref.lower()
+    if doc == 'sales_invoice':
+        return _unique(list(db.scalars(select(SalesInvoice).where(func.lower(SalesInvoice.invoice_number) == low))), 'invoice', ref)
+    if doc == 'supplier_bill':
+        from .books_routes import _posted_bill_for
+        rows = list(db.scalars(select(FinanceDirectBill).where(func.lower(FinanceDirectBill.invoice_number) == low,
+                                                                 FinanceDirectBill.journal_id.is_not(None))))
+        bill, err = _unique(rows, 'bill', ref)
+        if bill is None:
+            return None, err
+        try:
+            _posted_bill_for(db, user, bill.id)
+        except HTTPException:
+            return None, _reply('That bill touches a project you are not assigned to, so I cannot open it for you.')
+        return bill, None
+    if doc == 'payment_receipt':
+        return _unique(list(db.scalars(select(SalesReceipt).where(func.lower(SalesReceipt.reference) == low,
+                                                                   SalesReceipt.journal_id.is_not(None)))), 'receipt', ref)
+    if doc == 'credit_note':
+        return _unique(list(db.scalars(select(SalesCreditNote).where(func.lower(SalesCreditNote.note_number) == low,
+                                                                      SalesCreditNote.journal_id.is_not(None)))), 'credit note', ref)
+    if doc == 'quote':
+        rows = list(db.scalars(select(SalesQuote).where(func.lower(SalesQuote.quote_number) == low).order_by(SalesQuote.version.desc())))
+        return _unique(rows[:1] if len({r.entity_id for r in rows}) == 1 else rows, 'quotation', ref)
+    if doc == 'purchase_order':
+        po, err = _unique(list(db.scalars(select(FinancePurchaseOrder).where(func.lower(FinancePurchaseOrder.po_number) == low))), 'purchase order', ref)
+        if po is not None and not can_access_project(db, user, po.project_id):
+            return None, _reply('That purchase order is on a project you are not assigned to, so I cannot open it for you.')
+        return po, err
+    if doc == 'payment_voucher':
+        pay, err = _unique(list(db.scalars(select(FinanceDirectBillPayment).where(
+            func.lower(FinanceDirectBillPayment.payment_reference) == low, FinanceDirectBillPayment.journal_id.is_not(None)))), 'payment', ref)
+        if pay is not None:
+            allowed = visible_project_ids(db, user)
+            if allowed is not None:
+                pids = [p for p in db.scalars(select(FinanceDirectBillLine.project_id).where(FinanceDirectBillLine.bill_id == pay.bill_id)) if p is not None]
+                if any(p not in allowed for p in pids):
+                    return None, _reply('That payment is on a project you are not assigned to, so I cannot open it for you.')
+        return pay, err
+    return None, _reply('I do not know that kind of document.')
+
+
+PDF_PATH = {
+    'sales_invoice': '/api/sales/invoices/{id}/pdf', 'supplier_bill': '/api/books/bills/{id}/pdf',
+    'payment_receipt': '/api/sales/receipts/{id}/pdf', 'credit_note': '/api/sales/credit-notes/{id}/pdf',
+    'quote': '/api/sales/quotes/{id}/pdf', 'purchase_order': '/api/books/purchase-orders/{id}/pdf',
+    'payment_voucher': '/api/books/payments/{id}/pdf',
+}
+DOC_LABEL = {'sales_invoice': 'invoice', 'supplier_bill': 'bill', 'payment_receipt': 'receipt', 'credit_note': 'credit note',
+             'quote': 'quotation', 'purchase_order': 'purchase order', 'payment_voucher': 'payment voucher'}
+
+
+def _open_pdf(db, user, match, message) -> dict:
+    if not _may(user, 'open_pdf'):
+        return _no('opening these documents')
+    doc = next(k for k, _ in DOC_WORDS if match.group(k))
+    ref = match.group('ref')
+    record, err = _find(db, user, doc, ref)
+    if err:
+        return err
+    href = PDF_PATH[doc].format(id=record.id)
+    shown = 'without payment history'
+    if doc in ('sales_invoice', 'supplier_bill'):
+        if WITHOUT_PAYMENTS.search(message):
+            href += '?payments=false'
+        elif WITH_PAYMENTS.search(message):
+            href += '?payments=true'
+            shown = 'with payment history'
+        else:
+            shown = 'as set in Settings for payment history'
+    else:
+        shown = ''
+    text = f'Here is the {DOC_LABEL[doc]} {ref}' + (f' ({shown}).' if shown else '.')
+    return _reply(text, [_pdf_link(f'Open {DOC_LABEL[doc]} {ref} PDF', href)])
+
+
+def _open_statement(db, user, match) -> dict:
+    """Vendor statement (amount roles) or client statement (finance roles), whichever contact the name matches."""
+    from .books_chat import _visible_vendors
+    name = match.group('name').strip().strip('"\'')
+    vendors = [p for p in _visible_vendors(db, user) if p.name.casefold() == name.casefold()]
+    clients = list(db.scalars(select(Party).where(func.lower(Party.name) == name.casefold(), Party.deleted_at.is_(None),
+                                                  Party.kind.in_(CLIENT_KINDS))))
+    if len(vendors) + len(clients) != 1:
+        if not vendors and not clients:
+            return _reply('Which contact? Use the name exactly as it appears in Contacts.')
+        return _reply('That name matches more than one contact. Open the statement from the contact page.')
+    if clients:
+        if not _may(user, 'open_client_statement'):
+            return _no('client statements')
+        return _reply(f'Here is the statement for {clients[0].name}.',
+                      [_pdf_link(f'Open statement for {clients[0].name}', f'/api/sales/clients/{clients[0].id}/statement.pdf')])
+    if not _may(user, 'open_statement'):
+        return _no('vendor statements')
+    return _reply(f'Here is the statement for {vendors[0].name}.',
+                  [_pdf_link(f'Open statement for {vendors[0].name}', f'/api/books/parties/{vendors[0].id}/statement.pdf')])
+
+
+def _history_text(kind: str, number: str, h: dict) -> str:
+    parts = [f'{kind.capitalize()} {number}: total {_rs(h["total_paise"])}, settled {_rs(h["settled_paise"])}, still owed {_rs(h["owed_paise"])}.']
+    live = [r for r in h['rows'] if not r['reversed']]
+    n = h['part_payment_count']
+    if n:
+        parts.append(f'{n} part-payment{"" if n == 1 else "s"} so far, balance still due.')
+    elif h['payment_count']:
+        parts.append(f'{h["payment_count"]} payment{"" if h["payment_count"] == 1 else "s"}, fully paid.')
+    else:
+        parts.append('Nothing has been paid yet.')
+    for r in live[:8]:
+        parts.append(f'- {r.get("date") or "no date"}: {r["method"]} {r.get("reference") or ""} {_rs(r["amount_paise"])}'.replace('  ', ' '))
+    gone = h['reversed_count']
+    if gone:
+        parts.append(f'{gone} reversed entr{"y" if gone == 1 else "ies"} not counted.')
+    return '\n'.join(parts)
+
+
+def _payment_history(db, user, match) -> dict:
+    if not _may(user, 'payment_history'):
+        return _no('payment history')
+    from .pdf_branding import bill_payment_history, invoice_payment_history
+    kind, ref = match.group('kind').lower(), match.group('ref')
+    doc = 'sales_invoice' if kind == 'invoice' else 'supplier_bill'
+    record, err = _find(db, user, doc, ref)
+    if err:
+        return err
+    h = invoice_payment_history(db, record.id) if doc == 'sales_invoice' else bill_payment_history(db, record.id)
+    href = PDF_PATH[doc].format(id=record.id) + '?payments=true'
+    return _reply(_history_text(kind, ref, h), [_pdf_link(f'Open {kind} {ref} PDF with payment history', href)])
+
+
+def _overdue(db, user) -> dict:
+    if not _may(user, 'overdue_invoices'):
+        return _no('client invoices')
+    from .sales_receipts import invoice_outstanding
+    today = local_today().isoformat()
+    gone = set(db.scalars(select(FinanceReversal.original_journal_id)))
+    lines, total = [], 0
+    for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.due_date < today).order_by(SalesInvoice.due_date)):
+        if inv.journal_id in gone:
+            continue
+        owed = invoice_outstanding(db, inv.id)
+        if owed <= 0:
+            continue
+        client = db.get(Party, inv.client_id)
+        late = (date.fromisoformat(today) - date.fromisoformat(inv.due_date)).days
+        total += owed
+        if len(lines) < 10:
+            lines.append(f'- {inv.invoice_number} ({client.name if client else "client"}): {_rs(owed)} owed, {late} day{"" if late == 1 else "s"} late')
+    if not lines:
+        return _reply('No client invoice is overdue.')
+    return _reply('Overdue invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on overdue invoices: {_rs(total)}. '
+                  'Say "remind invoice <number>" for a ready message.')
+
+
+def _remind(db, user, match) -> dict:
+    if not _may(user, 'remind_client'):
+        return _no('client reminders')
+    from .sales_receipts import invoice_outstanding
+    ref = match.group('ref')
+    inv, err = _find(db, user, 'sales_invoice', ref)
+    if err:
+        return err
+    owed = invoice_outstanding(db, inv.id)
+    client = db.get(Party, inv.client_id)
+    company = db.get(AccountingEntity, inv.entity_id)
+    subject, body = compose_message('invoice', party=client.name if client else '', company=company.name if company else '',
+                                    number=inv.invoice_number, total=inv.total_paise, owed=owed, due_date=inv.due_date,
+                                    today=local_today().isoformat())
+    share = share_block(client, subject, body)
+    links = [{'label': f'WhatsApp {share["party_name"]}', 'href': share['whatsapp_url'], 'kind': 'external'}] if share['whatsapp_url'] else []
+    if share['email_url']:
+        links.append({'label': f'Email {share["party_name"]}', 'href': share['email_url'], 'kind': 'external'})
+    links.append(_pdf_link(f'Open invoice {ref} PDF', PDF_PATH['sales_invoice'].format(id=inv.id)))
+    note = '' if links[:-1] else ' This client has no phone or email saved, so copy the message.'
+    return _reply(f'Message for {share["party_name"]} (nothing is sent until you press send in your own app):{note}\n\n{subject}\n\n{body}', links)
+
+
+def _find_amount(db, user, match) -> dict:
+    if not _may(user, 'find_by_amount'):
+        return _no('looking up invoices and bills')
+    from .bookkeeping_find import find_money, parse_amount_query
+    amt = match.group('amt')
+    if parse_amount_query(amt) is None:
+        return _reply('I could not read that amount. Try "find 1180" or "find 1,180.50".')
+    hits = find_money(db, user, amt)
+    if not hits:
+        return _reply(f'Nothing matches {amt} exactly (invoice totals, bill totals, receipts and payments).')
+    links = []
+    for h in hits[:5]:
+        href = (PDF_PATH['sales_invoice'] if h['type'] == 'invoice' else PDF_PATH['supplier_bill']).format(id=h['id'])
+        links.append(_pdf_link(f"Open {h['title']} PDF", href))
+    return _reply('Found:\n' + '\n'.join(f"- {h['title']}: {h['detail']}" for h in hits), links)
+
+
+def _recurring_list(db, user) -> dict:
+    if not _may(user, 'recurring_entries'):
+        return _no('recurring entries')
+    from .db import FinanceRecurringEntry
+    rows = list(db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.next_run_date)))
+    if not rows:
+        return _reply('No recurring entries are set up. They are created on the Books screen and approved like any other change.')
+    return _reply('Recurring entries:\n' + '\n'.join(f'- {r.title} ({r.entry_kind.replace("_", " ")}, {r.cadence}): next due {r.next_run_date}' for r in rows)
+                  + '\nSay "generate recurring <title>" to make the next draft for approval.')
+
+
+def _recurring_draft(db, user, match, source_id):
+    if not _may(user, 'draft_recurring_entry'):
+        return _no('drafting recurring entries')
+    import uuid
+    from .db import FinanceRecurringEntry
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    title = match.group('title').strip().strip('"\'')
+    rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)))
+            if r.title.casefold() == title.casefold()]
+    if len(rows) != 1:
+        return _reply('Which recurring entry? Say "show recurring entries" and use its title exactly.')
+    entry = rows[0]
+    kind = ENTRY_KIND_TO_ITEM[entry.entry_kind]
+    payload = dict(entry.payload_json or {})
+    if kind == 'finance_manual_journal' and 'idempotency_key' not in payload:
+        payload['idempotency_key'] = f'rec:{entry.id}:{uuid.uuid4().hex[:12]}'
+    return kind, payload, [], f'Draft made from the recurring entry "{entry.title}". Nothing has been posted.'
+
+
+def _bank_lines(db, user) -> dict:
+    if not _may(user, 'bank_lines'):
+        return _no('bank statements')
+    from .bank_feed import bank_feed_for_bank
+    from .db import RegisteredBank
+    lines, total = [], 0
+    for bank in db.scalars(select(RegisteredBank).order_by(RegisteredBank.id)):
+        feed = bank_feed_for_bank(db, bank.id)
+        for row in feed['uncategorised']:
+            total += 1
+            if len(lines) < 8:
+                matches = len(row.get('match_suggestions') or []) + (1 if row.get('rule_suggestion') else 0)
+                amount = row.get('signed_amount_paise', 0)
+                lines.append(f'- {bank.display_name} {row.get("booking_date", "")}: {("in " if amount > 0 else "out ")}{_rs(abs(amount))} '
+                             f'{row.get("statement_reference", "")} ({matches} possible match{"" if matches == 1 else "es"})')
+    if not total:
+        return _reply('Every bank statement line is matched.')
+    return _reply(f'{total} bank line{"" if total == 1 else "s"} not matched yet:\n' + '\n'.join(lines) +
+                  '\nMatching is done on the Banking screen, where each match is approved.',
+                  [{'label': 'Open Banking and controls', 'view': 'bankfeed', 'kind': 'screen'}])
+
+
+def _month_end(db, user, message) -> dict:
+    if not _may(user, 'month_end'):
+        return _no('the month-end checklist')
+    from .month_end import month_checklist
+    ent = db.scalars(select(AccountingEntity).order_by(AccountingEntity.id)).all()
+    if not ent:
+        return _reply('No company is set up yet.')
+    m = MONTH.search(message)
+    today = local_today().isoformat()
+    month = f'{m.group(1)}-{m.group(2)}' if m else today[:7]
+    out = []
+    for company in ent[:3]:
+        res = month_checklist(db, company.id, month, today)
+        out.append(f'{company.name}, {month}:\n' + '\n'.join(
+            f'- [{"check" if i["status"] == "attention" else "ok"}] {i["label"]}: {i["detail"]}' for i in res['items']))
+    return _reply('\n\n'.join(out) + '\nThis only reads; closing a month is a separate approved step.',
+                  [{'label': 'Open Month-end checklist', 'view': 'monthend', 'kind': 'screen'}])
+
+
+def _copy_doc(db, user, match) -> dict:
+    if not _may(user, 'copy_document'):
+        return _no('copying bills and invoices')
+    doc = 'sales_invoice' if match.group('invoice') else 'supplier_bill'
+    ref = match.group('ref')
+    record, err = _find(db, user, doc, ref)
+    if err:
+        return err
+    what = 'invoice' if doc == 'sales_invoice' else 'bill'
+    return _reply(f'Press the button to open a new {what} with the items from {what} {ref} filled in. You enter the new number and dates, '
+                  'and nothing is saved until you send it for approval.',
+                  [{'label': f'Copy {what} {ref} as new', 'kind': 'copy', 'what': what, 'id': record.id}])
+
+
+def _screen_reply(db, user, message) -> dict | None:
+    """Sensitive screens: a link for a person whose role may open them; never a change made from chat."""
+    for key, view, label, roles, words in SCREENS:
+        if not re.search(r'\b(?:' + words + r')\b', message, re.I):
+            continue
+        asks = SCREEN_ASK.match(message) or (key == 'pdf_look' and PDF_LOOK_QUESTION.search(message))
+        if not asks:
+            continue
+        if user.role not in roles:
+            return _reply(f'Only the Admin can open {label}. Ask the Admin to make that change.')
+        text = f'{label} is changed on its own screen, not in chat, so nothing is changed here.'
+        if key == 'pdf_look':
+            from .pdf_branding import load_brand
+            b = load_brand(db)
+            text = (f'PDFs currently use the colour {b["colour"]}, {"a logo" if b["logo_png_base64"] else "no logo"}'
+                    f'{", the name " + b["display_name"] if b["display_name"] else ""}. Change it on the {label} screen; nothing is changed from chat.')
+        return _reply(text, [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}])
+    return None
+
+
+def _receipt_draft(db, user, message, source_id):
+    """Client receipt against one invoice. Returns (kind, data, questions) or a text reply. Only a complete, valid draft is created."""
+    if not _may(user, 'record_client_receipt'):
+        return _no('recording client receipts')
+    if TDS_WORD.search(message):
+        return _reply('Receipts with client TDS are recorded on the Receipts screen, where the TDS account is chosen.',
+                      [{'label': 'Open Receipts', 'view': 'receipts', 'kind': 'screen'}])
+    from .paid_through import list_accounts
+    ref = RECEIPT_REQUEST.match(message).group('ref')
+    inv, err = _find(db, user, 'sales_invoice', ref)
+    if err:
+        return err
+    stripped = REFERENCE.sub(' ', re.sub(r'\binvoice\s+' + NUMBER + re.escape(ref), ' ', message, flags=re.I))
+    slots = read_entry(stripped, [], local_today())
+    amount = slots.get('amount')
+    ref_match = REFERENCE.search(message)
+    accounts = [a for a in list_accounts(db, inv.entity_id, user) if a.get('kind') in ('bank', 'cash')]
+    named = [a for a in accounts if re.search(r'(?<!\w)' + re.escape(a['name']) + r'(?!\w)', message, re.I)]
+    deposit = named[0] if len(named) == 1 else (accounts[0] if len(accounts) == 1 else None)
+    asks = []
+    if not amount:
+        asks.append('How much was received?')
+    if deposit is None:
+        asks.append('Which bank or cash account received it? Name it as it appears in Books.')
+    if not ref_match:
+        asks.append('What is the payment reference (UTR or cheque number)? Say "ref ..." with it.')
+    if asks:
+        return _reply(' '.join(asks) + f' Example: "received 5000 on invoice {ref} ref UTR123 into <account>".')
+    from .sales_receipts import invoice_outstanding
+    owed = invoice_outstanding(db, inv.id)
+    if amount > owed:
+        return _reply(f'That is more than the {_rs(owed)} still owed on invoice {ref}. Nothing was drafted.')
+    data = {'invoice_id': inv.id, 'deposit_account_id': deposit['id'], 'tds_account_id': None, 'amount_paise': amount, 'tds_paise': 0,
+            'receipt_date': slots.get('date') or local_today().isoformat(), 'reference': ref_match.group('ref'),
+            'idempotency_key': f'ask-receipt:{source_id}'}
+    return 'sales_receipt', data, [], 'Receipt drafted for review. Nothing has been posted.'
+
+
+def is_action_message(message: str) -> bool:
+    """True when the message has the shape of one of the actions above (no database, no access check).
+    The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
+    msg = message.strip()
+    if (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
+            or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)):
+        return True
+    if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
+        return True
+    for _, _, _, _, words in SCREENS:
+        if re.search(r'\b(?:' + words + r')\b', msg, re.I) and (SCREEN_ASK.match(msg) or PDF_LOOK_QUESTION.search(msg)):
+            return True
+    return False
+
+
+def chat_action_reply(db, user, message: str, source_id: int):
+    """None when the message is not one of these actions. Otherwise a reply dict {'text', 'links'} or a draft tuple."""
+    msg = message.strip()
+    m = OPEN_PDF.match(msg)
+    if m:
+        return _open_pdf(db, user, m, msg)
+    m = OPEN_STATEMENT.match(msg)
+    if m:
+        return _open_statement(db, user, m)
+    if RECEIPT_REQUEST.match(msg):
+        return _receipt_draft(db, user, msg, source_id)
+    m = REMIND.match(msg)
+    if m:
+        return _remind(db, user, m)
+    m = COPY_DOC.match(msg)
+    if m:
+        return _copy_doc(db, user, m)
+    m = HISTORY_Q.match(msg)
+    if m:
+        return _payment_history(db, user, m)
+    m = RECURRING_DRAFT.match(msg)
+    if m and not RECURRING_LIST.match(msg):
+        return _recurring_draft(db, user, m, source_id)
+    if RECURRING_LIST.match(msg):
+        return _recurring_list(db, user)
+    if BANK_LINES.search(msg):
+        return _bank_lines(db, user)
+    if MONTH_END.search(msg):
+        return _month_end(db, user, msg)
+    m = FIND_AMOUNT.match(msg)
+    if m:
+        return _find_amount(db, user, m)
+    if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
+        return _overdue(db, user)
+    return _screen_reply(db, user, msg)

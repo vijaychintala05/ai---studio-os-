@@ -66,10 +66,17 @@ def build_ai_context(db: Session, user, allowed_projects=None) -> dict:
             'fields': compact_fields,
         })
 
+    from .chat_actions import DOC_LABEL, DOCUMENT_STATUSES, PAYMENT_ROW_KINDS, actions_for, screens_for
     return {
         'expense_categories': expense_cats,
         'file_categories': active_file_categories(),
         'record_types': record_types,
+        # Governed lists and what this person may ask chat to do (never lists an action their role cannot use).
+        'chat_actions': actions_for(user),
+        'screens_chat_can_link_to': screens_for(user),
+        'pdf_document_kinds': list(DOC_LABEL.values()),
+        'payment_history_row_kinds': list(PAYMENT_ROW_KINDS),
+        'document_statuses': list(DOCUMENT_STATUSES),
     }
 
 

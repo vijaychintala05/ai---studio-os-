@@ -338,6 +338,7 @@ document.addEventListener('click', async e => {
     ovClose(true);
     if (x.type === 'project') openProject(x.id);
     else if (x.type === 'party') openParty(x.id);
+    else if (x.type === 'invoice' || x.type === 'bill') dpOpen({dataset: {dpKind: x.type, dpId: x.id, dpTitle: String(x.title).replace(/^(Invoice|Bill) /, '')}, focus() {}});
     else {
       const view = {document: 'documents', task: 'tasks', site_report: 'site', snag: 'project'}[x.type];
       state.ovRecord = view ? {view, type: x.type, id: x.id} : null;

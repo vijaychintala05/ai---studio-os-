@@ -224,6 +224,9 @@
   "POST /api/books/clients",
   "GET /api/books/purchase-orders/{po_id}/pdf",
   "GET /api/books/bills/{bill_id}/pdf",
+  "GET /api/books/month-end",
+  "GET /api/books/bills/{bill_id}/copy-template",
+  "GET /api/books/bills/{bill_id}/payment-history",
   "GET /api/books/payments/{payment_id}/pdf",
   "GET /api/books/projects/{project_id}/accounting",
   "GET /api/sales/options",
@@ -234,13 +237,21 @@
   "GET /api/sales/invoices",
   "POST /api/sales/invoices",
   "GET /api/sales/invoices/{invoice_id}/pdf",
+  "GET /api/sales/invoices/{invoice_id}/payment-history",
+  "GET /api/sales/receipts/{receipt_id}/pdf",
+  "GET /api/sales/credit-notes/{note_id}/pdf",
+  "GET /api/sales/quotes/{quote_id}/pdf",
   "POST /api/sales/receipts",
   "POST /api/sales/advances",
   "POST /api/sales/advances/allocate",
   "GET /api/sales/clients/{client_id}/statement",
+  "GET /api/sales/clients/{client_id}/statement.pdf",
   "POST /api/sales/vendor-credits",
   "POST /api/sales/credit-notes",
   "GET /api/sales/unbilled-expenses",
+  "GET /api/settings/pdf-branding",
+  "PUT /api/settings/pdf-branding",
+  "GET /api/settings/pdf-branding/preview.pdf",
   "GET /api/viewspecs/primitives",
   "GET /api/viewspecs/builder",
   "POST /api/viewspecs/builder/switch",
@@ -416,7 +427,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 364,
+ "route_count": 379,
  "routes": [
   {
    "dependencies": [],
@@ -912,6 +923,32 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "supplier_bill_copy_template",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills/{bill_id}/copy-template",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "supplier_bill_payment_history",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills/{bill_id}/payment-history",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "supplier_bill_pdf",
    "methods": [
     "GET"
@@ -969,6 +1006,19 @@
     "POST"
    ],
    "path": "/api/books/manual-journals",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "month_end_checklist",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/month-end",
    "status_code": null
   },
   {
@@ -3317,11 +3367,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "get_customer_statement_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/clients/{client_id}/statement.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_sales_credit_note_draft",
    "methods": [
     "POST"
    ],
    "path": "/api/sales/credit-notes",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_credit_note_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/credit-notes/{note_id}/pdf",
    "status_code": null
   },
   {
@@ -3348,6 +3424,19 @@
     "POST"
    ],
    "path": "/api/sales/invoices",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_invoice_payment_history",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/invoices/{invoice_id}/payment-history",
    "status_code": null
   },
   {
@@ -3421,11 +3510,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "sales_quote_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/quotes/{quote_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_sales_receipt_draft",
    "methods": [
     "POST"
    ],
    "path": "/api/sales/receipts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_receipt_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/receipts/{receipt_id}/pdf",
    "status_code": null
   },
   {
@@ -3501,6 +3616,45 @@
     "GET"
    ],
    "path": "/api/settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "get_pdf_branding",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/pdf-branding",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "save_pdf_branding",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/settings/pdf-branding",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "preview_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/pdf-branding/preview.pdf",
    "status_code": null
   },
   {
