@@ -172,7 +172,9 @@ def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(a
         assert f'"key": "{action["key"]}"' in text, f'the AI would not see {action["key"]}'
     receipt = next(a for a in ctx['chat_actions'] if a['key'] == 'record_client_receipt')
     assert receipt['fields'] and '"deposit_account_id"' in text          # the draft's fields reach the AI too
-    assert len(json.dumps({k: ctx[k] for k in ('chat_actions', 'screens_chat_can_link_to')}, ensure_ascii=False)) <= ACTION_CAP, (
+    from studioos.providers import ACTION_PROMPT_KEYS
+    slim = {k: [{f: e[f] for f in ACTION_PROMPT_KEYS if f in e} for e in ctx[k]] for k in ('chat_actions', 'screens_chat_can_link_to')}
+    assert len(json.dumps(slim, ensure_ascii=False)) <= ACTION_CAP, (
         'The chat action list no longer fits the prompt budget. Make each entry shorter before adding more actions.')
     assert text.count('Approved categories and record types') == 1 and len(ctx['record_types']) == 40
     block = text.split('Chat actions for this user')[0]

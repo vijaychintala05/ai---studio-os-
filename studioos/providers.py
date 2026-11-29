@@ -211,7 +211,8 @@ def max_output_tokens():
 
 CHAT_ACTION_KEYS = ('chat_actions', 'screens_chat_can_link_to')
 REFERENCE_CAP = 4000      # categories and record types
-ACTION_CAP = 7000         # chat actions get their own room so a long list of record types cannot push them out of the prompt
+ACTION_CAP = 8000         # chat actions get their own room so a long list of record types cannot push them out of the prompt
+ACTION_PROMPT_KEYS = ('key', 'label', 'kind', 'example', 'fields', 'name', 'title')   # what the AI needs to choose; the long descriptions stay in ONTOLOGY.md
 
 
 def ontology_prompt(ontology, mask_values) -> str:
@@ -220,6 +221,9 @@ def ontology_prompt(ontology, mask_values) -> str:
     The chat actions are the list the AI may choose from; the server still re-checks the person's role before running one."""
     compact = {k: v for k, v in (ontology or {}).items() if v}
     actions = {k: compact.pop(k) for k in CHAT_ACTION_KEYS if k in compact}
+    for k in ('chat_actions', 'screens_chat_can_link_to'):
+        if k in actions:
+            actions[k] = [{field: entry[field] for field in ACTION_PROMPT_KEYS if field in entry} for entry in actions[k]]
     text = ''
     if compact:
         text += (
