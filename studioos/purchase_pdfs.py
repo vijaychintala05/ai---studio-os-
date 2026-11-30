@@ -25,7 +25,7 @@ from .db import (
 )
 from .direct_bills import direct_bill_outstanding, po_billed_paise
 from .pdf_branding import bill_payment_history, load_brand
-from .pdf_templates import Look, render_bill, render_po, render_voucher
+from .pdf_templates import Look, render_bill, render_po, render_remittance, render_voucher
 from .po_models import PoLine
 
 
@@ -87,6 +87,9 @@ def render_supplier_bill_pdf(db: Session, bill_id: int, *, show_payments: bool |
         'payment_terms_days': bill.payment_terms_days, 'supply_type': bill.supply_type, 'vendor_name': vendor.name if vendor else '',
         'vendor_gstin': vendor.gstin if vendor and vendor.gstin else '', 'vendor_pan': vendor.pan if vendor and vendor.pan else '',
         'po_number': po.po_number if po else '',
+        **({'po_total_paise': po.amount_paise,
+            'po_billed_before_paise': max(0, po_billed_paise(db, po.id) - (bill.taxable_paise if bill.taxable_paise is not None else bill.amount_paise))}
+           if po else {}),
         'taxable_paise': bill.taxable_paise if bill.taxable_paise is not None else bill.amount_paise,
         'cgst_paise': bill.cgst_paise, 'sgst_paise': bill.sgst_paise, 'igst_paise': bill.igst_paise,
         'tds_paise': bill.tds_paise, 'tds_section': bill.tds_section, 'amount_paise': bill.amount_paise,
@@ -99,8 +102,8 @@ def render_supplier_bill_pdf(db: Session, bill_id: int, *, show_payments: bool |
                        history if show_payments else None)
 
 
-def render_payment_voucher_pdf(db: Session, payment_id: int, *, kind: str = 'direct') -> bytes:
-    """Payment voucher / remittance advice for one posted supplier payment."""
+def _voucher_data(db: Session, payment_id: int, kind: str) -> tuple[dict, int]:
+    """The figures of one posted supplier payment, shared by the voucher and the remittance advice."""
     bill_total = bill_balance = None
     if kind == 'direct':
         pay = db.get(FinanceDirectBillPayment, payment_id)
@@ -129,5 +132,19 @@ def render_payment_voucher_pdf(db: Session, payment_id: int, *, kind: str = 'dir
     vendor = db.get(Party, supplier_id)
     data = {'reference': ref, 'vendor_name': vendor.name if vendor else '', 'vendor_gstin': vendor.gstin if vendor and vendor.gstin else '',
             'amount_paise': amt, 'payment_date': pdate, 'paid_through': paid_through, 'invoice_number': inv_no,
-            'bill_total_paise': bill_total, 'bill_balance_paise': bill_balance, 'journal_id': jid, 'ticket_id': tid}
-    return render_voucher(data, _look(db, company, entity_id, 'payment_voucher'))
+            'bill_total_paise': bill_total, 'bill_balance_paise': bill_balance, 'journal_id': jid, 'ticket_id': tid,
+            'bill_date': getattr(bill, 'bill_date', None)}
+    return data, entity_id
+
+
+def render_payment_voucher_pdf(db: Session, payment_id: int, *, kind: str = 'direct') -> bytes:
+    """Internal payment voucher for one posted supplier payment."""
+    data, entity_id = _voucher_data(db, payment_id, kind)
+    return render_voucher(data, _look(db, db.get(AccountingEntity, entity_id), entity_id, 'payment_voucher'))
+
+
+def render_remittance_pdf(db: Session, payment_id: int, *, kind: str = 'direct') -> bytes:
+    """Remittance advice: the letter to the supplier. It leaves out the internal journal and ticket numbers."""
+    data, entity_id = _voucher_data(db, payment_id, kind)
+    data = {k: v for k, v in data.items() if k not in ('journal_id', 'ticket_id')}
+    return render_remittance(data, _look(db, db.get(AccountingEntity, entity_id), entity_id, 'remittance_advice'))

@@ -24,6 +24,7 @@
 /api/books/parties/{party_id}
 /api/books/parties/{party_id}/statement.pdf
 /api/books/payments/{payment_id}/pdf
+/api/books/payments/{payment_id}/remittance.pdf
 /api/books/projects/{project_id}/accounting
 /api/books/purchase-orders/{po_id}/pdf
 /api/books/recurring

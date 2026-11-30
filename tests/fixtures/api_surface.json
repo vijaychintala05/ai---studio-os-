@@ -228,6 +228,7 @@
   "GET /api/books/bills/{bill_id}/copy-template",
   "GET /api/books/bills/{bill_id}/payment-history",
   "GET /api/books/payments/{payment_id}/pdf",
+  "GET /api/books/payments/{payment_id}/remittance.pdf",
   "GET /api/books/projects/{project_id}/accounting",
   "GET /api/sales/options",
   "GET /api/sales/summary",
@@ -446,7 +447,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 398,
+ "route_count": 399,
  "routes": [
   {
    "dependencies": [],
@@ -1089,6 +1090,19 @@
     "GET"
    ],
    "path": "/api/books/payments/{payment_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "payment_remittance_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/payments/{payment_id}/remittance.pdf",
    "status_code": null
   },
   {

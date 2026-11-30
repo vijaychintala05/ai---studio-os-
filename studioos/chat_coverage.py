@@ -39,7 +39,7 @@ _FILE = 'File transfer happens on the screen (attach or open the file there).'
 # (regex on "METHOD /path", label, detail)
 RULES: tuple[tuple[str, str, object], ...] = (
     # ---- ready: chat actions in studioos/chat_actions.py ------------------------------------------------------------
-    (r'^GET /api/(sales/(invoices|receipts|credit-notes|quotes)|books/(bills|purchase-orders|payments))/\{[a-z_]+\}/pdf$', READY, 'open_pdf'),
+    (r'^GET /api/(sales/(invoices|receipts|credit-notes|quotes)|books/(bills|purchase-orders|payments))/\{[a-z_]+\}/(pdf|remittance\.pdf)$', READY, 'open_pdf'),
     (r'^GET /api/books/parties/\{party_id\}/statement\.pdf$', READY, 'open_statement'),
     (r'^GET /api/sales/clients/\{client_id\}/statement\.pdf$', READY, 'open_client_statement'),
     (r'^GET /api/(books/bills|sales/invoices)/\{[a-z_]+\}/payment-history$', READY, 'payment_history'),

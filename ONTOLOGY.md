@@ -114,7 +114,7 @@ Rules every action follows:
 
 | Action | Kind | Roles | What it does |
 | --- | --- | --- | --- |
-| `open_pdf` | read | admin, manager, accounts | Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history. |
+| `open_pdf` | read | admin, manager, accounts | Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history. |
 | `supplier_bill_draft` | draft | admin, manager, accounts | Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates). |
 | `bill_payment_draft` | draft | admin, manager, accounts | Drafts a payment against a posted supplier bill for approval. |
 | `capabilities` | read | everyone with a screen role (the link is shown only if the role may open the screen) | Lists what chat can do for the person asking, based on their role. |
@@ -178,7 +178,7 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 292 | Chat can do it today. |
+| `ready` | 293 | Chat can do it today. |
 | `link` | 53 | Sensitive screen: chat gives a link, never a change. |
 | `never` | 56 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
@@ -205,7 +205,7 @@ Every route has one label (`studioos/chat_coverage.py`); a test fails for a rout
 2. **Always include `"Other"`:** Every governed list includes `"Other"` so staff and AI never invent labels or force a wrong match.
 3. **Governed file categories (`Document.category`):** `Drawing`, `Render`, `Material selection`, `Quotation`, `Contract`, `Invoice`, `Site photo`, `Report`, `Other` — changed only via approved `document_categorize` tickets.
 4. **Governed names for documents and payments (used by chat and the PDFs):**
-   - PDF document kinds: `invoice`, `bill`, `receipt`, `credit note`, `quotation`, `purchase order`, `payment voucher` (plus vendor statement and client statement).
+   - PDF document kinds: `invoice`, `bill`, `receipt`, `credit note`, `quotation`, `purchase order`, `payment voucher`, `remittance advice` (plus vendor statement and client statement).
    - PDF layout styles: `standard`, `compact` (chosen per document kind).
    - Payment-history row kinds: `payment`, `tds`, `advance`, `credit`. A reversed row is shown as Reversed and never counted.
    - Document statuses: `Paid`, `Partially paid`, `Overdue`, `Unpaid`, `Void`.

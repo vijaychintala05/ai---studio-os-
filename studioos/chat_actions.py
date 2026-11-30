@@ -36,7 +36,7 @@ ADMIN_ONLY = ('admin',)
 # key, plain label, kind (read / draft / screen), roles, what it does. Kept in sync with ONTOLOGY.md by a test.
 ACTIONS = (
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
-     'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order or payment voucher, with or without payment history.'},
+     'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history.'},
     {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates).'},
     {'key': 'bill_payment_draft', 'label': 'Draft a bill payment', 'kind': 'draft', 'roles': FINANCE_WRITE,
@@ -222,7 +222,7 @@ MONTH = re.compile(r'\b(20\d{2})-(0[1-9]|1[0-2])\b')
 REF = r'(?P<ref>(?=[\w./-]*\d)[\w./-]+)'
 NUMBER = r'(?:number\s+|no\.\s*|no\s+|#\s*)?'
 DOC_WORDS = (
-    ('credit_note', r'credit note'), ('payment_voucher', r'(?:payment )?voucher'), ('purchase_order', r'purchase order|po'),
+    ('credit_note', r'credit note'), ('remittance_advice', r'remittance(?: advice)?'), ('payment_voucher', r'(?:payment )?voucher'), ('purchase_order', r'purchase order|po'),
     ('quote', r'quotation|quote|estimate'), ('sales_invoice', r'invoice'), ('supplier_bill', r'bill'), ('payment_receipt', r'receipt'),
 )
 _DOC_ALT = '|'.join(f'(?P<{k}>{w})' for k, w in DOC_WORDS)
@@ -370,7 +370,7 @@ def _find(db, user, doc: str, ref: str):
         if po is not None and not can_access_project(db, user, po.project_id):
             return None, _reply('That purchase order is on a project you are not assigned to, so I cannot open it for you.')
         return po, err
-    if doc == 'payment_voucher':
+    if doc in ('payment_voucher', 'remittance_advice'):
         pay, err = _unique(list(db.scalars(select(FinanceDirectBillPayment).where(
             func.lower(FinanceDirectBillPayment.payment_reference) == low, FinanceDirectBillPayment.journal_id.is_not(None)))), 'payment', ref)
         if pay is not None:
@@ -387,10 +387,10 @@ PDF_PATH = {
     'sales_invoice': '/api/sales/invoices/{id}/pdf', 'supplier_bill': '/api/books/bills/{id}/pdf',
     'payment_receipt': '/api/sales/receipts/{id}/pdf', 'credit_note': '/api/sales/credit-notes/{id}/pdf',
     'quote': '/api/sales/quotes/{id}/pdf', 'purchase_order': '/api/books/purchase-orders/{id}/pdf',
-    'payment_voucher': '/api/books/payments/{id}/pdf',
+    'payment_voucher': '/api/books/payments/{id}/pdf', 'remittance_advice': '/api/books/payments/{id}/remittance.pdf',
 }
 DOC_LABEL = {'sales_invoice': 'invoice', 'supplier_bill': 'bill', 'payment_receipt': 'receipt', 'credit_note': 'credit note',
-             'quote': 'quotation', 'purchase_order': 'purchase order', 'payment_voucher': 'payment voucher'}
+             'quote': 'quotation', 'purchase_order': 'purchase order', 'payment_voucher': 'payment voucher', 'remittance_advice': 'remittance advice'}
 
 
 def _open_pdf(db, user, match, message) -> dict:
