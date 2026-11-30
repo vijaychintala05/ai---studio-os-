@@ -67,6 +67,9 @@ def build_ai_context(db: Session, user, allowed_projects=None) -> dict:
         })
 
     from .chat_actions import DOC_LABEL, DOCUMENT_STATUSES, PAYMENT_ROW_KINDS, actions_for, screens_for
+    from .work_mgmt_routes import (
+        BOQ_UNITS, DRAWING_DISCIPLINES, DRAWING_STATUSES, LEAVE_KINDS, MILESTONE_STATUSES, RFI_KINDS,
+    )
     return {
         'expense_categories': expense_cats,
         'file_categories': active_file_categories(),
@@ -77,6 +80,12 @@ def build_ai_context(db: Session, user, allowed_projects=None) -> dict:
         'pdf_document_kinds': list(DOC_LABEL.values()),
         'payment_history_row_kinds': list(PAYMENT_ROW_KINDS),
         'document_statuses': list(DOCUMENT_STATUSES),
+        'drawing_disciplines': list(DRAWING_DISCIPLINES),
+        'drawing_statuses': list(DRAWING_STATUSES),
+        'milestone_statuses': list(MILESTONE_STATUSES),
+        'rfi_kinds': list(RFI_KINDS),
+        'boq_units': list(BOQ_UNITS),
+        'leave_kinds': list(LEAVE_KINDS),
     }
 
 

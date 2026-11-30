@@ -124,6 +124,7 @@ Rules every action follows:
 | `overdue_invoices` | read | admin, manager, accounts | Client invoices past their due date with the balance still owed. |
 | `remind_client` | read | admin, manager, accounts | A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS. |
 | `find_by_amount` | read | admin, manager, accounts | Finds invoices, bills, receipts and payments by an exact amount or part of a number. |
+| `work_hub` | read | everyone | Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on the Work hub screen, never from chat. |
 | `recurring_entries` | read | admin, manager, accounts | Lists the approved recurring templates and when each is next due. |
 | `draft_recurring_entry` | draft | admin, manager, accounts | Makes the next draft from an approved recurring template. Nothing posts until it is approved. |
 | `bank_lines` | read | admin, manager, accounts | Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen. |
@@ -177,8 +178,8 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 288 | Chat can do it today. |
-| `link` | 39 | Sensitive screen: chat gives a link, never a change. |
+| `ready` | 293 | Chat can do it today. |
+| `link` | 53 | Sensitive screen: chat gives a link, never a change. |
 | `never` | 56 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 
@@ -220,3 +221,15 @@ Every route has one label (`studioos/chat_coverage.py`); a test fails for a rout
 - **Privacy masking for external AI.** Client names, contacts, and amounts are masked via `studioos/privacy_mask.py` before leaving StudioOS.
 - **Append-only history.** `audit_events`, `chat_messages`, and posted Books/GL tables are immutable.
 - **Additive migrations only.** Every schema change adds tables or nullable/defaulted columns with an upgraded-equals-fresh test.
+
+## Work Management Suite (Schema v72)
+
+Governed entities and taxonomies exposed via `/api/work-mgmt/*` and `studioos/ontology_context.py`:
+- **Project Milestones (`project_milestones`):** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`.
+- **Drawing Revisions (`drawing_revisions`):**
+  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`.
+  - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
+  - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
+- **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
+- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
+- **Leave & Holidays (`leave_requests`):** `leave_kinds`: `leave`, `holiday`; `leave_statuses`: `pending`, `approved`, `rejected`.

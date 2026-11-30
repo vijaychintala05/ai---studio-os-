@@ -402,7 +402,26 @@
   "GET /api/portal/{project_id}/documents",
   "GET /api/portal/{project_id}/deliverables",
   "POST /api/portal/{project_id}/deliverables",
-  "POST /api/portal/{project_id}/deliverables/{record_id}/edit"
+  "POST /api/portal/{project_id}/deliverables/{record_id}/edit",
+  "GET /api/work-mgmt/options",
+  "GET /api/work-mgmt/milestones",
+  "POST /api/work-mgmt/milestones",
+  "PATCH /api/work-mgmt/milestones/{milestone_id}",
+  "GET /api/work-mgmt/capacity",
+  "GET /api/work-mgmt/drawings",
+  "POST /api/work-mgmt/drawings",
+  "PATCH /api/work-mgmt/drawings/{drawing_id}",
+  "GET /api/work-mgmt/rfis",
+  "POST /api/work-mgmt/rfis",
+  "PATCH /api/work-mgmt/rfis/{rfi_id}",
+  "GET /api/work-mgmt/boq",
+  "POST /api/work-mgmt/boq",
+  "PATCH /api/work-mgmt/boq/{item_id}",
+  "GET /api/work-mgmt/tasks",
+  "GET /api/work-mgmt/tasks/export.csv",
+  "GET /api/work-mgmt/leave",
+  "POST /api/work-mgmt/leave",
+  "PATCH /api/work-mgmt/leave/{leave_id}"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -428,7 +447,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 380,
+ "route_count": 399,
  "routes": [
   {
    "dependencies": [],
@@ -4833,6 +4852,244 @@
     "POST"
    ],
    "path": "/api/waiting/check",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_boq",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/boq",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_boq",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/boq",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_boq",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/boq/{item_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "team_capacity",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/capacity",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_drawings",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/drawings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_drawing",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/drawings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_drawing",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/drawings/{drawing_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_leave",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/leave",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "create_leave",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/leave",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "review_leave",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/leave/{leave_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_milestones",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/milestones",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_milestone",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/milestones",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_milestone",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/milestones/{milestone_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "work_mgmt_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_rfis",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/rfis",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_rfi",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/rfis",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_rfi",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/rfis/{rfi_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_filtered_tasks",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/tasks",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "export_tasks_csv",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/tasks/export.csv",
    "status_code": null
   },
   {

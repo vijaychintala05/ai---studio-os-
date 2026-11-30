@@ -2557,3 +2557,5 @@ from .client_portal_conversations import router as client_portal_conversations_r
 app.include_router(client_portal_conversations_router)
 from .client_portal_staff import router as client_portal_staff_router
 app.include_router(client_portal_staff_router)
+from .work_mgmt_routes import router as work_mgmt_router  # noqa: E402
+app.include_router(work_mgmt_router)
