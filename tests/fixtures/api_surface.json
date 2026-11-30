@@ -274,6 +274,9 @@
   "GET /api/search",
   "GET /api/home",
   "POST /api/auth/login",
+  "GET /api/auth/setup",
+  "POST /api/auth/setup",
+  "POST /api/auth/forgot-password",
   "GET /api/auth/me",
   "GET /api/auth/2fa",
   "POST /api/auth/2fa/setup",
@@ -426,6 +429,7 @@
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
   "GET /",
+  "GET /api/auth/setup",
   "GET /api/intake/whatsapp",
   "GET /api/settings",
   "GET /health",
@@ -438,7 +442,9 @@
   "GET /portal-api/ui/",
   "GET /portal-api/ui/{name}",
   "GET /sw.js",
+  "POST /api/auth/forgot-password",
   "POST /api/auth/login",
+  "POST /api/auth/setup",
   "POST /api/intake/whatsapp",
   "POST /mcp",
   "POST /portal-api/chat",
@@ -447,7 +453,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 399,
+ "route_count": 402,
  "routes": [
   {
    "dependencies": [],
@@ -726,6 +732,15 @@
   },
   {
    "dependencies": [],
+   "handler": "forgot_password",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/forgot-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
    "handler": "login",
    "methods": [
     "POST"
@@ -753,6 +768,24 @@
     "GET"
    ],
    "path": "/api/auth/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "owner_setup_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/setup",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "owner_setup",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/setup",
    "status_code": null
   },
   {

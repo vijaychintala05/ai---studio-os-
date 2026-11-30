@@ -437,6 +437,38 @@ function clearSessionData(){const keep=new Set(['sessionId','session']);for(cons
  const overlays=$('ovRoot');if(overlays){overlays.hidden=true;overlays.replaceChildren();}
  const outbox=$('outboxChip');if(outbox){outbox.hidden=true;outbox.replaceChildren();}
  const main=$('mainContent');if(main)main.innerHTML='';}   // nothing from the previous person stays in memory or on screen
+const AUTH_SCREENS={
+ loginForm:['Welcome to StudioOS',"Sign in to your studio's private command centre.",'loginUsername'],
+ setupForm:['Set up StudioOS','Create the owner account. This is done once. The setup code is in the settings you installed StudioOS with.','setupCode'],
+ forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername']};
+function showAuthForm(id){
+ for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
+ const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
+ $('setupError').textContent='';$('forgotError').textContent='';$(focus).focus();
+}
+async function offerSetup(){try{if((await api('/api/auth/setup')).needed&&!state.user)showAuthForm('setupForm');}catch(error){/* the sign-in form stays */}}
+async function authSubmit(e,errorId,busyText,send){
+ e.preventDefault();const form=e.target,error=$(errorId),btn=form.querySelector('.auth-submit');error.textContent='';
+ if(btn.disabled)return;
+ const v=Object.fromEntries(new FormData(form));
+ if((v.password??v.new_password)!==v.repeat){error.textContent='The two passwords do not match.';return;}
+ delete v.repeat;
+ const prev=btn.innerHTML;btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent=busyText;
+ try{await send(v);}
+ catch(err){error.textContent=err.status===403&&typeof err.data?.detail==='string'?err.data.detail:err.message;}
+ finally{btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}
+}
+$('forgotOpen').addEventListener('click',()=>{const name=$('loginUsername').value;showAuthForm('forgotForm');$('forgotUsername').value=name;});
+$('forgotBack').addEventListener('click',()=>showAuthForm('loginForm'));
+$('setupForm').addEventListener('submit',e=>authSubmit(e,'setupError','Creating…',async v=>{
+ const r=await api('/api/auth/setup',{method:'POST',body:JSON.stringify(v)});
+ showAuthForm('loginForm');state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);
+}));
+$('forgotForm').addEventListener('submit',e=>authSubmit(e,'forgotError','Saving…',async v=>{
+ const r=await api('/api/auth/forgot-password',{method:'POST',body:JSON.stringify(v)});
+ showAuthForm('loginForm');$('loginUsername').value=v.username;$('loginPassword').value='';
+ $('loginError').textContent=`Password changed. Wait for a new code on your phone, then sign in. Recovery codes left: ${Number(r.recovery_codes_left)}.`;
+}));
 function showLogin(message=''){
  keepTyping();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -449,7 +481,7 @@ function showLogin(message=''){
  $('toasts').replaceChildren();
  $('loginError').textContent=message;
  $('loginLayer').classList.remove('hidden');
- $('loginUsername').focus();
+ showAuthForm('loginForm');
 }
 function updateIdentity(){
  $('sampleBadge').hidden=!state.settings?.sample_data;
@@ -469,7 +501,7 @@ function updateIdentity(){
  $('approvalBadge').textContent=(state.approvals?.costs?.length||0)+(state.approvals?.payments?.length||0);
 }
 function signedIn(r){state.user=r.user;state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
-async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();}}
+async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
  const btn=$('loginForm').querySelector('.auth-submit');

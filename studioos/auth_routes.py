@@ -17,15 +17,17 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, delete
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import totp
 from . import secret_box
 from .access import sees_all_projects
-from .db import (SessionLocal, Project, add_audit, User, LoginSession, now, ProjectMember, LoginAttempt)
+from .data_safety import environment
+from .db import (SessionLocal, Project, add_audit, User, LoginSession, now, ProjectMember, LoginAttempt, Config)
 from .deps import get_db
 from .security import (current_user, permit, ROLES, hash_password, password_ok, make_session, rotate_session, user_dict,
-                       check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required)
+                       check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code)
 
 router = APIRouter()
 
@@ -157,6 +159,96 @@ def login(v:LoginIn, request:Request, response:Response):
         token,csrf=make_session(db,user)
         _session_cookies(response,token,csrf)
         return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user)}
+
+
+# ---- first-time owner setup ---------------------------------------------------
+class OwnerSetupIn(BaseModel):
+    setup_code: str = Field(min_length=1,max_length=200)
+    username: str = Field(min_length=3,max_length=100,pattern=r'^[a-zA-Z0-9_.-]+$')
+    display_name: str = Field(min_length=2,max_length=150)
+    password: str = Field(min_length=12,max_length=200)
+
+
+def _setup_open(db):
+    return bool(setup_code()) and db.scalar(select(User.id).limit(1)) is None
+
+
+@router.get('/api/auth/setup')
+def owner_setup_status():
+    with SessionLocal() as db:
+        return {'needed':_setup_open(db)}
+
+
+@router.post('/api/auth/setup')
+def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
+    """Create the owner account once, on a StudioOS with no accounts, using STUDIOOS_SETUP_CODE."""
+    ip=client_ip(request)
+    with SessionLocal() as db:
+        if not _setup_open(db):
+            raise HTTPException(409,'StudioOS is already set up. Sign in instead.')
+        if _recent_failures(db,'setup-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30):
+            raise HTTPException(429,f'Too many wrong setup codes. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
+        if not hmac.compare_digest(v.setup_code.strip().encode(),setup_code().encode()):
+            db.add(LoginAttempt(key_type='setup-ip',key=ip));db.commit()
+            raise HTTPException(403,'That setup code is not right.')
+        try:check_new_password(v.password,v.username)
+        except ValueError as e:raise HTTPException(400,str(e))
+        if environment()=='production' and len(v.password)<16:
+            raise HTTPException(400,'For live data the owner password must be at least 16 characters')
+        owner=User(username=v.username,display_name=v.display_name,role='admin',password_hash=hash_password(v.password))
+        try:
+            # The fixed key can be inserted only once, so two people cannot both become the owner.
+            db.add(Config(key='owner_setup_done',value=v.username));db.add(owner);db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(409,'StudioOS is already set up. Sign in instead.')
+        add_audit(db,'owner_setup','user',owner.id,f'Owner account {owner.username} created on the first-time setup screen',actor=owner.username)
+        token,csrf=make_session(db,owner)
+        _session_cookies(response,token,csrf)
+        return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner)}
+
+
+# ---- forgot password ----------------------------------------------------------
+class ForgotPasswordIn(BaseModel):
+    username: str = Field(min_length=3,max_length=100)
+    code: str = Field(min_length=6,max_length=10)            # current code from the authenticator app
+    recovery_code: str = Field(min_length=6,max_length=40)   # one saved recovery code
+    new_password: str = Field(min_length=12,max_length=200)
+
+
+FORGOT_REFUSED=('Those details do not match. Check the username, the newest code on your phone and an unused recovery code. '
+                'This works only if two-factor login was already on.')
+
+
+@router.post('/api/auth/forgot-password')
+def forgot_password(v:ForgotPasswordIn,request:Request):
+    """Set a new password without the old one. Needs BOTH the phone code and a saved recovery code.
+    Every refusal says the same thing, so it does not reveal which usernames exist."""
+    key=v.username.casefold()[:120];ip=client_ip(request)
+    with SessionLocal() as db:
+        if (_recent_failures(db,'reset-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6) or
+            _recent_failures(db,'reset-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30)):
+            raise HTTPException(429,f'Too many failed attempts. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
+        # Checked first, from what was typed only, so a rejected password spends no code.
+        try:check_new_password(v.new_password,v.username)
+        except ValueError as e:raise HTTPException(400,str(e))
+        user=db.scalar(select(User).where(User.username==v.username,User.active.is_(True)).with_for_update())
+        step=None;codes=[];hashed=totp.hash_recovery_code(v.recovery_code)
+        if user and user.totp_enabled:
+            step=totp.verify(_secret_or_503(user),v.code,user.totp_last_step)
+            codes=list(user.recovery_code_hashes or [])
+        if step is None or hashed not in codes:
+            db.add_all([LoginAttempt(key_type='reset-usr',key=key),LoginAttempt(key_type='reset-ip',key=ip)]);db.commit()
+            raise HTTPException(403,FORGOT_REFUSED)
+        codes.remove(hashed)
+        user.recovery_code_hashes=codes;user.totp_last_step=step
+        user.password_hash=hash_password(v.new_password)
+        ended=end_user_sessions(db,user.id)
+        db.execute(delete(LoginAttempt).where(LoginAttempt.key_type.in_(('user','reset-usr')),LoginAttempt.key==key))
+        add_audit(db,'forgot_password_reset','user',user.id,
+                  f'{user.username} set a new password with two-factor codes; {len(codes)} recovery codes left; {ended} sessions ended',actor=user.username)
+        db.commit()
+        return {'ok':True,'recovery_codes_left':len(codes)}
 
 
 @router.get('/api/auth/me')
