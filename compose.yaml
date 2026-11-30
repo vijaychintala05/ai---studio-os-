@@ -79,6 +79,7 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_MODEL: ${GROQ_MODEL:-}
+      STUDIOOS_CHAT_CONVERSATION: ${STUDIOOS_CHAT_CONVERSATION:-false}
       STUDIOOS_NAS_ROOT: /mnt/nas/projects
       STUDIOOS_SNAPSHOTS_DIR: /backups/primary/pre-migration
       STUDIOOS_HOOK_LOG_DIR: /backups/primary/hook-logs

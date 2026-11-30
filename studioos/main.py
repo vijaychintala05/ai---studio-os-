@@ -1285,13 +1285,20 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
             ontology = build_ai_context(db, user, allowed)
-            extracted = extract(msg, projects, provider,
+            from . import chat_converse
+            records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
+            extracted = extract(msg, projects, provider, records=records,
                                 context=context_for_model(db, sid) if finance and allowed is None else None,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
                                 ontology=ontology)
     except Exception as error:
         return _preview_reply(db,session,f'AI provider error: {str(error)[:300]}. No business record changed.')
     intent=extracted.get('intent','unknown')
+    if intent == 'answer':
+        from . import chat_converse
+        if not chat_converse.enabled():
+            return _preview_reply(db, session, 'I could not turn that into a StudioOS action. No business record changed.')
+        return _preview_reply(db, session, str(extracted.get('reply') or '') + chat_converse.NOTE)
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
         ai_action = run_ai_action(

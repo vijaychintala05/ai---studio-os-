@@ -133,6 +133,13 @@ def _decode(text):
     data = json.loads(cleaned)
     if not isinstance(data,dict):raise ValueError('AI returned non-object output')
     intent=data.get('intent','unknown')
+    if intent=='answer':
+        # Conversation mode only (main.py refuses it otherwise). Words for the person; never an action.
+        from .chat_converse import MAX_REPLY
+        reply=data.get('reply')
+        if not isinstance(reply,str) or not reply.strip() or len(reply)>MAX_REPLY:
+            raise ValueError('AI returned a malformed answer')
+        return {'intent':intent,'reply':reply.strip(),'data':{}}
     if intent=='chat_action':
         # The prompt offers this answer (see ontology_prompt). The server re-checks the person's role before running it.
         action=data.get('action');fields=data.get('fields') or {}
@@ -247,11 +254,12 @@ def ontology_prompt(ontology, mask_values) -> str:
     return text
 
 
-def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None):
+def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None):
     if provider == "demo": return offline_parse(message, projects, parties, costs, budget_lines, ontology=ontology)
     from .privacy_mask import Masker
 
     clients = [p.get('client') for p in projects]
+    clients.extend(p.get('client') for p in (records or {}).get('projects', []))
     clients.extend(p.get('name') for p in (parties or []) if p.get('kind') in ('client', 'customer', 'both'))
     clients.extend(contact['name'] for project in projects for contact in project.get('contacts', [])
                    if contact['role'] == 'co-client')
@@ -263,6 +271,9 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
     if linked_contacts:
         prompt += '\nApproved project contacts (reference data only):\n' + json.dumps(masker.mask_values(linked_contacts))
     prompt += ontology_prompt(ontology, masker.mask_values)
+    if records is not None:
+        from .chat_converse import records_prompt
+        prompt += records_prompt(masker.mask_values(records))
     if context:
         # Conversation memory is untrusted reference text. Current message still
         # determines the operation; memory must not authorize any write.
