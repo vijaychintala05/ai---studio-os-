@@ -56,6 +56,13 @@ function wmProjectOpts() {
     .join('');
 }
 
+const WM_CAN_WRITE = () => ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+
+function wmStatusSelect(kind, id, current, choices) {
+  const opts = choices.map(c => `<option value="${esc(c)}"${c === current ? ' selected' : ''}>${esc(c.replaceAll('_', ' '))}</option>`).join('');
+  return `<select class="form-input" data-wm-status="${esc(kind)}:${Number(id)}" aria-label="Change status">${opts}</select>`;
+}
+
 function wmDocOpts(projectId) {
   const docs = (state.wm.options.documents || []).filter(d => Number(d.project_id) === Number(projectId));
   return '<option value="">No project document</option>' + docs
@@ -78,7 +85,9 @@ function wmDrawingsTab() {
       <td><strong>${esc(d.drawing_no)}</strong></td>
       <td>${esc(d.title)}<div class="muted">${esc(d.project_name)} · ${esc(d.discipline)}</div></td>
       <td>${esc(d.revision)}</td>
-      <td><span class="badge">${esc(d.status.replaceAll('_', ' '))}</span></td>
+      <td>${WM_CAN_WRITE() && d.status !== 'revision_requested'
+        ? wmStatusSelect('drawings', d.id, d.status, ['draft', 'in_review', 'approved', 'issued_gfc'])
+        : `<span class="badge">${esc(d.status.replaceAll('_', ' '))}</span>`}</td>
       <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
         ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
     </tr>`).join('');
@@ -131,7 +140,8 @@ function wmMilestonesTab() {
     <tr>
       <td><strong>${esc(m.title)}</strong><div class="muted">${esc(m.project_name)} · ${esc(m.phase)}</div></td>
       <td>${esc(m.start_date || '—')} → ${esc(m.target_date || '—')}</td>
-      <td><span class="badge">${esc(m.status.replaceAll('_', ' '))}</span></td>
+      <td>${WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || ['planned', 'in_progress', 'done', 'delayed'])
+        : `<span class="badge">${esc(m.status.replaceAll('_', ' '))}</span>`}</td>
       <td>${Number(m.progress_pct)}%</td>
     </tr>`).join('');
   const cRows = (state.wm.capacity || []).map(c => `
@@ -175,9 +185,9 @@ function wmMilestonesTab() {
 function wmRfiBoqTab() {
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rRows = (state.wm.rfis || []).map(r => `
-    <tr><td><strong>${esc(r.rfi_no)}</strong> (${esc(r.kind.toUpperCase())})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td><span class="badge">${esc(r.status)}</span></td><td>${esc(r.due_date || '—')}</td></tr>`).join('');
+    <tr><td><strong>${esc(r.rfi_no)}</strong> (${esc(r.kind.toUpperCase())})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || ['open', 'answered', 'approved', 'closed']) : `<span class="badge">${esc(r.status)}</span>`}</td><td>${esc(r.due_date || '—')}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
-    <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${b.completed_qty} / ${b.planned_qty} ${esc(b.unit)} (${b.pct}%)</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
+    <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${b.completed_qty} / ${b.planned_qty} ${esc(b.unit)} (${b.pct}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
   const forms = canWrite ? `
     <section class="panel section-gap">
       <div class="panel-head"><h2>Log RFI / Submittal</h2></div>
@@ -279,6 +289,18 @@ render = function () {
 };
 
 document.addEventListener('change', e => {
+  const st = e.target.closest?.('[data-wm-status]');
+  if (st) {
+    const [kind, id] = st.dataset.wmStatus.split(':');
+    const body = {status: st.value};
+    if (kind === 'milestones' && st.value === 'done') body.progress_pct = 100;
+    const n = Number(id);
+    const url = kind === 'milestones' ? `/api/work-mgmt/milestones/${n}` : kind === 'drawings' ? `/api/work-mgmt/drawings/${n}` : `/api/work-mgmt/rfis/${n}`;
+    api(url, {method: 'PATCH', body: JSON.stringify(body)})
+      .then(() => { notify('Status updated.'); wmLoadAll(); })
+      .catch(err => { notify(err.message, true); wmLoadAll(); });
+    return;
+  }
   if (e.target.id === 'wmSendForRevision') {
     state.wm.sendForRevision = Boolean(e.target.checked);
     const wrap = $('wmRevisionAssigneeWrap');
@@ -299,6 +321,15 @@ document.addEventListener('click', e => {
   if (tab) { state.wm.tab = tab.dataset.wmTab; render(); return; }
   const due = e.target.closest('[data-wm-due]');
   if (due) { state.wm.dueFilter = due.dataset.wmDue; wmLoadAll(); return; }
+  const qtyBtn = e.target.closest('[data-wm-qty-save]');
+  if (qtyBtn) {
+    const id = Number(qtyBtn.dataset.wmQtySave);
+    const input = document.querySelector(`[data-wm-qty="${id}"]`);
+    api(`/api/work-mgmt/boq/${id}`, {method: 'PATCH', body: JSON.stringify({completed_qty: Number(input?.value || 0)})})
+      .then(() => { notify('Progress saved.'); wmLoadAll(); })
+      .catch(err => notify(err.message, true));
+    return;
+  }
   const review = e.target.closest('[data-wm-leave]');
   if (review) {
     const [id, status] = review.dataset.wmLeave.split(':');
