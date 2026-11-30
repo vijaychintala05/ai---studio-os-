@@ -98,13 +98,22 @@ def end_user_sessions(db: Session, user_id: int, keep_token_hash: str | None = N
 def _naive(value):
     return value.astimezone(timezone.utc).replace(tzinfo=None) if value is not None and value.tzinfo is not None else value
 
+MIN_SETUP_CODE_LENGTH = 12
+
+def setup_code() -> str:
+    """STUDIOOS_SETUP_CODE lets the owner choose their username and password on screen, once.
+    A code shorter than 12 characters is ignored."""
+    code=os.getenv('STUDIOOS_SETUP_CODE','').strip()
+    return code if len(code)>=MIN_SETUP_CODE_LENGTH else ''
+
 def ensure_admin():
     with SessionLocal() as db:
         if db.scalar(select(User.id).limit(1)) is not None: return
         name=os.getenv('STUDIOOS_ADMIN_USERNAME','admin').strip()
         password=os.getenv('STUDIOOS_ADMIN_PASSWORD','')
+        if not password and setup_code(): return   # the owner creates the account on the first-time setup screen
         if len(password)<12 or len(name)<3 or password.startswith('CHANGE_TO_') or password.startswith('replace-'):
-            raise RuntimeError('Set STUDIOOS_ADMIN_PASSWORD (12+ characters) and optional STUDIOOS_ADMIN_USERNAME in .env before starting. No default credentials are provided.')
+            raise RuntimeError('Set STUDIOOS_ADMIN_PASSWORD (12+ characters) and optional STUDIOOS_ADMIN_USERNAME in .env before starting, or leave the password empty and set STUDIOOS_SETUP_CODE (12+ characters) to create the account on screen. No default credentials are provided.')
         db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash=hash_password(password)))
         db.commit()
 

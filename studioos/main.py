@@ -243,7 +243,7 @@ async def secure_api(request:Request, call_next):
     elif environment()=='production' and request.url.path in ('/docs','/docs/oauth2-redirect','/redoc','/openapi.json'):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
-    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/intake/whatsapp'):
+    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp'):
         try:
             with SessionLocal() as db:
                 user,_=session_from_request(request,db)

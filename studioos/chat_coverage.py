@@ -84,6 +84,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /mcp$', NEVER, 'The external AI connector has its own sign-in (a later decision in the plan).'),
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
+    (r'^(GET|POST) /api/auth/(setup|forgot-password)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
     (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),
     (r'^POST /api/views/classify$', NEVER, 'Used by the chat screen to route a message.'),
