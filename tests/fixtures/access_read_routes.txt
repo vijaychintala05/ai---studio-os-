@@ -201,6 +201,15 @@
 /api/viewspecs/{key}/run
 /api/viewspecs/{key}/versions/{version}
 /api/waiting
+/api/work-mgmt/boq
+/api/work-mgmt/capacity
+/api/work-mgmt/drawings
+/api/work-mgmt/leave
+/api/work-mgmt/milestones
+/api/work-mgmt/options
+/api/work-mgmt/rfis
+/api/work-mgmt/tasks
+/api/work-mgmt/tasks/export.csv
 /api/work-queue
 /api/work/projects/{project_id}/structure
 /api/work/recycle

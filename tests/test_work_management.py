@@ -125,3 +125,45 @@ def test_milestones_capacity_rfi_boq_tasks_and_leave(admin):
     lid = lv.json()['leave']['id']
     rev = write(admin, 'patch', f'/api/work-mgmt/leave/{lid}', {'status': 'approved'})
     assert rev.status_code == 200 and rev.json()['leave']['status'] == 'approved'
+
+
+# ---- review additions: guards, audit trail, safe export, who may do what ---------------------------------------
+
+def test_writes_leave_an_audit_entry_and_bad_input_is_refused(admin):
+    from studioos.db import Audit
+    pid = _make_project('Fictional Audit Villa')
+    ok = write(admin, 'post', '/api/work-mgmt/milestones', {'project_id': pid, 'title': 'Concept sign-off', 'target_date': '2026-05-01'})
+    assert ok.status_code == 200, ok.text
+    mid = ok.json()['milestone']['id']
+    assert write(admin, 'post', '/api/work-mgmt/milestones', {'project_id': pid, 'title': 'Bad date', 'target_date': '31/05/2026'}).status_code == 422
+    other = _make_project('Fictional Other Villa')
+    foreign = write(admin, 'post', '/api/work-mgmt/milestones', {'project_id': other, 'title': 'Elsewhere'}).json()['milestone']['id']
+    assert write(admin, 'post', '/api/work-mgmt/milestones', {'project_id': pid, 'title': 'Linked', 'depends_on_id': foreign}).status_code == 422
+    assert write(admin, 'patch', f'/api/work-mgmt/milestones/{mid}', {'status': 'done', 'progress_pct': 100}).status_code == 200
+    with SessionLocal() as db:
+        seen = [a.description for a in db.query(Audit).filter(Audit.entity_type == 'milestone').all()]
+    assert 'Added milestone' in seen and 'Updated milestone' in seen
+
+
+def test_leave_dates_and_self_approval(admin):
+    boss_leave = write(admin, 'post', '/api/work-mgmt/leave', {'kind': 'leave', 'from_date': '2026-06-02', 'to_date': '2026-06-01'})
+    assert boss_leave.status_code == 422
+    person, _ = staff(admin, 'fictional.leave', 'manager')
+    try:
+        mine = write(person, 'post', '/api/work-mgmt/leave', {'kind': 'leave', 'from_date': '2026-06-01', 'to_date': '2026-06-02'})
+        assert mine.status_code == 200, mine.text
+        lid = mine.json()['leave']['id']
+        assert write(person, 'patch', f'/api/work-mgmt/leave/{lid}', {'status': 'approved'}).status_code == 403   # not your own request
+        assert write(admin, 'patch', f'/api/work-mgmt/leave/{lid}', {'status': 'approved'}).status_code == 200
+    finally:
+        person.close()
+
+
+def test_csv_export_defuses_spreadsheet_formulas(admin):
+    pid = _make_project('Fictional CSV Villa')
+    with SessionLocal() as db:
+        db.add(Task(project_id=pid, title='=HYPERLINK("http://example.test")', assignee='Fictional', status='open',
+                    due_date=(date.today() + timedelta(days=2)).isoformat()))
+        db.commit()
+    body = admin.get('/api/work-mgmt/tasks/export.csv?due_within_days=7').text
+    assert "'=HYPERLINK" in body and ',=HYPERLINK' not in body

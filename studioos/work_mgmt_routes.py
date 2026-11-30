@@ -17,17 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .access import can_access_project, visible_project_ids
-from .db import Project, SessionLocal, Task, User
+from .db import Project, Task, User, add_audit
+from .deps import get_db
 from .security import current_user, permit
 from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
 
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 router = APIRouter(prefix='/api/work-mgmt', tags=['work-management'])
 
@@ -50,6 +44,16 @@ def _require_project(db: Session, user: User, project_id: int) -> Project:
     if proj is None or proj.deleted_at is not None or not can_access_project(db, user, project_id):
         raise HTTPException(404, 'Project not found or not assigned to your account.')
     return proj
+
+
+def _iso(value: str | None, label: str) -> str | None:
+    """A date typed as YYYY-MM-DD, or empty."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise HTTPException(422, f'{label} must be a date like 2026-04-30.')
 
 
 def _user_names(db: Session) -> dict[int, str]:
@@ -131,12 +135,18 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
     _require_project(db, user, v.project_id)
     if v.status not in MILESTONE_STATUSES:
         raise HTTPException(422, f'Status must be one of: {", ".join(MILESTONE_STATUSES)}')
+    if v.depends_on_id is not None:
+        dep = db.get(ProjectMilestone, v.depends_on_id)
+        if dep is None or dep.project_id != v.project_id:
+            raise HTTPException(422, 'The milestone this depends on must be on the same project.')
     m = ProjectMilestone(
         project_id=v.project_id, title=v.title.strip(), phase=v.phase.strip() or 'Design',
-        start_date=v.start_date or None, target_date=v.target_date or None,
+        start_date=_iso(v.start_date, 'Start date'), target_date=_iso(v.target_date, 'Target date'),
         status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
     )
     db.add(m)
+    db.flush()
+    add_audit(db, 'create', 'milestone', m.id, 'Added milestone', actor=user.username)
     db.commit()
     db.refresh(m)
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
@@ -156,7 +166,9 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
     if v.progress_pct is not None:
         m.progress_pct = v.progress_pct
     if v.target_date is not None:
-        m.target_date = v.target_date or None
+        m.target_date = _iso(v.target_date, 'Target date')
+    db.flush()
+    add_audit(db, 'update', 'milestone', m.id, 'Updated milestone', actor=user.username)
     db.commit()
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     return {'milestone': _milestone_dict(m, pnames)}
@@ -260,6 +272,8 @@ def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES))
         notes=v.notes.strip(), created_by=user.id,
     )
     db.add(d)
+    db.flush()
+    add_audit(db, 'create', 'drawing', d.id, 'Added drawing', actor=user.username)
     db.commit()
     db.refresh(d)
     return {'drawing': _drawing_dict(d, {p.id: p.name for p in db.scalars(select(Project))}, _user_names(db))}
@@ -297,6 +311,8 @@ def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit
         d.revision_assignee_id = v.revision_assignee_id
     if v.notes is not None:
         d.notes = v.notes.strip()
+    db.flush()
+    add_audit(db, 'update', 'drawing', d.id, 'Updated drawing', actor=user.username)
     db.commit()
     return {'drawing': _drawing_dict(d, {p.id: p.name for p in db.scalars(select(Project))}, _user_names(db))}
 
@@ -343,10 +359,12 @@ def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
         raise HTTPException(422, f'Kind must be one of: {", ".join(RFI_KINDS)}')
     r = ProjectRfi(
         project_id=v.project_id, rfi_no=v.rfi_no.strip(), kind=v.kind,
-        title=v.title.strip(), status='open', due_date=v.due_date or None,
+        title=v.title.strip(), status='open', due_date=_iso(v.due_date, 'Due date'),
         response=v.response.strip(), created_by=user.id,
     )
     db.add(r)
+    db.flush()
+    add_audit(db, 'create', 'rfi', r.id, 'Added RFI or submittal', actor=user.username)
     db.commit()
     db.refresh(r)
     return {'rfi': {'id': r.id, 'project_id': r.project_id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status, 'due_date': r.due_date, 'response': r.response}}
@@ -364,6 +382,8 @@ def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE
         r.status = v.status
     if v.response is not None:
         r.response = v.response.strip()
+    db.flush()
+    add_audit(db, 'update', 'rfi', r.id, 'Updated RFI or submittal', actor=user.username)
     db.commit()
     return {'rfi': {'id': r.id, 'status': r.status, 'response': r.response}}
 
@@ -416,6 +436,8 @@ def create_boq(v: BoqIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
         rate_paise=int(v.rate_paise), created_by=user.id,
     )
     db.add(b)
+    db.flush()
+    add_audit(db, 'create', 'boq_item', b.id, 'Added BOQ item', actor=user.username)
     db.commit()
     db.refresh(b)
     return {'boq_item': {'id': b.id, 'item_code': b.item_code, 'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty, 'rate_paise': b.rate_paise}}
@@ -428,6 +450,8 @@ def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRIT
         raise HTTPException(404, 'BOQ item not found.')
     _require_project(db, user, b.project_id)
     b.completed_qty = v.completed_qty
+    db.flush()
+    add_audit(db, 'update', 'boq_item', b.id, 'Updated BOQ progress', actor=user.username)
     db.commit()
     return {'boq_item': {'id': b.id, 'completed_qty': b.completed_qty}}
 
@@ -455,6 +479,12 @@ def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, 
     ]}
 
 
+def _csv_safe(value) -> str:
+    """A spreadsheet runs a cell that starts with = + - @ as a formula, so such text gets a leading apostrophe."""
+    text = str(value or '')
+    return "'" + text if text[:1] in ('=', '+', '-', '@', '\t', '\r') else text
+
+
 @router.get('/tasks/export.csv')
 def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=365),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -463,7 +493,7 @@ def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=
     w = csv.writer(buf)
     w.writerow(['ID', 'Project', 'Title', 'Assignee', 'Due Date', 'Status'])
     for t in data:
-        w.writerow([t['id'], t['project_name'], t['title'], t['assignee'], t['due_date'], t['status']])
+        w.writerow([t['id']] + [_csv_safe(t[k]) for k in ('project_name', 'title', 'assignee', 'due_date', 'status')])
     return Response(
         content=buf.getvalue(),
         media_type='text/csv; charset=utf-8',
@@ -503,13 +533,16 @@ def list_leave(user: User = Depends(current_user), db: Session = Depends(get_db)
 def create_leave(v: LeaveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if v.kind not in LEAVE_KINDS:
         raise HTTPException(422, f'Kind must be one of: {", ".join(LEAVE_KINDS)}')
-    if v.to_date < v.from_date:
+    first, last = _iso(v.from_date, 'Start date'), _iso(v.to_date, 'End date')
+    if last < first:
         raise HTTPException(422, 'End date must be on or after start date.')
     r = LeaveRequest(
-        user_id=user.id, kind=v.kind, from_date=v.from_date, to_date=v.to_date,
+        user_id=user.id, kind=v.kind, from_date=first, to_date=last,
         reason=v.reason.strip(), status='pending',
     )
     db.add(r)
+    db.flush()
+    add_audit(db, 'create', 'leave_request', r.id, 'Requested leave or holiday', actor=user.username)
     db.commit()
     db.refresh(r)
     return {'leave': {'id': r.id, 'kind': r.kind, 'from_date': r.from_date, 'to_date': r.to_date, 'status': r.status}}
@@ -522,7 +555,11 @@ def review_leave(leave_id: int, v: LeaveReviewIn, user: User = Depends(permit(*A
         raise HTTPException(404, 'Leave request not found.')
     if v.status not in ('approved', 'rejected'):
         raise HTTPException(422, 'Status must be approved or rejected.')
+    if r.user_id == user.id and user.role != 'admin':
+        raise HTTPException(403, 'Someone else must review your own leave request.')
     r.status = v.status
     r.reviewed_by = user.id
+    db.flush()
+    add_audit(db, 'update', 'leave_request', r.id, 'Reviewed leave request', actor=user.username)
     db.commit()
     return {'leave': {'id': r.id, 'status': r.status}}

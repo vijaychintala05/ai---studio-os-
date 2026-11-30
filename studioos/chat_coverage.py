@@ -67,6 +67,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
 
     # ---- link: sensitive screens (chat opens the screen, never changes it) ---------------------------------------------
     (r'^\w+ /api/settings/pdf-branding(/preview\.pdf)?$', LINK, 'pdflook'),
+    (r'^\w+ /api/work-mgmt(/.*)?$', LINK, 'workmgmt'),
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^\w+ /api/users.*$', LINK, 'team'),
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
