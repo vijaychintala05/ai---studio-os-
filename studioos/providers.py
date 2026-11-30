@@ -133,6 +133,12 @@ def _decode(text):
     data = json.loads(cleaned)
     if not isinstance(data,dict):raise ValueError('AI returned non-object output')
     intent=data.get('intent','unknown')
+    if intent=='chat_action':
+        # The prompt offers this answer (see ontology_prompt). The server re-checks the person's role before running it.
+        action=data.get('action');fields=data.get('fields') or {}
+        if not isinstance(action,str) or not action or len(action)>80 or not isinstance(fields,dict):
+            raise ValueError('AI returned a malformed chat action')
+        return {'intent':intent,'action':action,'fields':fields,'data':{}}
     if intent not in KINDS or not isinstance(data.get('data',{}),dict):
         raise ValueError('AI response is not a recognized StudioOS action')
     out={'intent':intent,'data':data.get('data',{})}
