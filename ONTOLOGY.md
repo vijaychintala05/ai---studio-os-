@@ -220,3 +220,15 @@ Every route has one label (`studioos/chat_coverage.py`); a test fails for a rout
 - **Privacy masking for external AI.** Client names, contacts, and amounts are masked via `studioos/privacy_mask.py` before leaving StudioOS.
 - **Append-only history.** `audit_events`, `chat_messages`, and posted Books/GL tables are immutable.
 - **Additive migrations only.** Every schema change adds tables or nullable/defaulted columns with an upgraded-equals-fresh test.
+
+## Work Management Suite (Schema v72)
+
+Governed entities and taxonomies exposed via `/api/work-mgmt/*` and `studioos/ontology_context.py`:
+- **Project Milestones (`project_milestones`):** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`.
+- **Drawing Revisions (`drawing_revisions`):**
+  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`.
+  - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
+  - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
+- **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
+- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
+- **Leave & Holidays (`leave_requests`):** `leave_kinds`: `leave`, `holiday`; `leave_statuses`: `pending`, `approved`, `rejected`.

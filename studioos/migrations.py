@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 71
+LATEST_VERSION = 72
 
 EXPENSE_BILLABLE_AND_GST_COLUMNS = {
     'finance_expenses': {

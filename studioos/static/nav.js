@@ -26,6 +26,7 @@ const NAV_SECTIONS = [
     {view: 'projectstatus', label: 'Status and links', need: 'approver', words: 'health documents due links'},
     {view: 'tasks', label: 'Tasks', words: 'to do assign deadlines'},
     {view: 'work', label: 'Work', words: 'stages dependencies work plan'},
+    {view: 'workmgmt', label: 'Work hub', words: 'milestones drawings revision rfi boq capacity leave'},
     {view: 'planbudget', label: 'Plan and budget', words: 'baseline slip schedule'},
     {view: 'site', label: 'Site reports', words: 'daily visit photos snag'},
     {view: 'documents', label: 'Documents', words: 'nas files drawings folders'},

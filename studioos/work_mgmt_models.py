@@ -1,0 +1,86 @@
+"""Work management models (schema v72): milestones, drawing revisions (with send-for-revision assignee),
+RFIs & submittals, BOQ quantity progress (integer paise), and leave/holiday requests."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ProjectMilestone(Base):
+    __tablename__ = 'project_milestones'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    phase: Mapped[str] = mapped_column(String(80), default='Design')
+    start_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    target_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default='planned')
+    progress_pct: Mapped[int] = mapped_column(Integer, default=0)
+    depends_on_id: Mapped[int | None] = mapped_column(ForeignKey('project_milestones.id'), nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class DrawingRevision(Base):
+    __tablename__ = 'drawing_revisions'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    drawing_no: Mapped[str] = mapped_column(String(80), index=True)
+    title: Mapped[str] = mapped_column(String(240))
+    discipline: Mapped[str] = mapped_column(String(60), default='Architecture')
+    revision: Mapped[str] = mapped_column(String(30), default='R0')
+    status: Mapped[str] = mapped_column(String(30), default='draft')
+    send_for_revision: Mapped[bool] = mapped_column(Boolean, default=False)
+    revision_assignee_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, default='')
+    created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ProjectRfi(Base):
+    __tablename__ = 'project_rfis'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    rfi_no: Mapped[str] = mapped_column(String(80), index=True)
+    kind: Mapped[str] = mapped_column(String(30), default='rfi')  # rfi | submittal
+    title: Mapped[str] = mapped_column(String(240))
+    status: Mapped[str] = mapped_column(String(30), default='open')
+    due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    response: Mapped[str] = mapped_column(Text, default='')
+    created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class BoqItem(Base):
+    __tablename__ = 'boq_items'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), index=True)
+    item_code: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(240))
+    unit: Mapped[str] = mapped_column(String(30), default='sqft')
+    planned_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    completed_qty: Mapped[float] = mapped_column(Float, default=0.0)
+    rate_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class LeaveRequest(Base):
+    __tablename__ = 'leave_requests'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(30), default='leave')  # leave | holiday
+    from_date: Mapped[str] = mapped_column(String(10))
+    to_date: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(Text, default='')
+    status: Mapped[str] = mapped_column(String(30), default='pending')
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
