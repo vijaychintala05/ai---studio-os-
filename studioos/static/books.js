@@ -394,7 +394,7 @@ const BK_WRITE_ROLES = ['admin', 'manager', 'accounts'];
 
 // Actions on one row of a vendor's payments: the voucher, and for a direct bill payment, a reversal.
 function bkPaymentActions(x, role) {
-  const pdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf" target="_blank" rel="noopener">Voucher PDF</a>` : '';
+  const pdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf" target="_blank" rel="noopener">Voucher PDF</a> <a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/remittance.pdf" target="_blank" rel="noopener">Remittance advice</a>` : '';
   const reverse = x.id && x.direct && BK_WRITE_ROLES.includes(role)
     ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="reverse-payment" data-id="${Number(x.id)}" data-ref="${esc(x.reference)}">Reverse payment</button>`
     : '';

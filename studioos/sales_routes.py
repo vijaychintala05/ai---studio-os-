@@ -361,7 +361,12 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_WRI
         raise HTTPException(404, 'Posted credit note not found.')
     inv = db.get(SalesInvoice, note.invoice_id) if note.invoice_id else None
     client = db.get(Party, note.client_id)
-    data = {'note_number': note.note_number, 'note_date': note.note_date, 'client_name': client.name if client else '',
+    from .sales_receipts import invoice_outstanding
+    after = invoice_outstanding(db, inv.id) if inv else None
+    undone = bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))
+    effect = {} if inv is None else {'invoice_date': inv.invoice_date, 'invoice_total_paise': inv.total_paise,
+                                     'balance_after_paise': after, 'balance_before_paise': after if undone else after + note.total_paise}
+    data = {**effect, 'journal_id': note.journal_id, 'ticket_id': getattr(note, 'ticket_id', None), 'note_number': note.note_number, 'note_date': note.note_date, 'client_name': client.name if client else '',
             'client_gstin': client.gstin if client and client.gstin else '', 'invoice_number': inv.invoice_number if inv else '',
             'reason': note.reason, 'taxable_paise': note.taxable_paise, 'tax_paise': note.tax_paise, 'total_paise': note.total_paise,
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))}

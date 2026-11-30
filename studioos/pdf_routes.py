@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 
 from .db import User, add_audit
 from .deps import get_db
-from .pdf_branding import load_brand, save_brand
+from .pdf_branding import DESIGNS, STYLES, load_brand, save_brand
 from .pdf_templates import DOCUMENT_TYPES, sample_pdf
 from .security import FINANCE_WRITE, permit
+
+ONE_DESIGN = ('payment_voucher', 'remittance_advice')    # these two have a single design
 
 router = APIRouter(prefix='/api/settings/pdf-branding', tags=['pdf-branding'])
 
@@ -27,11 +29,14 @@ class PdfBrandingIn(BaseModel):
     logo_png_base64: str | None = Field(default=None, max_length=420_000)   # '' removes the logo
     show_payments_default: bool | None = None
     styles: dict[str, str] | None = None          # {document key: 'standard' or 'compact'}
+    designs: dict[str, str] | None = None         # {document key: 'a' or 'b'}
+    bank_details: str | None = Field(default=None, max_length=300)
 
 
 def _public(brand: dict) -> dict:
     return {**brand, 'has_logo': bool(brand['logo_png_base64']),
-            'documents': [{'key': k, 'label': label, 'about': about, 'style': brand['styles'].get(k, 'standard')}
+            'documents': [{'key': k, 'label': label, 'about': about, 'style': brand['styles'].get(k, 'standard'),
+                           'design': brand['designs'].get(k, 'a'), 'designs': 1 if k in ONE_DESIGN else 2}
                           for k, label, about in DOCUMENT_TYPES]}
 
 
@@ -53,10 +58,13 @@ def save_pdf_branding(v: PdfBrandingIn, user: User = Depends(permit('admin')), d
 
 @router.get('/preview.pdf')
 def preview_pdf(doc: str = Query('sales_invoice', max_length=40), payments: bool = False,
+                design: str | None = Query(None, max_length=1), style: str | None = Query(None, max_length=10),
                 user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """A fictional sample of one layout in the saved look. No real record is read."""
+    if (design is not None and design not in DESIGNS) or (style is not None and style not in STYLES):
+        raise HTTPException(422, 'Design must be a or b, and style standard or compact.')
     try:
-        pdf = sample_pdf(doc, load_brand(db), with_payments=payments)
+        pdf = sample_pdf(doc, load_brand(db), with_payments=payments, design=design, style=style)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     return Response(content=pdf, media_type='application/pdf',
