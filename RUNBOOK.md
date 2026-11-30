@@ -72,6 +72,13 @@ Build with other ids if the NAS needs them: `--build-arg STUDIOOS_UID=<id> --bui
 `constraints.txt` fixes the exact version of every direct requirement. Update it on purpose, in a pull request, and run the
 full tests and the test-copy upgrade before a release.
 
+## First account and forgotten passwords
+- **Create the owner on screen:** leave `STUDIOOS_ADMIN_PASSWORD` empty, set `STUDIOOS_SETUP_CODE` (12+ random characters)
+  and start. The first screen asks for the code, your name, username and password. It works once, while there are no accounts.
+- **Forgot password:** on the sign-in screen. It needs the current code from the phone **and** one saved recovery code,
+  so it only works if two-factor login was already on. Staff without it ask the owner for a reset. An owner without it
+  (or without recovery codes) cannot reset on screen.
+
 ## Recovery
 - Database back to a backup: `ops/rollback.sh --restore-db <file>`. The current database is renamed and kept, never deleted.
 - Forgot the owner's two-factor device: run the server-side recovery command (`python -m studioos.recover_admin --disable-2fa`), which is audited.
