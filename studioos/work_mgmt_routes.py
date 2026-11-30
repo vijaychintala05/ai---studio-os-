@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .access import can_access_project, visible_project_ids
-from .db import Project, Task, User, add_audit
+from .db import Document, Project, Task, User, add_audit
 from .deps import get_db
 from .security import current_user, permit
 from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
@@ -56,6 +56,24 @@ def _iso(value: str | None, label: str) -> str | None:
         raise HTTPException(422, f'{label} must be a date like 2026-04-30.')
 
 
+def _check_revision_file(db: Session, user: User, project_id: int, document_id: int | None, file_link: str | None) -> tuple[int | None, str | None]:
+    """A revision needs the file it is about: a document of the same project (that the person may see), or a web link to it."""
+    link = (file_link or '').strip()
+    if document_id is None and not link:
+        raise HTTPException(422, 'Tag the drawing file for the revision: pick a project document or paste a link to the file.')
+    if document_id is not None:
+        doc = db.get(Document, document_id)
+        allowed = visible_project_ids(db, user)
+        if doc is None or doc.project_id != project_id or (allowed is not None and doc.project_id not in allowed):
+            raise HTTPException(422, 'The tagged document must be a file of this project.')
+    if link:
+        from urllib.parse import urlsplit
+        parts = urlsplit(link)
+        if parts.scheme not in ('http', 'https') or not parts.netloc or len(link) > 500 or any(c.isspace() for c in link):
+            raise HTTPException(422, 'The file link must be a web address starting with https://.')
+    return document_id, link or None
+
+
 def _user_names(db: Session) -> dict[int, str]:
     return {u.id: (u.display_name or u.username) for u in db.scalars(select(User))}
 
@@ -69,12 +87,17 @@ def work_mgmt_options(user: User = Depends(current_user), db: Session = Depends(
     if allowed is not None:
         pq = pq.where(Project.id.in_(allowed or {-1}))
     projects = [{'id': p.id, 'name': p.name, 'stage': p.stage} for p in db.scalars(pq.order_by(Project.name))]
+    # The people list feeds the "send for revision" dropdown, so only people who can use that form get it.
     people = [
         {'id': u.id, 'name': u.display_name or u.username, 'role': u.role}
         for u in db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username))  # noqa: E712
-    ]
+    ] if user.role in WORK_WRITE_ROLES else []
+    docs = [{'id': x.id, 'name': x.name, 'project_id': x.project_id, 'category': x.category or ''}
+            for x in db.scalars(select(Document).where(Document.project_id.is_not(None)).order_by(Document.id.desc()).limit(500))
+            if allowed is None or x.project_id in allowed]
     return {
         'projects': projects,
+        'documents': docs,
         'people': people,
         'taxonomy': {
             'milestone_statuses': list(MILESTONE_STATUSES),
@@ -177,7 +200,7 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
 # ---- 2. Team Capacity Board ----------------------------------------------------------------------------------
 
 @router.get('/capacity')
-def team_capacity(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
     allowed = visible_project_ids(db, user)
     tq = select(Task).where(Task.deleted_at.is_(None), Task.status != 'done')
     if allowed is not None:
@@ -209,6 +232,8 @@ class DrawingIn(BaseModel):
     status: str = Field(default='draft')
     send_for_revision: bool = False
     revision_assignee_id: int | None = None
+    document_id: int | None = None
+    file_link: str | None = Field(default=None, max_length=500)
     notes: str = Field(default='', max_length=2000)
 
 
@@ -217,6 +242,8 @@ class DrawingPatch(BaseModel):
     status: str | None = None
     send_for_revision: bool | None = None
     revision_assignee_id: int | None = None
+    document_id: int | None = None
+    file_link: str | None = Field(default=None, max_length=500)
     notes: str | None = Field(default=None, max_length=2000)
 
 
@@ -228,6 +255,8 @@ def _drawing_dict(d: DrawingRevision, pnames: dict[int, str], unames: dict[int, 
         'send_for_revision': bool(d.send_for_revision),
         'revision_assignee_id': d.revision_assignee_id,
         'revision_assignee_name': unames.get(d.revision_assignee_id, '') if d.revision_assignee_id else '',
+        'document_id': d.document_id, 'file_link': d.file_link or '',
+        'file_href': f'/api/documents/{d.document_id}/file' if d.document_id else (d.file_link or ''),
         'notes': d.notes or '',
     }
 
@@ -265,11 +294,14 @@ def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES))
         status = 'revision_requested'
     else:
         assignee_id = None
+    doc_id, link = (None, None)
+    if v.send_for_revision or v.document_id is not None or (v.file_link or '').strip():
+        doc_id, link = _check_revision_file(db, user, v.project_id, v.document_id, v.file_link)
     d = DrawingRevision(
         project_id=v.project_id, drawing_no=v.drawing_no.strip(), title=v.title.strip(),
         discipline=v.discipline, revision=v.revision.strip() or 'R0', status=status,
         send_for_revision=bool(v.send_for_revision), revision_assignee_id=assignee_id,
-        notes=v.notes.strip(), created_by=user.id,
+        document_id=doc_id, file_link=link, notes=v.notes.strip(), created_by=user.id,
     )
     db.add(d)
     db.flush()
@@ -291,9 +323,14 @@ def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit
         if v.status not in DRAWING_STATUSES:
             raise HTTPException(422, f'Status must be one of: {", ".join(DRAWING_STATUSES)}')
         d.status = v.status
+    if v.document_id is not None or v.file_link is not None:
+        d.document_id, d.file_link = (None, None) if (v.document_id is None and not (v.file_link or '').strip()) \
+            else _check_revision_file(db, user, d.project_id, v.document_id, v.file_link)
     if v.send_for_revision is not None:
         d.send_for_revision = bool(v.send_for_revision)
         if d.send_for_revision:
+            if not d.document_id and not d.file_link:
+                raise HTTPException(422, 'Tag the drawing file for the revision: pick a project document or paste a link to the file.')
             aid = v.revision_assignee_id if v.revision_assignee_id is not None else d.revision_assignee_id
             if not aid:
                 raise HTTPException(422, 'Please select a person when "Send for revision" is ticked.')

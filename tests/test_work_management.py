@@ -49,6 +49,7 @@ def test_drawing_send_for_revision_requires_assignee_and_saves_person(admin):
         bad = write(admin, 'post', '/api/work-mgmt/drawings', {
             'project_id': pid, 'drawing_no': 'A-101', 'title': 'Ground Floor Plan',
             'discipline': 'Architecture', 'revision': 'R0', 'send_for_revision': True,
+            'file_link': 'https://files.example.test/A-101.pdf',
         })
         assert bad.status_code == 422
         assert 'select a person' in bad.text.lower()
@@ -57,7 +58,7 @@ def test_drawing_send_for_revision_requires_assignee_and_saves_person(admin):
         ok = write(admin, 'post', '/api/work-mgmt/drawings', {
             'project_id': pid, 'drawing_no': 'A-101', 'title': 'Ground Floor Plan',
             'discipline': 'Architecture', 'revision': 'R0',
-            'send_for_revision': True, 'revision_assignee_id': arch_id,
+            'send_for_revision': True, 'revision_assignee_id': arch_id, 'file_link': 'https://files.example.test/A-101.pdf',
             'notes': 'Update kitchen window width',
         })
         assert ok.status_code == 200, ok.text
@@ -167,3 +168,65 @@ def test_csv_export_defuses_spreadsheet_formulas(admin):
         db.commit()
     body = admin.get('/api/work-mgmt/tasks/export.csv?due_within_days=7').text
     assert "'=HYPERLINK" in body and ',=HYPERLINK' not in body
+
+
+def test_capacity_and_people_are_for_the_working_team_only(admin):
+    viewer, _ = staff(admin, 'fictional.viewer.wm', 'viewer')
+    try:
+        assert viewer.get('/api/work-mgmt/capacity').status_code == 403
+        assert viewer.get('/api/work-mgmt/options').json()['people'] == []
+        assert viewer.get('/api/work-mgmt/drawings').status_code == 200            # reads of their own projects stay open
+    finally:
+        viewer.close()
+    assert admin.get('/api/work-mgmt/capacity').status_code == 200 and admin.get('/api/work-mgmt/options').json()['people']
+
+
+def test_chat_answers_work_hub_questions_without_changing_anything(admin):
+    from tests.test_chat_actions import say
+    pid = _make_project('Fictional Chat Villa')
+    made = write(admin, 'post', '/api/work-mgmt/drawings', {
+        'project_id': pid, 'drawing_no': 'A-101', 'title': 'Ground floor plan', 'send_for_revision': True, 'file_link': 'https://files.example.test/A-101.pdf',
+        'revision_assignee_id': admin.get('/api/work-mgmt/options').json()['people'][0]['id']})
+    assert made.status_code == 200, made.text
+    reply = say(admin, 'which drawings are waiting for revision')
+    assert 'A-101' in reply['reply'] and any(l.get('view') == 'workmgmt' for l in reply.get('links', []))
+    write(admin, 'post', '/api/work-mgmt/rfis', {'project_id': pid, 'rfi_no': 'RFI-1', 'title': 'Beam size'})
+    assert 'RFI-1' in say(admin, 'show open RFIs')['reply']
+    assert 'task' in say(admin, 'what tasks are due this week')['reply'].lower()
+
+
+def test_a_revision_needs_a_tagged_file_or_link(admin):
+    from studioos.db import Document
+    pid, other = _make_project('Fictional Tag Villa'), _make_project('Fictional Tag Other')
+    person = admin.get('/api/work-mgmt/options').json()['people'][0]['id']
+    base = {'project_id': pid, 'drawing_no': 'S-201', 'title': 'Slab layout', 'send_for_revision': True, 'revision_assignee_id': person}
+    # no file, no link
+    missing = write(admin, 'post', '/api/work-mgmt/drawings', base)
+    assert missing.status_code == 422 and 'tag the drawing file' in missing.text.lower()
+    # links must be real web addresses
+    for bad in ('javascript:alert(1)', 'ftp://files.example.test/a.pdf', 'not a link', 'https://'):
+        assert write(admin, 'post', '/api/work-mgmt/drawings', {**base, 'file_link': bad}).status_code == 422, bad
+    # a document of another project cannot be tagged
+    with SessionLocal() as db:
+        db.info['write_source'] = 'api:POST /api/documents/index-nas'
+        mine = Document(project_id=pid, name='S-201.pdf', relative_path='fictional/S-201.pdf', category='drawing')
+        theirs = Document(project_id=other, name='X-1.pdf', relative_path='fictional/X-1.pdf', category='drawing')
+        db.add_all([mine, theirs])
+        db.commit()
+        mine_id, theirs_id = mine.id, theirs.id
+    assert write(admin, 'post', '/api/work-mgmt/drawings', {**base, 'document_id': theirs_id}).status_code == 422
+    ok = write(admin, 'post', '/api/work-mgmt/drawings', {**base, 'document_id': mine_id})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()['drawing']['file_href'] == f'/api/documents/{mine_id}/file'
+    linked = write(admin, 'post', '/api/work-mgmt/drawings', {**base, 'drawing_no': 'S-202', 'file_link': 'https://files.example.test/S-202.pdf'})
+    assert linked.json()['drawing']['file_href'] == 'https://files.example.test/S-202.pdf'
+    # a plain drawing (not sent for revision) needs no file, but cannot be sent later without one
+    plain = write(admin, 'post', '/api/work-mgmt/drawings', {'project_id': pid, 'drawing_no': 'S-203', 'title': 'Beam', })
+    did = plain.json()['drawing']['id']
+    again = write(admin, 'patch', f'/api/work-mgmt/drawings/{did}', {'send_for_revision': True, 'revision_assignee_id': person})
+    assert again.status_code == 422
+    sent = write(admin, 'patch', f'/api/work-mgmt/drawings/{did}', {'send_for_revision': True, 'revision_assignee_id': person, 'file_link': 'https://files.example.test/S-203.pdf'})
+    assert sent.status_code == 200 and sent.json()['drawing']['status'] == 'revision_requested'
+    # the options list offers the project's documents for the picker
+    docs = admin.get('/api/work-mgmt/options').json()['documents']
+    assert any(d['id'] == mine_id for d in docs)

@@ -40,6 +40,9 @@ class DrawingRevision(Base):
     status: Mapped[str] = mapped_column(String(30), default='draft')
     send_for_revision: Mapped[bool] = mapped_column(Boolean, default=False)
     revision_assignee_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
+    # The file the revision is about: a project document from the Documents library, or a link to it (one is required to send for revision).
+    document_id: Mapped[int | None] = mapped_column(ForeignKey('documents.id'), nullable=True)
+    file_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default='')
     created_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

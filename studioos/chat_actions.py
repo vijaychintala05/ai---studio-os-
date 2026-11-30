@@ -55,6 +55,8 @@ ACTIONS = (
      'about': 'A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS.'},
     {'key': 'find_by_amount', 'label': 'Find by amount or number', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Finds invoices, bills, receipts and payments by an exact amount or part of a number.'},
+    {'key': 'work_hub', 'label': 'Work hub questions', 'kind': 'read', 'roles': None,
+     'about': 'Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on the Work hub screen, never from chat.'},
     {'key': 'recurring_entries', 'label': 'Recurring entries', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Lists the approved recurring templates and when each is next due.'},
     {'key': 'draft_recurring_entry', 'label': 'Draft a recurring entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
@@ -148,6 +150,7 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'overdue_invoices': 'show overdue invoices',
     'remind_client': 'remind invoice INV-12',
     'find_by_amount': 'find 1180',
+    'work_hub': 'which drawings are waiting for revision',
     'recurring_entries': 'show recurring entries',
     'draft_recurring_entry': 'generate recurring Monthly Studio Rent',
     'bank_lines': 'show unmatched bank lines',
@@ -230,6 +233,9 @@ WITH_PAYMENTS = re.compile(r'\b(?:with|including|and)\s+(?:the\s+)?(?:payments?|
 WITHOUT_PAYMENTS = re.compile(r'\bwithout\s+(?:the\s+)?(?:payments?|payment history|history)\b', re.I)
 HISTORY_Q = re.compile(r'^\s*(?:please\s+)?(?:how|what|show|list|tell|any|which)\b.*\b(?:payments?|paid|owed|owe|balance|history|outstanding|left)\b.*'
                        r'\b(?P<kind>bill|invoice)\s+' + NUMBER + REF, re.I)
+WORK_Q = re.compile(
+    r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give|how many)\b.*?(?P<what>\bdrawings?\b.*\brevision\b|\brevision\b.*\bdrawings?\b|\btasks?\b.*\bdue\b.*\b(?:week|7 days|seven days)\b|\bdue (?:this|next) week\b|\bopen (?:rfis?|submittals?)\b|\brfis?\b|\bsubmittals?\b|\bleave (?:requests?\b.*)?\b(?:waiting|pending)\b|\bpending leave\b)',
+    re.I)
 OVERDUE = re.compile(r'\boverdue\b.*\binvoices?\b|\binvoices?\b.*\boverdue\b|\bwho (?:owes|has(?:n\'t| not) paid)\b|\bunpaid invoices\b', re.I)
 REMIND = re.compile(r'^\s*(?:please\s+)?(?:remind|send (?:a )?reminder (?:for|about|to)|chase)\b.*\binvoice\s+' + NUMBER + REF, re.I)
 RECEIPT_REQUEST = re.compile(r'^\s*(?:(?:record|log|add)\s+(?:a\s+)?(?:client\s+)?(?:receipt|payment)\b|received\b|got\s+(?:a\s+)?payment\b).*\binvoice\s+' + NUMBER + REF, re.I)
@@ -487,6 +493,40 @@ def _overdue(db, user) -> dict:
         return _reply('No client invoice is overdue.')
     return _reply('Overdue invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on overdue invoices: {_rs(total)}. '
                   'Say "remind invoice <number>" for a ready message.')
+
+
+def _work_hub(db, user, message: str) -> dict:
+    """Read-only answers from the Work hub, with the same project access the screen applies. Changes stay on the screen."""
+    if not _may(user, 'work_hub'):
+        return _no('the Work hub')
+    from . import work_mgmt_routes as W
+    low = message.lower()
+    link = {'label': 'Open the Work hub', 'view': 'workmgmt', 'kind': 'screen'}
+    if 'revision' in low and 'drawing' in low:
+        rows = [d for d in W.list_drawings(None, user, db)['drawings'] if d['status'] == 'revision_requested']
+        if not rows:
+            return _reply('No drawing is waiting for revision.', [link])
+        lines = [f"- {d['drawing_no']} {d['title']} ({d['project_name']}) - assigned to {d['revision_assignee_name'] or 'nobody yet'}" for d in rows[:10]]
+        return _reply('Drawings waiting for revision:\n' + '\n'.join(lines), [link])
+    if re.search(r'\b(?:rfis?|submittals?)\b', low):
+        rows = [r for r in W.list_rfis(None, user, db)['rfis'] if r['status'] in ('open', 'answered')]
+        if not rows:
+            return _reply('No RFI or submittal is open.', [link])
+        lines = [f"- {r['rfi_no']} ({r['kind']}) {r['title']} - {r['project_name']}, {r['status']}" + (f", due {r['due_date']}" if r['due_date'] else '') for r in rows[:10]]
+        return _reply('Open RFIs and submittals:\n' + '\n'.join(lines), [link])
+    if 'leave' in low:
+        if user.role not in W.APPROVER_ROLES:
+            return _reply('Only an Admin or Manager can review leave. You can see and request your own leave on the Work hub.', [link])
+        rows = [r for r in W.list_leave(user, db)['leave'] if r['status'] == 'pending']
+        if not rows:
+            return _reply('No leave request is waiting for review.', [link])
+        lines = [f"- {r['user_name']}: {r['kind']} {r['from_date']} to {r['to_date']}" for r in rows[:10]]
+        return _reply('Leave waiting for review (approve or reject on the Work hub):\n' + '\n'.join(lines), [link])
+    rows = W.list_filtered_tasks(7, user, db)['tasks']
+    if not rows:
+        return _reply('No task is due in the next 7 days.', [link])
+    lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]
+    return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due in the next 7 days:\n' + '\n'.join(lines), [link])
 
 
 def _remind(db, user, match) -> dict:
@@ -835,6 +875,8 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
         return _capabilities(db, user)
     if key == 'overdue_invoices':
         return _overdue(db, user)
+    if key == 'work_hub':
+        return _work_hub(db, user, str(fields.get('question') or EXAMPLES['work_hub']))
     if key == 'recurring_entries':
         return _recurring_list(db, user)
     if key == 'bank_lines':
@@ -882,7 +924,7 @@ def is_action_message(message: str) -> bool:
             or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)
             or MY_PROJECTS_Q.match(msg) or MY_TASKS_Q.match(msg) or WAITING_APPROVALS_Q.match(msg) or RECORD_TYPES_Q.match(msg)):
         return True
-    if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
+    if WORK_Q.match(msg) or (OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I)):
         return True
     for _, _, _, _, words in SCREENS:
         if re.search(r'\b(?:' + words + r')\b', msg, re.I) and (SCREEN_ASK.match(msg) or PDF_LOOK_QUESTION.search(msg)):
@@ -924,6 +966,8 @@ def chat_action_reply(db, user, message: str, source_id: int):
     m = FIND_AMOUNT.match(msg)
     if m:
         return _find_amount(db, user, m)
+    if WORK_Q.match(msg):
+        return _work_hub(db, user, msg)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
         return _overdue(db, user)
     from .chat_actions_finance import (

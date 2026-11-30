@@ -124,6 +124,7 @@ Rules every action follows:
 | `overdue_invoices` | read | admin, manager, accounts | Client invoices past their due date with the balance still owed. |
 | `remind_client` | read | admin, manager, accounts | A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS. |
 | `find_by_amount` | read | admin, manager, accounts | Finds invoices, bills, receipts and payments by an exact amount or part of a number. |
+| `work_hub` | read | everyone | Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on the Work hub screen, never from chat. |
 | `recurring_entries` | read | admin, manager, accounts | Lists the approved recurring templates and when each is next due. |
 | `draft_recurring_entry` | draft | admin, manager, accounts | Makes the next draft from an approved recurring template. Nothing posts until it is approved. |
 | `bank_lines` | read | admin, manager, accounts | Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen. |
@@ -177,8 +178,8 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 287 | Chat can do it today. |
-| `link` | 58 | Sensitive screen: chat gives a link, never a change. |
+| `ready` | 292 | Chat can do it today. |
+| `link` | 53 | Sensitive screen: chat gives a link, never a change. |
 | `never` | 56 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 

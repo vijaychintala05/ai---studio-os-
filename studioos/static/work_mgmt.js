@@ -26,7 +26,7 @@ async function wmLoadAll() {
     const [opts, ms, cap, drw, rfi, boq, tsk, lv] = await Promise.all([
       api('/api/work-mgmt/options'),
       api('/api/work-mgmt/milestones'),
-      api('/api/work-mgmt/capacity'),
+      api('/api/work-mgmt/capacity').catch(() => ({capacity: []})),   // the capacity board is for the working team only
       api('/api/work-mgmt/drawings'),
       api('/api/work-mgmt/rfis'),
       api('/api/work-mgmt/boq'),
@@ -56,6 +56,12 @@ function wmProjectOpts() {
     .join('');
 }
 
+function wmDocOpts(projectId) {
+  const docs = (state.wm.options.documents || []).filter(d => Number(d.project_id) === Number(projectId));
+  return '<option value="">No project document</option>' + docs
+    .map(d => `<option value="${Number(d.id)}">${esc(d.name)}${d.category ? ' (' + esc(d.category) + ')' : ''}</option>`).join('');
+}
+
 function wmPeopleOpts() {
   return '<option value="">Choose person…</option>' + (state.wm.options.people || [])
     .map(u => `<option value="${Number(u.id)}">${esc(u.name)} (${esc(u.role)})</option>`)
@@ -73,7 +79,8 @@ function wmDrawingsTab() {
       <td>${esc(d.title)}<div class="muted">${esc(d.project_name)} · ${esc(d.discipline)}</div></td>
       <td>${esc(d.revision)}</td>
       <td><span class="badge">${esc(d.status.replaceAll('_', ' '))}</span></td>
-      <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}</td>
+      <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
+        ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
     </tr>`).join('');
 
   const formHtml = canWrite ? `
@@ -97,6 +104,11 @@ function wmDrawingsTab() {
             <select class="form-input" id="wmRevisionAssignee" name="revision_assignee_id" ${state.wm.sendForRevision ? 'required' : ''}>
               ${wmPeopleOpts()}
             </select>
+          </div>
+          <div class="field" id="wmRevisionFileWrap" ${state.wm.sendForRevision ? '' : 'hidden'}>
+            <label for="wmRevisionDoc">Tag the drawing file * (pick a project document or paste a link)</label>
+            <select class="form-input" id="wmRevisionDoc" name="document_id">${wmDocOpts((state.wm.options.projects || [])[0]?.id)}</select>
+            <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="https://… link to the drawing file" aria-label="Link to the drawing file">
           </div>
           <div class="field"><label for="wmDrwNotes">Notes</label><input class="form-input" id="wmDrwNotes" name="notes" placeholder="Optional revision notes"></div>
           <div class="field"><button class="btn btn-primary" type="submit">Save drawing</button></div>
@@ -202,8 +214,11 @@ function wmRfiBoqTab() {
 function wmTasksLeaveTab() {
   const tRows = (state.wm.tasks || []).map(t => `
     <tr><td><strong>${esc(t.title)}</strong><div class="muted">${esc(t.project_name)}</div></td><td>${esc(t.assignee || 'Unassigned')}</td><td>${esc(t.due_date || '—')}</td><td><span class="badge">${esc(t.status)}</span></td></tr>`).join('');
+  const canReview = ['admin', 'manager'].includes(state.user?.role);
+  const reviewCell = l => (canReview && l.status === 'pending' && (l.user_id !== state.user?.id || state.user?.role === 'admin'))
+    ? `<button type="button" class="btn btn-primary btn-sm" data-wm-leave="${Number(l.id)}:approved">Approve</button> <button type="button" class="btn btn-secondary btn-sm" data-wm-leave="${Number(l.id)}:rejected">Reject</button>` : '';
   const lRows = (state.wm.leave || []).map(l => `
-    <tr><td><strong>${esc(l.user_name)}</strong> (${esc(l.kind)})</td><td>${esc(l.from_date)} → ${esc(l.to_date)}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(l.status)}</span></td></tr>`).join('');
+    <tr><td><strong>${esc(l.user_name)}</strong> (${esc(l.kind)})</td><td>${esc(l.from_date)} → ${esc(l.to_date)}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(l.status)}</span> ${reviewCell(l)}</td></tr>`).join('');
   const csvHref = '/api/work-mgmt/tasks/export.csv' + (state.wm.dueFilter ? `?due_within_days=${encodeURIComponent(state.wm.dueFilter)}` : '');
   return `
     <section class="panel section-gap">
@@ -270,6 +285,12 @@ document.addEventListener('change', e => {
     const sel = $('wmRevisionAssignee');
     if (wrap) wrap.hidden = !state.wm.sendForRevision;
     if (sel) sel.required = state.wm.sendForRevision;
+    const fileWrap = $('wmRevisionFileWrap');
+    if (fileWrap) fileWrap.hidden = !state.wm.sendForRevision;
+  }
+  if (e.target.id === 'wmDrwProj') {                       // the documents offered are those of the chosen project
+    const docSel = $('wmRevisionDoc');
+    if (docSel) docSel.innerHTML = wmDocOpts(e.target.value);
   }
 });
 
@@ -278,6 +299,14 @@ document.addEventListener('click', e => {
   if (tab) { state.wm.tab = tab.dataset.wmTab; render(); return; }
   const due = e.target.closest('[data-wm-due]');
   if (due) { state.wm.dueFilter = due.dataset.wmDue; wmLoadAll(); return; }
+  const review = e.target.closest('[data-wm-leave]');
+  if (review) {
+    const [id, status] = review.dataset.wmLeave.split(':');
+    api(`/api/work-mgmt/leave/${Number(id)}`, {method: 'PATCH', body: JSON.stringify({status})})
+      .then(() => { notify(status === 'approved' ? 'Leave approved.' : 'Leave rejected.'); wmLoadAll(); })
+      .catch(err => notify(err.message, true));
+    return;
+  }
 });
 
 document.addEventListener('submit', async e => {
@@ -285,6 +314,10 @@ document.addEventListener('submit', async e => {
     e.preventDefault();
     const f = new FormData(e.target);
     const sendRev = Boolean($('wmSendForRevision')?.checked);
+    if (sendRev && !f.get('document_id') && !String(f.get('file_link') || '').trim()) {
+      notify('Tag the drawing file for the revision: pick a project document or paste a link.', true);
+      return;
+    }
     try {
       await api('/api/work-mgmt/drawings', {
         method: 'POST',
@@ -296,6 +329,8 @@ document.addEventListener('submit', async e => {
           revision: String(f.get('revision') || 'R0').trim(),
           send_for_revision: sendRev,
           revision_assignee_id: sendRev && f.get('revision_assignee_id') ? Number(f.get('revision_assignee_id')) : null,
+          document_id: f.get('document_id') ? Number(f.get('document_id')) : null,
+          file_link: String(f.get('file_link') || '').trim() || null,
           notes: String(f.get('notes') || '').trim(),
         }),
       });

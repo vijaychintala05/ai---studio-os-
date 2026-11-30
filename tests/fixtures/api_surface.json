@@ -4881,7 +4881,8 @@
   {
    "dependencies": [
     "current_user",
-    "get_db"
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
    ],
    "handler": "team_capacity",
    "methods": [
