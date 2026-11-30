@@ -140,8 +140,8 @@ function documents(){const viewer=state.user?.role==='viewer';return head(viewer
 function activity(){return head('Activity Log','An audit trail of confirmed changes across StudioOS.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">All recorded changes</div><div class="panel-sub">See who saved each change and when.</div></div></div><div class="panel-body">${activityList(80)}</div></section>`;}
 function settings(){
  const s=state.settings||{provider:'demo',providers:[]};
- const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini'};
- const placeholders={openai:'sk-...',claude:'sk-ant-...',gemini:'AIza...'};
+ const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini',groq:'Groq'};
+ const placeholders={openai:'sk-...',claude:'sk-ant-...',gemini:'AIza...',groq:'gsk_...'};
  const editId=state.aiEditProvider||null;
  const testRes=state.aiTestResult||null;
  const rows=s.providers.map(p=>{
@@ -157,7 +157,7 @@ function settings(){
   ].filter(Boolean).join(' ');
   return `<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${esc(names[p.id]||p.id)}</div><div class="provider-desc">${esc(modelText)}</div>${testBanner}${formHtml}</div><div class="row-actions">${actions}</div></div>`;
  }).join('');
- return head('AI Provider Settings','Connect OpenAI, Claude, or Gemini directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
+ return head('AI Provider Settings','Connect OpenAI, Claude, Gemini, or Groq directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
   `<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div>`+
   `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Connect &amp; test your AI</div><div class="panel-sub">API keys are stored on the server and never sent back to the browser.</div></div></div><div class="panel-body">${rows}</div></section>`+
   `<section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Safe by design</h3><p>Switching AI providers never touches your database, and every AI suggestion still waits for human approval.</p></div></div></details></section></div>`;

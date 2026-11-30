@@ -650,7 +650,7 @@ app.include_router(documents_router)
 from .money_routes import approvals_router   # money routes moved out of main.py (split step 4)
 app.include_router(approvals_router)
 
-PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY"}
+PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY","groq":"GROQ_API_KEY"}
 
 @app.get('/api/settings')
 def get_settings(db:Session=Depends(get_db)):
@@ -680,7 +680,7 @@ def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=D
 def configure_provider(v:ProviderConfigIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .providers import save_provider_config
     if v.provider not in PROVIDER_KEYS or v.provider=='demo':
-        raise HTTPException(400,'Choose OpenAI, Claude, or Gemini.')
+        raise HTTPException(400,'Choose OpenAI, Claude, Gemini, or Groq.')
     try:
         st=save_provider_config(db,v.provider,v.api_key,v.model)
     except ValueError as err:
@@ -697,7 +697,7 @@ def configure_provider(v:ProviderConfigIn,user:User=Depends(permit('admin')),db:
 def disconnect_provider(provider:str,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .providers import clear_provider_config
     if provider not in PROVIDER_KEYS or provider=='demo':
-        raise HTTPException(400,'Choose OpenAI, Claude, or Gemini.')
+        raise HTTPException(400,'Choose OpenAI, Claude, Gemini, or Groq.')
     st=clear_provider_config(db,provider)
     cur=db.get(Config,'provider')
     if cur and cur.value==provider and not st['configured']:
