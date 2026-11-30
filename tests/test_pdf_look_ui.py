@@ -29,7 +29,7 @@ def test_saving_sends_the_text_fields_and_the_logo_only_when_it_changed():
 replies['/api/settings/pdf-branding'] = {...replies['/api/settings/pdf-branding']};
 (async () => {
   await settle(plView);
-  const form = {values: {display_name: ' New Name ', address: 'A', contact: 'c', footer: 'f', colour: '#112233'},
+  const form = {values: {display_name: ' New Name ', address: 'A', contact: 'c', footer: 'f', bank_details: '', colour: '#112233'},
                 elements: {show_payments_default: {checked: true}}};
   await plSave(form);                                    // no new picture: no logo key
   const first = calls.find(c => c[1] === 'PUT')[2];
@@ -40,7 +40,7 @@ replies['/api/settings/pdf-branding'] = {...replies['/api/settings/pdf-branding'
 })();
 """)
     assert got['first'] == {'display_name': 'New Name', 'address': 'A', 'contact': 'c', 'footer': 'f',
-                            'colour': '#112233', 'show_payments_default': True, 'styles': {}}
+                            'bank_details': '', 'colour': '#112233', 'show_payments_default': True, 'styles': {}, 'designs': {}}
     assert got['second']['logo_png_base64'] == 'QUJD'
 
 

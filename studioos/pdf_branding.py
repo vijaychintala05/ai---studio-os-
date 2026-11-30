@@ -32,11 +32,13 @@ MAX_LOGO_EDGE = 400                # stored logo is shrunk to fit this many pixe
 TEXT_LIMITS = {'display_name': 120, 'address': 300, 'contact': 160, 'footer': 200}
 _COLOUR = re.compile(r'#[0-9A-Fa-f]{6}')
 
-DOC_KEYS = ('sales_invoice', 'supplier_bill', 'purchase_order', 'payment_voucher', 'payment_receipt', 'credit_note', 'quote',
-            'client_statement', 'vendor_statement')
+DOC_KEYS = ('sales_invoice', 'supplier_bill', 'purchase_order', 'payment_voucher', 'remittance_advice', 'payment_receipt',
+            'credit_note', 'quote', 'client_statement', 'vendor_statement')
 STYLES = ('standard', 'compact')
+DESIGNS = ('a', 'b')                 # Design A is the default look of each document, Design B the alternate
+BANK_LIMIT = 300
 DEFAULT_BRAND = {
-    'styles': {},
+    'styles': {}, 'designs': {}, 'bank_details': '',
     'display_name': '', 'address': '', 'contact': '', 'footer': '',
     'colour': DEFAULT_COLOUR, 'logo_png_base64': '',
     'show_payments_default': False,
@@ -63,6 +65,10 @@ def load_brand(db: Session | None) -> dict:
             brand['show_payments_default'] = saved.get('show_payments_default') is True
             if isinstance(saved.get('styles'), dict):
                 brand['styles'] = {k: v for k, v in saved['styles'].items() if k in DOC_KEYS and v in STYLES}
+            if isinstance(saved.get('designs'), dict):
+                brand['designs'] = {k: v for k, v in saved['designs'].items() if k in DOC_KEYS and v in DESIGNS}
+            if isinstance(saved.get('bank_details'), str):
+                brand['bank_details'] = saved['bank_details'][:BANK_LIMIT]
     return brand
 
 
@@ -121,6 +127,16 @@ def save_brand(db: Session, data: dict) -> dict:
         if not isinstance(styles, dict) or any(k not in DOC_KEYS or v not in STYLES for k, v in styles.items()):
             raise ValueError('Each layout style must be Standard or Compact, for a document that exists.')
         brand['styles'] = {k: v for k, v in styles.items() if v != 'standard'}
+    if data.get('designs') is not None:
+        designs = data['designs']
+        if not isinstance(designs, dict) or any(k not in DOC_KEYS or v not in DESIGNS for k, v in designs.items()):
+            raise ValueError('Each document design must be A or B, for a document that exists.')
+        brand['designs'] = {k: v for k, v in designs.items() if v != 'a'}
+    if data.get('bank_details') is not None:
+        bank = str(data['bank_details']).strip()
+        if len(bank) > BANK_LIMIT:
+            raise ValueError(f'Bank details are too long (limit {BANK_LIMIT} characters).')
+        brand['bank_details'] = bank
     if data.get('show_payments_default') is not None:
         brand['show_payments_default'] = bool(data['show_payments_default'])
     row = db.get(Config, BRAND_KEY)
@@ -177,10 +193,11 @@ def invoice_payment_history(db: Session, invoice_id: int) -> dict:
                                                     SalesCreditNote.journal_id.is_not(None))
                        .order_by(SalesCreditNote.id)).all()
     gone = _reversed_journals(db, [x.journal_id for x in (*receipts, *allocs, *notes)])
+    accounts = {a.id: a.name for a in db.scalars(select(GLAccount).where(GLAccount.entity_id == inv.entity_id)).all()}
     rows: list[dict] = []
     for r in receipts:
         rows.append({'kind': 'payment', 'id': r.id, 'date': r.receipt_date, 'reference': r.reference,
-                     'method': 'Receipt', 'amount_paise': int(r.amount_paise), 'counts': True,
+                     'method': 'Receipt', 'account': accounts.get(getattr(r, 'deposit_account_id', None), ''), 'amount_paise': int(r.amount_paise), 'counts': True,
                      'reversed': r.journal_id in gone})
         if r.tds_paise:
             rows.append({'kind': 'tds', 'id': r.id, 'date': r.receipt_date, 'reference': r.reference,

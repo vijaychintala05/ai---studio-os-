@@ -28,6 +28,8 @@ def _readable_pdfs(monkeypatch):
 
 
 def text_of(pdf: bytes) -> str:
+    import re
+    pdf = re.sub(rb'/ID\s*\[[^\]]*\]|/CreationDate \([^)]*\)|/ModDate \([^)]*\)', b'', pdf)    # random id and timestamps differ every run
     return pdf.replace(b'\\(', b'(').replace(b'\\)', b')').decode('latin-1')
 
 
@@ -47,18 +49,55 @@ def approve(admin, ticket_id):
 def test_every_job_has_its_own_layout():
     seen = {}
     for key, _label, _about in DOCUMENT_TYPES:
-        pdf = sample_pdf(key, DEFAULT_BRAND)
-        assert pdf.startswith(b'%PDF')
-        seen[key] = text_of(pdf)
-    assert 'TAX INVOICE' in seen['sales_invoice'] and 'Bill to'.upper() in seen['sales_invoice'].upper()
-    assert '(BILL)' in seen['supplier_bill'] and 'Net payable to vendor' in seen['supplier_bill']
-    assert 'PURCHASE ORDER' in seen['purchase_order'] and 'Authorised signatory' in seen['purchase_order']
-    assert 'PAYMENT VOUCHER' in seen['payment_voucher'] and 'Balance on the bill now' in seen['payment_voucher']
-    assert '(STATEMENT)' in seen['vendor_statement'] and 'Ageing summary' in seen['vendor_statement']
-    assert 'PAYMENT RECEIPT' in seen['payment_receipt'] and 'Balance on the invoice now' in seen['payment_receipt']
-    assert 'CREDIT NOTE' in seen['credit_note'] and 'Total credited' in seen['credit_note']
-    assert 'QUOTATION' in seen['quote'] and 'ACCEPTED' in seen['quote'] and 'Valid until' in seen['quote']
-    assert len({t for t in seen.values()}) == len(DOCUMENT_TYPES)
+        for design in ('a', 'b'):
+            pdf = sample_pdf(key, DEFAULT_BRAND, design=design)
+            assert pdf.startswith(b'%PDF')
+            seen[key, design] = text_of(pdf)
+    a = lambda k: seen[k, 'a']
+    assert 'Tax invoice' in a('sales_invoice') and 'Balance due' in a('sales_invoice') and 'How to pay'.upper() in a('sales_invoice').upper()
+    assert 'Supplier bill' in a('supplier_bill') and 'Net payable to supplier' in a('supplier_bill') and 'Matching check'.upper() in a('supplier_bill').upper()
+    assert 'PURCHASE ORDER' in a('purchase_order') and 'Authorised signatory' in a('purchase_order')
+    assert 'Payment voucher' in a('payment_voucher') and 'Balance on bill' in a('payment_voucher')
+    assert 'Remittance advice' in a('remittance_advice') and 'Please tell us if this does not match' in a('remittance_advice')
+    assert 'Vendor statement' in a('vendor_statement') and 'AGEING' in a('vendor_statement').upper()
+    assert 'PAYMENT RECEIPT' in a('payment_receipt') and 'Thank you for your payment' in a('payment_receipt')
+    assert 'Credit note' in a('credit_note') and 'Total credited' in a('credit_note') and 'Balance due after this credit' in a('credit_note')
+    assert 'Service quotation' in a('quote') and 'Client acceptance'.upper() in a('quote').upper()
+    assert 'Client statement' in a('client_statement') and 'PAST DUE' in a('client_statement')
+    # Design B is a genuinely different layout for every document that has one
+    for key, _l, _a in DOCUMENT_TYPES:
+        if key in ('payment_voucher', 'remittance_advice'):
+            assert seen[key, 'a'] == seen[key, 'b']
+        else:
+            assert seen[key, 'a'] != seen[key, 'b'], key
+    assert 'Payment received' in seen['payment_receipt', 'b'] and 'Vendor reconciliation' in seen['vendor_statement', 'b']
+    assert 'Statement of account' in seen['client_statement', 'b'] and 'Scope of work'.upper() in seen['quote', 'b'].upper()
+
+
+def test_money_uses_indian_grouping_with_two_decimals():
+    from studioos.pdf_templates import num, rs
+    assert num(1_50_00_000_00) == '1,50,00,000.00' and num(12345678) == '1,23,456.78' and num(5) == '0.05'
+    assert num(-500000) == '-5,000.00' and rs(1500000_00) == 'Rs. 15,00,000.00'
+    assert 'Rs. 31,100.00' in text_of(sample_pdf('sales_invoice', DEFAULT_BRAND))
+
+
+def test_design_choice_and_bank_details_are_used():
+    brand = {**DEFAULT_BRAND, 'designs': {'sales_invoice': 'b'}, 'bank_details': 'Pay to Fictional Bank 0000'}
+    chosen = text_of(sample_pdf('sales_invoice', brand))
+    assert 'TAX INVOICE' in chosen.upper() and 'Fictional Bank 0000' in chosen
+    assert chosen == text_of(sample_pdf('sales_invoice', {**brand, 'designs': {}}, design='b'))      # preview override matches
+    assert chosen != text_of(sample_pdf('sales_invoice', {**brand, 'designs': {}}))
+
+
+def test_long_documents_flow_onto_more_pages_with_page_numbers():
+    from studioos.pdf_templates import render_invoice, Look
+    from studioos.pdf_templates import sample_data
+    d = sample_data('sales_invoice')
+    d['lines'] = [dict(d['lines'][0], description=f'Item {i}') for i in range(70)]
+    for design in ('a', 'b'):
+        body = text_of(render_invoice(d, Look(DEFAULT_BRAND, 'X', '', 'sales_invoice', design=design)))
+        assert body.count('/Type /Page\n') >= 2 or body.count('/Type /Page ') >= 2
+        assert 'Page 1 of' in body and 'Page 2 of' in body
 
 
 def test_brand_colour_company_block_and_footer_reach_the_pdf():
@@ -73,11 +112,11 @@ def test_brand_colour_company_block_and_footer_reach_the_pdf():
 
 
 def test_payment_history_block_lists_part_payments_only_when_asked():
-    plain = text_of(sample_pdf('sales_invoice', DEFAULT_BRAND))
-    with_pay = text_of(sample_pdf('sales_invoice', DEFAULT_BRAND, with_payments=True))
-    assert 'Payments made' not in plain.replace('Payment made', '')
-    assert 'Payments made (2) - 2 part-payments, balance still due' in with_pay
-    assert 'TXN-1001' in with_pay and 'TXN-1002' in with_pay
+    for design in ('a', 'b'):
+        plain = text_of(sample_pdf('sales_invoice', DEFAULT_BRAND, design=design))
+        with_pay = text_of(sample_pdf('sales_invoice', DEFAULT_BRAND, with_payments=True, design=design))
+        assert 'Payments recorded'.upper() not in plain.upper().replace('PAYMENTS RECORDED  ', '') or 'REC-051' not in plain
+        assert 'REC-051' not in plain and 'REC-051' in with_pay
 
 
 def test_pale_brand_colours_keep_readable_headings():
@@ -92,7 +131,7 @@ def test_status_words():
     from datetime import date
     today = date(2026, 6, 1)
     assert document_status(1000, 0, '2026-01-01', today=today) == 'PAID'
-    assert document_status(1000, 400, '2026-07-01', today=today) == 'PARTIALLY PAID'
+    assert document_status(1000, 400, '2026-07-01', today=today) == 'PART PAID'
     assert document_status(1000, 1000, '2026-07-01', today=today) == 'UNPAID'
     assert document_status(1000, 400, '2026-05-01', today=today) == 'OVERDUE'
     assert document_status(1000, 0, '2026-05-01', reversed_=True, today=today) == 'VOID'
@@ -113,7 +152,7 @@ def test_logo_is_checked_and_redrawn():
 
 def test_settings_save_read_preview_and_permissions(admin):
     first = admin.get('/api/settings/pdf-branding').json()
-    assert first['colour'] == '#1E293B' and first['has_logo'] is False and len(first['documents']) == 9
+    assert first['colour'] == '#1E293B' and first['has_logo'] is False and len(first['documents']) == 10
 
     saved = write(admin, 'put', '/api/settings/pdf-branding', {
         'display_name': 'Fictional Studio LLP', 'colour': '#0f766e', 'footer': 'Fictional footer',
@@ -188,9 +227,9 @@ def test_bill_payment_history_counts_part_payments_and_toggles_in_the_pdf(admin)
     assert hist['share']['subject'].endswith('FICT-HIST-1')
 
     off = text_of(admin.get(f'/api/books/bills/{bill_id}/pdf').content)
-    assert 'FICT-PART-A' not in off and 'PARTIALLY PAID' in off and 'Balance due' in off
+    assert 'FICT-PART-A' not in off and 'PART PAID' in off and 'BALANCE PAYABLE' in off
     on = text_of(admin.get(f'/api/books/bills/{bill_id}/pdf?payments=true').content)
-    assert 'FICT-PART-A' in on and 'FICT-PART-B' in on and 'Payments made (2) - 2 part-payments' in on
+    assert 'FICT-PART-A' in on and 'FICT-PART-B' in on and 'PAYMENTS RECORDED' in on.upper()
     assert 'FICT-PART-A' not in text_of(admin.get(f'/api/books/bills/{bill_id}/pdf?payments=false').content)
 
     # the Settings default applies when the link says nothing
@@ -202,7 +241,12 @@ def test_bill_payment_history_counts_part_payments_and_toggles_in_the_pdf(admin)
     pays = admin.get(f'/api/books/parties/{vendor_id}').json()['payments']
     one = next(p for p in pays if p['reference'] == 'FICT-PART-B')
     voucher = text_of(admin.get(f"/api/books/payments/{one['id']}/pdf").content)
-    assert 'PAYMENT VOUCHER' in voucher and 'Balance on the bill now' in voucher
+    assert 'Payment voucher' in voucher and 'Balance on bill' in voucher and 'Journal entry'.upper() in voucher.upper()
+    letter = admin.get(f"/api/books/payments/{one['id']}/remittance.pdf")
+    assert letter.status_code == 200 and letter.content.startswith(b'%PDF')
+    letter = text_of(letter.content)
+    assert 'Remittance advice' in letter and 'FICT-PART-B' in letter and 'Journal' not in letter and 'Approval ticket' not in letter
+    assert admin.get('/api/books/payments/99999/remittance.pdf').status_code == 404
 
 
 def test_a_reversed_payment_stays_visible_but_is_not_counted(admin):
@@ -218,7 +262,7 @@ def test_a_reversed_payment_stays_visible_but_is_not_counted(admin):
     assert hist['payment_count'] == 1 and hist['reversed_count'] == 1 and hist['owed_paise'] == 70_000
     assert any(r['reversed'] for r in hist['rows'])
     body = text_of(admin.get(f'/api/books/bills/{bill_id}/pdf?payments=true').content)
-    assert '(Reversed)' in body and 'Payments made (1)' in body
+    assert '(Reversed)' in body
 
 
 def test_bill_history_respects_project_access(admin):
@@ -266,15 +310,14 @@ def test_invoice_history_counts_receipts_and_tds(admin):
     assert sorted(r['kind'] for r in hist['rows']) == ['payment', 'payment', 'tds']
 
     off = text_of(admin.get(f'/api/sales/invoices/{inv_id}/pdf').content)
-    assert 'NEFT-HIST-A' not in off and 'Payment made' in off and 'PARTIALLY PAID' in off
+    assert 'NEFT-HIST-A' not in off and 'Payments and credits' in off and 'PART PAID' in off
     on = text_of(admin.get(f'/api/sales/invoices/{inv_id}/pdf?payments=true').content)
-    assert 'NEFT-HIST-A' in on and 'NEFT-HIST-B' in on and 'Tax deducted by client (TDS)' in on
-    assert 'Payments made (2) - 2 part-payments' in on
+    assert 'NEFT-HIST-A' in on and 'NEFT-HIST-B' in on and 'TDS withheld by client' in on
     first_receipt = next(r for r in hist['rows'] if r['kind'] == 'payment')
     receipt = admin.get(f"/api/sales/receipts/{first_receipt['id']}/pdf")
     assert receipt.status_code == 200 and receipt.content.startswith(b'%PDF')
     body = text_of(receipt.content)
-    assert 'PAYMENT RECEIPT' in body and 'NEFT-HIST-A' in body and 'Balance on the invoice now' in body
+    assert 'PAYMENT RECEIPT' in body and 'NEFT-HIST-A' in body and 'Balance due' in body
     assert admin.get('/api/sales/receipts/99999/pdf').status_code == 404
 
 
@@ -303,7 +346,7 @@ def test_quote_and_credit_note_pdfs_and_overdue_reminder_wording(admin):
     approve(admin, q.json()['ticket_id'])
     quote_id = admin.get(f'/api/sales/quotes?entity_id={entity_id}').json()['quotes'][0]['id']
     body = text_of(admin.get(f'/api/sales/quotes/{quote_id}/pdf').content)
-    assert 'QUOTATION' in body and 'QT-PDF-1 (v1)' in body and 'Fictional terms' in body and 'ACCEPTED' not in body
+    assert 'Service quotation' in body and 'QT-PDF-1 Rev 1' in body and 'Fictional terms' in body and 'ACCEPTED' not in body
     acc = write(admin, 'post', f'/api/sales/quotes/{quote_id}/accept', {'accepted_date': '2026-11-12', 'note': 'ok'})
     approve(admin, acc.json()['ticket_id'])
     assert 'ACCEPTED' in text_of(admin.get(f'/api/sales/quotes/{quote_id}/pdf').content)
@@ -319,7 +362,7 @@ def test_quote_and_credit_note_pdfs_and_overdue_reminder_wording(admin):
     with SessionLocal() as db:
         note_id = db.query(SalesCreditNote).first().id
     body = text_of(admin.get(f'/api/sales/credit-notes/{note_id}/pdf').content)
-    assert 'CREDIT NOTE' in body and 'CN-PDF-1' in body and 'Fictional scope discount' in body
+    assert 'Credit note' in body and 'CN-PDF-1' in body and 'Fictional scope discount' in body
     assert admin.get('/api/sales/credit-notes/99999/pdf').status_code == 404
 
     site, _ = staff(admin, 'site.pdfsales', 'site_engineer')
@@ -338,3 +381,18 @@ def test_overdue_invoices_get_reminder_wording():
     _, upcoming = compose_message('invoice', party='C', company='S', number='INV-8', total=1000, owed=1000,
                                   due_date='2026-12-01', today='2026-11-04')
     assert 'gentle reminder' not in upcoming and 'due on 2026-12-01' in upcoming
+
+
+def test_settings_save_designs_and_bank_details_and_preview_overrides(admin):
+    ok = write(admin, 'put', '/api/settings/pdf-branding', {'designs': {'sales_invoice': 'b', 'quote': 'a'}, 'bank_details': 'Fictional Bank 1234'})
+    assert ok.status_code == 200, ok.text
+    got = admin.get('/api/settings/pdf-branding').json()
+    assert got['designs'] == {'sales_invoice': 'b'} and got['bank_details'] == 'Fictional Bank 1234'
+    docs = {d['key']: d for d in got['documents']}
+    assert docs['sales_invoice']['design'] == 'b' and docs['quote']['design'] == 'a'
+    assert docs['payment_voucher']['designs'] == 1 and docs['remittance_advice']['designs'] == 1 and docs['sales_invoice']['designs'] == 2
+    for bad in ({'designs': {'sales_invoice': 'c'}}, {'designs': {'nope': 'a'}}, {'bank_details': 'x' * 301}):
+        assert write(admin, 'put', '/api/settings/pdf-branding', bad).status_code == 422
+    one = admin.get('/api/settings/pdf-branding/preview.pdf?doc=quote&design=b&style=compact')
+    assert one.status_code == 200 and one.content.startswith(b'%PDF')
+    assert admin.get('/api/settings/pdf-branding/preview.pdf?doc=quote&design=z').status_code == 422

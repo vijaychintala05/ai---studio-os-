@@ -29,7 +29,7 @@ def test_client_statement_pdf_and_chat_link(admin, books):
     pdf = admin.get(f"/api/sales/clients/{client_id}/statement.pdf?entity_id={books['entity']}")
     assert pdf.status_code == 200 and pdf.content.startswith(b'%PDF')
     body = text_of(pdf.content)
-    assert '(STATEMENT)' in body and 'INV-CHAT-1' in body and 'Open receivable' in body
+    assert 'Client statement' in body and 'INV-CHAT-1' in body and 'Open receivable'.upper() in body.upper()
     assert admin.get('/api/sales/clients/99999/statement.pdf').status_code == 404
     reply = say(admin, 'open statement for Fictional Residency Client')
     assert links_of(reply) == [{'label': 'Open statement for Fictional Residency Client', 'href': f'/api/sales/clients/{client_id}/statement.pdf', 'kind': 'pdf'}]
