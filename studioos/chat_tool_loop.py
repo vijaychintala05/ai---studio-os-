@@ -4,9 +4,12 @@ import os
 import re
 
 from . import chat_lookups
+from .provider_stream import ToolCallError
 
 MODELS = frozenset({'openai/gpt-oss-120b'})
 MAX_ROUNDS = 8
+
+
 LIMIT_REPLY = 'I reached the lookup limit. Try asking about one project or using a narrower question.'
 
 
@@ -24,24 +27,26 @@ def _round_limit():
 
 def _tool_call(calls, names, seen_ids):
     if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
-        raise ValueError('The AI must request one lookup at a time.')
+        raise ToolCallError('The AI must request one lookup at a time.')
     call = calls[0]
     ident, function = call.get('id'), call.get('function')
     if (call.get('type') != 'function' or not isinstance(ident, str)
             or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', ident) or ident in seen_ids
             or not isinstance(function, dict)):
-        raise ValueError('The AI sent an invalid lookup request.')
+        raise ToolCallError('The AI sent an invalid lookup request.')
     name, arguments = function.get('name'), function.get('arguments')
     if not isinstance(name, str) or name not in names:
-        raise ValueError('That lookup is unavailable.')
+        # An invented read-only name (for example "get_chart_of_accounts") is a harmless model slip, so the answer is retried
+        # without lookups. Asking for a lookup that WRITES (create_draft and the like) always ends the turn instead.
+        raise (ValueError if name in chat_lookups.WRITE_TOOLS else ToolCallError)('That lookup is unavailable.')
     if not isinstance(arguments, str) or len(arguments.encode()) > chat_lookups.MAX_ARGUMENT_BYTES:
-        raise ValueError('The AI sent invalid lookup details.')
+        raise ToolCallError('The AI sent invalid lookup details.')
     try:
         args = json.loads(arguments)
     except ValueError:
-        raise ValueError('The AI sent invalid lookup details.') from None
+        raise ToolCallError('The AI sent invalid lookup details.') from None
     if not isinstance(args, dict):
-        raise ValueError('The AI sent invalid lookup details.')
+        raise ToolCallError('The AI sent invalid lookup details.')
     return ident, name, args
 
 
@@ -69,7 +74,7 @@ def run(body, tools, access, masker, ask, decode):
             reply = decode(content)
             if number and reply['intent'] != 'answer':
                 # A stored note or file name must not be able to create a draft.
-                raise ValueError('The AI could not finish the lookup as an answer.')
+                raise ValueError('The AI could not finish the lookup as an answer.')   # stored text steered the model: stop, never retry
             if figures:
                 # The calculation is authoritative even if the model invents
                 # a different total or leaves a figure out of its prose.
