@@ -229,6 +229,24 @@ def test_chat_financial_reply_shows_verified_figures_and_source(admin, browser, 
         assert not screen.errors
 
 
+def test_forget_chat_keeps_the_visible_conversation(admin, browser):
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        message = 'Could you describe the fictional studio?'
+        page.locator('#chatInput').fill(message)
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Past conversations').click()
+        page.get_by_role('button', name='Forget this chat', exact=True).click()
+        page.get_by_role('dialog').filter(has_text='Stop using this chat as memory?').get_by_role(
+            'button', name='Continue', exact=True).click()
+        expect(page.get_by_text('Memory is off for this chat.', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Close', exact=True).click()
+        expect(page.get_by_text(message, exact=True)).to_be_visible()
+        assert not screen.errors
+
+
 @pytest.mark.parametrize('role', ROLES)
 def test_role_navigation_screens_load(admin, browser, role):
     finance_setup(admin)

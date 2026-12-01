@@ -4,22 +4,48 @@ No LLM is needed for compaction; snapshots only quote original messages.
 Full ChatMessage rows stay intact for recovery, auditing and model swaps.
 """
 from __future__ import annotations
-from sqlalchemy import select, func
-from .db import ChatMessage, ChatRevision, ContextSummary
+from datetime import timedelta, timezone
+from hashlib import sha256
+import json
+
+from sqlalchemy import select
+
+from .db import ChatMessage, ChatRevision, ContextSummary, Project, now
 from .hooks import log_compaction
 
 COMPACT_EVERY=12
 RECENT_WINDOW=6
+MEMORY_AGE = timedelta(hours=24)
+
+
+def pin_scope(db, session, user, allowed, *, new):
+    projects = select(Project.id).where(Project.deleted_at.is_(None))
+    if allowed is not None:
+        projects = projects.where(Project.id.in_(allowed))
+    ids = sorted(db.scalars(projects))
+    # A finance role change must invalidate memory even when the project set is identical.
+    scope = sha256(json.dumps([user.role, ids], separators=(',', ':')).encode()).hexdigest()
+    if new:
+        session.memory_scope_hash = scope
+    elif session.memory_scope_hash != scope:
+        # Do not carry a more permissive exchange forward if the old scope ever returns.
+        session.memory_scope_hash = None
+    return scope
 
 def visible_message_query(session_id):
     superseded = select(ChatRevision.old_user_id).where(ChatRevision.session_id == session_id).union_all(
         select(ChatRevision.old_reply_id).where(ChatRevision.session_id == session_id))
     return select(ChatMessage).where(ChatMessage.session_id == session_id, ChatMessage.id.not_in(superseded))
 
-def maybe_compact(db,session_id):
+def maybe_compact(db,session):
+    if session.memory_forgotten:
+        return None
+    session_id = session.id
     latest=db.scalar(select(ContextSummary).where(ContextSummary.session_id==session_id).order_by(ContextSummary.id.desc()).limit(1))
     after=latest.through_message_id if latest else 0
-    messages=db.scalars(visible_message_query(session_id).where(ChatMessage.id>after).order_by(ChatMessage.id)).all()
+    messages=db.scalars(visible_message_query(session_id)
+                        .where(ChatMessage.id>after, ChatMessage.user_id==session.user_id,
+                               ChatMessage.speaker.in_(('user', 'assistant'))).order_by(ChatMessage.id)).all()
     if len(messages)<COMPACT_EVERY:
         return None
     # A carefully bounded synopsis of actual utterances, no invented claims.
@@ -37,12 +63,27 @@ def maybe_compact(db,session_id):
     log_compaction(session_id,len(statements),summary.through_message_id)
     return summary
 
-def context_for_model(db,session_id,*,exclude=()):
-    latest=db.scalar(select(ContextSummary).where(ContextSummary.session_id==session_id).order_by(ContextSummary.id.desc()).limit(1))
-    q=visible_message_query(session_id)
+def context_for_model(db, session, user_id, scope, *, exclude=()):
+    db.refresh(session)
+    if session.user_id != user_id or session.memory_forgotten:
+        return None
+    created = session.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    use_replies = session.memory_scope_hash == scope and now() - created < MEMORY_AGE
+    latest = None
+    q=visible_message_query(session.id).where(ChatMessage.user_id==user_id)
+    if use_replies:
+        latest=db.scalar(select(ContextSummary).where(ContextSummary.session_id==session.id)
+                         .order_by(ContextSummary.id.desc()).limit(1))
+        q=q.where(ChatMessage.speaker.in_(('user', 'assistant')))
+    else:
+        q=q.where(ChatMessage.speaker=='user')
     if exclude:q=q.where(ChatMessage.id.not_in(exclude))
     if latest:q=q.where(ChatMessage.id>latest.through_message_id)
     items=db.scalars(q.order_by(ChatMessage.id.desc()).limit(RECENT_WINDOW)).all()
+    if not items and latest is None:
+        return None
     return {'summary':latest.summary if latest else '',
             'recent_messages':[{'id':m.id,'speaker':m.speaker,'content':m.content} for m in reversed(items)],
             'full_history_preserved':True}

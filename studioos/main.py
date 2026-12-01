@@ -39,7 +39,7 @@ from sqlalchemy.exc import OperationalError
 from .providers import parse_money, detect_money, project_match, vendor_match, extract
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
-from .context_manager import maybe_compact, context_for_model
+from .context_manager import maybe_compact, context_for_model, pin_scope
 from .ticket_intelligence import source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
                       log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
@@ -933,7 +933,7 @@ def finish_chat(db,session,reply:dict):
     if old and not content.startswith('AI provider error:'):
         db.add(ChatRevision(old_user_id=old[0], old_reply_id=old[1], new_reply_id=message.id, session_id=session.id))
         reply['replaced_messages'] = list(old)
-    maybe_compact(db,session.id)
+    maybe_compact(db,session)
     db.commit()
     return reply
 
@@ -989,7 +989,7 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                          'superseded':m.id in superseded,
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
             'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
-            'full_original_history_preserved':True,
+            'full_original_history_preserved':True,'memory_forgotten':session.memory_forgotten,
             'card':card,'ask':ask,'build_request':request,'suggestions':suggestions}
 
 @app.get('/api/agents')
@@ -1153,6 +1153,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             raise HTTPException(422, str(error)) from None
     sid=v.session_id or str(uuid.uuid4())
     session=db.get(ChatSession,sid)
+    new_session = session is None
     if session and session.user_id!=user.id:raise HTTPException(403,'This conversation belongs to another user')
     if v.revision or v.revise_reply_id:
         if not session or not v.revision or not v.revise_reply_id or v.attachment_ids:
@@ -1171,6 +1172,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         db.rollback()    # chat history is permanent and chained, so a message holding a secret is answered but never stored
         return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
+    memory_scope = pin_scope(db, session, user, allowed, new=new_session)
     if v.project_id is not None:
         # The scope strip: a message that names no project is understood as being about the project in view. The person may only
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.
@@ -1364,12 +1366,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 stream_options = {'stream': stream, 'preview_answer': records is not None
                                   and not chat_converse.bare_create_intent(original.content)}
             lookup_options = {}
+            context = None
             if records is not None:
+                context = context_for_model(db, session, user.id, memory_scope,
+                                            exclude=(original.id, *db.info.get('chat_revision', ())))
                 lookup_options = {'lookup_identity': (user.id, user.role),
                                   'lookup_projects': None if allowed is None else sorted(allowed)}
             extracted = extract(msg, projects, provider, records=records,
-                                context=context_for_model(db, sid, exclude=db.info.get('chat_revision', ()))
-                                if finance and allowed is None else None,
+                                context=context,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
                                 ontology=ontology, **lookup_options, **stream_options)
             if stream is not None:

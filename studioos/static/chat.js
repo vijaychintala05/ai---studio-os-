@@ -501,6 +501,9 @@ function cxHistory() {
   const filters = [['all', 'All'], ['open', 'Open drafts'], ['saved', 'Saved']];
   return `<div class="cx-drawer-backdrop" data-action="cx-history-close"></div><aside class="cx-drawer" role="dialog" aria-modal="true" aria-label="Past conversations"><div class="cx-drawer-head"><strong>Conversations</strong><button class="cx-icon-btn" data-action="cx-history-close" aria-label="Close" title="Close">✕</button></div>
     <button class="btn btn-primary cx-newchat" data-action="new-conversation" ${state.thinking ? 'disabled' : ''}>✎ New conversation</button>
+    ${state.sessionId ? (state.memoryForgotten
+      ? '<p class="cx-fine cx-memory-off">Memory is off for this chat.</p>'
+      : '<button type="button" class="btn btn-secondary cx-newchat" data-action="cx-forget-memory">Forget this chat</button>') : ''}
     <input class="form-input cx-hsearch" id="cxHistorySearch" type="search" placeholder="Search conversations…" aria-label="Search conversations" value="${esc(state.historyQuery || '')}">
     <div class="cx-hfilters" role="group" aria-label="Filter conversations">${filters.map(([k, l]) => `<button type="button" class="cx-hfilter${state.historyFilter === k ? ' active' : ''}" data-action="cx-hfilter" data-filter="${k}" aria-pressed="${state.historyFilter === k ? 'true' : 'false'}">${l}</button>`).join('')}</div>
     <div class="cx-hlist" id="cxHistoryList">${cxHistoryListHtml()}</div></aside>`;
@@ -770,6 +773,7 @@ async function reloadCard() {
 async function openSession(id) {
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
+  state.memoryForgotten = !!h.memory_forgotten;
   state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
   state.feedbackFor = null;
@@ -822,7 +826,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action^="cx-"],[data-action="new-conversation"]');
   if (!b) return;
   const a = b.dataset.action;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (state.view !== 'assistant') state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (state.view !== 'assistant') state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
@@ -870,6 +874,13 @@ document.addEventListener('click', async e => {
     if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else { state.draftText = s.fill; render(); const t = $('chatInput'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
     if (a === 'cx-history') { state.historyOpen = true; state.sessionsLoading = true; render(); try { state.sessions = await api('/api/chat/sessions'); } finally { state.sessionsLoading = false; if (state.historyOpen) render(); } return; }
     if (a === 'cx-history-close') { state.historyOpen = false; render(); document.querySelector('[data-action="cx-history"]')?.focus(); return; }
+    if (a === 'cx-forget-memory') {
+      const chatId = state.sessionId;
+      if (!chatId || state.thinking || !await askConfirm('Stop using this chat as memory? Its messages will stay in history.')) return;
+      await api('/api/chat/forget', {method: 'POST', body: JSON.stringify({session_id: chatId})});
+      if (state.sessionId === chatId) { state.memoryForgotten = true; render(); }
+      return;
+    }
     if (a === 'cx-hfilter') { state.historyFilter = b.dataset.filter || 'all'; render(); return; }
     if (a === 'cx-open-session') { await openSession(b.dataset.id); return; }
     if (a === 'cx-clear-scope') { ovSetScope(null); render(); return; }

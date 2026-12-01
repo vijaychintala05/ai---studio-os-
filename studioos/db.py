@@ -146,6 +146,8 @@ class ChatSession(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"),nullable=True,index=True)
     pending: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    memory_scope_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    memory_forgotten: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text('false'))
 
 class Party(Base):
     """Business contacts separate from project/expense free-text fields."""

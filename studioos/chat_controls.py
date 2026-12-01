@@ -22,6 +22,20 @@ class FeedbackIn(BaseModel):
     reason: str = Field(default='', max_length=300)
 
 
+class ForgetIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=70)
+
+
+@router.post('/api/chat/forget')
+def forget_chat(value: ForgetIn, user: User = Depends(current_user), db=Depends(get_db)):
+    session = db.scalar(select(ChatSession).where(ChatSession.id == value.session_id, ChatSession.user_id == user.id))
+    if session is None:
+        raise HTTPException(404, 'Conversation not found')
+    session.memory_forgotten = True
+    db.commit()
+    return {'memory_forgotten': True}
+
+
 @router.post('/api/chat/feedback')
 def save_feedback(value: FeedbackIn, user: User = Depends(current_user), db=Depends(get_db)):
     message_id = db.scalar(select(ChatMessage.id).join(ChatSession, ChatSession.id == ChatMessage.session_id)

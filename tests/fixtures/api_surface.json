@@ -292,6 +292,7 @@
   "POST /api/auth/change-password",
   "GET /api/projects/{project_id}/members",
   "PUT /api/projects/{project_id}/members",
+  "POST /api/chat/forget",
   "POST /api/chat/feedback",
   "GET /",
   "GET /sw.js",
@@ -486,7 +487,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 423,
+ "route_count": 424,
  "routes": [
   {
    "dependencies": [],
@@ -1630,6 +1631,18 @@
     "POST"
    ],
    "path": "/api/chat/feedback",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "forget_chat",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/forget",
    "status_code": null
   },
   {
