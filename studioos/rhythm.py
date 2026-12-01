@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from . import rhythm_core as core
 from . import rhythm_summaries as summaries
+from .access import visible_project_ids
 from .db import FlexibleRecord, JobRun, Project, SessionLocal, SummaryDelivery, Task, User, now
 from .work_rules import active_links
 
@@ -25,16 +26,24 @@ def _status_map(db, ids):
 
 def person_todos(db, user, today):
     names = {n for n in (user.display_name, user.username) if n}
-    rows = db.execute(select(Task, Project.name).join(Project, Project.id == Task.project_id)
-                      .where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(core.CLOSED),
-                             Project.deleted_at.is_(None))).all()
+    allowed = visible_project_ids(db, user)
+    query = select(Task, Project.name).join(Project, Project.id == Task.project_id).where(
+        Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(core.CLOSED),
+        Project.deleted_at.is_(None))
+    if allowed is not None:
+        query = query.where(Task.project_id.in_(allowed))
+    rows = db.execute(query).all()
     tasks = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'project': p} for t, p in rows]
     ids = {t['id'] for t in tasks}
     links = active_links(db, ids)
     status_of = _status_map(db, ids | {l['predecessor_id'] for l in links})
     todos = core.morning_todos(tasks, links, status_of, today)
-    snags = db.execute(select(FlexibleRecord, Project.name).outerjoin(Project, Project.id == FlexibleRecord.project_id)
-                       .where(FlexibleRecord.record_type == core.SNAG_TYPE, FlexibleRecord.deleted_at.is_(None))).all()
+    snag_query = (select(FlexibleRecord, Project.name).outerjoin(Project, Project.id == FlexibleRecord.project_id)
+                  .where(FlexibleRecord.record_type == core.SNAG_TYPE, FlexibleRecord.deleted_at.is_(None),
+                         Project.deleted_at.is_(None)))
+    if allowed is not None:
+        snag_query = snag_query.where(FlexibleRecord.project_id.in_(allowed))
+    snags = db.execute(snag_query).all()
     return todos + core.snag_items([{'id': r.id, 'data': r.data, 'project': p or ''} for r, p in snags], user.id, today)
 
 
@@ -120,6 +129,17 @@ def run_job(job, today):
         run = db.get(JobRun, run.id)
         run.finished_at, run.outcome, run.detail = now(), outcome, detail
         db.commit()
+        if job == 'rhythm_morning' and outcome == 'ok':
+            from .chat_alerts import deliver_whatsapp
+
+            try:
+                deliver_whatsapp(today)
+            except Exception:
+                # The in-app brief has already been kept. Do not surface a
+                # provider URL or recipient in scheduler logs.
+                import logging
+
+                logging.getLogger('studioos').warning('Morning WhatsApp reminders could not finish.')
         return {'job': job, 'outcome': outcome, 'detail': detail}
 
 

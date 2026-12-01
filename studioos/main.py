@@ -289,6 +289,8 @@ from .chat_controls import router as chat_controls_router, next_questions, revis
 app.include_router(chat_controls_router)
 from .chat_voice import router as chat_voice_router, enabled as chat_voice_enabled
 app.include_router(chat_voice_router)
+from .chat_alerts import router as chat_alerts_router
+app.include_router(chat_alerts_router)
 
 
 def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):

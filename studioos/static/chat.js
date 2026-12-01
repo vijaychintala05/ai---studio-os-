@@ -137,12 +137,36 @@ function assistant() {
       <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>✎ <span>New</span></button>
     </div>
     ${scopeBar}
+    ${cxAlerts()}
     <div class="cx-scroll" id="chatMessages" aria-live="polite"${state.historyOpen ? ' inert' : ''}>${body}</div>
     <button type="button" class="cx-jump" id="cxJump" data-action="cx-jump-bottom" aria-label="Jump to latest" hidden>↓ Latest</button>
     <div class="cx-drop-overlay" aria-hidden="true"><span>Drop photos or PDFs to attach</span></div>
     ${cxComposer()}
     ${state.historyOpen ? cxHistory() : ''}
   </div>`;
+}
+
+function cxAlerts() {
+  if (!state.chatAlerts) return '';
+  const {alerts, preferences} = state.chatAlerts;
+  const label = alerts.length > 1 ? `Morning brief and ${alerts.length - 1} more`
+    : alerts.length === 1 ? alerts[0].title : 'Alert settings';
+  const buttons = alert => `<button type="button" class="cx-link" data-action="cx-alert-preference" data-key="${esc(alert.key)}" data-choice="snooze">Snooze for a day</button>`;
+  const cards = alerts.map(alert => `<section class="cx-alert">
+    <h3>${esc(alert.title)}</h3><p>${esc(alert.text)}</p>
+    <div class="row-actions">${['home', 'tasks', 'books'].includes(alert.view) ? `<button type="button" class="cx-link" data-view="${alert.view}">Open ${alert.view === 'home' ? 'Home' : alert.view === 'tasks' ? 'Tasks' : 'Books'}</button>` : ''}${buttons(alert)}</div>
+  </section>`).join('');
+  const settings = preferences.map(pref => {
+    const on = pref.enabled && !pref.snoozed;
+    return `<div class="cx-alert-pref"><span>${esc(pref.label)}${pref.snoozed ? ' · Snoozed' : ''}</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cx-alert-preference"
+        aria-label="${on ? 'Turn off' : 'Turn on'} ${esc(pref.label)}"
+        data-key="${esc(pref.key)}" data-choice="${on ? 'off' : 'on'}">${on ? 'Turn off' : 'Turn on'}</button></div>`;
+  }).join('');
+  return `<aside class="cx-alerts"${state.historyOpen ? ' inert' : ''}>
+    <button type="button" class="cx-link" data-action="cx-alerts" aria-expanded="${!!state.alertsOpen}">${esc(label)}</button>
+    ${state.alertsOpen ? `<div class="cx-alert-list">${cards}${settings}</div>` : ''}
+  </aside>`;
 }
 
 function cxWelcome() {
@@ -953,6 +977,23 @@ document.addEventListener('click', async e => {
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
     if (a === 'cx-stop') { state.chatController?.abort(); return; }
+    if (a === 'cx-alerts') {
+      state.alertsOpen = !state.alertsOpen;
+      state.keepScroll = true;
+      render();
+      document.querySelector('[data-action="cx-alerts"]')?.focus();
+      return;
+    }
+    if (a === 'cx-alert-preference') {
+      if (b.dataset.key === 'whatsapp' && b.dataset.choice === 'on'
+          && !await askConfirm('Send a daily WhatsApp reminder to the work number saved for your account?', 'Turn on')) return;
+      state.chatAlerts = await api('/api/chat/alerts', {method: 'POST',
+        body: JSON.stringify({key: b.dataset.key, action: b.dataset.choice})});
+      state.keepScroll = true;
+      render();
+      document.querySelector('[data-action="cx-alerts"]')?.focus();
+      return;
+    }
     if (a === 'cx-voice') { await cxRecordVoice(); return; }
     if (a === 'cx-source') {
       const kind = b.dataset.kind;
@@ -1252,7 +1293,17 @@ render = function () {
 const _refresh = refresh;
 refresh = async function () {
   await _refresh();
-  if (state.user) { try { state.waiting = await api('/api/waiting'); state.recordTypes = await api('/api/record-types'); } catch (e) { console.warn('Waiting area not loaded', e); } if (state.view !== 'assistant' || !state.messages.length) render(); }
+  if (state.user && !state.mustSetup2fa) {
+    const session = state.session;
+    const [waiting, recordTypes, alerts] = await Promise.allSettled([
+      api('/api/waiting'), api('/api/record-types'), api('/api/chat/alerts'),
+    ]);
+    if (state.session !== session) return;
+    if (waiting.status === 'fulfilled') state.waiting = waiting.value;
+    if (recordTypes.status === 'fulfilled') state.recordTypes = recordTypes.value;
+    if (alerts.status === 'fulfilled') state.chatAlerts = alerts.value;
+    if (state.view !== 'assistant' || !state.messages.length) render();
+  }
   await restoreConversation();
 };
 

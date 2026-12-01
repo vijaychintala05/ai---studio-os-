@@ -295,6 +295,8 @@
   "POST /api/chat/forget",
   "POST /api/chat/feedback",
   "POST /api/chat/voice",
+  "GET /api/chat/alerts",
+  "POST /api/chat/alerts",
   "GET /",
   "GET /sw.js",
   "GET /health",
@@ -489,7 +491,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 426,
+ "route_count": 428,
  "routes": [
   {
    "dependencies": [],
@@ -1609,6 +1611,30 @@
     "POST"
    ],
    "path": "/api/chat",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "chat_alerts",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/chat/alerts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "set_chat_alert",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/alerts",
    "status_code": null
   },
   {

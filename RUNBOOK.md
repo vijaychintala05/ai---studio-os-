@@ -228,3 +228,10 @@ made with no password need a sign-in link first. Passkeys stay registered.
 
 **If the Admin is locked out:** on the server run `python -m studioos.passkey_recover --user admin`, as in the section above.
 Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.
+
+## Optional WhatsApp chat reminders
+
+Set `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_URL` and `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_TOKEN` for the configured provider.
+Each person turns reminders on in Chat. The morning job sends at most one reminder per day to their saved work
+number. It posts `to`, `via` (`whatsapp`), and a generic `text` to the HTTPS webhook using Bearer authentication.
+The provider sends the approved WhatsApp template. The reminder contains no project names, task details, or amounts.

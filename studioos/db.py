@@ -386,6 +386,14 @@ class ChatFigureSnapshot(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
     payload: Mapped[list[dict]] = mapped_column(JSON)
 
+class ChatAlertPreference(Base):
+    """One person's opt-out and temporary snooze for a chat alert."""
+    __tablename__ = 'chat_alert_preferences'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
 class ContextSummary(Base):
     """A derived digest, not the authoritative record."""
     __tablename__ = 'context_summaries'

@@ -252,6 +252,21 @@ def test_forget_chat_keeps_the_visible_conversation(admin, browser):
         assert not screen.errors
 
 
+def test_morning_alert_can_be_snoozed_and_enabled_again(admin, browser):
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.get_by_role('button', name='Morning brief', exact=True).click()
+        brief = page.get_by_role('heading', name='Morning brief', exact=True)
+        expect(brief).to_be_visible()
+        page.get_by_role('button', name='Snooze for a day', exact=True).first.click()
+        expect(brief).to_have_count(0)
+        expect(page.get_by_text('Morning brief · Snoozed', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Turn on Morning brief', exact=True).click()
+        expect(brief).to_be_visible()
+        assert not screen.errors
+
+
 def test_chat_stages_a_photo_for_project_approval(admin, browser, tmp_path, monkeypatch):
     monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-intake'))
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Workshop'}).json()

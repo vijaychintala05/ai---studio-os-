@@ -45,6 +45,7 @@
 /api/budgets
 /api/budgets/project/{project_id}
 /api/budgets/project/{project_id}/money
+/api/chat/alerts
 /api/chat/history/{session_id}
 /api/chat/sessions
 /api/connector-calls
