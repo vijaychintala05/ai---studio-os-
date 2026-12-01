@@ -294,6 +294,7 @@
   "PUT /api/projects/{project_id}/members",
   "POST /api/chat/forget",
   "POST /api/chat/feedback",
+  "POST /api/chat/voice",
   "GET /",
   "GET /sw.js",
   "GET /health",
@@ -341,6 +342,7 @@
   "POST /api/agents/review",
   "POST /api/chat",
   "POST /api/chat/stream",
+  "POST /api/chat/attachment",
   "GET /api/waiting",
   "POST /api/waiting/check",
   "GET /api/record-types",
@@ -487,7 +489,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 424,
+ "route_count": 426,
  "routes": [
   {
    "dependencies": [],
@@ -1626,6 +1628,18 @@
     "current_user",
     "get_db"
    ],
+   "handler": "chat_attachment",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/attachment",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "save_feedback",
    "methods": [
     "POST"
@@ -1678,6 +1692,17 @@
     "POST"
    ],
    "path": "/api/chat/stream",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "chat_voice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/voice",
    "status_code": null
   },
   {

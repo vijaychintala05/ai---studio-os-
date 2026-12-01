@@ -18,6 +18,7 @@ from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
 from .test_chat_stream import ProviderBody, groq_delta, use_provider
 from .test_chat_search import upload as upload_search_document
+from .test_intake_document_files import PNG as CHAT_PHOTO
 from .test_m3_ui_reports import post_example_invoice
 from .test_snag_photos import png
 from .test_stagea_new_types import park
@@ -41,7 +42,8 @@ FORM_FAILURES: set[str] = set()
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(executable_path=os.environ.get('STUDIOOS_CHROMIUM'))
+        instance = playwright.chromium.launch(executable_path=os.environ.get('STUDIOOS_CHROMIUM'),
+                                             args=['--use-fake-device-for-media-stream'])
         yield instance
         instance.close()
 
@@ -68,6 +70,8 @@ class Screen:
         headers = {'X-CSRF-Token': self.client.cookies.get('studioos_csrf', '')}
         if content_type := request.headers.get('content-type'):
             headers['Content-Type'] = content_type
+        if language := request.headers.get('x-studioos-language'):
+            headers['X-StudioOS-Language'] = language
         path = url.path + ('?' + url.query if url.query else '')
         response = self.client.request(request.method, path, content=request.post_data_buffer, headers=headers)
         route.fulfill(status=response.status_code, body=response.content, headers={
@@ -246,6 +250,52 @@ def test_forget_chat_keeps_the_visible_conversation(admin, browser):
         page.get_by_role('button', name='Close', exact=True).click()
         expect(page.get_by_text(message, exact=True)).to_be_visible()
         assert not screen.errors
+
+
+def test_chat_stages_a_photo_for_project_approval(admin, browser, tmp_path, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-intake'))
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Workshop'}).json()
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.evaluate('(project) => { ovSetScope(project); render(); }', project)
+        page.locator('#chatFiles').set_input_files({'name': 'fictional-sample.png', 'mimeType': 'image/png',
+                                                  'buffer': CHAT_PHOTO})
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/attachment') as response:
+            page.locator('#chatSend').click()
+        assert response.value.ok, response.value.text()
+        expect(page.get_by_text('I drafted filing this attachment', exact=False)).to_be_visible()
+        assert admin.get('/api/documents').json() == []
+        assert not screen.errors
+
+
+def test_voice_fills_the_chat_composer_without_sending(admin, browser, ai, monkeypatch):
+    from studioos import chat_voice
+
+    monkeypatch.setenv('STUDIOOS_CHAT_VOICE', 'true')
+    monkeypatch.setenv('STUDIOOS_WHISPER_USD_PER_HOUR', '0.36')
+
+    async def provider(_key, data, hint):
+        assert hint == 'hi'
+        _, seconds = chat_voice.canonical_audio(data)
+        return {'text': 'Fictional voice note for review', 'duration': seconds}
+
+    monkeypatch.setattr(chat_voice, 'transcribe', provider)
+    with browser.new_context(permissions=['microphone'], service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.get_by_label('Voice language hint').select_option('hi')
+        page.get_by_role('button', name='Record for transcription').click()
+        page.get_by_role('button', name='Start recording').click()
+        finish = page.get_by_role('button', name='Finish recording')
+        expect(finish).to_be_visible()
+        # The server requires a minimum recording length.
+        page.wait_for_timeout(750)
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/voice') as voice:
+            finish.click()
+        assert voice.value.ok, voice.value.text()
+        expect(page.locator('#chatInput')).to_have_value('Fictional voice note for review')
+        assert admin.get('/api/chat/sessions').json() == []
 
 
 def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_path, monkeypatch):

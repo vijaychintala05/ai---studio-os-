@@ -31,3 +31,13 @@ enabled with conversation mode for Groq's `openai/gpt-oss-120b`. Set
 Other models keep the single-call path. In the lookup path, the model can
 request reads or draft directly from the person's message. Once it has read a
 record, it can only look up more records or reply with an answer.
+
+Server transcription is off by default. On a fictional test copy with Groq
+configured, set `STUDIOOS_CHAT_VOICE=true` and
+`STUDIOOS_WHISPER_USD_PER_HOUR` to the configured hourly rate for
+`whisper-large-v3`. Live AI must also be enabled. Try a short invented message
+in Hindi, Telugu, and Hinglish. Check each transcript in the composer before
+sending it. For mixed speech, start with Auto and compare it with a Hindi or
+English hint. The existing browser microphone is available on supported
+browsers. The server recording button needs a secure browser origin, such as
+HTTPS or localhost.

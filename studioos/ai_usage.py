@@ -129,24 +129,43 @@ def _reserve_row(provider,model,reserve_micro,cap_micro):
     finally:db.close()
 
 
+def _audio_cost(seconds):
+    # Groq bills at least 10 seconds and the plan reserves whole seconds.
+    rounded = max(10, math.ceil(seconds))
+    return _micro(Decimal(rounded) * _positive_decimal('STUDIOOS_WHISPER_USD_PER_HOUR') / 3600)
+
+
+def reserve_audio(provider, model, seconds):
+    cap = _micro(_positive_decimal('STUDIOOS_DAILY_USD_CAP'))
+    return _with_retry(lambda: _reserve_row(provider, model, _audio_cost(seconds), cap))
+
+
+def settle_audio(callid, seconds):
+    return _with_retry(lambda: _settle_cost(callid, None, None, '', audio_seconds=seconds))
+
+
 def settle(callid,input_tokens,output_tokens,raw_output):
-    return _with_retry(lambda:_settle(callid,input_tokens,output_tokens,raw_output))
+    return _with_retry(lambda: _settle_cost(callid, input_tokens, output_tokens, raw_output))
 
 
-def _settle(callid,input_tokens,output_tokens,raw_output):
+def _settle_cost(callid, input_tokens, output_tokens, raw_output, *, audio_seconds=None):
     db=_db()
     try:
         db.execute('BEGIN IMMEDIATE')
         old=db.execute('SELECT model,reserved_micro FROM ai_calls WHERE id=?',(callid,)).fetchone()
         if old is None:raise RuntimeError('Missing usage reservation')
-        rates=model_rates(old[0])
-        actual=_micro((Decimal(input_tokens)*rates[0]+Decimal(output_tokens)*rates[1])/1_000_000)
+        model, reserved = old
+        if audio_seconds is None:
+            rates = model_rates(model)
+            actual = _micro((Decimal(input_tokens) * rates[0] + Decimal(output_tokens) * rates[1]) / 1_000_000)
+        else:
+            actual = _audio_cost(audio_seconds)
         # Retain the larger authorization if usage unexpectedly exceeds reserve;
         # flag this clearly for operator inspection.
         db.execute('UPDATE ai_calls SET charged_micro=?, reserved_micro=?, input_tokens=?, output_tokens=?, status=?,raw_output=? WHERE id=?',
-           (actual,max(old[1],actual),input_tokens,output_tokens,'over_reservation' if actual>old[1] else 'settled',raw_output[:25000],callid))
+           (actual,max(reserved,actual),input_tokens,output_tokens,'over_reservation' if actual>reserved else 'settled',raw_output[:25000],callid))
         db.commit()
-        if actual>old[1]:raise RuntimeError('Provider reported usage above preauthorized cost; investigate price/configuration')
+        if actual>reserved:raise RuntimeError('Provider reported usage above preauthorized cost; investigate price/configuration')
     except Exception:
         db.rollback();raise
     finally:db.close()

@@ -116,7 +116,7 @@ function cxOpenDraft() {
   const card = [...state.messages].reverse().find(m => m.card)?.card;
   return card && !['committed', 'reversed'].includes(card.status) && (card.items || []).some(it => it.status === 'pending') ? card : null;
 }
-function cxCanSend() { return !state.thinking && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
+function cxCanSend() { return !state.thinking && !state.voiceStatus && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
 
 /* ------------------------------------------------------------------ view */
 function assistant() {
@@ -134,7 +134,7 @@ function assistant() {
       <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">☰</button>
       <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations"><span>Chats</span></button>
       <div class="cx-bar-title">StudioOS${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
-      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking ? 'disabled' : ''}>✎ <span>New</span></button>
+      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>✎ <span>New</span></button>
     </div>
     ${scopeBar}
     <div class="cx-scroll" id="chatMessages" aria-live="polite"${state.historyOpen ? ' inert' : ''}>${body}</div>
@@ -468,6 +468,8 @@ function cxEditForm(item, f) {
 
 function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
+    && window.AudioContext && window.OfflineAudioContext;
   const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : 'Message StudioOS';
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
@@ -485,7 +487,17 @@ function cxComposer() {
       ${state.chatController
         ? '<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">Stop</button>'
         : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>↑</button>`}
-    </form></div>`;
+    </form>
+    ${serverVoice ? `<div class="cx-voice">
+      <label for="cxVoiceLanguage">Voice language hint</label>
+      <select class="form-input" id="cxVoiceLanguage" ${state.voiceStatus ? 'disabled' : ''}>
+        ${[['', 'Auto'], ['en', 'English'], ['hi', 'Hindi'], ['te', 'Telugu']].map(([value, label]) =>
+          `<option value="${value}" ${(state.voiceLanguage || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
+      </select>
+      <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice" ${state.voiceStatus === 'Recording' || (!state.voiceStatus && !state.thinking && !state.listening) ? '' : 'disabled'}>${state.voiceStatus === 'Recording' ? 'Finish recording' : 'Record for transcription'}</button>
+      ${state.voiceStatus ? `<span role="status">${esc(state.voiceStatus)}</span>` : ''}
+    </div>` : ''}
+  </div>`;
 }
 
 function cxHistoryStatusPill(status) {
@@ -686,7 +698,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
-  if ((!v && !files.length) || state.thinking) return;
+  if ((!v && !files.length) || state.thinking || state.voiceStatus) return;
   const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), createdAt: new Date().toISOString()};
   const session = state.session;
   const controller = files.length ? null : new AbortController();
@@ -704,7 +716,14 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   try {
     let r;
     const receiptTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (files.length && v && files.length <= 5 && files.every(f => receiptTypes.includes(f.type))) {
+    if (!v && files.length === 1 && ['image/jpeg', 'image/png', 'application/pdf'].includes(files[0].type)) {
+      if (!state.scope?.project_id) throw new Error('Choose the project before sending this photo or PDF.');
+      const file = await encodeFile(await cxCompressImage(files[0]));
+      const source = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify(file)});
+      r = await api('/api/chat/attachment', {method: 'POST', body: JSON.stringify({
+        intake_id: source.id, session_id: state.sessionId, project_id: state.scope.project_id,
+      })});
+    } else if (files.length && v && files.length <= 5 && files.every(f => receiptTypes.includes(f.type))) {
       // words plus photos or PDFs: the photos are the receipt of the expense or payment drafted from the words
       const ids = [];
       for (const f of files) {
@@ -800,7 +819,105 @@ async function restoreConversation() {
 }
 
 let recognition = null;
+let voiceCapture = null;
+
+function cxCancelVoice() {
+  if (!voiceCapture) return;
+  const capture = voiceCapture;
+  voiceCapture = null;
+  capture.cancelled = true;
+  clearTimeout(capture.timer);
+  capture.controller.abort();
+  if (capture.recorder?.state === 'recording') capture.recorder.stop();
+  capture.stream?.getTracks().forEach(track => track.stop());
+}
+
+async function cxVoiceWav(blob) {
+  const native = new AudioContext();
+  let decoded;
+  try {
+    decoded = await native.decodeAudioData(await blob.arrayBuffer());
+  } finally {
+    await native.close();
+  }
+  const rate = 16000;
+  const frameCount = Math.min(rate * 30, Math.floor(decoded.duration * rate));
+  if (frameCount < rate / 4) throw new Error('Record at least a quarter second.');
+  const converter = new OfflineAudioContext(1, frameCount, rate);
+  const source = converter.createBufferSource();
+  source.buffer = decoded;
+  source.connect(converter.destination);
+  source.start();
+  const samples = (await converter.startRendering()).getChannelData(0);
+  const bytes = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const tag = (offset, text) => [...text].forEach((letter, index) => bytes.setUint8(offset + index, letter.charCodeAt(0)));
+  tag(0, 'RIFF'); bytes.setUint32(4, bytes.byteLength - 8, true); tag(8, 'WAVE');
+  tag(12, 'fmt '); bytes.setUint32(16, 16, true); bytes.setUint16(20, 1, true); bytes.setUint16(22, 1, true);
+  bytes.setUint32(24, rate, true); bytes.setUint32(28, rate * 2, true); bytes.setUint16(32, 2, true); bytes.setUint16(34, 16, true);
+  tag(36, 'data'); bytes.setUint32(40, samples.length * 2, true);
+  samples.forEach((sample, index) => bytes.setInt16(44 + index * 2, Math.max(-1, Math.min(1, sample)) * 32767, true));
+  return new Blob([bytes], {type: 'audio/wav'});
+}
+
+async function cxRecordVoice() {
+  if (voiceCapture?.recorder?.state === 'recording') {
+    voiceCapture.recorder.stop();
+    return;
+  }
+  if (voiceCapture || state.thinking) return;
+  const session = state.session;
+  const chat = state.sessionId;
+  if (!await askConfirm('Groq will receive this recording to turn it into text. StudioOS does not store the audio. Avoid speaking private details. You can review the text before sending it.', 'Start recording')
+      || session !== state.session || chat !== state.sessionId) return;
+  const capture = {controller: new AbortController()};
+  voiceCapture = capture;
+  state.voiceStatus = 'Opening microphone…';
+  render();
+  try {
+    capture.stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    if (capture.cancelled) { capture.stream.getTracks().forEach(track => track.stop()); return; }
+    const recorder = new MediaRecorder(capture.stream);
+    capture.recorder = recorder;
+    const chunks = [];
+    const recorded = new Promise((resolve, reject) => {
+      recorder.addEventListener('dataavailable', event => { if (event.data.size) chunks.push(event.data); });
+      recorder.addEventListener('error', () => reject(new Error('Could not record audio.')));
+      recorder.addEventListener('stop', () => resolve(new Blob(chunks, {type: recorder.mimeType})));
+    });
+    recorder.start();
+    capture.timer = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 29_500);
+    state.voiceStatus = 'Recording';
+    render();
+    const audio = await recorded;
+    clearTimeout(capture.timer);
+    capture.stream.getTracks().forEach(track => track.stop());
+    if (capture.cancelled) return;
+    state.voiceStatus = 'Transcribing…';
+    render();
+    const body = await cxVoiceWav(audio);
+    if (capture.cancelled) return;
+    const reply = await api('/api/chat/voice', {method: 'POST', body, signal: capture.controller.signal,
+      headers: {'Content-Type': 'audio/wav', 'X-StudioOS-Language': state.voiceLanguage || ''}});
+    if (session === state.session && chat === state.sessionId) {
+      if (reply.text) state.draftText = [state.draftText, reply.text].filter(Boolean).join(' ');
+      else notify('No speech was detected. Try another recording.', true);
+    }
+  } catch (error) {
+    if (session === state.session && !capture.cancelled) {
+      notify(error.message || 'Voice input could not finish. Try the browser microphone or type your message.', true);
+    }
+  } finally {
+    if (voiceCapture === capture) {
+      cxCancelVoice();
+      state.voiceStatus = '';
+      render();
+      $('chatInput')?.focus();
+    }
+  }
+}
+
 async function toggleMic() {
+  if (state.voiceStatus) return;
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Speech) return;
   if (state.listening && recognition) { recognition.stop(); return; }
@@ -830,11 +947,13 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action^="cx-"],[data-action="new-conversation"]');
   if (!b) return;
   const a = b.dataset.action;
+  if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
   if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (state.view !== 'assistant') state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
     if (a === 'cx-stop') { state.chatController?.abort(); return; }
+    if (a === 'cx-voice') { await cxRecordVoice(); return; }
     if (a === 'cx-source') {
       const kind = b.dataset.kind;
       if (kind === 'conversation') {
@@ -1072,7 +1191,9 @@ document.addEventListener('submit', async e => {
 }, true);
 
 document.addEventListener('input', e => {
-  if (e.target.id === 'chatInput') {
+  if (e.target.id === 'cxVoiceLanguage') {
+    state.voiceLanguage = e.target.value;
+  } else if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
     sizeInput();
     const sendBtn = $('chatSend');

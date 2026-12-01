@@ -287,6 +287,8 @@ from .auth_routes import router as auth_router, client_ip   # client_ip stays im
 app.include_router(auth_router)
 from .chat_controls import router as chat_controls_router, next_questions, revision_target, superseded_ids
 app.include_router(chat_controls_router)
+from .chat_voice import router as chat_voice_router, enabled as chat_voice_enabled
+app.include_router(chat_voice_router)
 
 
 def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
@@ -666,7 +668,7 @@ def get_settings(db:Session=Depends(get_db)):
     current=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
     if current not in PROVIDER_KEYS: current='demo'
     from .data_safety import environment
-    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
+    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
 
 @app.post('/api/settings/provider')
 def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -1148,6 +1150,79 @@ async def chat_events(v:ChatIn,user:User=Depends(current_user)):
             return _complete_chat_turn(v,user,db,stream=stream)
 
     return response_for(turn)
+
+
+class ChatAttachmentIn(BaseModel):
+    intake_id: int = Field(gt=0)
+    session_id: str = Field(default='', max_length=70)
+    project_id: int | None = Field(default=None, gt=0)
+
+
+@app.post('/api/chat/attachment')
+def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Turn one uploaded photo or bill into an ordinary review ticket."""
+    from . import finance_intake, intake_wiring
+    from .db import IntakeItem
+    from .intake_documents import verified_source
+
+    if user.role == 'viewer':
+        raise HTTPException(403, 'Viewers cannot send attachments.')
+    source = db.get(IntakeItem, value.intake_id)
+    if (not source or source.uploaded_by != user.id or not intake_wiring.visible(db, user, source)
+            or source.media_type not in ('application/pdf', 'image/jpeg', 'image/png')):
+        raise HTTPException(404, 'Photo or PDF not found.')
+    if source.ticket_id:
+        raise HTTPException(409, 'This upload already has a draft. Open it in your Inbox.')
+    project = db.get(Project, value.project_id) if value.project_id else None
+    if not project or project.deleted_at or not can_access_project(db, user, project.id):
+        raise HTTPException(422, 'Choose the project for this attachment and try again.')
+    try:
+        verified_source(source)
+    except (OSError, ValueError):
+        raise HTTPException(422, 'This file could not be verified.') from None
+    # An uploaded image need not be a bill. When the finance reader cannot
+    # verify a proposed entry for this project, draft filing the source instead.
+    kind = 'intake_file_accept'
+    data = {'intake_id': source.id, 'name': source.filename, 'project_id': project.id}
+    evidence = None
+    if project.company_id and user.role in FINANCE_WRITE:
+        try:
+            result = finance_intake.preview(db, user, source, 'file', project.company_id)
+            row = next(iter(result['items']), None)
+            if row and row['data'].get('project_id') == project.id:
+                kind, data, evidence = row['kind'], row['data'], row['source']
+        except (OSError, ValueError, PermissionError):
+            pass
+    _lock_ticket_changes(db)
+    source = db.get(IntakeItem, value.intake_id, with_for_update=True, populate_existing=True)
+    if not source or source.ticket_id:
+        raise HTTPException(409, 'This upload already has a draft. Open it in your Inbox.')
+    session_id = value.session_id or str(uuid.uuid4())
+    session = db.get(ChatSession, session_id)
+    if session and session.user_id != user.id:
+        raise HTTPException(404, 'Conversation not found.')
+    if session is None:
+        session = ChatSession(id=session_id, user_id=user.id)
+        db.add(session)
+        pin_scope(db, session, user, visible_project_ids(db, user), new=True)
+    else:
+        pin_scope(db, session, user, visible_project_ids(db, user), new=False)
+    original = ChatMessage(session_id=session.id, user_id=user.id, speaker='user', content='Attached ' + source.filename)
+    db.add(original)
+    db.flush()
+    db.info.update(write_source='chat', ai_origin=True, source_message_id=original.id)
+    authorize_intent(user, kind)
+    check_proposal_access(db, user, kind, data)
+    try:
+        ticket, item = add_proposal(db, session, kind, data, original.id, provider='rules')
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    if evidence:
+        item.field_evidence = {**(item.field_evidence or {}), 'finance_source': evidence}
+    source.status, source.ticket_id = 'drafted', ticket.id
+    text = ('I drafted a Books entry from the file. Check the details before approval.' if evidence else
+            'I drafted filing this attachment in the project. If it is a bill, enter the details in Books for review.')
+    return enrich_chat_reply(db, user, _preview_reply(db, session, text, item=item))
 
 
 def _complete_chat_turn(v, user, db, *, stream=None):
