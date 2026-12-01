@@ -192,20 +192,19 @@ def test_the_windows_wrapper_is_a_plain_text_file_with_windows_line_endings():
 
 # ---- the release workflow file ---------------------------------------------------------------------------------------
 
-def workflow():
-    import yaml
-    return yaml.safe_load((ROOT / '.github/workflows/release-image.yml').read_text())
-
-
 def test_the_release_workflow_runs_only_for_version_tags_and_only_publishes_private_versioned_images():
-    wf = workflow()
-    assert wf[True] == {'push': {'tags': ['v[0-9]+.[0-9]+.[0-9]+']}}              # 'on' parses as True in YAML 1.1
     text = (ROOT / '.github/workflows/release-image.yml').read_text()
-    assert 'latest' not in re.sub(r'#.*', '', text).replace('no "latest"', '')
-    assert 'pull_request' not in text and 'workflow_dispatch' not in text and 'schedule' not in text
-    perms = wf['permissions']
+    code = re.sub(r'(?m)^\s*#.*$', '', text)
+    # the only trigger is a push of a tag like v0.29.0
+    assert re.search(r"(?m)^on:\n  push:\n    tags: \['v\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+'\]\n", code)
+    assert len(re.findall(r'(?m)^on:', code)) == 1
+    assert 'latest' not in code.replace('no "latest"', '')
+    for other in ('pull_request', 'workflow_dispatch', 'schedule', 'branches:'):
+        assert other not in code
     # contents: write is only for attaching the image file to the release; the workflow never pushes code
-    assert perms == {'contents': 'write', 'packages': 'write', 'actions': 'read'}
+    perms = re.search(r'(?m)^permissions:\n((?:  .+\n)+)', code).group(1)
+    assert {l.split(':')[0].strip(): l.split(':')[1].split()[0] for l in perms.splitlines()} == {
+        'contents': 'write', 'packages': 'write', 'actions': 'read'}
 
 
 def test_the_release_workflow_checks_the_tag_the_tests_and_never_overwrites():
