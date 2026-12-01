@@ -1,6 +1,6 @@
 # One-click update on Docker Desktop: plan
 
-Status: **proposal, nothing built.** Needs Vijay's approval. Separate task from the passkey work. Follow `AGENTS.md`.
+Status: **built, not yet run on the real NAS** (branch `claude/vibrant-fermi-8n35t7`). What exists: `.github/workflows/release-image.yml` (publishes the private image on a `vX.Y.Z` tag), `ops/update.sh` (the one-click entry point), `ops/_registry.sh` (downloads the image and proves it belongs to this checkout), a small registry branch in `ops/upgrade.sh`, `ops/one-click/` (iMac `.command` and Windows `.bat` wrappers that run it on the NAS over SSH), 70 script tests with a pretend docker and a real local Git repository, and the plain-English steps in `RUNBOOK.md` ("Update with one click"). Differences from the design below: the update runs on the NAS first, as Vijay chose; the folder is moved to the release tag (so the scripts and compose file match the image); the image is tied to the checkout by the `org.opencontainers.image.revision` label rather than by a digest written into the repository (a digest cannot be committed before the image exists); the exact-image proof from `ops/upgrade.sh` is kept unchanged. Not tested: the GitHub workflow itself (it only runs on a real tag), a real registry login, the real NAS, Windows, a real SSH connection. Follow `AGENTS.md`.
 
 ## Goal
 Vijay double-clicks one file on the computer running Docker Desktop and gets the latest **approved** StudioOS version, with a backup first and automatic rollback if it fails.

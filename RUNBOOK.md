@@ -13,6 +13,7 @@ test copy first. Use the scripts in `ops/`; add `--test` to work on the test cop
 | See containers, newest backups and safety status | `ops/status.sh` |
 | Verified backup now (then a test restore) | `ops/backup-now.sh [label]` |
 | Upgrade to the version in `VERSION` (test copy first) | `ops/upgrade.sh --test`, then `ops/upgrade.sh` |
+| Update to the newest approved release (one click; see below) | `ops/update.sh` |
 | Go back to an earlier version | `ops/rollback.sh --to <version>` |
 | Refresh the test copy from the newest live backup (personal details masked) | `ops/make-test-copy.sh` |
 
@@ -83,6 +84,49 @@ full tests and the test-copy upgrade before a release.
 - Database back to a backup: `ops/rollback.sh --restore-db <file>`. The current database is renamed and kept, never deleted.
 - Forgot the owner's two-factor device: run the server-side recovery command (`python -m studioos.recover_admin --disable-2fa`), which is audited.
 - Attached files come back from the backup folder; the app only reads the NAS project folders and never changes them.
+
+## Update with one click
+This downloads the newest **approved** release from the private image store, tries it on the **test copy**, and only then (after you
+type YES) updates the **live** copy. It takes the verified backup first and switches back by itself if the new version does not start.
+Nothing updates by itself; no `latest` image; only a release that Vijay created is ever used.
+
+**How a release gets approved (Vijay, not an agent):**
+1. A pull request raises the number in the `VERSION` file. All checks must be green. Vijay merges it.
+2. Vijay creates the tag on `main`: GitHub, **Releases, Draft a new release**, tag `v` + the version (for example `v0.29.0`), Publish.
+3. GitHub builds the image from exactly that commit and publishes it as a **private** package (`.github/workflows/release-image.yml`).
+   It refuses if the tag does not match `VERSION`, if the checks had not passed, or if that version was already published.
+   Open the run's summary: it shows the **image fingerprint** and the commit. Also check the package is **Private**
+   (GitHub, your profile, Packages, `studioos-app`, Package settings).
+
+**One-time setup on the NAS** (Vijay; none of this has been tried on the real NAS):
+1. The StudioOS folder on the NAS must be a Git checkout that can read the private repository: add a **read-only deploy key**
+   (repository Settings, Deploy keys, leave "Allow write access" off) and set `origin` to the SSH address.
+2. Let the NAS download the private image: create a GitHub token that can **only read packages** (a classic token with `read:packages`),
+   then on the NAS run once `docker login ghcr.io -u <your-github-name>` and paste the token when asked. It is kept in Docker's own
+   credential store, never in a StudioOS file.
+3. In the live env file set `STUDIOOS_REGISTRY_IMAGE=ghcr.io/<your-github-name-in-lower-case>/studioos-app`
+   (and keep `BACKUP_PATH` and `FILES_PATH` set; the update refuses to run without them).
+4. The test copy (`.env.test`) must already exist (`ops/make-test-copy.sh`).
+
+**To update:** on the NAS, in the StudioOS folder, run `ops/update.sh`.
+- `ops/update.sh --check` only says whether a newer release exists.
+- It asks, tries the test copy, then asks again before the live copy. Look at the test copy in your browser in between.
+- `ops/update.sh --yes` skips the questions; the test copy still has to pass before the live copy is touched.
+- If the test copy fails, or you answer anything but YES, the live copy is not changed and the folder goes back to how it was.
+
+**From your iMac or Windows PC instead** (optional): copy `ops/one-click/Update StudioOS.command` (iMac) or `Update StudioOS.bat`
+(Windows) to your desktop, create the settings file the top of that file describes (`NAS_HOST`, `NAS_USER`, `NAS_DIR`; no password,
+use an SSH key), and double-click it. It only connects to the NAS and runs `ops/update.sh` there. Not tried on a real Windows PC yet.
+
+**To go back to the previous version:** `ops/rollback.sh --to <old version>` (code only, keeps all data). The earlier image must still
+be on the NAS, so **never run `docker image prune -a` or `docker system prune -a`** there. `ops/rollback.sh --restore-db <backup>`
+also puts the database back, keeping the current one under a new name.
+
+**What can go wrong, in plain words:**
+- *"Could not download ..."*: the NAS is not signed in to the image store (setup step 2) or the token expired; make a new read-only token.
+- *"not built from the files in this folder"*: the downloaded image does not belong to the release the folder is on. Nothing was changed. Do not use it; tell the developer.
+- *"files ... were edited by hand"*: someone changed a tracked file in the StudioOS folder. Put it back (`git status` shows which), then run again.
+- *"Another update seems to be running"*: delete the `.update.lock` folder only if you are sure none is.
 
 ## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
 Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
