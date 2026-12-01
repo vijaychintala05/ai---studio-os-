@@ -1,5 +1,6 @@
 """Read provider SSE without exposing partial action JSON to chat."""
 import json
+import re
 
 import anyio
 import httpx
@@ -10,6 +11,27 @@ from .chat_converse import MAX_REPLY, clean_reply
 
 class ChatStopped(Exception):
     """The person stopped the turn or left the connection."""
+
+
+class ToolCallError(ValueError):
+    """The model asked for a lookup in a way StudioOS will not run (unknown name, several at once, bad details)."""
+
+
+class ProviderStreamError(RuntimeError):
+    """The provider sent an error inside the stream. Only a short error code is kept, never its message or the text it
+    was writing (that text can contain masked details); the code lets StudioOS choose a safe fallback."""
+
+    def __init__(self, code=''):
+        self.code = code
+        super().__init__('The AI provider stopped before finishing its reply' + (f' (code: {code})' if code else ''))
+
+
+def _error_code(event):
+    error = event.get('error')
+    for value in ((error.get('code'), error.get('type')) if isinstance(error, dict) else ()) + (event.get('type'),):
+        if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,40}', value) and value != 'error':
+            return value
+    return ''
 
 
 def stream_request(provider, url, body):
@@ -87,14 +109,14 @@ def _append_lookup_delta(event, calls):
     choice = next(iter(event.get('choices', [])), {})
     for call in choice.get('delta', {}).get('tool_calls') or []:
         if call.get('index', 0) != 0:
-            raise ValueError('The AI must request one lookup at a time.')
+            raise ToolCallError('The AI must request one lookup at a time.')
         current = calls.setdefault(0, {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
         current['id'] += call.get('id') or ''
         current['type'] = call.get('type') or current['type']
         for field in ('name', 'arguments'):
             current['function'][field] += (call.get('function') or {}).get(field) or ''
         if sum(map(len, (current['id'], *current['function'].values()))) > 3000:
-            raise ValueError('The AI sent too many lookup details.')
+            raise ToolCallError('The AI sent too many lookup details.')
 
 
 async def read_stream(provider, url, headers, body, preview):
@@ -112,7 +134,7 @@ async def read_stream(provider, url, headers, body, preview):
                         break
                     event = json.loads(payload)
                     if event.get('error') or event.get('type') == 'error':
-                        raise RuntimeError('The AI provider stopped before finishing its reply')
+                        raise ProviderStreamError(_error_code(event))
                     text, terminal = _chunk(provider, event, usage)
                     completed = completed or terminal
                     if body.get('tools'):

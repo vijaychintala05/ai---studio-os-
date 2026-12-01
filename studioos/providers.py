@@ -135,6 +135,8 @@ def friendly_ai_error(error) -> str:
     if 'pricing must be explicitly configured' in low:
         return ('The price for this AI model is not set, so StudioOS will not call it. In the server settings, STUDIOOS_RATE_MODEL must '
                 'be exactly the model name shown under Settings, AI providers, with both price lines set.')
+    if 'code: rate_limit' in low or 'code: overloaded' in low:
+        return f'The AI service is busy or its limit was reached ({raw}). Wait a minute and try again.'
     if 'timed out' in low or 'timeout' in low:
         return 'The AI took too long to answer. Try again in a moment.'
     return raw if raw.endswith('.') else raw + '.'
@@ -306,8 +308,36 @@ def ontology_prompt(ontology, mask_values) -> str:
     return text
 
 
+class LookupFallback(Exception):
+    """The lookup step failed in a way that the ordinary (records-in-the-prompt) answer can recover from."""
+
+
+def _lookup_failed(error):
+    """Known ways a model's lookup step fails: it invents or misuses a lookup, the provider reports a failed tool call or a
+    bad request. Not retried: wrong keys (401/403), limits (429), provider outages (5xx), spending caps, or anything else."""
+    from .provider_stream import ProviderStreamError, ToolCallError
+
+    if isinstance(error, ToolCallError):
+        return True
+    if isinstance(error, ProviderStreamError):
+        return True
+    return isinstance(error, RuntimeError) and 'returned HTTP 400' in str(error)
+
+
 def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None,
-            *, stream=None, preview_answer=True, lookup_identity=None, lookup_projects=None, model_override=None):
+            **options):
+    """One model answer for the person's message. If the AI's lookup step fails, the same message is retried ONCE without
+    lookups, through the ordinary path (records in the prompt, same privacy masking, same figure checks, same cost cap)."""
+    try:
+        return _extract(message, projects, provider, context, parties, costs, budget_lines, ontology, records, **options)
+    except LookupFallback:
+        return _extract(message, projects, provider, context, parties, costs, budget_lines, ontology, records,
+                        **{**options, 'use_lookups': False})
+
+
+def _extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None,
+             *, stream=None, preview_answer=True, lookup_identity=None, lookup_projects=None, model_override=None,
+             use_lookups=True):
     if provider == "demo": return offline_parse(message, projects, parties, costs, budget_lines, ontology=ontology)
     from .privacy_mask import Masker
     from . import chat_figures
@@ -317,7 +347,7 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
     if groq and model_override:
         groq = (groq[0], model_override, groq[2])
     lookup_tools = []
-    if lookup_identity is not None and records is not None and groq:
+    if use_lookups and lookup_identity is not None and records is not None and groq:
         from . import chat_lookups, chat_tool_loop
 
         if chat_tool_loop.enabled(provider, groq[1]):
@@ -393,7 +423,12 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
                     name, stream_url, headers, stream_body, preview,
                 ))
 
-            extracted = chat_tool_loop.run(body, lookup_tools, access, masker, ask, _decode)
+            try:
+                extracted = chat_tool_loop.run(body, lookup_tools, access, masker, ask, _decode)
+            except Exception as error:
+                if _lookup_failed(error):
+                    raise LookupFallback() from error
+                raise
         elif stream is None:
             extracted = _one_live_request(*args)
         else:
