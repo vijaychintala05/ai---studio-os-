@@ -228,3 +228,24 @@ made with no password need a sign-in link first. Passkeys stay registered.
 
 **If the Admin is locked out:** on the server run `python -m studioos.passkey_recover --user admin`, as in the section above.
 Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.
+
+## Optional WhatsApp chat reminders
+
+Set `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_URL` and `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_TOKEN` for the configured provider.
+Each person turns reminders on in Chat. The morning job sends at most one reminder per day to their saved work
+number. It posts `to`, `via` (`whatsapp`), and a generic `text` to the HTTPS webhook using Bearer authentication.
+The provider sends the approved WhatsApp template. The reminder contains no project names, task details, or amounts.
+
+## AI usage and model choices
+
+The Admin can open **Settings → AI usage and quality** to see the last seven days of metered calls, reported spend,
+reservations, slow calls and chat feedback. A call with missing billing data stays reserved against the daily cap.
+
+To offer additional chat models for the active provider, set `STUDIOOS_MODEL_RATES` to a JSON object keyed by
+`provider:model`. Each entry needs `input` and `output` prices in USD per million tokens, with optional
+`cache_read` and `cache_write` prices in the same units. Use the provider's published prices. Leaving a model choice
+empty in Settings uses the active model. `STUDIOOS_DAILY_USD_CAP` still applies across all models.
+
+To opt in to Claude prompt caching, set `STUDIOOS_CLAUDE_PROMPT_CACHE=true` and configure both cache prices for
+each Claude model you plan to cache. StudioOS marks the fixed instructions for reuse and bills based on reported
+usage. Reservations use the highest applicable input price.

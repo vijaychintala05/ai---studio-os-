@@ -1,13 +1,24 @@
 """Exercise production screens in Chromium against an in-process fictional app."""
+import json
 import os
+from pathlib import Path
 import re
+import socket
+from threading import Thread
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 import pytest
+import uvicorn
 from studioos import intake_core, intake_wiring
+from studioos.ai_usage import last_call
 
 from .conftest import approved_form, write
+from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
+from .test_chat_stream import ProviderBody, groq_delta, use_provider
+from .test_chat_search import upload as upload_search_document
+from .test_intake_document_files import PNG as CHAT_PHOTO
 from .test_m3_ui_reports import post_example_invoice
 from .test_snag_photos import png
 from .test_stagea_new_types import park
@@ -31,7 +42,13 @@ FORM_FAILURES: set[str] = set()
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(executable_path=os.environ.get('STUDIOOS_CHROMIUM'))
+        options = {'args': ['--use-fake-device-for-media-stream']}
+        if os.environ.get('STUDIOOS_CHROMIUM'):
+            options['executable_path'] = os.environ['STUDIOOS_CHROMIUM']
+        else:
+            # Playwright's default headless build cannot record audio ("Not supported"); this runs full Chromium headless.
+            options['channel'] = 'chromium'
+        instance = playwright.chromium.launch(**options)
         yield instance
         instance.close()
 
@@ -58,6 +75,8 @@ class Screen:
         headers = {'X-CSRF-Token': self.client.cookies.get('studioos_csrf', '')}
         if content_type := request.headers.get('content-type'):
             headers['Content-Type'] = content_type
+        if language := request.headers.get('x-studioos-language'):
+            headers['X-StudioOS-Language'] = language
         path = url.path + ('?' + url.query if url.query else '')
         response = self.client.request(request.method, path, content=request.post_data_buffer, headers=headers)
         route.fulfill(status=response.status_code, body=response.content, headers={
@@ -82,6 +101,274 @@ class Screen:
 
     def ready(self):
         expect(self.page.locator('.loading:visible')).to_have_count(0)
+
+
+def test_admin_can_view_ai_usage_and_save_a_priced_model(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    monkeypatch.setenv('STUDIOOS_MODEL_RATES', json.dumps({
+        'groq:fictional-fast': {'input': '0.10', 'output': '0.20'},
+    }))
+    context = browser.new_context(viewport={'width': 430, 'height': 900}, service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        screen.open_view('settings')
+        screen.page.get_by_role('button', name='View AI usage and quality').click()
+        expect(screen.page.get_by_text('No metered calls in this period.')).to_be_visible()
+        model = screen.page.get_by_label('Model for simple messages')
+        model.select_option('fictional-fast')
+        with screen.page.expect_response(lambda response: response.url.endswith('/ai-experience/routing')) as saved:
+            screen.page.get_by_role('button', name='Save model choices').click()
+        assert saved.value.status == 200
+        with screen.page.expect_response(lambda response: response.url.endswith('/ai-experience')) as refreshed:
+            screen.page.get_by_role('button', name='Refresh usage').click()
+        assert refreshed.value.status == 200
+        expect(model).to_have_value('fictional-fast')
+        assert not screen.errors
+    finally:
+        context.close()
+
+
+def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    recording = {'intent': 'answer', 'reply': (
+        '**Site update**\n'
+        '- Order the samples\n'
+        '- <script>document.body.dataset.injected = "yes"</script>\n'
+        '3. Check the finish\n'
+        '4. [Example](javascript:alert(1))\n'
+        '| Task | State |\n'
+        '| --- | --- |\n'
+        '| Cabinet | <img src=x onerror=alert(2)> |'
+    )}
+    body = ProviderBody(
+        groq_delta(json.dumps(recording)), {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
+    )
+    use_provider(monkeypatch, body)
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('Could you give me a quick update?')
+        page.locator('#chatSend').click()
+        reply = page.locator('.cx-msg.ai .cx-text').last
+        expect(reply.locator('strong')).to_have_text('Site update')
+        expect(reply.locator('ul li')).to_have_count(2)
+        expect(reply.locator('ol')).to_have_attribute('start', '3')
+        expect(reply.locator('table th')).to_have_text(['Task', 'State'])
+        expect(reply).to_contain_text('<script>')
+        expect(reply).to_contain_text('javascript:alert(1)')
+        expect(reply).to_contain_text('<img src=x onerror=alert(2)>')
+        expect(reply.locator('a, img, script')).to_have_count(0)
+        expect(page.get_by_role('button', name='Show my open tasks')).to_be_visible()
+        rating = page.get_by_role('button', name='Not helpful', exact=True)
+        rating.click()
+        expect(rating).to_have_attribute('aria-pressed', 'true')
+        page.get_by_label('Tell us why (optional)').fill('Please include the next step.')
+        page.get_by_role('button', name='Save feedback').click()
+        expect(page.get_by_text('Feedback saved.', exact=True)).to_be_visible()
+        recording['reply'] = (
+            '**Fictional Lake House**\n'
+            'Two tasks are waiting on the finish schedule.\n'
+            '- Review the cabinet finish samples.\n'
+            '- Confirm the tiles before ordering.\n'
+            '| Task | Next step |\n'
+            '| --- | --- |\n'
+            '| Cabinets | Review samples |\n'
+            '| Tiling | Confirm colour |'
+        )
+        body.events = (groq_delta(json.dumps(recording)), *body.events[1:])
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/stream') as regenerated:
+            page.get_by_role('button', name='Regenerate', exact=True).click()
+        events = regenerated.value.text()
+        assert '"replaced_messages"' in events, events
+        expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
+        expect(page.get_by_text('Two tasks are waiting on the finish schedule.')).to_be_visible()
+        expect(page.locator('.cx-msg.ai .cx-text')).to_have_count(1)
+        page.get_by_role('button', name='Edit my last message').click()
+        expect(page.locator('#chatInput')).to_have_value('Could you give me a quick update?')
+        page.locator('#chatInput').fill('Could you give me a revised update?')
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
+        expect(page.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
+        expect(page.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
+        assert not screen.errors
+        if screenshot_dir := os.environ.get('STUDIOOS_CHAT_SCREENSHOT_DIR'):
+            expect(page.get_by_text('Feedback saved.', exact=True)).to_be_hidden(timeout=7000)
+            directory = Path(screenshot_dir)
+            directory.mkdir(parents=True, exist_ok=True)
+            for label, width, height in (('desktop', 1280, 900), ('phone', 390, 844)):
+                page.set_viewport_size({'width': width, 'height': height})
+                page.screenshot(path=str(directory / f'chat-{label}.png'), animations='disabled')
+
+
+def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
+    use_provider(monkeypatch, body)
+    before = tickets()
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
+        server = uvicorn.Server(uvicorn.Config(
+            'studioos.main:app', lifespan='off', log_level='warning', timeout_graceful_shutdown=2,
+        ))
+        thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert server.started
+            with browser.new_context(service_workers='block') as context:
+                context.add_cookies([{'name': key, 'value': value, 'url': origin}
+                                     for key, value in admin.cookies.items()])
+                page = context.new_page()
+                page.route('**/*', lambda route: (route.continue_() if route.request.url.startswith(origin + '/')
+                                                 else route.abort()))
+                page.goto(origin)
+                page.locator('#chatInput').fill('Could you advise on the plan?')
+                page.locator('#chatSend').click()
+                expect(page.locator('#cxStreamText')).to_have_text('Here is the')
+                page.get_by_role('button', name='Stop', exact=True).click()
+                expect(page.get_by_text('Reply stopped', exact=True)).to_be_visible()
+                expect(page.locator('#chatInput')).to_be_enabled()
+            deadline = time.monotonic() + 5
+            while last_call()['status'] == 'reserved' and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert body.closed
+            assert tickets() == before
+            assert last_call()['status'] == 'unknown_billing'
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+
+
+def test_chat_financial_reply_shows_verified_figures_and_source(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    use_provider(monkeypatch, ProviderBody(
+        groq_delta('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}'),
+        {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
+    ))
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('Could you give me the approved budget for Fictional Lake House?')
+        page.locator('#chatSend').click()
+        card = page.get_by_role('region', name='Verified figures')
+        expect(card.get_by_text('Fictional Lake House', exact=True)).to_be_visible()
+        expect(card.get_by_text('₹7,50,000', exact=True).first).to_be_visible()
+        expect(card.get_by_role('button', name='Project budgets and posted Books entries')).to_have_attribute(
+            'data-view', 'projects')
+        page.reload()
+        expect(card).to_be_visible()
+        assert not screen.errors
+
+
+def test_forget_chat_keeps_the_visible_conversation(admin, browser):
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        message = 'Could you describe the fictional studio?'
+        page.locator('#chatInput').fill(message)
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Past conversations').click()
+        page.get_by_role('button', name='Forget this chat', exact=True).click()
+        page.get_by_role('dialog').filter(has_text='Stop using this chat as memory?').get_by_role(
+            'button', name='Continue', exact=True).click()
+        expect(page.get_by_text('Memory is off for this chat.', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Close', exact=True).click()
+        expect(page.get_by_text(message, exact=True)).to_be_visible()
+        assert not screen.errors
+
+
+def test_morning_alert_can_be_snoozed_and_enabled_again(admin, browser):
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.get_by_role('button', name='Morning brief', exact=True).click()
+        brief = page.get_by_role('heading', name='Morning brief', exact=True)
+        expect(brief).to_be_visible()
+        page.get_by_role('button', name='Snooze for a day', exact=True).first.click()
+        expect(brief).to_have_count(0)
+        expect(page.get_by_text('Morning brief · Snoozed', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Turn on Morning brief', exact=True).click()
+        expect(brief).to_be_visible()
+        assert not screen.errors
+
+
+def test_chat_stages_a_photo_for_project_approval(admin, browser, tmp_path, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-intake'))
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Workshop'}).json()
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.evaluate('(project) => { ovSetScope(project); render(); }', project)
+        page.locator('#chatFiles').set_input_files({'name': 'fictional-sample.png', 'mimeType': 'image/png',
+                                                  'buffer': CHAT_PHOTO})
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/attachment') as response:
+            page.locator('#chatSend').click()
+        assert response.value.ok, response.value.text()
+        expect(page.get_by_text('I drafted filing this attachment', exact=False)).to_be_visible()
+        assert admin.get('/api/documents').json() == []
+        assert not screen.errors
+
+
+def test_voice_fills_the_chat_composer_without_sending(admin, browser, ai, monkeypatch):
+    from studioos import chat_voice
+
+    monkeypatch.setenv('STUDIOOS_CHAT_VOICE', 'true')
+    monkeypatch.setenv('STUDIOOS_WHISPER_USD_PER_HOUR', '0.36')
+
+    async def provider(_key, data, hint):
+        assert hint == 'hi'
+        _, seconds = chat_voice.canonical_audio(data)
+        return {'text': 'Fictional voice note for review', 'duration': seconds}
+
+    monkeypatch.setattr(chat_voice, 'transcribe', provider)
+    with browser.new_context(permissions=['microphone'], service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.get_by_label('Voice language hint').select_option('hi')
+        page.get_by_role('button', name='Record for transcription').click()
+        page.get_by_role('button', name='Start recording').click()
+        finish = page.get_by_role('button', name='Finish recording')
+        expect(finish).to_be_visible()
+        # The server requires a minimum recording length.
+        page.wait_for_timeout(750)
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/voice') as voice:
+            finish.click()
+        assert voice.value.ok, voice.value.text()
+        expect(page.locator('#chatInput')).to_have_value('Fictional voice note for review')
+        assert admin.get('/api/chat/sessions').json() == []
+
+
+def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_path, monkeypatch):
+    from .test_v098_universal_accounting import propose, save
+
+    monkeypatch.setenv('STUDIOOS_CHAT_TOOLS', 'true')
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-intake'))
+    project, _ = make_records(admin)
+    item = upload_search_document(admin, 'fictional-samples.txt', 'Kitchen tile samples: matte gray.')
+    document = save(admin, propose(admin, 'intake_file_accept', {
+        'intake_id': item, 'project_id': project, 'name': 'Fictional tile agreement',
+    }))['id']
+    request = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call_search', 'type': 'function',
+                'function': {'name': 'search_records', 'arguments': '{"query":"kitchen tile samples"}'}}]}}]}
+    usage = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}}
+    calls = iter((ProviderBody(request, usage, '[DONE]'),
+                  ProviderBody(groq_delta('{"intent":"answer","reply":"We chose matte gray."}'), usage, '[DONE]')))
+    use_provider(monkeypatch, lambda: next(calls))
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('What did we agree about the kitchen tile samples?')
+        page.locator('#chatSend').click()
+        source = page.get_by_role('button', name='Source: Fictional tile agreement')
+        expect(source).to_be_visible()
+        source.click()
+        expect(page.locator(f'[data-record-type="document"][data-record-id="{document}"]')).to_be_focused()
+        assert not screen.errors
 
 
 @pytest.mark.parametrize('role', ROLES)

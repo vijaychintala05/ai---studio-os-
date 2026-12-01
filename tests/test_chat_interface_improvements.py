@@ -36,14 +36,28 @@ def test_markdown_renders_headings_lists_code_and_tables_safely():
         '| Fictional Villa | ₹1,20,000 |\n'
         '<script>alert(1)</script>'
     )
-    html = run_node_ux(f'md({json.dumps(sample)})')
-    assert '<div class="cx-h">Budget Summary</div>' in html
-    assert '<strong>₹2,50,000</strong>' in html
-    assert '<code class="cx-code">PRJ-01</code>' in html
-    assert '<ol><li>Civil works</li><li>Electricals</li></ol>' in html
-    assert '<ul><li>Site note</li></ul>' in html
-    assert '<table class="cx-table">' in html and '<th>Project</th>' in html and '<td>Fictional Villa</td>' in html
-    assert '<script>' not in html and '&lt;script&gt;alert(1)&lt;/script&gt;' in html
+    tree = run_node_ux(f"""(() => {{
+      class Element {{
+        constructor(tag) {{ this.tag = this.localName = tag; this.children = []; }}
+        append(value) {{ if (value !== '') this.children.push(value); }}
+        set textContent(value) {{ this.children = [value]; }}
+        toJSON() {{ return [this.className ? this.tag + '.' + this.className : this.tag, ...this.children]; }}
+      }}
+      globalThis.document = {{
+        createElement: tag => new Element(tag),
+        createDocumentFragment: () => new Element('fragment'),
+      }};
+      return cxFormatReply({json.dumps(sample)});
+    }})()""")
+    assert tree == ['fragment',
+                    ['div.cx-h', 'Budget Summary'],
+                    ['p', 'Total is ', ['strong', '₹2,50,000'], ' for ', ['code.cx-code', 'PRJ-01'], '.'],
+                    ['ol', ['li', 'Civil works'], ['li', 'Electricals']],
+                    ['ul', ['li', 'Site note']],
+                    ['div.cx-table-wrap', ['table.cx-table',
+                                           ['thead', ['tr', ['th', 'Project'], ['th', 'Spent']]],
+                                           ['tbody', ['tr', ['td', 'Fictional Villa'], ['td', '₹1,20,000']]]]],
+                    ['p', '<script>alert(1)</script>']]
 
 
 @needs_node
