@@ -121,7 +121,9 @@ Steps 2 to 5 must be mergeable and safe on their own. Only step 6 changes how an
 - Database changes are additive. No inline scripts or styles. Plain-English wording.
 - Every pull request says what changed, why, what was tested and what was **not** tested (for example real phones, real security keys, Safari, Windows Hello).
 
-## Open items for Vijay (the agent must ask, not assume)
-1. The exact live staff address and the portal address pattern (before step 6; steps 1 to 5 use config only).
-2. How enrolment links reach people today: shown on screen for the Admin to pass on, or sent by email or SMS (is a sending service set up)?
-3. Which devices the firm and its clients actually use (for the real-device check before cutover).
+## Answers from Vijay (so far)
+- **Enrolment links:** shown on screen to the Admin, who passes them on. Nothing is sent by email or SMS, so no sending service is needed for this work.
+- **Devices to support and test:** Android phones, Windows PCs, iPhones and iMacs (Mac, Safari/Chrome). Each of these supports passkeys. The real-device check before cutover must cover all four, including a passkey made on a phone used to sign in on a PC or iMac (the "use my phone" QR flow), and a second device or security key as the backup passkey.
+
+## Still open (the agent must ask, not assume)
+1. **The exact live staff address and the portal address pattern.** Not given yet. Steps 1 to 5 use config only, so they can proceed; step 6 (cutover) cannot be finished without it.
