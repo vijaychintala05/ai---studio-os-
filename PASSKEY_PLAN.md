@@ -125,5 +125,12 @@ Steps 2 to 5 must be mergeable and safe on their own. Only step 6 changes how an
 - **Enrolment links:** shown on screen to the Admin, who passes them on. Nothing is sent by email or SMS, so no sending service is needed for this work.
 - **Devices to support and test:** Android phones, Windows PCs, iPhones and iMacs (Mac, Safari/Chrome). Each of these supports passkeys. The real-device check before cutover must cover all four, including a passkey made on a phone used to sign in on a PC or iMac (the "use my phone" QR flow), and a second device or security key as the backup passkey.
 
+## No domain yet (Vijay, 1 Dec)
+Passkeys need a real host name; an IP address does not work. Vijay has no domain. Two parts:
+- **Staff:** already reach StudioOS over Tailscale with HTTPS (`tailscale serve`, see `RUNBOOK.md`). That gives a free name like `studioos.<tailnet>.ts.net`. Use it as `STUDIOOS_WEBAUTHN_RP_ID` / `STUDIOOS_WEBAUTHN_ORIGINS`. **Warning:** passkeys made on it stop working if the Tailscale name or the machine name changes, so Vijay must treat that name as permanent (see the runbook warning).
+- **Clients:** the portal faces the internet and uses per-project names (`<project>.portal.<domain>`, `STUDIOOS_PORTAL_DOMAIN`). A Tailscale name cannot do this, so **client passkeys need a domain Vijay buys** (a normal cheap domain from any registrar) plus the wildcard DNS and certificate steps already in `RUNBOOK.md`. The same domain is needed for the portal to work at all, with or without passkeys.
+- **Build order effect:** steps 1 to 3 and 5 (staff) can be built and tested now with the Tailscale name. Step 4 (client portal) and step 6 (the cutover for everyone) wait until Vijay has a domain. Do not hard-code any name.
+- **Cutover choice for Vijay:** either wait for the domain and switch everyone at once, or switch staff first and clients later. "Everyone at once" needs the domain first.
+
 ## Still open (the agent must ask, not assume)
 1. **The exact live staff address and the portal address pattern.** Not given yet. Steps 1 to 5 use config only, so they can proceed; step 6 (cutover) cannot be finished without it.
