@@ -98,6 +98,31 @@ class Screen:
         expect(self.page.locator('.loading:visible')).to_have_count(0)
 
 
+def test_admin_can_view_ai_usage_and_save_a_priced_model(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    monkeypatch.setenv('STUDIOOS_MODEL_RATES', json.dumps({
+        'groq:fictional-fast': {'input': '0.10', 'output': '0.20'},
+    }))
+    context = browser.new_context(viewport={'width': 430, 'height': 900}, service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        screen.open_view('settings')
+        screen.page.get_by_role('button', name='View AI usage and quality').click()
+        expect(screen.page.get_by_text('No metered calls in this period.')).to_be_visible()
+        model = screen.page.get_by_label('Model for simple messages')
+        model.select_option('fictional-fast')
+        with screen.page.expect_response(lambda response: response.url.endswith('/ai-experience/routing')) as saved:
+            screen.page.get_by_role('button', name='Save model choices').click()
+        assert saved.value.status == 200
+        with screen.page.expect_response(lambda response: response.url.endswith('/ai-experience')) as refreshed:
+            screen.page.get_by_role('button', name='Refresh usage').click()
+        assert refreshed.value.status == 200
+        expect(model).to_have_value('fictional-fast')
+        assert not screen.errors
+    finally:
+        context.close()
+
+
 def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
     make_records(admin)
     recording = {'intent': 'answer', 'reply': (

@@ -291,6 +291,8 @@ from .chat_voice import router as chat_voice_router, enabled as chat_voice_enabl
 app.include_router(chat_voice_router)
 from .chat_alerts import router as chat_alerts_router
 app.include_router(chat_alerts_router)
+from .ai_experience_admin import router as ai_experience_router, model_for
+app.include_router(ai_experience_router)
 
 
 def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
@@ -1476,6 +1478,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                                             exclude=(original.id, *db.info.get('chat_revision', ())))
                 lookup_options = {'lookup_identity': (user.id, user.role),
                                   'lookup_projects': None if allowed is None else sorted(allowed)}
+            selected_model = model_for(db, provider, msg, has_attachment=bool(v.attachment_ids))
+            if selected_model:
+                lookup_options['model_override'] = selected_model
             extracted = extract(msg, projects, provider, records=records,
                                 context=context,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,

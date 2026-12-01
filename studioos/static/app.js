@@ -138,6 +138,26 @@ function site(){return head('Site Reports','Store site observations and daily pr
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
 function documents(){const viewer=state.user?.role==='viewer';return head(viewer?'Project documents':'NAS Documents',viewer?'Files indexed for your projects.':'Read-only indexing of filenames, types and file paths stored on your NAS.','Scan NAS folder','index-nas')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">The application does not open, change or upload the original files.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${state.docs.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th></tr></thead><tbody>${state.docs.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><strong>${esc(d.name)}</strong></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>${viewer?'':'<div class="info-card section-gap"><div class="tip-icon">ⓘ</div><h3>How NAS indexing works</h3><p>Scan a connected project folder to find files by name and location. Originals stay in the project folder.</p></div>'}`;}
 function activity(){return head('Activity Log','An audit trail of confirmed changes across StudioOS.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">All recorded changes</div><div class="panel-sub">See who saved each change and when.</div></div></div><div class="panel-body">${activityList(80)}</div></section>`;}
+function aiExperiencePanel(){
+ const data=state.aiExperience?.provider===state.settings?.provider ? state.aiExperience : null;
+ const usd=micro=>'$'+(Number(micro||0)/1e6).toFixed(4);
+ let content='<button class="btn btn-secondary" type="button" data-action="load-ai-experience">View AI usage and quality</button>';
+ if(data){
+  const options=key=>'<option value="">Use the active model</option>'+data.models.map(model=>
+   `<option value="${esc(model)}" ${data.routing[key]===model?'selected':''}>${esc(model)}</option>`).join('');
+  const rows=data.usage.map(row=>`<tr><td>${esc(row.provider)} · ${esc(row.model)}</td><td>${Number(row.calls)}</td><td>${usd(row.charged_micro)}</td><td>${usd(row.reserved_micro)}</td><td>${Number(row.slow)}</td><td>${Number(row.needs_review)}</td></tr>`).join('');
+  const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(row.date)}</span></li>`).join('');
+  content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
+   ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
+   ${reasons?`<h3>Recent feedback reasons</h3><ul>${reasons}</ul>`:''}
+   <form id="aiRoutingForm" class="g-form mt-12">
+   <label class="g-field"><span>Model for simple messages</span><select name="fast_model" class="form-input">${options('fast_model')}</select></label>
+   <label class="g-field"><span>Model for complex messages</span><select name="strong_model" class="form-input">${options('strong_model')}</select></label>
+   ${data.models.length?'':'<p class="muted">Additional options appear when their prices are set on the server.</p>'}
+   <div class="row-actions"><button class="btn btn-primary btn-sm" type="submit">Save model choices</button><button class="btn btn-secondary btn-sm" type="button" data-action="load-ai-experience">Refresh usage</button></div></form>`;
+ }
+ return `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">AI usage and quality</div></div><div class="panel-body">${content}</div></section>`;
+}
 function settings(){
  const s=state.settings||{provider:'demo',providers:[]};
  const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini',groq:'Groq'};
@@ -160,7 +180,8 @@ function settings(){
  return head('AI Provider Settings','Connect OpenAI, Claude, Gemini, or Groq directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
   `<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div>`+
   `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Connect &amp; test your AI</div><div class="panel-sub">API keys are stored on the server and never sent back to the browser.</div></div></div><div class="panel-body">${rows}</div></section>`+
-  `<section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Safe by design</h3><p>Switching AI providers never touches your database, and every AI suggestion still waits for human approval.</p></div></div></details></section></div>`;
+  `<section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Safe by design</h3><p>Switching AI providers never touches your database, and every AI suggestion still waits for human approval.</p></div></div></details></section></div>`+
+  (isAdmin()?aiExperiencePanel():'');
 }
 function assistant(){return head('AI Project Assistant','Describe work naturally. AI suggests changes; no AI proposal can directly save business records.')+`<div class="mb-14"><button class="btn btn-secondary" data-action="new-conversation">+ Start new conversation</button> <button class="btn btn-secondary" data-view="newtypes">Open New Data Inbox</button></div><div class="chat-shell"><section class="panel chat-panel"><div class="panel-head panel-head-rule"><div><div class="panel-title">StudioOS AI</div><div class="panel-sub">${state.settings?.provider==='demo'?'Demo interpreter — limited offline language support':`Provider: ${esc(state.settings?.provider||'loading')}`}</div></div><div class="chat-messages" id="chatMessages">${state.messages.length?state.messages.map(chatBubble).join(''):`<div class="chat-welcome"><div class="welcome-icon">✦</div><h3>Your firm's command centre.</h3><p>Create tasks, log purchases, ask about budgets and see exactly what was saved — all through conversation.</p><div class="chips"><button class="chip" data-prompt="Show all projects">Show all projects</button><button class="chip" data-prompt="What happened today?">What happened today?</button><button class="chip" data-prompt="Create project Villa A with budget ₹20 lakh">Create a sample project</button><button class="chip" data-prompt="Show the budget summary">Budget summary</button></div></div>`}</div><div class="chat-bottom"><form class="chat-form" id="chatForm"><textarea class="chat-input" id="chatInput" rows="1" placeholder="Ask anything about your projects, budgets or team..." required></textarea><button class="send-btn" type="submit" id="chatSend" aria-label="Send message">↑</button></form><label class="file-hint" for="chatFiles">Attach files or photos for review</label><input class="newtype-file-input" type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" /><div class="chat-hint">AI-created business changes are saved only after a reviewer approves them. Manual forms still use their existing paths.</div></div></section><aside><div class="info-card"><div class="tip-icon">✦</div><h3>Try these examples</h3><ul><li>“Create project Villa A with budget ₹20 lakh”</li><li>“Create task: Review drawings for Villa A”</li><li>“Purchased 25 bags of cement for Villa A”</li><li>“What is the budget for Villa A?”</li><li>“Show pending tasks”</li></ul></div><div class="info-card"><div class="tip-icon">◈</div><h3>Data protection by design</h3><p>AI suggests changes. An authorized person reviews and saves them. Payments do not duplicate costs.</p></div></aside></div>`;}
 function friendlyValue(k,value,itemType){   // names and rupees in review, not raw ids or paise
@@ -976,6 +997,9 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  }
  if(a==='complete'){await withBusyButton(b,'Submitting…',async()=>{try{const draft=await api('/api/tasks/'+b.dataset.id+'/complete',{method:'PATCH'});await refresh();notify('Task completion request #'+draft.ticket_id+' opened. Review it in Change requests to save the change.');}catch(err){notify(err.message,true);}});return;}
  if(a==='switch-provider'){await withBusyButton(b,'Switching…',async()=>{try{await api('/api/settings/provider',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});notify('AI provider changed; project data is untouched.');await refresh();}catch(err){notify(err.message,true);}});return;}
+ if(a==='load-ai-experience'){await withBusyButton(b,'Loading…',async()=>{try{
+  state.aiExperience=await api('/api/settings/ai-experience');render();
+ }catch(err){notify(err.message,true);}});return;}
  if(a==='edit-provider'){state.aiEditProvider=state.aiEditProvider===b.dataset.provider?null:b.dataset.provider;render();return;}
  if(a==='cancel-provider-edit'){state.aiEditProvider=null;render();return;}
  if(a==='test-provider'){await withBusyButton(b,'Testing…',async()=>{try{const res=await api('/api/settings/provider/test',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});state.aiTestResult=res;render();notify(res.message,!res.ok);}catch(err){notify(err.message,true);}});return;}
@@ -992,6 +1016,15 @@ async function accountSubmit(form){const v=Object.fromEntries(new FormData(form)
    await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
  }catch(err){notify(err.message,true);}}
 document.addEventListener('submit',async e=>{
+ if(e.target.id==='aiRoutingForm'){
+  e.preventDefault();
+  const values=Object.fromEntries(new FormData(e.target));
+  await withBusyButton(e.target.querySelector('[type="submit"]'),'Saving…',async()=>{try{
+   state.aiExperience=await api('/api/settings/ai-experience/routing',{method:'POST',body:JSON.stringify(values)});
+   render();notify('Model choices saved.');
+  }catch(err){notify(err.message,true);}});
+  return;
+ }
  const aiForm=e.target&&e.target.closest&&e.target.closest('[data-ai-config-form]');
  if(aiForm){
   e.preventDefault();

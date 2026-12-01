@@ -150,6 +150,7 @@
 /api/schema-suggestions
 /api/search
 /api/settings
+/api/settings/ai-experience
 /api/settings/pdf-branding
 /api/settings/pdf-branding/preview.pdf
 /api/site-expenses/options

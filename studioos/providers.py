@@ -241,15 +241,23 @@ def _metered_live_request(provider, model, body, call):
     full_request=json.dumps(body,ensure_ascii=False)
     out_limit=body.get('max_completion_tokens') or body.get('max_tokens') or body.get('generationConfig',{}).get('maxOutputTokens',0)
     if not isinstance(out_limit,int) or out_limit<=0:raise RuntimeError('Model output must have an explicit maximum')
-    callid=reserve(provider,model,full_request,out_limit)
+    cached = provider == 'claude' and isinstance(body.get('system'), list)
+    callid=reserve(provider,model,full_request,out_limit,cache_allowed=True) if cached else reserve(
+        provider,model,full_request,out_limit)
     try:
         raw, used = call()
         if used is None:raise RuntimeError('Provider omitted billable token usage; retained full spend reservation')
-        ins,outs=used
-        if type(ins) is not int or type(outs) is not int or min(ins,outs)<0:
+        if len(used) not in (2, 4) or any(type(value) is not int or value < 0 for value in used):
+            raise RuntimeError('Provider usage is malformed')
+        ins, outs = used[:2]
+        cache_read, cache_write = used[2:] if len(used) == 4 else (0, 0)
+        if cache_read + cache_write > ins:
             raise RuntimeError('Provider usage is malformed')
         recorded = (raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)) if benchmark else ''
-        settle(callid,ins,outs,recorded)
+        if cache_read or cache_write:
+            settle(callid,ins,outs,recorded,cache_read=cache_read,cache_write=cache_write)
+        else:
+            settle(callid,ins,outs,recorded)
         return raw
     except BaseException as e:
         # A disconnect can cancel the async transport before the usage event.
@@ -299,13 +307,15 @@ def ontology_prompt(ontology, mask_values) -> str:
 
 
 def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None,
-            *, stream=None, preview_answer=True, lookup_identity=None, lookup_projects=None):
+            *, stream=None, preview_answer=True, lookup_identity=None, lookup_projects=None, model_override=None):
     if provider == "demo": return offline_parse(message, projects, parties, costs, budget_lines, ontology=ontology)
     from .privacy_mask import Masker
     from . import chat_figures
 
     original_message = message
     groq = resolve_credentials('groq') if provider == 'groq' else None
+    if groq and model_override:
+        groq = (groq[0], model_override, groq[2])
     lookup_tools = []
     if lookup_identity is not None and records is not None and groq:
         from . import chat_lookups, chat_tool_loop
@@ -405,6 +415,7 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
 
     if provider == "openai":
         key, model, _ = resolve_credentials("openai")
+        model = model_override or model
         if not key: raise RuntimeError("OPENAI_API_KEY is not configured on the server")
         # No tools are sent, so no tool_choice field either (OpenAI rejects
         # tool_choice without tools). The model can only return JSON text.
@@ -415,7 +426,7 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
         return masked_request('openai',model,prompt,message,'https://api.openai.com/v1/chat/completions',
                 {'Authorization':f'Bearer {key}'},body,
                 lambda r:r['choices'][0]['message']['content'],
-                lambda r:(r['usage']['prompt_tokens'],r['usage']['completion_tokens']) if r.get('usage') else None)
+                lambda r:_provider_usage('openai', r))
     if provider == "groq":
         key, model, _ = groq
         if not key: raise RuntimeError("GROQ_API_KEY is not configured on the server")
@@ -428,18 +439,20 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
         return masked_request('groq',model,prompt,message,GROQ_URL,
                 {'Authorization':f'Bearer {key}','User-Agent':'StudioOS'},body,
                 lambda r:r['choices'][0]['message']['content'],
-                lambda r:(r['usage']['prompt_tokens'],r['usage']['completion_tokens']) if r.get('usage') else None)
+                lambda r:_provider_usage('groq', r))
     if provider == "claude":
         key, model, _ = resolve_credentials("claude")
+        model = model_override or model
         if not key:raise RuntimeError('ANTHROPIC_API_KEY is not configured on the server')
-        body={'model':model,'max_tokens':max_output_tokens(),'system':prompt,
+        body={'model':model,'max_tokens':max_output_tokens(),'system':_claude_system(model, prompt),
               'messages':[{'role':'user','content':user_turn(message)}]}
         return masked_request('claude',model,prompt,message,'https://api.anthropic.com/v1/messages',
                {'x-api-key':key,'anthropic-version':'2023-06-01'},body,
                lambda r:''.join(x.get('text','') for x in r['content'] if x.get('type')=='text'),
-               lambda r:(r['usage']['input_tokens'],r['usage']['output_tokens']) if r.get('usage') else None)
+               lambda r:_provider_usage('claude', r))
     if provider == "gemini":
         key, model, _ = resolve_credentials("gemini")
+        model = model_override or model
         if not key:raise RuntimeError('GEMINI_API_KEY is not configured on the server')
         body={'systemInstruction':{'parts':[{'text':prompt}]},
               'contents':[{'role':'user','parts':[{'text':user_turn(message)}]}],
@@ -448,8 +461,29 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
               f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
               {'x-goog-api-key':key},body,
               lambda r:''.join(x.get('text','') for x in r['candidates'][0]['content']['parts']),
-              lambda r:(r['usageMetadata']['promptTokenCount'],r['usageMetadata']['candidatesTokenCount']) if r.get('usageMetadata') else None)
+              lambda r:_provider_usage('gemini', r))
     raise ValueError("Unrecognized AI provider")
+
+
+def _provider_usage(provider, response):
+    from .provider_stream import _usage
+
+    return _usage(provider, response.get('usageMetadata' if provider == 'gemini' else 'usage') or {})
+
+
+def _claude_system(model, prompt):
+    if os.getenv('STUDIOOS_CLAUDE_PROMPT_CACHE', '').casefold() != 'true':
+        return prompt
+    from .ai_usage import model_prices
+
+    prices = model_prices('claude', model)
+    if not {'cache_read', 'cache_write'} <= prices.keys():
+        return prompt
+    fixed, separator, rest = prompt.partition('Known projects:')
+    if not separator:
+        return prompt
+    return [{'type': 'text', 'text': fixed, 'cache_control': {'type': 'ephemeral'}},
+            {'type': 'text', 'text': separator + rest}]
 
 
 GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'

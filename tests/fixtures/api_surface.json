@@ -297,6 +297,8 @@
   "POST /api/chat/voice",
   "GET /api/chat/alerts",
   "POST /api/chat/alerts",
+  "GET /api/settings/ai-experience",
+  "POST /api/settings/ai-experience/routing",
   "GET /",
   "GET /sw.js",
   "GET /health",
@@ -491,7 +493,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 428,
+ "route_count": 430,
  "routes": [
   {
    "dependencies": [],
@@ -3929,6 +3931,32 @@
     "GET"
    ],
    "path": "/api/settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "quality",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/ai-experience",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "save_routing",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/settings/ai-experience/routing",
    "status_code": null
   },
   {
