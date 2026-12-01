@@ -14,7 +14,7 @@ business does in a systematic way.
 
 **Done means all of these are true and shown by tests or a report in CI:**
 1. **Capture:** every kind of change marked `chat` in the catalog (package 1) can be drafted from a normal sentence. Target: the
-   90 kinds in `CHAT_GAPS_PLAN.md` section 2.4, plus the 26 that work today. Each kind has a test that drafts it.
+   90 kinds in `CHAT_GAPS_PLAN.md` section 2.4, plus the 26 that work today (116 in all). Each kind has a test that drafts it.
 2. **Honest everywhere else:** every `screen` kind, export and settings question answers with the right screen link. No reply
    says or suggests something was saved when it was not.
 3. **Reads:** the common questions (money owed, bills due, project cost vs budget, open tasks, who is overloaded, what is waiting
@@ -157,16 +157,16 @@ vendor, party, bill, invoice, quote, account, staff, record_type, record, date, 
   `validate_item`. Approved or rejected items can no longer change.
 - **Follow-ups:** keep the last draft and the last records shown in the session's context so "that invoice", "the same
   project", "also add GST" resolve. Context is per session and per person; nothing crosses people.
-- **Answers with real figures:** turn on the read tools (`chat_lookups.READ_TOOLS`) for every supported live provider, not only
-  `openai/gpt-oss-120b`. Add tool-call parsing for providers that use a different format (check `provider_stream.py`; Anthropic
-  is not handled today). Reads must call the same functions the screens call so numbers match (add tests that compare).
+- **Answers with real figures:** turn on the read tools (`chat_lookups.READ_TOOLS`) for **Groq and Gemini** (decision 6).
+  Today only Groq with `openai/gpt-oss-120b` can use them. Add Gemini's function-calling format next to the OpenAI-style
+  parsing in `provider_stream.py` / `chat_tool_loop.py`, and allow a tested, fixed list of Groq models. Reads must call the same functions the screens call so numbers match (add tests that compare).
 - **One conversation, two jobs:** if the message is a question, answer (with read tools); if it is something that happened,
   draft; if both, do both and say so. If it is neither clear, ask one short question.
 - **Done when:** a scripted multi-turn test (fictional) drafts, corrects, adds a second item and approves by card press, and an
   answer test shows the same totals as the screen.
 
 ### P4. Site and project work (24 kinds)
-`time_log`, `time_edit`, `time_submit`, (`time_approve`, `time_reject`, `time_send_back` only if Vijay says yes, decision 1),
+`time_log`, `time_edit`, `time_submit`, `time_approve`, `time_reject`, `time_send_back` (managers; decision 1),
 `task_estimate`, `work_link`, `work_unlink`, `work_stage`, `work_task_structure`, `work_task_delete`, `work_task_restore`,
 `work_transition`, `work_apply_template`, `work_baseline`, `leave_record`, `leave_cancel`, `budget_set`, `budget_retire`,
 `budget_ack`, `add_project_party`, `remove_project_party`, `document_categorize`.
@@ -184,7 +184,7 @@ Advances and allocations, bill allocation, attach document, bank line and matchi
 goods receipt, inventory bill, material issue, petty cash top-up, staff reimbursement, text entry, transfer, vendor credit,
 recurring entry, account budget, close period (Admin), and the 11 reversals. List in `CHAT_GAPS_PLAN.md` section 2.4.
 Watch: two-person rule, period locks refuse in plain English, every reversal needs a reason, amounts in paise.
-Ask Vijay decision 2 (tax IDs and bank details) before touching party or bank-account details.
+Tax IDs and bank details stay on their screens (decision 2): chat never drafts them; it links to the screen.
 
 ### P7. Record types, records, links and views (20 kinds), and "start tracking something new"
 `metadata_type`, `metadata_type_extend`, `metadata_type_options`, `metadata_relation`, `metadata_record`,
@@ -200,23 +200,25 @@ Ask Vijay decision 2 (tax IDs and bank details) before touching party or bank-ac
 
 ### P8. Periods, tax, client portal and reversals (9 kinds)
 `period_area_lock`, `period_area_reopen`, `legal_hold_place`, `legal_hold_release`, `tax_rule_add`, `tax_rule_retire`
-(Admin drafts; decision 3), `client_conversation_record`, `client_conversation_add_items` (the portal's "only what a client may
-write" test must keep passing), `reverse_saved_ticket` (Admin, with a reason). `party_tax_profile` only after decision 2.
+(Admin-only drafts; decision 3), `client_conversation_record`, `client_conversation_add_items` (the portal's "only what a
+client may write" test must keep passing), `reverse_saved_ticket` (Admin, with a reason). `party_tax_profile` is screen only
+(decision 2).
 
 ### P9. Photos and files in chat
 Extend `/api/chat/attachment` so a photo can be attached to an existing work issue as a snag-photo draft (today snag photos
 are screen only). Bank CSV import stays on the Banking screen (`never`). Check the phone width (390) for the attach flow.
 
 ### P10. Screen links and the sweep
-Every `screen` kind (35), every export and every settings question answers "This is done on <screen>" with the link, using
+Every `screen` kind (36), every export and every settings question answers "This is done on <screen>" with the link, using
 `chat_actions.SCREENS`. Final scorecard in `ONTOLOGY.md`. Keep the "every route labelled" and "ready means really works" tests
 forever.
 
 ### P11. Real-AI readiness (can run alongside P4 to P10)
 - Add cases to `tests/ai_accuracy/messages_v1.json` and the hold-out set for each area as it lands (fictional sentences, Indian
   English and Hinglish as people really type, including mixed messages and follow-ups).
-- A report script runs a chosen live provider over the sets **only when a person runs it with their own key** (never in CI,
-  never by an agent with real keys); it prints accuracy per area and cost per message.
+- A report script runs **Groq and Gemini** over the sets **only when a person runs it with their own key** (never in CI,
+  never by an agent with real keys); it prints accuracy per area and cost per message for both, side by side.
+- Add `GEMINI_API_KEY=` and `GEMINI_MODEL=` (empty) to `env.live.example` and `env.test.example` next to the Groq lines.
 - Document in `RUNBOOK.md`, in plain words, how Vijay switches real AI on for the **test copy** first, the cost cap, and what
   is sent to the provider (masked).
 
@@ -229,13 +231,25 @@ forever.
 - New scripted-provider cases for each kind; the offline benchmark still passes every case.
 - Scorecard numbers go up; the ratchet fixture is updated in the same pull request.
 
-## 6. Decisions for Vijay (ask before the package that needs them)
-1. **Timesheets** (before P4): may a manager prepare approve / reject / send back a timesheet in chat, then press the card?
-2. **Tax IDs and bank details** (before P6): chat drafts or screen only? (Planner recommends screen only for now.)
-3. **Month close, legal holds, tax rules** as Admin chat drafts (before P6 and P8)?
-4. **The 35 screen-only kinds** (before P10): agree, or move some to chat?
-5. **Order:** site work (P4) before sales and books (recommended), or money first?
-6. **Which AI provider** to prepare first for real use (P3 and P11)?
+## 6. Vijay's decisions (answered 1 December 2026; do not ask again)
+1. **Timesheets: yes.** A manager may prepare approve / reject / send back a timesheet in chat; it still needs the card press.
+   `time_approve`, `time_reject` and `time_send_back` are in P4.
+2. **Tax IDs and bank details: screen only.** `party_tax_profile` and any bank-account details are mode `screen`; chat gives
+   the link. This makes 36 screen-only kinds and 90 chat kinds, with no open decision.
+3. **Month close, legal holds and tax rules: yes**, as Admin-only chat drafts (`finance_close_period` in P6; `period_area_*`,
+   `legal_hold_*` and `tax_rule_*` in P8).
+4. **The screen-only list: agreed** (the 36 in `CHAT_GAPS_PLAN.md` section 2.4, including `party_tax_profile`).
+5. **Order: site work first.** Keep P4 before P5 and P6.
+6. **AI providers: Groq and Gemini.** Prepare these two for real use; OpenAI and Claude are not a priority (keep them working,
+   do not extend them). What this means:
+   - Both already understand messages (`providers.extract`: Groq through the OpenAI-style API, Gemini through
+     `generateContent`). Gemini's default model is `gemini-2.0-flash`; Groq's is `openai/gpt-oss-120b`.
+   - **Read lookups** (`chat_tool_loop.py`) work only for Groq with `openai/gpt-oss-120b`, and tool calls are parsed only in the
+     OpenAI format (`provider_stream.py`). P3 must add Gemini's function-calling format and allow the Groq models that support
+     tools (test each model you allow; keep a fixed list, never "any model").
+   - `GEMINI_API_KEY` and `GEMINI_MODEL` are in `compose.yaml` but missing from `env.live.example` and `env.test.example`;
+     add them (empty) next to the Groq lines in P11, with the same plain-English comment.
+   - P11 accuracy reports run for Groq and Gemini, side by side, so Vijay can choose per job on cost and accuracy.
 
 ## 7. Gotchas (from earlier builders; save yourself time)
 - Never run two `pytest` sessions at once; they share one SQLite test database.

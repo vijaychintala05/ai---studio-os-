@@ -13,8 +13,9 @@
 - Some chat answers sound as if something was prepared when it was not (for example "Quotation details noted ... Open Sales").
 - One chat answer shows people approval requests they are not allowed to see on the screen. This is fixed first.
 - The plan: fix that, make the coverage labels honest, build **one** way for chat to prepare any allowed change (instead of 127
-  separate pieces), then switch areas on in order of daily use. **90** kinds become chat drafts; **35** stay on their screen
-  (setup and structural changes that need a preview), and chat gives a link for those. **1** is retired. **1** needs your decision.
+  separate pieces), then switch areas on in order of daily use. **90** kinds become chat drafts; **36** stay on their screen
+  (setup, structural changes that need a preview, and tax IDs), and chat gives a link for those. **1** is retired.
+- Vijay's answers to the open questions are in section 6. The work packages are in `CHAT_FIRST_HANDOFF.md`.
 - The rule never changes: **the AI proposes, a person approves** by pressing the button on the draft card. Chat never approves.
 
 ## 1. Review of the earlier chat-gap report (corrections)
@@ -67,15 +68,15 @@ the AI's intent list (`providers.KINDS`) and the chat modules.
 | **Books, day to day (29 of 44)** | `finance_advance`, `finance_allocate_advance`, `finance_allocate_direct_bill`, `finance_attach_document`, `finance_bank_statement_line`, `finance_reconcile_bank`, `finance_unreconcile_bank`, `finance_goods_receipt`, `finance_inventory_bill`, `finance_material_issue`, `finance_petty_cash_topup`, `finance_reimburse_staff`, `finance_text_entry`, `finance_transfer`, `finance_vendor_credit`, `finance_recurring_entry`, `finance_account_budget`, `finance_close_period`, and the 11 reversals: `finance_reverse_bill`, `_direct_bill`, `_direct_bill_payment`, `_expense`, `_manual_journal`, `_payment`, `_petty_cash_topup`, `_staff_payment`, `_text_entry`, `_transfer`, `_vendor_credit` | |
 | **Books, setup (15 of 44)** | | `finance_setup`, `finance_install_chart`, `finance_enable_advances`, `finance_enable_cash`, `finance_enable_inventory`, `finance_opening_balances`, `finance_open_account`, `finance_open_bank_account`, `finance_open_petty_cash`, `finance_update_account`, `finance_account_alias`, `finance_expense_category`, `finance_expense_category_retire`, `finance_tax_setting`, `finance_bank_rule` |
 | **Records, types and views (31)** | `metadata_type`, `metadata_type_extend`, `metadata_type_options`, `metadata_relation`, `metadata_record`, `metadata_record_update`, `metadata_record_delete`, `metadata_edge`, `metadata_edge_remove`, `metadata_view`, `metadata_report`, `metadata_workflow`, `metadata_calculation`, `metadata_alias`, `metadata_document_issue`, `metadata_document_withdraw`, `metadata_summary`\*\*, `view_create`, `view_change`, `view_rollback` | `metadata_type_change`, `metadata_type_change_undo` (need the restructure preview), `metadata_type_adopt`, `metadata_pack_install`, `metadata_pack_upgrade`, `metadata_import` (from an uploaded table), `metadata_layout`, `metadata_dashboard`, `metadata_document`, `metadata_document_revision` (template design), `view_setting` |
-| **Periods and tax (7)** | `period_area_lock`, `period_area_reopen`, `legal_hold_place`, `legal_hold_release`, `tax_rule_add`, `tax_rule_retire` (all Admin drafts) | `party_tax_profile`: **your decision** (tax IDs; see section 6) |
+| **Periods and tax (7)** | `period_area_lock`, `period_area_reopen`, `legal_hold_place`, `legal_hold_release`, `tax_rule_add`, `tax_rule_retire` (all Admin drafts) | `party_tax_profile` (tax IDs; decided screen only) |
 | **Client portal (2)** | `client_conversation_record`, `client_conversation_add_items` | none |
 | **Approvals (1)** | `reverse_saved_ticket` (Admin, with a reason) | none |
 | **Admin rules (1)** | | `field_rule_change` |
 | **Retired (1)** | | `legacy_money_action`: `never` (old money tracker, read-only since PR #125) |
 
-Totals: 90 chat drafts, 35 screen with link, 1 never, 1 decision = 127.
-\* Timesheet decisions need your answer (section 6). \*\* Confirm what `metadata_summary` does in package 1; move it to the screen
-column if it needs a preview.
+Totals: 90 chat drafts, 36 screen with link, 1 never = 127.
+\* Timesheet decisions by managers: agreed (section 6). \*\* Confirm what `metadata_summary` does in package 1; move it to the
+screen column if it needs a preview.
 
 ### 2.5 Gaps that are not change kinds
 - **Snag photos** (`/api/snags/{id}/photos`) cannot be sent through chat. Bank CSV import stays on the Banking screen.
@@ -140,7 +141,7 @@ of a saved ticket with a reason.
 
 **8. Snag photos in chat.** Extend the chat attachment so a photo can be attached to an existing work issue as a draft.
 
-**9. Sweep.** All 35 `screen` kinds answer with the right screen link; exports answer with their screen link; final counts in
+**9. Sweep.** All 36 `screen` kinds answer with the right screen link; exports answer with their screen link; final counts in
 `ONTOLOGY.md`. The ratchet becomes "no `chat`-mode kind may lose its handler".
 
 ## 5. Every package must
@@ -151,14 +152,13 @@ of a saved ticket with a reason.
 - Run the real browser at 1280 and 390 width for any new card or button.
 - Say in the pull request what was **not** tested.
 
-## 6. Decisions for Vijay
-1. **Timesheets:** may a manager prepare "approve / reject / send back Ravi's timesheet" in chat (then press the card to confirm)?
-   Recommended: yes, it is still a card press by a person.
-2. **Tax IDs and bank details** (`party_tax_profile`, bank accounts): chat drafts or screen only? Recommended: screen only for now.
-3. **The 35 screen-only kinds** in section 2.4: agree, or move any to chat?
-4. **Month close and legal holds** (`finance_close_period`, `legal_hold_*`) as Admin chat drafts: yes or screen only?
-   Recommended: yes, Admin only.
-5. **Order:** site work before sales and books (recommended, because site staff use phones most), or money first?
+## 6. Vijay's decisions (answered 1 December 2026)
+1. **Timesheets:** yes. A manager may prepare approve / reject / send back in chat; the card press still confirms it.
+2. **Tax IDs and bank details:** screen only. Chat gives the link.
+3. **The screen-only kinds** in section 2.4: agreed (now 36, with tax IDs).
+4. **Month close, legal holds and tax rules:** yes, as Admin-only chat drafts.
+5. **Order:** site work first.
+6. **AI providers:** Groq and Gemini are the two to prepare for real use. Details in `CHAT_FIRST_HANDOFF.md` section 6.
 
 ## 7. Risks
 - **Prompt size and cost:** solved by role filtering and the two-step choice; measured per package.
