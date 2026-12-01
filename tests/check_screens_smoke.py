@@ -1,14 +1,22 @@
 """Exercise production screens in Chromium against an in-process fictional app."""
+import json
 import os
+from pathlib import Path
 import re
+import socket
+from threading import Thread
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 import pytest
+import uvicorn
 from studioos import intake_core, intake_wiring
+from studioos.ai_usage import last_call
 
 from .conftest import approved_form, write
-from .test_chat_conversation_mode import ai, make_records  # noqa: F401  (fixture)
+from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
+from .test_chat_stream import ProviderBody, groq_delta, use_provider
 from .test_m3_ui_reports import post_example_invoice
 from .test_snag_photos import png
 from .test_stagea_new_types import park
@@ -85,9 +93,9 @@ class Screen:
         expect(self.page.locator('.loading:visible')).to_have_count(0)
 
 
-def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai):
+def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
     make_records(admin)
-    ai['answer'] = {'intent': 'answer', 'reply': (
+    recording = {'intent': 'answer', 'reply': (
         '**Site update**\n'
         '- Order the samples\n'
         '- <script>document.body.dataset.injected = "yes"</script>\n'
@@ -97,6 +105,10 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         '| --- | --- |\n'
         '| Cabinet | <img src=x onerror=alert(2)> |'
     )}
+    body = ProviderBody(
+        groq_delta(json.dumps(recording)), {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
+    )
+    use_provider(monkeypatch, body)
     with browser.new_context(service_workers='block') as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -111,7 +123,89 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
         expect(reply).to_contain_text('javascript:alert(1)')
         expect(reply).to_contain_text('<img src=x onerror=alert(2)>')
         expect(reply.locator('a, img, script')).to_have_count(0)
+        expect(page.get_by_role('button', name='Show my open tasks')).to_be_visible()
+        rating = page.get_by_role('button', name='Not helpful', exact=True)
+        rating.click()
+        expect(rating).to_have_attribute('aria-pressed', 'true')
+        page.get_by_label('Tell us why (optional)').fill('Please include the next step.')
+        page.get_by_role('button', name='Save feedback').click()
+        expect(page.get_by_text('Feedback saved.', exact=True)).to_be_visible()
+        recording['reply'] = (
+            '**Fictional Lake House**\n'
+            'Two tasks are waiting on the finish schedule.\n'
+            '- Review the cabinet finish samples.\n'
+            '- Confirm the tiles before ordering.\n'
+            '| Task | Next step |\n'
+            '| --- | --- |\n'
+            '| Cabinets | Review samples |\n'
+            '| Tiling | Confirm colour |'
+        )
+        body.events = (groq_delta(json.dumps(recording)), *body.events[1:])
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/stream') as regenerated:
+            page.get_by_role('button', name='Regenerate', exact=True).click()
+        events = regenerated.value.text()
+        assert '"replaced_messages"' in events, events
+        expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
+        expect(page.get_by_text('Two tasks are waiting on the finish schedule.')).to_be_visible()
+        expect(page.locator('.cx-msg.ai .cx-text')).to_have_count(1)
+        page.get_by_role('button', name='Edit my last message').click()
+        expect(page.locator('#chatInput')).to_have_value('Could you give me a quick update?')
+        page.locator('#chatInput').fill('Could you give me a revised update?')
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
+        expect(page.get_by_text('Could you give me a quick update?', exact=True)).to_have_count(0)
+        expect(page.get_by_text('Could you give me a revised update?', exact=True)).to_be_visible()
         assert not screen.errors
+        if screenshot_dir := os.environ.get('STUDIOOS_CHAT_SCREENSHOT_DIR'):
+            expect(page.get_by_text('Feedback saved.', exact=True)).to_be_hidden(timeout=7000)
+            directory = Path(screenshot_dir)
+            directory.mkdir(parents=True, exist_ok=True)
+            for label, width, height in (('desktop', 1280, 900), ('phone', 390, 844)):
+                page.set_viewport_size({'width': width, 'height': height})
+                page.screenshot(path=str(directory / f'chat-{label}.png'), animations='disabled')
+
+
+def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    body = ProviderBody(groq_delta('{"intent":"answer","reply":"Here is the fictional'), pause=True)
+    use_provider(monkeypatch, body)
+    before = tickets()
+
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        origin = f'http://127.0.0.1:{listener.getsockname()[1]}'
+        server = uvicorn.Server(uvicorn.Config(
+            'studioos.main:app', lifespan='off', log_level='warning', timeout_graceful_shutdown=2,
+        ))
+        thread = Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert server.started
+            with browser.new_context(service_workers='block') as context:
+                context.add_cookies([{'name': key, 'value': value, 'url': origin}
+                                     for key, value in admin.cookies.items()])
+                page = context.new_page()
+                page.route('**/*', lambda route: (route.continue_() if route.request.url.startswith(origin + '/')
+                                                 else route.abort()))
+                page.goto(origin)
+                page.locator('#chatInput').fill('Could you advise on the plan?')
+                page.locator('#chatSend').click()
+                expect(page.locator('#cxStreamText')).to_have_text('Here is the')
+                page.get_by_role('button', name='Stop', exact=True).click()
+                expect(page.get_by_text('Reply stopped', exact=True)).to_be_visible()
+                expect(page.locator('#chatInput')).to_be_enabled()
+            deadline = time.monotonic() + 5
+            while last_call()['status'] == 'reserved' and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert body.closed
+            assert tickets() == before
+            assert last_call()['status'] == 'unknown_billing'
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
 
 
 @pytest.mark.parametrize('role', ROLES)

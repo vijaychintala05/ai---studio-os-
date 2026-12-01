@@ -9,6 +9,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from decimal import Decimal
 from functools import lru_cache
+from typing import Literal
 from fastapi import FastAPI, HTTPException, Depends, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +19,7 @@ from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
-                 Document, Audit, ChatSession, Config, SchemaSuggestion, add_audit,
+                 Document, Audit, ChatFeedback, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
                  ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
                  ProjectMember, LoginAttempt)
@@ -207,6 +208,8 @@ class ChatIn(BaseModel):
     session_id: str = Field(default="",max_length=70)
     project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
     attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
+    revision: Literal['edit', 'regenerate'] | None = None
+    revise_reply_id: int | None = Field(default=None, gt=0)
 
 class ProviderIn(BaseModel):
     provider: str
@@ -282,6 +285,8 @@ async def secure_api(request:Request, call_next):
 # position of its first route, so the route registration order is unchanged.
 from .auth_routes import router as auth_router, client_ip   # client_ip stays importable from main (mcp_routes)
 app.include_router(auth_router)
+from .chat_controls import router as chat_controls_router, next_questions, revision_target, superseded_ids
+app.include_router(chat_controls_router)
 
 
 def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
@@ -916,8 +921,16 @@ def finish_chat(db,session,reply:dict):
     content=str(reply.get('reply',''))
     if reply.get('links'):content+=LINKS_MARK+json.dumps(reply['links'],separators=(',',':'))   # kept so a reopened conversation still shows the buttons
     if reply.get('proposal'):content+='\nPROPOSED ACTION: '+str(reply['proposal'])
-    db.add(ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content))
+    message = ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content)
+    db.add(message)
     db.flush()
+    reply['message_id'] = message.id
+    if db.info.get('source_message_id'):
+        reply['user_message_id'] = db.info['source_message_id']
+    old = db.info.get('chat_revision')
+    if old and not content.startswith('AI provider error:'):
+        db.add(ChatRevision(old_user_id=old[0], old_reply_id=old[1], new_reply_id=message.id, session_id=session.id))
+        reply['replaced_messages'] = list(old)
     maybe_compact(db,session.id)
     db.commit()
     return reply
@@ -947,12 +960,22 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         text,_,tail=content.partition(LINKS_MARK)
         try:return text,(json.loads(tail) if tail else [])
         except ValueError:return text,[]
+    feedback = {row.message_id: {'rating': row.rating, 'reason': row.reason} for row in db.scalars(
+        select(ChatFeedback).join(ChatMessage, ChatFeedback.message_id == ChatMessage.id)
+        .where(ChatFeedback.user_id == user.id, ChatMessage.session_id == session.id))}
+    superseded = superseded_ids(db, session.id)
+    latest = next((m for m in reversed(entries) if m.id not in superseded), None)
+    suggestions = next_questions(user, {'message_id': latest.id, 'reply': latest.content,
+                                        'preview': card, 'build_request': request, 'holding_item': held}) \
+        if latest is not None and latest.speaker == 'assistant' else []
     return {'messages':[{'id':m.id,'speaker':m.speaker,'content':split_links(m.content)[0],
                          'links':split_links(m.content)[1],'created_at':m.created_at.isoformat(),
+                         'feedback':feedback.get(m.id),
+                         'superseded':m.id in superseded,
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
             'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
             'full_original_history_preserved':True,
-            'card':card,'ask':ask,'build_request':request}
+            'card':card,'ask':ask,'build_request':request,'suggestions':suggestions}
 
 @app.get('/api/agents')
 def agent_status(user:User=Depends(permit('admin','manager')),db:Session=Depends(get_db)):
@@ -1064,11 +1087,35 @@ def _update_preview_from_chat(db, session, user, msg, original):
 def chat(v:ChatIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """One chat turn. v0.8.0 adds tap-to-answer questions, a natural summary of
     any draft, and whether this person can approve it from the chat."""
-    reply=enrich_chat_reply(db,user,_chat_turn(v,user,db))
+    return _complete_chat_turn(v,user,db)
+
+
+@app.post('/api/chat/stream')
+async def chat_events(v:ChatIn,user:User=Depends(current_user)):
+    """Use the same chat turn and approval rules over a cancellable connection."""
+    from sqlalchemy import event
+    from .chat_stream import response_for
+
+    def turn(stream):
+        stream.check()
+        # Own the session in the worker for the lifetime of the streamed turn.
+        with SessionLocal() as db:
+            db.info['write_source'] = 'api:POST /api/chat/stream'
+            event.listen(db, 'before_commit', lambda _session: stream.check())
+            return _complete_chat_turn(v,user,db,stream=stream)
+
+    return response_for(turn)
+
+
+def _complete_chat_turn(v, user, db, *, stream=None):
+    reply=enrich_chat_reply(db,user,_chat_turn(v,user,db,stream=stream))
     if isinstance(reply,dict) and not reply.get('preview') and not reply.get('ask') and not reply.get('holding_item') and not reply.get('build_request'):
         from .projectchat import team_chat_offer   # only an offer: the person decides whether anything is posted
         offer=team_chat_offer(db,user,v.message)
         if offer:reply['team_chat_offer']=offer
+    suggestions = next_questions(user, reply)
+    if suggestions:
+        reply['suggestions'] = suggestions
     return reply
 
 def _visible_parties(db,allowed,user=None):
@@ -1080,7 +1127,7 @@ def _visible_parties(db,allowed,user=None):
     return [{'id':x.id,'name':x.name,'kind':x.kind,'phone':x.phone}for x in db.scalars(stmt)]
 
 
-def _chat_turn(v:ChatIn,user:User,db:Session):
+def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if v.attachment_ids:
         from .expense_images import validate_receipts
 
@@ -1091,6 +1138,13 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     sid=v.session_id or str(uuid.uuid4())
     session=db.get(ChatSession,sid)
     if session and session.user_id!=user.id:raise HTTPException(403,'This conversation belongs to another user')
+    if v.revision or v.revise_reply_id:
+        if not session or not v.revision or not v.revise_reply_id or v.attachment_ids:
+            raise HTTPException(422, 'Choose the last written exchange to try again.')
+        old_user, old_reply = revision_target(db, session, v.revise_reply_id)
+        db.info['chat_revision'] = (old_user.id, old_reply.id)
+        if v.revision == 'regenerate':
+            v = v.model_copy(update={'message': old_user.content})
     if not session:
         session=ChatSession(id=sid,user_id=user.id,pending=None);db.add(session);db.flush()
     msg=v.message.strip()
@@ -1289,12 +1343,22 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             ontology = build_ai_context(db, user, allowed)
             from . import chat_converse
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
+            stream_options = {}
+            if stream is not None:
+                stream_options = {'stream': stream, 'preview_answer': records is not None
+                                  and not chat_converse.bare_create_intent(original.content)}
             extracted = extract(msg, projects, provider, records=records,
-                                context=context_for_model(db, sid) if finance and allowed is None else None,
+                                context=context_for_model(db, sid, exclude=db.info.get('chat_revision', ()))
+                                if finance and allowed is None else None,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
-                                ontology=ontology)
+                                ontology=ontology, **stream_options)
+            if stream is not None:
+                stream.check()
     except Exception as error:
         from .providers import friendly_ai_error
+        from .provider_stream import ChatStopped
+        if isinstance(error,ChatStopped):
+            raise
         return _preview_reply(db,session,f'AI provider error: {friendly_ai_error(error)} No business record changed.')
     intent=extracted.get('intent','unknown')
     if intent == 'answer':

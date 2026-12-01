@@ -1,0 +1,123 @@
+"""Read provider SSE without exposing partial action JSON to chat."""
+import json
+
+import anyio
+import httpx
+from pydantic_core import from_json
+
+from .chat_converse import MAX_REPLY, clean_reply
+
+
+class ChatStopped(Exception):
+    """The person stopped the turn or left the connection."""
+
+
+def stream_request(provider, url, body):
+    body = dict(body)
+    if provider == 'gemini':
+        url = url.removesuffix(':generateContent') + ':streamGenerateContent?alt=sse'
+    else:
+        body['stream'] = True
+    if provider == 'openai':
+        body['stream_options'] = {'include_usage': True}
+    # Groq supplies final usage in x_groq.usage without a stream option.
+    return url, body
+
+
+def _chunk(provider, event, usage):
+    if provider in ('groq', 'openai'):
+        usage.update(event.get('usage') or (event.get('x_groq') or {}).get('usage') or {})
+        choice = next(iter(event.get('choices', [])), {})
+        return (choice.get('delta', {}).get('content') or '', False)
+    if provider == 'claude':
+        usage.update(event.get('message', {}).get('usage') or event.get('usage') or {})
+        delta = event.get('delta', {})
+        return (delta.get('text', '') if delta.get('type') == 'text_delta' else '',
+                event.get('type') == 'message_stop')
+    usage.update(event.get('usageMetadata') or {})
+    candidate = next(iter(event.get('candidates', [])), {})
+    return (''.join(part.get('text', '') for part in candidate.get('content', {}).get('parts', [])
+                    if not part.get('thought')), bool(candidate.get('finishReason')))
+
+
+def _usage(provider, usage):
+    keys = {
+        'groq': ('prompt_tokens', 'completion_tokens'),
+        'openai': ('prompt_tokens', 'completion_tokens'),
+        'claude': ('input_tokens', 'output_tokens'),
+        'gemini': ('promptTokenCount', 'candidatesTokenCount'),
+    }[provider]
+    if not all(key in usage for key in keys):
+        return None
+    inputs, outputs = (usage[key] for key in keys)
+    if provider == 'gemini' and type(outputs) is int:
+        # Gemini counts generated reasoning separately from the visible answer.
+        thoughts = usage.get('thoughtsTokenCount', 0)
+        if type(thoughts) is not int or thoughts < 0:
+            return None
+        outputs += thoughts
+    return inputs, outputs
+
+
+async def _events(response):
+    data = []
+    async for line in response.aiter_lines():
+        if not line:
+            if data:
+                yield '\n'.join(data)
+                data.clear()
+        elif line.startswith('data:'):
+            data.append(line[5:].lstrip(' '))
+    if data:
+        yield '\n'.join(data)
+
+
+async def read_stream(provider, url, headers, body, preview):
+    raw, usage = '', {}
+    completed = False
+    with anyio.fail_after(60):
+        async with httpx.AsyncClient(timeout=25) as client:
+            async with client.stream('POST', url, headers=headers, json=body) as response:
+                if not response.is_success:
+                    raise RuntimeError(f'AI provider returned HTTP {response.status_code}')
+                async for payload in _events(response):
+                    if payload == '[DONE]':
+                        completed = provider in ('groq', 'openai')
+                        break
+                    event = json.loads(payload)
+                    if event.get('error') or event.get('type') == 'error':
+                        raise RuntimeError('The AI provider stopped before finishing its reply')
+                    text, terminal = _chunk(provider, event, usage)
+                    completed = completed or terminal
+                    if text:
+                        raw += text
+                        if len(raw) > 100_000:
+                            raise ValueError('AI reply exceeded the size limit')
+                        await preview(raw)
+    if not completed:
+        raise RuntimeError('The AI provider closed the stream before finishing its reply')
+    return raw, _usage(provider, usage)
+
+
+def answer_preview(raw, masker):
+    """Return only complete, masked-and-restored answer text, never action fields."""
+    try:
+        data = from_json(raw.strip().removeprefix('```json').removeprefix('```').lstrip(),
+                         allow_partial='trailing-strings')
+    except ValueError:
+        return ''
+    if not isinstance(data, dict) or data.get('intent') != 'answer':
+        return ''
+    reply = data.get('reply')
+    if not isinstance(reply, str) or len(reply) > MAX_REPLY or clean_reply(reply) != reply:
+        return ''
+    # A privacy placeholder and the word around it can span several deltas.
+    # Release through the last whitespace, after a complete placeholder.
+    last_space = max(reply.rfind(' '), reply.rfind('\n'), reply.rfind('\t'))
+    if reply.rfind('[') > reply.rfind(']'):
+        last_space = min(last_space, reply.rfind('['))
+    prefix = reply[:max(0, last_space)]
+    restored = masker.unmask(prefix)
+    if masker.leftovers(restored):
+        return ''
+    return str(restored)

@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 73
+LATEST_VERSION = 74
 
 EXPENSE_BILLABLE_AND_GST_COLUMNS = {
     'finance_expenses': {
@@ -443,6 +443,10 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 73, 'Passkeys (WebAuthn): passkeys, challenges, enrolment links', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=73)"))
+        # Base.metadata.create_all adds both chat control tables on fresh installs and upgrades.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 74, 'Chat reply ratings and revision links', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=74)"))
 
 
 def _retire_tracker_tables(conn, dialect):

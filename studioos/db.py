@@ -360,6 +360,24 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
     chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # v0.9.0 tamper evidence
 
+class ChatFeedback(Base):
+    """A person's current rating for a reply in their own chat."""
+    __tablename__ = 'chat_feedback'
+    __table_args__ = (CheckConstraint("rating IN ('up', 'down')", name='ck_chat_feedback_rating'),)
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    rating: Mapped[str] = mapped_column(String(4))
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class ChatRevision(Base):
+    """An immutable link from a superseded exchange to its new reply."""
+    __tablename__ = 'chat_revisions'
+    old_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    old_user_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
+    new_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), index=True)
+
 class ContextSummary(Base):
     """A derived digest, not the authoritative record."""
     __tablename__ = 'context_summaries'

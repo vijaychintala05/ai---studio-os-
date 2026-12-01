@@ -197,7 +197,7 @@ def _decode(text):
     return out
 
 
-def _one_live_request(provider, model, prompt, message, url, headers, body, read_output, read_usage):
+def _one_live_request(provider, model, prompt, message, url, headers, body, read_output, read_usage, *, stream=None):
     """Single text-only call; no tools are exposed to any provider.
 
     Full provider responses are retained locally in the fictional-data usage ledger
@@ -226,21 +226,30 @@ def _one_live_request(provider, model, prompt, message, url, headers, body, read
             raise RuntimeError('Live provider must use an isolated fictional benchmark SQLite database')
         if os.environ.get('STUDIOOS_NAS_ROOT','').strip():
             raise RuntimeError('NAS must be disconnected in live test mode')
+    if stream is not None:
+        from .provider_stream import stream_request
+
+        url, body = stream_request(provider, url, body)
     full_request=json.dumps(body,ensure_ascii=False)
     out_limit=body.get('max_completion_tokens') or body.get('max_tokens') or body.get('generationConfig',{}).get('maxOutputTokens',0)
     if not isinstance(out_limit,int) or out_limit<=0:raise RuntimeError('Model output must have an explicit maximum')
     callid=reserve(provider,model,full_request,out_limit)
     try:
-        result=_post_json(url,headers,body)
-        raw=read_output(result)
-        used=read_usage(result)
+        if stream is None:
+            result=_post_json(url,headers,body)
+            raw=read_output(result)
+            used=read_usage(result)
+        else:
+            raw, used = stream(provider, url, headers, body)
         if used is None:raise RuntimeError('Provider omitted billable token usage; retained full spend reservation')
         ins,outs=used
-        if not isinstance(ins,int) or not isinstance(outs,int) or min(ins,outs)<0:
+        if type(ins) is not int or type(outs) is not int or min(ins,outs)<0:
             raise RuntimeError('Provider usage is malformed')
         settle(callid,ins,outs,raw if benchmark else '')
         return _decode(raw)
-    except Exception as e:
+    except BaseException as e:
+        # A disconnect can cancel the async transport before the usage event.
+        # Keep the existing conservative reservation in that case.
         fail_closed(callid,e)
         raise
 
@@ -285,7 +294,8 @@ def ontology_prompt(ontology, mask_values) -> str:
     return text
 
 
-def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None):
+def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None,
+            *, stream=None, preview_answer=True):
     if provider == "demo": return offline_parse(message, projects, parties, costs, budget_lines, ontology=ontology)
     from .privacy_mask import Masker
 
@@ -324,7 +334,16 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
                 return parse_money(value) if isinstance(value, str) else value
             return value
 
-        result = restore(_one_live_request(*args))
+        if stream is None:
+            result = restore(_one_live_request(*args))
+        else:
+            from .provider_stream import answer_preview
+
+            def transport(provider, url, headers, body):
+                return stream.provider(provider, url, headers, body,
+                                       lambda raw: answer_preview(raw, masker) if preview_answer else '')
+
+            result = restore(_one_live_request(*args, stream=transport))
         if masker.leftovers(result):
             raise ValueError('The AI returned a privacy placeholder it was not given')
         return result
