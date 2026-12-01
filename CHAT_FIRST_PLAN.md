@@ -59,7 +59,7 @@ A2UI is a declarative format: the AI sends a JSON tree of components from an all
 
 ## 5. Out of scope (for now)
 - Letting the AI write data directly, or run any action without a person's click.
-- General web search / outside knowledge mixed with firm data (see decision 2 below).
+- Web search tools or any lookup that sends firm data outside (general-knowledge answers use the model only, labelled).
 - Adding the official A2UI SDK, any CDN script, or any inline script/style.
 - Voice changes.
 
@@ -68,13 +68,15 @@ A2UI is a declarative format: the AI sends a JSON tree of components from an all
 - A site engineer asking the same about money sees nothing about money.
 - All CI jobs green (SQLite, PostgreSQL shards, migrations, benchmark, page scripts, browser smoke), RUNBOOK updated with the new switch, version bumped per repo rules, no secrets in tests.
 
-## 7. Decisions needed from Vijay before building
-1. **Card scope**: start with tasks only (recommended), or tasks + projects + payments in the first release?
-2. **Actions in the first release**: read-only cards first (safest) or include the four task actions (recommended)?
-3. **General questions** ("what is GST on interiors?"): allow the AI to answer from general knowledge with a clear label "not from your data", or firm-data only?
-4. **Phone first?** The cards will be built mobile-first; confirm that phone use is the priority over desktop.
-5. **Languages** for answers: English only, or also Hindi/Telugu replies on cards?
-6. **Who can see cards**: all staff by their role (recommended) or admin-only during the trial?
+## 7. Decisions (answered by Vijay)
+1. **Card scope: everything at once.** Tasks, projects, clients, suppliers, documents, payments/invoices, site updates, approvals all ship together, not tasks first. Build order in section 4 stays, but nothing is held back from the first release.
+2. **Actions: all released at once.** All card actions (task actions, approvals, and every draft action in `chat_actions*.py`) ship in the first release. Still drafts/approval tickets only, one-time tokens, two-person rule unchanged.
+3. **General questions: yes.** The AI may answer outside-knowledge questions, always labelled "Not from your firm's data". It never mixes the two in one figure, and never sends firm data out to look something up.
+4. **Phone first: yes.** Cards are designed for a phone screen first.
+5. **Languages: all.** English, Hindi, Telugu and Hinglish replies and card labels (labels in a translation table, data values never translated by the model).
+6. **Visibility: all staff**, each by their own role and project access. No admin-only trial. Because of this, the per-role leak tests in Phase 1 and the kill switch in Phase 5 are release blockers.
+
+Because scope is large, the agent should still work in small PRs on one branch family (`codex/chat-first-*`) and keep `STUDIOOS_CHAT_CARDS` default off until Vijay turns it on, so the code can be merged safely before it is live.
 
 ## 8. Risks
 - Biggest risk is a data leak through a too-generic query tool. Mitigation: access filter in the backend only, per-role tests, no model-supplied data in cards.
