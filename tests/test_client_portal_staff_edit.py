@@ -135,8 +135,13 @@ def test_two_people_editing_at_once_cannot_overwrite_each_other(admin, portal_cl
 
 # ---------------------------------------------------------------- the client is view-only, but can ask anything
 
+# Reviewed: the five passkey routes below only SIGN THE CLIENT IN (login) or let them create their OWN passkey with an
+# Admin-made one-time link (enrol). They change no business record. See studioos/client_passkey_routes.py.
+PASSKEY_SIGN_IN = {('POST', '/portal-api/passkey/login/options'), ('POST', '/portal-api/passkey/login/verify'),
+                   ('POST', '/portal-api/passkey/enrol/info'), ('POST', '/portal-api/passkey/enrol/options'),
+                   ('POST', '/portal-api/passkey/enrol/verify')}
 CLIENT_WRITES = {('POST', '/portal-api/login/request'), ('POST', '/portal-api/login/verify'), ('POST', '/portal-api/logout'),
-                 ('POST', '/portal-api/chat'), ('POST', '/portal-api/deliverables/{record_id}/decision')}
+                 ('POST', '/portal-api/chat'), ('POST', '/portal-api/deliverables/{record_id}/decision')} | PASSKEY_SIGN_IN
 
 
 def test_the_only_things_a_client_can_write_are_these_five():

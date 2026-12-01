@@ -37,3 +37,8 @@ sim/runtime/
 sim/evidence/
 
 .build-certs/*.crt
+
+# One-click update scratch files (ops/update.sh, ops/upgrade.sh)
+.update.lock/
+.registry-digest-*
+.upgrade-tested-*

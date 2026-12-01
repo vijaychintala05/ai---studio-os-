@@ -10,6 +10,8 @@
 /api/approvals
 /api/auth/2fa
 /api/auth/me
+/api/auth/passkey/status
+/api/auth/passkeys
 /api/auth/setup
 /api/books/attachments
 /api/books/bank-feed/{bank_id}
@@ -227,6 +229,7 @@
 /portal-api/deliverables
 /portal-api/deliverables/{record_id}/file
 /portal-api/me
+/portal-api/passkey/status
 /portal-api/ui/
 /portal-api/ui/{name}
 /sw.js

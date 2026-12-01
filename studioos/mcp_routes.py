@@ -67,8 +67,9 @@ class TokenIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     scope: str = Field(default='read', pattern='^(read|read_draft)$')
     days: int = Field(default=90, ge=1, le=365)
-    password: str = Field(min_length=1, max_length=200)
+    password: str = Field(default='', max_length=200)
     code: str | None = Field(default=None,min_length=6,max_length=40)
+    passkey: dict | None = None   # a fresh passkey answer instead of password and code
 
 
 def _token_out(t: ConnectorToken, owner: str | None = None) -> dict:
@@ -103,7 +104,7 @@ def create_token(v: TokenIn, request: Request, user: User = Depends(current_user
         raise HTTPException(403, 'Finish two-factor setup first')
     if v.scope == 'read_draft' and me.role == 'viewer':
         raise HTTPException(403, 'Viewers can only create read-only keys')
-    confirm_sensitive_action(db,me,request,v.password,v.code)
+    confirm_sensitive_action(db,me,request,v.password,v.code,v.passkey)
     active = db.scalar(select(func.count()).select_from(ConnectorToken).where(
         ConnectorToken.user_id == me.id, ConnectorToken.revoked_at.is_(None), ConnectorToken.expires_at > now())) or 0
     if active >= 5:

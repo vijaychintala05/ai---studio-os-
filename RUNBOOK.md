@@ -13,6 +13,7 @@ test copy first. Use the scripts in `ops/`; add `--test` to work on the test cop
 | See containers, newest backups and safety status | `ops/status.sh` |
 | Verified backup now (then a test restore) | `ops/backup-now.sh [label]` |
 | Upgrade to the version in `VERSION` (test copy first) | `ops/upgrade.sh --test`, then `ops/upgrade.sh` |
+| Update to the newest approved release (one click; see below) | `ops/update.sh` |
 | Go back to an earlier version | `ops/rollback.sh --to <version>` |
 | Refresh the test copy from the newest live backup (personal details masked) | `ops/make-test-copy.sh` |
 
@@ -83,3 +84,147 @@ full tests and the test-copy upgrade before a release.
 - Database back to a backup: `ops/rollback.sh --restore-db <file>`. The current database is renamed and kept, never deleted.
 - Forgot the owner's two-factor device: run the server-side recovery command (`python -m studioos.recover_admin --disable-2fa`), which is audited.
 - Attached files come back from the backup folder; the app only reads the NAS project folders and never changes them.
+
+## Updating on the MinisCloud NAS (the way StudioOS runs there today)
+The NAS is managed from its web screens: **Docker → Local Images** and **Compose → studioostest**. There is no Git folder or terminal
+involved, so this is the update to use. (The next section, "Update with one click", is only for a NAS where you can open a terminal.)
+
+**Releasing (Vijay, not an agent):** merge a pull request that raises `VERSION`, then on GitHub create a release with tag `v` + that
+version (for example `v0.29.0`). GitHub checks that the tag matches `VERSION` and that the tests passed, builds the image, and
+attaches **`studioos-app-0.29.0.tar`** and a `.sha256` file to the release. Nothing is built on your PC any more.
+
+**Updating:**
+1. **Back up first.** Copy the `backups` folder off the NAS. The new version may also update the database.
+2. **Download** `studioos-app-<version>.tar` from the GitHub release, to your PC. Copy it to the NAS folder `application sense os`.
+   Optional check: the `.sha256` file's code should match (Windows: `certutil -hashfile studioos-app-<version>.tar SHA256`).
+3. On the NAS: **Docker → Local Images → Import Image**, pick the file, and check that `studioos-app:<version>` appears.
+   **Keep the old image** until the new version has run well for a few days; it is your way back.
+4. **Change the version in your Compose file, without hand-editing it.** On your PC, with your saved copy of the Compose file:
+   `python ops/set-compose-version.py "D:\app\ai - workmanager\compose.minisforum-test.yaml" <version>`
+   It writes a new file next to it with only the image lines changed (app **and** backup), and prints no passwords or keys.
+   Open the new file, copy everything, and paste it over **Compose → studioostest**.
+   (Or just edit the two `image:` lines by hand.)
+5. **Save and redeploy.** If the log shows "Connection refused" once and then "Application startup complete", that is fine.
+6. **Check:** sign in, your earlier entries are there, **Settings → AI providers** works, and a new `.dump` file appears in `backups`
+   after about 10 minutes.
+
+**Going back:** paste the old Compose file (keep a copy) or set the image lines back to the old version, then **Save and redeploy**.
+`python ops/set-compose-version.py <file> <old version>` does this too.
+
+**Downloading from the image store instead of importing a file.** Checked on the real NAS (1 Dec): **Local Images → Pull the specified
+image** asks only for the image name; it has no username or password field. So it can download a **public** image but, as far as that
+screen shows, not a **private** one. The file from the GitHub release (**Import Image**) always works and is the safe default.
+
+**Decision (Vijay, 1 Dec): make the image public for about a month while the app settles, then make it private again.**
+What "public" means: anyone who finds the package name can download the image and read the application's code (Python files and the
+role-prompt text files). It contains **no passwords, keys or business data**: the build only takes `studioos/`, `agents/`, `VERSION` and
+the two requirements files (`.dockerignore` hides everything else), and your settings live in your Compose file, not in the image.
+Copies already downloaded cannot be taken back.
+1. After the first release builds (GitHub: your profile, **Packages**, `studioos-app`), open **Package settings → Danger Zone →
+   Change visibility → Public**. (The package starts Private; there is no way to set this from the workflow.)
+2. On the NAS: **Local Images → Pull the specified image**, type `ghcr.io/<your-github-name-in-lower-case>/studioos-app:<version>`, OK.
+3. On your PC: `python ops/set-compose-version.py <your compose file> <version> --registry ghcr.io/<your-github-name>/studioos-app`,
+   paste the new file over **Compose → studioostest**, **Save and redeploy**.
+4. **In about a month, set the package back to Private** (same screen, **Change visibility → Private**). Put the date in your calendar.
+   After that the NAS can no longer pull new versions, so go back to the file import steps above. Versions already on the NAS keep running.
+Not tried on MinisCloud.
+
+**Passkeys need HTTPS.** Browsers only allow passkeys on an `https://` address with a real name. `http://100.x.x.x:8001` or
+`http://192.168.1.9:8001` will not work for passkeys. See "Passkey sign-in" below; Tailscale can give the NAS an HTTPS name.
+
+## Update with one click (only for a NAS where you can open a terminal)
+This downloads the newest **approved** release from the private image store, tries it on the **test copy**, and only then (after you
+type YES) updates the **live** copy. It takes the verified backup first and switches back by itself if the new version does not start.
+Nothing updates by itself; no `latest` image; only a release that Vijay created is ever used.
+
+**How a release gets approved (Vijay, not an agent):**
+1. A pull request raises the number in the `VERSION` file. All checks must be green. Vijay merges it.
+2. Vijay creates the tag on `main`: GitHub, **Releases, Draft a new release**, tag `v` + the version (for example `v0.29.0`), Publish.
+3. GitHub builds the image from exactly that commit and publishes it as a **private** package (`.github/workflows/release-image.yml`).
+   It refuses if the tag does not match `VERSION`, if the checks had not passed, or if that version was already published.
+   Open the run's summary: it shows the **image fingerprint** and the commit. Also check the package is **Private**
+   (GitHub, your profile, Packages, `studioos-app`, Package settings).
+
+**One-time setup on the NAS** (Vijay; none of this has been tried on the real NAS):
+1. The StudioOS folder on the NAS must be a Git checkout that can read the private repository: add a **read-only deploy key**
+   (repository Settings, Deploy keys, leave "Allow write access" off) and set `origin` to the SSH address.
+2. Let the NAS download the private image: create a GitHub token that can **only read packages** (a classic token with `read:packages`),
+   then on the NAS run once `docker login ghcr.io -u <your-github-name>` and paste the token when asked. It is kept in Docker's own
+   credential store, never in a StudioOS file.
+3. In the live env file set `STUDIOOS_REGISTRY_IMAGE=ghcr.io/<your-github-name-in-lower-case>/studioos-app`
+   (and keep `BACKUP_PATH` and `FILES_PATH` set; the update refuses to run without them).
+4. The test copy (`.env.test`) must already exist (`ops/make-test-copy.sh`).
+
+**To update:** on the NAS, in the StudioOS folder, run `ops/update.sh`.
+- `ops/update.sh --check` only says whether a newer release exists.
+- It asks, tries the test copy, then asks again before the live copy. Look at the test copy in your browser in between.
+- `ops/update.sh --yes` skips the questions; the test copy still has to pass before the live copy is touched.
+- If the test copy fails, or you answer anything but YES, the live copy is not changed and the folder goes back to how it was.
+
+**From your iMac or Windows PC instead** (optional): copy `ops/one-click/Update StudioOS.command` (iMac) or `Update StudioOS.bat`
+(Windows) to your desktop, create the settings file the top of that file describes (`NAS_HOST`, `NAS_USER`, `NAS_DIR`; no password,
+use an SSH key), and double-click it. It only connects to the NAS and runs `ops/update.sh` there. Not tried on a real Windows PC yet.
+
+**To go back to the previous version:** `ops/rollback.sh --to <old version>` (code only, keeps all data). The earlier image must still
+be on the NAS, so **never run `docker image prune -a` or `docker system prune -a`** there. `ops/rollback.sh --restore-db <backup>`
+also puts the database back, keeping the current one under a new name.
+
+**What can go wrong, in plain words:**
+- *"Could not download ..."*: the NAS is not signed in to the image store (setup step 2) or the token expired; make a new read-only token.
+- *"not built from the files in this folder"*: the downloaded image does not belong to the release the folder is on. Nothing was changed. Do not use it; tell the developer.
+- *"files ... were edited by hand"*: someone changed a tracked file in the StudioOS folder. Put it back (`git status` shows which), then run again.
+- *"Another update seems to be running"*: delete the `.update.lock` folder only if you are sure none is.
+
+## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
+Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
+1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).
+   In the live env file set `STUDIOOS_WEBAUTHN_RP_ID` to that name **without** `https://`, and `STUDIOOS_WEBAUTHN_ORIGINS` to the full `https://…` address.
+   **Passkeys are tied to this name. If the name changes later, every passkey stops working**, and each person must add new ones.
+2. Leave both settings empty to keep passkeys off (the sign-in button is then hidden).
+3. Restart, then each person opens **My account → Passkeys** and adds one on each phone or computer, plus a spare.
+4. Passkeys only work on the real address. They do not work on an IP address or over plain `http://`.
+5. **Sign-in links (Team screen, Admin only).** **Sign-in link** makes a one-time link for a person. They open it on their own phone or
+   computer and create a passkey, with no password. **Lost device** makes a recovery link: when it is used, all their old passkeys stop
+   working and they are signed out everywhere. A link works once, expires in 24 hours, and a new link cancels the older one. Give it to
+   them in person or by phone, not in a group chat. The Admin can also add a person with **no password** through the API (leave
+   `password` out); the answer carries their first link.
+6. **If the owner (Admin) is locked out,** on the server run (like the other `python -m studioos.…` commands, inside the app container):
+   `python -m studioos.passkey_recover --user admin --reason "lost phone"`
+   It prints a one-time link and writes the event to the audit history. Practise this on the **test copy** before you ever need it.
+7. Test copies delete every passkey and link when they are made, so nobody can sign in to a test copy with a live passkey.
+8. **Confirming sensitive actions.** Where StudioOS asks for your password (and a code), a person who has a passkey sees
+   **Confirm with my passkey instead**. It covers: creating an AI connector key, setting up or turning off two-factor login,
+   replacing recovery codes, and adding another passkey. The password way still works. (Money approvals never asked for a
+   password; they keep their two-person rule unchanged.)
+9. **Admin two-factor rule:** with `STUDIOOS_REQUIRE_ADMIN_2FA=true` the Admin still has to set up an authenticator app, even when
+   signing in with a passkey. Changing that so a passkey counts is part of the step that turns passwords off.
+10. **Clients (portal):** on the project's **Client portal → Setup** tab each person has **Sign-in link** and **Lost device**. The client opens
+    the link on their own phone or computer (on their own project address) and creates a passkey. A client passkey works only on that
+    one project's address. Needs the portal domain from the "Client portal" section above; the link is a normal `https://` address.
+
+## Switching passwords off (staff and clients)
+Do this only when Vijay says so. Two separate switches in the live env file, both `false` until then:
+- `STUDIOOS_PASSWORDLESS=true` — staff can sign in only with a passkey. Passwords, "forgot password" and "change password" stop working;
+  the add-person form drops its password box and makes a one-time link instead. The Admin no longer needs an authenticator app.
+- `STUDIOOS_PORTAL_PASSWORDLESS=true` — clients can sign in only with a passkey. Emailed or texted codes stop working.
+
+**Before you switch:**
+1. Every active staff member (the Admin too) needs **2** passkeys; every client on a switched-on portal needs **1**.
+   Check: `python -m studioos.passkey_preflight` (lists each person who would be locked out; changes nothing).
+2. Make sure `STUDIOOS_WEBAUTHN_RP_ID` / `STUDIOOS_WEBAUTHN_ORIGINS` are set (staff) and `STUDIOOS_PORTAL_DOMAIN` (clients).
+3. **Recovery drill on the test copy first** (the test copy has `STUDIOOS_PASSWORDLESS=false`, because test copies delete all passkeys):
+   run `python -m studioos.passkey_recover --user admin`, open the link on a spare device, create a passkey, sign in with it.
+   Do not switch the live copy until this has worked once. Also try **Lost device** for one test person.
+4. Real-device check: an Android phone, a Windows PC, an iPhone and an iMac each create a passkey and sign in; also sign in on a PC or
+   iMac using the phone's passkey (the "use my phone" QR code).
+5. Take the usual verified backup (`ops/backup-now.sh`).
+
+**Switching:** set the flag to `true`, then restart (`ops/start.sh`). StudioOS repeats the pre-flight check at start-up and refuses to
+start, naming the people, if anyone would be locked out. After it has started once, a person added later is not checked again; give
+them a sign-in link as usual.
+
+**Going back (rollback):** set the flag to `false` and restart. Anyone who still has a password can sign in with it again; accounts
+made with no password need a sign-in link first. Passkeys stay registered.
+
+**If the Admin is locked out:** on the server run `python -m studioos.passkey_recover --user admin`, as in the section above.
+Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.
