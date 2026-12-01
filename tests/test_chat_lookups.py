@@ -22,7 +22,7 @@ def test_lookup_definitions_and_dispatch_are_read_only_and_role_scoped(admin, ai
     with SessionLocal() as db:
         user = db.get(User, staff)
         names = {tool['function']['name'] for tool in chat_lookups.definitions(user)}
-    assert names == set(chat_lookups.READ_TOOLS) - {'get_budget_summary'}
+    assert names == set(chat_lookups.READ_TOOLS) - {'get_budget_summary', 'calculate_financial_figures'}
     masker = Masker(('Asha Made Up', 'Ravi Not Real'))
     result = chat_lookups.run(staff, 'list_projects', '{}', masker)
     assert 'Fictional Lake House' in result

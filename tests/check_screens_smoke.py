@@ -208,6 +208,27 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
             thread.join(timeout=5)
 
 
+def test_chat_financial_reply_shows_verified_figures_and_source(admin, browser, ai, monkeypatch):
+    make_records(admin)
+    use_provider(monkeypatch, ProviderBody(
+        groq_delta('{"intent":"query_budget","data":{"project":"Fictional Lake House"}}'),
+        {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}, '[DONE]',
+    ))
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('Could you give me the approved budget for Fictional Lake House?')
+        page.locator('#chatSend').click()
+        card = page.get_by_role('region', name='Verified figures')
+        expect(card.get_by_text('Fictional Lake House', exact=True)).to_be_visible()
+        expect(card.get_by_text('₹7,50,000', exact=True).first).to_be_visible()
+        expect(card.get_by_role('button', name='Project budgets and posted Books entries')).to_have_attribute(
+            'data-view', 'projects')
+        page.reload()
+        expect(card).to_be_visible()
+        assert not screen.errors
+
+
 @pytest.mark.parametrize('role', ROLES)
 def test_role_navigation_screens_load(admin, browser, role):
     finance_setup(admin)

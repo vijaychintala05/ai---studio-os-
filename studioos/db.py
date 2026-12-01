@@ -378,6 +378,12 @@ class ChatRevision(Base):
     new_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
     session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), index=True)
 
+class ChatFigureSnapshot(Base):
+    """Display values and sources that accompanied a verified chat reply."""
+    __tablename__ = 'chat_figure_snapshots'
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    payload: Mapped[list[dict]] = mapped_column(JSON)
+
 class ContextSummary(Base):
     """A derived digest, not the authoritative record."""
     __tablename__ = 'context_summaries'

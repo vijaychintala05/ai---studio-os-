@@ -706,6 +706,7 @@ UPDATE chat_messages SET content = '[masked message ' || id || ']';
 UPDATE context_summaries SET summary = '[masked summary ' || id || ']';
 DO $feedback$ BEGIN
   IF to_regclass('public.chat_feedback') IS NOT NULL THEN UPDATE chat_feedback SET reason = ''; END IF;
+  IF to_regclass('public.chat_figure_snapshots') IS NOT NULL THEN DELETE FROM chat_figure_snapshots; END IF;
 END $feedback$;
 UPDATE new_type_inbox SET raw_payload = jsonb_build_object('text', '[masked source ' || id || ']');
 -- 3. Accounts: only the Admin can sign in, with the TEST password; no sessions; no two-factor.

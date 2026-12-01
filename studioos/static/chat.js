@@ -201,7 +201,21 @@ function cxMessage(m, i, lastCardIndex) {
     ).join('')}</div>` : '';
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
-    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
+    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
+}
+
+function cxFigures(figures) {
+  return (figures || []).filter(card => card.rows?.length).map(card => {
+    const from = card.source || {};
+    const source = ['projects', 'books'].includes(from.view)
+      ? `<button type="button" class="cx-link" data-view="${from.view}">${esc(from.label)}</button>`
+      : '';
+    return `<section class="cx-figures" aria-label="Verified figures">
+      <strong>${esc(card.title)}</strong>
+      <dl>${card.rows.map(row => `<div><dt>${esc(row.label)}</dt><dd>${esc(row.value)}</dd></div>`).join('')}</dl>
+      ${card.note ? `<p class="cx-fine">${esc(card.note)}</p>` : ''}${source}
+    </section>`;
+  }).join('');
 }
 
 /* Buttons that chat offers: a PDF, a message link the person presses themselves, or a settings screen. The address is checked
@@ -597,7 +611,7 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
-  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
+  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
 async function cxSaveFeedback(message, rating, reason) {
@@ -756,7 +770,7 @@ async function reloadCard() {
 async function openSession(id) {
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
-  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
+  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
   state.feedbackFor = null;
   state.chatRevision = null;

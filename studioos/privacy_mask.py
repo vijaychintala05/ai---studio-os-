@@ -50,6 +50,10 @@ class Masker:
             self.to_real[ph] = real
         return self._seen[key]
 
+    def amount_reference(self, displayed: str) -> str:
+        """Mask a complete backend figure, including its unit and any sign."""
+        return self._placeholder('AMOUNT', displayed) if self.enabled else displayed
+
     def mask(self, text: str) -> str:
         if not self.enabled or not text:
             return text or ''

@@ -53,6 +53,7 @@ def run(body, tools, access, masker, ask, decode):
     request = {key: val for key, val in body.items() if key != 'response_format'}
     request.update(tools=tools, tool_choice='auto', parallel_tool_calls=False)
     seen_ids = set()
+    figures = []
     for number in range(rounds):
         access.check()
         message = ask({**request, 'messages': messages})
@@ -68,13 +69,22 @@ def run(body, tools, access, masker, ask, decode):
             if number and reply['intent'] != 'answer':
                 # A stored note or file name must not be able to create a draft.
                 raise ValueError('The AI could not finish the lookup as an answer.')
+            if figures:
+                # The calculation is authoritative even if the model invents
+                # a different total or leaves a figure out of its prose.
+                distinct = []
+                for figure in figures:
+                    if figure not in distinct:
+                        distinct.append(figure)
+                return {'intent': 'answer', 'reply': '\n\n'.join(figure.sentence() for figure in distinct),
+                        'data': {}, 'figures': [figure.card() for figure in distinct]}
             return reply
         ident, name, arguments = _tool_call(calls, names, seen_ids)
         if number + 1 == rounds:
             break
         seen_ids.add(ident)
         encoded = json.dumps(arguments, ensure_ascii=False, separators=(',', ':'))
-        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access)
+        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access, figures=figures)
         # Echo only the call shape the provider needs, with sensitive details masked
         # again. Never carry its other fields or raw prose into another round.
         safe_args = {masker.mask(key): masker.mask_values(value) for key, value in arguments.items()}

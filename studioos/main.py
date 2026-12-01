@@ -19,7 +19,7 @@ from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
-                 Document, Audit, ChatFeedback, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
+                 Document, Audit, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
                  ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
                  ProjectMember, LoginAttempt)
@@ -925,6 +925,8 @@ def finish_chat(db,session,reply:dict):
     db.add(message)
     db.flush()
     reply['message_id'] = message.id
+    if reply.get('figures'):
+        db.add(ChatFigureSnapshot(message_id=message.id, payload=reply['figures']))
     if db.info.get('source_message_id'):
         reply['user_message_id'] = db.info['source_message_id']
     old = db.info.get('chat_revision')
@@ -963,14 +965,27 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     feedback = {row.message_id: {'rating': row.rating, 'reason': row.reason} for row in db.scalars(
         select(ChatFeedback).join(ChatMessage, ChatFeedback.message_id == ChatMessage.id)
         .where(ChatFeedback.user_id == user.id, ChatMessage.session_id == session.id))}
+    figures = {}
+    protected = set()
+    snapshot_rows = (select(ChatFigureSnapshot.message_id)
+                     .join(ChatMessage, ChatFigureSnapshot.message_id == ChatMessage.id)
+                     .where(ChatMessage.user_id == user.id, ChatMessage.session_id == session.id))
+    if user.role in FINANCE_READ:
+        figures = dict(db.execute(snapshot_rows.add_columns(ChatFigureSnapshot.payload)).all())
+    else:
+        protected = set(db.scalars(snapshot_rows))
     superseded = superseded_ids(db, session.id)
     latest = next((m for m in reversed(entries) if m.id not in superseded), None)
     suggestions = next_questions(user, {'message_id': latest.id, 'reply': latest.content,
                                         'preview': card, 'build_request': request, 'holding_item': held}) \
-        if latest is not None and latest.speaker == 'assistant' else []
-    return {'messages':[{'id':m.id,'speaker':m.speaker,'content':split_links(m.content)[0],
-                         'links':split_links(m.content)[1],'created_at':m.created_at.isoformat(),
+        if latest is not None and latest.speaker == 'assistant' and latest.id not in protected else []
+    return {'messages':[{'id':m.id,'speaker':m.speaker,
+                         'content': ('Financial figures are no longer available to your role.'
+                                     if m.id in protected else split_links(m.content)[0]),
+                         'links':[] if m.id in protected else split_links(m.content)[1],
+                         'created_at':m.created_at.isoformat(),
                          'feedback':feedback.get(m.id),
+                         'figures':figures.get(m.id),
                          'superseded':m.id in superseded,
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
             'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
@@ -994,7 +1009,7 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None):
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -1005,6 +1020,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
         obj['preview']=ticket_view(db, db.get(User, session.user_id), ticket)
     if item:obj['item_id']=item.id
     if links:obj['links']=links
+    if figures:obj['figures']=figures
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
     user=db.get(User,session.user_id)
@@ -1375,6 +1391,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             extracted = {'intent': bare, 'data': {}}
             intent = bare
         else:
+            if extracted.get('figures'):
+                return _preview_reply(db, session, extracted['reply'], figures=extracted['figures'])
             return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE)
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
@@ -1407,6 +1425,18 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     questions=list(extracted.get('questions') or [])
     data=sanitize_ai_data(intent,extracted.get('data',{}))
     authorize_intent(user,intent)
+    if intent == 'query_budget':
+        from .chat_figures import calculate
+        from .mcp_protocol import ToolError
+
+        project = extracted.get('data', {}).get('project')
+        if not isinstance(project, str) or not project.strip():
+            project = project_match(msg, projects)
+        try:
+            result = calculate(db, user, {'kind': 'budget', 'project': project})
+        except ToolError:
+            return _preview_reply(db, session, 'No matching projects or budgets found.')
+        return _preview_reply(db, session, result.sentence(), figures=[result.card()])
     if intent not in ITEM_TYPES:
         response=_preview_reply(db,session,handle_query(intent,data,db,user))
         if questions:response['questions']=questions
