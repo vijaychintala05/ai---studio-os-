@@ -39,6 +39,7 @@
         <div id="otpField" hidden><label for="loginOtp">Two-factor code</label><input id="loginOtp" name="otp" type="text" autocomplete="one-time-code" maxlength="40" placeholder="6-digit code, or a recovery code" /></div>
         <div class="auth-error" id="loginError" role="alert"></div>
         <button type="submit" class="btn btn-primary auth-submit">Sign in securely <span>→</span></button>
+        <button type="button" class="btn btn-secondary" id="passkeyLogin" hidden>Sign in with a passkey</button>
         <button type="button" class="btn btn-secondary" id="forgotOpen">Forgot password?</button>
       </form>
       <form id="setupForm" autocomplete="on" hidden>
@@ -146,6 +147,7 @@
   </aside>
   <script src="/static/interaction.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/passkey.js"></script>
   <script src="/static/forms.js"></script>
   <script src="/static/icons.js"></script>
   <script src="/static/chat.js"></script>

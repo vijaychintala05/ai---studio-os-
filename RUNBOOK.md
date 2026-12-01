@@ -83,3 +83,15 @@ full tests and the test-copy upgrade before a release.
 - Database back to a backup: `ops/rollback.sh --restore-db <file>`. The current database is renamed and kept, never deleted.
 - Forgot the owner's two-factor device: run the server-side recovery command (`python -m studioos.recover_admin --disable-2fa`), which is audited.
 - Attached files come back from the backup folder; the app only reads the NAS project folders and never changes them.
+
+## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
+Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
+1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).
+   In the live env file set `STUDIOOS_WEBAUTHN_RP_ID` to that name **without** `https://`, and `STUDIOOS_WEBAUTHN_ORIGINS` to the full `https://…` address.
+   **Passkeys are tied to this name. If the name changes later, every passkey stops working**, and each person must add new ones.
+2. Leave both settings empty to keep passkeys off (the sign-in button is then hidden).
+3. Restart, then each person opens **My account → Passkeys** and adds one on each phone or computer, plus a spare.
+4. Passkeys only work on the real address. They do not work on an IP address or over plain `http://`.
+5. Not built yet (later pull requests): Admin-made sign-in links for people with no password, the server recovery command,
+   passkey confirmation for money actions, the client portal, and turning passwords off.
+Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.
