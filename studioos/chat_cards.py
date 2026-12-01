@@ -2,7 +2,7 @@
 import datetime as dt
 import re
 
-from .chat_card_words import label
+from .chat_card_words import figure_label, label
 from .work_rules_core import CLOSED_TASK_STATUSES
 
 MAX_DEPTH = 5
@@ -133,7 +133,7 @@ def build(result):
             {'type': 'Text', 'text': '/v0'}, {'type': 'Chart', 'text': '/v0', 'series': series},
         ]}, 'dataModel': data})]
     if result['mode'] == 'figure':
-        return [_card(translated_title, [(item['label'], item['value']) for item in result['figures']], language=language)]
+        return [_card(translated_title, [(figure_label(language, item['label']), item['value']) for item in result['figures']], language=language)]
     base = result['base']
     view = VIEWS.get(base, 'universal')
     labels = result['column_labels']

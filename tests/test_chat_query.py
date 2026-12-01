@@ -276,3 +276,27 @@ def test_invoice_sum_is_backend_verified_to_the_paise(admin, monkeypatch):
             'type': 'system.invoice', 'aggregate': 'sum', 'sum_field': 'total',
         })
     assert result['figures'][0]['value'] == '₹118.00'
+
+
+@pytest.mark.parametrize(('prompt', 'open_label'), [
+    ('मेरे प्रोजेक्ट दिखाओ।', 'खोलें'),
+    ('నా ప్రాజెక్టులు చూపించండి', 'తెరవండి'),
+    ('Mere projects dikhao!', 'Kholein'),
+])
+def test_localized_project_lookup_preserves_record_values(admin, monkeypatch, prompt, open_label):
+    from tests.conftest import approved_form
+
+    assert approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Hill Annex'}).status_code == 200
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    reply = ask(admin, prompt)
+    values = list(reply['record_cards'][0]['dataModel'].values())
+    assert 'Fictional Hill Annex' in values and open_label in values
+
+
+def test_localized_invoice_request_does_not_expose_finance_to_site_staff(admin, monkeypatch):
+    add_user(admin, 'fictional.locale.site', 'site_engineer')
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    with client_for('fictional.locale.site') as site:
+        reply = ask(site, 'ఇన్వాయిస్‌లు చూపించండి')
+    assert reply['reply'] == chat_query.denied('te')
+    assert 'record_cards' not in reply

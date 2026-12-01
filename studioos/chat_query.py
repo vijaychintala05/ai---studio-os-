@@ -7,7 +7,7 @@ import re
 from sqlalchemy import select
 
 from . import chat_query_records, graph_core as graph, graph_query, universal_engine, views_core
-from .chat_card_words import label
+from .chat_card_words import figure_label, label
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .db import Document, Party, Project, Task, User
 from .mcp_protocol import Tool
@@ -26,6 +26,23 @@ READ_ALIASES = {
     'suppliers': 'system.supplier', 'vendors': 'system.supplier', 'documents': 'system.document',
     'site updates': 'system.site_update', 'site reports': 'system.site_update', 'task comments': 'system.task_comment',
     'invoices': 'system.invoice', 'sales invoices': 'system.invoice', 'supplier payments': 'system.payment',
+}
+LOCAL_READ_REQUESTS = {
+    'hi': {
+        'मेरे प्रोजेक्ट दिखाओ': 'system.project', 'काम दिखाओ': 'system.task',
+        'फ़ाइलें दिखाओ': 'system.document', 'चालान दिखाओ': 'system.invoice',
+        'साइट की जानकारी दिखाओ': 'system.site_update', 'लंबित अनुरोध दिखाओ': 'system.approval',
+    },
+    'te': {
+        'నా ప్రాజెక్టులు చూపించండి': 'system.project', 'పనులు చూపించండి': 'system.task',
+        'ఫైళ్లు చూపించండి': 'system.document', 'ఇన్వాయిస్‌లు చూపించండి': 'system.invoice',
+        'సైట్ సమాచారం చూపించండి': 'system.site_update', 'పెండింగ్ అభ్యర్థనలు చూపించండి': 'system.approval',
+    },
+    'hinglish': {
+        'mere projects dikhao': 'system.project', 'tasks dikhao': 'system.task',
+        'files dikhao': 'system.document', 'invoices dikhao': 'system.invoice',
+        'site updates dikhao': 'system.site_update', 'pending approvals dikhao': 'system.approval',
+    },
 }
 PAY_FIELD = re.compile(r'(?:^|_)(?:salary|salaries|payroll|wage|wages)(?:_|$)')
 DENIED = 'I could not find matching records you can see. Check the lookup details and try again.'
@@ -216,7 +233,10 @@ def my_tasks(text, project=None):
     return None
 
 def simple_request(text):
-    text = text.strip().casefold()
+    text = text.strip().casefold().rstrip('.?!।').strip()
+    for language, requests in LOCAL_READ_REQUESTS.items():
+        if text in requests:
+            return {'type': requests[text], 'language': language}
     request = re.fullmatch(r'(?:show|review|open) ticket #?([1-9][0-9]{0,17})[.!?]*', text)
     if request:
         return {'type': 'system.approval', 'filters': [
@@ -245,7 +265,7 @@ def reply(result):
     if result['mode'] == 'grouped':
         return '\n'.join(f"{row['group'][0]}: {row['values'][0]}" for row in result['rows'])
     if result['mode'] == 'figure':
-        return '\n'.join(f"{label(language, figure['label'])}: {figure['value']}" for figure in result['figures'])
+        return '\n'.join(f"{figure_label(language, figure['label'])}: {figure['value']}" for figure in result['figures'])
     lines = [summary(result)]
     labels = result['column_labels']
     for row in result['rows']:
