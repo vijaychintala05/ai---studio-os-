@@ -1294,13 +1294,20 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
                                 ontology=ontology)
     except Exception as error:
-        return _preview_reply(db,session,f'AI provider error: {str(error)[:300]}. No business record changed.')
+        from .providers import friendly_ai_error
+        return _preview_reply(db,session,f'AI provider error: {friendly_ai_error(error)} No business record changed.')
     intent=extracted.get('intent','unknown')
     if intent == 'answer':
         from . import chat_converse
         if not chat_converse.enabled():
             return _preview_reply(db, session, 'I could not turn that into a StudioOS action. No business record changed.')
-        return _preview_reply(db, session, str(extracted.get('reply') or '') + chat_converse.NOTE)
+        bare = chat_converse.bare_create_intent(original.content)
+        if bare and not extracted.get('items'):
+            # "create a project" with no details: start the draft and let StudioOS ask for the missing details.
+            extracted = {'intent': bare, 'data': {}}
+            intent = bare
+        else:
+            return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE)
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
         ai_action = run_ai_action(
