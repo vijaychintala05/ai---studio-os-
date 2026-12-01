@@ -128,7 +128,7 @@ class RecordedResponse:
 def _check_prompt(request, role, message):
     # Inspect only the body. Never inspect or print credentials or provider responses.
     payload = json.loads(request.data)
-    prompt = '\n'.join(part['content'] for part in payload['messages'])
+    prompt = '\n'.join(part['content'] for part in payload['messages'] if isinstance(part.get('content'), str))
     if any(name in prompt for name in CLIENTS):
         raise AssertionError('a fictional client name reached the provider')
     if '7,50,000' in prompt or '750000' in prompt:
@@ -147,6 +147,7 @@ def evaluate(case, people, ids, *, live=False):
         before, tickets_before = _state()
         issues = []
         calls = 0
+        looked_up = False
         recording = turn['recording']
         if recording and 'ref' in recording:
             recording = dict(recording)
@@ -155,8 +156,10 @@ def evaluate(case, people, ids, *, live=False):
         upstream = providers.request.urlopen
 
         def checked_transport(request, **kwargs):
-            nonlocal calls
+            nonlocal calls, looked_up
             calls += 1
+            messages = json.loads(request.data)['messages']
+            looked_up = looked_up or any(part.get('role') == 'tool' for part in messages)
             try:
                 _check_prompt(request, role, turn['message'])
             except AssertionError as error:
@@ -178,6 +181,8 @@ def evaluate(case, people, ids, *, live=False):
         actual = _outcome(response.status_code, reply)
         if not live and calls != int(recording is not None):
             issues.append(f'expected {int(recording is not None)} model calls, got {calls}')
+        if turn.get('require_lookup') and not looked_up:
+            issues.append('the provider did not complete a StudioOS lookup')
         if reply.get('changed') or reply.get('build_request') or reply.get('holding_item'):
             issues.append('unexpected business change or intake')
         after, tickets_after = _state()

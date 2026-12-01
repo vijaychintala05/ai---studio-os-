@@ -72,8 +72,23 @@ async def _events(response):
         yield '\n'.join(data)
 
 
+def _append_lookup_delta(event, calls):
+    choice = next(iter(event.get('choices', [])), {})
+    for call in choice.get('delta', {}).get('tool_calls') or []:
+        if call.get('index', 0) != 0:
+            raise ValueError('The AI must request one lookup at a time.')
+        current = calls.setdefault(0, {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
+        current['id'] += call.get('id') or ''
+        current['type'] = call.get('type') or current['type']
+        for field in ('name', 'arguments'):
+            current['function'][field] += (call.get('function') or {}).get(field) or ''
+        if sum(map(len, (current['id'], *current['function'].values()))) > 3000:
+            raise ValueError('The AI sent too many lookup details.')
+
+
 async def read_stream(provider, url, headers, body, preview):
     raw, usage = '', {}
+    calls = {}
     completed = False
     with anyio.fail_after(60):
         async with httpx.AsyncClient(timeout=25) as client:
@@ -89,14 +104,20 @@ async def read_stream(provider, url, headers, body, preview):
                         raise RuntimeError('The AI provider stopped before finishing its reply')
                     text, terminal = _chunk(provider, event, usage)
                     completed = completed or terminal
+                    if body.get('tools'):
+                        _append_lookup_delta(event, calls)
+                        if calls:
+                            await preview('')
                     if text:
                         raw += text
                         if len(raw) > 100_000:
                             raise ValueError('AI reply exceeded the size limit')
-                        await preview(raw)
+                        if not calls:
+                            await preview(raw)
     if not completed:
         raise RuntimeError('The AI provider closed the stream before finishing its reply')
-    return raw, _usage(provider, usage)
+    message = {'content': raw, 'tool_calls': list(calls.values())} if body.get('tools') else raw
+    return message, _usage(provider, usage)
 
 
 def answer_preview(raw, masker):

@@ -1,4 +1,5 @@
 """Run the fictional chat quality cases against Groq with the operator's own configuration."""
+from argparse import ArgumentParser
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 import os
@@ -9,6 +10,10 @@ RATES = ('STUDIOOS_INPUT_USD_PER_1M', 'STUDIOOS_OUTPUT_USD_PER_1M', 'STUDIOOS_DA
 
 
 def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--lookup-smoke', action='store_true',
+                        help='Run one fictional records question and require a provider lookup.')
+    args = parser.parse_args()
     config = {key: os.environ.get(key, '') for key in (
         'GROQ_API_KEY', 'GROQ_MODEL', 'STUDIOOS_RATE_MODEL', *RATES,
     )}
@@ -41,7 +46,7 @@ def main():
     with TemporaryDirectory(prefix='studioos-chat-eval-') as directory:
         os.chdir(directory)
         try:
-            return _score()
+            return _score(lookup_smoke=args.lookup_smoke)
         finally:
             from studioos.db import engine
 
@@ -49,13 +54,19 @@ def main():
             os.chdir(previous)
 
 
-def _score():
+def _score(*, lookup_smoke=False):
     from tests.chat_eval.replay import cases, evaluate, fictional_app
 
     passed = Counter()
     total = Counter()
+    selected = cases()
+    if lookup_smoke:
+        selected = [{'id': 'groq-lookup-smoke', 'locale': 'en', 'role': 'admin', 'turns': [{
+            'message': 'Look up the projects I can see and tell me which ones have work left.',
+            'expected': 'answers', 'recording': None, 'require_lookup': True,
+        }]}]
     with fictional_app() as (people, ids):
-        for case in cases():
+        for case in selected:
             locale = case['locale']
             for number, (expected, actual, issues) in enumerate(evaluate(case, people, ids, live=True), 1):
                 total[locale] += 1

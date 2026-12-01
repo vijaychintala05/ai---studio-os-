@@ -1347,11 +1347,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if stream is not None:
                 stream_options = {'stream': stream, 'preview_answer': records is not None
                                   and not chat_converse.bare_create_intent(original.content)}
+            lookup_options = {}
+            if records is not None:
+                lookup_options = {'lookup_identity': (user.id, user.role),
+                                  'lookup_projects': None if allowed is None else sorted(allowed)}
             extracted = extract(msg, projects, provider, records=records,
                                 context=context_for_model(db, sid, exclude=db.info.get('chat_revision', ()))
                                 if finance and allowed is None else None,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
-                                ontology=ontology, **stream_options)
+                                ontology=ontology, **lookup_options, **stream_options)
             if stream is not None:
                 stream.check()
     except Exception as error:

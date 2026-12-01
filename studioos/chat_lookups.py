@@ -1,9 +1,14 @@
 """The in-app assistant's allowlist of permission-checked MCP read tools."""
 import json
+from dataclasses import dataclass
+
+from sqlalchemy import select
 
 from . import mcp_protocol as protocol
-from .db import SessionLocal, User
+from .access import visible_project_ids
+from .db import Party, Project, SessionLocal, User
 from .mcp_routes import TOOLS, WRITE_TOOLS
+from .party_access import visible_party_ids
 from .security import FINANCE_READ
 
 READ_TOOLS = (
@@ -12,6 +17,21 @@ READ_TOOLS = (
 )
 MAX_ARGUMENT_BYTES = 1200
 MAX_RESULT_BYTES = 14_000
+
+
+@dataclass(frozen=True)
+class LookupAccess:
+    user_id: int
+    role: str
+    projects: frozenset[int] | None
+
+    def verify(self, db, user):
+        if user is None or not user.active or user.role != self.role or visible_project_ids(db, user) != self.projects:
+            raise RuntimeError('Your access changed while StudioOS was looking things up. Ask again.')
+
+    def check(self):
+        with SessionLocal() as db:
+            self.verify(db, db.get(User, self.user_id))
 
 
 def _available(name, user):
@@ -32,10 +52,24 @@ def definitions(user):
     }} for tool in tools if tool]
 
 
-def run(user_id, name, arguments, masker):
+def _remember_clients(db, user, masker):
+    allowed = visible_project_ids(db, user)
+    projects = select(Project.client).where(Project.deleted_at.is_(None))
+    if allowed is not None:
+        projects = projects.where(Project.id.in_(allowed))
+    parties = select(Party.name).where(Party.deleted_at.is_(None), Party.kind.in_(('client', 'customer', 'both')))
+    visible = visible_party_ids(db, user, allowed)
+    if visible is not None:
+        parties = parties.where(Party.id.in_(visible))
+    masker.remember_clients([*db.scalars(projects), *db.scalars(parties)])
+
+
+def run(user_id, name, arguments, masker, *, access=None):
     """Resolve the current role and project access on each lookup."""
     with SessionLocal() as db:
         user = db.get(User, user_id)
+        if access is not None:
+            access.verify(db, user)
         if user is None or not user.active:
             return '{"error":"This account no longer has access."}'
         tool = _available(name, user)
@@ -54,6 +88,7 @@ def run(user_id, name, arguments, masker):
         if db.new or db.dirty or db.deleted:
             db.rollback()
             raise RuntimeError('A read-only lookup tried to change records.')
+        _remember_clients(db, user, masker)
         data = result.get('structuredContent')
         if not isinstance(data, dict) or result.get('isError'):
             return '{"error":"The lookup did not provide records."}'

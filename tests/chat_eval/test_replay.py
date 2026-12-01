@@ -19,6 +19,7 @@ def fictional_chat(tmp_path_factory):
             'STUDIOOS_ENV': 'test',
             'STUDIOOS_ALLOW_LIVE_AI': 'true',
             'STUDIOOS_CHAT_CONVERSATION': 'true',
+            'STUDIOOS_CHAT_TOOLS': 'false',  # The original recordings describe the fallback path.
             'STUDIOOS_AI_USAGE_DB': str(ledger),
         }.items():
             env.setenv(key, value)

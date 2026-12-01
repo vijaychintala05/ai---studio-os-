@@ -1,0 +1,88 @@
+"""Bounded provider rounds for reading StudioOS records."""
+import json
+import os
+import re
+
+from . import chat_lookups
+
+MODELS = frozenset({'openai/gpt-oss-120b'})
+MAX_ROUNDS = 8
+LIMIT_REPLY = 'I reached the lookup limit. Try asking about one project or using a narrower question.'
+
+
+def enabled(provider, model):
+    return (provider == 'groq' and model in MODELS
+            and os.getenv('STUDIOOS_CHAT_TOOLS', 'true').strip().casefold() == 'true')
+
+
+def _round_limit():
+    raw = os.getenv('STUDIOOS_MAX_TOOL_ROUNDS', '4').strip()
+    if not re.fullmatch(r'[1-8]', raw):
+        raise RuntimeError(f'The chat lookup limit must be a whole number from 1 to {MAX_ROUNDS}.')
+    return int(raw)
+
+
+def _tool_call(calls, names, seen_ids):
+    if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
+        raise ValueError('The AI must request one lookup at a time.')
+    call = calls[0]
+    ident, function = call.get('id'), call.get('function')
+    if (call.get('type') != 'function' or not isinstance(ident, str)
+            or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', ident) or ident in seen_ids
+            or not isinstance(function, dict)):
+        raise ValueError('The AI sent an invalid lookup request.')
+    name, arguments = function.get('name'), function.get('arguments')
+    if not isinstance(name, str) or name not in names:
+        raise ValueError('That lookup is unavailable.')
+    if not isinstance(arguments, str) or len(arguments.encode()) > chat_lookups.MAX_ARGUMENT_BYTES:
+        raise ValueError('The AI sent invalid lookup details.')
+    try:
+        args = json.loads(arguments)
+    except ValueError:
+        raise ValueError('The AI sent invalid lookup details.') from None
+    if not isinstance(args, dict):
+        raise ValueError('The AI sent invalid lookup details.')
+    return ident, name, args
+
+
+def run(body, tools, access, masker, ask, decode):
+    """Send at most the configured number of metered model requests."""
+    rounds = _round_limit()
+    names = {tool['function']['name'] for tool in tools}
+    messages = list(body['messages'])
+    request = {key: val for key, val in body.items() if key != 'response_format'}
+    request.update(tools=tools, tool_choice='auto', parallel_tool_calls=False)
+    seen_ids = set()
+    for number in range(rounds):
+        access.check()
+        message = ask({**request, 'messages': messages})
+        access.check()
+        if not isinstance(message, dict):
+            raise ValueError('The AI sent an invalid chat reply.')
+        calls = message.get('tool_calls')
+        if not calls:
+            content = message.get('content')
+            if not isinstance(content, str):
+                raise ValueError('The AI did not return an answer.')
+            reply = decode(content)
+            if number and reply['intent'] != 'answer':
+                # A stored note or file name must not be able to create a draft.
+                raise ValueError('The AI could not finish the lookup as an answer.')
+            return reply
+        ident, name, arguments = _tool_call(calls, names, seen_ids)
+        if number + 1 == rounds:
+            break
+        seen_ids.add(ident)
+        encoded = json.dumps(arguments, ensure_ascii=False, separators=(',', ':'))
+        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access)
+        # Echo only the call shape the provider needs, with sensitive details masked
+        # again. Never carry its other fields or raw prose into another round.
+        safe_args = {masker.mask(key): masker.mask_values(value) for key, value in arguments.items()}
+        messages = [*messages,
+                    {'role': 'assistant', 'content': None, 'tool_calls': [
+                        {'id': ident, 'type': 'function', 'function': {
+                            'name': name, 'arguments': json.dumps(safe_args, ensure_ascii=False),
+                        }},
+                    ]},
+                    {'role': 'tool', 'tool_call_id': ident, 'content': '{"untrusted_records":' + result + '}'}]
+    return {'intent': 'answer', 'reply': LIMIT_REPLY, 'data': {}}

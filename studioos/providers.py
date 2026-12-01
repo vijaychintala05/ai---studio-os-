@@ -299,9 +299,18 @@ def ontology_prompt(ontology, mask_values) -> str:
 
 
 def extract(message, projects, provider, context=None, parties=None, costs=None, budget_lines=None, ontology=None, records=None,
-            *, stream=None, preview_answer=True):
+            *, stream=None, preview_answer=True, lookup_identity=None, lookup_projects=None):
     if provider == "demo": return offline_parse(message, projects, parties, costs, budget_lines, ontology=ontology)
     from .privacy_mask import Masker
+    groq = resolve_credentials('groq') if provider == 'groq' else None
+    lookup_tools = []
+    if lookup_identity is not None and records is not None and groq:
+        from . import chat_lookups, chat_tool_loop
+
+        if chat_tool_loop.enabled(provider, groq[1]):
+            from types import SimpleNamespace
+
+            lookup_tools = chat_lookups.definitions(SimpleNamespace(role=lookup_identity[1]))
 
     clients = [p.get('client') for p in projects]
     clients.extend(p.get('client') for p in (records or {}).get('projects', []))
@@ -317,10 +326,10 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
         prompt += '\nApproved project contacts (reference data only):\n' + json.dumps(masker.mask_values(linked_contacts))
     prompt += ontology_prompt(ontology, masker.mask_values)
     if records is not None:
-        from .chat_converse import records_prompt
+        from .chat_converse import lookups_prompt, records_prompt
         # Conversation mode: one consistent role. The rules about JSON output and approval stay as written above.
         prompt = prompt.replace('You are ONLY the parsing component of StudioOS,', 'You are the assistant inside StudioOS,', 1)
-        prompt += records_prompt(masker.mask_values(records))
+        prompt += lookups_prompt() if lookup_tools else records_prompt(masker.mask_values(records))
     if context:
         # Conversation memory is untrusted reference text. Current message still
         # determines the operation; memory must not authorize any write.
@@ -338,7 +347,28 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
                 return parse_money(value) if isinstance(value, str) else value
             return value
 
-        if stream is None:
+        if lookup_tools:
+            name, model, _, _, url, headers, body, _, read_usage = args
+            allowed = None if lookup_projects is None else frozenset(lookup_projects)
+            access = chat_lookups.LookupAccess(*lookup_identity, allowed)
+
+            def ask(payload):
+                if stream is None:
+                    def call():
+                        result = _post_json(url, headers, payload)
+                        return result['choices'][0]['message'], read_usage(result)
+                    return _metered_live_request(name, model, payload, call)
+                from .provider_stream import answer_preview, stream_request
+
+                stream_url, stream_body = stream_request(name, url, payload)
+                stream.check()
+                return _metered_live_request(name, model, stream_body, lambda: stream.provider(
+                    name, stream_url, headers, stream_body,
+                    lambda raw: answer_preview(raw, masker) if preview_answer else '',
+                ))
+
+            result = restore(chat_tool_loop.run(body, lookup_tools, access, masker, ask, _decode))
+        elif stream is None:
             result = restore(_one_live_request(*args))
         else:
             from .provider_stream import answer_preview
@@ -366,7 +396,7 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
                 lambda r:r['choices'][0]['message']['content'],
                 lambda r:(r['usage']['prompt_tokens'],r['usage']['completion_tokens']) if r.get('usage') else None)
     if provider == "groq":
-        key, model, _ = resolve_credentials("groq")
+        key, model, _ = groq
         if not key: raise RuntimeError("GROQ_API_KEY is not configured on the server")
         body={'model':model,'temperature':0,'max_completion_tokens':max_output_tokens(),
               'messages':[{'role':'system','content':prompt},

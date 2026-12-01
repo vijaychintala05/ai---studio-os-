@@ -41,7 +41,7 @@ def use_provider(monkeypatch, body):
     def handle(request):
         assert last_call()['status'] == 'reserved'
         assert json.loads(request.content)['stream'] is True
-        return httpx.Response(200, stream=body)
+        return httpx.Response(200, stream=body() if callable(body) else body)
 
     monkeypatch.setattr(provider_stream.httpx, 'AsyncClient',
                         lambda **kwargs: async_client(transport=httpx.MockTransport(handle), **kwargs))
