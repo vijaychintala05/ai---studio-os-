@@ -243,7 +243,7 @@ async def secure_api(request:Request, call_next):
     elif environment()=='production' and request.url.path in ('/docs','/docs/oauth2-redirect','/redoc','/openapi.json'):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
-    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify'):
+    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify'):
         try:
             with SessionLocal() as db:
                 user,_=session_from_request(request,db)
@@ -2568,3 +2568,5 @@ from .work_mgmt_routes import router as work_mgmt_router  # noqa: E402
 app.include_router(work_mgmt_router)
 from .passkey_routes import router as passkey_router
 app.include_router(passkey_router)
+from .passkey_enrol_routes import router as passkey_enrol_router
+app.include_router(passkey_enrol_router)

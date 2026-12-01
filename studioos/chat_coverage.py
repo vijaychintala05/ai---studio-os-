@@ -86,6 +86,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
     (r'^(GET|POST) /api/auth/(setup|forgot-password)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
+    (r'^POST /api/auth/enrol/(info|options|verify)$', NEVER, 'Used on the one-time sign-in link page, before anyone is signed in.'),
     (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),
     (r'^POST /api/views/classify$', NEVER, 'Used by the chat screen to route a message.'),

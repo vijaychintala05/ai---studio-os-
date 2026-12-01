@@ -30,6 +30,7 @@ from .security import (current_user, permit, ROLES, hash_password, password_ok, 
                        check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code)
 
 router = APIRouter()
+NO_PASSWORD='!no-password-passkey-only'   # not a valid hash: password_ok() can never match it
 
 
 def _main():
@@ -48,7 +49,7 @@ class LoginIn(BaseModel):
 class UserIn(BaseModel):
     username: str=Field(min_length=3,max_length=100,pattern=r'^[a-zA-Z0-9_.-]+$')
     display_name: str=Field(min_length=2,max_length=150)
-    password: str=Field(min_length=12,max_length=200)
+    password: str | None=Field(default=None,min_length=12,max_length=200)   # leave out to make a passkey-only account
     role: str
     email: str | None = None
     phone: str | None = None
@@ -455,11 +456,20 @@ def add_user(v:UserIn,user:User=Depends(permit('admin')),db:Session=Depends(get_
     if v.role=='admin': raise HTTPException(403,'The admin role is reserved for the existing owner account')
     if db.scalar(select(User).where(User.username==v.username)): raise HTTPException(409,'Username already exists')
     try:
-        check_new_password(v.password, v.username)
+        if v.password is not None:check_new_password(v.password, v.username)
         data = v.model_dump(exclude={'password'})
         fields = details(data, PERSON_FIELDS)
         checked_custom_values(db, 'person', {**data, **fields, 'password': True})
     except ValueError as e:raise HTTPException(400,str(e))
+    if v.password is None:
+        # A passkey-only account: no password exists, so no password can ever match. The Admin hands over a one-time link.
+        from .passkey_enrol_routes import issue_link, link_url
+        from .passkey_routes import _config
+        _config()   # a plain 'passkeys are not set up' answer before anything is created
+        created=User(username=v.username,display_name=v.display_name,role=v.role,password_hash=NO_PASSWORD,**fields)
+        db.add(created);db.flush();add_audit(db,'create','user',created.id,f'Created {v.role} user {v.username} (passkey only)',actor=user.username)
+        token,expires=issue_link(db,created,'first_passkey','New person added without a password',user.username)
+        db.commit();return {**user_dict(created),'enrolment_link':link_url(token),'enrolment_expires_at':expires.isoformat()}
     created=User(username=v.username,display_name=v.display_name,role=v.role,password_hash=hash_password(v.password), **fields)
     db.add(created);db.flush();add_audit(db,'create','user',created.id,f'Created {v.role} user {v.username}',actor=user.username)
     db.commit();return user_dict(created)

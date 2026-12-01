@@ -92,6 +92,14 @@ Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords st
 2. Leave both settings empty to keep passkeys off (the sign-in button is then hidden).
 3. Restart, then each person opens **My account → Passkeys** and adds one on each phone or computer, plus a spare.
 4. Passkeys only work on the real address. They do not work on an IP address or over plain `http://`.
-5. Not built yet (later pull requests): Admin-made sign-in links for people with no password, the server recovery command,
-   passkey confirmation for money actions, the client portal, and turning passwords off.
+5. **Sign-in links (Team screen, Admin only).** **Sign-in link** makes a one-time link for a person. They open it on their own phone or
+   computer and create a passkey, with no password. **Lost device** makes a recovery link: when it is used, all their old passkeys stop
+   working and they are signed out everywhere. A link works once, expires in 24 hours, and a new link cancels the older one. Give it to
+   them in person or by phone, not in a group chat. The Admin can also add a person with **no password** through the API (leave
+   `password` out); the answer carries their first link.
+6. **If the owner (Admin) is locked out,** on the server run (like the other `python -m studioos.…` commands, inside the app container):
+   `python -m studioos.passkey_recover --user admin --reason "lost phone"`
+   It prints a one-time link and writes the event to the audit history. Practise this on the **test copy** before you ever need it.
+7. Test copies delete every passkey and link when they are made, so nobody can sign in to a test copy with a live passkey.
+8. Not built yet (later pull requests): passkey confirmation for money actions, the client portal, and turning passwords off.
 Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.

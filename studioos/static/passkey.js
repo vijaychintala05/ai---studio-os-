@@ -1,42 +1,7 @@
-/* Passkey sign-in (WebAuthn). Loaded after app.js, which provides $, api, state, esc, notify, render and friends.
+/* Passkey sign-in (WebAuthn). Loaded after app.js (which provides $, api, state, esc, notify, render and friends) and
+   passkey_codec.js (the base64 and option helpers, shared with the one-time sign-in link page).
    No inline code: the page's strict Content Security Policy allows only files from this site. See PASSKEY_PLAN.md. */
 const passkeyState={loading:false,available:false};
-
-function passkeyB64ToBuffer(text){
- const padded=text.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-text.length%4)%4);
- const bin=atob(padded),bytes=new Uint8Array(bin.length);
- for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
- return bytes.buffer;
-}
-function passkeyBufferToB64(buffer){
- if(!buffer)return null;
- let bin='';for(const b of new Uint8Array(buffer))bin+=String.fromCharCode(b);
- return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-}
-function passkeyCreateOptions(o){
- return {...o,challenge:passkeyB64ToBuffer(o.challenge),user:{...o.user,id:passkeyB64ToBuffer(o.user.id)},
-  excludeCredentials:(o.excludeCredentials||[]).map(c=>({...c,id:passkeyB64ToBuffer(c.id)}))};
-}
-function passkeyGetOptions(o){
- return {...o,challenge:passkeyB64ToBuffer(o.challenge),
-  allowCredentials:(o.allowCredentials||[]).map(c=>({...c,id:passkeyB64ToBuffer(c.id)}))};
-}
-function passkeyCreatedJson(c){
- return {id:c.id,rawId:passkeyBufferToB64(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),
-  response:{clientDataJSON:passkeyBufferToB64(c.response.clientDataJSON),attestationObject:passkeyBufferToB64(c.response.attestationObject),
-   transports:c.response.getTransports?c.response.getTransports():[]}};
-}
-function passkeyAssertionJson(c){
- return {id:c.id,rawId:passkeyBufferToB64(c.rawId),type:c.type,clientExtensionResults:c.getClientExtensionResults(),
-  response:{clientDataJSON:passkeyBufferToB64(c.response.clientDataJSON),authenticatorData:passkeyBufferToB64(c.response.authenticatorData),
-   signature:passkeyBufferToB64(c.response.signature),userHandle:passkeyBufferToB64(c.response.userHandle)}};
-}
-function passkeyMessage(err){
- if(err&&err.name==='NotAllowedError')return 'The passkey step was cancelled or timed out. Try again.';
- if(err&&err.name==='InvalidStateError')return 'This device already has a passkey for your account.';
- if(err&&err.name==='NotSupportedError')return 'This device cannot use a passkey. Try your phone.';
- return err&&err.message?err.message:'The passkey could not be used.';
-}
 
 /* ---- sign-in screen ---- */
 async function passkeySignIn(){
@@ -91,3 +56,28 @@ async function passkeyRemove(id){
 }
 document.addEventListener('submit',e=>{if(e.target.id==='passkeyAddForm'){e.preventDefault();passkeyAdd(e.target);}});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-passkey-remove]');if(b)passkeyRemove(b.dataset.passkeyRemove);});
+
+/* ---- Admin: one-time sign-in link for a person (Team screen) ---- */
+function passkeyLinkDialog(name,link,expires,recovery){
+ let d=$('passkeyLinkDialog');
+ if(!d){d=document.createElement('dialog');d.id='passkeyLinkDialog';d.className='panel';document.body.appendChild(d);}
+ d.innerHTML=`<div class="panel-body"><div class="panel-title">Sign-in link for ${esc(name)}</div>
+  <p class="muted">Give this link to ${esc(name)} in person or by phone, not in a group chat. It works once and stops working at ${esc((expires||'').slice(0,16).replace('T',' '))}. ${recovery?'When they use it, their old passkeys stop working and they are signed out everywhere.':'They open it on their own phone or computer and create a passkey.'}</p>
+  <input id="passkeyLinkText" class="form-input" readonly value="${esc(link)}" aria-label="Sign-in link">
+  <div class="row-actions"><button type="button" class="btn btn-primary btn-sm" id="passkeyLinkCopy">Copy link</button><button type="button" class="btn btn-secondary btn-sm" id="passkeyLinkClose">Close</button></div></div>`;
+ $('passkeyLinkCopy').addEventListener('click',async()=>{const box=$('passkeyLinkText');box.select();try{await navigator.clipboard.writeText(link);notify('Link copied.');}catch(error){notify('Select the link and copy it.',true);}});
+ $('passkeyLinkClose').addEventListener('click',()=>{d.close();d.innerHTML='';});
+ d.showModal();
+}
+async function passkeyMakeLink(id,recovery){
+ const person=(state.users||[]).find(x=>x.id===Number(id));if(!person)return;
+ const question=recovery
+  ?`${person.display_name} lost a device? This replaces ALL their passkeys when they use the link, and signs them out everywhere. Continue?`
+  :`Create a one-time sign-in link for ${person.display_name}? Any older unused link stops working.`;
+ if(!await askConfirm(question,recovery?'Create recovery link':'Create link'))return;
+ try{
+  const r=await api(`/api/users/${Number(id)}/enrolment-link`,{method:'POST',body:JSON.stringify({reason:recovery?'Lost device: recovery link from the Team screen':'First passkey: link from the Team screen',purpose:recovery?'recovery':'first_passkey'})});
+  passkeyLinkDialog(person.display_name,r.link,r.expires_at,recovery);
+ }catch(err){notify(err.message,true);}
+}
+document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-passkey-link],[data-passkey-recover]');if(!t)return;passkeyMakeLink(t.dataset.passkeyLink||t.dataset.passkeyRecover,t.hasAttribute('data-passkey-recover'));});

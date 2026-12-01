@@ -431,7 +431,11 @@
   "GET /api/auth/passkeys",
   "POST /api/auth/passkeys/register/options",
   "POST /api/auth/passkeys/register/verify",
-  "DELETE /api/auth/passkeys/{passkey_id}"
+  "DELETE /api/auth/passkeys/{passkey_id}",
+  "POST /api/users/{user_id}/enrolment-link",
+  "POST /api/auth/enrol/info",
+  "POST /api/auth/enrol/options",
+  "POST /api/auth/enrol/verify"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -450,6 +454,9 @@
   "GET /portal-api/ui/",
   "GET /portal-api/ui/{name}",
   "GET /sw.js",
+  "POST /api/auth/enrol/info",
+  "POST /api/auth/enrol/options",
+  "POST /api/auth/enrol/verify",
   "POST /api/auth/forgot-password",
   "POST /api/auth/login",
   "POST /api/auth/passkey/login/options",
@@ -463,7 +470,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 409,
+ "route_count": 413,
  "routes": [
   {
    "dependencies": [],
@@ -738,6 +745,33 @@
     "POST"
    ],
    "path": "/api/auth/change-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_info",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/enrol/info",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/enrol/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/enrol/verify",
    "status_code": null
   },
   {
@@ -4684,6 +4718,19 @@
     "PATCH"
    ],
    "path": "/api/users/{user_id}/active",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "create_enrolment_link",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/users/{user_id}/enrolment-link",
    "status_code": null
   },
   {

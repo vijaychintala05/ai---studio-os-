@@ -1,0 +1,36 @@
+/* The one-time sign-in link page: the person opens the link the Admin gave them and creates a passkey on this device.
+   The secret part of the link is in the address after the # sign, so it is never sent to the server in the page request. */
+(function(){
+ const token=decodeURIComponent((location.hash||'').replace(/^#/,''));
+ const byId=id=>document.getElementById(id);
+ const say=(id,text)=>{byId(id).textContent=text;};
+ async function post(path,body){
+  const r=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok){const e=new Error(typeof data.detail==='string'?data.detail:'Something went wrong. Try again.');e.status=r.status;throw e;}
+  return data;
+ }
+ async function start(){
+  if(!token){say('enrolIntro','This page needs the sign-in link from your Admin. Open the whole link they gave you.');return;}
+  if(!window.PublicKeyCredential||!navigator.credentials){say('enrolIntro','This browser cannot create a passkey. Try Chrome, Edge, Safari or Firefox on your phone or computer.');return;}
+  try{
+   const info=await post('/api/auth/enrol/info',{token});
+   say('enrolIntro',`Hello ${info.display_name}. ${info.purpose==='recovery'?'Your old passkeys will stop working once you finish. ':''}Create a passkey on this device. You will sign in with your fingerprint, face or screen lock instead of a password.`);
+   for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=false;
+  }catch(err){say('enrolIntro','');say('enrolError',err.message);}
+ }
+ byId('enrolGo').addEventListener('click',async()=>{
+  const button=byId('enrolGo');if(button.disabled)return;
+  say('enrolError','');button.disabled=true;
+  try{
+   const options=await post('/api/auth/enrol/options',{token});
+   const credential=await navigator.credentials.create({publicKey:passkeyCreateOptions(options)});
+   await post('/api/auth/enrol/verify',{token,credential:passkeyCreatedJson(credential),label:byId('enrolLabel').value});
+   say('enrolTitle','Your passkey is ready');say('enrolIntro','Taking you to StudioOS…');
+   for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=true;
+   history.replaceState(null,'','/static/enrol.html');
+   setTimeout(()=>{location.href='/';},1200);
+  }catch(err){say('enrolError',passkeyMessage(err));button.disabled=false;}
+ });
+ start();
+})();
