@@ -113,10 +113,21 @@ attaches **`studioos-app-0.29.0.tar`** and a `.sha256` file to the release. Noth
 
 **Downloading from the image store instead of importing a file.** Checked on the real NAS (1 Dec): **Local Images → Pull the specified
 image** asks only for the image name; it has no username or password field. So it can download a **public** image but, as far as that
-screen shows, not a **private** one. StudioOS's image is private, so keep using **Import Image** with the file from the GitHub release.
-Making the image public would let anyone download the application's code, so do not do that unless Vijay decides to.
-If it is ever made public, `python ops/set-compose-version.py <file> <version> --registry ghcr.io/<your-github-name>/studioos-app`
-makes the Compose file download it. Not tried on MinisCloud.
+screen shows, not a **private** one. The file from the GitHub release (**Import Image**) always works and is the safe default.
+
+**Decision (Vijay, 1 Dec): make the image public for about a month while the app settles, then make it private again.**
+What "public" means: anyone who finds the package name can download the image and read the application's code (Python files and the
+role-prompt text files). It contains **no passwords, keys or business data**: the build only takes `studioos/`, `agents/`, `VERSION` and
+the two requirements files (`.dockerignore` hides everything else), and your settings live in your Compose file, not in the image.
+Copies already downloaded cannot be taken back.
+1. After the first release builds (GitHub: your profile, **Packages**, `studioos-app`), open **Package settings → Danger Zone →
+   Change visibility → Public**. (The package starts Private; there is no way to set this from the workflow.)
+2. On the NAS: **Local Images → Pull the specified image**, type `ghcr.io/<your-github-name-in-lower-case>/studioos-app:<version>`, OK.
+3. On your PC: `python ops/set-compose-version.py <your compose file> <version> --registry ghcr.io/<your-github-name>/studioos-app`,
+   paste the new file over **Compose → studioostest**, **Save and redeploy**.
+4. **In about a month, set the package back to Private** (same screen, **Change visibility → Private**). Put the date in your calendar.
+   After that the NAS can no longer pull new versions, so go back to the file import steps above. Versions already on the NAS keep running.
+Not tried on MinisCloud.
 
 **Passkeys need HTTPS.** Browsers only allow passkeys on an `https://` address with a real name. `http://100.x.x.x:8001` or
 `http://192.168.1.9:8001` will not work for passkeys. See "Passkey sign-in" below; Tailscale can give the NAS an HTTPS name.
