@@ -27,7 +27,17 @@ Vijay double-clicks one file on the computer running Docker Desktop and gets the
 - Works on iMac (bash) and Windows (Docker Desktop with WSL2); say honestly what was not run on real machines.
 - No secrets in the repo; secrets scan green.
 
-## Open questions for Vijay
-1. Which computer runs the live app: the iMac, a Windows PC, or something else? (Docker Desktop on a PC that sleeps or restarts is not ideal for live business data.)
-2. OK to use a private GitHub registry (`ghcr.io`) for the images?
-3. Where does the current live copy keep its backup folder and files folder (`BACKUP_PATH`, `FILES_PATH`)? The script must not touch them.
+## Answers from Vijay
+- **Images:** stored privately (private GitHub Container Registry, same account as this private repo). The NAS gets a read-only token.
+- **Where it runs:** the live app lives on the **NAS**, not on the iMac or PC. So the update runs against the NAS's Docker, not Docker Desktop on a personal computer.
+
+### What that changes
+- The one-click file can no longer assume Docker Desktop is the live host. Two ways, the agent should build the first and keep the second as an option:
+  1. **Runs on the NAS** (a script in the NAS's task scheduler or Container Manager "project", started by hand from the NAS web page), same steps as above.
+  2. **Double-click on the iMac or PC** that connects to the NAS over SSH (or a Docker remote context over Tailscale, see `RUNBOOK.md`) and runs the same script there.
+- The NAS brand and its Docker version decide the exact steps (Synology Container Manager and QNAP Container Station differ). The agent must **ask Vijay which NAS** before writing the NAS-specific part.
+- `AGENTS.md` still applies: agents never touch the NAS, never deploy. The agent writes and tests the scripts only (with a fake registry and fake NAS); Vijay runs them.
+
+## Still open
+1. **Which NAS** (brand and model) and does it allow SSH?
+2. Where the live backup and files folders are (`BACKUP_PATH`, `FILES_PATH`); the script must not touch them.
