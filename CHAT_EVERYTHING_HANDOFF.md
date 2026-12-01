@@ -1,5 +1,7 @@
 # Hand-off brief: make everything in StudioOS usable through chat
 
+> **Superseded.** For the remaining work, follow `CHAT_FIRST_HANDOFF.md` (and `CHAT_GAPS_PLAN.md`). This file is kept as history.
+
 > For the agent who builds this (Codex, Claude or anyone). Written by the planning agent, who will not build it.
 > The goal, rules and phases are in `CHAT_EVERYTHING_PLAN.md`. This file turns them into work packages you can pick up one at a time.
 > Read `AGENTS.md` first. It overrides anything here.

@@ -9,7 +9,7 @@ site work, money, sales, documents, decisions and new kinds of records.
 
 What this means for every agent:
 - **This is the top priority.** When choosing or ordering work, making the backend usable from chat comes before anything else.
-  The current gaps and their order are in `CHAT_GAPS_PLAN.md`.
+  The current gaps are in `CHAT_GAPS_PLAN.md`; the work packages to build, in order, are in `CHAT_FIRST_HANDOFF.md`.
 - **Anything the backend can do should be doable from chat.** A new backend ability must be usable from chat in the same pull
   request, or labelled in `studioos/chat_coverage.py` as `link` or `never` with a plain reason. Do not label something `ready`
   unless chat really does it.

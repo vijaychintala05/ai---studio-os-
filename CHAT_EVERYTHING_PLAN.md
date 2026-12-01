@@ -1,5 +1,7 @@
 # Plan: everything in StudioOS usable through chat
 
+> **Superseded.** For the remaining work, follow `CHAT_FIRST_HANDOFF.md` (and `CHAT_GAPS_PLAN.md`). This file is kept as history.
+
 > **Status:** plan for owner confirmation. Written after PR #133 (bookkeeping upgrade and the first chat actions). Phase 1 is
 > the only phase started. Follows `AGENTS.md`: the AI proposes and a person approves, money is integer paise, access is
 > per role and per project, history is append-only, security headers stay.
