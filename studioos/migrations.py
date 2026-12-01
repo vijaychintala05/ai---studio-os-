@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 78
+LATEST_VERSION = 79
 
 EXPENSE_BILLABLE_AND_GST_COLUMNS = {
     'finance_expenses': {
@@ -463,6 +463,11 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 78, 'Redacted user words for chat memory', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=78)"))
+
+        # Base.metadata.create_all adds the hashed, one-time chat card token table.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 79, 'One-time chat card action tokens and task comments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=79)"))
 
 
 def _retire_tracker_tables(conn, dialect):

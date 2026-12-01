@@ -22,7 +22,7 @@ ITEM_TITLES = {
     'create_client': 'New client', 'update_client': 'Client change',
     'create_vendor': 'New vendor', 'update_vendor': 'Vendor change',
     'add_project_party': 'Add a project contact', 'remove_project_party': 'Remove a project contact',
-    'create_task': 'Task', 'update_task': 'Task update',
+    'create_task': 'Task', 'update_task': 'Task update', 'task_comment': 'Task comment',
     'record_cost': 'Expense', 'update_cost': 'Expense correction',
     'record_payment': 'Payment', 'site_update': 'Site note',
     'generic_record': 'Note', 'suggest_schema': 'Structure suggestion',

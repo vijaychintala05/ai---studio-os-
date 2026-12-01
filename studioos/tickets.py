@@ -25,7 +25,7 @@ from .staff_reimbursements import PAYMENT_FIELDS
 from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
 from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLAccount,TicketRecordLink,TicketRecordEvent,
-    Config,Project,ProjectParty,Task,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
+    Config,Project,ProjectParty,Task,TaskComment,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
     ChatMessage,NewTypeInbox,SchemaDesign,RecordType,add_audit,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
@@ -52,7 +52,7 @@ FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bil
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|{DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
-            'create_task','update_task','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
+            'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE}
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
@@ -65,6 +65,7 @@ ALLOWED_FIELDS={
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS),
  'update_task':{'id','project','title','assignee','due_date','progress','status'},
+ 'task_comment':{'id','project','note'},
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
  'update_cost':{'id','project','kind','title','vendor','amount_paise'},
  'reverse_saved_ticket':{'original_ticket_id','reason','expected_digest'},
@@ -598,6 +599,14 @@ def validate_item(db:Session,item):
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
             if not isinstance(d.get('note'),str) or len(d['note'].strip())<2:raise ValueError('Site note required')
+    elif kind == 'task_comment':
+        task = db.get(Task, d['id']) if type(d.get('id')) is int else None
+        project = _find_project(db, d.get('project'))
+        note = d.get('note')
+        if not task or task.deleted_at or not project or task.project_id != project.id:
+            raise ValueError('Choose an available task.')
+        if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
+            raise ValueError('Enter a comment of up to 1,000 characters.')
     elif kind=='generic_record':
         if not isinstance(d.get('record_type'),str) or len(d['record_type'])<2:raise ValueError('Record type required')
         if not isinstance(d.get('data'),dict):raise ValueError('Record fields required')
@@ -734,6 +743,10 @@ def apply_item(db:Session,item,actor):
         for k,v in d.items():
             if k in ('id','project'):continue
             setattr(obj,k,v)
+    elif typ == 'task_comment':
+        submitter = db.get(ApprovalTicket, item.ticket_id).submitter_id
+        obj = TaskComment(task_id=d['id'], author_id=submitter, note=d['note'].strip())
+        db.add(obj)
     elif typ=='site_update':
         p=_find_project(db,d['project']);obj=SiteReport(project_id=p.id,note=d['note'],report_date=d.get('date') or '');db.add(obj)
     elif typ=='generic_record':
@@ -771,12 +784,12 @@ def apply_item(db:Session,item,actor):
     db.flush()
     entity={'create_project':'project','update_project':'project','create_task':'task','update_task':'task',
       'create_client':'party','update_client':'party','create_vendor':'party','update_vendor':'party',
-      'record_cost':'cost','update_cost':'cost','record_payment':'payment','site_update':'site_report',
+      'record_cost':'cost','update_cost':'cost','record_payment':'payment','site_update':'site_report','task_comment':'task_comment',
       'generic_record':'flexible_record','suggest_schema':'schema_suggestion',
       'propose_data_type':'schema_design'}[typ]
     if form := form_fields.TICKET_FORMS.get(typ):
         form_fields.save_custom_values(db, form, obj.id, form_fields.checked_custom_values(db, form, d))
-    if typ.startswith('create_') or typ in ('record_cost','record_payment','site_update','generic_record','suggest_schema','propose_data_type'):
+    if typ.startswith('create_') or typ in ('record_cost','record_payment','task_comment','site_update','generic_record','suggest_schema','propose_data_type'):
         db.add(TicketRecordLink(ticket_id=item.ticket_id,item_id=item.id,entity_type=entity,entity_id=obj.id))
     db.add(TicketRecordEvent(ticket_id=item.ticket_id,item_id=item.id,entity_type=entity,entity_id=obj.id,
                operation='update' if typ.startswith('update_') else 'create'))

@@ -436,6 +436,8 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
                 return stream.provider(provider, url, headers, body, preview)
 
             extracted = _one_live_request(*args, stream=transport)
+        if 'query_scope' in extracted:
+            return extracted  # A governed query returns backend wording and values.
         if lookup_identity is not None and records is not None:
             extracted = chat_figures.guard_answer(extracted, original_message, known_values)
         if extracted.get('figures'):

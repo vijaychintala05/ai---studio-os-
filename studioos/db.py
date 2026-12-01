@@ -73,6 +73,16 @@ class Task(Base):
     start_date: Mapped[str | None] = mapped_column(String(30))
     description: Mapped[str | None] = mapped_column(Text)
 
+
+class TaskComment(Base):
+    __tablename__ = 'task_comments'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey('tasks.id'), index=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Cost(Base):
     __tablename__ = "costs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -362,6 +372,24 @@ class ChatMessage(Base):
     memory_words: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
     chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # v0.9.0 tamper evidence
+
+
+class ChatCardToken(Base):
+    __tablename__ = 'chat_card_tokens'
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey('tasks.id'))
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey('approval_tickets.id'))
+    review_fingerprints: Mapped[dict | None] = mapped_column(JSON)
+    __table_args__ = (CheckConstraint(
+        '(task_id IS NULL AND ticket_id IS NOT NULL) OR (task_id IS NOT NULL AND ticket_id IS NULL)',
+        name='ck_chat_card_token_target',
+    ),)
+    action: Mapped[str] = mapped_column(String(24))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 
 class ChatFeedback(Base):
     """A person's current rating for a reply in their own chat."""
@@ -1747,7 +1775,7 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_baselines', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
+WORK_HISTORY_TABLES = ('project_baselines', 'work_transition_log', 'time_entry_log', 'view_spec_versions', 'task_comments')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -1788,7 +1816,7 @@ _TRACKED = frozenset({
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
     'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
-    'site_reports', 'snag_photos', 'task_estimates', 'task_links', 'task_structure', 'tasks', 'tax_rules',
+    'site_reports', 'snag_photos', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
     'universal_edges', 'universal_metadata_versions', 'universal_pack_installs', 'universal_record_revisions',

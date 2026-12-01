@@ -3,7 +3,7 @@ import json
 import os
 import re
 
-from . import chat_lookups
+from . import chat_lookups, chat_query
 from .provider_stream import ToolCallError
 
 MODELS = frozenset({'openai/gpt-oss-120b'})
@@ -38,7 +38,7 @@ def _tool_call(calls, names, seen_ids):
     if not isinstance(name, str) or name not in names:
         # An invented read-only name (for example "get_chart_of_accounts") is a harmless model slip, so the answer is retried
         # without lookups. Asking for a lookup that WRITES (create_draft and the like) always ends the turn instead.
-        raise (ValueError if name in chat_lookups.WRITE_TOOLS else ToolCallError)('That lookup is unavailable.')
+        raise (ValueError if isinstance(name, str) and name in chat_lookups.WRITE_TOOLS else ToolCallError)('That lookup is unavailable.')
     if not isinstance(arguments, str) or len(arguments.encode()) > chat_lookups.MAX_ARGUMENT_BYTES:
         raise ToolCallError('The AI sent invalid lookup details.')
     try:
@@ -84,15 +84,25 @@ def run(body, tools, access, masker, ask, decode):
                         distinct.append(figure)
                 reply = {'intent': 'answer', 'reply': '\n\n'.join(figure.sentence() for figure in distinct),
                          'data': {}, 'figures': [figure.card() for figure in distinct]}
+            if not number and reply['intent'] == 'answer' and chat_query.TOOL.name in names:
+                prefix = "Not from your firm's data"
+                if not reply['reply'].casefold().startswith(prefix.casefold()):
+                    reply['reply'] = f"{prefix}.\n\n{reply['reply']}"
             if sources:
                 reply['links'] = list(sources.values())
             return reply
         ident, name, arguments = _tool_call(calls, names, seen_ids)
-        if number + 1 == rounds:
+        if number + 1 == rounds and name != chat_query.TOOL.name:
             break
         seen_ids.add(ident)
         encoded = json.dumps(arguments, ensure_ascii=False, separators=(',', ':'))
-        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access, figures=figures, sources=sources)
+        query_reply = {}
+        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access,
+                                  figures=figures, sources=sources, query_reply=query_reply)
+        if name == chat_query.TOOL.name:
+            access.check()
+            # No model round sees the rows or can rewrite a verified lookup result.
+            return {'intent': 'answer', 'data': {}, 'reply': chat_query.denied(arguments.get('language')), 'query_scope': None, **query_reply}
         # Echo only the call shape the provider needs, with sensitive details masked
         # again. Never carry its other fields or raw prose into another round.
         safe_args = {masker.mask(key): masker.mask_values(value) for key, value in arguments.items()}

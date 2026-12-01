@@ -1,6 +1,6 @@
 # Chat-first StudioOS: "my own AI for my firm" (plan)
 
-Status: PLAN ONLY. Written by Claude for Vijay; to be built by another agent (Codex) on a `codex/chat-first-*` branch, then reviewed. Follow AGENTS.md throughout.
+Status: implementation in progress on `codex/chat-first-query`. Governed reads, server-built cards, task drafts, inline ticket approval, and count charts are behind the default-off `STUDIOOS_CHAT_CARDS` switch. Full draft-action coverage and the release checks remain open. Follow AGENTS.md throughout.
 
 ## 1. The goal in one paragraph
 

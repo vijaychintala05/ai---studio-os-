@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from . import mcp_protocol as protocol
+from . import chat_query, mcp_protocol as protocol
 from .chat_figures import TOOL as FIGURES_TOOL, calculate
 from .chat_search import TOOL as SEARCH_TOOL, MAX_RESULTS
 from .chat_ux import inr
@@ -38,6 +38,8 @@ class LookupAccess:
 
 
 def _available(name, user):
+    if name == chat_query.TOOL.name and chat_query.enabled():
+        return chat_query.TOOL
     if not isinstance(name, str) or name not in READ_TOOLS:
         return None
     tool = {FIGURES_TOOL.name: FIGURES_TOOL, SEARCH_TOOL.name: SEARCH_TOOL}.get(name) or TOOLS.get(name)
@@ -49,7 +51,7 @@ def _available(name, user):
 
 
 def definitions(user):
-    tools = [_available(name, user) for name in READ_TOOLS]
+    tools = [_available(name, user) for name in (*READ_TOOLS, chat_query.TOOL.name)]
     return [{'type': 'function', 'function': {
         'name': tool.name,
         'description': ('Verified approved budget, posted expenses, usage, open orders and remaining budget.'
@@ -70,7 +72,7 @@ def _remember_clients(db, user, masker):
     masker.remember_clients([*db.scalars(projects), *db.scalars(parties)])
 
 
-def run(user_id, name, arguments, masker, *, access=None, figures=None, sources=None):
+def run(user_id, name, arguments, masker, *, access=None, figures=None, sources=None, query_reply=None):
     """Resolve the current role and project access on each lookup."""
     with SessionLocal() as db:
         user = db.get(User, user_id)
@@ -88,6 +90,13 @@ def run(user_id, name, arguments, masker, *, access=None, figures=None, sources=
             if masker.leftovers(parsed):
                 raise ValueError('Unknown privacy placeholder')
             args = protocol.check_arguments(tool, parsed)
+            if name == chat_query.TOOL.name:
+                result, scope = tool.handler(db, user, args)
+                if db.new or db.dirty or db.deleted:
+                    raise RuntimeError('A read-only lookup tried to change records.')
+                if query_reply is not None:
+                    query_reply.update(chat_query.answer(result, scope))
+                return '{"status":"Lookup completed by StudioOS."}'
             verified = name == FIGURES_TOOL.name or (name == 'get_budget_summary' and figures is not None)
             result = calculate(db, user, {'kind': 'budget', **args}) if verified else tool.handler(db, user, args)
         except (ValueError, protocol.ToolError):
