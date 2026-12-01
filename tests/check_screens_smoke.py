@@ -42,8 +42,13 @@ FORM_FAILURES: set[str] = set()
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(executable_path=os.environ.get('STUDIOOS_CHROMIUM'),
-                                             args=['--use-fake-device-for-media-stream'])
+        options = {'args': ['--use-fake-device-for-media-stream']}
+        if os.environ.get('STUDIOOS_CHROMIUM'):
+            options['executable_path'] = os.environ['STUDIOOS_CHROMIUM']
+        else:
+            # Playwright's default headless build cannot record audio ("Not supported"); this runs full Chromium headless.
+            options['channel'] = 'chromium'
+        instance = playwright.chromium.launch(**options)
         yield instance
         instance.close()
 
