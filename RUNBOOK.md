@@ -111,9 +111,12 @@ attaches **`studioos-app-0.29.0.tar`** and a `.sha256` file to the release. Noth
 **Going back:** paste the old Compose file (keep a copy) or set the image lines back to the old version, then **Save and redeploy**.
 `python ops/set-compose-version.py <file> <old version>` does this too.
 
-**Later, if the NAS can sign in to a private image store** (check **Local Images** for a "pull image" option that accepts a login):
-`python ops/set-compose-version.py <file> <version> --registry ghcr.io/<your-github-name>/studioos-app` makes the Compose file download
-the image itself, so steps 2 and 3 are not needed. Not tried on MinisCloud.
+**Downloading from the image store instead of importing a file.** Checked on the real NAS (1 Dec): **Local Images → Pull the specified
+image** asks only for the image name; it has no username or password field. So it can download a **public** image but, as far as that
+screen shows, not a **private** one. StudioOS's image is private, so keep using **Import Image** with the file from the GitHub release.
+Making the image public would let anyone download the application's code, so do not do that unless Vijay decides to.
+If it is ever made public, `python ops/set-compose-version.py <file> <version> --registry ghcr.io/<your-github-name>/studioos-app`
+makes the Compose file download it. Not tried on MinisCloud.
 
 **Passkeys need HTTPS.** Browsers only allow passkeys on an `https://` address with a real name. `http://100.x.x.x:8001` or
 `http://192.168.1.9:8001` will not work for passkeys. See "Passkey sign-in" below; Tailscale can give the NAS an HTTPS name.
