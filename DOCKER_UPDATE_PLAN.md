@@ -49,6 +49,9 @@ Vijay says the NAS runs Minisforum's own operating system. Nothing in this repos
 - **If the NAS OS cannot pull from a private registry or run scripts**, fall back to option 2 above: the double-click file on the iMac or PC controls the NAS's Docker over SSH or a Docker remote context. If that is not possible either, stop and report to Vijay rather than inventing a workaround.
 - The same applies to how StudioOS is already started on this NAS today: follow `RUNBOOK.md`, do not change it.
 
+## Vijay's answers to the NAS checks
+The Minisforum NAS OS **has** a Docker app that takes a compose file, can log in to a private registry, offers SSH or a terminal, and can run scripts. So build **option 1 first: the update runs on the NAS itself**. Keep the iMac/PC double-click version as an optional extra, not a requirement.
+
 ## Still open
-1. Vijay's answers to the four checks above (Docker app, private registry, SSH or terminal, scheduled or manual scripts).
-2. The two folder paths (`BACKUP_PATH`, `FILES_PATH`) in the private pool, given by Vijay directly, not read from `.env` files.
+1. **Folder paths.** Vijay does not know them. He (not the agent) finds them on the NAS: they are the values `BACKUP_PATH`, `FILES_PATH` (and `OFFSITE_PATH`, `TWOFA_KEY_DIR` if used) in the live env file that sits next to the live `compose.yaml`, or in the NAS Docker app's volume list for the StudioOS project. Vijay must not paste any other line of that file, and never any password or key. Until he gives the folder paths, the script reads them from its environment at run time and the agent only tests with fictional folders.
+2. A real-device check list before the first real update (done by Vijay): test copy first, restore check, and a practice rollback.
