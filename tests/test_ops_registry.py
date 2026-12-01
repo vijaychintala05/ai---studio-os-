@@ -204,7 +204,8 @@ def test_the_release_workflow_runs_only_for_version_tags_and_only_publishes_priv
     assert 'latest' not in re.sub(r'#.*', '', text).replace('no "latest"', '')
     assert 'pull_request' not in text and 'workflow_dispatch' not in text and 'schedule' not in text
     perms = wf['permissions']
-    assert perms == {'contents': 'read', 'packages': 'write', 'actions': 'read'}
+    # contents: write is only for attaching the image file to the release; the workflow never pushes code
+    assert perms == {'contents': 'write', 'packages': 'write', 'actions': 'read'}
 
 
 def test_the_release_workflow_checks_the_tag_the_tests_and_never_overwrites():
@@ -222,3 +223,12 @@ def test_the_registry_labels_the_script_checks_are_the_ones_the_workflow_sets():
     flow = (ROOT / '.github/workflows/release-image.yml').read_text()
     for label in ('org.opencontainers.image.revision', 'org.opencontainers.image.version'):
         assert label in script and label in flow
+
+
+def test_the_release_workflow_attaches_the_image_file_without_replacing_anything():
+    text = (ROOT / '.github/workflows/release-image.yml').read_text()
+    assert 'docker save "studioos-app:$VERSION" -o "studioos-app-$VERSION.tar"' in text
+    assert 'sha256sum "studioos-app-$VERSION.tar"' in text
+    assert 'gh release upload "$GITHUB_REF_NAME" "studioos-app-$VERSION.tar"' in text
+    assert '--clobber' not in re.sub(r'#.*', '', text).replace('No --clobber', '')     # a published file is never replaced
+    assert 'git push' not in text and 'git commit' not in text

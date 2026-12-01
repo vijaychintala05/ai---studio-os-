@@ -85,7 +85,40 @@ full tests and the test-copy upgrade before a release.
 - Forgot the owner's two-factor device: run the server-side recovery command (`python -m studioos.recover_admin --disable-2fa`), which is audited.
 - Attached files come back from the backup folder; the app only reads the NAS project folders and never changes them.
 
-## Update with one click
+## Updating on the MinisCloud NAS (the way StudioOS runs there today)
+The NAS is managed from its web screens: **Docker → Local Images** and **Compose → studioostest**. There is no Git folder or terminal
+involved, so this is the update to use. (The next section, "Update with one click", is only for a NAS where you can open a terminal.)
+
+**Releasing (Vijay, not an agent):** merge a pull request that raises `VERSION`, then on GitHub create a release with tag `v` + that
+version (for example `v0.29.0`). GitHub checks that the tag matches `VERSION` and that the tests passed, builds the image, and
+attaches **`studioos-app-0.29.0.tar`** and a `.sha256` file to the release. Nothing is built on your PC any more.
+
+**Updating:**
+1. **Back up first.** Copy the `backups` folder off the NAS. The new version may also update the database.
+2. **Download** `studioos-app-<version>.tar` from the GitHub release, to your PC. Copy it to the NAS folder `application sense os`.
+   Optional check: the `.sha256` file's code should match (Windows: `certutil -hashfile studioos-app-<version>.tar SHA256`).
+3. On the NAS: **Docker → Local Images → Import Image**, pick the file, and check that `studioos-app:<version>` appears.
+   **Keep the old image** until the new version has run well for a few days; it is your way back.
+4. **Change the version in your Compose file, without hand-editing it.** On your PC, with your saved copy of the Compose file:
+   `python ops/set-compose-version.py "D:\app\ai - workmanager\compose.minisforum-test.yaml" <version>`
+   It writes a new file next to it with only the image lines changed (app **and** backup), and prints no passwords or keys.
+   Open the new file, copy everything, and paste it over **Compose → studioostest**.
+   (Or just edit the two `image:` lines by hand.)
+5. **Save and redeploy.** If the log shows "Connection refused" once and then "Application startup complete", that is fine.
+6. **Check:** sign in, your earlier entries are there, **Settings → AI providers** works, and a new `.dump` file appears in `backups`
+   after about 10 minutes.
+
+**Going back:** paste the old Compose file (keep a copy) or set the image lines back to the old version, then **Save and redeploy**.
+`python ops/set-compose-version.py <file> <old version>` does this too.
+
+**Later, if the NAS can sign in to a private image store** (check **Local Images** for a "pull image" option that accepts a login):
+`python ops/set-compose-version.py <file> <version> --registry ghcr.io/<your-github-name>/studioos-app` makes the Compose file download
+the image itself, so steps 2 and 3 are not needed. Not tried on MinisCloud.
+
+**Passkeys need HTTPS.** Browsers only allow passkeys on an `https://` address with a real name. `http://100.x.x.x:8001` or
+`http://192.168.1.9:8001` will not work for passkeys. See "Passkey sign-in" below; Tailscale can give the NAS an HTTPS name.
+
+## Update with one click (only for a NAS where you can open a terminal)
 This downloads the newest **approved** release from the private image store, tries it on the **test copy**, and only then (after you
 type YES) updates the **live** copy. It takes the verified backup first and switches back by itself if the new version does not start.
 Nothing updates by itself; no `latest` image; only a release that Vijay created is ever used.

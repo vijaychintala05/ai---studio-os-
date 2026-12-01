@@ -9,7 +9,7 @@ concurrency:
   group: release-image-${{ github.ref_name }}
   cancel-in-progress: false
 permissions:
-  contents: read
+  contents: write        # only to attach the image file to the release (never to change code)
   packages: write
   actions: read
 jobs:
@@ -59,6 +59,23 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.VERSION }}
+      - name: Save the image as a file, for the NAS "Import Image" screen
+        run: |
+          docker pull "$IMAGE@${{ steps.build.outputs.digest }}"
+          docker tag "$IMAGE@${{ steps.build.outputs.digest }}" "studioos-app:$VERSION"
+          docker save "studioos-app:$VERSION" -o "studioos-app-$VERSION.tar"
+          sha256sum "studioos-app-$VERSION.tar" > "studioos-app-$VERSION.tar.sha256"
+      - name: Attach the image file to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "StudioOS $VERSION" \
+              --notes "Image file for the NAS. See RUNBOOK.md, Updating on the MinisCloud NAS."
+          fi
+          # No --clobber: a file already attached to a release is never replaced.
+          gh release upload "$GITHUB_REF_NAME" "studioos-app-$VERSION.tar" "studioos-app-$VERSION.tar.sha256"
       - name: Say what was published
         run: |
           {
@@ -66,6 +83,7 @@ jobs:
             echo ""
             echo "- Built from commit \`${GITHUB_SHA}\`"
             echo "- Image fingerprint: \`${{ steps.build.outputs.digest }}\`"
+            echo "- The image file \`studioos-app-${VERSION}.tar\` is attached to the release (download it for the NAS Import Image screen)."
             echo "- Check the package is **Private**: GitHub, your profile, Packages, studioos-app, Package settings."
             echo "- On the NAS, run the one-click update (RUNBOOK.md, \"Update with one click\")."
           } >> "$GITHUB_STEP_SUMMARY"
