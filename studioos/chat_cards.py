@@ -161,3 +161,43 @@ def build(result):
         cards.append(_card(title, fields, view=view, record_id=record_id, status=status,
                            progress=progress, overdue=overdue, language=language))
     return cards
+
+
+A2UI_VERSION = 'v0.9.1'
+A2UI_CATALOG = 'https://studioos.local/a2ui/chat-cards/v1'
+
+
+def a2ui_messages(cards, message_id):
+    """Encode the validated StudioOS catalog in the A2UI v0.9.1 envelope."""
+    messages = []
+    for index, card in enumerate(cards[:MAX_CARDS]):
+        try:
+            validate_card(card)
+        except ValueError:
+            continue
+        surface_id = f'chat-{message_id}-{index}'
+        components = []
+
+        def add(node):
+            component_id = 'root' if not components else f'node-{len(components)}'
+            component = {'id': component_id, 'component': node['type']}
+            components.append(component)
+            for key, value in node.items():
+                if key == 'children':
+                    component[key] = [add(child) for child in value]
+                elif key in ('text', 'field'):
+                    component[key] = {'path': value}
+                elif key == 'series':
+                    component[key] = [{'label': {'path': point['label']}, 'count': point['count']}
+                                      for point in value]
+                elif key != 'type':
+                    component[key] = value
+            return component_id
+
+        add(card['component'])
+        messages.extend([
+            {'version': A2UI_VERSION, 'createSurface': {'surfaceId': surface_id, 'catalogId': A2UI_CATALOG}},
+            {'version': A2UI_VERSION, 'updateDataModel': {'surfaceId': surface_id, 'value': card['dataModel']}},
+            {'version': A2UI_VERSION, 'updateComponents': {'surfaceId': surface_id, 'components': components}},
+        ])
+    return messages

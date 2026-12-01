@@ -300,3 +300,20 @@ def test_localized_invoice_request_does_not_expose_finance_to_site_staff(admin, 
         reply = ask(site, 'ఇన్వాయిస్‌లు చూపించండి')
     assert reply['reply'] == chat_query.denied('te')
     assert 'record_cards' not in reply
+
+
+def test_opt_in_a2ui_serializes_only_validated_record_components(admin, monkeypatch):
+    from tests.conftest import approved_form
+
+    assert approved_form(admin, 'post', '/api/projects', {'name': 'Fictional A2UI Annex'}).status_code == 200
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    reply = write(admin, 'post', '/api/chat', {
+        'message': 'Show projects', 'card_protocol': 'a2ui-v0.9.1',
+    }).json()
+    assert 'record_cards' not in reply
+    create, model, components = reply['a2ui']
+    assert create['version'] == 'v0.9.1'
+    assert create['createSurface']['catalogId'].endswith('/chat-cards/v1')
+    assert components['updateComponents']['components'][0]['id'] == 'root'
+    title = components['updateComponents']['components'][1]['text']['path'][1:]
+    assert model['updateDataModel']['value'][title] == 'Fictional A2UI Annex'

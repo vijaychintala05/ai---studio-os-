@@ -210,6 +210,7 @@ class ChatIn(BaseModel):
     attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
     revision: Literal['edit', 'regenerate'] | None = None
     revise_reply_id: int | None = Field(default=None, gt=0)
+    card_protocol: Literal['studioos', 'a2ui-v0.9.1'] = 'studioos'
 
 class ProviderIn(BaseModel):
     provider: str
@@ -1329,6 +1330,12 @@ def _complete_chat_turn(v, user, db, *, stream=None):
     suggestions = next_questions(user, reply)
     if suggestions:
         reply['suggestions'] = suggestions
+    if v.card_protocol == 'a2ui-v0.9.1' and reply.get('record_cards'):
+        from .chat_cards import a2ui_messages
+
+        messages = a2ui_messages(reply.pop('record_cards'), reply['message_id'])
+        if messages:
+            reply['a2ui'] = messages
     return reply
 
 def _visible_parties(db,allowed,user=None):

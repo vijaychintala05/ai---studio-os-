@@ -258,3 +258,7 @@ For model-selected lookups, enable `STUDIOOS_CHAT_CONVERSATION` and use the supp
 Staff see the records and fields their role and project access permit. Task card changes create drafts for the existing review flow. Sales, Books, and site expense drafts use the same validations as their screens. Project assignments drafted in chat require the owner’s approval before access changes.
 A button is usable for ten minutes and once per card action. Ask for the task again to get fresh buttons.
 Set the switch to `false` to return to the existing chat and views paths. Previously served query results are hidden in chat history while the switch is off.
+
+Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
+`/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
+the component tree before conversion. The browser uses the built-in renderer with its existing format.
