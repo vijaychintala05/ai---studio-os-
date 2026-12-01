@@ -1,6 +1,7 @@
 # Plan: close the gaps between what StudioOS can do and what chat can do
 
 > **Status:** plan for Vijay's confirmation. Nothing here is built yet.
+> **Priority:** top. Chat is the main way the business uses StudioOS (see "The main purpose of StudioOS" in `AGENTS.md`).
 > **Baseline:** `main` at `c9c2bb5` (version 0.29.1).
 > **Relation to `CHAT_EVERYTHING_PLAN.md`:** that plan labelled every route, and its "later" count is now 0. This plan covers what
 > the labels do not show: many routes are labelled `ready`, but the chat behind them only gives a hint or a link. Read `AGENTS.md`

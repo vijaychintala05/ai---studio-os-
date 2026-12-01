@@ -2,6 +2,22 @@
 
 These rules apply to every AI agent working in this repository (Codex, Claude, or any other) and to people too. StudioOS holds a design firm's real business records. Breaking these rules can lose or leak that data.
 
+## The main purpose of StudioOS (read this first)
+**Chat is the main way the business uses StudioOS.** People should be able to talk to it like a normal AI assistant that is connected
+to the StudioOS backend, and through that chat record everything the business does in a systematic way: projects, tasks, time,
+site work, money, sales, documents, decisions and new kinds of records.
+
+What this means for every agent:
+- **This is the top priority.** When choosing or ordering work, making the backend usable from chat comes before anything else.
+  The current gaps and their order are in `CHAT_GAPS_PLAN.md`.
+- **Anything the backend can do should be doable from chat.** A new backend ability must be usable from chat in the same pull
+  request, or labelled in `studioos/chat_coverage.py` as `link` or `never` with a plain reason. Do not label something `ready`
+  unless chat really does it.
+- **Systematic, not loose notes.** Chat turns what people say into the governed records, names and categories StudioOS already
+  has (see `ONTOLOGY.md`). It asks when something is unclear and never guesses or creates duplicates.
+- **The rules below still apply in full.** Chat proposes; a person approves by pressing the button on the draft card. Chat sees
+  only what the person may see, and never writes to business tables directly.
+
 ## How work gets in
 1. **Never commit to `main` directly.** Work on a branch named after you and the task: `codex/<task>` or `claude/<task>`. Open a pull request.
 2. **One task per branch, one agent per task.** Do not work on another agent's branch. If two pull requests touch the same files, the second one must be updated after the first is merged.
