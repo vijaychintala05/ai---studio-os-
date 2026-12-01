@@ -27,7 +27,9 @@ business does in a systematic way.
    (tests compare them); text inside records is never obeyed as an instruction.
 7. **Open conversation and feel:** chat also answers general questions and helps with writing, in talk mode that never
    creates a record (P12); it streams its answers and shows drafts as compact cards that one press can approve (P13).
-8. **Measured:** a scorecard (package 1) prints how many kinds are `chat`, `screen` and `never`, how many draft tests pass, and
+8. **Visuals and small tools:** chat shows charts, tables and boards inside the conversation, and can save them as views or
+   make documents for people to read, all as data that StudioOS draws itself; the AI never writes or runs code (P14).
+9. **Measured:** a scorecard (package 1) prints how many kinds are `chat`, `screen` and `never`, how many draft tests pass, and
    the accuracy on the AI test sets. It goes up with each package and never goes down.
 
 **Not in scope:** deploying, switching real AI on in the live copy, or any change to money rules. Vijay switches AI on.
@@ -257,6 +259,28 @@ company data is used only when the person asks for it, and never leaves the comp
   stub provider in CI and with real providers only when a person runs the P11 report.
 - **Done when:** the browser test at both widths passes with no page errors; a multi-draft message shows one card with one
   approve press; a provider timeout shows the plain message and changes nothing.
+
+### P14. Visuals and small tools made in chat (ChatGPT or Claude style, without running AI code)
+**Goal:** when someone asks for a chart, a table, a progress board, a checklist or a one-page summary, chat shows it inside
+the conversation, and can save it as a view for later. The AI never writes and runs code (no HTML, scripts, styles or
+links in what it produces; AGENTS.md forbids inline scripts). It produces a **declarative view**: data only, validated by
+StudioOS and drawn by StudioOS's own components.
+- **Show now (read only):** "chart my project spend by month" → the AI proposes a view spec (ViewSpec v1, `viewspec_core.py`,
+  primitives such as table, chart, metric and progress). The server validates it with `validate_spec` against the person's
+  access and the catalog, runs the same read the screen runs, and draws it in the reply with `chart.js`. Nothing is saved.
+  Numbers must equal the screen's numbers (test).
+- **Save as a view (draft):** "keep this as my weekly view" → a `view_create` draft, approved by a person like any change
+  (existing kind; P7 covers the rest). Approved views appear on the screens and can be reopened from chat.
+- **Documents for people to read or send:** "make a one-page summary for the Kapoor client" → a document from a template
+  (universal document templates or `pdf_designs.py`), shown as a preview with its own copy and download link. Chat never
+  sends it. Client-facing documents still go through the portal's rules.
+- **Checklists and boards:** a checklist for a site visit is a `task` set or a board view draft, approved before it exists.
+- **Limits, stated in plain words in the card:** only the parts StudioOS knows how to draw; anything else is explained, not
+  improvised. No code, no embedded web pages, no outside links except the existing approved screen and PDF links.
+- **Safety:** a spec that contains script, HTML, a URL or an expression is refused (test with hostile specs). Access is checked
+  on every field and every record in a spec, not only the first (test with a second project the person cannot see).
+- **Done when:** a fictional chart request returns a rendered chart with the same totals as the screen; a hostile spec is
+  refused with nothing shown; a saved view appears after approval and not before; a one-page summary preview opens at 390 px.
 
 ## 5. Tests every package adds (fictional data)
 - Allowed role drafts it; every other role gets a plain refusal with **no** draft, link or leaked amount.
