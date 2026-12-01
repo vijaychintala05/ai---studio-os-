@@ -42,6 +42,13 @@ Vijay double-clicks one file on the computer running Docker Desktop and gets the
 - **NAS:** a Minisforum NAS. These are general-purpose boxes that run whichever operating system the owner installed, so the brand alone does not say how Docker is managed. **The agent must ask Vijay which operating system is on it** (for example TrueNAS, Unraid, fnOS, or plain Linux such as Ubuntu or Debian) and read `RUNBOOK.md` for how the current live copy is started, before writing any NAS-specific step. Do not assume Synology or QNAP tooling.
 - **Backups and files:** live in a **private pool** on the NAS (a storage pool or dataset only StudioOS uses). The exact paths are whatever `BACKUP_PATH` and `FILES_PATH` already say in the live env file; the agent must not read that file (AGENTS.md), so Vijay supplies the two paths in the pull request or the runbook step. The update script must only read them from the environment it is given, never move, mount over or delete them, and must refuse to run if either is missing or empty.
 
+## Operating system: Minisforum's own NAS OS
+Vijay says the NAS runs Minisforum's own operating system. Nothing in this repository or in what we know says how that system handles Docker, compose files, scheduled tasks or SSH, so **none of it is assumed**:
+- Before writing any NAS-specific step, Vijay checks and reports: (1) does the NAS OS have a Docker or "Container" app, and does it accept a compose file or project; (2) can it pull from a private registry (GitHub `ghcr.io`) with a token; (3) is SSH or a terminal available; (4) can it run a scheduled or manual script.
+- Build the update script as plain Docker Compose and bash, so it works wherever Docker runs, and keep NAS-specific pieces in one small, separate file.
+- **If the NAS OS cannot pull from a private registry or run scripts**, fall back to option 2 above: the double-click file on the iMac or PC controls the NAS's Docker over SSH or a Docker remote context. If that is not possible either, stop and report to Vijay rather than inventing a workaround.
+- The same applies to how StudioOS is already started on this NAS today: follow `RUNBOOK.md`, do not change it.
+
 ## Still open
-1. **Which operating system** is on the Minisforum NAS, and is SSH turned on?
-2. The two folder paths (`BACKUP_PATH`, `FILES_PATH`), given by Vijay directly, not read from `.env` files.
+1. Vijay's answers to the four checks above (Docker app, private registry, SSH or terminal, scheduled or manual scripts).
+2. The two folder paths (`BACKUP_PATH`, `FILES_PATH`) in the private pool, given by Vijay directly, not read from `.env` files.
