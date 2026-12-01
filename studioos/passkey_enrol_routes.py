@@ -36,20 +36,21 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def issue_link(db: Session, target: User, purpose: str, reason: str, created_by: str) -> tuple[str, object]:
-    """Make a new link for one person and cancel their older unused ones. Returns the secret token and its expiry.
-    The caller commits. The token is shown once and never stored."""
+def issue_link(db: Session, target, purpose: str, reason: str, created_by: str, subject_type: str = 'user') -> tuple[str, object]:
+    """Make a new link for one person (a staff User, or a client contact with subject_type='client_contact') and cancel their
+    older unused ones. Returns the secret token and its expiry. The caller commits. The token is shown once and never stored."""
     if purpose not in PURPOSES:
         raise ValueError('Unknown link purpose')
     db.execute(update(EnrolmentLink).where(
-        EnrolmentLink.subject_type == 'user', EnrolmentLink.subject_id == target.id, EnrolmentLink.used_at.is_(None)
+        EnrolmentLink.subject_type == subject_type, EnrolmentLink.subject_id == target.id, EnrolmentLink.used_at.is_(None)
     ).values(used_at=now()).execution_options(synchronize_session=False))
     token = secrets.token_urlsafe(32)
     expires = now() + timedelta(hours=LINK_HOURS)
-    db.add(EnrolmentLink(token_hash=_hash(token), subject_type='user', subject_id=target.id, purpose=purpose,
+    db.add(EnrolmentLink(token_hash=_hash(token), subject_type=subject_type, subject_id=target.id, purpose=purpose,
                          reason=reason[:300], created_by=created_by, expires_at=expires))
-    add_audit(db, 'passkey_link_created', 'user', target.id,
-              f'Sign-in link ({purpose}) created for {target.username}: {reason[:300]}', actor=created_by)
+    who = getattr(target, 'username', None) or getattr(target, 'name', '')
+    add_audit(db, 'passkey_link_created', subject_type, target.id,
+              f'Sign-in link ({purpose}) created for {who}: {reason[:300]}', actor=created_by)
     return token, expires
 
 

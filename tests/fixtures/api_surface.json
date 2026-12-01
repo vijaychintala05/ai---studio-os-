@@ -436,7 +436,14 @@
   "POST /api/users/{user_id}/enrolment-link",
   "POST /api/auth/enrol/info",
   "POST /api/auth/enrol/options",
-  "POST /api/auth/enrol/verify"
+  "POST /api/auth/enrol/verify",
+  "GET /portal-api/passkey/status",
+  "POST /portal-api/passkey/login/options",
+  "POST /portal-api/passkey/login/verify",
+  "POST /api/portal/{project_id}/contacts/{contact_id}/enrolment-link",
+  "POST /portal-api/passkey/enrol/info",
+  "POST /portal-api/passkey/enrol/options",
+  "POST /portal-api/passkey/enrol/verify"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -452,6 +459,7 @@
   "GET /portal-api/deliverables",
   "GET /portal-api/deliverables/{record_id}/file",
   "GET /portal-api/me",
+  "GET /portal-api/passkey/status",
   "GET /portal-api/ui/",
   "GET /portal-api/ui/{name}",
   "GET /sw.js",
@@ -469,9 +477,14 @@
   "POST /portal-api/deliverables/{record_id}/decision",
   "POST /portal-api/login/request",
   "POST /portal-api/login/verify",
-  "POST /portal-api/logout"
+  "POST /portal-api/logout",
+  "POST /portal-api/passkey/enrol/info",
+  "POST /portal-api/passkey/enrol/options",
+  "POST /portal-api/passkey/enrol/verify",
+  "POST /portal-api/passkey/login/options",
+  "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 414,
+ "route_count": 421,
  "routes": [
   {
    "dependencies": [],
@@ -3117,6 +3130,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "staff_make_link",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/portal/{project_id}/contacts/{contact_id}/enrolment-link",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
    ],
    "handler": "staff_edit_action",
@@ -5528,6 +5554,60 @@
     "GET"
    ],
    "path": "/portal-api/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_info",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/enrol/info",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/enrol/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/enrol/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/login/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/login/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "portal_passkey_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/passkey/status",
    "status_code": null
   },
   {

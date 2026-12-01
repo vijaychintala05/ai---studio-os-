@@ -57,7 +57,7 @@
   function toLogin(note) {
     stopPolling();
     show('loading', false); show('main', false); show('login', true);
-    show('ask-form', true); show('code-form', false);
+    show('ask-form', !window.portalPasskeyOnly); show('code-form', false);   // portalPasskeyOnly: set by portal_passkey.js when codes are off
     say('login-msg', note || '');
   }
   $('ask-form').addEventListener('submit', function (ev) {

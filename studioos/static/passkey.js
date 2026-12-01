@@ -18,8 +18,16 @@ async function passkeySignIn(){
 }
 async function passkeyOfferSignIn(){
  if(!window.PublicKeyCredential||!navigator.credentials)return;
- try{passkeyState.available=(await api('/api/auth/passkey/status')).available===true;}catch(error){passkeyState.available=false;}
+ try{const st=await api('/api/auth/passkey/status');passkeyState.available=st.available===true;passkeyState.passwordless=st.passwordless===true;}
+ catch(error){passkeyState.available=false;passkeyState.passwordless=false;}
  const button=$('passkeyLogin');if(button)button.hidden=!passkeyState.available;
+ if(passkeyState.passwordless)passkeyHidePasswords();
+}
+/* Passwords switched off (STUDIOOS_PASSWORDLESS=true): the sign-in screen offers only the passkey button. */
+function passkeyHidePasswords(){
+ for(const el of $('loginForm').children){if(el.id!=='passkeyLogin'&&el.id!=='loginError')el.hidden=true;}
+ $('authIntro').textContent='Sign in with your fingerprint, face or screen lock. No password is needed.';
+ for(const id of ['setupPassword','setupRepeat']){const input=$(id);if(!input)continue;input.disabled=true;input.hidden=true;const label=document.querySelector(`label[for="${id}"]`);if(label)label.hidden=true;}
 }
 $('passkeyLogin').addEventListener('click',passkeySignIn);
 passkeyOfferSignIn();
@@ -94,11 +102,17 @@ function passkeyFromForm(form){   // the passkey answer stored on the form by th
 }
 const PASSKEY_CONFIRM_FORMS=['twoFactorSetupForm','twoFactorCodesForm','twoFactorDisableForm','passkeyAddForm','connectorForm'];
 onAfterRender(()=>{
+ if(passkeyState.passwordless){   // no password to type: hide the password boxes, and the change-password panel
+  const change=$('changePasswordForm');if(change&&change.closest('.panel'))change.closest('.panel').hidden=true;
+  for(const id of PASSKEY_CONFIRM_FORMS){const form=$(id);if(!form)continue;
+   for(const input of form.querySelectorAll('input[name="password"],input[name="code"]')){input.required=false;(input.closest('.field')||input).hidden=true;}
+   for(const submit of form.querySelectorAll('[type="submit"]'))submit.hidden=true;}
+ }
  if(!window.PublicKeyCredential||!state.passkeys||!state.passkeys.length)return;
  for(const id of PASSKEY_CONFIRM_FORMS){
   const form=$(id);if(!form||form.querySelector('[data-passkey-confirm]'))continue;
   const button=document.createElement('button');button.type='button';button.className='btn btn-secondary';
-  button.dataset.passkeyConfirm='1';button.textContent='Confirm with my passkey instead';form.appendChild(button);
+  button.dataset.passkeyConfirm='1';button.textContent=passkeyState.passwordless?'Confirm with my passkey':'Confirm with my passkey instead';form.appendChild(button);
  }
 });
 document.addEventListener('click',async e=>{

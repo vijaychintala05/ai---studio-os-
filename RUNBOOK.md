@@ -107,5 +107,33 @@ Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords st
    password; they keep their two-person rule unchanged.)
 9. **Admin two-factor rule:** with `STUDIOOS_REQUIRE_ADMIN_2FA=true` the Admin still has to set up an authenticator app, even when
    signing in with a passkey. Changing that so a passkey counts is part of the step that turns passwords off.
-10. Not built yet (later pull requests): the client portal and turning passwords off.
+10. **Clients (portal):** on the project's **Client portal → Setup** tab each person has **Sign-in link** and **Lost device**. The client opens
+    the link on their own phone or computer (on their own project address) and creates a passkey. A client passkey works only on that
+    one project's address. Needs the portal domain from the "Client portal" section above; the link is a normal `https://` address.
+
+## Switching passwords off (staff and clients)
+Do this only when Vijay says so. Two separate switches in the live env file, both `false` until then:
+- `STUDIOOS_PASSWORDLESS=true` — staff can sign in only with a passkey. Passwords, "forgot password" and "change password" stop working;
+  the add-person form drops its password box and makes a one-time link instead. The Admin no longer needs an authenticator app.
+- `STUDIOOS_PORTAL_PASSWORDLESS=true` — clients can sign in only with a passkey. Emailed or texted codes stop working.
+
+**Before you switch:**
+1. Every active staff member (the Admin too) needs **2** passkeys; every client on a switched-on portal needs **1**.
+   Check: `python -m studioos.passkey_preflight` (lists each person who would be locked out; changes nothing).
+2. Make sure `STUDIOOS_WEBAUTHN_RP_ID` / `STUDIOOS_WEBAUTHN_ORIGINS` are set (staff) and `STUDIOOS_PORTAL_DOMAIN` (clients).
+3. **Recovery drill on the test copy first** (the test copy has `STUDIOOS_PASSWORDLESS=false`, because test copies delete all passkeys):
+   run `python -m studioos.passkey_recover --user admin`, open the link on a spare device, create a passkey, sign in with it.
+   Do not switch the live copy until this has worked once. Also try **Lost device** for one test person.
+4. Real-device check: an Android phone, a Windows PC, an iPhone and an iMac each create a passkey and sign in; also sign in on a PC or
+   iMac using the phone's passkey (the "use my phone" QR code).
+5. Take the usual verified backup (`ops/backup-now.sh`).
+
+**Switching:** set the flag to `true`, then restart (`ops/start.sh`). StudioOS repeats the pre-flight check at start-up and refuses to
+start, naming the people, if anyone would be locked out. After it has started once, a person added later is not checked again; give
+them a sign-in link as usual.
+
+**Going back (rollback):** set the flag to `false` and restart. Anyone who still has a password can sign in with it again; accounts
+made with no password need a sign-in link first. Passkeys stay registered.
+
+**If the Admin is locked out:** on the server run `python -m studioos.passkey_recover --user admin`, as in the section above.
 Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.

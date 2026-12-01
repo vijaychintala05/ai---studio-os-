@@ -26,7 +26,7 @@ from .client_portal_models import ProjectPortal, ClientContact, ClientLoginCode,
 from .db import SessionLocal, Project, LoginAttempt, add_audit, now
 from .deps import get_db
 from .portal_sender import send_code
-from .security import permit, _naive
+from .security import permit, _naive, portal_passwordless
 
 router = APIRouter()
 
@@ -129,6 +129,10 @@ class CodeVerifyIn(BaseModel):
 @router.post('/portal-api/login/request')
 def request_code(v: CodeRequestIn, request: Request):
     ip = client_ip(request)
+    if portal_passwordless():   # clients sign in with a passkey only: send nothing, say the same words as always
+        with SessionLocal() as db:
+            _portal_for_host(db, request)
+        return SAME_ANSWER
     with SessionLocal() as db:
         portal = _portal_for_host(db, request)
         db.execute(delete(LoginAttempt).where(LoginAttempt.created_at < now() - timedelta(days=1)))
@@ -158,6 +162,8 @@ def request_code(v: CodeRequestIn, request: Request):
 @router.post('/portal-api/login/verify')
 def verify_code(v: CodeVerifyIn, request: Request, response: Response):
     ip = client_ip(request)
+    if portal_passwordless():
+        raise HTTPException(403, 'Codes are switched off. Sign in with your passkey.')
     bad = HTTPException(401, 'That code is not valid or has expired. Ask for a new one.')
     with SessionLocal() as db:
         portal = _portal_for_host(db, request)
@@ -283,10 +289,14 @@ def staff_portal_status(project_id: int, user=Depends(permit('admin')), db: Sess
     portal = db.scalar(select(ProjectPortal).where(ProjectPortal.project_id == project_id))
     contacts = db.scalars(select(ClientContact).where(ClientContact.project_id == project_id).order_by(ClientContact.id)).all()
     domain = portal_domain()
+    from .passkey_models import Passkey
+    have = dict(db.execute(select(Passkey.subject_id, func.count()).where(
+        Passkey.subject_type == 'client_contact', Passkey.revoked_at.is_(None)).group_by(Passkey.subject_id)).all())
     return {'portal': {'slug': portal.slug, 'enabled': portal.enabled,
                        'address': f'{portal.slug}.{domain}' if domain else ''} if portal else None,
             'domain_set': bool(domain),
-            'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active} for c in contacts]}
+            'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active,
+                          'passkeys': have.get(c.id, 0)} for c in contacts]}
 
 
 @router.put('/api/portal/{project_id}')

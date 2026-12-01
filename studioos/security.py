@@ -41,8 +41,22 @@ def admin_2fa_required() -> bool:
     """STUDIOOS_REQUIRE_ADMIN_2FA=true makes two-factor login mandatory for Admin."""
     return os.getenv('STUDIOOS_REQUIRE_ADMIN_2FA','false').casefold()=='true'
 
+def _flag(name: str) -> bool:
+    return os.getenv(name,'false').strip().casefold()=='true'
+
+def passwordless() -> bool:
+    """STUDIOOS_PASSWORDLESS=true: staff sign in only with a passkey. Passwords, the forgot-password page and
+    password changes are switched off. Set back to false to bring password sign-in back for anyone who still has a password."""
+    return _flag('STUDIOOS_PASSWORDLESS')
+
+def portal_passwordless() -> bool:
+    """STUDIOOS_PORTAL_PASSWORDLESS=true: clients sign in to the portal only with a passkey; no emailed or texted codes."""
+    return _flag('STUDIOOS_PORTAL_PASSWORDLESS')
+
 def admin_needs_2fa(user) -> bool:
-    """True while the Admin must still finish two-factor setup before working."""
+    """True while the Admin must still finish two-factor setup before working.
+    With passwords off, a passkey (fingerprint, face or PIN on the device) is the only way in, so it counts as strong enough."""
+    if passwordless():return False
     return bool(user and user.role=='admin' and admin_2fa_required() and not user.totp_enabled)
 
 # While setup is pending, the Admin may only reach these paths.
@@ -112,6 +126,10 @@ def ensure_admin():
         name=os.getenv('STUDIOOS_ADMIN_USERNAME','admin').strip()
         password=os.getenv('STUDIOOS_ADMIN_PASSWORD','')
         if not password and setup_code(): return   # the owner creates the account on the first-time setup screen
+        if passwordless() and not password:
+            # No password exists. The owner gets a first passkey link with: python -m studioos.passkey_recover --user NAME
+            db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash='!no-password-passkey-only'))
+            db.commit();return
         if len(password)<12 or len(name)<3 or password.startswith('CHANGE_TO_') or password.startswith('replace-'):
             raise RuntimeError('Set STUDIOOS_ADMIN_PASSWORD (12+ characters) and optional STUDIOOS_ADMIN_USERNAME in .env before starting, or leave the password empty and set STUDIOOS_SETUP_CODE (12+ characters) to create the account on screen. No default credentials are provided.')
         db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash=hash_password(password)))

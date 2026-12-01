@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Create your passkey</title>
+<link rel="stylesheet" href="/portal-api/ui/portal.css">
+</head>
+<body>
+<main id="app" class="shell">
+  <section class="card">
+    <h1 id="enrolTitle">Create your passkey</h1>
+    <p id="enrolIntro" class="muted">Checking your sign-in link…</p>
+    <p id="enrolError" class="msg" role="alert"></p>
+    <label for="enrolLabel" id="enrolLabelText" hidden>Name for this device (for example: My phone)</label>
+    <input id="enrolLabel" type="text" maxlength="80" autocomplete="off" placeholder="My phone" hidden>
+    <button type="button" class="btn primary" id="enrolGo" hidden>Create my passkey</button>
+  </section>
+</main>
+<script src="/portal-api/ui/passkey_codec.js"></script>
+<script src="/portal-api/ui/enrol.js"></script>
+</body>
+</html>

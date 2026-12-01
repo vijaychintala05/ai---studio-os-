@@ -75,6 +75,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
     (r'^GET /api/system/.*$', LINK, 'safety'),
     (r'^\w+ /api/auth/(2fa.*|change-password|passkeys.*|passkey/confirm/options)$', LINK, 'account'),
+    (r'^POST /api/portal/\{project_id\}/contacts/\{contact_id\}/enrolment\-link$', LINK, 'projects'),   # a one-time client sign-in link
     (r'^\w+ /api/agents.*$', LINK, 'agents'),
     (r'^GET /api/export$', LINK, 'settings'),
 

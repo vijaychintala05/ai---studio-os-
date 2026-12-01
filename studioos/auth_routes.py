@@ -27,9 +27,10 @@ from .data_safety import environment
 from .db import (SessionLocal, Project, add_audit, User, LoginSession, now, ProjectMember, LoginAttempt, Config)
 from .deps import get_db
 from .security import (current_user, permit, ROLES, hash_password, password_ok, make_session, rotate_session, user_dict,
-                       check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code)
+                       check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code, passwordless)
 
 router = APIRouter()
+PASSWORDS_OFF='Passwords are switched off. Sign in with your passkey.'
 NO_PASSWORD='!no-password-passkey-only'   # not a valid hash: password_ok() can never match it
 
 
@@ -126,6 +127,7 @@ def _session_cookies(response,token,csrf):
 
 @router.post('/api/auth/login')
 def login(v:LoginIn, request:Request, response:Response):
+    if passwordless():raise HTTPException(403,PASSWORDS_OFF)
     key=v.username.casefold()[:120];ip=client_ip(request)
     with SessionLocal() as db:
         db.execute(delete(LoginAttempt).where(LoginAttempt.created_at<now()-timedelta(days=1)));db.commit()
@@ -167,7 +169,7 @@ class OwnerSetupIn(BaseModel):
     setup_code: str = Field(min_length=1,max_length=200)
     username: str = Field(min_length=3,max_length=100,pattern=r'^[a-zA-Z0-9_.-]+$')
     display_name: str = Field(min_length=2,max_length=150)
-    password: str = Field(min_length=12,max_length=200)
+    password: str | None = Field(default=None,min_length=12,max_length=200)   # not used while passwords are switched off
 
 
 def _setup_open(db):
@@ -192,11 +194,17 @@ def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
         if not hmac.compare_digest(v.setup_code.strip().encode(),setup_code().encode()):
             db.add(LoginAttempt(key_type='setup-ip',key=ip));db.commit()
             raise HTTPException(403,'That setup code is not right.')
-        try:check_new_password(v.password,v.username)
-        except ValueError as e:raise HTTPException(400,str(e))
-        if environment()=='production' and len(v.password)<16:
-            raise HTTPException(400,'For live data the owner password must be at least 16 characters')
-        owner=User(username=v.username,display_name=v.display_name,role='admin',password_hash=hash_password(v.password))
+        if passwordless():
+            if v.password is not None:raise HTTPException(400,PASSWORDS_OFF)
+            password_hash=NO_PASSWORD
+        else:
+            if v.password is None:raise HTTPException(400,'Choose a password (12 or more characters).')
+            try:check_new_password(v.password,v.username)
+            except ValueError as e:raise HTTPException(400,str(e))
+            if environment()=='production' and len(v.password)<16:
+                raise HTTPException(400,'For live data the owner password must be at least 16 characters')
+            password_hash=hash_password(v.password)
+        owner=User(username=v.username,display_name=v.display_name,role='admin',password_hash=password_hash)
         try:
             # The fixed key can be inserted only once, so two people cannot both become the owner.
             db.add(Config(key='owner_setup_done',value=v.username));db.add(owner);db.flush()
@@ -204,6 +212,12 @@ def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
             db.rollback()
             raise HTTPException(409,'StudioOS is already set up. Sign in instead.')
         add_audit(db,'owner_setup','user',owner.id,f'Owner account {owner.username} created on the first-time setup screen',actor=owner.username)
+        if passwordless():
+            # No password to sign in with yet: hand over a one-time link to create the first passkey.
+            from .passkey_enrol_routes import issue_link, link_url
+            token,expires=issue_link(db,owner,'first_passkey','Owner setup',owner.username)
+            db.commit()
+            return {'enrolment_link':link_url(token),'enrolment_expires_at':expires.isoformat()}
         token,csrf=make_session(db,owner)
         _session_cookies(response,token,csrf)
         return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner)}
@@ -225,6 +239,7 @@ FORGOT_REFUSED=('Those details do not match. Check the username, the newest code
 def forgot_password(v:ForgotPasswordIn,request:Request):
     """Set a new password without the old one. Needs BOTH the phone code and a saved recovery code.
     Every refusal says the same thing, so it does not reveal which usernames exist."""
+    if passwordless():raise HTTPException(403,PASSWORDS_OFF)
     key=v.username.casefold()[:120];ip=client_ip(request)
     with SessionLocal() as db:
         if (_recent_failures(db,'reset-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6) or
@@ -337,6 +352,7 @@ def confirm_sensitive_action(db, user, request, password, code, passkey=None):
             from .passkey_routes import verify_confirmation
             verify_confirmation(db,user,passkey)
             return
+        if passwordless():raise HTTPException(403,'Passwords are switched off. Confirm with your passkey.')
         _check_password(user,password)
         if user.totp_enabled:
             if not code:
@@ -461,6 +477,7 @@ def add_user(v:UserIn,user:User=Depends(permit('admin')),db:Session=Depends(get_
 
     if v.role not in ROLES: raise HTTPException(400,'Invalid role')
     if v.role=='admin': raise HTTPException(403,'The admin role is reserved for the existing owner account')
+    if v.password is not None and passwordless(): raise HTTPException(400,'Passwords are switched off. Leave the password out; a one-time sign-in link is made for the person.')
     if db.scalar(select(User).where(User.username==v.username)): raise HTTPException(409,'Username already exists')
     try:
         if v.password is not None:check_new_password(v.password, v.username)
@@ -520,6 +537,7 @@ def set_user_active(user_id:int,v:ActiveIn,user:User=Depends(permit('admin')),db
 @router.post('/api/users/{user_id}/reset-password')
 def reset_user_password(user_id:int,v:PasswordResetIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     """Admin sets a new password for an employee and signs them out everywhere."""
+    if passwordless():raise HTTPException(409,'Passwords are switched off. Use Sign-in link or Lost device instead.')
     target=_managed_user(db,user_id,user)
     try:check_new_password(v.new_password,target.username)
     except ValueError as e:raise HTTPException(400,str(e))
@@ -532,6 +550,7 @@ def reset_user_password(user_id:int,v:PasswordResetIn,user:User=Depends(permit('
 @router.post('/api/auth/change-password')
 def change_own_password(v:PasswordChangeIn,request:Request,response:Response,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """Any user changes their own password; their other sessions are signed out."""
+    if passwordless():raise HTTPException(409,PASSWORDS_OFF)
     me=_locked_me(db,user)
     if not me or not password_ok(v.current_password,me.password_hash):
         raise HTTPException(403,'Current password is incorrect')

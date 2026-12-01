@@ -49,12 +49,12 @@ def sign_in(device, **kw):
 
 def test_passkeys_are_off_until_configured(client, monkeypatch):
     monkeypatch.setenv('STUDIOOS_WEBAUTHN_RP_ID', '')
-    assert client.get('/api/auth/passkey/status').json() == {'available': False}
+    assert client.get('/api/auth/passkey/status').json() == {'available': False, 'passwordless': False}
     assert client.post('/api/auth/passkey/login/options').status_code == 503
 
 
 def test_register_then_sign_in_without_a_password(admin):
-    assert admin.get('/api/auth/passkey/status').json() == {'available': True}
+    assert admin.get('/api/auth/passkey/status').json() == {'available': True, 'passwordless': False}
     device, r = register(admin)
     assert r.status_code == 200, r.text
     assert r.json()['label'] == 'Fictional phone'

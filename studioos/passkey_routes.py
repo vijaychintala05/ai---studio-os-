@@ -52,11 +52,13 @@ def _unb64(text: str) -> bytes:
     return _webauthn().helpers.base64url_to_bytes(text)
 
 
-def _new_challenge(db: Session, purpose: str, user: User | None = None, user_handle: str = '') -> bytes:
+def _new_challenge(db: Session, purpose: str, user: User | None = None, user_handle: str = '',
+                   subject: tuple[str, int] | None = None) -> bytes:
     db.execute(delete(PasskeyChallenge).where(PasskeyChallenge.expires_at < now() - timedelta(days=1)))
     raw = _webauthn().helpers.generate_challenge()
-    db.add(PasskeyChallenge(challenge=_b64(raw), purpose=purpose, subject_type='user' if user else '',
-                            subject_id=user.id if user else None, user_handle=user_handle,
+    kind, who = subject if subject else (('user', user.id) if user else ('', None))
+    db.add(PasskeyChallenge(challenge=_b64(raw), purpose=purpose, subject_type=kind,
+                            subject_id=who, user_handle=user_handle,
                             expires_at=now() + timedelta(minutes=CHALLENGE_MINUTES)))
     db.commit()
     return raw
@@ -94,9 +96,9 @@ def _client_data_challenge(credential: dict) -> str:
     return _b64(helpers.parse_client_data_json(helpers.base64url_to_bytes(credential['response']['clientDataJSON'])).challenge)
 
 
-def active_passkeys(db: Session, user_id: int):
+def active_passkeys(db: Session, user_id: int, subject_type: str = 'user'):
     return list(db.scalars(select(Passkey).where(
-        Passkey.subject_type == 'user', Passkey.subject_id == user_id, Passkey.revoked_at.is_(None)).order_by(Passkey.id)))
+        Passkey.subject_type == subject_type, Passkey.subject_id == user_id, Passkey.revoked_at.is_(None)).order_by(Passkey.id)))
 
 
 def _passkey_dict(p: Passkey):
@@ -122,11 +124,12 @@ class RegisterVerifyIn(BaseModel):
 
 @router.get('/api/auth/passkey/status')
 def passkey_status():
+    from .security import passwordless
     try:
         _config()
-        return {'available': True}
+        return {'available': True, 'passwordless': passwordless()}
     except HTTPException:
-        return {'available': False}
+        return {'available': False, 'passwordless': False}
 
 
 # ---- sign-in -----------------------------------------------------------------

@@ -3,6 +3,10 @@
 (function(){
  const token=decodeURIComponent((location.hash||'').replace(/^#/,''));
  const byId=id=>document.getElementById(id);
+ const inPortal=location.pathname.indexOf('/portal-api/')===0;   // a client's link page (their own project address)
+ const paths=inPortal
+  ?{info:'/portal-api/passkey/enrol/info',options:'/portal-api/passkey/enrol/options',verify:'/portal-api/passkey/enrol/verify'}
+  :{info:'/api/auth/enrol/info',options:'/api/auth/enrol/options',verify:'/api/auth/enrol/verify'};
  const say=(id,text)=>{byId(id).textContent=text;};
  async function post(path,body){
   const r=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -14,7 +18,7 @@
   if(!token){say('enrolIntro','This page needs the sign-in link from your Admin. Open the whole link they gave you.');return;}
   if(!window.PublicKeyCredential||!navigator.credentials){say('enrolIntro','This browser cannot create a passkey. Try Chrome, Edge, Safari or Firefox on your phone or computer.');return;}
   try{
-   const info=await post('/api/auth/enrol/info',{token});
+   const info=await post(paths.info,{token});
    say('enrolIntro',`Hello ${info.display_name}. ${info.purpose==='recovery'?'Your old passkeys will stop working once you finish. ':''}Create a passkey on this device. You will sign in with your fingerprint, face or screen lock instead of a password.`);
    for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=false;
   }catch(err){say('enrolIntro','');say('enrolError',err.message);}
@@ -23,12 +27,12 @@
   const button=byId('enrolGo');if(button.disabled)return;
   say('enrolError','');button.disabled=true;
   try{
-   const options=await post('/api/auth/enrol/options',{token});
+   const options=await post(paths.options,{token});
    const credential=await navigator.credentials.create({publicKey:passkeyCreateOptions(options)});
-   await post('/api/auth/enrol/verify',{token,credential:passkeyCreatedJson(credential),label:byId('enrolLabel').value});
-   say('enrolTitle','Your passkey is ready');say('enrolIntro','Taking you to StudioOS…');
+   await post(paths.verify,{token,credential:passkeyCreatedJson(credential),label:byId('enrolLabel').value});
+   say('enrolTitle','Your passkey is ready');say('enrolIntro','Taking you in…');
    for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=true;
-   history.replaceState(null,'','/static/enrol.html');
+   history.replaceState(null,'',location.pathname);
    setTimeout(()=>{location.href='/';},1200);
   }catch(err){say('enrolError',passkeyMessage(err));button.disabled=false;}
  });

@@ -229,6 +229,7 @@
 /portal-api/deliverables
 /portal-api/deliverables/{record_id}/file
 /portal-api/me
+/portal-api/passkey/status
 /portal-api/ui/
 /portal-api/ui/{name}
 /sw.js

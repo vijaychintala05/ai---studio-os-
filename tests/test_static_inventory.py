@@ -12,6 +12,7 @@ PYTHON_ENTRY_POINTS = {
     'connector_listener': 'Separate connector listener.',
     'encrypt_2fa': 'Operations command for encrypting existing two-factor records.',
     'passkey_recover': 'Owner command that prints a one-time passkey sign-in link when no one can sign in.',
+    'passkey_preflight': 'Owner command that lists who would be locked out before passwords are switched off.',
     'migrate': 'Operations command for applying schema upgrades.',
     'portal_listener': 'Separate client portal listener.',
     'recover_admin': 'Audited owner recovery command.',

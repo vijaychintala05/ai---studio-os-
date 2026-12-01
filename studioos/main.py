@@ -69,6 +69,8 @@ async def lifespan(_app):
         if problems:
             raise RuntimeError('StudioOS will not start with live data until these are fixed:\n - '+'\n - '.join(problems))
     ensure_admin()
+    from .passkey_readiness import ensure_ready_at_start
+    ensure_ready_at_start()   # refuses STUDIOOS_PASSWORDLESS=true until everyone has passkeys (PASSKEY_PLAN.md)
     # v0.9.0: after every upgrade, check the waiting area against the built record
     # types and draft whatever can now be added. Drafts still need approval.
     try:
@@ -2570,3 +2572,5 @@ from .passkey_routes import router as passkey_router
 app.include_router(passkey_router)
 from .passkey_enrol_routes import router as passkey_enrol_router
 app.include_router(passkey_enrol_router)
+from .client_passkey_routes import router as client_passkey_router
+app.include_router(client_passkey_router)
