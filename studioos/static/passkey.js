@@ -39,10 +39,10 @@ function passkeyPanel(){
  <form id="passkeyAddForm" class="form-grid">${accountField('pk','Confirm your password','password','password','current-password')}${state.twoFactor?.enabled?codeField('pk'):''}${accountField('pk','Name for this device (for example: My phone)','label','text','off','maxlength="80"')}<button class="btn btn-primary" type="submit">Add a passkey on this device</button></form></div></section>`;
 }
 async function passkeyAdd(form){
- const v=Object.fromEntries(new FormData(form).entries()),button=form.querySelector('[type="submit"]');
+ const v=Object.fromEntries(new FormData(form).entries()),button=form.querySelector('[type="submit"]'),answer=passkeyFromForm(form);
  if(button.disabled)return;button.disabled=true;
  try{
-  const options=await api('/api/auth/passkeys/register/options',{method:'POST',body:JSON.stringify({password:v.password,code:v.code||''})});
+  const options=await api('/api/auth/passkeys/register/options',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code||'',passkey:answer})});
   const credential=await navigator.credentials.create({publicKey:passkeyCreateOptions(options)});
   await api('/api/auth/passkeys/register/verify',{method:'POST',body:JSON.stringify({credential:passkeyCreatedJson(credential),label:v.label||''})});
   state.passkeys=undefined;notify('Passkey added. You can now sign in with it.');render();
@@ -81,3 +81,33 @@ async function passkeyMakeLink(id,recovery){
  }catch(err){notify(err.message,true);}
 }
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-passkey-link],[data-passkey-recover]');if(!t)return;passkeyMakeLink(t.dataset.passkeyLink||t.dataset.passkeyRecover,t.hasAttribute('data-passkey-recover'));});
+
+/* ---- Confirming a sensitive action with a passkey instead of password and code ---- */
+async function passkeyConfirm(){
+ const options=await api('/api/auth/passkey/confirm/options',{method:'POST'});
+ const credential=await navigator.credentials.get({publicKey:passkeyGetOptions(options)});
+ return passkeyAssertionJson(credential);
+}
+function passkeyFromForm(form){   // the passkey answer stored on the form by the button below; used once
+ const text=form.dataset.passkeyAnswer;delete form.dataset.passkeyAnswer;
+ return text?JSON.parse(text):undefined;
+}
+const PASSKEY_CONFIRM_FORMS=['twoFactorSetupForm','twoFactorCodesForm','twoFactorDisableForm','passkeyAddForm','connectorForm'];
+onAfterRender(()=>{
+ if(!window.PublicKeyCredential||!state.passkeys||!state.passkeys.length)return;
+ for(const id of PASSKEY_CONFIRM_FORMS){
+  const form=$(id);if(!form||form.querySelector('[data-passkey-confirm]'))continue;
+  const button=document.createElement('button');button.type='button';button.className='btn btn-secondary';
+  button.dataset.passkeyConfirm='1';button.textContent='Confirm with my passkey instead';form.appendChild(button);
+ }
+});
+document.addEventListener('click',async e=>{
+ const button=e.target.closest&&e.target.closest('[data-passkey-confirm]');if(!button||button.disabled)return;
+ const form=button.closest('form');button.disabled=true;
+ try{
+  form.dataset.passkeyAnswer=JSON.stringify(await passkeyConfirm());
+  for(const input of form.querySelectorAll('input[name="password"],input[name="code"]'))input.required=false;
+  form.requestSubmit();
+ }catch(err){notify(passkeyMessage(err),true);}
+ finally{button.disabled=false;}
+});

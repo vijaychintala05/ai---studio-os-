@@ -983,12 +983,12 @@ async function accountSubmit(form){const v=Object.fromEntries(new FormData(form)
  try{
   if(form.id==='changePasswordForm'){if(v.new_password!==v.repeat_password)throw new Error('The two new passwords do not match.');
    const r=await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({current_password:v.current_password,new_password:v.new_password})});form.reset();notify('Password changed.'+(r.other_sessions_ended?' Other devices were signed out.':''));return;}
-  if(form.id==='twoFactorSetupForm'){state.twoFactorSetup=await api('/api/auth/2fa/setup',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});render();return;}
+  if(form.id==='twoFactorSetupForm'){state.twoFactorSetup=await api('/api/auth/2fa/setup',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});render();return;}
   if(form.id==='twoFactorEnableForm'){const r=await api('/api/auth/2fa/enable',{method:'POST',body:JSON.stringify({code:v.code})});state.twoFactorSetup=null;state.recoveryCodes=r.recovery_codes;
    const wasLocked=state.mustSetup2fa;state.mustSetup2fa=false;state.user={...state.user,two_factor:true};await refresh();notify(wasLocked?'Two-factor login is on. StudioOS is unlocked.':'Two-factor login is on.');return;}
-  if(form.id==='twoFactorCodesForm'){const r=await api('/api/auth/2fa/recovery-codes',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});state.recoveryCodes=r.recovery_codes;render();return;}
+  if(form.id==='twoFactorCodesForm'){const r=await api('/api/auth/2fa/recovery-codes',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.recoveryCodes=r.recovery_codes;render();return;}
   if(form.id==='twoFactorDisableForm'){if(!await askConfirm('Turn off two-factor login? Signing in will need only your password.'))return;
-   await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
+   await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
  }catch(err){notify(err.message,true);}}
 document.addEventListener('submit',async e=>{
  const aiForm=e.target&&e.target.closest&&e.target.closest('[data-ai-config-form]');

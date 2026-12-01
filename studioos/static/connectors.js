@@ -87,7 +87,7 @@ document.addEventListener('submit', async e => {
   if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Creating…'; }
   const v = Object.fromEntries(new FormData(form).entries());
   try {
-    state.newConnectorKey = await api('/api/connector-tokens', {method: 'POST', body: JSON.stringify({name: v.name, scope: v.scope, days: Number(v.days), password: v.password, code: v.code})});
+    state.newConnectorKey = await api('/api/connector-tokens', {method: 'POST', body: JSON.stringify({name: v.name, scope: v.scope, days: Number(v.days), password: v.password || '', code: v.code, passkey: passkeyFromForm(form)})});
     state.connectorsError = null;
     state.connectors = await api('/api/connector-tokens');
     render(); document.getElementById('connectorsPanel')?.scrollIntoView();

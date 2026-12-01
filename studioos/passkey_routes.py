@@ -22,7 +22,7 @@ from .auth_routes import _locked_me, _limit, _session_cookies, client_ip, confir
 from .db import LoginAttempt, User, add_audit, now
 from .deps import get_db
 from .passkey_models import Passkey, PasskeyChallenge
-from .security import current_user, make_session, user_dict
+from .security import admin_needs_2fa, current_user, make_session, user_dict
 
 router = APIRouter()
 CHALLENGE_MINUTES = 5
@@ -62,7 +62,8 @@ def _new_challenge(db: Session, purpose: str, user: User | None = None, user_han
     return raw
 
 
-def _use_challenge(db: Session, challenge_b64: str, purpose: str, user_id: int | None = None) -> PasskeyChallenge | None:
+def _use_challenge(db: Session, challenge_b64: str, purpose: str, user_id: int | None = None,
+                   commit: bool = True) -> PasskeyChallenge | None:
     """Claim a challenge exactly once. None if unknown, wrong purpose or person, expired or already used."""
     row = db.scalar(select(PasskeyChallenge).where(PasskeyChallenge.challenge == challenge_b64))
     if not row or row.purpose != purpose or (user_id is not None and row.subject_id != user_id):
@@ -70,7 +71,8 @@ def _use_challenge(db: Session, challenge_b64: str, purpose: str, user_id: int |
     claimed = db.execute(update(PasskeyChallenge).where(
         PasskeyChallenge.id == row.id, PasskeyChallenge.used_at.is_(None), PasskeyChallenge.expires_at > now()
     ).values(used_at=now()).execution_options(synchronize_session=False))
-    db.commit()
+    if commit:
+        db.commit()
     return row if claimed.rowcount == 1 else None
 
 
@@ -108,8 +110,9 @@ class CredentialIn(BaseModel):
 
 
 class RegisterOptionsIn(BaseModel):
-    password: str = Field(max_length=200)
+    password: str = Field(default='', max_length=200)
     code: str = Field(default='', max_length=40)
+    passkey: dict | None = None      # a passkey answer from /api/auth/passkey/confirm/options, instead of password and code
 
 
 class RegisterVerifyIn(BaseModel):
@@ -178,7 +181,54 @@ def login_verify(v: CredentialIn, request: Request, response: Response):
         add_audit(db, 'passkey_login', 'user', user.id, f'{user.username} signed in with a passkey', actor=user.username)
         db.commit()
         _session_cookies(response, token, csrf)
-        return {'user': user_dict(user), 'two_factor_setup_required': False}
+        return {'user': user_dict(user), 'two_factor_setup_required': admin_needs_2fa(user)}
+
+
+# ---- confirming a sensitive action with a passkey ------------------------------
+@router.post('/api/auth/passkey/confirm/options')
+def confirm_options(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """A fresh challenge for the signed-in person's own passkeys. The answer goes with the sensitive request itself."""
+    rp_id, _origins = _config()
+    wa = _webauthn()
+    mine = active_passkeys(db, user.id)
+    if not mine:
+        raise HTTPException(409, 'You have no passkey yet. Add one first, or confirm with your password.')
+    challenge = _new_challenge(db, 'confirm', user)
+    st = wa.helpers.structs
+    options = wa.generate_authentication_options(
+        rp_id=rp_id, challenge=challenge, user_verification=st.UserVerificationRequirement.REQUIRED,
+        allow_credentials=[st.PublicKeyCredentialDescriptor(id=_unb64(p.credential_id)) for p in mine])
+    return wa.helpers.options_to_json_dict(options)
+
+
+def verify_confirmation(db: Session, user: User, credential: dict) -> None:
+    """Check a passkey answer given with a sensitive request. Raises 403 with one plain message on any problem.
+    The caller's transaction (and any row lock it holds) is not committed here."""
+    rp_id, origins = _config()
+    wa = _webauthn()
+    bad = HTTPException(403, 'The passkey check did not work. Try again.')
+    try:
+        challenge_b64 = _client_data_challenge(credential)
+        parsed = wa.helpers.parse_authentication_credential_json(credential)
+        credential_id = str(credential['id'])
+    except Exception:
+        raise bad
+    passkey = db.scalar(select(Passkey).where(Passkey.credential_id == credential_id, Passkey.subject_type == 'user',
+                                              Passkey.subject_id == user.id, Passkey.revoked_at.is_(None)))
+    handle = parsed.response.user_handle
+    if not passkey or (handle is not None and _b64(handle) != passkey.user_handle):
+        raise bad
+    if not _use_challenge(db, challenge_b64, 'confirm', user.id, commit=False):
+        raise bad
+    try:
+        verified = wa.verify_authentication_response(
+            credential=credential, expected_challenge=_unb64(challenge_b64), expected_rp_id=rp_id, expected_origin=origins,
+            credential_public_key=passkey.public_key, credential_current_sign_count=passkey.sign_count,
+            require_user_verification=True)
+    except Exception:
+        raise bad
+    passkey.sign_count = verified.new_sign_count
+    passkey.last_used_at = now()
 
 
 # ---- a signed-in person manages their own passkeys ---------------------------
@@ -192,7 +242,7 @@ def register_options(v: RegisterOptionsIn, request: Request, user: User = Depend
     rp_id, _origins = _config()
     wa = _webauthn()
     me = _locked_me(db, user)
-    confirm_sensitive_action(db, me, request, v.password, v.code)
+    confirm_sensitive_action(db, me, request, v.password, v.code, v.passkey)
     db.commit()
     everything = list(db.scalars(select(Passkey).where(Passkey.subject_type == 'user', Passkey.subject_id == me.id)))
     handle = next((p.user_handle for p in everything if p.user_handle), '') or _b64(wa.helpers.generate_user_handle())

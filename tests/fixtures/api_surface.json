@@ -428,6 +428,7 @@
   "GET /api/auth/passkey/status",
   "POST /api/auth/passkey/login/options",
   "POST /api/auth/passkey/login/verify",
+  "POST /api/auth/passkey/confirm/options",
   "GET /api/auth/passkeys",
   "POST /api/auth/passkeys/register/options",
   "POST /api/auth/passkeys/register/verify",
@@ -470,7 +471,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 413,
+ "route_count": 414,
  "routes": [
   {
    "dependencies": [],
@@ -812,6 +813,18 @@
     "GET"
    ],
    "path": "/api/auth/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "confirm_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkey/confirm/options",
    "status_code": null
   },
   {

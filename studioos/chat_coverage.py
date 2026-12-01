@@ -74,7 +74,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
     (r'^GET /api/system/.*$', LINK, 'safety'),
-    (r'^\w+ /api/auth/(2fa.*|change-password|passkeys.*)$', LINK, 'account'),
+    (r'^\w+ /api/auth/(2fa.*|change-password|passkeys.*|passkey/confirm/options)$', LINK, 'account'),
     (r'^\w+ /api/agents.*$', LINK, 'agents'),
     (r'^GET /api/export$', LINK, 'settings'),
 

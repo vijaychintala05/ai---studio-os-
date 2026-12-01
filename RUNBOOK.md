@@ -101,5 +101,11 @@ Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords st
    `python -m studioos.passkey_recover --user admin --reason "lost phone"`
    It prints a one-time link and writes the event to the audit history. Practise this on the **test copy** before you ever need it.
 7. Test copies delete every passkey and link when they are made, so nobody can sign in to a test copy with a live passkey.
-8. Not built yet (later pull requests): passkey confirmation for money actions, the client portal, and turning passwords off.
+8. **Confirming sensitive actions.** Where StudioOS asks for your password (and a code), a person who has a passkey sees
+   **Confirm with my passkey instead**. It covers: creating an AI connector key, setting up or turning off two-factor login,
+   replacing recovery codes, and adding another passkey. The password way still works. (Money approvals never asked for a
+   password; they keep their two-person rule unchanged.)
+9. **Admin two-factor rule:** with `STUDIOOS_REQUIRE_ADMIN_2FA=true` the Admin still has to set up an authenticator app, even when
+   signing in with a passkey. Changing that so a passkey counts is part of the step that turns passwords off.
+10. Not built yet (later pull requests): the client portal and turning passwords off.
 Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.

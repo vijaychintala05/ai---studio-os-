@@ -259,8 +259,9 @@ def whoami(user:User=Depends(current_user)):
 
 # ---- v0.6.3 two-factor login (TOTP) -------------------------------------------
 class TwoFactorSetupIn(BaseModel):
-    password: str = Field(min_length=1,max_length=200)
+    password: str = Field(default='',max_length=200)
     code: str | None = Field(default=None,min_length=6,max_length=40)
+    passkey: dict | None = None   # a fresh passkey answer instead of password and code
 
 
 class TwoFactorCodeIn(BaseModel):
@@ -272,8 +273,9 @@ class ReasonIn(BaseModel):
 
 
 class TwoFactorConfirmIn(BaseModel):
-    password: str = Field(min_length=1,max_length=200)
-    code: str = Field(min_length=6,max_length=40)
+    password: str = Field(default='',max_length=200)
+    code: str | None = Field(default=None,min_length=6,max_length=40)
+    passkey: dict | None = None   # a fresh passkey answer instead of password and code
 
 
 def _me(db,user):
@@ -327,9 +329,14 @@ def record_sensitive_failure(db, user, request):
     db.commit()
 
 
-def confirm_sensitive_action(db, user, request, password, code):
+def confirm_sensitive_action(db, user, request, password, code, passkey=None):
+    """Re-check the person before a sensitive action: a fresh passkey answer, or else password (and 2FA code)."""
     check_sensitive_attempt(db,user,request)
     try:
+        if passkey is not None:
+            from .passkey_routes import verify_confirmation
+            verify_confirmation(db,user,passkey)
+            return
         _check_password(user,password)
         if user.totp_enabled:
             if not code:
@@ -353,7 +360,7 @@ def two_factor_status(user:User=Depends(current_user),db:Session=Depends(get_db)
 def two_factor_setup(v:TwoFactorSetupIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """Start (or restart, for a new phone) setup. Returns the secret ONCE."""
     me=_locked_me(db,user)
-    confirm_sensitive_action(db,me,request,v.password,v.code)
+    confirm_sensitive_action(db,me,request,v.password,v.code,v.passkey)
     secret=totp.new_secret();secret_box.write_pending(me,secret)
     me.totp_pending_session_hash=_session_hash(request)
     uri=totp.provisioning_uri(secret,me.username)
@@ -395,7 +402,7 @@ def two_factor_enable(v:TwoFactorCodeIn,request:Request,response:Response,user:U
 def two_factor_new_codes(v:TwoFactorConfirmIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     me=_locked_me(db,user)
     if not me.totp_enabled:raise HTTPException(409,'Two-factor login is not on')
-    confirm_sensitive_action(db,me,request,v.password,v.code)
+    confirm_sensitive_action(db,me,request,v.password,v.code,v.passkey)
     codes=totp.new_recovery_codes();me.recovery_code_hashes=[totp.hash_recovery_code(c) for c in codes]
     add_audit(db,'2fa_recovery_codes','user',me.id,f'{me.username} replaced their recovery codes',actor=me.username)
     db.commit();return {'recovery_codes':codes}
@@ -407,7 +414,7 @@ def two_factor_disable(v:TwoFactorConfirmIn,request:Request,response:Response,us
     if not me.totp_enabled:raise HTTPException(409,'Two-factor login is not on')
     if me.role=='admin' and admin_2fa_required():
         raise HTTPException(409,'Two-factor login is required for the Admin. To move to a new phone, run setup again instead.')
-    confirm_sensitive_action(db,me,request,v.password,v.code)
+    confirm_sensitive_action(db,me,request,v.password,v.code,v.passkey)
     me.totp_enabled=False;secret_box.clear(me);me.recovery_code_hashes=None
     keep=_session_hash(request)
     end_user_sessions(db,me.id,keep_token_hash=keep)
