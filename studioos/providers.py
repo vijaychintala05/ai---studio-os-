@@ -198,15 +198,27 @@ def _decode(text):
 
 
 def _one_live_request(provider, model, prompt, message, url, headers, body, read_output, read_usage, *, stream=None):
-    """Single text-only call; no tools are exposed to any provider.
-
-    Full provider responses are retained locally in the fictional-data usage ledger
-    for benchmark debugging; no API credentials are written to logs.
-    """
-    from .ai_usage import reserve, settle, fail_closed
+    """The single-call path used outside the in-app lookup loop."""
     max_calls=int(os.environ.get('STUDIOOS_MAX_MODEL_CALLS_PER_MESSAGE','1'))
     if max_calls!=1:
         raise RuntimeError('Prototype supports exactly one model request and zero provider tool calls per message')
+    if stream is not None:
+        from .provider_stream import stream_request
+
+        url, body = stream_request(provider, url, body)
+
+    def call():
+        if stream is not None:
+            return stream(provider, url, headers, body)
+        result = _post_json(url, headers, body)
+        return read_output(result), read_usage(result)
+
+    return _decode(_metered_live_request(provider, model, body, call))
+
+
+def _metered_live_request(provider, model, body, call):
+    """Authorize and reconcile a single outbound request, including a lookup round."""
+    from .ai_usage import reserve, settle, fail_closed
     # Two ways to reach a real AI model (v0.7.0):
     #  1. Benchmark mode: STUDIOOS_LIVE_TEST_ONLY=true, isolated fictional SQLite, NAS off.
     #  2. Real use: STUDIOOS_ALLOW_LIVE_AI=true in the live (production) or test
@@ -226,27 +238,19 @@ def _one_live_request(provider, model, prompt, message, url, headers, body, read
             raise RuntimeError('Live provider must use an isolated fictional benchmark SQLite database')
         if os.environ.get('STUDIOOS_NAS_ROOT','').strip():
             raise RuntimeError('NAS must be disconnected in live test mode')
-    if stream is not None:
-        from .provider_stream import stream_request
-
-        url, body = stream_request(provider, url, body)
     full_request=json.dumps(body,ensure_ascii=False)
     out_limit=body.get('max_completion_tokens') or body.get('max_tokens') or body.get('generationConfig',{}).get('maxOutputTokens',0)
     if not isinstance(out_limit,int) or out_limit<=0:raise RuntimeError('Model output must have an explicit maximum')
     callid=reserve(provider,model,full_request,out_limit)
     try:
-        if stream is None:
-            result=_post_json(url,headers,body)
-            raw=read_output(result)
-            used=read_usage(result)
-        else:
-            raw, used = stream(provider, url, headers, body)
+        raw, used = call()
         if used is None:raise RuntimeError('Provider omitted billable token usage; retained full spend reservation')
         ins,outs=used
         if type(ins) is not int or type(outs) is not int or min(ins,outs)<0:
             raise RuntimeError('Provider usage is malformed')
-        settle(callid,ins,outs,raw if benchmark else '')
-        return _decode(raw)
+        recorded = (raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)) if benchmark else ''
+        settle(callid,ins,outs,recorded)
+        return raw
     except BaseException as e:
         # A disconnect can cancel the async transport before the usage event.
         # Keep the existing conservative reservation in that case.
