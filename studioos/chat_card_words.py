@@ -2,6 +2,7 @@
 
 LABELS = {
     'hi': {
+        'Open tasks assigned to you': 'आपको सौंपे गए खुले काम', 'Tasks assigned to you': 'आपको सौंपे गए काम',
         'Task': 'काम', 'Project': 'प्रोजेक्ट', 'Client': 'ग्राहक', 'Supplier': 'आपूर्तिकर्ता',
         'File': 'फ़ाइल', 'Staff member': 'टीम सदस्य', 'Site update': 'साइट की जानकारी',
         'Sales invoice': 'बिक्री चालान', 'Supplier bill payment': 'आपूर्तिकर्ता का भुगतान',
@@ -26,6 +27,7 @@ LABELS = {
             'आपकी पहुँच में कोई मिलता-जुलता रिकॉर्ड नहीं मिला। विवरण जाँचकर फिर पूछें।',
     },
     'te': {
+        'Open tasks assigned to you': 'మీకు కేటాయించిన పెండింగ్ పనులు', 'Tasks assigned to you': 'మీకు కేటాయించిన పనులు',
         'Task': 'పని', 'Project': 'ప్రాజెక్ట్', 'Client': 'క్లయింట్', 'Supplier': 'సరఫరాదారు',
         'File': 'ఫైల్', 'Staff member': 'బృంద సభ్యుడు', 'Site update': 'సైట్ సమాచారం',
         'Sales invoice': 'అమ్మకపు ఇన్వాయిస్', 'Supplier bill payment': 'సరఫరాదారు బిల్లు చెల్లింపు',
@@ -50,6 +52,7 @@ LABELS = {
             'మీకు కనిపించే రికార్డుల్లో సరిపోలేవి దొరకలేదు. వివరాలు చూసి మళ్లీ అడగండి.',
     },
     'hinglish': {
+        'Open tasks assigned to you': 'Aapko assign kiye gaye open tasks', 'Tasks assigned to you': 'Aapko assign kiye gaye tasks',
         'Task': 'Kaam', 'Task comment': 'Kaam par comment', 'Waiting change request': 'Pending badlaav request',
         'name': 'Naam', 'status': 'Haalat', 'location': 'Jagah', 'due date': 'Aakhri tareekh',
         'report date': 'Report ki tareekh', 'invoice date': 'Invoice ki tareekh',

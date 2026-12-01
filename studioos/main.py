@@ -504,50 +504,60 @@ def site_expense_options(project_id:int|None=None,user:User=Depends(permit('admi
 def post_site_expense(v:SiteExpenseIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
     """v0.25: a small expense drafted from site, on a project the person is assigned to. It only opens an approval
     ticket for someone else to approve; it gives no access to money screens. Larger amounts go through accounts."""
-    from .ticket_intelligence import SPLIT_LIMIT_PAISE
-    from .site_expense import (
-        SITE_DRAFT_EVIDENCE, expense_account_for_category, project_for, site_accounts, site_claim_account,
-    )
-    try:
-        project = project_for(db, user, v.project_id)
-        amount=parse_amount(v.amount)
-        if amount>SPLIT_LIMIT_PAISE:raise ValueError(f'Site expenses are for small amounts, up to ₹{SPLIT_LIMIT_PAISE/100:,.0f} each. Ask accounts to enter larger ones.')
-        review=financial_review(db,project.id,amount,'expense')
-        if review['decision']=='blocked':raise ValueError('Financial validation failed')
-        from .chart_of_accounts import local_today
+    from .site_expense import SITE_DRAFT_EVIDENCE
 
-        if project.company_id is None:
-            raise ValueError('Set up the company in Books first.')
-        if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
-            raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
-        key = v.request_key or uuid.uuid4().hex
-        data = {'site_expense': True, 'project_id': project.id, 'amount_paise': amount, 'note': v.title,
-                'vendor_id': v.vendor_id, 'no_vendor': v.no_vendor, 'receipt_id': v.receipt_id,
-                'personal_payment': v.personal_payment,
-                'date': v.expense_date or local_today().isoformat(), 'request_key': key}
-        if v.suggested_vendor_name is not None:
-            data['suggested_vendor_name'] = v.suggested_vendor_name.strip()
-        if v.no_vendor_name is not None:
-            data['no_vendor_name'] = v.no_vendor_name
-        if v.category_id is not None:
-            data['category_id'] = v.category_id
-        if v.receipt_intake_id is not None:
-            data['receipt_intake_id'] = v.receipt_intake_id
+    key = v.request_key or uuid.uuid4().hex
+    try:
+        data = _site_expense_details(db, user, v, key)
         again = _first_ticket_for(db, _form_session_id(user, 'finance_expense', key))
         if again:
             return _site_expense_retry(db, again, data, v.expense_date)
-        if v.personal_payment:
-            source, debit_id = None, site_claim_account(db, user, project.id)
-        else:
-            source, debit_id = site_accounts(db, user, project.id)
-        debit_id = expense_account_for_category(db, debit_id, v.category_id)
-        posting_data = {**data, 'paid_through_id': source.id if source else None, 'expense_account_id': debit_id}
-        result = _manual_draft(db, user, 'finance_expense', posting_data,
+        result = _manual_draft(db, user, 'finance_expense', _site_expense_posting(db, user, data),
                                evidence=SITE_DRAFT_EVIDENCE, request_key=key)
         if result.get('repeat'):
             return _site_expense_retry(db, result, data, v.expense_date)
         return result
-    except ValueError as e:raise HTTPException(400,str(e))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+def _site_expense_details(db, user, v, key):
+    from .chart_of_accounts import local_today
+    from .site_expense import project_for
+    from .ticket_intelligence import SPLIT_LIMIT_PAISE
+
+    project = project_for(db, user, v.project_id)
+    amount = parse_amount(v.amount)
+    if amount > SPLIT_LIMIT_PAISE:
+        raise ValueError(f'Site expenses are for small amounts, up to ₹{SPLIT_LIMIT_PAISE/100:,.0f} each. Ask accounts to enter larger ones.')
+    if financial_review(db, project.id, amount, 'expense')['decision'] == 'blocked':
+        raise ValueError('Financial validation failed')
+    if project.company_id is None:
+        raise ValueError('Set up the company in Books first.')
+    if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
+        raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
+    data = {'site_expense': True, 'project_id': project.id, 'amount_paise': amount, 'note': v.title,
+            'vendor_id': v.vendor_id, 'no_vendor': v.no_vendor, 'receipt_id': v.receipt_id,
+            'personal_payment': v.personal_payment,
+            'date': v.expense_date or local_today().isoformat(), 'request_key': key}
+    if v.suggested_vendor_name is not None:
+        data['suggested_vendor_name'] = v.suggested_vendor_name.strip()
+    for name in ('no_vendor_name', 'category_id', 'receipt_intake_id'):
+        if (value := getattr(v, name)) is not None:
+            data[name] = value
+    return data
+
+
+def _site_expense_posting(db, user, data):
+    from .site_expense import expense_account_for_category, site_accounts, site_claim_account
+
+    project_id = data['project_id']
+    if data['personal_payment']:
+        source, debit_id = None, site_claim_account(db, user, project_id)
+    else:
+        source, debit_id = site_accounts(db, user, project_id)
+    debit_id = expense_account_for_category(db, debit_id, data.get('category_id'))
+    return {**data, 'paid_through_id': source.id if source else None, 'expense_account_id': debit_id}
 
 
 def _site_expense_retry(db, result, submitted_values, supplied_date):
@@ -1647,12 +1657,16 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if isinstance(ai_action, dict):
             return _preview_reply(db, session, ai_action['text'], links=ai_action.get('links'), questions=ai_action.get('questions'))
         kind, data, questions, said = ai_action
-        authorize_intent(user, kind)
+        site_expense = (extracted.get('action') == 'site_expense_draft' and kind == 'finance_expense'
+                        and data.get('site_expense') is True)
+        if not site_expense:
+            authorize_intent(user, kind)
         check_proposal_access(db, user, kind, data)
         try:
             ticket, item = add_proposal(db, session, kind, data, original.id, provider=provider)
             structured = chat_query.enabled() and (
-                kind in TICKET_KINDS or extracted.get('action') == 'draft_recurring_entry'
+                site_expense or kind in TICKET_KINDS
+                or extracted.get('action') in ('draft_recurring_entry', 'record_client_receipt')
             )
             if structured:
                 validate_item(db, item)

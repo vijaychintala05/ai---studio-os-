@@ -276,7 +276,7 @@ def action_fields_schema(model_cls) -> list[dict]:
 
 def actions_for(user) -> list[dict]:
     """The actions this person may use (the list the AI is told about, and the one chat answers from)."""
-    from .chat_structured_drafts import enabled, schemas
+    from .chat_structured_drafts import SiteExpenseChatIn, enabled, schemas
 
     out = []
     for a in ACTIONS:
@@ -288,6 +288,10 @@ def actions_for(user) -> list[dict]:
         operations = schemas(a['key'], user, action_fields_schema)
         if operations:
             entry['operations'] = operations
+        if enabled() and a['key'] == 'draft_recurring_entry':
+            entry['fields'] = [{'name': 'title', 'type': 'str', 'required': True}]
+        if enabled() and a['key'] == 'site_expense_draft':
+            entry['fields'] = action_fields_schema(SiteExpenseChatIn)
         if enabled() and a['key'] == 'approvals_manager_review':
             entry['fields'] = [{'name': 'ticket_id', 'type': 'int', 'required': False}]
         out.append(entry)
@@ -878,6 +882,11 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
     fields = dict(fields or {})
     from . import chat_structured_drafts as structured
 
+    if structured.enabled() and key == 'site_expense_draft':
+        try:
+            return structured.prepare_site_expense(db, user, fields, source_id)
+        except ValueError as error:
+            return _reply(str(error))
     if structured.enabled() and key in structured.OPERATIONS:
         if not structured.available_for(key, user):
             return _no(action['label'].lower())

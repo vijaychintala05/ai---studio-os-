@@ -190,6 +190,11 @@ def query(db, user, args):
     result = views_core.run(resolver, catalog, definition, universal_engine._today())
     # Hash the visible output so replay rechecks record-level access as well as role and membership.
     result['language'] = args.get('language', 'en')
+    if base == 'system.task' and {'path': 'assignee', 'op': 'eq', 'value': '$me'} in args.get('filters', []):
+        if all({'path': 'status', 'op': 'ne', 'value': status} in filters for status in CLOSED_TASK_STATUSES):
+            result['filter_summary'] = 'Open tasks assigned to you'
+        else:
+            result['filter_summary'] = 'Tasks assigned to you'
     visible = {key: value for key, value in result.items() if key not in ('scanned', 'as_of')}
     fingerprint = sha256(json.dumps(visible, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return result, {'scope': scope_key(user.role, resolver.projects), 'args': args, 'fingerprint': fingerprint}
@@ -250,8 +255,11 @@ def simple_request(text):
 
 
 def summary(result):
-    return label(result.get('language'), 'Showing {shown} of {total} matching records.',
-                 shown=len(result['rows']), total=result['matched'])
+    language = result.get('language')
+    count = label(language, 'Showing {shown} of {total} matching records.',
+                  shown=len(result['rows']), total=result['matched'])
+    filters = result.get('filter_summary')
+    return f'{label(language, filters)}. {count}' if filters else count
 
 
 def denied(language='en'):

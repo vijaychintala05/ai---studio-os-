@@ -255,6 +255,6 @@ usage. Reservations use the highest applicable input price.
 `STUDIOOS_CHAT_CARDS` defaults to `false`. Leave it off while the full chat-first rollout is under review.
 Set it to `true` on a disposable fictional environment to exercise governed queries and the card UI.
 For model-selected lookups, enable `STUDIOOS_CHAT_CONVERSATION` and use the supported Groq chat tools configuration. The personal open-task card also works in the offline demo.
-Staff see the records and fields their role and project access permit. Task card changes create drafts for the existing review flow.
+Staff see the records and fields their role and project access permit. Task card changes create drafts for the existing review flow. Sales, Books, and site expense drafts use the same validations as their screens. Project assignments drafted in chat require the owner’s approval before access changes.
 A button is usable for ten minutes and once per card action. Ask for the task again to get fresh buttons.
 Set the switch to `false` to return to the existing chat and views paths. Previously served query results are hidden in chat history while the switch is off.

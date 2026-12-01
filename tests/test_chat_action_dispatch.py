@@ -329,3 +329,36 @@ def test_ai_selected_approval_lookup_opens_review_without_approving(admin, monke
     reply = say(admin, 'Show the changes that need attention on this job.')
     assert reply['approval_review']['preview']['id'] == draft['ticket_id']
     assert admin.get('/api/tasks').json() == []
+
+
+def test_chat_project_assignment_only_changes_access_after_owner_approval(admin, monkeypatch):
+    _, _, _, _, project = _setup_company_and_vendor(admin)
+    viewer, member_id = staff(admin, 'fictional.member', 'viewer')
+    try:
+        monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+        monkeypatch.setattr('studioos.main.extract', lambda *args, **kwargs: {
+            'intent': 'chat_action', 'action': 'project_members_admin',
+            'fields': {'operation': 'assign_member', 'project_id': project, 'user_id': member_id},
+        })
+        denied = say(viewer, 'Please add this fictional staff member to the job.')
+        assert not denied.get('preview')
+        reply = say(admin, 'Please add this fictional staff member to the job.')
+        assert reply['preview']['items'][0]['item_type'] == 'project_member_change'
+        assert viewer.get('/api/projects').json() == []
+        review = reply['approval_review']
+        saved = write(admin, 'post', '/api/chat/card-action', {
+            'action': 'approve', 'token': review['token'], 'card_id': review['card_id'],
+        })
+        assert saved.status_code == 200, saved.text
+        assert [row['id'] for row in viewer.get('/api/projects').json()] == [project]
+    finally:
+        viewer.close()
+
+
+def test_each_draft_action_has_a_chat_action_path():
+    from studioos.chat_actions import ACTIONS
+    from studioos.chat_structured_drafts import OPERATIONS
+
+    dedicated = {'draft_recurring_entry', 'record_client_receipt', 'site_expense_draft', 'approvals_manager_review'}
+    offered = {action['key'] for action in ACTIONS if action['kind'] == 'draft'}
+    assert offered == set(OPERATIONS) | dedicated

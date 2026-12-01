@@ -29,7 +29,7 @@ from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLA
     ChatMessage,NewTypeInbox,SchemaDesign,RecordType,add_audit,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
-from . import project_parties
+from . import project_membership, project_parties
 from . import form_fields
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
@@ -51,11 +51,12 @@ FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bil
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
-ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|{DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|{project_membership.TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE}
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
+ project_membership.TYPE: project_membership.FIELDS,
  form_fields.RULE_TYPE: form_fields.RULE_FIELDS,
  'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom'} | set(form_fields.PROJECT_FIELDS),
  'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id'},
@@ -159,7 +160,7 @@ def policy(db:Session):
     if x:
         try:stored=json.loads(x.value)
         except (ValueError,TypeError):pass
-    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE) or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
+    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE,project_membership.TYPE) or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
     return {**rules, **dict.fromkeys(project_parties.FIELDS, ['admin', 'manager'])}
 
 # v0.10.0: a type may let managers (or accounts) approve its records and links; types, links
@@ -378,6 +379,8 @@ def validate_item(db:Session,item):
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.validate_rule(db, item.after_data or {})
+    if item.item_type == project_membership.TYPE:
+        return project_membership.validate(db, item)
     if item.item_type in project_parties.FIELDS:
         return project_parties.validate(db, item.item_type, item.after_data or {})
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS:
@@ -639,6 +642,9 @@ def apply_item(db:Session,item,actor):
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.apply_rule(db, item, actor)
+    if item.item_type == project_membership.TYPE:
+        validate_item(db, item)
+        return project_membership.apply(db, item, actor)
     if item.item_type in project_parties.FIELDS:
         return project_parties.apply(db, item, actor)
     if item.item_type in WORK_TYPES:
@@ -838,6 +844,8 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return item.flags or []
     def display_values(item):
         data = item.after_data or {}
+        if item.item_type == project_membership.TYPE:
+            return {'display_values': project_membership.display_values(db, data)}
         if item.item_type in TRANSFER_JOURNAL_TYPES:
             return {'display_values': tj_display(db, data)}
         if item.item_type in DIRECT_BILL_TYPES:
