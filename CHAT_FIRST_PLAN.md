@@ -1,6 +1,6 @@
 # Chat-first StudioOS: "my own AI for my firm" (plan)
 
-Status: implementation in progress on `codex/chat-first-query`. Governed reads, server-built cards, task drafts, inline ticket approval, and count charts are behind the default-off `STUDIOOS_CHAT_CARDS` switch. Full draft-action coverage and the release checks remain open. Follow AGENTS.md throughout.
+Status: implementation in progress on `codex/chat-first-query`. Governed reads, server-built cards, task drafts, inline ticket approval, structured Sales and Books drafts, and count charts are behind the default-off `STUDIOOS_CHAT_CARDS` switch. Full draft-action coverage and the release checks remain open. Follow AGENTS.md throughout.
 
 ## 1. The goal in one paragraph
 

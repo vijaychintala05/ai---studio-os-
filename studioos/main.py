@@ -940,6 +940,8 @@ def finish_chat(db,session,reply:dict):
         review = chat_card_actions.issue_approval(db, db.get(User, session.user_id), message.id, approval_id)
         if review:
             reply['approval_review'] = review
+            if not reply.get('record_cards'):
+                add_audit(db, 'chat_card_render', 'chat_message', message.id, 'Approval card served', str(session.user_id))
     if reply.get('record_cards'):
         chat_card_actions.issue_task_actions(db, db.get(User, session.user_id), message.id,
                                             reply['record_cards'], query_scope['args'].get('language', 'en'))
@@ -1619,6 +1621,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                                   links=extracted.get('links'))
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
+        from .chat_structured_drafts import TICKET_KINDS, enabled as structured_drafts_enabled
         ai_action = run_ai_action(
             db, user, extracted.get('action') or '',
             extracted.get('fields') if isinstance(extracted.get('fields'), dict) else (extracted.get('data') or {}),
@@ -1630,12 +1633,18 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         authorize_intent(user, kind)
         check_proposal_access(db, user, kind, data)
         try:
-            _, item = add_proposal(db, session, kind, data, original.id, provider=provider)
+            ticket, item = add_proposal(db, session, kind, data, original.id, provider=provider)
+            structured = structured_drafts_enabled() and (
+                kind in TICKET_KINDS or extracted.get('action') == 'draft_recurring_entry'
+            )
+            if structured:
+                validate_item(db, item)
         except ValueError as error:
             db.rollback()
             return _preview_reply(db, session, str(error))
         db.commit()
-        return _preview_reply(db, session, said, item=item, questions=questions)
+        return _preview_reply(db, session, said, item=item, questions=questions,
+                              approval_id=ticket.id if structured else None)
     from .new_types import unmatched_business_information
     if unmatched_business_information(intent,extracted.get('data') or {},original.content,db):
         parked=park_new_type(db,session,user,original,original.content)

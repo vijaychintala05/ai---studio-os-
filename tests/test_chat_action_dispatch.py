@@ -242,3 +242,78 @@ def test_packages_5_to_6_ops_and_role_enforcement(admin, monkeypatch):
         viewer.close()
 
 
+
+
+def test_structured_chat_quote_uses_the_sales_form_and_waits_for_approval(admin, monkeypatch):
+    from studioos.db import SalesQuote
+
+    entity, _, _, _, project = _setup_company_and_vendor(admin)
+    accounts = _setup_sales_accounts(entity)
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    fields = {
+        'operation': 'create', 'entity_id': entity, 'client_id': accounts['client_id'], 'project_id': project,
+        'quote_number': 'FICT-CHAT-QUOTE', 'quote_date': '2026-11-15', 'valid_until': '2026-12-15',
+        'lines': [{'description': 'Fictional drawing', 'quantity': 1, 'rate_paise': 25_500}],
+    }
+    monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {
+        'intent': 'chat_action', 'action': 'draft_sales_quote', 'fields': fields,
+    })
+    result = say(admin, 'Prepare a quotation for this fictional drawing.')
+    review = result['approval_review']
+    assert result['preview']['items'][0]['item_type'] == 'sales_quote'
+    with SessionLocal() as db:
+        assert db.scalar(select(SalesQuote.id)) is None
+    approve = write(admin, 'post', '/api/chat/card-action', {
+        'action': 'approve', 'token': review['token'], 'card_id': review['card_id'],
+    })
+    assert approve.status_code == 200, approve.text
+    with SessionLocal() as db:
+        assert db.scalar(select(SalesQuote.quote_number)) == 'FICT-CHAT-QUOTE'
+
+
+def test_structured_drafts_reject_missing_and_non_integer_money():
+    from studioos.chat_structured_drafts import prepare
+
+    fields = {'operation': 'transfer', 'entity_id': 1, 'from_account_id': 1,
+              'to_account_id': 2, 'transfer_date': '2026-11-15', 'amount_paise': 100.5}
+    with pytest.raises(ValueError, match='amount paise'):
+        prepare('books_journal_or_transfer_draft', fields, 1)
+
+
+def test_structured_time_draft_checks_the_submitters_project_access(admin, monkeypatch):
+    entity, _, _, _, project = _setup_company_and_vendor(admin)
+    task = write(admin, 'post', '/api/tasks', {'project_id': project, 'title': 'Fictional planning work'})
+    assert task.status_code == 200
+    approve(admin, task.json()['ticket_id'])
+    task_id = admin.get('/api/tasks').json()[0]['id']
+    architect, _ = staff(admin, 'fictional.architect.time', 'architect')
+    try:
+        monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+        from studioos.chart_of_accounts import local_today
+
+        monkeypatch.setattr('studioos.main.extract', lambda *a, **kw: {
+            'intent': 'chat_action', 'action': 'time_and_status_propose',
+            'fields': {'operation': 'log_time', 'task_id': task_id, 'minutes': 30,
+                       'work_date': local_today().isoformat()},
+        })
+        reply = say(architect, 'Make a draft for half an hour of fictional planning.')
+        assert not reply.get('preview') and not reply.get('approval_review')
+    finally:
+        architect.close()
+
+
+def test_structured_draft_catalog_only_advertises_authorized_operations(monkeypatch):
+    from types import SimpleNamespace
+
+    from studioos.chat_structured_drafts import TICKET_KINDS
+    from studioos.providers import ontology_prompt
+    from studioos.tickets import ITEM_TYPES
+
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    assert TICKET_KINDS <= ITEM_TYPES
+    admin_actions = {action['key']: action for action in actions_for(SimpleNamespace(role='admin'))}
+    viewer_actions = {action['key']: action for action in actions_for(SimpleNamespace(role='viewer'))}
+    assert 'match_bank_line' in admin_actions['books_ledger_draft']['operations']
+    assert 'operations' not in viewer_actions['books_ledger_draft']
+    prompt = ontology_prompt({'chat_actions': list(admin_actions.values())}, lambda value: value)
+    assert '"log_time"' in prompt and '"quote_number*"' in prompt
