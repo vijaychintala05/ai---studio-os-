@@ -38,6 +38,10 @@ Vijay double-clicks one file on the computer running Docker Desktop and gets the
 - The NAS brand and its Docker version decide the exact steps (Synology Container Manager and QNAP Container Station differ). The agent must **ask Vijay which NAS** before writing the NAS-specific part.
 - `AGENTS.md` still applies: agents never touch the NAS, never deploy. The agent writes and tests the scripts only (with a fake registry and fake NAS); Vijay runs them.
 
+## More answers from Vijay
+- **NAS:** a Minisforum NAS. These are general-purpose boxes that run whichever operating system the owner installed, so the brand alone does not say how Docker is managed. **The agent must ask Vijay which operating system is on it** (for example TrueNAS, Unraid, fnOS, or plain Linux such as Ubuntu or Debian) and read `RUNBOOK.md` for how the current live copy is started, before writing any NAS-specific step. Do not assume Synology or QNAP tooling.
+- **Backups and files:** live in a **private pool** on the NAS (a storage pool or dataset only StudioOS uses). The exact paths are whatever `BACKUP_PATH` and `FILES_PATH` already say in the live env file; the agent must not read that file (AGENTS.md), so Vijay supplies the two paths in the pull request or the runbook step. The update script must only read them from the environment it is given, never move, mount over or delete them, and must refuse to run if either is missing or empty.
+
 ## Still open
-1. **Which NAS** (brand and model) and does it allow SSH?
-2. Where the live backup and files folders are (`BACKUP_PATH`, `FILES_PATH`); the script must not touch them.
+1. **Which operating system** is on the Minisforum NAS, and is SSH turned on?
+2. The two folder paths (`BACKUP_PATH`, `FILES_PATH`), given by Vijay directly, not read from `.env` files.
