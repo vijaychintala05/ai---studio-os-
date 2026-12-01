@@ -8,6 +8,7 @@ import pytest
 from studioos import intake_core, intake_wiring
 
 from .conftest import approved_form, write
+from .test_chat_conversation_mode import ai, make_records  # noqa: F401  (fixture)
 from .test_m3_ui_reports import post_example_invoice
 from .test_snag_photos import png
 from .test_stagea_new_types import park
@@ -82,6 +83,35 @@ class Screen:
 
     def ready(self):
         expect(self.page.locator('.loading:visible')).to_have_count(0)
+
+
+def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai):
+    make_records(admin)
+    ai['answer'] = {'intent': 'answer', 'reply': (
+        '**Site update**\n'
+        '- Order the samples\n'
+        '- <script>document.body.dataset.injected = "yes"</script>\n'
+        '3. Check the finish\n'
+        '4. [Example](javascript:alert(1))\n'
+        '| Task | State |\n'
+        '| --- | --- |\n'
+        '| Cabinet | <img src=x onerror=alert(2)> |'
+    )}
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('Could you give me a quick update?')
+        page.locator('#chatSend').click()
+        reply = page.locator('.cx-msg.ai .cx-text').last
+        expect(reply.locator('strong')).to_have_text('Site update')
+        expect(reply.locator('ul li')).to_have_count(2)
+        expect(reply.locator('ol')).to_have_attribute('start', '3')
+        expect(reply.locator('table th')).to_have_text(['Task', 'State'])
+        expect(reply).to_contain_text('<script>')
+        expect(reply).to_contain_text('javascript:alert(1)')
+        expect(reply).to_contain_text('<img src=x onerror=alert(2)>')
+        expect(reply.locator('a, img, script')).to_have_count(0)
+        assert not screen.errors
 
 
 @pytest.mark.parametrize('role', ROLES)

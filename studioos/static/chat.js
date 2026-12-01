@@ -22,53 +22,67 @@ function cxSamplesForRole() {
 const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // --- pure chat ux helpers (no page and no network: tested directly with node)
-function cxEsc(s) {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-function cxInlineMd(s) {
-  return s
-    .replace(/`([^`]+)`/g, '<code class="cx-code">$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-}
-function md(s) {
-  // Safe formatting: headings, **bold**, `code`, unordered/ordered lists, and simple pipe tables. Escaped first.
-  const lines = cxEsc(s).split('\n');
-  let html = '', list = '';
-  const closeList = () => { if (list) { html += `</${list}>`; list = ''; } };
+// Model and user text may only produce these fixed elements and text nodes.
+// Navigation stays in the separate server-provided actions below the reply.
+function cxFormatReply(text) {
+  const content = document.createDocumentFragment();
+  const lines = String(text ?? '').split(/\r?\n/);
+  const make = (tag, parent, classes = '') => {
+    const node = document.createElement(tag);
+    if (classes) node.className = classes;
+    parent.append(node);
+    return node;
+  };
+  const inline = (parent, value) => {
+    let offset = 0;
+    for (const match of value.matchAll(/`([^`]+)`|\*\*([^*]+)\*\*/g)) {
+      parent.append(value.slice(offset, match.index));
+      make(match[1] ? 'code' : 'strong', parent, match[1] ? 'cx-code' : '').textContent = match[1] || match[2];
+      offset = match.index + match[0].length;
+    }
+    parent.append(value.slice(offset));
+  };
+  const tableRow = /^\|.+\|$/;
+  const separator = /^\|(?:\s*:?-{3,}:?\s*\|)+$/;
+  const cells = row => row.slice(1, -1).split('|').map(cell => cell.trim());
+  const addRow = (group, tag, values) => {
+    const row = make('tr', group);
+    for (const value of values) {
+      const cell = make(tag, row);
+      if (tag === 'th') cell.scope = 'col';
+      inline(cell, value);
+    }
+  };
+
+  let list = null;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    // Simple pipe table: header row + separator row (|---|---|) + body rows
-    if (/^\|.+\|$/.test(trimmed) && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
-      closeList();
-      const cells = r => r.trim().slice(1, -1).split('|').map(c => c.trim());
-      const head = cells(trimmed);
-      i += 2;
-      const body = [];
-      while (i < lines.length && /^\|.+\|$/.test(lines[i].trim())) { body.push(cells(lines[i])); i++; }
-      i--;
-      html += `<div class="cx-table-wrap"><table class="cx-table"><thead><tr>${head.map(c => `<th>${cxInlineMd(c)}</th>`).join('')}</tr></thead><tbody>${body.map(r => `<tr>${r.map(c => `<td>${cxInlineMd(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const line = lines[i].trim();
+    const bullet = /^[-•]\s+(.+)$/.exec(line);
+    const ordered = /^(\d+)[.)]\s+(.+)$/.exec(line);
+    if (bullet || ordered) {
+      const tag = bullet ? 'ul' : 'ol';
+      if (list?.localName !== tag) {
+        list = make(tag, content);
+        if (ordered) list.start = Number(ordered[1]);
+      }
+      inline(make('li', list), bullet ? bullet[1] : ordered[2]);
       continue;
     }
-    const heading = /^#{1,3}\s+(.+)$/.exec(trimmed);
-    if (heading) { closeList(); html += `<div class="cx-h">${cxInlineMd(heading[1])}</div>`; continue; }
-    const bullet = /^\s*[-•]\s+(.*)$/.exec(line);
-    if (bullet) {
-      if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; }
-      html += `<li>${cxInlineMd(bullet[1])}</li>`;
+    list = null;
+    if (tableRow.test(line) && separator.test(lines[i + 1]?.trim() || '')) {
+      const wrap = make('div', content, 'cx-table-wrap');
+      const table = make('table', wrap, 'cx-table');
+      addRow(make('thead', table), 'th', cells(line));
+      const body = make('tbody', table);
+      i++;
+      while (tableRow.test(lines[i + 1]?.trim() || '')) addRow(body, 'td', cells(lines[++i].trim()));
       continue;
     }
-    const ordered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-    if (ordered) {
-      if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; }
-      html += `<li>${cxInlineMd(ordered[1])}</li>`;
-      continue;
-    }
-    closeList();
-    html += trimmed ? `<p>${cxInlineMd(line)}</p>` : '';
+    const heading = /^#{1,3}\s+(.+)$/.exec(line);
+    if (heading) inline(make('div', content, 'cx-h'), heading[1]);
+    else if (line) inline(make('p', content), line);
   }
-  closeList();
-  return html;
+  return content;
 }
 function cxFilterSessions(sessions, query, filter) {
   const q = String(query || '').trim().toLowerCase();
@@ -158,9 +172,8 @@ function cxMessage(m, i, lastCardIndex) {
     const failed = m.failed
       ? `<div class="cx-failed" role="alert"><span>Not sent: ${esc(m.errorText || 'Connection error')}</span><button type="button" class="cx-link" data-action="cx-retry" data-i="${i}">Retry</button><button type="button" class="cx-link" data-action="cx-dismiss-failed" data-i="${i}">Remove</button></div>`
       : '';
-    return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble">${md(m.reply)}${(m.files || []).map(f => `<div class="cx-file">📎 ${esc(f)}</div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}</div></div>`;
+    return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble"><div data-chat-reply="${i}"></div>${(m.files || []).map(f => `<div class="cx-file">📎 ${esc(f)}</div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}</div></div>`;
   }
-  const text = md(m.reply);
   const live = m.card && lastCardIndex[m.card.id] === i;
   const card = !m.card ? '' : live ? cxCard(m.card, m.ask) : `<div class="cx-stale">${esc(m.card.items?.[0]?.line || 'Draft')} <span class="muted">· updated below</span></div>`;
   const asks = live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : '');
@@ -169,7 +182,7 @@ function cxMessage(m, i, lastCardIndex) {
   const copyBtn = m.reply && String(m.reply).trim() ? `<button type="button" class="cx-copy-btn" data-action="cx-copy" data-i="${i}" aria-label="Copy reply">Copy</button>` : '';
   const meta = (stamp || copyBtn) ? `<div class="cx-meta">${stamp}${copyBtn}</div>` : '';
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
-    <div class="cx-text" data-i="${i}">${text}</div>
+    <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
     <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}</div></div>`;
 }
 
@@ -467,6 +480,9 @@ function cxUpdateJump() {
 }
 function afterChatRender() {
   if (state.view !== 'assistant') return;
+  document.querySelectorAll('[data-chat-reply]').forEach(node => {
+    node.replaceChildren(cxFormatReply(state.messages[Number(node.dataset.chatReply)]?.reply));
+  });
   if (state.historyOpen) document.querySelector('.cx-drawer [data-action="cx-history-close"]')?.focus();
   const scroll = $('chatMessages');
   if (scroll) {
