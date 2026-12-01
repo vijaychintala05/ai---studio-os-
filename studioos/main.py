@@ -918,7 +918,7 @@ LINKS_MARK='\nCHAT-LINKS: '
 
 def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
-    content=str(reply.get('reply',''))
+    content=str(reply.get('reply','')).replace(LINKS_MARK, '\nChat links: ')
     if reply.get('links'):content+=LINKS_MARK+json.dumps(reply['links'],separators=(',',':'))   # kept so a reopened conversation still shows the buttons
     if reply.get('proposal'):content+='\nPROPOSED ACTION: '+str(reply['proposal'])
     message = ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content)
@@ -960,8 +960,12 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         ask+=graph_card.asks(db,card['items'],user)
     def split_links(content):
         text,_,tail=content.partition(LINKS_MARK)
-        try:return text,(json.loads(tail) if tail else [])
-        except ValueError:return text,[]
+        try:
+            links = json.loads(tail) if tail else []
+        except ValueError:
+            links = []
+        links = [link for link in links if isinstance(link, dict)] if isinstance(links, list) else []
+        return text, links
     feedback = {row.message_id: {'rating': row.rating, 'reason': row.reason} for row in db.scalars(
         select(ChatFeedback).join(ChatMessage, ChatFeedback.message_id == ChatMessage.id)
         .where(ChatFeedback.user_id == user.id, ChatMessage.session_id == session.id))}
@@ -975,20 +979,43 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     else:
         protected = set(db.scalars(snapshot_rows))
     superseded = superseded_ids(db, session.id)
+    from .chat_search import citation_allowed
+
+    permitted = visible_project_ids(db, user)
+    active = select(Project.id).where(Project.deleted_at.is_(None))
+    if permitted is not None:
+        active = active.where(Project.id.in_(permitted))
+    permitted = set(db.scalars(active))
+
+    unavailable_sources = set()
+
+    def visible_content(message):
+        if message.speaker != 'assistant':
+            return message.content, []
+        text, links = split_links(message.content)
+        if message.id in protected:
+            return 'Financial figures are no longer available to your role.', []
+        if message.speaker == 'assistant' and any(not citation_allowed(link, permitted, user.role) for link in links):
+            unavailable_sources.add(message.id)
+            return 'You no longer have access to the sources for this reply.', []
+        return text, links
+
+    rendered = {message.id: visible_content(message) for message in entries}
     latest = next((m for m in reversed(entries) if m.id not in superseded), None)
-    suggestions = next_questions(user, {'message_id': latest.id, 'reply': latest.content,
-                                        'preview': card, 'build_request': request, 'holding_item': held}) \
-        if latest is not None and latest.speaker == 'assistant' and latest.id not in protected else []
+    hidden = protected | unavailable_sources
+    suggestions = []
+    if latest is not None and latest.speaker == 'assistant' and latest.id not in hidden:
+        suggestions = next_questions(user, {'message_id': latest.id, 'reply': latest.content,
+                                            'preview': card, 'build_request': request, 'holding_item': held})
     return {'messages':[{'id':m.id,'speaker':m.speaker,
-                         'content': ('Financial figures are no longer available to your role.'
-                                     if m.id in protected else split_links(m.content)[0]),
-                         'links':[] if m.id in protected else split_links(m.content)[1],
+                         'content':rendered[m.id][0], 'links':rendered[m.id][1],
                          'created_at':m.created_at.isoformat(),
                          'feedback':feedback.get(m.id),
                          'figures':figures.get(m.id),
                          'superseded':m.id in superseded,
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
-            'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
+            'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries
+                         if not any(ident <= x.through_message_id for ident in hidden)],
             'full_original_history_preserved':True,'memory_forgotten':session.memory_forgotten,
             'card':card,'ask':ask,'build_request':request,'suggestions':suggestions}
 
@@ -1396,8 +1423,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             intent = bare
         else:
             if extracted.get('figures'):
-                return _preview_reply(db, session, extracted['reply'], figures=extracted['figures'])
-            return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE)
+                return _preview_reply(db, session, extracted['reply'], figures=extracted['figures'], links=extracted.get('links'))
+            return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE,
+                                  links=extracted.get('links'))
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
         ai_action = run_ai_action(

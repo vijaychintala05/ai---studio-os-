@@ -223,6 +223,10 @@ function cxFigures(figures) {
 function cxLinks(links) {
   const ok = (links || []).map(l => {
     const label = esc(l.label || 'Open');
+    if (l.kind === 'source' && ['document', 'task', 'site_report', 'conversation'].includes(l.record_kind)
+        && Number.isSafeInteger(l.id) && l.id > 0 && Number.isSafeInteger(l.project_id) && l.project_id > 0) {
+      return `<button type="button" class="btn btn-secondary btn-sm" data-action="cx-source" data-kind="${l.record_kind}" data-id="${l.id}" data-project="${l.project_id}">Source: ${label}</button>`;
+    }
     if (l.kind === 'screen' && /^[a-z]+$/.test(l.view || '')) return `<button type="button" class="btn btn-secondary btn-sm" data-view="${esc(l.view)}">${label}</button>`;
     if (l.kind === 'copy' && ['bill', 'invoice'].includes(l.what) && Number.isInteger(l.id)) return `<button type="button" class="btn btn-secondary btn-sm" data-dp-chat-copy="${esc(l.what)}" data-dp-id="${Number(l.id)}">${label}</button>`;
     if (l.kind === 'pdf' && /^\/api\/[A-Za-z0-9\/._?=&-]+$/.test(l.href || '')) return `<a class="btn btn-secondary btn-sm" href="${esc(l.href)}" target="_blank" rel="noopener">${label}</a>`;
@@ -831,6 +835,19 @@ document.addEventListener('click', async e => {
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
     if (a === 'cx-stop') { state.chatController?.abort(); return; }
+    if (a === 'cx-source') {
+      const kind = b.dataset.kind;
+      if (kind === 'conversation') {
+        openProject(Number(b.dataset.project), 'files');
+      } else {
+        const view = {document: 'documents', task: 'tasks', site_report: 'site'}[kind];
+        if (!view) return;
+        state.ovRecord = {view, type: kind, id: Number(b.dataset.id)};
+        if (view === 'tasks') state.ovFilter = {status: 'all', mine: false, sort: state.ovFilter.sort};
+        switchView(view);
+      }
+      return;
+    }
     if (a === 'cx-edit-message' || a === 'cx-regenerate') {
       const index = Number(b.dataset.i);
       const reply = state.messages[index];

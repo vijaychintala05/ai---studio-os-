@@ -395,9 +395,12 @@ def extract(message, projects, provider, context=None, parties=None, costs=None,
             extracted = chat_figures.guard_answer(extracted, original_message, known_values)
         if extracted.get('figures'):
             return extracted  # The calculator already supplies display-ready values.
+        links = extracted.pop('links', None)
         result = restore(extracted)
         if masker.leftovers(result):
             raise ValueError('The AI returned a privacy placeholder it was not given')
+        if links:
+            result['links'] = links   # Our lookup metadata, never a model-supplied link.
         return result
 
     if provider == "openai":

@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from . import mcp_protocol as protocol
 from .chat_figures import TOOL as FIGURES_TOOL, calculate
+from .chat_search import TOOL as SEARCH_TOOL, MAX_RESULTS
 from .chat_ux import inr
 from .access import visible_project_ids
 from .db import Party, Project, SessionLocal, User
@@ -15,7 +16,7 @@ from .security import FINANCE_READ
 
 READ_TOOLS = (
     'list_projects', 'get_project_status', 'get_budget_summary', 'list_open_tasks',
-    'search_documents', 'get_records', 'run_report', FIGURES_TOOL.name,
+    'search_documents', 'get_records', 'run_report', FIGURES_TOOL.name, SEARCH_TOOL.name,
 )
 MAX_ARGUMENT_BYTES = 1200
 MAX_RESULT_BYTES = 14_000
@@ -39,7 +40,7 @@ class LookupAccess:
 def _available(name, user):
     if not isinstance(name, str) or name not in READ_TOOLS:
         return None
-    tool = FIGURES_TOOL if name == FIGURES_TOOL.name else TOOLS.get(name)
+    tool = {FIGURES_TOOL.name: FIGURES_TOOL, SEARCH_TOOL.name: SEARCH_TOOL}.get(name) or TOOLS.get(name)
     if not tool or not tool.read_only or tool.name in WRITE_TOOLS:
         return None
     if tool.name in ('get_budget_summary', FIGURES_TOOL.name) and user.role not in FINANCE_READ:
@@ -69,7 +70,7 @@ def _remember_clients(db, user, masker):
     masker.remember_clients([*db.scalars(projects), *db.scalars(parties)])
 
 
-def run(user_id, name, arguments, masker, *, access=None, figures=None):
+def run(user_id, name, arguments, masker, *, access=None, figures=None, sources=None):
     """Resolve the current role and project access on each lookup."""
     with SessionLocal() as db:
         user = db.get(User, user_id)
@@ -95,6 +96,23 @@ def run(user_id, name, arguments, masker, *, access=None, figures=None):
             db.rollback()
             raise RuntimeError('A read-only lookup tried to change records.')
         _remember_clients(db, user, masker)
+        if name == SEARCH_TOOL.name:
+            records = []
+            selected_sources = {}
+            for hit in result:
+                key = (hit.kind, hit.id)
+                if sources is not None:
+                    if key not in sources and len(sources) + len(selected_sources) >= MAX_RESULTS:
+                        continue
+                    selected_sources[key] = {'kind': 'source', 'record_kind': hit.kind, 'id': hit.id,
+                                             'project_id': hit.project_id, 'label': hit.title}
+                records.append({'title': hit.title, 'project': hit.project, 'excerpt': hit.excerpt})
+            encoded = json.dumps({'matches': _masked(records, masker)}, ensure_ascii=False)
+            if len(encoded.encode()) > MAX_RESULT_BYTES:
+                return '{"truncated":true,"note":"Use a more specific project or search phrase."}'
+            if sources is not None:
+                sources.update(selected_sources)
+            return encoded
         if verified:
             if figures is not None:
                 figures.append(result)

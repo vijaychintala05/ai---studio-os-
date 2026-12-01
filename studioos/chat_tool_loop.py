@@ -54,6 +54,7 @@ def run(body, tools, access, masker, ask, decode):
     request.update(tools=tools, tool_choice='auto', parallel_tool_calls=False)
     seen_ids = set()
     figures = []
+    sources = {}
     for number in range(rounds):
         access.check()
         message = ask({**request, 'messages': messages})
@@ -76,15 +77,17 @@ def run(body, tools, access, masker, ask, decode):
                 for figure in figures:
                     if figure not in distinct:
                         distinct.append(figure)
-                return {'intent': 'answer', 'reply': '\n\n'.join(figure.sentence() for figure in distinct),
-                        'data': {}, 'figures': [figure.card() for figure in distinct]}
+                reply = {'intent': 'answer', 'reply': '\n\n'.join(figure.sentence() for figure in distinct),
+                         'data': {}, 'figures': [figure.card() for figure in distinct]}
+            if sources:
+                reply['links'] = list(sources.values())
             return reply
         ident, name, arguments = _tool_call(calls, names, seen_ids)
         if number + 1 == rounds:
             break
         seen_ids.add(ident)
         encoded = json.dumps(arguments, ensure_ascii=False, separators=(',', ':'))
-        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access, figures=figures)
+        result = chat_lookups.run(access.user_id, name, encoded, masker, access=access, figures=figures, sources=sources)
         # Echo only the call shape the provider needs, with sensitive details masked
         # again. Never carry its other fields or raw prose into another round.
         safe_args = {masker.mask(key): masker.mask_values(value) for key, value in arguments.items()}

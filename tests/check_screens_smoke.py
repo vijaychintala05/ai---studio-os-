@@ -17,6 +17,7 @@ from studioos.ai_usage import last_call
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
 from .test_chat_stream import ProviderBody, groq_delta, use_provider
+from .test_chat_search import upload as upload_search_document
 from .test_m3_ui_reports import post_example_invoice
 from .test_snag_photos import png
 from .test_stagea_new_types import park
@@ -244,6 +245,34 @@ def test_forget_chat_keeps_the_visible_conversation(admin, browser):
         expect(page.get_by_text('Memory is off for this chat.', exact=True)).to_be_visible()
         page.get_by_role('button', name='Close', exact=True).click()
         expect(page.get_by_text(message, exact=True)).to_be_visible()
+        assert not screen.errors
+
+
+def test_chat_search_source_opens_the_document_screen(admin, browser, ai, tmp_path, monkeypatch):
+    from .test_v098_universal_accounting import propose, save
+
+    monkeypatch.setenv('STUDIOOS_CHAT_TOOLS', 'true')
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-intake'))
+    project, _ = make_records(admin)
+    item = upload_search_document(admin, 'fictional-samples.txt', 'Kitchen tile samples: matte gray.')
+    document = save(admin, propose(admin, 'intake_file_accept', {
+        'intake_id': item, 'project_id': project, 'name': 'Fictional tile agreement',
+    }))['id']
+    request = {'choices': [{'delta': {'tool_calls': [{'index': 0, 'id': 'call_search', 'type': 'function',
+                'function': {'name': 'search_records', 'arguments': '{"query":"kitchen tile samples"}'}}]}}]}
+    usage = {'x_groq': {'usage': {'prompt_tokens': 900, 'completion_tokens': 45}}}
+    calls = iter((ProviderBody(request, usage, '[DONE]'),
+                  ProviderBody(groq_delta('{"intent":"answer","reply":"We chose matte gray."}'), usage, '[DONE]')))
+    use_provider(monkeypatch, lambda: next(calls))
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('What did we agree about the kitchen tile samples?')
+        page.locator('#chatSend').click()
+        source = page.get_by_role('button', name='Source: Fictional tile agreement')
+        expect(source).to_be_visible()
+        source.click()
+        expect(page.locator(f'[data-record-type="document"][data-record-id="{document}"]')).to_be_focused()
         assert not screen.errors
 
 
