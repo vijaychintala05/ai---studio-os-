@@ -4,12 +4,13 @@
  const token=decodeURIComponent((location.hash||'').replace(/^#/,''));
  const byId=id=>document.getElementById(id);
  const inPortal=location.pathname.indexOf('/portal-api/')===0;   // a client's link page (their own project address)
- const paths=inPortal
-  ?{info:'/portal-api/passkey/enrol/info',options:'/portal-api/passkey/enrol/options',verify:'/portal-api/passkey/enrol/verify'}
-  :{info:'/api/auth/enrol/info',options:'/api/auth/enrol/options',verify:'/api/auth/enrol/verify'};
  const say=(id,text)=>{byId(id).textContent=text;};
- async function post(path,body){
-  const r=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ async function post(step,body){
+  // Each address is written out in full so tests/check_write_routes_have_ui.mjs can see it. A client's link page uses the portal routes.
+  const url=step==='info'?(inPortal?'/portal-api/passkey/enrol/info':'/api/auth/enrol/info')
+   :step==='options'?(inPortal?'/portal-api/passkey/enrol/options':'/api/auth/enrol/options')
+   :(inPortal?'/portal-api/passkey/enrol/verify':'/api/auth/enrol/verify');
+  const r=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await r.json().catch(()=>({}));
   if(!r.ok){const e=new Error(typeof data.detail==='string'?data.detail:'Something went wrong. Try again.');e.status=r.status;throw e;}
   return data;
@@ -18,7 +19,7 @@
   if(!token){say('enrolIntro','This page needs the sign-in link from your Admin. Open the whole link they gave you.');return;}
   if(!window.PublicKeyCredential||!navigator.credentials){say('enrolIntro','This browser cannot create a passkey. Try Chrome, Edge, Safari or Firefox on your phone or computer.');return;}
   try{
-   const info=await post(paths.info,{token});
+   const info=await post('info',{token});
    say('enrolIntro',`Hello ${info.display_name}. ${info.purpose==='recovery'?'Your old passkeys will stop working once you finish. ':''}Create a passkey on this device. You will sign in with your fingerprint, face or screen lock instead of a password.`);
    for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=false;
   }catch(err){say('enrolIntro','');say('enrolError',err.message);}
@@ -27,9 +28,9 @@
   const button=byId('enrolGo');if(button.disabled)return;
   say('enrolError','');button.disabled=true;
   try{
-   const options=await post(paths.options,{token});
+   const options=await post('options',{token});
    const credential=await navigator.credentials.create({publicKey:passkeyCreateOptions(options)});
-   await post(paths.verify,{token,credential:passkeyCreatedJson(credential),label:byId('enrolLabel').value});
+   await post('verify',{token,credential:passkeyCreatedJson(credential),label:byId('enrolLabel').value});
    say('enrolTitle','Your passkey is ready');say('enrolIntro','Taking you in…');
    for(const id of ['enrolLabelText','enrolLabel','enrolGo'])byId(id).hidden=true;
    history.replaceState(null,'',location.pathname);
