@@ -1330,6 +1330,17 @@ def _visible_parties(db,allowed,user=None):
     return [{'id':x.id,'name':x.name,'kind':x.kind,'phone':x.phone}for x in db.scalars(stmt)]
 
 
+def _chat_query_reply(db, user, session, lookup):
+    from . import chat_query
+
+    try:
+        result, snapshot = chat_query.query(db, user, lookup)
+    except ValueError:
+        return _preview_reply(db, session, chat_query.denied(lookup.get('language')))
+    response = chat_query.answer(result, snapshot)
+    return _preview_reply(db, session, response.pop('reply'), **response)
+
+
 def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if v.attachment_ids:
         from .expense_images import validate_receipts
@@ -1440,12 +1451,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             lookup = (chat_query.my_tasks(v.message, scoped.name if v.project_id is not None else None)
                       or (chat_query.simple_request(v.message) if v.project_id is None else None))
             if lookup:
-                try:
-                    result, snapshot = chat_query.query(db, user, lookup)
-                except ValueError:
-                    return _preview_reply(db, session, chat_query.denied(lookup.get('language')))
-                response = chat_query.answer(result, snapshot)
-                return _preview_reply(db, session, response.pop('reply'), **response)
+                return _chat_query_reply(db, user, session, lookup)
         from .chat_actions import chat_action_reply
         action=chat_action_reply(db,user,msg,original.id)
         if isinstance(action,dict):
@@ -1621,7 +1627,18 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                                   links=extracted.get('links'))
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
-        from .chat_structured_drafts import TICKET_KINDS, enabled as structured_drafts_enabled
+        from . import chat_query
+        from .chat_structured_drafts import TICKET_KINDS
+
+        if (chat_query.enabled() and extracted.get('action') == 'approvals_manager_review'
+                and user.role in ('admin', 'manager')):
+            fields = extracted.get('fields') or {}
+            ticket_id = fields.get('ticket_id') if isinstance(fields, dict) else None
+            if ticket_id is not None and (type(ticket_id) is not int or not 1 <= ticket_id < 10**18):
+                return _preview_reply(db, session, 'Enter a valid change request number.')
+            lookup = chat_query.simple_request(f'Review ticket #{ticket_id}' if ticket_id is not None else 'Waiting approvals')
+            return _chat_query_reply(db, user, session, lookup)
+
         ai_action = run_ai_action(
             db, user, extracted.get('action') or '',
             extracted.get('fields') if isinstance(extracted.get('fields'), dict) else (extracted.get('data') or {}),
@@ -1634,7 +1651,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         check_proposal_access(db, user, kind, data)
         try:
             ticket, item = add_proposal(db, session, kind, data, original.id, provider=provider)
-            structured = structured_drafts_enabled() and (
+            structured = chat_query.enabled() and (
                 kind in TICKET_KINDS or extracted.get('action') == 'draft_recurring_entry'
             )
             if structured:

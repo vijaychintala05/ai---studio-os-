@@ -276,7 +276,7 @@ def action_fields_schema(model_cls) -> list[dict]:
 
 def actions_for(user) -> list[dict]:
     """The actions this person may use (the list the AI is told about, and the one chat answers from)."""
-    from .chat_structured_drafts import schemas
+    from .chat_structured_drafts import enabled, schemas
 
     out = []
     for a in ACTIONS:
@@ -288,6 +288,8 @@ def actions_for(user) -> list[dict]:
         operations = schemas(a['key'], user, action_fields_schema)
         if operations:
             entry['operations'] = operations
+        if enabled() and a['key'] == 'approvals_manager_review':
+            entry['fields'] = [{'name': 'ticket_id', 'type': 'int', 'required': False}]
         out.append(entry)
     return out
 

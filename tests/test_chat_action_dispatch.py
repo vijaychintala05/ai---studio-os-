@@ -317,3 +317,15 @@ def test_structured_draft_catalog_only_advertises_authorized_operations(monkeypa
     assert 'operations' not in viewer_actions['books_ledger_draft']
     prompt = ontology_prompt({'chat_actions': list(admin_actions.values())}, lambda value: value)
     assert '"log_time"' in prompt and '"quote_number*"' in prompt
+
+
+def test_ai_selected_approval_lookup_opens_review_without_approving(admin, monkeypatch):
+    _, _, _, _, project = _setup_company_and_vendor(admin)
+    draft = write(admin, 'post', '/api/tasks', {'project_id': project, 'title': 'Fictional draft task'}).json()
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    monkeypatch.setattr('studioos.main.extract', lambda *args, **kwargs: {
+        'intent': 'chat_action', 'action': 'approvals_manager_review', 'fields': {'ticket_id': draft['ticket_id']},
+    })
+    reply = say(admin, 'Show the changes that need attention on this job.')
+    assert reply['approval_review']['preview']['id'] == draft['ticket_id']
+    assert admin.get('/api/tasks').json() == []
