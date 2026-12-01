@@ -39,7 +39,7 @@ from sqlalchemy.exc import OperationalError
 from .providers import parse_money, detect_money, project_match, vendor_match, extract
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
-from .context_manager import maybe_compact, context_for_model, pin_scope
+from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
                       log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
@@ -1261,12 +1261,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     session=db.get(ChatSession,sid)
     new_session = session is None
     if session and session.user_id!=user.id:raise HTTPException(403,'This conversation belongs to another user')
+    regenerated = None
     if v.revision or v.revise_reply_id:
         if not session or not v.revision or not v.revise_reply_id or v.attachment_ids:
             raise HTTPException(422, 'Choose the last written exchange to try again.')
         old_user, old_reply = revision_target(db, session, v.revise_reply_id)
         db.info['chat_revision'] = (old_user.id, old_reply.id)
         if v.revision == 'regenerate':
+            regenerated = old_user
             v = v.model_copy(update={'message': old_user.content})
     if not session:
         session=ChatSession(id=sid,user_id=user.id,pending=None);db.add(session);db.flush()
@@ -1279,6 +1281,21 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
     memory_scope = pin_scope(db, session, user, allowed, new=new_session)
+    selected=db.get(Config,'provider')
+    provider=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
+    from . import chat_converse
+
+    memory_words = None
+    if regenerated is not None and session.memory_scope_hash != memory_scope:
+        if regenerated.memory_words is None:
+            raise HTTPException(409, 'Edit the message before trying again with your current project access.')
+        memory_words = msg = regenerated.memory_words
+    elif provider != 'demo' and chat_converse.enabled() and not session.memory_forgotten:
+        from .project_parties import active_contacts
+
+        visible = project_data(db, allowed, include_money=False)
+        memory_words = redact_words(v.message, visible, _visible_parties(db, allowed, user),
+                                    active_contacts(db, [project['id'] for project in visible]))
     if v.project_id is not None:
         # The scope strip: a message that names no project is understood as being about the project in view. The person may only
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.
@@ -1287,7 +1304,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if not any(p['name'].casefold() in msg.casefold()
                    for p in project_data(db, allowed, include_money=False)):
             msg=f'{msg} for {scoped.name}'
-    original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message)
+    original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message,memory_words=memory_words)
     db.add(original);db.flush()
     db.info.update(write_source='chat',ai_origin=True,source_message_id=original.id)
     # v0.6.2: no ticket is created up front. A ticket appears only when the chat
@@ -1421,7 +1438,6 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             return _preview_reply(db,session,missing[1],item=item,pending=True,question=missing[0])
         session.pending=None;db.commit()
         return _preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item)
-    selected=db.get(Config,'provider');provider=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
     # Older free-text turns cannot be rescoped when staff lose project or money access.
     finance = user.role in FINANCE_READ
     costs, budget_lines = [], []
@@ -1465,7 +1481,6 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
             ontology = build_ai_context(db, user, allowed)
-            from . import chat_converse
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
             stream_options = {}
             if stream is not None:

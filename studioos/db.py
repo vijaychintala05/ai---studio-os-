@@ -359,6 +359,7 @@ class ChatMessage(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'),index=True)
     speaker: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
+    memory_words: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
     chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # v0.9.0 tamper evidence
 

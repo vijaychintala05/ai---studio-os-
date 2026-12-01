@@ -12,10 +12,20 @@ from sqlalchemy import select
 
 from .db import ChatMessage, ChatRevision, ContextSummary, Project, now
 from .hooks import log_compaction
+from .privacy_mask import Masker, PH
 
 COMPACT_EVERY=12
 RECENT_WINDOW=6
 MEMORY_AGE = timedelta(hours=24)
+MEMORY_REDACTIONS = {'CLIENT': '[client name]', 'EMAIL': '[email address]',
+                     'PHONE': '[phone number]', 'AMOUNT': '[amount]'}
+
+
+def redact_words(message, projects, parties, contacts):
+    names = [project['client'] for project in projects]
+    names.extend(party['name'] for party in parties if party['kind'] in ('client', 'customer', 'both'))
+    names.extend(party.name for link, party in contacts if link.role == 'co-client')
+    return PH.sub(lambda match: MEMORY_REDACTIONS[match[1]], Masker(names).mask(message))
 
 
 def pin_scope(db, session, user, allowed, *, new):
@@ -78,12 +88,13 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
                          .order_by(ContextSummary.id.desc()).limit(1))
         q=q.where(ChatMessage.speaker.in_(('user', 'assistant')))
     else:
-        q=q.where(ChatMessage.speaker=='user')
+        q=q.where(ChatMessage.speaker=='user', ChatMessage.memory_words.is_not(None))
     if exclude:q=q.where(ChatMessage.id.not_in(exclude))
     if latest:q=q.where(ChatMessage.id>latest.through_message_id)
     items=db.scalars(q.order_by(ChatMessage.id.desc()).limit(RECENT_WINDOW)).all()
     if not items and latest is None:
         return None
     return {'summary':latest.summary if latest else '',
-            'recent_messages':[{'id':m.id,'speaker':m.speaker,'content':m.content} for m in reversed(items)],
+            'recent_messages':[{'id':m.id,'speaker':m.speaker,
+                                'content':m.content if use_replies else m.memory_words} for m in reversed(items)],
             'full_history_preserved':True}
