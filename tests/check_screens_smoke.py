@@ -128,6 +128,22 @@ def test_admin_can_view_ai_usage_and_save_a_priced_model(admin, browser, ai, mon
         context.close()
 
 
+RECORD_CHAT_STREAMS = """
+(() => {
+  const original = window.fetch.bind(window);
+  window.__chatStreams = [];
+  window.fetch = async (input, init) => {
+    const response = await original(input, init);
+    const url = typeof input === 'string' ? input : input.url;
+    if (new URL(url, location.href).pathname === '/api/chat/stream') {
+      response.clone().text().then(text => window.__chatStreams.push(text), () => {});
+    }
+    return response;
+  };
+})();
+"""
+
+
 def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser, ai, monkeypatch):
     make_records(admin)
     recording = {'intent': 'answer', 'reply': (
@@ -145,6 +161,7 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
     )
     use_provider(monkeypatch, body)
     with browser.new_context(service_workers='block') as context:
+        context.add_init_script(RECORD_CHAT_STREAMS)
         screen = Screen(context, admin)
         page = screen.page
         page.locator('#chatInput').fill('Could you give me a quick update?')
@@ -176,9 +193,11 @@ def test_chat_formats_replies_and_treats_markup_and_urls_as_text(admin, browser,
             '| Tiling | Confirm colour |'
         )
         body.events = (groq_delta(json.dumps(recording)), *body.events[1:])
-        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/stream') as regenerated:
-            page.get_by_role('button', name='Regenerate', exact=True).click()
-        events = regenerated.value.text()
+        page.get_by_role('button', name='Regenerate', exact=True).click()
+        # Read the streamed reply inside the page. Asking the browser's debugging channel for a streamed response body
+        # afterwards is unreliable (Chromium may already have dropped it: "No data found for resource").
+        page.wait_for_function('window.__chatStreams.length >= 2')
+        events = page.evaluate('window.__chatStreams[window.__chatStreams.length - 1]')
         assert '"replaced_messages"' in events, events
         expect(page.get_by_role('button', name='Regenerate', exact=True)).to_be_visible()
         expect(page.get_by_text('Two tasks are waiting on the finish schedule.')).to_be_visible()
