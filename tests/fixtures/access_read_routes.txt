@@ -10,6 +10,8 @@
 /api/approvals
 /api/auth/2fa
 /api/auth/me
+/api/auth/passkey/status
+/api/auth/passkeys
 /api/auth/setup
 /api/books/attachments
 /api/books/bank-feed/{bank_id}

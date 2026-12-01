@@ -74,7 +74,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
     (r'^GET /api/system/.*$', LINK, 'safety'),
-    (r'^\w+ /api/auth/(2fa.*|change-password)$', LINK, 'account'),
+    (r'^\w+ /api/auth/(2fa.*|change-password|passkeys.*)$', LINK, 'account'),
     (r'^\w+ /api/agents.*$', LINK, 'agents'),
     (r'^GET /api/export$', LINK, 'settings'),
 
@@ -86,6 +86,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
     (r'^(GET|POST) /api/auth/(setup|forgot-password)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
+    (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),
     (r'^POST /api/views/classify$', NEVER, 'Used by the chat screen to route a message.'),
     (r'^GET /api/documents/\{document_id\}/file$', NEVER, _FILE),

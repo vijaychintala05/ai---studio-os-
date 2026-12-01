@@ -280,8 +280,6 @@ async def secure_api(request:Request, call_next):
 # position of its first route, so the route registration order is unchanged.
 from .auth_routes import router as auth_router, client_ip   # client_ip stays importable from main (mcp_routes)
 app.include_router(auth_router)
-from .passkey_routes import router as passkey_router
-app.include_router(passkey_router)
 
 
 def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
@@ -2568,3 +2566,5 @@ from .client_portal_staff import router as client_portal_staff_router
 app.include_router(client_portal_staff_router)
 from .work_mgmt_routes import router as work_mgmt_router  # noqa: E402
 app.include_router(work_mgmt_router)
+from .passkey_routes import router as passkey_router
+app.include_router(passkey_router)

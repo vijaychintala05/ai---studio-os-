@@ -424,11 +424,19 @@
   "GET /api/work-mgmt/tasks/export.csv",
   "GET /api/work-mgmt/leave",
   "POST /api/work-mgmt/leave",
-  "PATCH /api/work-mgmt/leave/{leave_id}"
+  "PATCH /api/work-mgmt/leave/{leave_id}",
+  "GET /api/auth/passkey/status",
+  "POST /api/auth/passkey/login/options",
+  "POST /api/auth/passkey/login/verify",
+  "GET /api/auth/passkeys",
+  "POST /api/auth/passkeys/register/options",
+  "POST /api/auth/passkeys/register/verify",
+  "DELETE /api/auth/passkeys/{passkey_id}"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
   "GET /",
+  "GET /api/auth/passkey/status",
   "GET /api/auth/setup",
   "GET /api/intake/whatsapp",
   "GET /api/settings",
@@ -444,6 +452,8 @@
   "GET /sw.js",
   "POST /api/auth/forgot-password",
   "POST /api/auth/login",
+  "POST /api/auth/passkey/login/options",
+  "POST /api/auth/passkey/login/verify",
   "POST /api/auth/setup",
   "POST /api/intake/whatsapp",
   "POST /mcp",
@@ -453,7 +463,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 402,
+ "route_count": 409,
  "routes": [
   {
    "dependencies": [],
@@ -768,6 +778,81 @@
     "GET"
    ],
    "path": "/api/auth/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkey/login/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkey/login/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "passkey_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/passkey/status",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "my_passkeys",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/passkeys",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "register_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkeys/register/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "register_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkeys/register/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "revoke_passkey",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/auth/passkeys/{passkey_id}",
    "status_code": null
   },
   {
