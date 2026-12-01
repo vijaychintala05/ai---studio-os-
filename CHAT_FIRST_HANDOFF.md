@@ -25,7 +25,9 @@ business does in a systematic way.
    new kinds of information end in a record-type proposal, not a loose note.
 6. **Safe:** nothing is written before a person presses approve on the card; every role and project rule matches the screens
    (tests compare them); text inside records is never obeyed as an instruction.
-7. **Measured:** a scorecard (package 1) prints how many kinds are `chat`, `screen` and `never`, how many draft tests pass, and
+7. **Open conversation and feel:** chat also answers general questions and helps with writing, in talk mode that never
+   creates a record (P12); it streams its answers and shows drafts as compact cards that one press can approve (P13).
+8. **Measured:** a scorecard (package 1) prints how many kinds are `chat`, `screen` and `never`, how many draft tests pass, and
    the accuracy on the AI test sets. It goes up with each package and never goes down.
 
 **Not in scope:** deploying, switching real AI on in the live copy, or any change to money rules. Vijay switches AI on.
@@ -221,6 +223,40 @@ forever.
 - Add `GEMINI_API_KEY=` and `GEMINI_MODEL=` (empty) to `env.live.example` and `env.test.example` next to the Groq lines.
 - Document in `RUNBOOK.md`, in plain words, how Vijay switches real AI on for the **test copy** first, the cost cap, and what
   is sent to the provider (masked).
+
+### P12. Open conversation (general questions and writing help), can run alongside P4 to P10
+**Goal:** chat also talks like a normal assistant: general questions, explaining GST or a contract clause in plain words,
+drafting a client email or a site note, thinking through a quote or a design choice. It must still feel like the same app:
+company data is used only when the person asks for it, and never leaves the company without a clear reason.
+- **Two modes, clearly separated.** A message is **talk** (answer, draft text, explain) or **record** (propose a change). Talk
+  never creates a draft or a pending item. Record always goes through the draft path from P2. If the message is both, do both
+  and say which part is which. If unsure, ask one short question.
+- **Switch on, safely.** Conversation mode (`chat_converse.py`, `STUDIOOS_CHAT_CONVERSATION`) is off by default today. Keep it off
+  in the example files; the owner turns it on for the test copy first. Add a setting that shows, in plain words, what is sent.
+- **Company data only when asked.** General talk sends no project, client or amount data. When the person asks about their own
+  business, use the read tools from P3 and the masking in `privacy_mask.py`. Test that a general question sends no company data
+  (check the outgoing request in a test with a stub provider).
+- **Writing help is text only.** A drafted email or note is shown to the person to copy or send themselves. Chat never sends
+  email, WhatsApp or any message on the business's behalf (the only outbound channels are the existing, approved reminder
+  actions). Test that no outbound send is triggered by talk.
+- **Memory is per person and per session.** Nothing said in one person's chat is visible to another person. Test it.
+- **Done when:** a scripted set of fictional general questions gets answers with no company data in the request; a mixed
+  message does both parts; a talk-only message creates nothing in the ticket table (test counts rows before and after).
+
+### P13. Feel and speed (ChatGPT-like experience)
+- **Streamed answers:** words appear as they arrive (the existing `/api/chat/stream` route); a draft appears as its own card
+  as soon as it is ready, not after the whole answer.
+- **Compact multi-draft card:** several drafts from one message are shown together, and one press can approve them all, each
+  shown with its plain summary. Each draft still has its own review and its own checks; a failure in one never blocks the
+  others silently.
+- **Phone first:** the whole conversation, the cards and the approve button are checked at 390 px wide, and at 1280 px.
+  No horizontal scrolling. Keyboard and screen-reader labels on every button.
+- **Clear status:** while the AI is working, a short plain line says what it is doing ("looking up the Kapoor budget"). A
+  timeout or provider error says what to do next, in plain words, and that nothing was saved.
+- **Measured:** the scorecard from P1 gains two numbers: median time to first word and time to first draft, measured with the
+  stub provider in CI and with real providers only when a person runs the P11 report.
+- **Done when:** the browser test at both widths passes with no page errors; a multi-draft message shows one card with one
+  approve press; a provider timeout shows the plain message and changes nothing.
 
 ## 5. Tests every package adds (fictional data)
 - Allowed role drafts it; every other role gets a plain refusal with **no** draft, link or leaked amount.
