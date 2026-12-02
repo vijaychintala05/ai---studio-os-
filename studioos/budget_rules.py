@@ -110,7 +110,7 @@ def check_time_approval(db, entry, cost_paise):
     if breach_mode(db) != 'block' or not entry.task_id or not cost_paise:
         return
     task = db.get(Task, entry.task_id)
-    if not task:
+    if not task or task.project_id is None:
         return
     act = actuals(db, task.project_id)
     stage_id = _stage_of(db).get(task.id)

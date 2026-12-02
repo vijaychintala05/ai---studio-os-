@@ -58,7 +58,7 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
         return result('unknown',{},flags_=['approval_policy_cannot_be_changed_by_chat'])
     if re.search(r'\b(reverse|undo)\s+(?:the\s+)?ticket\b',l):
         return result('unknown',{},questions=['Reverse tickets through the authenticated Admin action, not chat'])
-    if 'new client' in l:
+    if 'new client' in l and not re.search(r'\bpersonal\s+task\b|\bnon[\s\-]?project\s+task\b', l):
         namem=re.search(r'new client\s+([^,]+)',s,re.I)
         return result('create_client',{'name':namem.group(1).strip() if namem else '', 'phone':phone or ''},questions=['correct_phone_number'] if phone and len(phone)!=10 else [])
     if 'new vendor' in l:
@@ -184,13 +184,17 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             {'intent':'record_cost','data':{'project':project,'kind':'expense','title':'tiles','amount_paise':a2,'vendor':vendor or ''}},
             {'intent':'create_task','data':{'project':project,'title':'Electrician site visit','assignee':'Ravi Electricals','due_date':(d+timedelta(days=(0-d.weekday())%7 or 7)).isoformat()}}],
             questions=['payment_modes','confirm_electrician_is_ravi'])
-    if re.search(r'\b(?:ask|assign|create task|add task)\b|\btask\s*:',l):
+    if re.search(r'\b(?:ask|assign|create\s+(?:personal\s+)?task|add\s+(?:personal\s+)?task|personal\s+task)\b|\btask\s*:',l):
+        is_personal = bool(re.search(r'\bpersonal\s+task\b|\bnon[\s\-]?project\s+task\b', l))
         work=s
-        if project:work=re.sub(r'\b(?:at|for|in|on)\s+'+re.escape(project)+r'\b',' ',work,flags=re.I)
-        am=re.search(r'\b(?:assigned\s+to|assignee\s*:)\s*(.+?)(?=[,;]|\s+(?:due|by)\b|$)',work,re.I)
+        if project and not is_personal:work=re.sub(r'\b(?:at|for|in|on)\s+'+re.escape(project)+r'\b',' ',work,flags=re.I)
+        am=re.search(r'\b(?:assigned\s+to|assignee\s*:)\s*(.+?)(?=[,;]|\s+(?:due|by|start(?:s|ing)?)\b|$)',work,re.I)
         assignee=am.group(1).strip()if am else ''
         if am:work=work[:am.start()]+' '+work[am.end():]
         from .graph_core import find_date
+        sm=re.search(r'\bstart(?:s|ing|\s+date)?\s*:?[ ]*(.+?)(?=[,;]|\s+(?:due|by)\b|$)',work,re.I)
+        start_d=find_date(sm.group(1),d)[0]if sm else None
+        if sm and start_d:work=work[:sm.start()]+' '+work[sm.end():]
         dm=re.search(r'\b(?:due|by)\s*:?[ ]*(.+?)(?=[,;]|$)',work,re.I)
         due=find_date(dm.group(1),d)[0]if dm else None
         if dm:work=work[:dm.start()]+' '+work[dm.end():]
@@ -200,11 +204,16 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             matches=[v for v in vendors if v.casefold()==name.casefold()or v.casefold().startswith(name.casefold()+' ')]
             assignee=assignee or (matches[0]if len(matches)==1 else name)
             work=work[ask.end():]
-        title=re.sub(r'^(?:please\s+)?(?:create task|add task|assign|task\s*:|to do|todo)\s*[:\-]?\s*','',work,flags=re.I)
+        title=re.sub(r'^(?:please\s+)?(?:create\s+(?:personal\s+)?task|add\s+(?:personal\s+)?task|personal\s+task|assign|task\s*:|to do|todo)\s*[:\-]?\s*','',work,flags=re.I)
         title=re.sub(r'\s+',' ',title).strip(' :;.,-')
-        questions=[' or '.join(ambiguous)+'?']if ambiguous else []
+        questions=[] if is_personal else ([' or '.join(ambiguous)+'?']if ambiguous else [])
         if dm and not due:questions.append('What is the due date?')
-        return result('create_task',{'project':project,'title':title,'assignee':assignee,'due_date':due or ''},questions=questions,flags_=['date_interpretation_shown']if due else [])
+        payload={'project':None if is_personal else project,'title':title,'assignee':assignee,'due_date':due or ''}
+        if start_d:payload['start_date']=start_d
+        if is_personal:
+            payload['task_type']='personal'
+            payload['tags']=['personal']
+        return result('create_task',payload,questions=questions,flags_=['date_interpretation_shown']if (due or start_d) else [])
     # Expenses and vendor payments are deliberately not interchangeable.
     if re.search(r'\b(?:paid|bought|purchase|purchased|expense|spent|ordered|gave)\b',l) and amt:
         if 'bathroom taps' in l and amt>=20000000:

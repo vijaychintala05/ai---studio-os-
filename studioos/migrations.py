@@ -7,7 +7,35 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 71
+LATEST_VERSION = 72
+
+
+def _task_panel_columns(dialect: str) -> dict[str, str]:
+    json_t = 'JSONB' if dialect == 'postgresql' else 'JSON'
+    ts_t = 'TIMESTAMP WITH TIME ZONE' if dialect == 'postgresql' else 'DATETIME'
+    return {
+        'task_type': "VARCHAR(40) NOT NULL DEFAULT 'general'",
+        'visibility': "VARCHAR(20) NOT NULL DEFAULT 'project'",
+        'created_by_id': 'INTEGER REFERENCES users(id)',
+        'collaborators': json_t,
+        'estimated_minutes': 'INTEGER',
+        'checklist': json_t,
+        'review_requirement': "VARCHAR(30) NOT NULL DEFAULT 'none'",
+        'reviewer': "VARCHAR(150) NOT NULL DEFAULT ''",
+        'client_reviewer': "VARCHAR(150) NOT NULL DEFAULT ''",
+        'review_stage': "VARCHAR(30) NOT NULL DEFAULT ''",
+        'review_history': json_t,
+        'attachments': json_t,
+        'links': json_t,
+        'tags': json_t,
+        'recurrence': json_t,
+        'reminders': json_t,
+        'type_fields': json_t,
+        'branch': "VARCHAR(100) NOT NULL DEFAULT ''",
+        'revision_no': 'INTEGER NOT NULL DEFAULT 1',
+        'updated_at': ts_t,
+        'completed_at': ts_t,
+    }
 
 EXPENSE_BILLABLE_AND_GST_COLUMNS = {
     'finance_expenses': {
@@ -135,6 +163,7 @@ def _apply_migrations(engine, connection=None):
         needed_columns.setdefault(table, set()).update(columns)
     for table, columns in EXPENSE_BILLABLE_AND_GST_COLUMNS.items():
         needed_columns.setdefault(table, set()).update(columns)
+    needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -437,6 +466,57 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 71, 'Itemised Books expenses with GST', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=71)"))
+        # v72: personal tasks (nullable project_id), task types, planning, review & system fields.
+        _apply_v72_tasks(conn, engine.dialect.name, add_column)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 72, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=72)"))
+    if engine.dialect.name == 'sqlite':
+        _sqlite_make_tasks_project_nullable(engine)
+
+
+def _apply_v72_tasks(conn, dialect: str, add_column) -> None:
+    if dialect == 'postgresql':
+        conn.execute(text('ALTER TABLE tasks ALTER COLUMN project_id DROP NOT NULL'))
+    for column, sql_type in _task_panel_columns(dialect).items():
+        add_column('tasks', column, sql_type)
+    conn.execute(text('CREATE INDEX IF NOT EXISTS ix_tasks_created_by_id ON tasks(created_by_id)'))
+
+
+def _sqlite_make_tasks_project_nullable(engine) -> None:
+    """Rebuild SQLite tasks table when project_id is still NOT NULL, preserving every row."""
+    with engine.connect() as probe:
+        info = probe.execute(text('PRAGMA table_info(tasks)')).fetchall()
+    proj_col = next((row for row in info if row[1] == 'project_id'), None)
+    if not proj_col or proj_col[3] == 0:
+        return
+    cols = [row[1] for row in info]
+    col_list = ', '.join(f'"{c}"' for c in cols)
+    from sqlalchemy.schema import CreateTable
+    from .db import Task
+    create_sql = str(CreateTable(Task.__table__).compile(dialect=engine.dialect))
+    temp_create_sql = create_sql.replace('CREATE TABLE tasks', 'CREATE TABLE tasks_v72_new', 1)
+    raw = engine.raw_connection()
+    try:
+        cur = raw.cursor()
+        cur.execute('PRAGMA foreign_keys=OFF')
+        raw.commit()
+        cur.execute('BEGIN')
+        cur.execute('DROP TABLE IF EXISTS tasks_v72_new')
+        cur.execute(temp_create_sql)
+        cur.execute(f'INSERT INTO tasks_v72_new ({col_list}) SELECT {col_list} FROM tasks')
+        cur.execute('DROP TABLE tasks')
+        cur.execute('ALTER TABLE tasks_v72_new RENAME TO tasks')
+        cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_project_id ON tasks (project_id)')
+        cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_created_by_id ON tasks (created_by_id)')
+        raw.commit()
+        cur.execute('PRAGMA foreign_keys=ON')
+        cur.close()
+    except Exception:
+        raw.rollback()
+        raise
+    finally:
+        raw.close()
 
 
 def _retire_tracker_tables(conn, dialect):

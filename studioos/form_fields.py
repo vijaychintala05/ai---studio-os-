@@ -28,6 +28,7 @@ PERSON_FIELDS = {
     'joining_date': ('Joining date', 'date', 30),
 }
 PRIORITIES = ('Low', 'Medium', 'High', 'Urgent')
+_ACCEPTED_PRIORITIES = PRIORITIES + ('Critical',)
 PROJECT_TYPES = ('Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other')
 RULE_TYPE = 'field_rule_change'
 RULE_FIELDS = {'form', 'field', 'label', 'required', 'add'}
@@ -105,7 +106,7 @@ def details(data, fields):
                     raise ValueError()
             except ValueError:
                 raise ValueError(f'{label} must be a valid calendar date.') from None
-        elif kind == 'select' and key == 'priority' and value not in PRIORITIES:
+        elif kind == 'select' and key == 'priority' and value not in _ACCEPTED_PRIORITIES:
             raise ValueError('Choose a valid task priority.')
         elif kind == 'email' and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
             raise ValueError('Enter a valid email address.')
@@ -202,7 +203,10 @@ def checked_custom_values(db, form, data):
         if value.strip():
             clean[key] = value.strip()
     missing = []
+    is_personal_task = form == 'task' and str(data.get('task_type') or '').strip().lower() == 'personal'
     for field in fields:
+        if is_personal_task and field['name'] == 'project_id':
+            continue
         key = 'project' if field['name'] == 'project_id' else field['name']
         value = clean.get(key) if field.get('custom') else data.get(key)
         if field['required'] and (value is None or (isinstance(value, str) and not value.strip())):

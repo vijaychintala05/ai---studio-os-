@@ -108,7 +108,7 @@ Use exact project names only when unambiguous. If two names match, use null and 
 Amounts in *_paise fields are integer INR x 100, not rupees. In generic_record.data use amounts in rupees unless a key explicitly says paise.
 Use "record_cost" to describe a purchase for review in Books. Use kind "expense" for money already spent or goods already bought and kind "commitment" for a purchase order. A payment referring to a supplier bill must identify the existing bill. If the bill is unclear, ask for its invoice number. Never imply a payment has been posted.
 A new project may have name, client, client_phone, location, start_date, amount_paise. For a client/vendor use name, phone, gstin, trade.
-For record_cost use project, kind (expense or commitment), title, vendor, amount_paise, payment_mode, date, category. For a task use project, title, assignee, due_date, progress.
+For record_cost use project, kind (expense or commitment), title, vendor, amount_paise, payment_mode, date, category. For a task use project (or null with task_type="personal" for a personal non-project task), title, assignee, start_date, due_date, priority, task_type, progress.
 To change an existing record require a verified ID and before/after values; if the ID is uncertain, use null and ask for identification.
 Use generic_record with record_type and data for other supported notes, site observations, invoices, change orders, labour or decisions; do not imply these reference notes are posted to statutory accounts.
 Schema changes are suggestions only, never DDL.

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from .access import can_access_project, visible_project_ids
+from .access import can_access_project, task_visible, visible_project_ids
 from .db import Document, FlexibleRecord, Party, Project, SiteReport, Task, User
 from .deps import get_db
 from .security import current_user
@@ -45,9 +45,12 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
             stmt = stmt.where(Project.id.in_(allowed or {-1}))
         groups['projects'] = [{'type': 'project', 'id': p.id, 'title': p.name, 'detail': p.client or p.stage, 'project_id': p.id}
                               for p in db.scalars(stmt.order_by(Project.name).limit(PER_GROUP))]
-    stmt = in_scope(select(Task).where(Task.deleted_at.is_(None), or_(Task.title.ilike(pat, escape='\\'), Task.assignee.ilike(pat, escape='\\'))), Task.project_id)
-    groups['tasks'] = [{'type': 'task', 'id': t.id, 'title': t.title, 'detail': f"{names.get(t.project_id, '')} · {t.status}", 'project_id': t.project_id}
-                       for t in db.scalars(stmt.order_by(Task.id.desc()).limit(PER_GROUP))]
+    stmt = select(Task).where(Task.deleted_at.is_(None), or_(Task.title.ilike(pat, escape='\\'), Task.assignee.ilike(pat, escape='\\')))
+    if project_id is not None:
+        stmt = stmt.where(Task.project_id == project_id)
+    found_tasks = [t for t in db.scalars(stmt.order_by(Task.id.desc()).limit(PER_GROUP * 4)) if task_visible(user, allowed, t)][:PER_GROUP]
+    groups['tasks'] = [{'type': 'task', 'id': t.id, 'title': t.title, 'detail': f"{names.get(t.project_id, 'Personal') if t.project_id else 'Personal'} · {t.status}", 'project_id': t.project_id}
+                       for t in found_tasks]
     stmt = in_scope(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.deleted_at.is_(None)), FlexibleRecord.project_id)
     snags = [r for r in db.scalars(stmt.order_by(FlexibleRecord.id.desc()).limit(200)) if q.casefold() in str((r.data or {}).get('title', '')).casefold()]
     groups['snags'] = [{'type': 'snag', 'id': r.id, 'title': (r.data or {}).get('title', 'Snag'), 'detail': names.get(r.project_id, ''), 'project_id': r.project_id}

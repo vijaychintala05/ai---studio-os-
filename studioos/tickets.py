@@ -31,6 +31,7 @@ from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_ph
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
 from . import project_parties
 from . import form_fields
+from . import task_panel
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
@@ -63,8 +64,8 @@ ALLOWED_FIELDS={
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
- 'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS),
- 'update_task':{'id','project','title','assignee','due_date','progress','status'},
+ 'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS) | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'update_task':{'id','project','title','assignee','due_date','progress','status'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
  'update_cost':{'id','project','kind','title','vendor','amount_paise'},
  'reverse_saved_ticket':{'original_ticket_id','reason','expected_digest'},
@@ -251,6 +252,17 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     if db.info.get('auto_approve_view') and item_type in VIEW_TYPES and item is not None:   # a server-side automatic approval of a person's own personal view
         from .viewspec_rules import auto_eligible_item
         return auto_eligible_item(db,item)
+    if item_type in ('create_task', 'update_task') and item is not None and user_id is not None:
+        data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
+        if task_panel.is_personal_task_data(data):
+            tid = item.get('ticket_id') if isinstance(item, dict) else getattr(item, 'ticket_id', None)
+            ticket = db.get(ApprovalTicket, tid) if tid else None
+            if ticket and ticket.submitter_id == user_id:
+                return True
+        elif item_type == 'update_task' and isinstance(data, dict) and type(data.get('id')) is int:
+            existing = db.get(Task, data['id'])
+            if existing and existing.project_id is None and existing.created_by_id == user_id:
+                return True
     if role in policy(db).get(item_type,[]):return True
     if role=='manager' and item_type in LIMITED_MONEY_TYPES and item is not None:   # v0.25: owner-granted limit; off unless the owner sets one
         data=item.get('after') if isinstance(item,dict) else getattr(item,'after_data',None)
@@ -582,8 +594,12 @@ def validate_item(db:Session,item):
         if len(bmask) > 4 and bmask.isdigit():
             raise ValueError('Do not store full bank account numbers; use a masked value like XXXX1234')
     elif kind in ('create_task','update_task','site_update'):
+        project = None
         if kind.startswith('update_'):
             if not item.before_data:raise ValueError('Referenced task not found')
+        elif kind=='create_task' and task_panel.is_personal_task_data(d):
+            if d.get('project') not in (None, ''):
+                raise ValueError('Personal tasks cannot be linked to a project.')
         else:
             project=_find_project(db,d.get('project'))
             if not project:
@@ -594,7 +610,15 @@ def validate_item(db:Session,item):
             if kind == 'create_task':
                 form_fields.details(d, form_fields.TASK_FIELDS)
                 form_fields.checked_custom_values(db, 'task', d)
-            if not isinstance(d.get('title'),str) or len(d['title'].strip())<2:raise ValueError('Task title required')
+                if not isinstance(d.get('title'),str) or len(d['title'].strip())<2:raise ValueError('Task title required')
+                task_panel.validate_task_data(db, d, is_update=False, project_id=project.id if project else None)
+            else:
+                existing = db.get(Task, d['id']) if type(d.get('id')) is int else None
+                if not existing or existing.deleted_at:
+                    raise ValueError('Referenced task not found')
+                if 'title' in d and (not isinstance(d.get('title'),str) or len(d['title'].strip())<2):
+                    raise ValueError('Task title required')
+                task_panel.validate_task_data(db, d, is_update=True, existing_task=existing)
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
             if not isinstance(d.get('note'),str) or len(d['note'].strip())<2:raise ValueError('Site note required')
@@ -723,17 +747,74 @@ def apply_item(db:Session,item,actor):
         for k,v in d.items():
             if k!='id':setattr(obj,k,v)
     elif typ=='create_task':
-        project=_find_project(db,d.get('project'))
-        if not project:raise ValueError('Project order not yet resolved; reorder ticket items')
-        obj=Task(project_id=project.id,title=d['title'].strip(),assignee=d.get('assignee',''),
-                 due_date=d.get('due_date',''),progress=d.get('progress') or 0,
-                 **form_fields.details(d, form_fields.TASK_FIELDS));db.add(obj)
+        personal = task_panel.is_personal_task_data(d)
+        project = None if personal else _find_project(db, d.get('project'))
+        if not personal and not project:
+            raise ValueError('Project order not yet resolved; reorder ticket items')
+        clean = task_panel.validate_task_data(db, d, is_update=False, project_id=project.id if project else None)
+        ticket = db.get(ApprovalTicket, item.ticket_id)
+        details = form_fields.details(d, form_fields.TASK_FIELDS)
+        status_val = str(d.get('status') or 'open').strip().lower() or 'open'
+        obj = Task(
+            project_id=None if personal else project.id,
+            title=d['title'].strip(),
+            assignee=str(d.get('assignee') or '').strip(),
+            due_date=clean['due_date'],
+            start_date=clean['start_date'] or details.get('start_date') or None,
+            priority=clean['priority'] or details.get('priority') or 'Medium',
+            description=details.get('description') if 'description' in details else (str(d['description']).strip() if d.get('description') else None),
+            status=status_val,
+            progress=d.get('progress') or (100 if status_val in ('done', 'closed') else 0),
+            task_type=clean['task_type'],
+            visibility=clean['visibility'],
+            created_by_id=ticket.submitter_id if ticket else None,
+            collaborators=clean['collaborators'] or [],
+            estimated_minutes=clean['estimated_minutes'],
+            checklist=clean['checklist'] or [],
+            review_requirement=clean['review_requirement'],
+            reviewer=clean['reviewer'],
+            client_reviewer=clean['client_reviewer'],
+            review_stage=str(d.get('review_stage') or ''),
+            review_history=list(d.get('review_history') or []),
+            attachments=clean['attachments'] or [],
+            links=clean['links'] or [],
+            tags=clean['tags'] or [],
+            recurrence=clean['recurrence'],
+            reminders=clean['reminders'] or [],
+            type_fields=clean['type_fields'] or {},
+            branch=str(d.get('branch') or '').strip()[:100],
+            revision_no=1,
+            updated_at=now(),
+            completed_at=now() if status_val in ('done', 'closed') else None,
+        )
+        db.add(obj)
+        db.flush()
+        task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=True)
     elif typ=='update_task':
         obj=db.get(Task,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Task no longer exists')
+        clean = task_panel.validate_task_data(db, d, is_update=True, existing_task=obj)
+        non_columns = {'id', 'project', 'stage_id', 'subtasks', 'dependencies'}
         for k,v in d.items():
-            if k in ('id','project'):continue
-            setattr(obj,k,v)
+            if k in non_columns:continue
+            if k in ('start_date', 'due_date', 'task_type', 'visibility', 'priority',
+                     'review_requirement', 'reviewer', 'client_reviewer',
+                     'collaborators', 'tags', 'links', 'attachments', 'checklist',
+                     'recurrence', 'reminders', 'type_fields', 'estimated_minutes'):
+                val = clean.get(k)
+                if k == 'start_date':
+                    setattr(obj, k, val or None)
+                elif k in ('due_date', 'reviewer', 'client_reviewer'):
+                    setattr(obj, k, val or '')
+                elif val is not None or k in ('recurrence', 'estimated_minutes'):
+                    setattr(obj, k, val)
+            else:
+                setattr(obj,k,v)
+        obj.revision_no = (obj.revision_no or 1) + 1
+        obj.updated_at = now()
+        if obj.status in ('done', 'closed') and obj.completed_at is None:
+            obj.completed_at = now()
+        task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=False)
     elif typ=='site_update':
         p=_find_project(db,d['project']);obj=SiteReport(project_id=p.id,note=d['note'],report_date=d.get('date') or '');db.add(obj)
     elif typ=='generic_record':

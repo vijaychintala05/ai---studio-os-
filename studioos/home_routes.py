@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import rhythm
-from .access import visible_project_ids
+from .access import task_visible, visible_project_ids
 from .books_routes import BOOKS_ROLES, bank_balance_rows, bill_rows, unmatched_payment_totals
 from .db import (ApprovalTicket, ApprovalTicketItem, FlexibleRecord, Project, SiteReport, Task, User)
 from .deps import get_db
@@ -88,13 +88,11 @@ def build(db, user, today):
     if 'tasks_overdue' in widgets:
         pnames = {p.id: p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))}
         overdue = [t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None), Task.status.notin_(['done', 'closed', 'cancelled']), Task.due_date != '', Task.due_date < today.isoformat()).order_by(Task.due_date))
-                   if allowed is None or t.project_id in allowed]
-    out['tasks_overdue'] = lambda: listing('tasks_overdue', 'Overdue tasks', [{'label': f"#{t.id} {t.title} ({pnames.get(t.project_id, '')}) due {t.due_date}" + (f", {t.assignee}" if t.assignee else ''), 'tone': 'critical'} for t in overdue], 'Nothing overdue.', 'tasks')
+                   if task_visible(user, allowed, t)]
+    out['tasks_overdue'] = lambda: listing('tasks_overdue', 'Overdue tasks', [{'label': f"#{t.id} {t.title} ({pnames.get(t.project_id, 'Personal') if t.project_id else 'Personal'}) due {t.due_date}" + (f", {t.assignee}" if t.assignee else ''), 'tone': 'critical'} for t in overdue], 'Nothing overdue.', 'tasks')
     out['my_tasks'] = lambda: listing('my_tasks', 'My tasks today', [{'label': f"#{i['task_id']} {i['title']}: {i['reason'].replace('_', ' ')}", 'tone': 'critical' if i['reason'] == 'overdue' else ''} for i in todos], 'Nothing is due today.', 'today')
     week_query = select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(['done', 'closed', 'cancelled']), Task.due_date >= today.isoformat(), Task.due_date <= tomorrow_week).order_by(Task.due_date)
-    if allowed is not None:
-        week_query = week_query.where(Task.project_id.in_(allowed))
-    week = db.scalars(week_query).all() if names and 'tasks_week' in widgets else []
+    week = [t for t in db.scalars(week_query).all() if task_visible(user, allowed, t)] if names and 'tasks_week' in widgets else []
     out['tasks_week'] = lambda: listing('tasks_week', 'My tasks this week', [{'label': f"{t.title} due {t.due_date}"} for t in week], 'Nothing due this week.', 'tasks')
     snags = _snags(db, allowed) if {'snags_urgent','snags_mine'}.intersection(widgets) else []
     urgent = [(r, d) for r, d in snags if str(d.get('severity', '')).casefold() in ('critical', 'high')]

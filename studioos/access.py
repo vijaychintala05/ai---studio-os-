@@ -46,3 +46,32 @@ def project_names_for(db: Session, user) -> set[str]:
     allowed = visible_project_ids(db, user)
     rows = db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()
     return {p.name.casefold() for p in rows if allowed is None or p.id in allowed}
+
+
+def task_visible(user, allowed: set[int] | None, task) -> bool:
+    """Whether `user` may see `task` (handles both project tasks and personal/non-project tasks)."""
+    if task is None or getattr(task, 'deleted_at', None):
+        return False
+    project_id = getattr(task, 'project_id', None)
+    if project_id is not None:
+        return allowed is None or int(project_id) in allowed
+    # Personal / non-project task: never visible to external viewers/clients.
+    role = getattr(user, 'role', None)
+    if role == 'viewer':
+        return False
+    visibility = (getattr(task, 'visibility', None) or 'private').strip().lower()
+    if visibility == 'team':
+        return True
+    uid = getattr(user, 'id', None)
+    if uid is not None and getattr(task, 'created_by_id', None) == uid:
+        return True
+    names = {str(n).casefold() for n in (getattr(user, 'display_name', None), getattr(user, 'username', None)) if n}
+    assignee = str(getattr(task, 'assignee', '') or '').strip().casefold()
+    if assignee and assignee in names:
+        return True
+    collabs = getattr(task, 'collaborators', None) or []
+    return any(str(c or '').strip().casefold() in names for c in collabs)
+
+
+def can_access_task(db: Session, user, task) -> bool:
+    return task_visible(user, visible_project_ids(db, user), task)
