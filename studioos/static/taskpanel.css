@@ -774,22 +774,9 @@ tr[data-record-type="task"]:hover {
 .tp-select,
 .tp-filter-select,
 .tp-move-select {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%2357534a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: right 10px center !important;
-  background-size: 12px 12px !important;
-  padding-right: 30px !important;
   font-weight: 500;
+  padding-right: 10px;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.tp-select::-ms-expand,
-.tp-filter-select::-ms-expand,
-.tp-move-select::-ms-expand {
-  display: none;
 }
 
 /* Colour-coded <option> tints for status, priority & task type menus */
@@ -879,7 +866,7 @@ tr[data-record-type="task"]:hover {
 
 .tp-move-select {
   border-radius: 999px;
-  padding: 4px 26px 4px 10px;
+  padding: 4px 10px;
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;

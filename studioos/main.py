@@ -260,7 +260,7 @@ class SiteIn(BaseModel):
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1,max_length=5000)
-    session_id: str = Field(default="",max_length=70)
+    session_id: str | None = Field(default="",max_length=70)
     project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
     attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
 
