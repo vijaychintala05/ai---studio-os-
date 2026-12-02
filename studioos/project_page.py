@@ -54,8 +54,30 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
     health = core.project_health(rows, active_links(db, {r['id'] for r in rows}), today)
     open_tasks = [r for r in rows if r['status'] not in core.CLOSED]
     overdue = [r for r in open_tasks if core._date(r['due']) and core._date(r['due']) < today]
+    from . import project_budget
     links = project_link_values(db, [project_id], include_company=role in MONEY_ROLES)
-    out = {'project': {'id': p.id, 'name': p.name, 'stage': p.stage, 'location': p.location, **links[project_id]},
+    approved_budget = project_budget.effective_budget_paise(p)
+    can_see_money = 'money' in allowed
+    setup_items = project_budget.pending_setup_items(p)
+    if not can_see_money:
+        setup_items = [item for item in setup_items if item['key'] not in ('budget', 'contract')]
+    proj_payload = {
+        'id': p.id, 'name': p.name, 'stage': p.stage, 'location': p.location,
+        'project_code': p.project_code or '', 'cost_centre': p.cost_centre or '',
+        'project_type': p.project_type or '', 'service_type': p.service_type or '',
+        'manager': p.manager or '', 'start_date': p.start_date or '', 'end_date': p.end_date or '',
+        'description': p.description or '',
+        'pending_setup': setup_items,
+        **links[project_id],
+    }
+    if can_see_money:
+        proj_payload.update({
+            'budget_status': p.budget_status or ('approved' if approved_budget is not None else 'not_decided'),
+            'approved_budget_paise': approved_budget,
+            'contract_value_paise': p.contract_value_paise,
+            'contract_status': p.contract_status or 'not_decided',
+        })
+    out = {'project': proj_payload,
            'health': {'status': health['status'], 'blocking': health.get('blocking')}, 'sections': allowed, 'data': {}, 'as_role': as_role}
     if 'tasks' in allowed:
         from .task_panel import TASK_TYPES
@@ -106,10 +128,31 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         reports = db.scalars(select(SiteReport).where(SiteReport.project_id == p.id, SiteReport.deleted_at.is_(None)).order_by(SiteReport.id.desc()).limit(5)).all()
         out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or r.created_at.date().isoformat()} for r in reports]}
     if 'money' in allowed:
-        from .operating_totals import project_expense
+        from .operating_totals import portfolio_totals, amounts, project_expense
         actual, basis = project_expense(db, p.id)
-        out['data']['money'] = {'budget_paise': p.budget_paise, 'cost_to_date_paise': actual,
-                                'expense_basis': basis}
+        by_p, _ = portfolio_totals(db, p.id)
+        totals = by_p.get(p.id, amounts(0, 0))
+        committed = int(totals.get('commitments_paise', 0))
+        known = int(totals.get('known_costs_paise', actual + committed))
+        util_pct = round((known * 100.0) / approved_budget, 1) if (approved_budget and approved_budget > 0) else None
+        exp_profit = (p.contract_value_paise - known) if p.contract_value_paise is not None else None
+        out['data']['money'] = {
+            'budget_paise': approved_budget if approved_budget is not None else 0,
+            'approved_budget_paise': approved_budget,
+            'budget_status': p.budget_status or ('approved' if approved_budget is not None else 'not_decided'),
+            'budget_undecided': approved_budget is None,
+            'contract_value_paise': p.contract_value_paise,
+            'contract_status': p.contract_status or 'not_decided',
+            'cost_to_date_paise': actual,
+            'committed_paise': committed,
+            'known_costs_paise': known,
+            'utilisation_pct': util_pct,
+            'expected_profit_paise': exp_profit,
+            'expense_basis': basis,
+            'budget_revisions': project_budget.budget_revisions_for(db, p.id),
+            'eligible_invoices': project_budget.eligible_project_invoices(db, p.id),
+            'controls': project_budget.get_controls(db),
+        }
     if 'files' in allowed:
         docs = db.scalars(select(Document).where(Document.project_id == p.id).order_by(Document.id.desc()).limit(LIMIT)).all()
         out['data']['files'] = {'items': [{'id': d.id, 'name': d.name, 'type': d.doc_type} for d in docs]}

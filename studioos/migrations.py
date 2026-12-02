@@ -7,7 +7,17 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 72
+LATEST_VERSION = 73
+
+PROGRESSIVE_PROJECT_COLUMNS = {
+    'service_type': 'VARCHAR(60)',
+    'cost_centre': 'VARCHAR(40)',
+    'contract_value_paise': 'BIGINT',
+    'contract_status': "VARCHAR(30) NOT NULL DEFAULT 'not_decided'",
+    'budget_status': "VARCHAR(30) NOT NULL DEFAULT 'not_decided'",
+    'approved_budget_paise': 'BIGINT',
+    'budget_source_invoice_id': 'INTEGER',
+}
 
 
 def _task_panel_columns(dialect: str) -> dict[str, str]:
@@ -164,6 +174,7 @@ def _apply_migrations(engine, connection=None):
     for table, columns in EXPENSE_BILLABLE_AND_GST_COLUMNS.items():
         needed_columns.setdefault(table, set()).update(columns)
     needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
+    needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -471,6 +482,17 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 72, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=72)"))
+        # v73: progressive project setup, invoice-derived budgets, and append-only budget revisions.
+        for column, sql_type in PROGRESSIVE_PROJECT_COLUMNS.items():
+            add_column('projects', column, sql_type)
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_projects_budget_source_invoice_id ON projects(budget_source_invoice_id)'))
+        conn.execute(text(
+            "UPDATE projects SET approved_budget_paise = budget_paise, budget_status = 'approved' "
+            "WHERE approved_budget_paise IS NULL AND budget_status = 'not_decided' AND budget_paise > 0"
+        ))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 73, 'Progressive project setup, invoice-derived budgets, and budget revision history', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=73)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

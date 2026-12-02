@@ -1,0 +1,434 @@
+'use strict';
+/* StudioOS Progressive Project Creation, Invoice-Derived Budgets & Project Controls UI */
+
+const ppFormState = {
+  options: null,
+  draft: null,
+  previewOpen: false,
+  budgetOpts: null,
+  controls: null,
+};
+
+async function ppLoadFormOptions() {
+  const data = await api('/api/projects/form-options');
+  ppFormState.options = data;
+  state.projectFormOptions = data;
+  return data;
+}
+
+function ppResetProjectDraft(opts = {}) {
+  const o = ppFormState.options || state.projectFormOptions || {};
+  const pre = opts.prefill || {};
+  const defaultStage = pre.stage || o.controls?.default_project_stage || 'Enquiry';
+  const companies = o.companies || [];
+  ppFormState.previewOpen = false;
+  ppFormState.draft = {
+    name: pre.name || '',
+    client_id: pre.client_id ? String(pre.client_id) : '',
+    client_new: pre.client && !pre.client_id ? pre.client : '',
+    client_phone: pre.client_phone || '',
+    project_type: pre.project_type || 'Residential',
+    service_type: pre.service_type || 'To be decided',
+    stage: defaultStage,
+    location: pre.location || '',
+    description: pre.description || '',
+    manager: pre.manager || '',
+    start_date: pre.start_date || '',
+    end_date: pre.end_date || '',
+    contract_status: pre.contract_status || 'not_decided',
+    contract_value: pre.contract_value_paise ? String(pre.contract_value_paise / 100) : '',
+    company_id: pre.company_id ? String(pre.company_id) : (companies.length === 1 ? String(companies[0].id) : (companies[0] ? String(companies[0].id) : '')),
+    project_code: pre.project_code || '',
+    cost_centre: pre.cost_centre || '',
+  };
+}
+
+function ppRenderProjectPanel() {
+  const d = ppFormState.draft;
+  const o = ppFormState.options || {};
+  if (!d) return '';
+  const stages = o.stages || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
+  const services = o.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey', 'Design only', 'PMC', 'Landscape', 'Renovation'];
+  const ptypes = o.project_types || ['Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other'];
+  const clients = o.clients || [];
+  const managers = o.managers || [];
+  const companies = o.companies || [];
+  const preview = ppFormState.previewOpen ? `<div class="tp-preview-box">
+    <strong>Project workspace preview</strong>
+    <div class="tp-meta-grid">
+      <div class="tp-meta-card"><small>Project</small><strong>${esc(d.name || 'Untitled project')}</strong></div>
+      <div class="tp-meta-card"><small>Code · Cost centre</small><strong>${esc(d.project_code || o.next_project_code || 'Auto')} · ${esc(d.cost_centre || o.next_cost_centre || 'Auto')}</strong></div>
+      <div class="tp-meta-card"><small>Stage · Type</small><strong>${esc(d.stage)} · ${esc(d.project_type)}</strong></div>
+      <div class="tp-meta-card"><small>Client contract</small><strong>${d.contract_status === 'not_decided' ? 'Not decided' : esc(d.contract_value || 'Not entered')}</strong></div>
+      <div class="tp-meta-card"><small>Internal budget</small><strong>Not decided (set from approved invoice)</strong></div>
+    </div>
+  </div>` : '';
+
+  return `<div class="pp-panel">
+    <div class="tp-mode-bar">
+      <span class="muted">Start with just a project name. Scope, timeline, contract value, and invoice-derived budget can be added as the project evolves.</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-pp-form="toggle-preview">${ppFormState.previewOpen ? 'Hide preview' : 'Preview'}</button>
+    </div>
+    ${preview}
+
+    <!-- 01 · Project details -->
+    <div class="pp-step-card">
+      <div class="pp-step-head">
+        <span class="pp-step-badge">01 · Project details</span>
+        <span class="muted">Only Project name is mandatory</span>
+      </div>
+      <div class="field">
+        <label for="ppName">Project name <span class="req-star">*</span></label>
+        <input class="form-input" id="ppName" name="name" type="text" required maxlength="200" placeholder="e.g. Sharma Residence" value="${esc(d.name)}" data-pp-f="name">
+      </div>
+      <div class="tp-grid-2">
+        <div class="field">
+          <label for="ppClient">Client (optional)</label>
+          <select class="form-input tp-select" id="ppClient" data-pp-f="client_id">
+            <option value="">Assign later</option>
+            ${clients.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.client_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+            <option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ New client name…</option>
+          </select>
+        </div>
+        ${d.client_id === '__new__' ? `<div class="field">
+          <label for="ppClientNew">New client name</label>
+          <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Mr Sharma" value="${esc(d.client_new)}" data-pp-f="client_new">
+        </div>` : `<div class="field">
+          <label for="ppLocation">Site location</label>
+          <input class="form-input" id="ppLocation" type="text" maxlength="200" placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">
+        </div>`}
+      </div>
+      ${d.client_id === '__new__' ? `<div class="tp-grid-2">
+        <div class="field"><label for="ppClientPhone">Client phone</label><input class="form-input" id="ppClientPhone" type="tel" maxlength="20" placeholder="10-digit phone" value="${esc(d.client_phone)}" data-pp-f="client_phone"></div>
+        <div class="field"><label for="ppLocation2">Site location</label><input class="form-input" id="ppLocation2" type="text" maxlength="200" placeholder="e.g. Guntur" value="${esc(d.location)}" data-pp-f="location"></div>
+      </div>` : ''}
+      <div class="tp-grid-3">
+        <div class="field">
+          <label for="ppPType">Project type</label>
+          <select class="form-input tp-select" id="ppPType" data-pp-f="project_type">
+            ${ptypes.map(t => `<option value="${esc(t)}"${t === d.project_type ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="ppService">Service type</label>
+          <select class="form-input tp-select" id="ppService" data-pp-f="service_type">
+            ${services.map(s => `<option value="${esc(s)}"${s === d.service_type ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="ppStage">Project stage</label>
+          <select class="form-input tp-select" id="ppStage" data-pp-f="stage">
+            ${stages.map(s => `<option value="${esc(s)}"${s === d.stage ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="ppDesc">Project description</label>
+        <textarea class="form-input" id="ppDesc" rows="2" maxlength="2000" placeholder="Initial requirements, scope notes, or brief (optional)" data-pp-f="description">${esc(d.description)}</textarea>
+      </div>
+    </div>
+
+    <!-- 02 · Team and timeline -->
+    <div class="pp-step-card pp-step-team">
+      <div class="pp-step-head">
+        <span class="pp-step-badge">02 · Team and timeline</span>
+        <span class="muted">Optional — can be decided later</span>
+      </div>
+      <div class="tp-grid-3">
+        <div class="field">
+          <label for="ppManager">Project manager</label>
+          <input class="form-input" id="ppManager" list="ppMgrList" placeholder="Assign later" value="${esc(d.manager)}" data-pp-f="manager">
+          <datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>
+        </div>
+        <div class="field">
+          <label for="ppStart">Expected start</label>
+          <input class="form-input" id="ppStart" type="date" value="${esc(d.start_date)}" data-pp-f="start_date">
+        </div>
+        <div class="field">
+          <label for="ppEnd">Target completion</label>
+          <input class="form-input" id="ppEnd" type="date" value="${esc(d.end_date)}" data-pp-f="end_date">
+        </div>
+      </div>
+    </div>
+
+    <!-- 03 · Financial setup -->
+    <div class="pp-step-card pp-step-finance">
+      <div class="pp-step-head">
+        <span class="pp-step-badge">03 · Financial setup</span>
+        <span class="muted">Budgets are derived from approved invoices</span>
+      </div>
+      <div class="field">
+        <label>Client contract value</label>
+        <div class="pp-choice-row" role="group" aria-label="Client contract value status">
+          ${[['not_decided', 'Not decided yet'], ['estimated', 'Estimated value'], ['finalised', 'Finalised contract value']].map(([k, lbl]) =>
+            `<button type="button" class="pp-choice-btn${d.contract_status === k ? ' active' : ''}" data-pp-form="contract" data-val="${k}">${lbl}</button>`
+          ).join('')}
+        </div>
+      </div>
+      ${d.contract_status !== 'not_decided' ? `<div class="field">
+        <label for="ppContractVal">Contract value (₹)</label>
+        <input class="form-input" id="ppContractVal" type="text" placeholder="e.g. 25,00,000" value="${esc(d.contract_value)}" data-pp-f="contract_value">
+      </div>` : ''}
+      <div class="pp-info-banner">
+        <strong>Internal project budget: Not decided yet</strong><br>
+        You can immediately log site measurements, design costs, and expenses—StudioOS will show a gentle reminder until you derive the project budget from an approved Client Sales Invoice.
+      </div>
+    </div>
+
+    <!-- Additional settings (collapsed) -->
+    <details class="tp-advanced">
+      <summary>Additional settings <span class="muted">Company · Project ID (${esc(o.next_project_code || 'Auto')}) · Cost centre</span></summary>
+      <div class="tp-advanced-body">
+        <div class="tp-grid-3">
+          <div class="field">
+            <label for="ppCompany">Company</label>
+            <select class="form-input tp-select" id="ppCompany" data-pp-f="company_id">
+              ${companies.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.company_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label for="ppCode">Project ID (auto if blank)</label>
+            <input class="form-input" id="ppCode" type="text" maxlength="40" placeholder="${esc(o.next_project_code || 'PRJ-2026-001')}" value="${esc(d.project_code)}" data-pp-f="project_code">
+          </div>
+          <div class="field">
+            <label for="ppCC">Cost centre (auto if blank)</label>
+            <input class="form-input" id="ppCC" type="text" maxlength="40" placeholder="${esc(o.next_cost_centre || 'CC-PRJ-2026-001')}" value="${esc(d.cost_centre)}" data-pp-f="cost_centre">
+          </div>
+        </div>
+      </div>
+    </details>
+  </div>`;
+}
+
+function ppSyncProjectPanel() {
+  const host = $('modalFields');
+  if (!host || $('entryDialog')?.dataset.type !== 'project') return;
+  const openAdv = host.querySelector('.tp-advanced')?.open;
+  host.innerHTML = ppRenderProjectPanel();
+  if (openAdv) {
+    const adv = host.querySelector('.tp-advanced');
+    if (adv) adv.open = true;
+  }
+}
+
+async function openProjectPanel(opts = {}) {
+  try {
+    await ppLoadFormOptions();
+  } catch (err) {
+    notify(err.message || 'Could not load project options.', true);
+    return;
+  }
+  const companies = ppFormState.options?.companies || [];
+  if (!companies.length) {
+    notify(isAdmin() ? 'Set up your company first.' : 'Ask the owner to set up the company first.', true);
+    if (isAdmin()) { switchView('ledger'); document.querySelector('[data-u="setup-finance"]')?.click(); }
+    return;
+  }
+  const dlg = $('entryDialog');
+  dlg.dataset.type = 'project';
+  dlg.dataset.requestKey = formRequestKey();
+  dlg.classList.remove('tp-dialog');
+  dlg.classList.add('pp-dialog');
+  $('saveEntry').disabled = false;
+  $('modalTitle').textContent = 'New project';
+  $('saveEntry').textContent = 'Send for approval';
+  ppResetProjectDraft(opts);
+  $('modalFields').innerHTML = ppRenderProjectPanel();
+  dlg.showModal();
+}
+
+function ppBuildProjectPayload() {
+  const d = ppFormState.draft;
+  if (!d) return null;
+  if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
+  if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
+  const payload = {
+    name: d.name.trim(),
+    stage: d.stage || 'Enquiry',
+    project_type: d.project_type || null,
+    service_type: d.service_type || null,
+    location: d.location.trim(),
+    description: d.description.trim() || null,
+    manager: d.manager.trim() || null,
+    start_date: d.start_date || null,
+    end_date: d.end_date || null,
+    budget: null,
+    budget_status: 'not_decided',
+    contract_status: d.contract_status || 'not_decided',
+    contract_value: d.contract_status !== 'not_decided' && d.contract_value.trim() ? d.contract_value.trim() : null,
+    company_id: d.company_id ? Number(d.company_id) : null,
+    project_code: d.project_code.trim() || null,
+    cost_centre: d.cost_centre.trim() || null,
+  };
+  if (d.client_id && d.client_id !== '__new__') {
+    payload.client_id = Number(d.client_id);
+  } else if (d.client_id === '__new__' && d.client_new.trim()) {
+    payload.client = d.client_new.trim();
+    payload.client_phone = d.client_phone.trim();
+  }
+  return payload;
+}
+
+/* ---------------- Derive Budget from Approved Invoice Drawer ---------------- */
+async function openDeriveBudgetDrawer(projectId) {
+  try {
+    const data = await api(`/api/projects/${Number(projectId)}/budget-options`);
+    ppFormState.budgetOpts = data;
+    const invs = data.eligible_invoices || [];
+    const defaultMarginPct = Math.round((data.controls?.default_margin_bps ?? 2000) / 100);
+    const known = Number(data.costs?.known_costs_paise || 0);
+    const body = invs.length
+      ? `<form id="ppDeriveBudgetForm" data-project-id="${Number(projectId)}">
+          <div class="pp-info-banner">
+            Project budgets are derived strictly from an approved Client Sales Invoice. Previously incurred costs (<strong>${inr(known / 100)}</strong>) will automatically count toward budget utilisation.
+          </div>
+          <div class="field">
+            <label for="ppBudInv">Approved client invoice <span class="req-star">*</span></label>
+            <select class="form-input tp-select" id="ppBudInv" name="invoice_id" required>
+              ${invs.map(inv => `<option value="${Number(inv.id)}" data-pretax="${Number(inv.subtotal_paise)}">${esc(inv.invoice_number)} · ${esc(inv.invoice_date)} · Pre-tax ${inr(inv.subtotal_paise / 100)} (Total ${inr(inv.total_paise / 100)})</option>`).join('')}
+            </select>
+          </div>
+          <div class="tp-grid-2">
+            <div class="field">
+              <label for="ppBudBasis">Derivation method</label>
+              <select class="form-input tp-select" id="ppBudBasis" name="basis">
+                <option value="after_target_margin" selected>Invoice pre-tax minus target margin (%)</option>
+                <option value="full_invoice">100% of invoice pre-tax value</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ppBudMargin">Target margin (%)</label>
+              <input class="form-input" id="ppBudMargin" name="margin_bps_pct" type="number" min="0" max="90" step="1" value="${defaultMarginPct}">
+            </div>
+          </div>
+          <div class="field">
+            <label for="ppBudReason">Reason / note${data.project.approved_budget_paise !== null ? ' *' : ''}</label>
+            <input class="form-input" id="ppBudReason" name="reason" type="text" maxlength="300" placeholder="e.g. Initial execution budget from approved tax invoice" ${data.project.approved_budget_paise !== null ? 'required' : ''}>
+          </div>
+          <div class="row-actions">
+            <button type="submit" class="btn btn-primary">Send budget for approval</button>
+          </div>
+        </form>`
+      : `<div class="pp-reminder-banner">
+          <strong>No approved client sales invoices for ${esc(data.project.name)} yet.</strong><br>
+          Project budgets can only be derived from an approved invoice. Create and approve a Sales Invoice for this project first (under <strong>Money → Sales</strong>), then return here to derive the budget.
+        </div>`;
+    if (typeof openSenseDrawer === 'function') {
+      openSenseDrawer('Derive budget from invoice', data.project.name, body, '', 'derive-budget');
+    }
+  } catch (err) {
+    notify(err.message || 'Could not load invoice budget options.', true);
+  }
+}
+
+/* ---------------- Settings: Project & Invoice Controls Panel ---------------- */
+function projectControlsPanelHtml() {
+  if (!isAdmin()) return '';
+  const c = state.projectControls || {
+    budget_from_invoice_only: true,
+    payments_require_invoice: false,
+    remind_no_project_budget: true,
+    default_margin_bps: 2000,
+    default_project_stage: 'Enquiry',
+    project_code_prefix: 'PRJ',
+  };
+  const stages = ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
+  return `<section class="panel section-gap">
+    <div class="panel-head"><div><div class="panel-title">Project &amp; invoice budget controls</div><div class="panel-sub">Owner policy for progressive projects, invoice-derived budgets, and invoice-only payments. Changes go through approval.</div></div></div>
+    <form id="ppControlsForm" class="panel-body pp-controls-grid">
+      <label class="pp-control-row"><span><strong>Budget must be derived from an approved invoice</strong><br><small class="muted">Prevents unbacked manual project budgets; budgets link directly to Sales Invoices.</small></span><input type="checkbox" name="budget_from_invoice_only"${c.budget_from_invoice_only ? ' checked' : ''}></label>
+      <label class="pp-control-row"><span><strong>Payments must be linked to an approved invoice/bill</strong><br><small class="muted">Requires every client receipt and supplier payment to reference a posted invoice/bill.</small></span><input type="checkbox" name="payments_require_invoice"${c.payments_require_invoice ? ' checked' : ''}></label>
+      <label class="pp-control-row"><span><strong>Remind when logging expenses without a project budget</strong><br><small class="muted">Allows early site/design expenses while showing a clear reminder that budget is undecided.</small></span><input type="checkbox" name="remind_no_project_budget"${c.remind_no_project_budget ? ' checked' : ''}></label>
+      <div class="tp-grid-3">
+        <div class="field"><label for="ppCtlMargin">Default target margin (%)</label><input class="form-input" id="ppCtlMargin" name="margin_pct" type="number" min="0" max="90" value="${Math.round((c.default_margin_bps ?? 2000) / 100)}"></div>
+        <div class="field"><label for="ppCtlStage">Default new project stage</label><select class="form-input tp-select" id="ppCtlStage" name="default_project_stage">${stages.map(s => `<option value="${esc(s)}"${s === c.default_project_stage ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+        <div class="field"><label for="ppCtlPrefix">Project ID prefix</label><input class="form-input" id="ppCtlPrefix" name="project_code_prefix" type="text" maxlength="12" value="${esc(c.project_code_prefix || 'PRJ')}"></div>
+      </div>
+      <div><button type="submit" class="btn btn-primary btn-sm">Save controls (via approval)</button></div>
+    </form>
+  </section>`;
+}
+
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (!ppFormState.draft || !el.closest || !el.closest('.pp-panel')) return;
+  if (el.dataset.ppF) ppFormState.draft[el.dataset.ppF] = el.value;
+});
+
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (!ppFormState.draft || !el.closest || !el.closest('.pp-panel')) return;
+  if (el.dataset.ppF) {
+    ppFormState.draft[el.dataset.ppF] = el.value;
+    if (el.dataset.ppF === 'client_id') ppSyncProjectPanel();
+  }
+});
+
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-pp-form]');
+  if (b && ppFormState.draft) {
+    const act = b.dataset.ppForm;
+    if (act === 'toggle-preview') { ppFormState.previewOpen = !ppFormState.previewOpen; ppSyncProjectPanel(); return; }
+    if (act === 'contract') { ppFormState.draft.contract_status = b.dataset.val; ppSyncProjectPanel(); return; }
+  }
+  const db = e.target.closest && e.target.closest('[data-pp-derive-budget]');
+  if (db) { openDeriveBudgetDrawer(Number(db.dataset.ppDeriveBudget)); return; }
+  const openProjFromChat = e.target.closest && e.target.closest('[data-action="cx-open-project-panel"]');
+  if (openProjFromChat) {
+    try { openProjectPanel({prefill: JSON.parse(openProjFromChat.dataset.prefill || '{}')}); }
+    catch (_) { openProjectPanel(); }
+  }
+});
+
+document.addEventListener('submit', async e => {
+  if (e.target.id === 'ppDeriveBudgetForm') {
+    e.preventDefault();
+    const form = e.target;
+    const pid = Number(form.dataset.projectId);
+    const basis = form.elements.basis.value;
+    const marginPct = Number(form.elements.margin_bps_pct.value || 0);
+    const body = {
+      invoice_id: Number(form.elements.invoice_id.value),
+      basis,
+      margin_bps: basis === 'full_invoice' ? 0 : Math.round(marginPct * 100),
+      reason: form.elements.reason.value.trim(),
+    };
+    try {
+      const res = await api(`/api/projects/${pid}/budget-from-invoice`, {method: 'POST', body: JSON.stringify(body)});
+      if (typeof closeSenseDrawer === 'function') closeSenseDrawer();
+      notify(`Project budget request #${res.ticket_id} sent for approval.`);
+      await refresh();
+    } catch (err) { notify(err.message, true); }
+    return;
+  }
+  if (e.target.id === 'ppControlsForm') {
+    e.preventDefault();
+    const f = e.target;
+    const payload = {
+      budget_from_invoice_only: Boolean(f.elements.budget_from_invoice_only.checked),
+      payments_require_invoice: Boolean(f.elements.payments_require_invoice.checked),
+      remind_no_project_budget: Boolean(f.elements.remind_no_project_budget.checked),
+      default_margin_bps: Math.round(Number(f.elements.margin_pct.value || 0) * 100),
+      default_project_stage: f.elements.default_project_stage.value,
+      project_code_prefix: f.elements.project_code_prefix.value.trim().toUpperCase() || 'PRJ',
+    };
+    try {
+      const res = await api('/api/projects/controls', {method: 'POST', body: JSON.stringify(payload)});
+      notify(`Project controls update #${res.ticket_id} sent for approval.`);
+      await refresh();
+    } catch (err) { notify(err.message, true); }
+  }
+});
+
+if (typeof onAfterRender === 'function') {
+  onAfterRender(() => {
+    if (state.view === 'settings' && isAdmin() && !ppFormState.controlsLoading && !state.projectControls) {
+      ppFormState.controlsLoading = true;
+      api('/api/projects/controls').then(res => {
+        state.projectControls = res.controls;
+        ppFormState.controlsLoading = false;
+        if (state.view === 'settings') render();
+      }).catch(() => { ppFormState.controlsLoading = false; });
+    }
+  });
+}

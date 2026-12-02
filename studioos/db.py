@@ -57,6 +57,29 @@ class Project(Base):
     manager: Mapped[str | None] = mapped_column(String(150))
     end_date: Mapped[str | None] = mapped_column(String(30))
     description: Mapped[str | None] = mapped_column(Text)
+    service_type: Mapped[str | None] = mapped_column(String(60))
+    cost_centre: Mapped[str | None] = mapped_column(String(40))
+    contract_value_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    contract_status: Mapped[str] = mapped_column(String(30), default="not_decided")
+    budget_status: Mapped[str] = mapped_column(String(30), default="not_decided")
+    approved_budget_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    budget_source_invoice_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
+
+class ProjectBudgetRevision(Base):
+    """Append-only history of project budgets derived from approved client sales invoices."""
+    __tablename__ = "project_budget_revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    source_invoice_id: Mapped[int] = mapped_column(ForeignKey("sales_invoices.id"), index=True)
+    previous_budget_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    new_budget_paise: Mapped[int] = mapped_column(BigInteger)
+    basis: Mapped[str] = mapped_column(String(30), default="after_target_margin")
+    margin_bps: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey("approval_tickets.id"), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 class Task(Base):
     __tablename__ = "tasks"
@@ -1733,7 +1756,7 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_baselines', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
+WORK_HISTORY_TABLES = ('project_baselines', 'project_budget_revisions', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -1772,7 +1795,7 @@ _TRACKED = frozenset({
     'finance_supplier_bills', 'finance_supplier_payments', 'finance_supplier_cash_payments', 'finance_text_entries', 'financial_adjustments',
     'flexible_records', 'gl_account_profiles', 'gl_accounts', 'gl_journals', 'gl_lines', 'gl_posting_recipes',
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
-    'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
+    'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
     'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
     'site_reports', 'snag_photos', 'task_estimates', 'task_links', 'task_structure', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',

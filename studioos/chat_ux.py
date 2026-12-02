@@ -19,6 +19,8 @@ ITEM_TITLES = {
     'finance_reverse_legacy_balance_payment': 'Reverse a historical expense payment',
     'finance_project_company': 'Set the company for site expenses',
     'create_project': 'New project', 'update_project': 'Project change',
+    'project_budget_from_invoice': 'Set project budget from invoice',
+    'project_controls_update': 'Project & invoice controls',
     'create_client': 'New client', 'update_client': 'Client change',
     'create_vendor': 'New vendor', 'update_vendor': 'Vendor change',
     'add_project_party': 'Add a project contact', 'remove_project_party': 'Remove a project contact',
@@ -83,6 +85,9 @@ FIELD_LABELS = {
     'dependencies': 'Dependencies', 'review_requirement': 'Review requirement', 'reviewer': 'Reviewer',
     'client_reviewer': 'Client approver', 'attachments': 'Attachments', 'links': 'Links',
     'tags': 'Tags', 'recurrence': 'Recurrence', 'reminders': 'Reminders', 'type_fields': 'Type details',
+    'service_type': 'Service type', 'cost_centre': 'Cost centre', 'contract_value_paise': 'Contract value',
+    'contract_status': 'Contract status', 'budget_status': 'Budget status', 'invoice_id': 'Approved invoice',
+    'basis': 'Budget basis', 'margin_bps': 'Target margin', 'reason': 'Reason',
 }
 
 # Most important fields first; others follow in their own order.

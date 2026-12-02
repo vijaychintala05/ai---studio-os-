@@ -44,8 +44,29 @@ function ppSection(key, d) {
     return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(r.date)}</strong> ${esc(r.note)}</li>`).join('')}</ul>` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
-    const base = `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(ppRs(d.budget_paise))}</div><div class="v-tile-label">Contract value</div></div>` +
-      `<div class="v-tile"><div class="v-tile-value">${esc(ppRs(d.cost_to_date_paise))}</div><div class="v-tile-label">Cost to date · Posted in Books</div></div></div>`;
+    const canDerive = ['admin', 'manager'].includes(state.user?.role);
+    const undecided = Boolean(d.budget_undecided);
+    const contractLabel = d.contract_value_paise != null ? ppRs(d.contract_value_paise) : 'Not decided';
+    const budgetLabel = !undecided ? ppRs(d.approved_budget_paise ?? d.budget_paise) : 'Not decided';
+    const utilLabel = d.utilisation_pct != null ? `${Number(d.utilisation_pct)}%` : 'Not applicable';
+    const profitLabel = d.expected_profit_paise != null ? ppRs(d.expected_profit_paise) : 'Not available';
+    const reminder = undecided
+      ? `<div class="pp-reminder-banner"><strong>No approved budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
+      : '';
+    const deriveBtn = canDerive
+      ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
+      : '';
+    const revs = (d.budget_revisions || []).length
+      ? `<div class="section-gap"><div class="w-sub">Approved budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
+      : '';
+    const base = reminder + `<div class="pp-fin-grid">` +
+      `<div class="pp-fin-tile"><small>Contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Approved budget</small><strong>${esc(budgetLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Expected profit</small><strong>${esc(profitLabel)}</strong></div>` +
+      `</div>` + deriveBtn + revs;
     const acc = state.pp.accounting;
     if (!acc) return base;
     const netTone = (acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
@@ -111,11 +132,20 @@ function ppOverviewPanel(d, hl, tone, blocker) {
   const kpis = `<div class="sense-kpi-grid">` +
     (tasks ? `<div class="sense-kpi"><div class="sense-kpi-label">Tasks</div><div class="sense-kpi-val">${Number(tasks.open)} open</div><div class="sense-kpi-sub">${Number(tasks.overdue)} overdue · ${Number(tasks.done)} done</div></div>` : '') +
     (snags ? `<div class="sense-kpi"><div class="sense-kpi-label">Open snags</div><div class="sense-kpi-val">${Number(snags.open)}</div><div class="sense-kpi-sub">Active site defects</div></div>` : '') +
-    (money ? `<div class="sense-kpi"><div class="sense-kpi-label">Contract value</div><div class="sense-kpi-val">${esc(ppRs(money.budget_paise))}</div><div class="sense-kpi-sub">Cost ${esc(ppRs(money.cost_to_date_paise))}</div></div>` : '') +
+    (money ? `<div class="sense-kpi"><div class="sense-kpi-label">Approved budget</div><div class="sense-kpi-val">${money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))}</div><div class="sense-kpi-sub">Cost ${esc(ppRs(money.cost_to_date_paise))}</div></div>` : '') +
     (acc ? `<div class="sense-kpi"><div class="sense-kpi-label">Net profit</div><div class="sense-kpi-val ${(acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg'}">${esc(ppRs(acc.profit?.net_profit_paise))}</div><div class="sense-kpi-sub">POs ${esc(ppRs(acc.purchase_orders?.committed_paise))}</div></div>` : '') +
     `</div>`;
+  const pending = d.project?.pending_setup || [];
+  const canManage = ['admin', 'manager'].includes(state.user?.role);
+  const setupCard = pending.length
+    ? `<div class="pp-setup-card"><div class="pp-step-head"><strong>Pending project setup</strong><span class="tag warn">${pending.length} pending</span></div><div class="pp-setup-list">${pending.map(item =>
+        `<div class="pp-setup-row"><span>${esc(item.label)}</span>${canManage ? (item.action === 'derive-budget'
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-pp-derive-budget="${Number(d.project.id)}">Set from invoice</button>`
+          : `<button type="button" class="btn btn-secondary btn-sm" data-pp="edit-details">Update</button>`) : '<span class="muted">Pending</span>'}</div>`
+      ).join('')}</div></div>`
+    : '';
   const people = d.data?.people ? `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">People</div></div><div class="panel-body">${ppSection('people', d.data.people)}</div></section>` : '';
-  return `<section class="panel"><div class="panel-head"><div class="panel-title">Overview</div><div>${pill(hl, tone)}</div></div><div class="panel-body">${blocker}${kpis}</div></section>${people}`;
+  return `<section class="panel"><div class="panel-head"><div class="panel-title">Overview</div><div>${pill(hl, tone)}</div></div><div class="panel-body">${blocker}${kpis}${setupCard}</div></section>${people}`;
 }
 
 function ppView() {
