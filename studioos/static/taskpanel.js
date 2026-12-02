@@ -85,14 +85,15 @@ function tpPeopleList() {
 function tpRenderDynamicTypeFields(d) {
   const meta = tpTypeMeta(d.task_type);
   if (!meta.fields || !meta.fields.length) return '';
+  const toneCls = tpTypeToneClass(d.task_type);
   if (d.task_type === 'personal') {
-    return `<div class="tp-type-card">
+    return `<div class="tp-type-card ${toneCls}">
       <div class="tp-type-card-head"><strong>Personal task settings</strong><span class="tp-tag-mini tp-tag-mini-personal">#personal</span></div>
       <div class="field">
         <label for="tpVisibilityTop">Visibility</label>
         <select class="form-input tp-select ${tpVisibilityToneClass(d.visibility)}" id="tpVisibilityTop" data-tp-field="visibility">
-          <option value="private"${d.visibility === 'private' ? ' selected' : ''}>Only me (private)</option>
-          <option value="team"${d.visibility === 'team' ? ' selected' : ''}>Whole team (shared non-project task)</option>
+          <option class="tp-opt-low" value="private"${d.visibility === 'private' ? ' selected' : ''}>● Only me (private)</option>
+          <option class="tp-opt-done" value="team"${d.visibility === 'team' ? ' selected' : ''}>● Whole team (shared non-project task)</option>
         </select>
         <div class="tp-hint">Private personal tasks are visible only to you (and any collaborators you add).</div>
       </div>
@@ -102,14 +103,14 @@ function tpRenderDynamicTypeFields(d) {
     const val = d.type_fields[f.key] || '';
     const id = 'tp-tf-' + f.key;
     if (f.type === 'select') {
-      return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><select class="form-input" id="${esc(id)}" data-tp-tf="${esc(f.key)}"><option value="">Choose…</option>${(f.options || []).map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+      return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><select class="form-input tp-select" id="${esc(id)}" data-tp-tf="${esc(f.key)}"><option value="">Choose…</option>${(f.options || []).map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
     }
     if (f.type === 'textarea') {
       return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><textarea class="form-input" id="${esc(id)}" rows="2" placeholder="${esc(f.placeholder || '')}" data-tp-tf="${esc(f.key)}">${esc(val)}</textarea></div>`;
     }
     return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><input class="form-input" id="${esc(id)}" type="text" placeholder="${esc(f.placeholder || '')}" value="${esc(val)}" data-tp-tf="${esc(f.key)}"></div>`;
   }).join('');
-  return `<div class="tp-type-card">
+  return `<div class="tp-type-card ${toneCls}">
     <div class="tp-type-card-head"><strong>${esc(meta.label)} details</strong><span class="muted">${esc(meta.due_date_hint || '')}</span></div>
     <div class="tp-grid-2">${controls}</div>
   </div>`;
@@ -196,56 +197,64 @@ function tpRenderPanel() {
     ${tpRenderPreview(d)}
 
     <!-- Level 1: Essential information -->
-    <div class="tp-section-title">Essential details</div>
-    <div class="field">
-      <label for="tpTitle">Task name <span class="req-star">*</span></label>
-      <input class="form-input" id="tpTitle" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
-    </div>
-    <div class="field">
-      <label for="tpDesc">Description</label>
-      <textarea class="form-input" id="tpDesc" name="description" rows="2" maxlength="2000" placeholder="Optional brief or notes" data-tp-field="description">${esc(d.description)}</textarea>
-    </div>
-
-    <div class="tp-grid-2">
-      <div class="field">
-        <label for="tpType">Task type</label>
-        <select class="form-input tp-select ${tpTypeToneClass(d.task_type)}" id="tpType" name="task_type" data-tp-field="task_type">
-          ${typeList.filter(t => d.mode === 'personal' ? t.key === 'personal' : t.key !== 'personal').map(t => `<option value="${esc(t.key)}"${t.key === d.task_type ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}
-        </select>
-      </div>
-      ${d.mode === 'project' ? `<div class="field">
-        <label for="tpProject">Project <span class="req-star">*</span></label>
-        <select class="form-input" id="tpProject" name="project_id" required data-tp-field="project_id">
-          <option value="">Choose project…</option>
-          ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(p.id) === String(d.project_id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
-        </select>
-      </div>` : `<div class="field">
-        <label>Scope</label>
-        <div class="tp-chips"><span class="tp-chip tp-chip-personal">Personal task · No project required</span></div>
-      </div>`}
-    </div>
-
-    ${tpRenderDynamicTypeFields(d)}
-
-    <div class="tp-grid-2">
-      <div class="field">
-        <label for="tpAssignee">Assignee (Primary owner) <span class="req-star">*</span></label>
-        <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
-        <datalist id="tpPeopleList">${people.map(p => `<option value="${esc(p.display_name)}">`).join('')}</datalist>
+    <div class="tp-card-section tp-card-essential">
+      <div class="tp-section-head">
+        <span class="tp-section-badge tp-badge-essential">1 · Essential details</span>
+        <span class="muted">Quick 10–15s task setup</span>
       </div>
       <div class="field">
-        <label for="tpCollabPick">Collaborators</label>
-        <div class="tp-chips">${d.collaborators.map((c, i) => `<span class="tp-chip">${esc(c)}<button type="button" class="tp-chip-x" data-tp-action="rm-collab" data-i="${i}" aria-label="Remove collaborator">×</button></span>`).join('')}</div>
-        <select class="form-input" id="tpCollabPick" data-tp-action="add-collab">
-          <option value="">+ Add collaborator…</option>
-          ${people.filter(p => p.display_name !== d.assignee && !d.collaborators.includes(p.display_name)).map(p => `<option value="${esc(p.display_name)}">${esc(p.display_name)}</option>`).join('')}
-        </select>
+        <label for="tpTitle">Task name <span class="req-star">*</span></label>
+        <input class="form-input" id="tpTitle" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
+      </div>
+      <div class="field">
+        <label for="tpDesc">Description</label>
+        <textarea class="form-input" id="tpDesc" name="description" rows="2" maxlength="2000" placeholder="Optional brief or notes" data-tp-field="description">${esc(d.description)}</textarea>
+      </div>
+
+      <div class="tp-grid-2">
+        <div class="field">
+          <label for="tpType">Task type</label>
+          <select class="form-input tp-select ${tpTypeToneClass(d.task_type)}" id="tpType" name="task_type" data-tp-field="task_type">
+            ${typeList.filter(t => d.mode === 'personal' ? t.key === 'personal' : t.key !== 'personal').map(t => `<option value="${esc(t.key)}"${t.key === d.task_type ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}
+          </select>
+        </div>
+        ${d.mode === 'project' ? `<div class="field">
+          <label for="tpProject">Project <span class="req-star">*</span></label>
+          <select class="form-input tp-select" id="tpProject" name="project_id" required data-tp-field="project_id">
+            <option value="">Choose project…</option>
+            ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(p.id) === String(d.project_id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>` : `<div class="field">
+          <label>Scope</label>
+          <div class="tp-chips"><span class="tp-chip tp-chip-personal">Personal task · No project required</span></div>
+        </div>`}
+      </div>
+
+      ${tpRenderDynamicTypeFields(d)}
+
+      <div class="tp-grid-2">
+        <div class="field">
+          <label for="tpAssignee">Assignee (Primary owner) <span class="req-star">*</span></label>
+          <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
+          <datalist id="tpPeopleList">${people.map(p => `<option value="${esc(p.display_name)}">`).join('')}</datalist>
+        </div>
+        <div class="field">
+          <label for="tpCollabPick">Collaborators</label>
+          <div class="tp-chips">${d.collaborators.map((c, i) => `<span class="tp-chip">${esc(c)}<button type="button" class="tp-chip-x" data-tp-action="rm-collab" data-i="${i}" aria-label="Remove collaborator">×</button></span>`).join('')}</div>
+          <select class="form-input tp-select" id="tpCollabPick" data-tp-action="add-collab">
+            <option value="">+ Add collaborator…</option>
+            ${people.filter(p => p.display_name !== d.assignee && !d.collaborators.includes(p.display_name)).map(p => `<option value="${esc(p.display_name)}">${esc(p.display_name)}</option>`).join('')}
+          </select>
+        </div>
       </div>
     </div>
 
     <!-- Level 2: Planning -->
-    <div class="tp-section">
-      <div class="tp-section-title">Planning</div>
+    <div class="tp-card-section tp-card-planning">
+      <div class="tp-section-head">
+        <span class="tp-section-badge tp-badge-planning">2 · Planning &amp; Schedule</span>
+        <span class="muted">Dates, priority, subtasks &amp; review</span>
+      </div>
       <div class="tp-grid-3">
         ${d.mode === 'project' ? `<div class="field">
           <label for="tpMilestone">Milestone / Stage</label>
@@ -357,7 +366,7 @@ function tpRenderPanel() {
 
     <!-- Level 3: Advanced options (collapsed by default) -->
     <details class="tp-advanced">
-      <summary>Advanced options <span class="muted">Dependencies · Recurrence · Reminders · Visibility</span></summary>
+      <summary>3 · Advanced configuration <span class="muted">Dependencies · Recurrence · Reminders · Visibility</span></summary>
       <div class="tp-advanced-body">
         ${d.mode === 'project' ? `<div class="tp-list-block">
           <div class="tp-list-head"><strong>Dependencies</strong><span class="muted">${d.dependencies.length}</span></div>
