@@ -304,23 +304,204 @@
   font-weight: 600;
 }
 
-/* Task Views Switcher, Kanban Board & Card Grid */
-.tp-view-bar {
+/* Task Views Switcher, Filter Strip, Kanban Board & Card Grid */
+.tp-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 16px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border, #e2e0da);
   background: var(--surface-alt, #faf9f6);
 }
 
-.tp-view-bar-group {
+.tp-toolbar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tp-toolbar-left,
+.tp-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tp-scope-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tp-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border, #dcd9d0);
+  background: var(--surface, #fff);
+  color: var(--ink, #2c2a25);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.tp-scope-pill:hover {
+  border-color: #b7b2a6;
+}
+
+.tp-scope-pill.active {
+  background: #1c1b18;
+  border-color: #1c1b18;
+  color: #fff;
+  font-weight: 600;
+}
+
+.tp-scope-pill-personal.active {
+  background: #24473f;
+  border-color: #24473f;
+  color: #fff;
+}
+
+.tp-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(0, 0, 0, 0.07);
+  color: inherit;
+}
+
+.tp-scope-pill.active .tp-pill-count {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.tp-view-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #eceae3;
+  border: 1px solid var(--border, #dcd9d0);
+}
+
+.tp-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: #57534a;
+  padding: 6px 11px;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tp-view-btn:hover {
+  color: #1c1b18;
+}
+
+.tp-view-btn.active {
+  background: #fff;
+  color: #1c1b18;
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+.tp-view-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tp-filter-strip {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid #eceae3;
+}
+
+.tp-filter-search {
+  flex: 1 1 200px;
+  min-width: 170px;
+  max-width: 280px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #dcd9d0);
+  background: var(--surface, #fff);
+  font: inherit;
+  font-size: 0.84rem;
+  color: var(--ink, #1c1b18);
+}
+
+.tp-filter-select {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #dcd9d0);
+  background: var(--surface, #fff);
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--ink, #1c1b18);
+  cursor: pointer;
+}
+
+.tp-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #dcd9d0);
+  background: var(--surface, #fff);
+  color: #4b473f;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tp-filter-toggle.active {
+  background: #eef4f2;
+  border-color: #2e5d4b;
+  color: #1f473a;
+  font-weight: 600;
+}
+
+.tp-filter-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted, #666);
+}
+
+.tp-nowrap {
+  white-space: nowrap;
 }
 
 .tp-kanban {

@@ -746,7 +746,63 @@ const tpViewPrefs = {
   globalView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_VIEW_KEY)) || 'list',
   globalScope: 'all', // 'all' | 'project' | 'personal'
   projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
+  filters: {
+    global: {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'},
+    project: {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'},
+  },
 };
+
+const TP_VIEW_ICONS = {
+  list: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="5" y1="4" x2="14" y2="4"/><line x1="5" y1="8" x2="14" y2="8"/><line x1="5" y1="12" x2="14" y2="12"/><circle cx="2.5" cy="4" r="0.8"/><circle cx="2.5" cy="8" r="0.8"/><circle cx="2.5" cy="12" r="0.8"/></svg>',
+  kanban: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="3.5" height="12" rx="1"/><rect x="6.25" y="2" width="3.5" height="8.5" rx="1"/><rect x="11" y="2" width="3.5" height="10.5" rx="1"/></svg>',
+  card: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="5.5" height="5" rx="1"/><rect x="9" y="2" width="5.5" height="5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5" rx="1"/><rect x="9" y="9" width="5.5" height="5" rx="1"/></svg>',
+  timeline: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2" y1="4" x2="9" y2="4"/><line x1="5" y1="8" x2="14" y2="8"/><line x1="3" y1="12" x2="11" y2="12"/></svg>',
+};
+
+const TP_PRIO_RANK = {Critical: 0, High: 1, Urgent: 1, Medium: 2, Low: 3};
+
+function tpApplyInlineFilters(list, f, context) {
+  const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean).map(s => String(s).toLowerCase()));
+  let out = list.slice();
+  if (f.q && f.q.trim()) {
+    const q = f.q.trim().toLowerCase();
+    out = out.filter(t => {
+      const hay = [t.title, t.project, t.assignee, t.description, t.task_type_label, ...(t.tags || []), ...(t.collaborators || [])]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+  if (f.status && f.status !== 'all') {
+    out = out.filter(t => tpNormStatus(t.status) === f.status);
+  }
+  if (f.priority && f.priority !== 'all') {
+    out = out.filter(t => String(t.priority || 'Medium').toLowerCase() === f.priority.toLowerCase());
+  }
+  if (f.taskType && f.taskType !== 'all') {
+    out = out.filter(t => String(t.task_type || 'general').toLowerCase() === f.taskType.toLowerCase());
+  }
+  if (f.mine && me.size) {
+    out = out.filter(t => {
+      const a = String(t.assignee || '').toLowerCase();
+      const collabs = (t.collaborators || []).map(c => String(c || '').toLowerCase());
+      return me.has(a) || collabs.some(c => me.has(c));
+    });
+  }
+  if (f.sort === 'start') {
+    out.sort((a, b) => (a.start_date || '9999-99-99').localeCompare(b.start_date || '9999-99-99'));
+  } else if (f.sort === 'priority') {
+    out.sort((a, b) => (TP_PRIO_RANK[a.priority || 'Medium'] ?? 2) - (TP_PRIO_RANK[b.priority || 'Medium'] ?? 2));
+  } else if (f.sort === 'newest') {
+    out.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  } else {
+    out.sort((a, b) => (a.due_date || a.due || '9999-99-99').localeCompare(b.due_date || b.due || '9999-99-99'));
+  }
+  return out;
+}
+
+function tpHasActiveFilters(f) {
+  return Boolean((f.q && f.q.trim()) || f.status !== 'all' || f.priority !== 'all' || f.taskType !== 'all' || f.mine);
+}
 
 function tpNormStatus(status) {
   const s = String(status || 'open').toLowerCase();
@@ -802,23 +858,66 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
   </article>`;
 }
 
-function tpRenderTaskViewBar({context, view, scope, projectId}) {
+function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
   const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
-  return `<div class="tp-view-bar">
-    <div class="tp-view-bar-group">
-      <div class="tp-seg" role="group" aria-label="Task view mode">
-        ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']].map(([k, lbl]) =>
-          `<button type="button" class="tp-seg-btn${view === k ? ' active' : ''}" data-tp-view="${k}" data-tp-ctx="${context}">${lbl}</button>`
-        ).join('')}
+  const f = filter || tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
+  const activeCount = [Boolean(f.q && f.q.trim()), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine)].filter(Boolean).length;
+  const typeChoices = [
+    ['general', 'General'], ['design', 'Design'], ['working_drawing', 'Working drawing'],
+    ['visualization_3d', '3D visualization'], ['site_execution', 'Site execution'], ['site_inspection', 'Site inspection'],
+    ['procurement', 'Procurement'], ['client_coordination', 'Client coordination'], ['site_snag', 'Site snag'],
+    ['administrative', 'Administrative'], ...(context === 'global' ? [['personal', 'Personal']] : []),
+  ];
+
+  const leftSlot = context === 'global'
+    ? `<div class="tp-scope-tabs" role="tablist" aria-label="Task scope">
+        <button type="button" class="tp-scope-pill${scope === 'all' ? ' active' : ''}" role="tab" aria-selected="${scope === 'all'}" data-tp-scope="all">All <span class="tp-pill-count">${Number(counts.all)}</span></button>
+        <button type="button" class="tp-scope-pill${scope === 'project' ? ' active' : ''}" role="tab" aria-selected="${scope === 'project'}" data-tp-scope="project">Projects <span class="tp-pill-count">${Number(counts.project)}</span></button>
+        <button type="button" class="tp-scope-pill tp-scope-pill-personal${scope === 'personal' ? ' active' : ''}" role="tab" aria-selected="${scope === 'personal'}" data-tp-scope="personal">Personal <span class="tp-pill-count">${Number(counts.personal)}</span></button>
+      </div>`
+    : `<div class="tp-scope-tabs">
+        <span class="tp-scope-pill active">Project tasks <span class="tp-pill-count">${Number(counts.all)}</span></span>
+      </div>`;
+
+  return `<div class="tp-toolbar">
+    <div class="tp-toolbar-top">
+      <div class="tp-toolbar-left">${leftSlot}</div>
+      <div class="tp-toolbar-right">
+        <div class="tp-view-switcher" role="group" aria-label="Task view mode">
+          ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']].map(([k, lbl]) =>
+            `<button type="button" class="tp-view-btn${view === k ? ' active' : ''}" aria-pressed="${view === k}" data-tp-view="${k}" data-tp-ctx="${context}">${TP_VIEW_ICONS[k]}<span>${lbl}</span></button>`
+          ).join('')}
+        </div>
+        ${(context === 'project' && canCreateProject && projectId)
+          ? `<button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
       </div>
-      ${context === 'global' ? `<div class="tp-seg" role="group" aria-label="Task scope filter">
-        ${[['all', 'All'], ['project', 'Projects'], ['personal', 'Personal']].map(([k, lbl]) =>
-          `<button type="button" class="tp-seg-btn${scope === k ? ' active' : ''}" data-tp-scope="${k}">${lbl}</button>`
-        ).join('')}
-      </div>` : ''}
     </div>
-    ${(context === 'project' && canCreateProject && projectId)
-      ? `<button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
+    <div class="tp-filter-strip" role="region" aria-label="Task filters">
+      <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
+      <select class="tp-filter-select" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
+        <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
+        ${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${f.status === c.key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
+      </select>
+      <select class="tp-filter-select" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
+        <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
+        ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option value="${p}"${f.priority === p ? ' selected' : ''}>${p}</option>`).join('')}
+      </select>
+      <select class="tp-filter-select" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
+        <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
+        ${typeChoices.map(([k, lbl]) => `<option value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
+      </select>
+      <button type="button" class="tp-filter-toggle${f.mine ? ' active' : ''}" aria-pressed="${Boolean(f.mine)}" data-tp-flt-mine="${context}">My tasks</button>
+      <select class="tp-filter-select" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">
+        <option value="due"${f.sort === 'due' ? ' selected' : ''}>Sort: Due date</option>
+        <option value="start"${f.sort === 'start' ? ' selected' : ''}>Sort: Start date</option>
+        <option value="priority"${f.sort === 'priority' ? ' selected' : ''}>Sort: Priority</option>
+        <option value="newest"${f.sort === 'newest' ? ' selected' : ''}>Sort: Newest</option>
+      </select>
+      <div class="tp-filter-meta">
+        <span>${Number(shownCount)} of ${Number(totalInScope)}</span>
+        ${activeCount ? `<button type="button" class="link-btn" data-tp-flt-clear="${context}">Clear (${activeCount})</button>` : ''}
+      </div>
+    </div>
   </div>`;
 }
 
@@ -936,19 +1035,28 @@ function tpRenderTimeline(list, {showProject}) {
 function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAct = false, canDelete = false, view: viewOverride = null, scope: scopeOverride = null} = {}) {
   const view = viewOverride || (context === 'project' ? tpViewPrefs.projectView : tpViewPrefs.globalView);
   const scope = scopeOverride || (context === 'global' ? tpViewPrefs.globalScope : 'all');
-  let list = Array.isArray(rawList) ? rawList : [];
-  if (context === 'global' && scope === 'personal') list = list.filter(t => t.is_personal || t.project_id === null);
-  else if (context === 'global' && scope === 'project') list = list.filter(t => !t.is_personal && t.project_id !== null);
+  const allRows = Array.isArray(rawList) ? rawList : [];
+  const personalRows = allRows.filter(t => t.is_personal || t.project_id === null);
+  const projectRows = allRows.filter(t => !t.is_personal && t.project_id !== null);
+  const counts = {all: allRows.length, project: projectRows.length, personal: personalRows.length};
 
-  const bar = tpRenderTaskViewBar({context, view, scope, projectId});
+  const scoped = context === 'global'
+    ? (scope === 'personal' ? personalRows : scope === 'project' ? projectRows : allRows)
+    : allRows;
+  const f = tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
+  const list = tpApplyInlineFilters(scoped, f, context);
+
+  const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope: scoped.length, shownCount: list.length, filter: f});
   if (!list.length) {
-    const emptyMsg = context === 'global' && scope === 'personal'
-      ? empty('☑', 'No personal tasks yet', 'Create a personal non-project task with "+ New task".')
-      : (context === 'project'
-        ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
-        : (state.ovFilterActive && state.ovTotalTasks > 0
-          ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
-          : empty('☑', 'No tasks yet', 'Create a project task or personal task manually, or by talking to AI.')));
+    const emptyMsg = tpHasActiveFilters(f)
+      ? empty('☑', 'No tasks match your filters', 'Try clearing one or more filters above.')
+      : (context === 'global' && scope === 'personal'
+        ? empty('☑', 'No personal tasks yet', 'Create a personal non-project task with "+ New task".')
+        : (context === 'project'
+          ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
+          : (state.ovFilterActive && state.ovTotalTasks > 0
+            ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
+            : empty('☑', 'No tasks yet', 'Create a project task or personal task manually, or by talking to AI.'))));
     return bar + emptyMsg;
   }
 
@@ -988,8 +1096,8 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
       <td><strong>${esc(t.title)}</strong>${tpTaskBadgesHtml(t)}</td>
       ${showProject ? `<td>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
       <td>${esc(t.assignee || 'Unassigned')}${collabNote}</td>
-      <td>${start ? esc(start) : '—'}</td>
-      <td>${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
+      <td class="tp-nowrap">${start ? esc(start) : '—'}</td>
+      <td class="tp-nowrap">${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
       <td>${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
       <td>${pill(statusWords(t.status), tpNormStatus(t.status) === 'done' ? 'good' : 'warn')}</td>
       <td>${actions}</td>
@@ -1025,7 +1133,45 @@ document.addEventListener('click', e => {
   const np = e.target.closest && e.target.closest('[data-tp-new-for-project]');
   if (np && typeof modal === 'function') {
     modal('task', {projectId: Number(np.dataset.tpNewForProject)});
+    return;
   }
+  const mineBtn = e.target.closest && e.target.closest('[data-tp-flt-mine]');
+  if (mineBtn) {
+    const ctx = mineBtn.dataset.tpFltMine;
+    tpViewPrefs.filters[ctx].mine = !tpViewPrefs.filters[ctx].mine;
+    if (typeof render === 'function') render();
+    return;
+  }
+  const clrBtn = e.target.closest && e.target.closest('[data-tp-flt-clear]');
+  if (clrBtn) {
+    const ctx = clrBtn.dataset.tpFltClear;
+    tpViewPrefs.filters[ctx] = {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
+    if (typeof render === 'function') render();
+  }
+});
+
+document.addEventListener('input', e => {
+  const inp = e.target.closest && e.target.closest('[data-tp-flt="q"]');
+  if (!inp) return;
+  const ctx = inp.dataset.tpCtx;
+  const pos = inp.selectionStart;
+  tpViewPrefs.filters[ctx].q = inp.value;
+  if (typeof render === 'function') {
+    render();
+    const fresh = document.querySelector(`[data-tp-flt="q"][data-tp-ctx="${ctx}"]`);
+    if (fresh) {
+      fresh.focus();
+      try { fresh.setSelectionRange(pos, pos); } catch (_) {}
+    }
+  }
+});
+
+document.addEventListener('change', e => {
+  const flt = e.target.closest && e.target.closest('[data-tp-flt]');
+  if (!flt || flt.dataset.tpFlt === 'q') return;
+  const ctx = flt.dataset.tpCtx;
+  tpViewPrefs.filters[ctx][flt.dataset.tpFlt] = flt.value;
+  if (typeof render === 'function') render();
 });
 
 document.addEventListener('change', async e => {
