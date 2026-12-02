@@ -202,6 +202,35 @@ Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords st
     the link on their own phone or computer (on their own project address) and creates a passkey. A client passkey works only on that
     one project's address. Needs the portal domain from the "Client portal" section above; the link is a normal `https://` address.
 
+## Staff address with a Cloudflare Tunnel and your own domain
+Gives staff a real `https://` address with no open router port. Use a subdomain such as `app.yourstudio.com`; keep the public
+website on the main name. The staff address must never change once people add passkeys.
+1. **Put the domain's DNS on Cloudflare** (free plan). First copy every existing record (website, email MX and TXT) so nothing breaks
+   when the nameservers change.
+2. In Cloudflare **Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared)**, name it `studioos`, and copy the token.
+   Put it only in `.env.live` as `CLOUDFLARE_TUNNEL_TOKEN=...`. Never paste it in chat.
+3. On the tunnel's **Public hostname** tab add `app.yourstudio.com`, type **HTTP**, URL **`app:8000`**.
+4. Add this service to the Compose project (pick the current stable `cloudflared` tag from Docker Hub) and redeploy:
+   ```yaml
+     tunnel:
+       image: cloudflare/cloudflared:<stable tag>
+       command: tunnel --no-autoupdate run
+       environment:
+         TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in the env file}
+       depends_on:
+         app:
+           condition: service_healthy
+       restart: unless-stopped
+   ```
+5. In the live env file set `STUDIOOS_SECURE_COOKIE=true`, `STUDIOOS_WEBAUTHN_RP_ID=app.yourstudio.com` (no `https://`),
+   `STUDIOOS_WEBAUTHN_ORIGINS=https://app.yourstudio.com`, and `STUDIOOS_TRUSTED_PROXIES` to the Docker network of the tunnel
+   (for example `172.16.0.0/12`; check with `docker network inspect <project>_default`). Without it every sign-in attempt looks like
+   it comes from the tunnel and the failed-sign-in limit is shared by everyone.
+   **Leave `STUDIOOS_PUBLIC_HOST` empty**: it is the address of the AI connector and hides the staff pages on that name.
+6. Open `https://app.yourstudio.com`, sign in with your password, and add passkeys (see "Passkey sign-in"). Do not switch passwords off yet.
+7. Keep the app port closed on the router. Optional: put **Cloudflare Access** (an email sign-in) in front of the name as a second gate
+   for the first weeks, and a Cloudflare rate-limiting rule on `/api/auth/login`.
+
 ## Switching passwords off (staff and clients)
 Do this only when Vijay says so. Two separate switches in the live env file, both `false` until then:
 - `STUDIOOS_PASSWORDLESS=true` — staff can sign in only with a passkey. Passwords, "forgot password" and "change password" stop working;
