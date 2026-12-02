@@ -176,14 +176,16 @@ function paSetup() {
   if (!s) return '<div class="loading">Loading…</div>';
   const portal = s.portal;
   const contacts = s.contacts.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${c.active ? 'On' : 'Off'}</td>
-    <td><button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('');
+    <td>${Number(c.passkeys) ? `${Number(c.passkeys)} passkey${Number(c.passkeys) === 1 ? '' : 's'}` : 'No passkey yet'}</td>
+    <td><button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button>
+    ${c.active && portal?.enabled ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact-link" data-id="${Number(c.id)}">Sign-in link</button><button type="button" class="btn btn-secondary btn-sm" data-pa="contact-recover" data-id="${Number(c.id)}">Lost device</button>` : ''}</td></tr>`).join('');
   return `<p class="muted">${portal ? `Clients open <strong>${esc(portal.address || portal.slug)}</strong> (${portal.enabled ? 'on' : 'off'}).` : 'Not set up for this project yet.'}${s.domain_set ? '' : ' The portal domain is not set on the server yet (see the Runbook).'}</p>
     <form data-pa-form="portal"><label class="w-sub" for="paSlug">Address name (letters, numbers, hyphens)</label>
       <input id="paSlug" name="slug" class="form-input" maxlength="40" required value="${esc(portal?.slug || '')}">
       <label class="pa-check"><input type="checkbox" name="enabled"${!portal || portal.enabled ? ' checked' : ''}> Portal is on</label>
       <div class="mt-17"><button type="submit" class="btn btn-primary">Save</button></div></form>
     <div class="w-sub section-gap">People who can sign in</div>
-    ${contacts ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Status</th><th></th></tr></thead><tbody>${contacts}</tbody></table></div>` : '<p class="muted">Nobody yet.</p>'}
+    ${contacts ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Status</th><th>Passkeys</th><th></th></tr></thead><tbody>${contacts}</tbody></table></div>` : '<p class="muted">Nobody yet.</p>'}
     <form data-pa-form="contact-add" class="pa-box"><label class="w-sub" for="paCn">Name</label><input id="paCn" name="name" class="form-input" maxlength="150" required>
       <label class="w-sub" for="paCp">Phone (10 digits)</label><input id="paCp" name="phone" class="form-input" inputmode="numeric" maxlength="20">
       <label class="w-sub" for="paCe">Email</label><input id="paCe" name="email" class="form-input" type="email" maxlength="200">
@@ -298,5 +300,17 @@ document.addEventListener('click', async e => {
   else if (act === 'contact') {
     try { await paPost(`/api/portal/${a.pid}/contacts/${id}`, {active: b.dataset.on === '1'}, 'PATCH'); } catch (err) { notify(err.message, true); }
     await paReload();
+  }
+  else if (act === 'contact-link' || act === 'contact-recover') {
+    const person = (a.setup?.contacts || []).find(c => c.id === id), recovery = act === 'contact-recover';
+    if (!person) return;
+    const ok = await askConfirm(recovery ? `${person.name} lost a device? This replaces ALL their passkeys when they use the link, and signs them out. Continue?`
+      : `Create a one-time sign-in link for ${person.name}? Any older unused link stops working.`, recovery ? 'Create recovery link' : 'Create link');
+    if (!ok) return;
+    try {
+      const r = await paPost(`/api/portal/${a.pid}/contacts/${id}/enrolment-link`, {reason: recovery ? 'Lost device: recovery link from the portal setup screen' : 'First passkey: link from the portal setup screen', purpose: recovery ? 'recovery' : 'first_passkey'});
+      passkeyLinkDialog(person.name, r.link, r.expires_at, recovery);
+      await paReload();
+    } catch (err) { notify(err.message, true); }
   }
 });

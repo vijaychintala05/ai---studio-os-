@@ -141,8 +141,8 @@ function documents(){const viewer=state.user?.role==='viewer';return head(viewer
 function activity(){return head('Activity Log','An audit trail of confirmed changes across StudioOS.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">All recorded changes</div><div class="panel-sub">See who saved each change and when.</div></div></div><div class="panel-body">${activityList(80)}</div></section>`;}
 function settings(){
  const s=state.settings||{provider:'demo',providers:[]};
- const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini'};
- const placeholders={openai:'sk-...',claude:'sk-ant-...',gemini:'AIza...'};
+ const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini',groq:'Groq'};
+ const placeholders={openai:'sk-...',claude:'sk-ant-...',gemini:'AIza...',groq:'gsk_...'};
  const editId=state.aiEditProvider||null;
  const testRes=state.aiTestResult||null;
  const rows=s.providers.map(p=>{
@@ -158,7 +158,7 @@ function settings(){
   ].filter(Boolean).join(' ');
   return `<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${esc(names[p.id]||p.id)}</div><div class="provider-desc">${esc(modelText)}</div>${testBanner}${formHtml}</div><div class="row-actions">${actions}</div></div>`;
  }).join('');
- return head('AI Provider Settings','Connect OpenAI, Claude, or Gemini directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
+ return head('AI Provider Settings','Connect OpenAI, Claude, Gemini, or Groq directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
   `<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div>`+
   `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Connect &amp; test your AI</div><div class="panel-sub">API keys are stored on the server and never sent back to the browser.</div></div></div><div class="panel-body">${rows}</div></section>`+
   `<section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Safe by design</h3><p>Switching AI providers never touches your database, and every AI suggestion still waits for human approval.</p></div></div></details></section></div>`;
@@ -398,6 +398,8 @@ function peopleButton(p){return isAdmin()?`<button class="btn btn-secondary btn-
 function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span class="muted">Owner</span>';
  return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
   `<button class="btn btn-secondary btn-sm" data-action="reset-password" data-id="${Number(x.id)}">Reset password</button>`+
+  `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
+  `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
   (x.two_factor?`<button class="btn btn-secondary btn-sm" data-action="user-reset-2fa" data-id="${Number(x.id)}">Reset two-factor</button>`:'')+`</div>`;}
 function team(){const me=state.user||{};return head('Team & Roles','Create logins, control access and assign people to projects.','Add person','user')+
  (isAdmin()&&!me.two_factor?`<div class="notice warn">Your Admin account has no two-factor login yet. <button class="btn btn-secondary btn-sm" data-view="account">Set it up</button></div>`:'')+
@@ -423,7 +425,7 @@ function safetyView(){const s=state.safety;const label={ok:['All good','good'],w
 function account(){const t=state.twoFactor||{};return head('My account','Your password and two-factor login.')+
  (state.mustSetup2fa?`<div class="notice warn">Two-factor login is required for the Admin account. Finish the setup below to unlock StudioOS.</div>`:'')+
  `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Two-factor login</div><div class="panel-sub">A code from your phone as well as your password.</div></div>${pill(t.enabled?'On':'Off',t.enabled?'good':'warn')}</div><div class="panel-body">${twoFactorBody()}</div></section>
- <section class="panel"><div class="panel-head"><div><div class="panel-title">Change password</div><div class="panel-sub">Your other devices will be signed out.</div></div></div><div class="panel-body"><form id="changePasswordForm" class="form-grid">${accountField('cp','Current password','current_password','password','current-password')}${accountField('cp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}${accountField('cp','Repeat new password','repeat_password','password','new-password','minlength="12"')}<button class="btn btn-primary" type="submit">Change password</button></form></div></section></div>`;}
+ <section class="panel"><div class="panel-head"><div><div class="panel-title">Change password</div><div class="panel-sub">Your other devices will be signed out.</div></div></div><div class="panel-body"><form id="changePasswordForm" class="form-grid">${accountField('cp','Current password','current_password','password','current-password')}${accountField('cp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}${accountField('cp','Repeat new password','repeat_password','password','new-password','minlength="12"')}<button class="btn btn-primary" type="submit">Change password</button></form></div></section></div>`+(typeof passkeyPanel==='function'?passkeyPanel():'');}
 
 
 function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_messages:0,context_summaries:0};return head('Specialist agents & hooks','Editable Markdown roles. Enforced safety checks remain in the backend.')+`<div class="stats"><div class="stat"><div class="stat-top">Defined specialist agents</div><div class="stat-value">${a.agents?.length||0}</div></div><div class="stat"><div class="stat-top">Enabled lifecycle hooks</div><div class="stat-value">${a.hooks?.filter(h=>h.status==='enabled').length||0}</div></div><div class="stat"><div class="stat-top">Journalled business changes</div><div class="stat-value">${a.write_events||0}</div></div><div class="stat"><div class="stat-top">Retained chat messages</div><div class="stat-value">${a.chat_messages||0}</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Specialist agents</div><div class="panel-sub">The checks that run automatically and what each may do</div></div></div><div class="panel-body">${(a.agents||[]).map(x=>`<div class="provider-row"><div><div class="provider-title">${esc(x.name)}</div><div class="provider-desc" title="${esc(x.definition_file)}">${esc(x.permissions)}</div></div>${pill(x.defined?'Defined':'Missing',x.defined?'good':'critical')}</div>`).join('')}</div></section><section class="panel"><div class="panel-head"><div><div class="panel-title">Automatic lifecycle hooks</div><div class="panel-sub">Safe allowlisted handlers; no arbitrary scripts</div></div></div><div class="panel-body">${(a.hooks||[]).map(x=>`<div class="provider-row"><div><div class="provider-title" title="${esc(x.handler)}">${esc(x.event.replaceAll('_',' '))}</div></div>${pill(x.status,'good')}</div>`).join('')}<div class="info-card"><h3>Lossless conversation history</h3><p>Context summaries: ${a.context_summaries||0}. Original messages are always retained and chat write events point to the original instruction.</p></div><div class="info-card"><h3>Upgrade safety guard</h3><p>Every upgrade involving existing records must create a verified database backup before database changes begin. The upgrade stops if backup fails.</p></div></div></section></div><section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Schema reviewer — try an idea</div><div class="panel-sub">Advisory review only. Never applies migrations.</div></div></div><div class="panel-body"><form id="agentReviewForm" class="chat-form"><textarea id="agentReviewInput" class="chat-input" rows="2" placeholder="e.g. Add vendor GSTIN field and track subcontractor advances" required></textarea><button class="btn btn-primary" type="submit">Review</button></form><div id="agentReviewResult" class="muted mt-12">No proposed change has been reviewed in this session.</div></div></section>`;}
@@ -438,6 +440,39 @@ function clearSessionData(){const keep=new Set(['sessionId','session']);for(cons
  const overlays=$('ovRoot');if(overlays){overlays.hidden=true;overlays.replaceChildren();}
  const outbox=$('outboxChip');if(outbox){outbox.hidden=true;outbox.replaceChildren();}
  const main=$('mainContent');if(main)main.innerHTML='';}   // nothing from the previous person stays in memory or on screen
+const AUTH_SCREENS={
+ loginForm:['Welcome to StudioOS',"Sign in to your studio's private command centre.",'loginUsername'],
+ setupForm:['Set up StudioOS','Create the owner account. This is done once. The setup code is in the settings you installed StudioOS with.','setupCode'],
+ forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername']};
+function showAuthForm(id){
+ for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
+ const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
+ $('setupError').textContent='';$('forgotError').textContent='';$(focus).focus();
+}
+async function offerSetup(){try{if((await api('/api/auth/setup')).needed&&!state.user)showAuthForm('setupForm');}catch(error){/* the sign-in form stays */}}
+async function authSubmit(e,errorId,busyText,send){
+ e.preventDefault();const form=e.target,error=$(errorId),btn=form.querySelector('.auth-submit');error.textContent='';
+ if(btn.disabled)return;
+ const v=Object.fromEntries(new FormData(form));
+ if((v.password??v.new_password)!==v.repeat){error.textContent='The two passwords do not match.';return;}
+ delete v.repeat;
+ const prev=btn.innerHTML;btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent=busyText;
+ try{await send(v);}
+ catch(err){error.textContent=err.status===403&&typeof err.data?.detail==='string'?err.data.detail:err.message;}
+ finally{btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}
+}
+$('forgotOpen').addEventListener('click',()=>{const name=$('loginUsername').value;showAuthForm('forgotForm');$('forgotUsername').value=name;});
+$('forgotBack').addEventListener('click',()=>showAuthForm('loginForm'));
+$('setupForm').addEventListener('submit',e=>authSubmit(e,'setupError','Creating…',async v=>{
+ const r=await api('/api/auth/setup',{method:'POST',body:JSON.stringify(v)});
+ if(r.enrolment_link){showAuthForm('loginForm');passkeyLinkDialog(v.display_name,r.enrolment_link,r.enrolment_expires_at,false);return;}   // passwords are off: the owner makes the first passkey with this link
+ showAuthForm('loginForm');state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);
+}));
+$('forgotForm').addEventListener('submit',e=>authSubmit(e,'forgotError','Saving…',async v=>{
+ const r=await api('/api/auth/forgot-password',{method:'POST',body:JSON.stringify(v)});
+ showAuthForm('loginForm');$('loginUsername').value=v.username;$('loginPassword').value='';
+ $('loginError').textContent=`Password changed. Wait for a new code on your phone, then sign in. Recovery codes left: ${Number(r.recovery_codes_left)}.`;
+}));
 function showLogin(message=''){
  keepTyping();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -450,7 +485,7 @@ function showLogin(message=''){
  $('toasts').replaceChildren();
  $('loginError').textContent=message;
  $('loginLayer').classList.remove('hidden');
- $('loginUsername').focus();
+ showAuthForm('loginForm');
 }
 function updateIdentity(){
  $('sampleBadge').hidden=!state.settings?.sample_data;
@@ -470,7 +505,7 @@ function updateIdentity(){
  $('approvalBadge').textContent=(state.approvals?.costs?.length||0)+(state.approvals?.payments?.length||0);
 }
 function signedIn(r){state.user=r.user;state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
-async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();}}
+async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
  const btn=$('loginForm').querySelector('.auth-submit');
@@ -765,7 +800,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?draftSentMessage():'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?draftSentMessage():'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);
@@ -962,12 +997,12 @@ async function accountSubmit(form){const v=Object.fromEntries(new FormData(form)
  try{
   if(form.id==='changePasswordForm'){if(v.new_password!==v.repeat_password)throw new Error('The two new passwords do not match.');
    const r=await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({current_password:v.current_password,new_password:v.new_password})});form.reset();notify('Password changed.'+(r.other_sessions_ended?' Other devices were signed out.':''));return;}
-  if(form.id==='twoFactorSetupForm'){state.twoFactorSetup=await api('/api/auth/2fa/setup',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});render();return;}
+  if(form.id==='twoFactorSetupForm'){state.twoFactorSetup=await api('/api/auth/2fa/setup',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});render();return;}
   if(form.id==='twoFactorEnableForm'){const r=await api('/api/auth/2fa/enable',{method:'POST',body:JSON.stringify({code:v.code})});state.twoFactorSetup=null;state.recoveryCodes=r.recovery_codes;
    const wasLocked=state.mustSetup2fa;state.mustSetup2fa=false;state.user={...state.user,two_factor:true};await refresh();notify(wasLocked?'Two-factor login is on. StudioOS is unlocked.':'Two-factor login is on.');return;}
-  if(form.id==='twoFactorCodesForm'){const r=await api('/api/auth/2fa/recovery-codes',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});state.recoveryCodes=r.recovery_codes;render();return;}
+  if(form.id==='twoFactorCodesForm'){const r=await api('/api/auth/2fa/recovery-codes',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.recoveryCodes=r.recovery_codes;render();return;}
   if(form.id==='twoFactorDisableForm'){if(!await askConfirm('Turn off two-factor login? Signing in will need only your password.'))return;
-   await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
+   await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
  }catch(err){notify(err.message,true);}}
 document.addEventListener('submit',async e=>{
  const aiForm=e.target&&e.target.closest&&e.target.closest('[data-ai-config-form]');

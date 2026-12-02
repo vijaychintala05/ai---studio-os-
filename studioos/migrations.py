@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 72
+LATEST_VERSION = 74
 
 
 def _task_panel_columns(dialect: str) -> dict[str, str]:
@@ -466,11 +466,17 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 71, 'Itemised Books expenses with GST', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=71)"))
-        # v72: personal tasks (nullable project_id), task types, planning, review & system fields.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 72, 'Work management: milestones, drawing revisions, RFIs, BOQ progress, leave requests', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=72)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 73, 'Passkeys (WebAuthn): passkeys, challenges, enrolment links', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=73)"))
+        # v74: personal tasks (nullable project_id), task types, planning, review & system fields.
         _apply_v72_tasks(conn, engine.dialect.name, add_column)
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 72, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=72)"))
+                          "SELECT 74, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=74)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

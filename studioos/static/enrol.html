@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#EFEEEA" />
+  <title>Create your passkey — StudioOS</title>
+  <link rel="stylesheet" href="/static/tokens.css" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/theme.css" />
+  <link rel="stylesheet" href="/static/enrol.css" />
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+  <main class="enrol-page">
+    <section class="panel enrol-card">
+      <div class="panel-body">
+        <h1 id="enrolTitle">Create your passkey</h1>
+        <p id="enrolIntro" class="muted">Checking your sign-in link…</p>
+        <div class="auth-error" id="enrolError" role="alert"></div>
+        <label for="enrolLabel" id="enrolLabelText" hidden>Name for this device (for example: My phone)</label>
+        <input id="enrolLabel" type="text" maxlength="80" autocomplete="off" placeholder="My phone" hidden />
+        <button type="button" class="btn btn-primary" id="enrolGo" hidden>Create my passkey</button>
+      </div>
+    </section>
+  </main>
+  <script src="/static/passkey_codec.js"></script>
+  <script src="/static/enrol.js"></script>
+</body>
+</html>

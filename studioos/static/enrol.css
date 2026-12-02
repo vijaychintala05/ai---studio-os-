@@ -1,0 +1,4 @@
+/* The one-time sign-in link page (enrol.html). */
+.enrol-page{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px}
+.enrol-card{max-width:440px;width:100%}
+.enrol-card input{display:block;width:100%;margin:6px 0 14px}
