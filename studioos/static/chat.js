@@ -454,8 +454,11 @@ function cxUpdateJump() {
   const dist = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
   btn.hidden = dist < 160;
 }
+function cxIsActive() {
+  return state.view === 'assistant' || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask');
+}
 function afterChatRender() {
-  if (state.view !== 'assistant') return;
+  if (!cxIsActive()) return;
   if (state.historyOpen) document.querySelector('.cx-drawer [data-action="cx-history-close"]')?.focus();
   const scroll = $('chatMessages');
   if (scroll) {
@@ -517,7 +520,7 @@ function cxAddFiles(fileList) {
     if (cxIsRasterImage(f)) cxRasterDataUrl(f).then(url => {
       if (!state.attachments.includes(attachment)) return;
       attachment.previewUrl = url;
-      if (state.view === 'assistant') render();
+      if (cxIsActive()) render();
     }, () => {});
   }
   render();
@@ -676,7 +679,7 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-action^="cx-"],[data-action="new-conversation"]');
   if (!b) return;
   const a = b.dataset.action;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (state.view !== 'assistant') state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
@@ -870,22 +873,22 @@ document.addEventListener('paste', e => {
 });
 let cxDragDepth = 0;
 document.addEventListener('dragenter', e => {
-  if (state.view !== 'assistant' || state.user?.role === 'viewer' || !e.dataTransfer?.types?.includes('Files')) return;
+  if (!cxIsActive() || state.user?.role === 'viewer' || !e.dataTransfer?.types?.includes('Files')) return;
   cxDragDepth++;
   const cx = $('cx');
   if (cx) cx.classList.add('cx-drop-active');
 });
 document.addEventListener('dragover', e => {
-  if (state.view !== 'assistant' || state.user?.role === 'viewer' || !e.dataTransfer?.types?.includes('Files')) return;
+  if (!cxIsActive() || state.user?.role === 'viewer' || !e.dataTransfer?.types?.includes('Files')) return;
   e.preventDefault();
 });
-document.addEventListener('dragleave', e => {
-  if (state.view !== 'assistant' || cxDragDepth <= 0) return;
+document.addEventListener('dragleave', () => {
+  if (!cxIsActive() || cxDragDepth <= 0) return;
   cxDragDepth--;
   if (cxDragDepth === 0) { const cx = $('cx'); if (cx) cx.classList.remove('cx-drop-active'); }
 });
 document.addEventListener('drop', e => {
-  if (state.view !== 'assistant' || state.user?.role === 'viewer' || !e.dataTransfer?.files?.length) return;
+  if (!cxIsActive() || state.user?.role === 'viewer' || !e.dataTransfer?.files?.length) return;
   e.preventDefault();
   cxDragDepth = 0;
   const cx = $('cx');

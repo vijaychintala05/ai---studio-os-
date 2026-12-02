@@ -112,7 +112,7 @@ function closeSenseDrawer() {
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.ticketId = null;
   scrim.classList.remove('open');
-  drawer.classList.remove('open');
+  drawer.classList.remove('open', 'sense-drawer-ask');
   setTimeout(() => {
     if (!SENSE_DRAWER.open) {
       scrim.hidden = true;
@@ -506,81 +506,36 @@ function senseAiPresenceHtml(stateLabel, animate) {
 }
 
 function senseAiDrawerBodyHtml() {
-  const thinking = Boolean(state.thinking || SENSE_AI.thinking);
-  const stateLabel = thinking ? (state.thinkingText || 'Thinking · Orbital synthesis') : 'Ready · Calm studio intelligence';
-  const msgs = Array.isArray(state.messages) ? state.messages : [];
-  let lastCardIndex = -1;
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    if (msgs[i].card) { lastCardIndex = i; break; }
-  }
-  const samples = typeof cxSamplesForRole === 'function' ? cxSamplesForRole() : [
-    {label: 'Add a task', fill: 'Add task: '},
-    {label: 'Personal task', fill: 'Personal task: '},
-    {label: "What's pending?", send: 'Show pending tasks'},
-  ];
-  const thread = msgs.length
-    ? msgs.map((m, i) => typeof cxMessage === 'function'
-        ? cxMessage(m, i, lastCardIndex)
-        : `<div class="sense-ai-bubble ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.reply || m.text || '')}</div>`
-      ).join('') + (thinking && typeof cxThinking === 'function' ? cxThinking() : '')
-    : `<div class="sense-ai-bubble ai">Tell me what happened, ask about a project, or draft a task or expense without leaving this screen. Nothing is saved until approved.</div>` +
-      `<div class="sense-ai-chips">${samples.map(s =>
-        s.fill
-          ? `<button type="button" class="sense-filter-pill" data-sense-ai-fill="${esc(s.fill)}">${esc(s.label)}</button>`
-          : `<button type="button" class="sense-filter-pill" data-sense-ai-chip="${esc(s.send)}">${esc(s.label)}</button>`
-      ).join('')}</div>`;
-  return senseAiPresenceHtml(stateLabel, thinking) +
-    `<div class="sense-ai-thread cx-thread" id="senseAiThread">${thread}</div>`;
+  return typeof assistant === 'function' ? assistant() : '';
 }
 
 function senseOpenAskDrawer() {
-  const foot = `<form id="senseAiDrawerForm" class="sense-ai-composer">` +
-    `<input id="senseAiInput" name="message" class="form-input" maxlength="2000" placeholder="Ask StudioOS or draft a task / entry…" required>` +
-    `<button type="submit" class="btn btn-primary btn-sm">Send</button>` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Full view</button></form>`;
-  openSenseDrawer('Ask StudioOS', '5-Orb AI studio concierge · drafts require approval.', senseAiDrawerBodyHtml(), foot, 'ask');
-  const thr = $('senseAiThread');
-  if (thr) thr.scrollTop = thr.scrollHeight;
+  const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>`;
+  openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
+  const drawer = $('senseDrawer');
+  if (drawer) drawer.classList.add('sense-drawer-ask');
+  if (typeof afterChatRender === 'function') afterChatRender();
 }
 
 async function senseSendAiDrawerMessage(text) {
   const clean = String(text || '').trim();
   if (!clean) return;
-  if (typeof sendChat === 'function') {
-    await sendChat(clean);
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') {
-      $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
-      const thr = $('senseAiThread');
-      if (thr) thr.scrollTop = thr.scrollHeight;
-    }
-    return;
-  }
-  SENSE_AI.thinking = true;
-  if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
-  try {
-    const r = await api('/api/chat', {
-      method: 'POST',
-      body: JSON.stringify({message: clean, session_id: state.sessionId || ''}),
-    });
-    if (r.session_id) state.sessionId = r.session_id;
-    state.messages.push({role: 'user', reply: clean});
-    state.messages.push({role: 'assistant', reply: r.reply || 'Done.', card: r.card || null, asks: r.asks || [], ticket_id: r.ticket_id || r.card?.id || null});
-  } catch (err) {
-    state.messages.push({role: 'assistant', reply: err.message || 'Could not reach StudioOS AI.'});
-  } finally {
-    SENSE_AI.thinking = false;
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
-  }
+  if (typeof sendChat === 'function') await sendChat(clean);
 }
 
 if (typeof onAfterRender === 'function') {
   onAfterRender(() => {
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') {
+    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask' && state.view !== 'assistant') {
       const body = $('senseDrawerBody');
       if (body) {
+        const hadFocus = document.activeElement?.id === 'chatInput';
+        const pos = hadFocus ? document.activeElement.selectionStart : null;
         body.innerHTML = senseAiDrawerBodyHtml();
-        const thr = $('senseAiThread');
-        if (thr) thr.scrollTop = thr.scrollHeight;
+        if (typeof afterChatRender === 'function') afterChatRender();
+        if (hadFocus) {
+          const inp = $('chatInput');
+          if (inp) { inp.focus(); try { if (pos !== null) inp.setSelectionRange(pos, pos); } catch (_) {} }
+        }
       }
     }
   });
