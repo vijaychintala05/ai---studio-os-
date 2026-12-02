@@ -60,8 +60,8 @@ class Project(Base):
     service_type: Mapped[str | None] = mapped_column(String(60))
     cost_centre: Mapped[str | None] = mapped_column(String(40))
     contract_value_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    contract_status: Mapped[str] = mapped_column(String(30), default="not_decided")
-    budget_status: Mapped[str] = mapped_column(String(30), default="not_decided")
+    contract_status: Mapped[str | None] = mapped_column(String(30), nullable=True, default="not_decided")
+    budget_status: Mapped[str | None] = mapped_column(String(30), nullable=True, default="not_decided")
     approved_budget_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     budget_source_invoice_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
 

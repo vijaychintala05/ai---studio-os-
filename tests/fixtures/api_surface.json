@@ -283,6 +283,11 @@
   "GET /api/system/data-safety",
   "GET /api/projects",
   "GET /api/projects/form-options",
+  "GET /api/projects/progressive-options",
+  "GET /api/projects/controls",
+  "POST /api/projects/controls",
+  "GET /api/projects/{project_id}/budget-options",
+  "POST /api/projects/{project_id}/budget-from-invoice",
   "GET /api/form-fields",
   "POST /api/projects",
   "GET /api/tasks",
@@ -421,7 +426,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 373,
+ "route_count": 378,
  "routes": [
   {
    "dependencies": [],
@@ -3067,6 +3072,31 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "get_project_controls",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "update_project_controls",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager')]"
    ],
@@ -3075,6 +3105,45 @@
     "GET"
    ],
    "path": "/api/projects/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "project_progressive_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/progressive-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "post_project_budget_from_invoice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/{project_id}/budget-from-invoice",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "project_budget_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/{project_id}/budget-options",
    "status_code": null
   },
   {

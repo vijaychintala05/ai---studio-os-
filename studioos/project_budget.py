@@ -178,6 +178,8 @@ def no_budget_reminder(db: Session, project_id: int | None) -> str | None:
 
 def check_invoice_only_payment(db: Session, kind: str, data: dict) -> None:
     """When payments_require_invoice is enabled, refuse unlinked advances/payments without an invoice/bill."""
+    if kind not in ('sales_advance', 'finance_advance', 'finance_supplier_cash_advance', 'finance_supplier_cash_payment'):
+        return
     if not get_controls(db).get('payments_require_invoice', False):
         return
     if kind in ('sales_advance', 'finance_advance', 'finance_supplier_cash_advance'):

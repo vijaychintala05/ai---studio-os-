@@ -1169,7 +1169,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
     </tr>`;
   }).join('');
 
-  return bar + `<div class="table-wrap"><table class="data-table tp-list-table"><thead><tr>
+  return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
     <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th><th class="tp-col-compact">Action</th>
   </tr></thead><tbody>${rows}</tbody></table></div>`;
 }

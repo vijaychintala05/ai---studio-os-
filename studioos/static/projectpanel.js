@@ -10,7 +10,7 @@ const ppFormState = {
 };
 
 async function ppLoadFormOptions() {
-  const data = await api('/api/projects/form-options');
+  const data = await api('/api/projects/progressive-options');
   ppFormState.options = data;
   state.projectFormOptions = data;
   return data;
@@ -78,8 +78,8 @@ function ppRenderProjectPanel() {
         <span class="muted">Only Project name is mandatory</span>
       </div>
       <div class="field">
-        <label for="ppName">Project name <span class="req-star">*</span></label>
-        <input class="form-input" id="ppName" name="name" type="text" required maxlength="200" placeholder="e.g. Sharma Residence" value="${esc(d.name)}" data-pp-f="name">
+        <label for="f-name">Project name <span class="req-star">*</span></label>
+        <input class="form-input" id="f-name" name="name" type="text" required maxlength="200" placeholder="e.g. Sharma Residence" value="${esc(d.name)}" data-pp-f="name">
       </div>
       <div class="tp-grid-2">
         <div class="field">
@@ -141,7 +141,7 @@ function ppRenderProjectPanel() {
           <datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>
         </div>
         <div class="field">
-          <label for="ppStart">Expected start</label>
+          <label for="ppStart">Start date</label>
           <input class="form-input" id="ppStart" type="date" value="${esc(d.start_date)}" data-pp-f="start_date">
         </div>
         <div class="field">

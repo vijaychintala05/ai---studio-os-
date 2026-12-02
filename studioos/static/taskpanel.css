@@ -403,12 +403,12 @@
   font-weight: 600;
 }
 
-.tp-list-table {
+.tp-list-wrap .data-table {
   min-width: 860px;
 }
 
-.tp-list-table th,
-.tp-list-table td {
+.tp-list-wrap .data-table th,
+.tp-list-wrap .data-table td {
   vertical-align: middle;
 }
 
