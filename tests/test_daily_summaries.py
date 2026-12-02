@@ -79,6 +79,8 @@ def test_money_sections_are_for_money_roles_only(admin):
     try:
         finance_setup(admin)
         p = approved_form(admin, 'post', '/api/projects', {'name': 'Villa Money', 'budget': '100000'}).json()
+        membership = write(admin, 'put', f'/api/projects/{p["id"]}/members', {'user_ids': [sid]})
+        assert membership.status_code == 200, membership.text
         draft = draft_project_expense(admin, p['id'], 500000, note='Fictional cement')
         assert draft.status_code == 200, draft.text
         with SessionLocal() as db:

@@ -33,8 +33,13 @@ class Masker:
         self._numbers: dict[str, int | float] = {}
         self._seen: dict[tuple, str] = {}
         self._count = {'CLIENT': 0, 'PHONE': 0, 'EMAIL': 0, 'AMOUNT': 0}
-        names = {str(n).strip() for n in client_names or () if n and len(str(n).strip()) >= 3}
-        self._clients = sorted(names, key=len, reverse=True)
+        self._clients: list[str] = []
+        self.remember_clients(client_names)
+
+    def remember_clients(self, names):
+        """Add client names found in freshly read, permission-checked records."""
+        names = {str(n).strip() for n in names or () if n and len(str(n).strip()) >= 3}
+        self._clients = sorted(names.union(self._clients), key=lambda name: (-len(name), name.casefold(), name))
 
     def _placeholder(self, kind: str, real: str) -> str:
         key = (kind, real.casefold() if kind in ('CLIENT', 'EMAIL') else real)
@@ -44,6 +49,10 @@ class Masker:
             self._seen[key] = ph
             self.to_real[ph] = real
         return self._seen[key]
+
+    def amount_reference(self, displayed: str) -> str:
+        """Mask a complete backend figure, including its unit and any sign."""
+        return self._placeholder('AMOUNT', displayed) if self.enabled else displayed
 
     def mask(self, text: str) -> str:
         if not self.enabled or not text:

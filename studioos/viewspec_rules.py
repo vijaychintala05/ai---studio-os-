@@ -15,8 +15,8 @@ VIEW_TYPES = {'view_create', 'view_change', 'view_rollback', 'view_setting'}
 VIEW_FIELDS = {'view_create': {'spec', 'scope'}, 'view_change': {'view_id', 'base_version', 'spec'}, 'view_rollback': {'view_id', 'to_version'},
                'view_setting': {'key', 'value'}}
 AUTO_KEY = 'view_auto_approve_personal'
-PROPOSERS = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')
-BROAD_SCOPE_ROLES = ('admin', 'manager')          # a system or role view changes what other people see
+from .roles import VIEW_PROPOSER_ROLES as PROPOSERS
+from .roles import BROAD_SCOPE_ROLES          # a system or role view changes what other people see
 
 
 def _actor(db, item):

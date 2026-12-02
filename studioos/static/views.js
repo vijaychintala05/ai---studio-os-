@@ -254,9 +254,11 @@ async function vChatQuestion(text) {
 }
 
 const _vSend = sendChat;
-sendChat = async function (content) {
+sendChat = async function (content, retryFiles = null, replaceIndex = -1, revision = null) {
   const text = String(content ?? '').trim();
-  if (!text || state.attachments.length || state.thinking) return _vSend(content);
+  if (revision || retryFiles || !text || state.attachments.length || state.thinking) {
+    return _vSend(content, retryFiles, replaceIndex, revision);
+  }
   let kind = 'entry';
   // Classification is part of this send, so another conversation cannot replace
   // its context before the reader starts.

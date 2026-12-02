@@ -589,7 +589,7 @@ def get_project_members(project_id:int,user:User=Depends(permit('admin','manager
 @router.put('/api/projects/{project_id}/members')
 def set_project_members(project_id:int,v:MembersIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     """Replace the list of staff assigned to a project (Admin only, audited)."""
-    p=db.get(Project,project_id)
+    p=db.get(Project,project_id,with_for_update=True,populate_existing=True)
     if not p or p.deleted_at:raise HTTPException(404,'Project not found')
     wanted=set(v.user_ids)
     found={u.id:u for u in db.scalars(select(User).where(User.id.in_(wanted or {-1}))).all()}

@@ -30,7 +30,8 @@ _SCHEMA='''CREATE TABLE IF NOT EXISTS ai_calls (
         status TEXT NOT NULL,
         raw_output TEXT,
         error TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        elapsed_ms INTEGER
     )'''
 
 
@@ -43,6 +44,9 @@ def _initialise(p):
         try:
             db.execute('BEGIN IMMEDIATE')
             db.execute(_SCHEMA)
+            columns = {row[1] for row in db.execute('PRAGMA table_info(ai_calls)')}
+            if 'elapsed_ms' not in columns:
+                db.execute('ALTER TABLE ai_calls ADD COLUMN elapsed_ms INTEGER')
             db.commit()
         finally:
             db.close()
@@ -84,32 +88,66 @@ def _micro(amount_usd):
     return int((amount_usd*1_000_000).to_integral_value(rounding=ROUND_CEILING))
 
 
-def model_rates(model):
+def _price(value):
+    try:
+        result = Decimal(str(value))
+        if result.is_finite() and result > 0:
+            return result
+    except InvalidOperation:
+        pass
+    raise RuntimeError('AI price must be a positive finite number')
+
+
+def price_lines():
+    """Additional, independently priced provider/model pairs."""
+    try:
+        prices = json.loads(os.getenv('STUDIOOS_MODEL_RATES', '{}'))
+    except ValueError:
+        raise RuntimeError('The additional AI price list is invalid') from None
+    if not isinstance(prices, dict):
+        raise RuntimeError('The additional AI price list is invalid')
+    return prices
+
+
+def model_prices(provider, model):
+    extra = price_lines().get(f'{provider}:{model}')
+    if extra is not None:
+        if not isinstance(extra, dict) or not {'input', 'output'} <= extra.keys():
+            raise RuntimeError('AI pricing must include input and output rates for the selected model')
+        return {key: _price(value) for key, value in extra.items() if key in ('input', 'output', 'cache_read', 'cache_write')}
     priced=os.environ.get('STUDIOOS_RATE_MODEL','').strip()
     if priced!=model:
         raise RuntimeError('AI pricing must be explicitly configured for the exact selected model; refused to call')
-    return _positive_decimal('STUDIOOS_INPUT_USD_PER_1M'),_positive_decimal('STUDIOOS_OUTPUT_USD_PER_1M')
+    return {'input': _positive_decimal('STUDIOOS_INPUT_USD_PER_1M'),
+            'output': _positive_decimal('STUDIOOS_OUTPUT_USD_PER_1M')}
+
+
+def model_rates(model):
+    prices = model_prices('', model)
+    return prices['input'], prices['output']
 
 
 def _day():return datetime.now(timezone.utc).date().isoformat()
 
 
-def reserve(provider,model,request_text,max_output_tokens):
+def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=False):
     """Reserve a deliberately pessimistic model-call cost BEFORE sending any request.
 
     Byte count is a conservative surrogate for text tokens plus a protocol buffer;
-    request is restricted to text-only, no tools, no images, no browsing.
+    request is restricted to text, including responses from approved read-only tools.
     """
-    rates=model_rates(model)
+    rates = model_prices(provider, model)
     max_bytes=int(os.environ.get('STUDIOOS_MAX_PROMPT_BYTES','30000'))
     request_bytes=len(request_text.encode('utf-8'))
     if request_bytes>max_bytes:raise RuntimeError('AI request exceeds configured text-only byte limit')
     if max_output_tokens>int(os.environ.get('STUDIOOS_MAX_OUTPUT_TOKENS','1800')):
         raise RuntimeError('AI output limit exceeds authorized limit')
     # Every token consumes at least one byte when encoded for plain text, plus
-    # protocol framing. No tool/image calls are permitted.
+    # protocol framing. Cache reads cannot reduce the reservation.
     worst_input=request_bytes+1024
-    reserve_micro=_micro((Decimal(worst_input)*rates[0]+Decimal(max_output_tokens)*rates[1])/1_000_000)
+    high_input = max(rates['input'], rates.get('cache_read', rates['input']),
+                     rates.get('cache_write', rates['input']) if cache_allowed else rates['input'])
+    reserve_micro=_micro((Decimal(worst_input)*high_input+Decimal(max_output_tokens)*rates['output'])/1_000_000)
     cap_micro=_micro(_positive_decimal('STUDIOOS_DAILY_USD_CAP'))
     return _with_retry(lambda:_reserve_row(provider,model,reserve_micro,cap_micro))
 
@@ -129,24 +167,56 @@ def _reserve_row(provider,model,reserve_micro,cap_micro):
     finally:db.close()
 
 
-def settle(callid,input_tokens,output_tokens,raw_output):
-    return _with_retry(lambda:_settle(callid,input_tokens,output_tokens,raw_output))
+def _audio_cost(seconds):
+    # Groq bills at least 10 seconds and the plan reserves whole seconds.
+    rounded = max(10, math.ceil(seconds))
+    return _micro(Decimal(rounded) * _positive_decimal('STUDIOOS_WHISPER_USD_PER_HOUR') / 3600)
 
 
-def _settle(callid,input_tokens,output_tokens,raw_output):
+def reserve_audio(provider, model, seconds):
+    cap = _micro(_positive_decimal('STUDIOOS_DAILY_USD_CAP'))
+    return _with_retry(lambda: _reserve_row(provider, model, _audio_cost(seconds), cap))
+
+
+def settle_audio(callid, seconds):
+    return _with_retry(lambda: _settle_cost(callid, None, None, '', audio_seconds=seconds))
+
+
+def settle(callid,input_tokens,output_tokens,raw_output, *, cache_read=0, cache_write=0):
+    return _with_retry(lambda: _settle_cost(callid, input_tokens, output_tokens, raw_output,
+                                          cache_read=cache_read, cache_write=cache_write))
+
+
+def _elapsed(created):
+    return max(0, round((datetime.now(timezone.utc) - datetime.fromisoformat(created)).total_seconds() * 1000))
+
+
+def _settle_cost(callid, input_tokens, output_tokens, raw_output, *, audio_seconds=None, cache_read=0, cache_write=0):
     db=_db()
     try:
         db.execute('BEGIN IMMEDIATE')
-        old=db.execute('SELECT model,reserved_micro FROM ai_calls WHERE id=?',(callid,)).fetchone()
+        old=db.execute('SELECT provider,model,reserved_micro,created_at FROM ai_calls WHERE id=?',(callid,)).fetchone()
         if old is None:raise RuntimeError('Missing usage reservation')
-        rates=model_rates(old[0])
-        actual=_micro((Decimal(input_tokens)*rates[0]+Decimal(output_tokens)*rates[1])/1_000_000)
+        provider, model, reserved, created = old
+        if audio_seconds is None:
+            rates = model_prices(provider, model)
+            if cache_write and 'cache_write' not in rates:
+                raise RuntimeError('AI cache write usage was not priced; retained the full reservation')
+            regular = input_tokens - cache_read - cache_write
+            cost = (Decimal(regular) * rates['input']
+                    + Decimal(cache_read) * rates.get('cache_read', rates['input'])
+                    + Decimal(cache_write) * rates.get('cache_write', rates['input'])
+                    + Decimal(output_tokens) * rates['output'])
+            actual = _micro(cost / 1_000_000)
+        else:
+            actual = _audio_cost(audio_seconds)
         # Retain the larger authorization if usage unexpectedly exceeds reserve;
         # flag this clearly for operator inspection.
-        db.execute('UPDATE ai_calls SET charged_micro=?, reserved_micro=?, input_tokens=?, output_tokens=?, status=?,raw_output=? WHERE id=?',
-           (actual,max(old[1],actual),input_tokens,output_tokens,'over_reservation' if actual>old[1] else 'settled',raw_output[:25000],callid))
+        db.execute('UPDATE ai_calls SET charged_micro=?, reserved_micro=?, input_tokens=?, output_tokens=?, status=?,raw_output=?,elapsed_ms=? WHERE id=?',
+           (actual,max(reserved,actual),input_tokens,output_tokens,'over_reservation' if actual>reserved else 'settled',
+            raw_output[:25000],_elapsed(created),callid))
         db.commit()
-        if actual>old[1]:raise RuntimeError('Provider reported usage above preauthorized cost; investigate price/configuration')
+        if actual>reserved:raise RuntimeError('Provider reported usage above preauthorized cost; investigate price/configuration')
     except Exception:
         db.rollback();raise
     finally:db.close()
@@ -161,7 +231,10 @@ def _fail_closed(callid,error):
     db=_db()
     try:
         db.execute('BEGIN IMMEDIATE')
-        db.execute('UPDATE ai_calls SET status=?,error=? WHERE id=? AND status=?',('unknown_billing',str(error)[:300],callid,'reserved'))
+        created=db.execute('SELECT created_at FROM ai_calls WHERE id=? AND status=?',(callid,'reserved')).fetchone()
+        if created:
+            db.execute('UPDATE ai_calls SET status=?,error=?,elapsed_ms=? WHERE id=? AND status=?',
+                       ('unknown_billing',str(error)[:300],_elapsed(created[0]),callid,'reserved'))
         db.commit()
     finally:db.close()
 
@@ -182,3 +255,18 @@ def usage_totals():
         values=db.execute('SELECT COUNT(*),COALESCE(SUM(charged_micro),0),COALESCE(SUM(reserved_micro),0),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0) FROM ai_calls WHERE day=?',(_day(),)).fetchone()
         return {'calls':values[0],'reported_cost_usd':values[1]/1e6,'reserved_usd':values[2]/1e6,'input_tokens':values[3],'output_tokens':values[4]}
     finally:db.close()
+
+
+def usage_report(since):
+    """Aggregate spend and latency without returning requests, outputs or errors."""
+    db = _db()
+    try:
+        rows = db.execute('''SELECT provider,model,COUNT(*),SUM(charged_micro),SUM(reserved_micro),
+                                    SUM(CASE WHEN elapsed_ms >= 5000 THEN 1 ELSE 0 END),
+                                    SUM(CASE WHEN status IN ('unknown_billing','over_reservation') THEN 1 ELSE 0 END)
+                             FROM ai_calls WHERE day >= ?
+                             GROUP BY provider,model ORDER BY SUM(charged_micro) DESC, provider, model''', (since,))
+        keys = ('provider','model','calls','charged_micro','reserved_micro','slow','needs_review')
+        return [dict(zip(keys, row)) for row in rows]
+    finally:
+        db.close()

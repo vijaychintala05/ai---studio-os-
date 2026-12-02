@@ -39,6 +39,7 @@ def ai(admin, monkeypatch, tmp_path):
                         'STUDIOOS_RATE_MODEL': MODEL, 'STUDIOOS_INPUT_USD_PER_1M': '0.15',
                         'STUDIOOS_OUTPUT_USD_PER_1M': '0.60', 'STUDIOOS_DAILY_USD_CAP': '5.00',
                         'STUDIOOS_CHAT_CONVERSATION': 'true',
+                        'STUDIOOS_CHAT_TOOLS': 'false',  # Exercise the single-call fallback with these recordings.
                         'STUDIOOS_AI_USAGE_DB': str(tmp_path / 'usage.sqlite3')}.items():
         monkeypatch.setenv(name, value)
     for name in ('GROQ_MODEL', 'STUDIOOS_LIVE_TEST_ONLY', 'STUDIOOS_MAX_PROMPT_BYTES'):

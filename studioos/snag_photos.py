@@ -27,7 +27,7 @@ from .security import current_user
 
 router = APIRouter(tags=['Snag photos'])
 
-PHOTO_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
+from .roles import PHOTO_ROLES
 IMAGE_TYPES = ('image/jpeg', 'image/png')
 SLOTS = ('', 'before', 'after')
 PER_SNAG = 20

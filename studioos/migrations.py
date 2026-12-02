@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 74
+LATEST_VERSION = 80
 
 
 def _task_panel_columns(dialect: str) -> dict[str, str]:
@@ -150,7 +150,8 @@ def _apply_migrations(engine, connection=None):
     missing_tables=expected-existing
     needed_columns={
         'costs':{'status'},'payments':{'status','idempotency_key'},
-        'chat_sessions':{'user_id'}, 'settings':{'value_text'},
+        'chat_sessions':{'user_id', 'memory_scope_hash', 'memory_forgotten'}, 'settings':{'value_text'},
+        'chat_messages': {'memory_words'},
         'approval_ticket_items':{'decided_at','last_edited_by'},
         'ai_corrections':{'project_id'},
         'users':{'totp_pending_session_hash'},
@@ -198,6 +199,9 @@ def _apply_migrations(engine, connection=None):
         add_column('payments','status',"VARCHAR(20) NOT NULL DEFAULT 'approved'")
         add_column('payments','idempotency_key','VARCHAR(100)')
         add_column('chat_sessions','user_id','INTEGER')
+        add_column('chat_sessions', 'memory_scope_hash', 'VARCHAR(64)')
+        add_column('chat_sessions', 'memory_forgotten', 'BOOLEAN NOT NULL DEFAULT false')
+        add_column('chat_messages', 'memory_words', 'TEXT')
         if engine.dialect.name=='sqlite':
             conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS ux_payment_idempotency ON payments(idempotency_key)'))
         elif engine.dialect.name=='postgresql':
@@ -472,11 +476,31 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 73, 'Passkeys (WebAuthn): passkeys, challenges, enrolment links', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=73)"))
-        # v74: personal tasks (nullable project_id), task types, planning, review & system fields.
+        # Base.metadata.create_all adds both chat control tables on fresh installs and upgrades.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 74, 'Chat reply ratings and revision links', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=74)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 75, 'Server-verified figures for chat replies', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=75)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 76, 'Permission-scoped chat memory and forget control', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=76)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 77, 'Per-person chat alert preferences', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=77)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 78, 'Redacted user words for chat memory', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=78)"))
+        # Base.metadata.create_all adds the hashed, one-time chat card token table.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 79, 'One-time chat card action tokens and task comments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=79)"))
+        # v80: personal tasks (nullable project_id), task types, planning, review & system fields.
         _apply_v72_tasks(conn, engine.dialect.name, add_column)
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 74, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=74)"))
+                          "SELECT 80, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=80)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 
