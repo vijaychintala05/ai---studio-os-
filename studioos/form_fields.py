@@ -58,12 +58,14 @@ _CORE_FIELDS = {
 
 
 def form_specs(db):
+    from .security import passwordless
     """Define controls once for typed forms and the review editor."""
     choices = {'project_type': PROJECT_TYPES, 'priority': PRIORITIES}
     result = {}
     for form, fields in _FORMS.items():
         core = [{'name': name, 'label': label, 'type': kind, 'required': required, 'locked': required}
-                for name, label, kind, required in _CORE_FIELDS[form]]
+                for name, label, kind, required in _CORE_FIELDS[form]
+                if not (name == 'password' and passwordless())]   # passwords off: a one-time sign-in link is made instead
         extras = []
         for name, (label, kind, length) in fields.items():
             field = {'name': name, 'label': label, 'type': kind, 'maxlength': length,

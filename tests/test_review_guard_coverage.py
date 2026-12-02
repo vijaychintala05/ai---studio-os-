@@ -16,7 +16,7 @@ OPERATIONAL_TABLES = {
     'connector_tokens', 'context_summaries', 'improve_suggestions', 'intake_items',
     'job_runs', 'login_attempts', 'login_sessions', 'mcp_calls', 'new_type_inbox',
     'schema_migrations', 'settings', 'summary_deliveries', 'time_timers', 'users',
-    'write_journal',
+    'write_journal', 'passkeys', 'passkey_challenges', 'enrolment_links',
 }
 
 

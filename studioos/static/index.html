@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/static/nav.css" />
   <link rel="stylesheet" href="/static/sense.css" />
   <link rel="stylesheet" href="/static/expenseform.css" />
+  <link rel="stylesheet" href="/static/docpreview.css" />
   <link rel="stylesheet" href="/static/taskpanel.css" />
   <link rel="stylesheet" href="/static/projectpanel.css" />
 </head>
@@ -33,13 +34,35 @@
         <circle cx="182.4" cy="185.2" r="1.8" fill="#D7923C" />
         <circle cx="292.9" cy="185.2" r="1.8" fill="#84A19C" />
       </svg>
-      <h1>Welcome to StudioOS</h1><p>Sign in to your studio's private command centre.</p>
+      <h1 id="authTitle">Welcome to StudioOS</h1><p id="authIntro">Sign in to your studio's private command centre.</p>
       <form id="loginForm" autocomplete="on">
         <label for="loginUsername">Username</label><input id="loginUsername" name="username" type="text" autocomplete="username" required autofocus placeholder="admin" />
         <label for="loginPassword">Password</label><input id="loginPassword" name="password" type="password" autocomplete="current-password" required placeholder="Your private password" />
         <div id="otpField" hidden><label for="loginOtp">Two-factor code</label><input id="loginOtp" name="otp" type="text" autocomplete="one-time-code" maxlength="40" placeholder="6-digit code, or a recovery code" /></div>
         <div class="auth-error" id="loginError" role="alert"></div>
         <button type="submit" class="btn btn-primary auth-submit">Sign in securely <span>→</span></button>
+        <button type="button" class="btn btn-secondary" id="passkeyLogin" hidden>Sign in with a passkey</button>
+        <button type="button" class="btn btn-secondary" id="forgotOpen">Forgot password?</button>
+      </form>
+      <form id="setupForm" autocomplete="on" hidden>
+        <label for="setupCode">Setup code</label><input id="setupCode" name="setup_code" type="password" autocomplete="off" required />
+        <label for="setupName">Your name</label><input id="setupName" name="display_name" type="text" autocomplete="name" minlength="2" maxlength="150" required />
+        <label for="setupUsername">Choose a username (letters, numbers, . _ -)</label><input id="setupUsername" name="username" type="text" autocomplete="username" minlength="3" maxlength="100" pattern="[a-zA-Z0-9_.\-]+" required />
+        <label for="setupPassword">Choose a password (12+ characters)</label><input id="setupPassword" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
+        <label for="setupRepeat">Type the password again</label><input id="setupRepeat" name="repeat" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
+        <div class="auth-error" id="setupError" role="alert"></div>
+        <button type="submit" class="btn btn-primary auth-submit">Create my account <span>→</span></button>
+      </form>
+      <form id="forgotForm" autocomplete="on" hidden>
+        <label for="forgotUsername">Username</label><input id="forgotUsername" name="username" type="text" autocomplete="username" minlength="3" maxlength="100" required />
+        <label for="forgotCode">6-digit code from your phone</label><input id="forgotCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="10" required />
+        <label for="forgotRecovery">One saved recovery code</label><input id="forgotRecovery" name="recovery_code" type="text" autocomplete="off" minlength="6" maxlength="40" required />
+        <label for="forgotPassword">New password (12+ characters)</label><input id="forgotPassword" name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
+        <label for="forgotRepeat">Type the new password again</label><input id="forgotRepeat" name="repeat" type="password" autocomplete="new-password" minlength="12" maxlength="200" required />
+        <p>Never turned on two-factor login? Ask the owner to reset your password.</p>
+        <div class="auth-error" id="forgotError" role="alert"></div>
+        <button type="submit" class="btn btn-primary auth-submit">Set new password <span>→</span></button>
+        <button type="button" class="btn btn-secondary" id="forgotBack">Back to sign in</button>
       </form>
       <div class="auth-foot">SENSE STUDIOS · StudioOS · Your project records stay on your own server</div>
     </div>
@@ -126,6 +149,8 @@
   </aside>
   <script src="/static/interaction.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/passkey_codec.js"></script>
+  <script src="/static/passkey.js"></script>
   <script src="/static/forms.js"></script>
   <script src="/static/taskpanel.js"></script>
   <script src="/static/projectpanel.js"></script>
@@ -153,6 +178,9 @@
   <script src="/static/period.js"></script>
   <script src="/static/taxrules.js"></script>
   <script src="/static/approvalrules.js"></script>
+  <script src="/static/pdflook.js"></script>
+  <script src="/static/monthend.js"></script>
+  <script src="/static/docpreview.js"></script>
   <script src="/static/timework.js"></script>
   <script src="/static/findetail.js"></script>
   <script src="/static/tryout.js"></script>
@@ -169,5 +197,6 @@
   <script src="/static/nav.js"></script>
   <script src="/static/sense_ux.js"></script>
   <script src="/static/gapquick.js"></script>
+  <script src="/static/work_mgmt.js"></script>
 </body>
 </html>

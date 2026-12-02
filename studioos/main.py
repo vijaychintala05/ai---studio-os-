@@ -71,6 +71,8 @@ async def lifespan(_app):
         if problems:
             raise RuntimeError('StudioOS will not start with live data until these are fixed:\n - '+'\n - '.join(problems))
     ensure_admin()
+    from .passkey_readiness import ensure_ready_at_start
+    ensure_ready_at_start()   # refuses STUDIOOS_PASSWORDLESS=true until everyone has passkeys (PASSKEY_PLAN.md)
     # v0.9.0: after every upgrade, check the waiting area against the built record
     # types and draft whatever can now be added. Drafts still need approval.
     try:
@@ -127,6 +129,8 @@ from .books_routes import router as books_router   # Books home and the Party pa
 app.include_router(books_router)
 from .sales_routes import router as sales_router   # M3: Quotes, Invoices, Receipts, Credit/Debit Notes
 app.include_router(sales_router)
+from .pdf_routes import router as pdf_branding_router   # how PDFs look + payment history toggle
+app.include_router(pdf_branding_router)
 from .viewspec_routes import router as viewspec_router   # UI-1: stored views, versions, dry-run check
 app.include_router(viewspec_router)
 from .project_page import router as project_page_router   # one project's home: sections by role
@@ -324,7 +328,7 @@ async def secure_api(request:Request, call_next):
     elif environment()=='production' and request.url.path in ('/docs','/docs/oauth2-redirect','/redoc','/openapi.json'):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
-    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/intake/whatsapp'):
+    if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify'):
         try:
             with SessionLocal() as db:
                 user,_=session_from_request(request,db)
@@ -1018,7 +1022,7 @@ app.include_router(documents_router)
 from .money_routes import approvals_router   # money routes moved out of main.py (split step 4)
 app.include_router(approvals_router)
 
-PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY"}
+PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY","groq":"GROQ_API_KEY"}
 
 @app.get('/api/settings')
 def get_settings(db:Session=Depends(get_db)):
@@ -1048,7 +1052,7 @@ def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=D
 def configure_provider(v:ProviderConfigIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .providers import save_provider_config
     if v.provider not in PROVIDER_KEYS or v.provider=='demo':
-        raise HTTPException(400,'Choose OpenAI, Claude, or Gemini.')
+        raise HTTPException(400,'Choose OpenAI, Claude, Gemini, or Groq.')
     try:
         st=save_provider_config(db,v.provider,v.api_key,v.model)
     except ValueError as err:
@@ -1065,7 +1069,7 @@ def configure_provider(v:ProviderConfigIn,user:User=Depends(permit('admin')),db:
 def disconnect_provider(provider:str,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .providers import clear_provider_config
     if provider not in PROVIDER_KEYS or provider=='demo':
-        raise HTTPException(400,'Choose OpenAI, Claude, or Gemini.')
+        raise HTTPException(400,'Choose OpenAI, Claude, Gemini, or Groq.')
     st=clear_provider_config(db,provider)
     cur=db.get(Config,'provider')
     if cur and cur.value==provider and not st['configured']:
@@ -1275,9 +1279,12 @@ def handle_query(intent,data,db,user=None):
         return f"{a['projects']} projects; {a['open_tasks']} open tasks; {a['budget_alerts']} projects have known costs above approved budgets; total approved budgets {_fmt_inr(a['total_budget'])}; incurred costs {_fmt_inr(a['costs']['actual'])}; purchase commitments {_fmt_inr(a['costs']['commitments'])}."
     return 'I can help create projects and tasks, record expenses or purchases, and answer budget and activity questions.'
 
+LINKS_MARK='\nCHAT-LINKS: '
+
 def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
     content=str(reply.get('reply',''))
+    if reply.get('links'):content+=LINKS_MARK+json.dumps(reply['links'],separators=(',',':'))   # kept so a reopened conversation still shows the buttons
     if reply.get('proposal'):content+='\nPROPOSED ACTION: '+str(reply['proposal'])
     db.add(ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content))
     db.flush()
@@ -1306,7 +1313,12 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         from . import chart_card, graph_card
         ask+=chart_card.asks(db,card['items'])
         ask+=graph_card.asks(db,card['items'],user)
-    return {'messages':[{'id':m.id,'speaker':m.speaker,'content':m.content,'created_at':m.created_at.isoformat(),
+    def split_links(content):
+        text,_,tail=content.partition(LINKS_MARK)
+        try:return text,(json.loads(tail) if tail else [])
+        except ValueError:return text,[]
+    return {'messages':[{'id':m.id,'speaker':m.speaker,'content':split_links(m.content)[0],
+                         'links':split_links(m.content)[1],'created_at':m.created_at.isoformat(),
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
             'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
             'full_original_history_preserved':True,
@@ -1329,7 +1341,7 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None):
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -1339,6 +1351,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
         obj['ticket_id']=ticket.id
         obj['preview']=ticket_view(db, db.get(User, session.user_id), ticket)
     if item:obj['item_id']=item.id
+    if links:obj['links']=links
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
     user=db.get(User,session.user_id)
@@ -1452,6 +1465,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         session=ChatSession(id=sid,user_id=user.id,pending=None);db.add(session);db.flush()
     msg=v.message.strip()
     if not msg:raise HTTPException(400,'Empty message')
+    from .chat_actions import secret_reply
+    refused=secret_reply(user,msg)
+    if refused is not None:
+        db.rollback()    # chat history is permanent and chained, so a message holding a secret is answered but never stored
+        return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
     if v.project_id is not None:
         # The scope strip: a message that names no project is understood as being about the project in view. The person may only
@@ -1511,6 +1529,21 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             text = ('Review the original and corrected amounts. Approval reverses the original expense and posts the replacement.'
                     if kind == 'finance_correct_expense' else 'Draft ready for review. Nothing has been posted.')
             return _preview_reply(db, session, text, item=item, questions=questions)
+        from .chat_actions import chat_action_reply
+        action=chat_action_reply(db,user,msg,original.id)
+        if isinstance(action,dict):
+            return _preview_reply(db,session,action['text'],links=action['links'],questions=action.get('questions'))
+        if action is not None:
+            kind,data,questions,said=action
+            authorize_intent(user,kind)
+            check_proposal_access(db,user,kind,data)
+            try:
+                _,item=add_proposal(db,session,kind,data,original.id,provider='rules')
+            except ValueError as error:
+                db.rollback()
+                return _preview_reply(db,session,str(error))
+            db.commit()
+            return _preview_reply(db,session,said,item=item)
         from . import chart_card
         drafted=chart_card.chat_turn(db,session,user,original,msg)
         if drafted is not None:
@@ -1624,13 +1657,39 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
             ontology = build_ai_context(db, user, allowed)
-            extracted = extract(msg, projects, provider,
+            from . import chat_converse
+            records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
+            extracted = extract(msg, projects, provider, records=records,
                                 context=context_for_model(db, sid) if finance and allowed is None else None,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
                                 ontology=ontology)
     except Exception as error:
         return _preview_reply(db,session,f'AI provider error: {str(error)[:300]}. No business record changed.')
     intent=extracted.get('intent','unknown')
+    if intent == 'answer':
+        from . import chat_converse
+        if not chat_converse.enabled():
+            return _preview_reply(db, session, 'I could not turn that into a StudioOS action. No business record changed.')
+        return _preview_reply(db, session, str(extracted.get('reply') or '') + chat_converse.NOTE)
+    if intent == 'chat_action' or extracted.get('action'):
+        from .chat_actions import run_ai_action
+        ai_action = run_ai_action(
+            db, user, extracted.get('action') or '',
+            extracted.get('fields') if isinstance(extracted.get('fields'), dict) else (extracted.get('data') or {}),
+            original.id,
+        )
+        if isinstance(ai_action, dict):
+            return _preview_reply(db, session, ai_action['text'], links=ai_action.get('links'), questions=ai_action.get('questions'))
+        kind, data, questions, said = ai_action
+        authorize_intent(user, kind)
+        check_proposal_access(db, user, kind, data)
+        try:
+            _, item = add_proposal(db, session, kind, data, original.id, provider=provider)
+        except ValueError as error:
+            db.rollback()
+            return _preview_reply(db, session, str(error))
+        db.commit()
+        return _preview_reply(db, session, said, item=item, questions=questions)
     from .new_types import unmatched_business_information
     if unmatched_business_information(intent,extracted.get('data') or {},original.content,db):
         parked=park_new_type(db,session,user,original,original.content)
@@ -2877,3 +2936,11 @@ from .client_portal_conversations import router as client_portal_conversations_r
 app.include_router(client_portal_conversations_router)
 from .client_portal_staff import router as client_portal_staff_router
 app.include_router(client_portal_staff_router)
+from .work_mgmt_routes import router as work_mgmt_router  # noqa: E402
+app.include_router(work_mgmt_router)
+from .passkey_routes import router as passkey_router
+app.include_router(passkey_router)
+from .passkey_enrol_routes import router as passkey_enrol_router
+app.include_router(passkey_enrol_router)
+from .client_passkey_routes import router as client_passkey_router
+app.include_router(client_passkey_router)

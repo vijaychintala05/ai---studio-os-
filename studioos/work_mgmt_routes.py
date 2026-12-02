@@ -1,0 +1,602 @@
+"""Work Management Suite routes: milestones/schedule, team capacity, drawing revision register
+(with send-for-revision person selector), RFIs & submittals, BOQ quantity progress, task due-date filter & CSV export,
+and leave/holiday requests.
+
+All queries respect visible_project_ids / can_access_project. Money is integer paise.
+"""
+from __future__ import annotations
+
+import csv
+from datetime import date, timedelta
+from io import StringIO
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .access import can_access_project, visible_project_ids
+from .db import Document, Project, Task, User, add_audit
+from .deps import get_db
+from .security import current_user, permit
+from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
+
+
+router = APIRouter(prefix='/api/work-mgmt', tags=['work-management'])
+
+# ---- Governed Taxonomy Lists (mirrored in ontology_context.py and ONTOLOGY.md) -------------------------------
+MILESTONE_STATUSES = ('planned', 'in_progress', 'done', 'delayed')
+DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site')
+DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
+RFI_KINDS = ('rfi', 'submittal')
+RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
+BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
+LEAVE_KINDS = ('leave', 'holiday')
+LEAVE_STATUSES = ('pending', 'approved', 'rejected')
+
+WORK_WRITE_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
+APPROVER_ROLES = ('admin', 'manager')
+
+
+def _require_project(db: Session, user: User, project_id: int) -> Project:
+    proj = db.get(Project, project_id)
+    if proj is None or proj.deleted_at is not None or not can_access_project(db, user, project_id):
+        raise HTTPException(404, 'Project not found or not assigned to your account.')
+    return proj
+
+
+def _iso(value: str | None, label: str) -> str | None:
+    """A date typed as YYYY-MM-DD, or empty."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise HTTPException(422, f'{label} must be a date like 2026-04-30.')
+
+
+def _check_revision_file(db: Session, user: User, project_id: int, document_id: int | None, file_link: str | None) -> tuple[int | None, str | None]:
+    """A revision needs the file it is about: a document of the same project (that the person may see), or a web link to it."""
+    link = (file_link or '').strip()
+    if document_id is None and not link:
+        raise HTTPException(422, 'Tag the drawing file for the revision: pick a project document or paste a link to the file.')
+    if document_id is not None:
+        doc = db.get(Document, document_id)
+        allowed = visible_project_ids(db, user)
+        if doc is None or doc.project_id != project_id or (allowed is not None and doc.project_id not in allowed):
+            raise HTTPException(422, 'The tagged document must be a file of this project.')
+    if link:
+        from urllib.parse import urlsplit
+        parts = urlsplit(link)
+        if parts.scheme not in ('http', 'https') or not parts.netloc or len(link) > 500 or any(c.isspace() for c in link):
+            raise HTTPException(422, 'The file link must be a web address starting with https://.')
+    return document_id, link or None
+
+
+def _user_names(db: Session) -> dict[int, str]:
+    return {u.id: (u.display_name or u.username) for u in db.scalars(select(User))}
+
+
+# ---- Options (projects, active team members for revision dropdown, governed taxonomies) ----------------------
+
+@router.get('/options')
+def work_mgmt_options(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    pq = select(Project).where(Project.deleted_at.is_(None))
+    if allowed is not None:
+        pq = pq.where(Project.id.in_(allowed or {-1}))
+    projects = [{'id': p.id, 'name': p.name, 'stage': p.stage} for p in db.scalars(pq.order_by(Project.name))]
+    # The people list feeds the "send for revision" dropdown, so only people who can use that form get it.
+    people = [
+        {'id': u.id, 'name': u.display_name or u.username, 'role': u.role}
+        for u in db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username))  # noqa: E712
+    ] if user.role in WORK_WRITE_ROLES else []
+    docs = [{'id': x.id, 'name': x.name, 'project_id': x.project_id, 'category': x.category or ''}
+            for x in db.scalars(select(Document).where(Document.project_id.is_not(None)).order_by(Document.id.desc()).limit(500))
+            if allowed is None or x.project_id in allowed]
+    return {
+        'projects': projects,
+        'documents': docs,
+        'people': people,
+        'taxonomy': {
+            'milestone_statuses': list(MILESTONE_STATUSES),
+            'drawing_disciplines': list(DRAWING_DISCIPLINES),
+            'drawing_statuses': list(DRAWING_STATUSES),
+            'rfi_kinds': list(RFI_KINDS),
+            'rfi_statuses': list(RFI_STATUSES),
+            'boq_units': list(BOQ_UNITS),
+            'leave_kinds': list(LEAVE_KINDS),
+            'leave_statuses': list(LEAVE_STATUSES),
+        },
+    }
+
+
+# ---- 1. Project Milestones & Schedule ------------------------------------------------------------------------
+
+class MilestoneIn(BaseModel):
+    project_id: int
+    title: str = Field(min_length=1, max_length=200)
+    phase: str = Field(default='Design', max_length=80)
+    start_date: str | None = Field(default=None, max_length=10)
+    target_date: str | None = Field(default=None, max_length=10)
+    status: str = Field(default='planned')
+    progress_pct: int = Field(default=0, ge=0, le=100)
+    depends_on_id: int | None = None
+
+
+class MilestonePatch(BaseModel):
+    status: str | None = None
+    progress_pct: int | None = Field(default=None, ge=0, le=100)
+    target_date: str | None = Field(default=None, max_length=10)
+
+
+def _milestone_dict(m: ProjectMilestone, pnames: dict[int, str]) -> dict:
+    return {
+        'id': m.id, 'project_id': m.project_id, 'project_name': pnames.get(m.project_id, ''),
+        'title': m.title, 'phase': m.phase, 'start_date': m.start_date, 'target_date': m.target_date,
+        'status': m.status, 'progress_pct': m.progress_pct, 'depends_on_id': m.depends_on_id,
+    }
+
+
+@router.get('/milestones')
+def list_milestones(project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    q = select(ProjectMilestone)
+    if project_id is not None:
+        _require_project(db, user, project_id)
+        q = q.where(ProjectMilestone.project_id == project_id)
+    elif allowed is not None:
+        q = q.where(ProjectMilestone.project_id.in_(allowed or {-1}))
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    rows = list(db.scalars(q.order_by(ProjectMilestone.target_date, ProjectMilestone.id)))
+    return {'milestones': [_milestone_dict(m, pnames) for m in rows]}
+
+
+@router.post('/milestones')
+def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    _require_project(db, user, v.project_id)
+    if v.status not in MILESTONE_STATUSES:
+        raise HTTPException(422, f'Status must be one of: {", ".join(MILESTONE_STATUSES)}')
+    if v.depends_on_id is not None:
+        dep = db.get(ProjectMilestone, v.depends_on_id)
+        if dep is None or dep.project_id != v.project_id:
+            raise HTTPException(422, 'The milestone this depends on must be on the same project.')
+    m = ProjectMilestone(
+        project_id=v.project_id, title=v.title.strip(), phase=v.phase.strip() or 'Design',
+        start_date=_iso(v.start_date, 'Start date'), target_date=_iso(v.target_date, 'Target date'),
+        status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
+    )
+    db.add(m)
+    db.flush()
+    add_audit(db, 'create', 'milestone', m.id, 'Added milestone', actor=user.username)
+    db.commit()
+    db.refresh(m)
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    return {'milestone': _milestone_dict(m, pnames)}
+
+
+@router.patch('/milestones/{milestone_id}')
+def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    m = db.get(ProjectMilestone, milestone_id)
+    if m is None:
+        raise HTTPException(404, 'Milestone not found.')
+    _require_project(db, user, m.project_id)
+    if v.status is not None:
+        if v.status not in MILESTONE_STATUSES:
+            raise HTTPException(422, f'Status must be one of: {", ".join(MILESTONE_STATUSES)}')
+        m.status = v.status
+    if v.progress_pct is not None:
+        m.progress_pct = v.progress_pct
+    if v.target_date is not None:
+        m.target_date = _iso(v.target_date, 'Target date')
+    db.flush()
+    add_audit(db, 'update', 'milestone', m.id, 'Updated milestone', actor=user.username)
+    db.commit()
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    return {'milestone': _milestone_dict(m, pnames)}
+
+
+# ---- 2. Team Capacity Board ----------------------------------------------------------------------------------
+
+@router.get('/capacity')
+def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    tq = select(Task).where(Task.deleted_at.is_(None), Task.status != 'done')
+    if allowed is not None:
+        tq = tq.where(Task.project_id.in_(allowed or {-1}))
+    tasks = list(db.scalars(tq))
+    today_iso = date.today().isoformat()
+    people = list(db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username)))  # noqa: E712
+    board = []
+    for u in people:
+        name = u.display_name or u.username
+        mine = [t for t in tasks if (t.assignee or '').strip().casefold() in (name.casefold(), u.username.casefold())]
+        overdue = sum(1 for t in mine if t.due_date and str(t.due_date) < today_iso)
+        board.append({
+            'user_id': u.id, 'name': name, 'role': u.role,
+            'open_tasks': len(mine), 'overdue_tasks': overdue,
+            'overloaded': len(mine) >= 6 or overdue >= 2,
+        })
+    return {'capacity': board}
+
+
+# ---- 3. Drawing Revision Register (with Send for Revision + Assignee Dropdown) -------------------------------
+
+class DrawingIn(BaseModel):
+    project_id: int
+    drawing_no: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=240)
+    discipline: str = Field(default='Architecture')
+    revision: str = Field(default='R0', max_length=30)
+    status: str = Field(default='draft')
+    send_for_revision: bool = False
+    revision_assignee_id: int | None = None
+    document_id: int | None = None
+    file_link: str | None = Field(default=None, max_length=500)
+    notes: str = Field(default='', max_length=2000)
+
+
+class DrawingPatch(BaseModel):
+    revision: str | None = Field(default=None, max_length=30)
+    status: str | None = None
+    send_for_revision: bool | None = None
+    revision_assignee_id: int | None = None
+    document_id: int | None = None
+    file_link: str | None = Field(default=None, max_length=500)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+def _drawing_dict(d: DrawingRevision, pnames: dict[int, str], unames: dict[int, str]) -> dict:
+    return {
+        'id': d.id, 'project_id': d.project_id, 'project_name': pnames.get(d.project_id, ''),
+        'drawing_no': d.drawing_no, 'title': d.title, 'discipline': d.discipline,
+        'revision': d.revision, 'status': d.status,
+        'send_for_revision': bool(d.send_for_revision),
+        'revision_assignee_id': d.revision_assignee_id,
+        'revision_assignee_name': unames.get(d.revision_assignee_id, '') if d.revision_assignee_id else '',
+        'document_id': d.document_id, 'file_link': d.file_link or '',
+        'file_href': f'/api/documents/{d.document_id}/file' if d.document_id else (d.file_link or ''),
+        'notes': d.notes or '',
+    }
+
+
+@router.get('/drawings')
+def list_drawings(project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    q = select(DrawingRevision)
+    if project_id is not None:
+        _require_project(db, user, project_id)
+        q = q.where(DrawingRevision.project_id == project_id)
+    elif allowed is not None:
+        q = q.where(DrawingRevision.project_id.in_(allowed or {-1}))
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    unames = _user_names(db)
+    rows = list(db.scalars(q.order_by(DrawingRevision.id.desc())))
+    return {'drawings': [_drawing_dict(d, pnames, unames) for d in rows]}
+
+
+@router.post('/drawings')
+def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    _require_project(db, user, v.project_id)
+    if v.discipline not in DRAWING_DISCIPLINES:
+        raise HTTPException(422, f'Discipline must be one of: {", ".join(DRAWING_DISCIPLINES)}')
+    if v.status not in DRAWING_STATUSES:
+        raise HTTPException(422, f'Status must be one of: {", ".join(DRAWING_STATUSES)}')
+    status = v.status
+    assignee_id = v.revision_assignee_id
+    if v.send_for_revision:
+        if not assignee_id:
+            raise HTTPException(422, 'Please select a person when "Send for revision" is ticked.')
+        target = db.get(User, assignee_id)
+        if target is None or not target.active:
+            raise HTTPException(422, 'Selected person for revision is not an active user.')
+        status = 'revision_requested'
+    else:
+        assignee_id = None
+    doc_id, link = (None, None)
+    if v.send_for_revision or v.document_id is not None or (v.file_link or '').strip():
+        doc_id, link = _check_revision_file(db, user, v.project_id, v.document_id, v.file_link)
+    d = DrawingRevision(
+        project_id=v.project_id, drawing_no=v.drawing_no.strip(), title=v.title.strip(),
+        discipline=v.discipline, revision=v.revision.strip() or 'R0', status=status,
+        send_for_revision=bool(v.send_for_revision), revision_assignee_id=assignee_id,
+        document_id=doc_id, file_link=link, notes=v.notes.strip(), created_by=user.id,
+    )
+    db.add(d)
+    db.flush()
+    add_audit(db, 'create', 'drawing', d.id, 'Added drawing', actor=user.username)
+    db.commit()
+    db.refresh(d)
+    return {'drawing': _drawing_dict(d, {p.id: p.name for p in db.scalars(select(Project))}, _user_names(db))}
+
+
+@router.patch('/drawings/{drawing_id}')
+def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    d = db.get(DrawingRevision, drawing_id)
+    if d is None:
+        raise HTTPException(404, 'Drawing not found.')
+    _require_project(db, user, d.project_id)
+    if v.revision is not None:
+        d.revision = v.revision.strip() or d.revision
+    if v.status is not None:
+        if v.status not in DRAWING_STATUSES:
+            raise HTTPException(422, f'Status must be one of: {", ".join(DRAWING_STATUSES)}')
+        d.status = v.status
+    if v.document_id is not None or v.file_link is not None:
+        d.document_id, d.file_link = (None, None) if (v.document_id is None and not (v.file_link or '').strip()) \
+            else _check_revision_file(db, user, d.project_id, v.document_id, v.file_link)
+    if v.send_for_revision is not None:
+        d.send_for_revision = bool(v.send_for_revision)
+        if d.send_for_revision:
+            if not d.document_id and not d.file_link:
+                raise HTTPException(422, 'Tag the drawing file for the revision: pick a project document or paste a link to the file.')
+            aid = v.revision_assignee_id if v.revision_assignee_id is not None else d.revision_assignee_id
+            if not aid:
+                raise HTTPException(422, 'Please select a person when "Send for revision" is ticked.')
+            target = db.get(User, aid)
+            if target is None or not target.active:
+                raise HTTPException(422, 'Selected person for revision is not an active user.')
+            d.revision_assignee_id = aid
+            d.status = 'revision_requested'
+        else:
+            d.revision_assignee_id = None
+    elif v.revision_assignee_id is not None and d.send_for_revision:
+        target = db.get(User, v.revision_assignee_id)
+        if target is None or not target.active:
+            raise HTTPException(422, 'Selected person for revision is not an active user.')
+        d.revision_assignee_id = v.revision_assignee_id
+    if v.notes is not None:
+        d.notes = v.notes.strip()
+    db.flush()
+    add_audit(db, 'update', 'drawing', d.id, 'Updated drawing', actor=user.username)
+    db.commit()
+    return {'drawing': _drawing_dict(d, {p.id: p.name for p in db.scalars(select(Project))}, _user_names(db))}
+
+
+# ---- 4. RFIs & Submittals ------------------------------------------------------------------------------------
+
+class RfiIn(BaseModel):
+    project_id: int
+    rfi_no: str = Field(min_length=1, max_length=80)
+    kind: str = Field(default='rfi')
+    title: str = Field(min_length=1, max_length=240)
+    due_date: str | None = Field(default=None, max_length=10)
+    response: str = Field(default='', max_length=2000)
+
+
+class RfiPatch(BaseModel):
+    status: str | None = None
+    response: str | None = Field(default=None, max_length=2000)
+
+
+@router.get('/rfis')
+def list_rfis(project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    q = select(ProjectRfi)
+    if project_id is not None:
+        _require_project(db, user, project_id)
+        q = q.where(ProjectRfi.project_id == project_id)
+    elif allowed is not None:
+        q = q.where(ProjectRfi.project_id.in_(allowed or {-1}))
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    rows = list(db.scalars(q.order_by(ProjectRfi.id.desc())))
+    return {'rfis': [
+        {'id': r.id, 'project_id': r.project_id, 'project_name': pnames.get(r.project_id, ''),
+         'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status,
+         'due_date': r.due_date, 'response': r.response or ''}
+        for r in rows
+    ]}
+
+
+@router.post('/rfis')
+def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    _require_project(db, user, v.project_id)
+    if v.kind not in RFI_KINDS:
+        raise HTTPException(422, f'Kind must be one of: {", ".join(RFI_KINDS)}')
+    r = ProjectRfi(
+        project_id=v.project_id, rfi_no=v.rfi_no.strip(), kind=v.kind,
+        title=v.title.strip(), status='open', due_date=_iso(v.due_date, 'Due date'),
+        response=v.response.strip(), created_by=user.id,
+    )
+    db.add(r)
+    db.flush()
+    add_audit(db, 'create', 'rfi', r.id, 'Added RFI or submittal', actor=user.username)
+    db.commit()
+    db.refresh(r)
+    return {'rfi': {'id': r.id, 'project_id': r.project_id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status, 'due_date': r.due_date, 'response': r.response}}
+
+
+@router.patch('/rfis/{rfi_id}')
+def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    r = db.get(ProjectRfi, rfi_id)
+    if r is None:
+        raise HTTPException(404, 'RFI/Submittal not found.')
+    _require_project(db, user, r.project_id)
+    if v.status is not None:
+        if v.status not in RFI_STATUSES:
+            raise HTTPException(422, f'Status must be one of: {", ".join(RFI_STATUSES)}')
+        r.status = v.status
+    if v.response is not None:
+        r.response = v.response.strip()
+    db.flush()
+    add_audit(db, 'update', 'rfi', r.id, 'Updated RFI or submittal', actor=user.username)
+    db.commit()
+    return {'rfi': {'id': r.id, 'status': r.status, 'response': r.response}}
+
+
+# ---- 5. BOQ & Quantity Progress (integer paise) --------------------------------------------------------------
+
+class BoqIn(BaseModel):
+    project_id: int
+    item_code: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=240)
+    unit: str = Field(default='sqft')
+    planned_qty: float = Field(gt=0)
+    completed_qty: float = Field(default=0.0, ge=0)
+    rate_paise: int = Field(default=0, ge=0)
+
+
+class BoqPatch(BaseModel):
+    completed_qty: float = Field(ge=0)
+
+
+@router.get('/boq')
+def list_boq(project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    q = select(BoqItem)
+    if project_id is not None:
+        _require_project(db, user, project_id)
+        q = q.where(BoqItem.project_id == project_id)
+    elif allowed is not None:
+        q = q.where(BoqItem.project_id.in_(allowed or {-1}))
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    rows = list(db.scalars(q.order_by(BoqItem.id.desc())))
+    return {'boq': [
+        {'id': b.id, 'project_id': b.project_id, 'project_name': pnames.get(b.project_id, ''),
+         'item_code': b.item_code, 'description': b.description, 'unit': b.unit,
+         'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty,
+         'pct': round(min(100.0, (b.completed_qty / b.planned_qty) * 100.0), 1) if b.planned_qty else 0.0,
+         'rate_paise': int(b.rate_paise or 0)}
+        for b in rows
+    ]}
+
+
+@router.post('/boq')
+def create_boq(v: BoqIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    _require_project(db, user, v.project_id)
+    if v.unit not in BOQ_UNITS:
+        raise HTTPException(422, f'Unit must be one of: {", ".join(BOQ_UNITS)}')
+    b = BoqItem(
+        project_id=v.project_id, item_code=v.item_code.strip(), description=v.description.strip(),
+        unit=v.unit, planned_qty=v.planned_qty, completed_qty=v.completed_qty,
+        rate_paise=int(v.rate_paise), created_by=user.id,
+    )
+    db.add(b)
+    db.flush()
+    add_audit(db, 'create', 'boq_item', b.id, 'Added BOQ item', actor=user.username)
+    db.commit()
+    db.refresh(b)
+    return {'boq_item': {'id': b.id, 'item_code': b.item_code, 'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty, 'rate_paise': b.rate_paise}}
+
+
+@router.patch('/boq/{item_id}')
+def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    b = db.get(BoqItem, item_id)
+    if b is None:
+        raise HTTPException(404, 'BOQ item not found.')
+    _require_project(db, user, b.project_id)
+    b.completed_qty = v.completed_qty
+    db.flush()
+    add_audit(db, 'update', 'boq_item', b.id, 'Updated BOQ progress', actor=user.username)
+    db.commit()
+    return {'boq_item': {'id': b.id, 'completed_qty': b.completed_qty}}
+
+
+# ---- 6. Tasks Due-Date Filter & CSV Export -------------------------------------------------------------------
+
+@router.get('/tasks')
+def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, le=365),
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = visible_project_ids(db, user)
+    q = select(Task).where(Task.deleted_at.is_(None))
+    if allowed is not None:
+        q = q.where(Task.project_id.in_(allowed or {-1}))
+    rows = list(db.scalars(q.order_by(Task.due_date, Task.id)))
+    if due_within_days is not None:
+        today = date.today()
+        cutoff = (today + timedelta(days=due_within_days)).isoformat()
+        rows = [t for t in rows if t.due_date and str(t.due_date) <= cutoff and t.status != 'done']
+    pnames = {p.id: p.name for p in db.scalars(select(Project))}
+    return {'tasks': [
+        {'id': t.id, 'project_id': t.project_id, 'project_name': pnames.get(t.project_id, ''),
+         'title': t.title, 'assignee': t.assignee or '', 'due_date': str(t.due_date or ''),
+         'status': t.status, 'progress_pct': getattr(t, 'progress_pct', 0)}
+        for t in rows
+    ]}
+
+
+def _csv_safe(value) -> str:
+    """A spreadsheet runs a cell that starts with = + - @ as a formula, so such text gets a leading apostrophe."""
+    text = str(value or '')
+    return "'" + text if text[:1] in ('=', '+', '-', '@', '\t', '\r') else text
+
+
+@router.get('/tasks/export.csv')
+def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=365),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    data = list_filtered_tasks(due_within_days=due_within_days, user=user, db=db)['tasks']
+    buf = StringIO()
+    w = csv.writer(buf)
+    w.writerow(['ID', 'Project', 'Title', 'Assignee', 'Due Date', 'Status'])
+    for t in data:
+        w.writerow([t['id']] + [_csv_safe(t[k]) for k in ('project_name', 'title', 'assignee', 'due_date', 'status')])
+    return Response(
+        content=buf.getvalue(),
+        media_type='text/csv; charset=utf-8',
+        headers={'Content-Disposition': 'attachment; filename="studioos-tasks.csv"'},
+    )
+
+
+# ---- 7. Leave & Holiday Requests -----------------------------------------------------------------------------
+
+class LeaveIn(BaseModel):
+    kind: str = Field(default='leave')
+    from_date: str = Field(min_length=10, max_length=10)
+    to_date: str = Field(min_length=10, max_length=10)
+    reason: str = Field(default='', max_length=500)
+
+
+class LeaveReviewIn(BaseModel):
+    status: str
+
+
+@router.get('/leave')
+def list_leave(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    q = select(LeaveRequest)
+    if user.role not in APPROVER_ROLES:
+        q = q.where(LeaveRequest.user_id == user.id)
+    unames = _user_names(db)
+    rows = list(db.scalars(q.order_by(LeaveRequest.id.desc())))
+    return {'leave': [
+        {'id': r.id, 'user_id': r.user_id, 'user_name': unames.get(r.user_id, ''),
+         'kind': r.kind, 'from_date': r.from_date, 'to_date': r.to_date,
+         'reason': r.reason or '', 'status': r.status}
+        for r in rows
+    ]}
+
+
+@router.post('/leave')
+def create_leave(v: LeaveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if v.kind not in LEAVE_KINDS:
+        raise HTTPException(422, f'Kind must be one of: {", ".join(LEAVE_KINDS)}')
+    first, last = _iso(v.from_date, 'Start date'), _iso(v.to_date, 'End date')
+    if last < first:
+        raise HTTPException(422, 'End date must be on or after start date.')
+    r = LeaveRequest(
+        user_id=user.id, kind=v.kind, from_date=first, to_date=last,
+        reason=v.reason.strip(), status='pending',
+    )
+    db.add(r)
+    db.flush()
+    add_audit(db, 'create', 'leave_request', r.id, 'Requested leave or holiday', actor=user.username)
+    db.commit()
+    db.refresh(r)
+    return {'leave': {'id': r.id, 'kind': r.kind, 'from_date': r.from_date, 'to_date': r.to_date, 'status': r.status}}
+
+
+@router.patch('/leave/{leave_id}')
+def review_leave(leave_id: int, v: LeaveReviewIn, user: User = Depends(permit(*APPROVER_ROLES)), db: Session = Depends(get_db)):
+    r = db.get(LeaveRequest, leave_id)
+    if r is None:
+        raise HTTPException(404, 'Leave request not found.')
+    if v.status not in ('approved', 'rejected'):
+        raise HTTPException(422, 'Status must be approved or rejected.')
+    if r.user_id == user.id and user.role != 'admin':
+        raise HTTPException(403, 'Someone else must review your own leave request.')
+    r.status = v.status
+    r.reviewed_by = user.id
+    db.flush()
+    add_audit(db, 'update', 'leave_request', r.id, 'Reviewed leave request', actor=user.username)
+    db.commit()
+    return {'leave': {'id': r.id, 'status': r.status}}
