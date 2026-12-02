@@ -486,7 +486,13 @@ def get_projects(user:User=Depends(current_user),db:Session=Depends(get_db)):
     projects = [{**project_dict(row), **links[row.id], **form_fields.record_details(row, form_fields.PROJECT_FIELDS)}
                 for row in rows]
     if not include_company:
-        projects = [{k: v for k, v in p.items() if k not in ('budget', 'budget_paise')} for p in projects]
+        projects = [
+            {k: v for k, v in p.items() if k not in (
+                'budget', 'budget_paise', 'approved_budget_paise',
+                'budget_status', 'budget_undecided', 'contract_value_paise', 'contract_status',
+            )}
+            for p in projects
+        ]
     return projects
 
 def _form_session_id(user,kind,request_key):
@@ -547,14 +553,22 @@ def project_form_options(user: User = Depends(permit('admin', 'manager')), db: S
     clients = db.execute(select(Party.id, Party.name).where(
         Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None),
     ).order_by(Party.name, Party.id)).mappings()
+    return {
+        'companies': [dict(row) for row in companies],
+        'clients': [dict(row) for row in clients],
+    }
+
+
+@app.get('/api/projects/progressive-options')
+def project_progressive_options(user: User = Depends(permit('admin', 'manager')), db: Session = Depends(get_db)):
+    base = project_form_options(user=user, db=db)
     managers = [
         {'id': u.id, 'username': u.username, 'display_name': u.display_name or u.username, 'role': u.role}
         for u in db.scalars(select(User).where(User.active.is_(True), User.role != 'viewer').order_by(User.display_name, User.username))
     ]
     next_code, next_cc = project_budget.next_project_code(db)
     return {
-        'companies': [dict(row) for row in companies],
-        'clients': [dict(row) for row in clients],
+        **base,
         'managers': managers,
         'stages': list(project_budget.PROJECT_STAGES),
         'service_types': list(project_budget.SERVICE_TYPES),

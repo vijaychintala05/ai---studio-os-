@@ -13,8 +13,8 @@ PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
     'cost_centre': 'VARCHAR(40)',
     'contract_value_paise': 'BIGINT',
-    'contract_status': "VARCHAR(30) NOT NULL DEFAULT 'not_decided'",
-    'budget_status': "VARCHAR(30) NOT NULL DEFAULT 'not_decided'",
+    'contract_status': "VARCHAR(30) DEFAULT 'not_decided'",
+    'budget_status': "VARCHAR(30) DEFAULT 'not_decided'",
     'approved_budget_paise': 'BIGINT',
     'budget_source_invoice_id': 'INTEGER',
 }
@@ -486,10 +486,11 @@ def _apply_migrations(engine, connection=None):
         for column, sql_type in PROGRESSIVE_PROJECT_COLUMNS.items():
             add_column('projects', column, sql_type)
         conn.execute(text('CREATE INDEX IF NOT EXISTS ix_projects_budget_source_invoice_id ON projects(budget_source_invoice_id)'))
-        conn.execute(text(
-            "UPDATE projects SET approved_budget_paise = budget_paise, budget_status = 'approved' "
-            "WHERE approved_budget_paise IS NULL AND budget_status = 'not_decided' AND budget_paise > 0"
-        ))
+        if 'budget_paise' in {c['name'] for c in inspect(conn).get_columns('projects')}:
+            conn.execute(text(
+                "UPDATE projects SET approved_budget_paise = budget_paise, budget_status = 'approved' "
+                "WHERE approved_budget_paise IS NULL AND (budget_status IS NULL OR budget_status = 'not_decided') AND budget_paise > 0"
+            ))
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 73, 'Progressive project setup, invoice-derived budgets, and budget revision history', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=73)"))

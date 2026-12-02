@@ -206,8 +206,8 @@ function tpRenderPanel() {
         <span class="muted">Quick 10–15s task setup</span>
       </div>
       <div class="field">
-        <label for="tpTitle">Task name <span class="req-star">*</span></label>
-        <input class="form-input" id="tpTitle" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
+        <label for="f-title">Task name <span class="req-star">*</span></label>
+        <input class="form-input" id="f-title" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
       </div>
       <div class="field">
         <label for="tpDesc">Description</label>
@@ -568,7 +568,7 @@ async function openTaskDetailDrawer(taskId) {
           <div class="row-actions">
             ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask AI</button>
-            ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task">Delete</button>` : ''}
+            ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task" aria-label="Delete task">Delete</button>` : ''}
           </div>
         </div>
         ${t.description ? `<p class="tp-drawer-desc">${esc(t.description)}</p>` : ''}
@@ -1475,7 +1475,7 @@ document.addEventListener('click', async e => {
     }
     if (act === 'ask-about-task' && tpState.detailTask) {
       tpState.activeTaskId = tpState.detailTask.id;
-      if (typeof openSenseAskDrawer === 'function') openSenseAskDrawer();
+      if (typeof senseOpenAskDrawer === 'function') senseOpenAskDrawer();
       return;
     }
     if (act === 'post-comment' && id) {

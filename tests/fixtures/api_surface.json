@@ -283,11 +283,33 @@
   "GET /api/system/data-safety",
   "GET /api/projects",
   "GET /api/projects/form-options",
+  "GET /api/projects/progressive-options",
+  "GET /api/projects/controls",
+  "POST /api/projects/controls",
+  "GET /api/projects/{project_id}/budget-options",
+  "POST /api/projects/{project_id}/budget-from-invoice",
   "GET /api/form-fields",
   "POST /api/projects",
   "GET /api/tasks",
+  "GET /api/tasks/form-options",
+  "GET /api/tasks/controls",
+  "POST /api/tasks/controls",
+  "GET /api/tasks/templates",
+  "POST /api/tasks/templates",
+  "DELETE /api/tasks/templates/{template_id}",
+  "GET /api/tasks/reminders",
+  "POST /api/projects/{project_id}/apply-stage-templates",
+  "GET /api/tasks/{task_id}/comments",
+  "POST /api/tasks/{task_id}/comments",
+  "POST /api/tasks/{task_id}/evidence-upload",
+  "GET /api/tasks/{task_id}/evidence/{filename}",
+  "GET /api/tasks/{task_id}",
   "POST /api/tasks",
+  "PATCH /api/tasks/{task_id}",
+  "POST /api/tasks/{task_id}/submit-review",
+  "POST /api/tasks/{task_id}/review-decision",
   "PATCH /api/tasks/{task_id}/complete",
+  "POST /api/tasks/{task_id}/transition",
   "GET /api/site-expenses/options",
   "POST /api/site-expenses",
   "GET /api/costs",
@@ -416,7 +438,7 @@
   "POST /portal-api/login/verify",
   "POST /portal-api/logout"
  ],
- "route_count": 364,
+ "route_count": 390,
  "routes": [
   {
    "dependencies": [],
@@ -3062,6 +3084,31 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "get_project_controls",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "update_project_controls",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager')]"
    ],
@@ -3070,6 +3117,58 @@
     "GET"
    ],
    "path": "/api/projects/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "project_progressive_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/progressive-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+   ],
+   "handler": "apply_project_stage_templates",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/{project_id}/apply-stage-templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "post_project_budget_from_invoice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/{project_id}/budget-from-invoice",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "project_budget_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/{project_id}/budget-options",
    "status_code": null
   },
   {
@@ -3696,7 +3795,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "post_task",
    "methods": [
@@ -3708,14 +3807,214 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_controls",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "post_task_controls",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_form_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_reminders",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/reminders",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_templates",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "post_task_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "delete_task_template",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/tasks/templates/{template_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_detail",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "patch_task",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/tasks/{task_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_comments",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}/comments",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "post_task_comment",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/comments",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "complete_task",
    "methods": [
     "PATCH"
    ],
    "path": "/api/tasks/{task_id}/complete",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "upload_task_evidence",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/evidence-upload",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_evidence",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}/evidence/{filename}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+   ],
+   "handler": "decide_task_review",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/review-decision",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "submit_task_review",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/submit-review",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "transition_task",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/transition",
    "status_code": null
   },
   {
