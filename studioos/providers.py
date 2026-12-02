@@ -525,7 +525,7 @@ GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 
 DEFAULT_MODELS = {
     'openai': 'gpt-4o-mini',
-    'claude': 'claude-sonnet-5-5',
+    'claude': 'claude-haiku-5-5',
     'gemini': 'gemini-3.5-flash',
     'groq': 'openai/gpt-oss-120b',
 }

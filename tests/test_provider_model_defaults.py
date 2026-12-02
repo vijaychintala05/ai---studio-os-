@@ -24,7 +24,7 @@ def test_every_default_is_one_of_the_suggestions_and_names_are_plain():
 
 def test_gemini_and_claude_defaults_are_current():
     assert DEFAULT_MODELS['gemini'] == 'gemini-3.5-flash'
-    assert DEFAULT_MODELS['claude'] == 'claude-sonnet-5-5'
+    assert DEFAULT_MODELS['claude'] == 'claude-haiku-5-5'      # the cheapest current model; the owner chose Haiku only
     assert {'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'} <= set(SUGGESTED_MODELS['claude'])
 
 
