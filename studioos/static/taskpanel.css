@@ -774,15 +774,35 @@ tr[data-record-type="task"]:hover {
 .tp-select,
 .tp-filter-select,
 .tp-move-select {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%2357534a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 9px center;
-  padding-right: 28px;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%2357534a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 10px center !important;
+  background-size: 12px 12px !important;
+  padding-right: 30px !important;
   font-weight: 500;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
+
+.tp-select::-ms-expand,
+.tp-filter-select::-ms-expand,
+.tp-move-select::-ms-expand {
+  display: none;
+}
+
+/* Colour-coded <option> tints for status, priority & task type menus */
+.tp-opt-open { background-color: #f3f2ee; color: #3d3a33; }
+.tp-opt-in_progress { background-color: #fef6e7; color: #8a4f0a; }
+.tp-opt-in_review { background-color: #eaf3f8; color: #18516d; }
+.tp-opt-blocked { background-color: #fdeeed; color: #a11e14; }
+.tp-opt-done { background-color: #edf6ec; color: #24572c; }
+.tp-opt-critical { background-color: #fdeeed; color: #a11e14; }
+.tp-opt-high { background-color: #fef2e6; color: #9a3e08; }
+.tp-opt-medium { background-color: #f8f4e6; color: #6b561c; }
+.tp-opt-low { background-color: #e8f3f0; color: #1f4d44; }
+.tp-opt-personal { background-color: #e8f3f0; color: #1f4d44; }
 
 .tp-select:focus,
 .tp-filter-select:focus,

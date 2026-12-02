@@ -205,14 +205,38 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             assignee=assignee or (matches[0]if len(matches)==1 else name)
             work=work[ask.end():]
         title=re.sub(r'^(?:please\s+)?(?:create\s+(?:personal\s+)?task|add\s+(?:personal\s+)?task|personal\s+task|assign|task\s*:|to do|todo)\s*[:\-]?\s*','',work,flags=re.I)
+        # Extract optional priority, task_type, and #tags from chat wording
+        pm = re.search(r'\bpriority\s*:?\s*(low|medium|high|critical|urgent)\b', title, re.I)
+        prio = pm.group(1).capitalize() if pm else ''
+        if pm: title = (title[:pm.start()] + ' ' + title[pm.end():]).strip()
+        tags = re.findall(r'#([A-Za-z0-9_-]{2,30})', title)
+        if tags: title = re.sub(r'#[A-Za-z0-9_-]{2,30}', ' ', title)
+        detected_type = 'personal' if is_personal else ''
+        if not detected_type:
+            for tkey, pat in (
+                ('working_drawing', r'\bworking\s+drawing\b'),
+                ('visualization_3d', r'\b3d\s+(?:view|render|visualization)\b'),
+                ('site_inspection', r'\bsite\s+inspection\b'),
+                ('site_execution', r'\bsite\s+execution\b'),
+                ('site_snag', r'\bsite\s+snag\b'),
+                ('client_coordination', r'\bclient\s+coordination\b'),
+                ('procurement', r'\bprocurement\b'),
+                ('administrative', r'\badministrative\b'),
+                ('design', r'\bdesign\s+task\b'),
+            ):
+                if re.search(pat, l):
+                    detected_type = tkey
+                    break
         title=re.sub(r'\s+',' ',title).strip(' :;.,-')
         questions=[] if is_personal else ([' or '.join(ambiguous)+'?']if ambiguous else [])
         if dm and not due:questions.append('What is the due date?')
         payload={'project':None if is_personal else project,'title':title,'assignee':assignee,'due_date':due or ''}
         if start_d:payload['start_date']=start_d
-        if is_personal:
-            payload['task_type']='personal'
-            payload['tags']=['personal']
+        if prio:payload['priority']=prio
+        if detected_type:payload['task_type']=detected_type
+        if is_personal and 'personal' not in [t.lower() for t in tags]:
+            tags = ['personal'] + tags
+        if tags:payload['tags']=tags
         return result('create_task',payload,questions=questions,flags_=['date_interpretation_shown']if (due or start_d) else [])
     # Expenses and vendor payments are deliberately not interchangeable.
     if re.search(r'\b(?:paid|bought|purchase|purchased|expense|spent|ordered|gave)\b',l) and amt:

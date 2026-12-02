@@ -10,6 +10,7 @@ Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', edit
 const CX_SAMPLES = [
   {label: 'Log an expense', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
   {label: 'Add a task', fill: 'Add task: ', roles: ['admin', 'manager', 'architect']},
+  {label: 'Personal task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
   {label: 'Site update', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
   {label: 'Show all projects', send: 'Show all projects', roles: ['viewer']},
   {label: "What's pending?", send: 'Show pending tasks'},
@@ -284,7 +285,7 @@ function cxRedundantMissing(flag, item) {
 
 // one sentence that would fill this kind of form, shown under it
 const CX_EDIT_EXAMPLES = {
-  create_project: 'start date 5 December, manager Ravi', create_task: 'due date friday, assigned to Ravi, priority High',
+  create_project: 'start date 5 December, manager Ravi', create_task: 'start date 3 December, due date 8 December, assigned to Ravi, priority High, #flooring',
   record_cost: 'date today, expense account Materials, paid through UPI', record_payment: 'payment date today, paid through cash',
   finance_expense: 'paid through cash, vendor Fictional Tile House, invoice number INV-12',
   finance_po: 'vendor Fictional Tile House, amount 25000, po number PO-12',
@@ -344,7 +345,9 @@ function cxCard(card, asks) {
   else if (reversed) actions = '';
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
-    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}">Approve and save</button>${hasPending ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
+    const taskItem = card.items.find(x => x.item_type === 'create_task' && x.status === 'pending');
+    const fullTaskBtn = taskItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-task-panel" data-prefill="${esc(JSON.stringify(taskItem.after || {}))}">Open full task form</button>` : '';
+    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}">Approve and save</button>${fullTaskBtn}${hasPending ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${cxMissingForm(card, asks)}${actions}</section>`;
 }

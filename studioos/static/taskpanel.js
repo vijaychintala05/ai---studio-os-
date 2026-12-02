@@ -14,42 +14,45 @@ const tpState = {
 };
 
 function tpResetDraft(opts = {}) {
+  const pre = opts.prefill || {};
   const me = state.user?.display_name || state.user?.username || '';
   const canProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
   const hasProjects = Array.isArray(state.projects) && state.projects.length > 0;
-  const startPersonal = Boolean(opts.personal) || !canProject || (!hasProjects && !opts.projectId);
-  const defaultProject = startPersonal ? '' : String(opts.projectId || (state.projects[0]?.id || ''));
+  const startPersonal = Boolean(opts.personal) || pre.task_type === 'personal' || !canProject || (!hasProjects && !opts.projectId && !pre.project_id);
+  const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || (state.projects[0]?.id || ''));
+  const baseTags = Array.isArray(pre.tags) ? [...pre.tags] : [];
+  if (startPersonal && !baseTags.some(t => String(t).toLowerCase() === 'personal')) baseTags.unshift('personal');
   tpState.previewOpen = false;
   tpState.draft = {
     mode: startPersonal ? 'personal' : 'project',
-    title: '',
-    description: '',
-    task_type: startPersonal ? 'personal' : 'general',
+    title: pre.title || '',
+    description: pre.description || '',
+    task_type: startPersonal ? 'personal' : (pre.task_type || 'general'),
     project_id: defaultProject,
-    stage_id: '',
-    assignee: startPersonal ? me : '',
-    collaborators: [],
-    start_date: '',
-    due_date: '',
-    estimated_hours: '',
-    priority: 'Medium',
-    status: 'open',
-    subtasks: [],
-    checklist: [],
+    stage_id: pre.stage_id ? String(pre.stage_id) : '',
+    assignee: pre.assignee || (startPersonal ? me : ''),
+    collaborators: Array.isArray(pre.collaborators) ? [...pre.collaborators] : [],
+    start_date: pre.start_date || '',
+    due_date: pre.due_date || '',
+    estimated_hours: pre.estimated_minutes ? String(Math.round((pre.estimated_minutes / 60) * 10) / 10) : '',
+    priority: pre.priority || 'Medium',
+    status: pre.status || 'open',
+    subtasks: Array.isArray(pre.subtasks) ? [...pre.subtasks] : [],
+    checklist: Array.isArray(pre.checklist) ? [...pre.checklist] : [],
     dependencies: [],
-    review_requirement: 'none',
-    reviewer: '',
-    client_reviewer: '',
-    attachments: [],
-    links: [],
-    tags: startPersonal ? ['personal'] : [],
-    recurring: false,
-    recurrence_frequency: 'weekly',
-    recurrence_interval: 1,
-    recurrence_until: '',
-    reminders: [],
-    visibility: startPersonal ? 'private' : 'project',
-    type_fields: {},
+    review_requirement: pre.review_requirement || 'none',
+    reviewer: pre.reviewer || '',
+    client_reviewer: pre.client_reviewer || '',
+    attachments: Array.isArray(pre.attachments) ? [...pre.attachments] : [],
+    links: Array.isArray(pre.links) ? [...pre.links] : [],
+    tags: baseTags,
+    recurring: Boolean(pre.recurrence),
+    recurrence_frequency: pre.recurrence?.frequency || 'weekly',
+    recurrence_interval: pre.recurrence?.interval || 1,
+    recurrence_until: pre.recurrence?.until || '',
+    reminders: Array.isArray(pre.reminders) ? [...pre.reminders] : [],
+    visibility: pre.visibility || (startPersonal ? 'private' : 'project'),
+    type_fields: pre.type_fields ? {...pre.type_fields} : {},
     suggested_due_date: '',
   };
 }
@@ -504,7 +507,7 @@ async function openTaskDetailDrawer(taskId) {
     const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
     const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
 
-    body.innerHTML = `<div class="tp-detail">
+    const drawerHtml = `<div class="tp-detail">
       ${t.description ? `<p>${esc(t.description)}</p>` : ''}
       <div class="tp-chips">
         ${t.is_personal ? '<span class="tp-chip tp-chip-personal">#personal</span>' : ''}
@@ -546,9 +549,20 @@ async function openTaskDetailDrawer(taskId) {
         ${revRows ? `<div class="tp-list-items">${revRows}</div>` : ''}
       </div>
     </div>`;
-    foot.hidden = true;
-    $('senseDrawerScrim').hidden = false;
-    $('senseDrawer').hidden = false;
+    const drawerTitle = `${t.task_code} · ${t.title}`;
+    const drawerSub = `${t.is_personal ? 'Personal task' : t.project} · ${t.task_type_label} · ${t.priority}`;
+    if (typeof openSenseDrawer === 'function') {
+      openSenseDrawer(drawerTitle, drawerSub, drawerHtml, '', 'task-detail');
+    } else {
+      $('senseDrawerTitle').textContent = drawerTitle;
+      $('senseDrawerSub').textContent = drawerSub;
+      body.innerHTML = drawerHtml;
+      foot.hidden = true;
+      $('senseDrawerScrim').hidden = false;
+      $('senseDrawer').hidden = false;
+      $('senseDrawerScrim').classList.add('open');
+      $('senseDrawer').classList.add('open');
+    }
   } catch (err) {
     notify(err.message || 'Could not load task details.', true);
   }
@@ -938,15 +952,15 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
       <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
       <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
         <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
-        ${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${f.status === c.key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
+        ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
       </select>
       <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
         <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
-        ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option value="${p}"${f.priority === p ? ' selected' : ''}>${p}</option>`).join('')}
+        ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
       </select>
       <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
         <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
-        ${typeChoices.map(([k, lbl]) => `<option value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
+        ${typeChoices.map(([k, lbl]) => `<option class="${k === 'personal' ? 'tp-opt-personal' : ''}" value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
       </select>
       <button type="button" class="tp-filter-toggle${f.mine ? ' active' : ''}" aria-pressed="${Boolean(f.mine)}" data-tp-flt-mine="${context}">My tasks</button>
       <select class="tp-filter-select" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">
@@ -1189,6 +1203,21 @@ document.addEventListener('click', e => {
     const ctx = clrBtn.dataset.tpFltClear;
     tpViewPrefs.filters[ctx] = {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
     if (typeof render === 'function') render();
+    return;
+  }
+  const openFromChat = e.target.closest && e.target.closest('[data-action="cx-open-task-panel"]');
+  if (openFromChat) {
+    try {
+      const raw = JSON.parse(openFromChat.dataset.prefill || '{}');
+      const prefill = {...raw};
+      if (raw.project && !raw.project_id) {
+        const match = (state.projects || []).find(p => String(p.id) === String(raw.project) || String(p.name).toLowerCase() === String(raw.project).toLowerCase());
+        if (match) prefill.project_id = match.id;
+      }
+      openTaskPanel({prefill, personal: prefill.task_type === 'personal' || raw.project === null});
+    } catch (_) {
+      openTaskPanel();
+    }
     return;
   }
   // Clicking anywhere on a task row or task card opens its details drawer (ignoring nested interactive controls).
