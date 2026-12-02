@@ -146,6 +146,28 @@ def _check_fields(catalog, base, args):
     return fields, filters, available
 
 
+CUSTOM_FORMS = {'system.task': 'task', 'system.project': 'project'}
+
+
+def _add_custom_columns(db, base, result):
+    """Show the firm's own extra fields next to the standard ones, read through the same reader as every screen.
+
+    Only rows the query already allowed are touched, so the access rules are unchanged."""
+    form = CUSTOM_FORMS.get(base)
+    if form is None or result.get('mode') != 'list' or not result['rows']:
+        return
+    from . import form_fields
+
+    values = form_fields.custom_values(db, form, [row['record_id'] for row in result['rows']])
+    names = [(name, text) for name, text in form_fields.custom_labels(db, form)
+             if any(item['name'] == name for found in values.values() for item in found)]
+    for name, text in names:
+        result['column_labels'].append(text)
+        for row in result['rows']:
+            found = next((item['value'] for item in values.get(row['record_id'], []) if item['name'] == name), '(none)')
+            row['cells'].append(found)
+
+
 def query(db, user, args):
     base = args['type']
     catalog = graph_query.catalog(db)
@@ -189,6 +211,7 @@ def query(db, user, args):
         resolver.pushed[base] = views_core.pushable_filters(catalog, definition, universal_engine._today())
     result = views_core.run(resolver, catalog, definition, universal_engine._today())
     # Hash the visible output so replay rechecks record-level access as well as role and membership.
+    _add_custom_columns(db, base, result)
     result['language'] = args.get('language', 'en')
     if base == 'system.task' and {'path': 'assignee', 'op': 'eq', 'value': '$me'} in args.get('filters', []):
         if all({'path': 'status', 'op': 'ne', 'value': status} in filters for status in CLOSED_TASK_STATUSES):

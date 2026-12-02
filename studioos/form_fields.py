@@ -216,3 +216,27 @@ def checked_custom_values(db, form, data):
 
 def save_custom_values(db, form, record_id, values):
     db.add_all(CustomFieldValue(form=form, record_id=record_id, field=key, value=value) for key, value in values.items())
+
+
+def custom_labels(db, form):
+    """The active extra fields on a form, as (name, label) pairs in form order."""
+    return [(field['name'], field['label']) for field in form_specs(db)[form]['fields'] if field.get('custom')]
+
+
+def custom_values(db, form, record_ids):
+    """Saved extra-field values for these records: {record_id: [{'name', 'label', 'value'}]}, blanks and retired fields left out.
+
+    One reader for every screen, API and chat answer, so a value shows up everywhere or nowhere."""
+    ids = [record_id for record_id in record_ids if type(record_id) is int]
+    labels = dict(custom_labels(db, form))
+    if not ids or not labels:
+        return {}
+    saved = {}
+    for row in db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == form, CustomFieldValue.record_id.in_(ids),
+    ).order_by(CustomFieldValue.id)):
+        if row.field in labels and (row.value or '').strip():
+            saved.setdefault(row.record_id, {})[row.field] = row.value
+    return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
+                        for name in labels if name in values]
+            for record_id, values in saved.items()}
