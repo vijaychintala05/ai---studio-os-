@@ -37,7 +37,7 @@ READ_QUERY = {
 # paths for those resource types remain covered by their dedicated feature tests.
 ABSENT_PARAMETERS = dict.fromkeys((
     'account_id', 'action_id', 'bank_id', 'bill_id', 'chart_index', 'inbox_id',
-    'invoice_id', 'issue_id', 'item_id', 'obj_id', 'payment_id', 'photo_id', 'po_id', 'ticket_id',
+    'invoice_id', 'issue_id', 'item_id', 'obj_id', 'payment_id', 'photo_id', 'po_id', 'task_id', 'ticket_id',
     'version',
 ), MISSING)
 

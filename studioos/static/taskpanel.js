@@ -203,8 +203,8 @@ function tpRenderPanel() {
         <span class="muted">Quick 10–15s task setup</span>
       </div>
       <div class="field">
-        <label for="tpTitle">Task name <span class="req-star">*</span></label>
-        <input class="form-input" id="tpTitle" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
+        <label for="f-title">Task name <span class="req-star">*</span></label>
+        <input class="form-input" id="f-title" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
       </div>
       <div class="field">
         <label for="tpDesc">Description</label>
