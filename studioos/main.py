@@ -370,7 +370,9 @@ def get_projects(user:User=Depends(current_user),db:Session=Depends(get_db)):
     rows = db.scalars(query).all()
     include_company = user.role in FINANCE_READ
     links = project_link_values(db, [row.id for row in rows], include_company=include_company)
-    projects = [{**project_dict(row), **links[row.id], **form_fields.record_details(row, form_fields.PROJECT_FIELDS)}
+    extra = form_fields.custom_values(db, 'project', [row.id for row in rows])
+    projects = [{**project_dict(row), **links[row.id], **form_fields.record_details(row, form_fields.PROJECT_FIELDS),
+                 'custom': extra.get(row.id, [])}
                 for row in rows]
     if not include_company:
         projects = [{k: v for k, v in p.items() if k not in ('budget', 'budget_paise')} for p in projects]
@@ -460,11 +462,13 @@ def task_rows(db,allowed=None):
     ).where(Task.deleted_at.is_(None)).order_by(Task.id.desc())
     if allowed is not None:
         query = query.where(Task.project_id.in_(allowed))
+    rows = db.execute(query).all()
+    extra = form_fields.custom_values(db, 'task', [task.id for task, _ in rows])
     return [
         {'id': task.id, 'project_id': task.project_id, 'project': name or '', 'title': task.title,
          'assignee': task.assignee, 'due_date': task.due_date, 'status': task.status,
-         **form_fields.record_details(task, form_fields.TASK_FIELDS)}
-        for task, name in db.execute(query)
+         **form_fields.record_details(task, form_fields.TASK_FIELDS), 'custom': extra.get(task.id, [])}
+        for task, name in rows
     ]
 
 @app.post('/api/tasks')
