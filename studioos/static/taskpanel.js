@@ -552,6 +552,7 @@ async function openTaskDetailDrawer(taskId) {
     const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
     const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
 
     const dateRange = (t.start_date && t.due_date) ? `${t.start_date} → ${t.due_date}` : (t.due_date || t.start_date || 'Not set');
     const createdFmt = String(t.created_at || '').slice(0, 16).replace('T', ' ');
@@ -567,6 +568,7 @@ async function openTaskDetailDrawer(taskId) {
           <div class="row-actions">
             ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask AI</button>
+            ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task">Delete</button>` : ''}
           </div>
         </div>
         ${t.description ? `<p class="tp-drawer-desc">${esc(t.description)}</p>` : ''}
@@ -1278,9 +1280,6 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
     const start = t.start_date || '';
     const overdue = Boolean(t.is_overdue || t.overdue);
     const collabNote = (t.collaborators || []).length ? ` <span class="muted">+${t.collaborators.length}</span>` : '';
-    const actions = canAct && typeof taskActions === 'function'
-      ? taskActions(t, canDelete)
-      : `<button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>`;
     return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
       <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
       ${showProject ? `<td class="tp-col-project">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
@@ -1291,12 +1290,11 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
       <td class="tp-col-compact">${canAct
         ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
         : tpStatusPillHtml(t.status)}</td>
-      <td class="tp-col-compact">${actions}</td>
     </tr>`;
   }).join('');
 
   return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
-    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th><th class="tp-col-compact">Action</th>
+    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
   </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
