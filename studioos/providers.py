@@ -525,9 +525,17 @@ GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 
 DEFAULT_MODELS = {
     'openai': 'gpt-4o-mini',
-    'claude': 'claude-3-5-sonnet-latest',
-    'gemini': 'gemini-2.0-flash',
+    'claude': 'claude-sonnet-5-5',
+    'gemini': 'gemini-3.5-flash',
     'groq': 'openai/gpt-oss-120b',
+}
+# Offered as suggestions in Settings. The Model box stays free text, because providers retire and add models often.
+# Google shut gemini-2.0-flash down on 2026-06-01, so it is no longer a default or a suggestion.
+SUGGESTED_MODELS = {
+    'openai': ('gpt-4o-mini',),
+    'claude': ('claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'),
+    'gemini': ('gemini-3.5-flash', 'gemini-3.1-flash-lite'),
+    'groq': ('openai/gpt-oss-120b', 'openai/gpt-oss-20b'),
 }
 ENV_KEY_NAMES = {
     'openai': 'OPENAI_API_KEY',
@@ -607,6 +615,7 @@ def provider_status(provider: str, db=None) -> dict:
         'source': source,
         'model': model,
         'key_hint': _mask_key(key),
+        'suggested_models': list(SUGGESTED_MODELS.get(provider, ())),
     }
 
 
