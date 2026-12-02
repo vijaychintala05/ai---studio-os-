@@ -28,7 +28,7 @@ router = APIRouter()
 
 PAGE = 50
 CLIENT_PER_HOUR = 30
-STAFF_ROLES = ('admin', 'manager', 'architect')     # who may speak to the client for the studio
+from .roles import PORTAL_STAFF_ROLES as STAFF_ROLES     # who may speak to the client for the studio
 
 
 class MessageIn(BaseModel):

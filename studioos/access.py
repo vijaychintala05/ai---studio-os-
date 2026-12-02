@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from .db import ProjectMember, Project
 
-ALL_PROJECT_ROLES = ('admin', 'manager', 'accounts')
+from .roles import ALL_PROJECTS_ROLES as ALL_PROJECT_ROLES
 
 
 def sees_all_projects(user) -> bool:

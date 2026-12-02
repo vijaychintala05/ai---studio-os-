@@ -14,7 +14,7 @@ from .period_rules import PERIOD_TYPES, ROLES, check_document_date
 from .security import permit
 
 router = APIRouter(prefix='/api/period', tags=['Period locks and holds'])
-READERS = ('admin', 'accounts', 'manager')
+from .roles import PERIOD_READ_ROLES as READERS
 
 
 class Proposal(BaseModel):

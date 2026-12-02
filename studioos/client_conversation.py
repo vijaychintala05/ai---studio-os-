@@ -21,7 +21,7 @@ CONVERSATION_FIELDS = {'client_conversation_record': {'project_id', 'title', 'su
                        'client_conversation_add_items': {'project_id', 'record_id', 'message_ids', 'actions'}}
 PORTAL_RECORD_TYPES = {'client_deliverable', 'conversation_record', 'conversation_action'}   # only PROPOSERS may change these
 ACTION_KEYS = {'text', 'owner', 'due_date', 'message_ids'}
-PROPOSERS = ('admin', 'manager', 'architect')
+from .roles import PORTAL_STAFF_ROLES as PROPOSERS
 MAX_MESSAGES = 60
 MAX_ACTIONS = 30
 

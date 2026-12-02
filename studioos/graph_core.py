@@ -25,8 +25,8 @@ from decimal import Decimal, InvalidOperation
 KEY = re.compile(r'^[a-z][a-z0-9_]{1,59}$')
 PRIMITIVES = ('text', 'integer', 'boolean', 'date', 'datetime', 'enum', 'decimal', 'money', 'quantity', 'reference')
 NUMERIC = ('integer', 'decimal', 'money', 'quantity')
-ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer')
-APPROVER_ROLES = ('manager', 'accounts')          # Admin can always approve
+from .roles import ALL_ROLES as ROLES
+from .roles import RECORD_APPROVER_ROLES as APPROVER_ROLES          # Admin can always approve
 RESERVED_FIELDS = {'project_id', 'id', 'status', 'created_at', 'deleted_at', 'source_ticket_id',
                    'record_type', 'reference', 'version'}
 MAX_PATH = 4

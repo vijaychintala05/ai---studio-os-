@@ -21,7 +21,7 @@ from .work_rules import active_links
 router = APIRouter(prefix='/api/projects', tags=['Project page'])
 
 SECTIONS = ('tasks', 'snags', 'site', 'money', 'files', 'people')
-MONEY_ROLES = ('admin', 'manager', 'accounts')
+from .roles import MONEY_READ_ROLES as MONEY_ROLES
 LIMIT = 10
 SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}      # statuses of the Work pack issue record that need no more work
 

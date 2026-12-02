@@ -805,21 +805,18 @@ def internal_summary(db):
             'total_budget':money(sum(x.budget_paise for x in projects)),
             'costs':cost_totals(db)}
 
+from .roles import INTENT_RULES
+
+
 def authorize_intent(user,intent):
     if intent == form_fields.RULE_TYPE and user.role != 'admin':
         raise HTTPException(403, 'Only the owner can change form rules.')
     financial={'record_cost','update_cost','record_payment','legacy_money_action','query_budget','query_summary','query_activity'}
     if intent in financial and user.role not in FINANCE_READ:raise HTTPException(403,'Financial access required')
     if intent in FINANCE_TYPES and user.role not in FINANCE_WRITE:raise HTTPException(403,'Financial access required')
-    if intent in ('create_project','update_project','create_client','update_client','create_vendor','update_vendor') and user.role not in ('admin','manager'):
-        raise HTTPException(403,'Manager access required')
-    if intent=='create_task' and user.role not in ('admin','manager','architect'):
-        raise HTTPException(403,'Architect or manager access required')
-    # v0.9.5 (review F20): site engineers may PROPOSE progress on tasks; approval still applies.
-    if intent in ('update_task', 'task_comment') and user.role not in ('admin','manager','architect','site_engineer'):
-        raise HTTPException(403,'Task updates need a project role')
-    if intent=='site_update' and user.role not in ('admin','manager','site_engineer'):raise HTTPException(403,'Site access required')
-    if intent=='suggest_schema' and user.role not in ('admin','manager'):raise HTTPException(403,'Manager access required')
+    rule = INTENT_RULES.get(intent)           # one table says who may propose each change (studioos/roles.py)
+    if rule and user.role not in rule[0]:
+        raise HTTPException(403, rule[1])
 
 def sanitize_ai_data(intent,data):
     """Whitelist by proposal type. Preserve incomplete values for preview but never commit invalid data."""

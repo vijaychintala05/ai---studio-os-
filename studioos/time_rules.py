@@ -35,8 +35,8 @@ SETTINGS = {   # key: (default, low, high)
     'time_weekly_limit_minutes': (core.DEFAULT_WEEKLY_LIMIT_MINUTES, 60, 10080),
     'work_daily_capacity_minutes': (core.DEFAULT_DAILY_CAPACITY_MINUTES, 60, 1440),
 }
-RATE_ROLES = ('admin', 'manager', 'accounts')       # everyone else never sees a rate or a cost
-MANAGE_ROLES = ('admin', 'manager')
+from .roles import RATE_ROLES       # everyone else never sees a rate or a cost
+from .roles import MANAGE_ROLES
 
 
 STUDIO_UTC_OFFSET_MINUTES = 330   # India Standard Time. A proposed default; the owner confirms the studio's time zone.
