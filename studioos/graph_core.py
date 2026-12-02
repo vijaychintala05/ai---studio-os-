@@ -25,8 +25,6 @@ from decimal import Decimal, InvalidOperation
 KEY = re.compile(r'^[a-z][a-z0-9_]{1,59}$')
 PRIMITIVES = ('text', 'integer', 'boolean', 'date', 'datetime', 'enum', 'decimal', 'money', 'quantity', 'reference')
 NUMERIC = ('integer', 'decimal', 'money', 'quantity')
-from .roles import ALL_ROLES as ROLES
-from .roles import RECORD_APPROVER_ROLES as APPROVER_ROLES          # Admin can always approve
 RESERVED_FIELDS = {'project_id', 'id', 'status', 'created_at', 'deleted_at', 'source_ticket_id',
                    'record_type', 'reference', 'version'}
 MAX_PATH = 4
@@ -38,13 +36,42 @@ MAX_REPORT_ROWS = 500
 # What a universal record may point to besides other universal records. ``attrs`` are the
 # only columns ever read from the underlying table; nothing else (passwords, budgets,
 # phone numbers of staff ...) is reachable through the engine.
+def _sibling(name):
+    """A pure data module next to this one. Works inside the app and when this file is loaded by path (the database-free tests)."""
+    if __package__:
+        import importlib
+
+        return importlib.import_module(f'.{name}', __package__)
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location(f'_studioos_{name}', pathlib.Path(__file__).with_name(f'{name}.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ROLES = _sibling('roles').ALL_ROLES
+APPROVER_ROLES = _sibling('roles').RECORD_APPROVER_ROLES          # Admin can always approve
+
+
+def _form_attrs(form):
+    """The extra columns a create form saves on the record itself (priority, dates, description...), read from the form
+    definitions so the forms, the screens and the chat's data catalog can never list different fields."""
+    defs = _sibling('form_field_defs')
+    fields = {'task': defs.TASK_FIELDS, 'project': defs.PROJECT_FIELDS, 'person': defs.PERSON_FIELDS}[form]
+    return {name: 'date' if kind == 'date' else 'text' for name, (_label, kind, _length) in fields.items()}
+
+
 SYSTEM_TYPES = {
     'system.user': {'title': 'Staff member', 'label': 'display_name',
                     'attrs': {'display_name': 'text', 'username': 'text', 'role': 'text'}},
     'system.task': {'title': 'Task', 'label': 'title',
-                    'attrs': {'title': 'text', 'assignee': 'text', 'due_date': 'date', 'status': 'text', 'progress': 'integer'}},
+                    'attrs': {'title': 'text', 'assignee': 'text', 'due_date': 'date', 'status': 'text', 'progress': 'integer',
+                              **_form_attrs('task')}},
     'system.project': {'title': 'Project', 'label': 'name',
-                       'attrs': {'name': 'text', 'client': 'text', 'stage': 'text', 'location': 'text', 'start_date': 'date'}},
+                       'attrs': {'name': 'text', 'client': 'text', 'stage': 'text', 'location': 'text', 'start_date': 'date',
+                                 **_form_attrs('project')}},
     'system.client': {'title': 'Client', 'label': 'name', 'attrs': {'name': 'text', 'trade': 'text'}},
     'system.supplier': {'title': 'Supplier', 'label': 'name', 'attrs': {'name': 'text', 'trade': 'text', 'gstin': 'text'}},
     'system.document': {'title': 'File', 'label': 'name', 'attrs': {'name': 'text', 'doc_type': 'text', 'relative_path': 'text'}},

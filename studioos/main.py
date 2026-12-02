@@ -36,7 +36,7 @@ from . import form_fields
 import hashlib
 import secrets
 from sqlalchemy.exc import OperationalError
-from .providers import parse_money, detect_money, project_match, vendor_match, extract
+from .providers import parse_money, detect_money, project_match, vendor_match, extract, ENV_KEY_NAMES
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
 from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
@@ -678,7 +678,7 @@ app.include_router(documents_router)
 from .money_routes import approvals_router   # money routes moved out of main.py (split step 4)
 app.include_router(approvals_router)
 
-PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY","groq":"GROQ_API_KEY"}
+PROVIDER_KEYS={"demo":None,**ENV_KEY_NAMES}   # the one provider list lives in providers.PROVIDERS
 
 @app.get('/api/settings')
 def get_settings(db:Session=Depends(get_db)):
@@ -883,21 +883,7 @@ def check_proposal_access(db,user,kind,data):
         if not can_access_project(db,user,pid):
             raise HTTPException(422,'That project is not assigned to you. Ask the Admin to add you to it.')
 
-def _fmt_inr(amount):
-    """Format a rupee amount with Indian lakh/crore grouping (e.g. 25,00,000.00)."""
-    val = float(amount or 0)
-    sign = '-' if val < 0 else ''
-    whole, dec = f'{abs(val):.2f}'.split('.')
-    if len(whole) > 3:
-        head, tail = whole[:-3], whole[-3:]
-        parts = []
-        while len(head) > 2:
-            parts.append(head[-2:])
-            head = head[:-2]
-        if head:
-            parts.append(head)
-        whole = ','.join(reversed(parts)) + ',' + tail
-    return f'{sign}₹{whole}.{dec}'
+from .money_format import inr_from_rupees as _fmt_inr   # the one rupee formatter
 
 
 def handle_query(intent,data,db,user=None):

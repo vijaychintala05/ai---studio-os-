@@ -92,18 +92,7 @@ BOILERPLATE = ('Draft preview ready. No business record was saved.',
                'Draft updated. No business record changed. Review the ticket preview.')
 
 
-def inr(paise) -> str:
-    """12,50,000 paise -> '₹12,500' using Indian digit grouping."""
-    if not isinstance(paise, int) or isinstance(paise, bool):
-        return '—'
-    rupees, rem = divmod(abs(paise), 100)
-    s = str(rupees)
-    if len(s) > 3:
-        head, tail = s[:-3], s[-3:]
-        head = re.sub(r'(\d)(?=(\d\d)+$)', r'\1,', head)
-        s = head + ',' + tail
-    out = '₹' + s + (f'.{rem:02d}' if rem else '')
-    return '-' + out if paise < 0 else out
+from .money_format import inr   # the one rupee formatter
 
 
 def format_value(field: str, value) -> str:

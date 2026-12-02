@@ -161,8 +161,6 @@ function aiExperiencePanel(){
 }
 function settings(){
  const s=state.settings||{provider:'demo',providers:[]};
- const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini',groq:'Groq'};
- const placeholders={openai:'sk-...',claude:'sk-ant-...',gemini:'AIza...',groq:'gsk_...'};
  const editId=state.aiEditProvider||null;
  const testRes=state.aiTestResult||null;
  const rows=s.providers.map(p=>{
@@ -170,13 +168,13 @@ function settings(){
   const modelText=p.id==='demo'?'Recognizes basic sample phrases without an API key.':`${srcLabel} · Model: ${p.model||'default'}`;
   const isEditing=isAdmin()&&editId===p.id&&p.id!=='demo';
   const testBanner=testRes&&testRes.provider===p.id?`<div class="notice ${testRes.ok?'':'fail'} mt-12"><span><strong>${testRes.ok?'✓ Working':'✕ Not working'}:</strong> ${esc(testRes.message)}</span></div>`:'';
-  const formHtml=isEditing?`<form class="g-form mt-12 ai-connect-form" data-ai-config-form="${esc(p.id)}"><label class="g-field"><span>API key ${p.configured?'(leave blank to keep current key)':''}</span><input type="password" name="api_key" class="form-input" autocomplete="off" placeholder="${esc(placeholders[p.id]||'Paste API key')}" ${p.configured?'':'required'}></label><label class="g-field"><span>Model</span><input name="model" class="form-input" value="${esc(p.model||'')}" maxlength="120" list="model-options-${esc(p.id)}" required><datalist id="model-options-${esc(p.id)}">${(p.suggested_models||[]).map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist></label><label class="checkbox-row"><input type="checkbox" name="activate" checked> <span>Use ${esc(names[p.id])} right away</span></label><div class="row-actions"><button type="submit" class="btn btn-primary btn-sm">Save &amp; test</button>${p.source==='saved'?`<button type="button" class="btn btn-secondary btn-sm" data-action="disconnect-provider" data-provider="${esc(p.id)}">Disconnect</button>`:''}<button type="button" class="btn btn-secondary btn-sm" data-action="cancel-provider-edit">Cancel</button></div></form>`:'';
+  const formHtml=isEditing?`<form class="g-form mt-12 ai-connect-form" data-ai-config-form="${esc(p.id)}"><label class="g-field"><span>API key ${p.configured?'(leave blank to keep current key)':''}</span><input type="password" name="api_key" class="form-input" autocomplete="off" placeholder="${esc(p.key_placeholder||'Paste API key')}" ${p.configured?'':'required'}></label><label class="g-field"><span>Model</span><input name="model" class="form-input" value="${esc(p.model||'')}" maxlength="120" list="model-options-${esc(p.id)}" required><datalist id="model-options-${esc(p.id)}">${(p.suggested_models||[]).map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist></label><label class="checkbox-row"><input type="checkbox" name="activate" checked> <span>Use ${esc(p.label||p.id)} right away</span></label><div class="row-actions"><button type="submit" class="btn btn-primary btn-sm">Save &amp; test</button>${p.source==='saved'?`<button type="button" class="btn btn-secondary btn-sm" data-action="disconnect-provider" data-provider="${esc(p.id)}">Disconnect</button>`:''}<button type="button" class="btn btn-secondary btn-sm" data-action="cancel-provider-edit">Cancel</button></div></form>`:'';
   const actions=[
    p.id===s.provider?pill('Active','good'):`<button class="btn btn-secondary btn-sm" data-action="switch-provider" data-provider="${esc(p.id)}" ${p.configured?'':'disabled title="Connect an API key first"'}>Use this AI</button>`,
    isAdmin()?`<button class="btn btn-secondary btn-sm" data-action="test-provider" data-provider="${esc(p.id)}" ${p.configured?'':'disabled title="Connect an API key first"'}>Test connection</button>`:'',
    isAdmin()&&p.id!=='demo'?`<button class="btn btn-secondary btn-sm" data-action="edit-provider" data-provider="${esc(p.id)}">${p.configured?'Edit':'Connect'}</button>`:'',
   ].filter(Boolean).join(' ');
-  return `<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${esc(names[p.id]||p.id)}</div><div class="provider-desc">${esc(modelText)}</div>${testBanner}${formHtml}</div><div class="row-actions">${actions}</div></div>`;
+  return `<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${esc(p.label||p.id)}</div><div class="provider-desc">${esc(modelText)}</div>${testBanner}${formHtml}</div><div class="row-actions">${actions}</div></div>`;
  }).join('');
  return head('AI Provider Settings','Connect OpenAI, Claude, Gemini, or Groq directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
   `<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div>`+

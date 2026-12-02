@@ -26,7 +26,7 @@ ALL_PROJECTS_ROLES = ('admin', 'manager', 'accounts')    # see every project, no
 WORK_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
 CHAT_ROLES = WORK_ROLES                                  # project chat
 PHOTO_ROLES = WORK_ROLES                                 # snag photos
-PORTAL_STAFF_ROLES = ('admin', 'architect', 'manager')   # speak to a client for the studio
+PORTAL_STAFF_ROLES = ('admin', 'manager', 'architect')   # speak to a client for the studio
 STAFF_WRITE_ROLES = ('accounts', 'admin', 'architect', 'manager', 'site_engineer')
 VIEW_PROPOSER_ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')
 

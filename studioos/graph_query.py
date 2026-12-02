@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import form_fields
 from . import graph_core as G
 from . import universal_engine as u
 from .access import can_access_project, visible_project_ids, ALL_PROJECT_ROLES
@@ -139,12 +140,14 @@ class Resolver:
             x = db.get(Task, obj_id)
             if x and not x.deleted_at and self.can_project(x.project_id):
                 node = {'values': {'title': x.title, 'assignee': x.assignee, 'due_date': x.due_date, 'status': x.status,
-                                   'progress': x.progress}, 'label': x.title, 'project_id': x.project_id}
+                                   'progress': x.progress, **form_fields.record_details(x, form_fields.TASK_FIELDS)},
+                        'label': x.title, 'project_id': x.project_id}
         elif kind == 'system.project':
             x = db.get(Project, obj_id)
             if x and not x.deleted_at and self.can_project(x.id):
                 node = {'values': {'name': x.name, 'client': x.client, 'stage': x.stage,
-                                   'location': getattr(x, 'location', ''), 'start_date': getattr(x, 'start_date', '')},
+                                   'location': getattr(x, 'location', ''), 'start_date': getattr(x, 'start_date', ''),
+                                   **form_fields.record_details(x, form_fields.PROJECT_FIELDS)},
                         'label': x.name}
         elif kind in ('system.client', 'system.supplier'):
             if not self.can_party(obj_id):
