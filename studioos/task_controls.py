@@ -307,8 +307,8 @@ def comment_dict(c: TaskComment) -> dict:
         'id': c.id,
         'task_id': c.task_id,
         'author_id': c.author_id,
-        'author_name': c.author_name,
-        'body': c.body,
+        'author_name': c.author_name or '',
+        'body': c.body or c.note or '',
         'mentions': list(c.mentions or []),
         'created_at': c.created_at.isoformat() if c.created_at else '',
     }
@@ -346,6 +346,7 @@ def add_comment(db: Session, task: Task, user: User, body: str) -> TaskComment:
         task_id=task.id,
         author_id=user.id,
         author_name=author_name,
+        note=text_body,
         body=text_body,
         mentions=mentions,
         chain_hash=digest,

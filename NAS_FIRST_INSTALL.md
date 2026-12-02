@@ -1,6 +1,6 @@
 # StudioOS: first install on your NAS
 
-Written from GitHub `main` at commit `6199a80` (version 0.28.1). **None of these steps has been run on a NAS.**
+Written from GitHub `main` at commit `928c5c5` (version 0.28.1). **None of these steps has been run on a NAS.**
 The folder paths are the Synology examples; change them if your NAS is different.
 Never paste passwords, keys or `.env` files into chat or email.
 
@@ -15,7 +15,7 @@ Never paste passwords, keys or `.env` files into chat or email.
 git fetch origin main
 ```
 ```powershell
-git -c core.autocrlf=false archive -o "$HOME\studioos-main.tar.gz" 6199a80e240230b81c3f31d7d64088e5bc1d6551
+git -c core.autocrlf=false archive -o "$HOME\studioos-main.tar.gz" 928c5c565245b19c407597939cd55eed98775c5f
 ```
 This packs only what is on GitHub `main`, not your unfinished local files.
 Copy `studioos-main.tar.gz` from your user folder to the NAS.
@@ -25,7 +25,7 @@ This works only while the GitHub repository is public. On the NAS, over SSH:
 ```bash
 sudo mkdir -p /volume1/studioos/app
 cd /volume1/studioos/app
-curl -fL https://github.com/vijaychintala05/ai---studio-os-/archive/6199a80e240230b81c3f31d7d64088e5bc1d6551.tar.gz | sudo tar -xz --strip-components=1
+curl -fL https://github.com/vijaychintala05/ai---studio-os-/archive/928c5c565245b19c407597939cd55eed98775c5f.tar.gz | sudo tar -xz --strip-components=1
 ```
 Then go to step 3. There is no ready-made StudioOS image to `docker pull`; the NAS builds it in step 5.
 

@@ -228,3 +228,37 @@ made with no password need a sign-in link first. Passkeys stay registered.
 
 **If the Admin is locked out:** on the server run `python -m studioos.passkey_recover --user admin`, as in the section above.
 Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.
+
+## Optional WhatsApp chat reminders
+
+Set `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_URL` and `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_TOKEN` for the configured provider.
+Each person turns reminders on in Chat. The morning job sends at most one reminder per day to their saved work
+number. It posts `to`, `via` (`whatsapp`), and a generic `text` to the HTTPS webhook using Bearer authentication.
+The provider sends the approved WhatsApp template. The reminder contains no project names, task details, or amounts.
+
+## AI usage and model choices
+
+The Admin can open **Settings → AI usage and quality** to see the last seven days of metered calls, reported spend,
+reservations, slow calls and chat feedback. A call with missing billing data stays reserved against the daily cap.
+
+To offer additional chat models for the active provider, set `STUDIOOS_MODEL_RATES` to a JSON object keyed by
+`provider:model`. Each entry needs `input` and `output` prices in USD per million tokens, with optional
+`cache_read` and `cache_write` prices in the same units. Use the provider's published prices. Leaving a model choice
+empty in Settings uses the active model. `STUDIOOS_DAILY_USD_CAP` still applies across all models.
+
+To opt in to Claude prompt caching, set `STUDIOOS_CLAUDE_PROMPT_CACHE=true` and configure both cache prices for
+each Claude model you plan to cache. StudioOS marks the fixed instructions for reuse and bills based on reported
+usage. Reservations use the highest applicable input price.
+
+### Chat record cards
+
+`STUDIOOS_CHAT_CARDS` defaults to `false`. Leave it off while the full chat-first rollout is under review.
+Set it to `true` on a disposable fictional environment to exercise governed queries and the card UI.
+For model-selected lookups, enable `STUDIOOS_CHAT_CONVERSATION` and use the supported Groq chat tools configuration. The personal open-task card also works in the offline demo.
+Staff see the records and fields their role and project access permit. Task card changes create drafts for the existing review flow. Sales, Books, and site expense drafts use the same validations as their screens. Project assignments drafted in chat require the owner’s approval before access changes.
+A button is usable for ten minutes and once per card action. Ask for the task again to get fresh buttons.
+Set the switch to `false` to return to the existing chat and views paths. Previously served query results are hidden in chat history while the switch is off.
+
+Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
+`/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
+the component tree before conversion. The browser uses the built-in renderer with its existing format.

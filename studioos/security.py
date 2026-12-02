@@ -10,10 +10,10 @@ from sqlalchemy import select, delete, update
 from sqlalchemy.orm import Session
 from .db import SessionLocal, User, LoginSession, now, add_audit
 
-ROLES = ('admin','manager','architect','site_engineer','accounts','viewer')
-FINANCE_READ = ('admin','manager','accounts')
-FINANCE_WRITE = ('admin','manager','accounts')
-APPROVERS = ('admin','manager')
+from .roles import ALL_ROLES as ROLES
+from .roles import MONEY_READ_ROLES as FINANCE_READ
+from .roles import MONEY_WRITE_ROLES as FINANCE_WRITE
+from .roles import APPROVER_ROLES as APPROVERS
 MIN_PASSWORD_LENGTH = 12
 # Money items need a second person: a non-Admin approver may not approve
 # money items in a ticket they submitted themselves (see main._item_for_review).

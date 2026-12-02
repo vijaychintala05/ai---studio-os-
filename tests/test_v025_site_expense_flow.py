@@ -95,3 +95,27 @@ def test_site_screen_has_the_button_and_form_and_posts_to_the_new_route():
     assert 'data-action="siteexpense"' in js
     assert "'siteexpense'" in js and "siteexpense:'/api/site-expenses'" in js
     assert "['project','task','site','siteexpense','user','index-nas'].includes(a)" in js
+
+
+def test_chat_reuses_the_site_expense_rules_and_waits_for_approval(admin, site, monkeypatch):
+    mine, other, engineer, _, _ = site
+    finance_setup(admin)
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    fields = {'project_id': other, 'title': 'Fictional site supplies', 'amount_paise': 120_050,
+              'personal_payment': True, 'no_vendor': True, 'no_vendor_name': 'Fictional supplier'}
+    monkeypatch.setattr('studioos.main.extract', lambda *args, **kwargs: {
+        'intent': 'chat_action', 'action': 'site_expense_draft', 'fields': dict(fields),
+    })
+    before = expense_count()
+    denied = write(engineer, 'post', '/api/chat', {'message': 'Prepare a fictional purchase claim.'})
+    assert denied.status_code == 404
+    fields['project_id'] = mine
+    drafted = write(engineer, 'post', '/api/chat', {'message': 'Prepare a fictional purchase claim.'})
+    assert drafted.status_code == 200, drafted.text
+    draft = drafted.json()
+    assert draft['preview']['items'][0]['after']['amount_paise'] == 120_050
+    assert 'approval_review' not in draft
+    assert expense_count() == before
+    saved = write(admin, 'post', f'/api/tickets/{draft["ticket_id"]}/approve-and-save', {})
+    assert saved.status_code == 200, saved.text
+    assert expense_count() == before + 1

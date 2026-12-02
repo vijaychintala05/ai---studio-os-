@@ -10,7 +10,7 @@ from .paid_through import expense_source
 from .party_access import visible_party_ids
 from .ticket_intelligence import SPLIT_LIMIT_PAISE
 
-SITE_ROLES = ('admin', 'manager', 'site_engineer')
+from .roles import SITE_EXPENSE_ROLES as SITE_ROLES
 SITE_DRAFT_EVIDENCE = 'Site expense drafted from site'
 
 

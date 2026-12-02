@@ -70,8 +70,16 @@ def build_ai_context(db: Session, user, allowed_projects=None) -> dict:
     from .work_mgmt_routes import (
         BOQ_UNITS, DRAWING_DISCIPLINES, DRAWING_STATUSES, LEAVE_KINDS, MILESTONE_STATUSES, RFI_KINDS,
     )
+    from . import form_fields
+
+    specs = form_fields.form_specs(db)
+    extra_form_fields = [
+        {'form': form, 'name': field['name'], 'label': field['label'], 'required': bool(field['required'])}
+        for form in ('project', 'task') for field in specs[form]['fields'] if field.get('custom')
+    ]
     return {
         'expense_categories': expense_cats,
+        'extra_form_fields': extra_form_fields,
         'file_categories': active_file_categories(),
         'record_types': record_types,
         # Governed lists and what this person may ask chat to do (never lists an action their role cannot use).

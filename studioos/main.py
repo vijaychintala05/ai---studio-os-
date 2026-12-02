@@ -9,6 +9,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from decimal import Decimal
 from functools import lru_cache
+from typing import Literal
 from fastapi import FastAPI, HTTPException, Depends, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +19,7 @@ from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
-                 Document, Audit, ChatSession, Config, SchemaSuggestion, add_audit,
+                 Document, Audit, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
                  ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
                  ProjectMember, LoginAttempt)
@@ -37,10 +38,10 @@ from . import task_panel
 import hashlib
 import secrets
 from sqlalchemy.exc import OperationalError
-from .providers import parse_money, detect_money, project_match, vendor_match, extract
+from .providers import parse_money, detect_money, project_match, vendor_match, extract, ENV_KEY_NAMES
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
-from .context_manager import maybe_compact, context_for_model
+from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
                       log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
@@ -88,7 +89,7 @@ async def lifespan(_app):
     finally:
         stop_scheduler()
 
-APP_VERSION="0.28.1"
+APP_VERSION="0.30.0"
 app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", version=APP_VERSION, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -336,6 +337,9 @@ class ChatIn(BaseModel):
     project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
     active_task_id: int | None = None   # optional task open in the Details drawer so chat knows which task is being discussed
     attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
+    revision: Literal['edit', 'regenerate'] | None = None
+    revise_reply_id: int | None = Field(default=None, gt=0)
+    card_protocol: Literal['studioos', 'a2ui-v0.9.1'] = 'studioos'
 
 class ProviderIn(BaseModel):
     provider: str
@@ -411,6 +415,14 @@ async def secure_api(request:Request, call_next):
 # position of its first route, so the route registration order is unchanged.
 from .auth_routes import router as auth_router, client_ip   # client_ip stays importable from main (mcp_routes)
 app.include_router(auth_router)
+from .chat_controls import router as chat_controls_router, next_questions, revision_target, superseded_ids
+app.include_router(chat_controls_router)
+from .chat_voice import router as chat_voice_router, enabled as chat_voice_enabled
+app.include_router(chat_voice_router)
+from .chat_alerts import router as chat_alerts_router
+app.include_router(chat_alerts_router)
+from .ai_experience_admin import router as ai_experience_router, model_for
+app.include_router(ai_experience_router)
 
 
 def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
@@ -487,7 +499,9 @@ def get_projects(user:User=Depends(current_user),db:Session=Depends(get_db)):
     rows = db.scalars(query).all()
     include_company = user.role in FINANCE_READ
     links = project_link_values(db, [row.id for row in rows], include_company=include_company)
-    projects = [{**project_dict(row), **links[row.id], **form_fields.record_details(row, form_fields.PROJECT_FIELDS)}
+    extra = form_fields.custom_values(db, 'project', [row.id for row in rows])
+    projects = [{**project_dict(row), **links[row.id], **form_fields.record_details(row, form_fields.PROJECT_FIELDS),
+                 'custom': extra.get(row.id, [])}
                 for row in rows]
     if not include_company:
         projects = [
@@ -693,6 +707,7 @@ def task_rows(db,allowed=None,user=None):
     elif allowed is not None:
         rows = [r for r in rows if r[0].project_id in allowed]
     task_ids = [r[0].id for r in rows]
+    extra = form_fields.custom_values(db, 'task', task_ids)
     sub_counts: dict[int, int] = {}
     if task_ids:
         for pid, cnt in db.execute(
@@ -704,9 +719,12 @@ def task_rows(db,allowed=None,user=None):
             if pid is not None:
                 sub_counts[pid] = int(cnt)
     return [
-        task_panel.serialize_task_row(
-            task, name, stage_id=stage_id, stage_name=stage_name or '', subtask_count=sub_counts.get(task.id, 0)
-        )
+        {
+            **task_panel.serialize_task_row(
+                task, name, stage_id=stage_id, stage_name=stage_name or '', subtask_count=sub_counts.get(task.id, 0)
+            ),
+            'custom': extra.get(task.id, []),
+        }
         for task, name, stage_id, stage_name in rows
     ]
 
@@ -1098,50 +1116,60 @@ def site_expense_options(project_id:int|None=None,user:User=Depends(permit('admi
 def post_site_expense(v:SiteExpenseIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
     """v0.25: a small expense drafted from site, on a project the person is assigned to. It only opens an approval
     ticket for someone else to approve; it gives no access to money screens. Larger amounts go through accounts."""
-    from .ticket_intelligence import SPLIT_LIMIT_PAISE
-    from .site_expense import (
-        SITE_DRAFT_EVIDENCE, expense_account_for_category, project_for, site_accounts, site_claim_account,
-    )
-    try:
-        project = project_for(db, user, v.project_id)
-        amount=parse_amount(v.amount)
-        if amount>SPLIT_LIMIT_PAISE:raise ValueError(f'Site expenses are for small amounts, up to ₹{SPLIT_LIMIT_PAISE/100:,.0f} each. Ask accounts to enter larger ones.')
-        review=financial_review(db,project.id,amount,'expense')
-        if review['decision']=='blocked':raise ValueError('Financial validation failed')
-        from .chart_of_accounts import local_today
+    from .site_expense import SITE_DRAFT_EVIDENCE
 
-        if project.company_id is None:
-            raise ValueError('Set up the company in Books first.')
-        if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
-            raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
-        key = v.request_key or uuid.uuid4().hex
-        data = {'site_expense': True, 'project_id': project.id, 'amount_paise': amount, 'note': v.title,
-                'vendor_id': v.vendor_id, 'no_vendor': v.no_vendor, 'receipt_id': v.receipt_id,
-                'personal_payment': v.personal_payment,
-                'date': v.expense_date or local_today().isoformat(), 'request_key': key}
-        if v.suggested_vendor_name is not None:
-            data['suggested_vendor_name'] = v.suggested_vendor_name.strip()
-        if v.no_vendor_name is not None:
-            data['no_vendor_name'] = v.no_vendor_name
-        if v.category_id is not None:
-            data['category_id'] = v.category_id
-        if v.receipt_intake_id is not None:
-            data['receipt_intake_id'] = v.receipt_intake_id
+    key = v.request_key or uuid.uuid4().hex
+    try:
+        data = _site_expense_details(db, user, v, key)
         again = _first_ticket_for(db, _form_session_id(user, 'finance_expense', key))
         if again:
             return _site_expense_retry(db, again, data, v.expense_date)
-        if v.personal_payment:
-            source, debit_id = None, site_claim_account(db, user, project.id)
-        else:
-            source, debit_id = site_accounts(db, user, project.id)
-        debit_id = expense_account_for_category(db, debit_id, v.category_id)
-        posting_data = {**data, 'paid_through_id': source.id if source else None, 'expense_account_id': debit_id}
-        result = _manual_draft(db, user, 'finance_expense', posting_data,
+        result = _manual_draft(db, user, 'finance_expense', _site_expense_posting(db, user, data),
                                evidence=SITE_DRAFT_EVIDENCE, request_key=key)
         if result.get('repeat'):
             return _site_expense_retry(db, result, data, v.expense_date)
         return result
-    except ValueError as e:raise HTTPException(400,str(e))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+def _site_expense_details(db, user, v, key):
+    from .chart_of_accounts import local_today
+    from .site_expense import project_for
+    from .ticket_intelligence import SPLIT_LIMIT_PAISE
+
+    project = project_for(db, user, v.project_id)
+    amount = parse_amount(v.amount)
+    if amount > SPLIT_LIMIT_PAISE:
+        raise ValueError(f'Site expenses are for small amounts, up to ₹{SPLIT_LIMIT_PAISE/100:,.0f} each. Ask accounts to enter larger ones.')
+    if financial_review(db, project.id, amount, 'expense')['decision'] == 'blocked':
+        raise ValueError('Financial validation failed')
+    if project.company_id is None:
+        raise ValueError('Set up the company in Books first.')
+    if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
+        raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
+    data = {'site_expense': True, 'project_id': project.id, 'amount_paise': amount, 'note': v.title,
+            'vendor_id': v.vendor_id, 'no_vendor': v.no_vendor, 'receipt_id': v.receipt_id,
+            'personal_payment': v.personal_payment,
+            'date': v.expense_date or local_today().isoformat(), 'request_key': key}
+    if v.suggested_vendor_name is not None:
+        data['suggested_vendor_name'] = v.suggested_vendor_name.strip()
+    for name in ('no_vendor_name', 'category_id', 'receipt_intake_id'):
+        if (value := getattr(v, name)) is not None:
+            data[name] = value
+    return data
+
+
+def _site_expense_posting(db, user, data):
+    from .site_expense import expense_account_for_category, site_accounts, site_claim_account
+
+    project_id = data['project_id']
+    if data['personal_payment']:
+        source, debit_id = None, site_claim_account(db, user, project_id)
+    else:
+        source, debit_id = site_accounts(db, user, project_id)
+    debit_id = expense_account_for_category(db, debit_id, data.get('category_id'))
+    return {**data, 'paid_through_id': source.id if source else None, 'expense_account_id': debit_id}
 
 
 def _site_expense_retry(db, result, submitted_values, supplied_date):
@@ -1270,7 +1298,7 @@ app.include_router(documents_router)
 from .money_routes import approvals_router   # money routes moved out of main.py (split step 4)
 app.include_router(approvals_router)
 
-PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY","groq":"GROQ_API_KEY"}
+PROVIDER_KEYS={"demo":None,**ENV_KEY_NAMES}   # the one provider list lives in providers.PROVIDERS
 
 @app.get('/api/settings')
 def get_settings(db:Session=Depends(get_db)):
@@ -1279,7 +1307,7 @@ def get_settings(db:Session=Depends(get_db)):
     current=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
     if current not in PROVIDER_KEYS: current='demo'
     from .data_safety import environment
-    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
+    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
 
 @app.post('/api/settings/provider')
 def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -1397,21 +1425,18 @@ def internal_summary(db):
             'total_budget':money(sum(x.budget_paise for x in projects)),
             'costs':cost_totals(db)}
 
+from .roles import INTENT_RULES
+
+
 def authorize_intent(user,intent):
     if intent == form_fields.RULE_TYPE and user.role != 'admin':
         raise HTTPException(403, 'Only the owner can change form rules.')
     financial={'record_cost','update_cost','record_payment','legacy_money_action','query_budget','query_summary','query_activity'}
     if intent in financial and user.role not in FINANCE_READ:raise HTTPException(403,'Financial access required')
     if intent in FINANCE_TYPES and user.role not in FINANCE_WRITE:raise HTTPException(403,'Financial access required')
-    if intent in ('create_project','update_project','create_client','update_client','create_vendor','update_vendor') and user.role not in ('admin','manager'):
-        raise HTTPException(403,'Manager access required')
-    if intent=='create_task' and user.role not in ('admin','manager','architect'):
-        raise HTTPException(403,'Architect or manager access required')
-    # v0.9.5 (review F20): site engineers may PROPOSE progress on tasks; approval still applies.
-    if intent=='update_task' and user.role not in ('admin','manager','architect','site_engineer'):
-        raise HTTPException(403,'Task updates need a project role')
-    if intent=='site_update' and user.role not in ('admin','manager','site_engineer'):raise HTTPException(403,'Site access required')
-    if intent=='suggest_schema' and user.role not in ('admin','manager'):raise HTTPException(403,'Manager access required')
+    rule = INTENT_RULES.get(intent)           # one table says who may propose each change (studioos/roles.py)
+    if rule and user.role not in rule[0]:
+        raise HTTPException(403, rule[1])
 
 def sanitize_ai_data(intent,data):
     """Whitelist by proposal type. Preserve incomplete values for preview but never commit invalid data."""
@@ -1434,7 +1459,7 @@ def proposal_project_ids(db,kind,data):
     rid=(data or {}).get('id')
     if type(rid) is int:
         if kind=='update_project':ids.add(rid)
-        elif kind=='update_task':
+        elif kind in ('update_task', 'task_comment'):
             t=db.get(Task,rid)
             if t and t.project_id is not None:ids.add(t.project_id)
         elif kind=='update_cost':
@@ -1478,21 +1503,7 @@ def check_proposal_access(db,user,kind,data):
         if not can_access_project(db,user,pid):
             raise HTTPException(422,'That project is not assigned to you. Ask the Admin to add you to it.')
 
-def _fmt_inr(amount):
-    """Format a rupee amount with Indian lakh/crore grouping (e.g. 25,00,000.00)."""
-    val = float(amount or 0)
-    sign = '-' if val < 0 else ''
-    whole, dec = f'{abs(val):.2f}'.split('.')
-    if len(whole) > 3:
-        head, tail = whole[:-3], whole[-3:]
-        parts = []
-        while len(head) > 2:
-            parts.append(head[-2:])
-            head = head[:-2]
-        if head:
-            parts.append(head)
-        whole = ','.join(reversed(parts)) + ',' + tail
-    return f'{sign}₹{whole}.{dec}'
+from .money_format import inr_from_rupees as _fmt_inr   # the one rupee formatter
 
 
 def handle_query(intent,data,db,user=None):
@@ -1531,14 +1542,119 @@ LINKS_MARK='\nCHAT-LINKS: '
 
 def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
-    content=str(reply.get('reply',''))
+    from . import chat_card_actions, chat_query
+    query_scope = reply.pop('query_scope', None)
+    approval_id = reply.pop('approval_id', None)
+    content=str(reply.get('reply','')).replace(chat_query.SCOPE_MARKER, '\nQuery scope: ').replace(LINKS_MARK, '\nChat links: ')
+    if query_scope:
+        content += chat_query.SCOPE_MARKER + json.dumps(query_scope, separators=(',', ':'), ensure_ascii=False)
     if reply.get('links'):content+=LINKS_MARK+json.dumps(reply['links'],separators=(',',':'))   # kept so a reopened conversation still shows the buttons
     if reply.get('proposal'):content+='\nPROPOSED ACTION: '+str(reply['proposal'])
-    db.add(ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content))
+    message = ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content)
+    db.add(message)
     db.flush()
-    maybe_compact(db,session.id)
+    reply['message_id'] = message.id
+    if approval_id:
+        review = chat_card_actions.issue_approval(db, db.get(User, session.user_id), message.id, approval_id)
+        if review:
+            reply['approval_review'] = review
+            if not reply.get('record_cards'):
+                add_audit(db, 'chat_card_render', 'chat_message', message.id, 'Approval card served', str(session.user_id))
+    if reply.get('record_cards'):
+        chat_card_actions.issue_task_actions(db, db.get(User, session.user_id), message.id,
+                                            reply['record_cards'], query_scope['args'].get('language', 'en'))
+        add_audit(db, 'chat_card_render', 'chat_message', message.id, 'Governed query cards served', str(session.user_id))
+    if reply.get('figures'):
+        db.add(ChatFigureSnapshot(message_id=message.id, payload=reply['figures']))
+    if db.info.get('source_message_id'):
+        reply['user_message_id'] = db.info['source_message_id']
+    old = db.info.get('chat_revision')
+    if old and not content.startswith('AI provider error:'):
+        db.add(ChatRevision(old_user_id=old[0], old_reply_id=old[1], new_reply_id=message.id, session_id=session.id))
+        reply['replaced_messages'] = list(old)
+    maybe_compact(db,session)
     db.commit()
     return reply
+
+class ChatCardActionIn(BaseModel):
+    token: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
+    card_id: int = Field(gt=0)
+    action: Literal['complete', 'due_date', 'reassign', 'comment', 'approve']
+    value: str = Field(default='', max_length=1000)
+    confirmed: list[Literal['duplicate', 'amount']] = Field(default_factory=list, max_length=2)
+
+
+@app.post('/api/chat/card-action')
+def use_chat_card_action(v: ChatCardActionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import chat_card_actions
+
+    if v.value:
+        from .chat_actions import secret_reply
+
+        refused = secret_reply(user, v.value)
+        if refused is not None:
+            raise HTTPException(422, refused['text'])
+    grant = chat_card_actions.consume(db, user, v.token, v.card_id, v.action)
+    if grant is None:
+        raise HTTPException(404, 'This action is no longer available. Ask for the task again.')
+    if v.action == 'approve':
+        add_audit(db, 'chat_card_action', 'ticket', grant.ticket_id, 'Approval requested from chat card', user.username)
+        details = ApproveSaveIn(confirmed=v.confirmed, review_fingerprints=grant.review_fingerprints)
+        return approve_and_save(grant.ticket_id, details, user, db)
+    try:
+        data = chat_card_actions.task_draft(db, user, grant.task_id, v.action, v.value.strip())
+        kind = 'task_comment' if v.action == 'comment' else 'update_task'
+        authorize_intent(user, kind)
+        check_proposal_access(db, user, kind, data)
+        draft = _manual_draft(db, user, kind, data, evidence='Task change requested from a chat card')
+    except ValueError as error:
+        db.rollback()
+        raise HTTPException(422, str(error)) from error
+    ticket = db.get(ApprovalTicket, draft['ticket_id'])
+    return {**draft, 'preview': ticket_view(db, user, ticket), 'reply': 'Draft ready for review.'}
+
+
+class ChatRefreshIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+
+
+@app.post('/api/chat/refresh-cards')
+def refresh_chat_cards(v: ChatRefreshIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Today's version of the latest record cards in a conversation, for after a change was approved.
+
+    Each lookup is run again as the signed-in person, so access is re-checked; task buttons get fresh one-time tokens."""
+    from . import chat_card_actions, chat_cards, chat_query
+
+    session = db.get(ChatSession, v.session_id)
+    if not session or session.user_id != user.id:
+        raise HTTPException(404, 'Conversation not found')
+    if not chat_query.enabled():
+        return {'messages': []}
+    scope = chat_query.scope_key(user.role, chat_query.active_projects(db, visible_project_ids(db, user)))
+    rows = db.scalars(select(ChatMessage).where(
+        ChatMessage.session_id == v.session_id, ChatMessage.speaker == 'assistant',
+        ChatMessage.content.contains(chat_query.SCOPE_MARKER),
+    ).order_by(ChatMessage.id.desc()).limit(5)).all()
+    out = []
+    for message in reversed(rows):
+        body = message.content.partition(LINKS_MARK)[0]
+        try:
+            stored = json.loads(body.partition(chat_query.SCOPE_MARKER)[2])
+            result, changed = chat_query.replay(db, user, stored, scope)
+            cards = chat_cards.build(result)
+        except (ValueError, KeyError, TypeError):
+            out.append({'id': message.id, 'reply': 'This lookup is no longer available in chat.', 'record_cards': [],
+                        'record_summary': None, 'refreshed': False})
+            continue
+        if cards:
+            chat_card_actions.issue_task_actions(db, user, message.id, cards, result.get('language', 'en'))
+        out.append({'id': message.id, 'reply': chat_query.refreshed_reply(result, changed), 'record_cards': cards,
+                    'record_summary': chat_query.summary(result) if result['mode'] == 'list' and cards else None,
+                    'refreshed': changed})
+    add_audit(db, 'chat_card_render', 'chat_session', 0, 'Record cards refreshed after a change', str(user.id))
+    db.commit()
+    return {'messages': out}
+
 
 @app.get('/api/chat/history/{session_id}')
 def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -1563,14 +1679,89 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         ask+=graph_card.asks(db,card['items'],user)
     def split_links(content):
         text,_,tail=content.partition(LINKS_MARK)
-        try:return text,(json.loads(tail) if tail else [])
-        except ValueError:return text,[]
-    return {'messages':[{'id':m.id,'speaker':m.speaker,'content':split_links(m.content)[0],
-                         'links':split_links(m.content)[1],'created_at':m.created_at.isoformat(),
+        try:
+            links = json.loads(tail) if tail else []
+        except ValueError:
+            links = []
+        links = [link for link in links if isinstance(link, dict)] if isinstance(links, list) else []
+        return text, links
+    feedback = {row.message_id: {'rating': row.rating, 'reason': row.reason} for row in db.scalars(
+        select(ChatFeedback).join(ChatMessage, ChatFeedback.message_id == ChatMessage.id)
+        .where(ChatFeedback.user_id == user.id, ChatMessage.session_id == session.id))}
+    figures = {}
+    protected = set()
+    snapshot_rows = (select(ChatFigureSnapshot.message_id)
+                     .join(ChatMessage, ChatFigureSnapshot.message_id == ChatMessage.id)
+                     .where(ChatMessage.user_id == user.id, ChatMessage.session_id == session.id))
+    if user.role in FINANCE_READ:
+        figures = dict(db.execute(snapshot_rows.add_columns(ChatFigureSnapshot.payload)).all())
+    else:
+        protected = set(db.scalars(snapshot_rows))
+    superseded = superseded_ids(db, session.id)
+    from . import chat_cards, chat_query
+    from .chat_search import citation_allowed
+
+    permitted = visible_project_ids(db, user)
+    active = select(Project.id).where(Project.deleted_at.is_(None))
+    if permitted is not None:
+        active = active.where(Project.id.in_(permitted))
+    permitted = set(db.scalars(active))
+
+    query_scope = chat_query.scope_key(user.role, permitted)
+    unavailable_sources = set()
+    refreshed_sources = set()
+    query_cards = {}
+    query_summaries = {}
+
+    def visible_content(message):
+        if message.speaker != 'assistant':
+            return message.content, []
+        text, links = split_links(message.content)
+        text, marker, snapshot = text.partition(chat_query.SCOPE_MARKER)
+        if marker:
+            try:
+                stored = json.loads(snapshot)
+                result, changed = chat_query.replay(db, user, stored, query_scope)
+            except (ValueError, KeyError, TypeError):
+                unavailable_sources.add(message.id)
+                return 'This lookup is no longer available in chat.', []
+            if changed:                   # the records changed since this was shown: show today's, and say so
+                refreshed_sources.add(message.id)
+                text = chat_query.refreshed_reply(result, True)
+            try:
+                query_cards[message.id] = chat_cards.build(result)
+                if result['mode'] == 'list':
+                    query_summaries[message.id] = chat_query.summary(result)
+            except ValueError:
+                pass  # The verified text is still available.
+        if message.id in protected:
+            return 'Financial figures are no longer available to your role.', []
+        if message.speaker == 'assistant' and any(not citation_allowed(link, permitted, user.role) for link in links):
+            unavailable_sources.add(message.id)
+            return 'You no longer have access to the sources for this reply.', []
+        return text, links
+
+    rendered = {message.id: visible_content(message) for message in entries}
+    latest = next((m for m in reversed(entries) if m.id not in superseded), None)
+    hidden = protected | unavailable_sources
+    suggestions = []
+    if latest is not None and latest.speaker == 'assistant' and latest.id not in hidden:
+        suggestions = next_questions(user, {'message_id': latest.id, 'reply': latest.content,
+                                            'preview': card, 'build_request': request, 'holding_item': held})
+    return {'messages':[{'id':m.id,'speaker':m.speaker,
+                         'content':rendered[m.id][0], 'links':rendered[m.id][1],
+                         'created_at':m.created_at.isoformat(),
+                         'feedback':feedback.get(m.id),
+                         'figures':figures.get(m.id),
+                         **({'record_cards': query_cards[m.id]} if query_cards.get(m.id) else {}),
+                         **({'record_summary': query_summaries[m.id]} if query_cards.get(m.id) and m.id in query_summaries else {}),
+                         **({'refreshed': True} if m.id in refreshed_sources else {}),
+                         'superseded':m.id in superseded,
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
-            'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries],
-            'full_original_history_preserved':True,
-            'card':card,'ask':ask,'build_request':request}
+            'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries
+                         if not any(ident <= x.through_message_id for ident in hidden)],
+            'full_original_history_preserved':True,'memory_forgotten':session.memory_forgotten,
+            'card':card,'ask':ask,'build_request':request,'suggestions':suggestions}
 
 @app.get('/api/agents')
 def agent_status(user:User=Depends(permit('admin','manager')),db:Session=Depends(get_db)):
@@ -1589,7 +1780,7 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None):
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, record_cards=None, record_summary=None, approval_id=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -1600,6 +1791,11 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
         obj['preview']=ticket_view(db, db.get(User, session.user_id), ticket)
     if item:obj['item_id']=item.id
     if links:obj['links']=links
+    if figures:obj['figures']=figures
+    if query_scope:obj['query_scope']=query_scope
+    if record_cards:obj['record_cards']=record_cards
+    if record_summary:obj['record_summary']=record_summary
+    if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
     user=db.get(User,session.user_id)
@@ -1682,11 +1878,114 @@ def _update_preview_from_chat(db, session, user, msg, original):
 def chat(v:ChatIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """One chat turn. v0.8.0 adds tap-to-answer questions, a natural summary of
     any draft, and whether this person can approve it from the chat."""
-    reply=enrich_chat_reply(db,user,_chat_turn(v,user,db))
+    return _complete_chat_turn(v,user,db)
+
+
+@app.post('/api/chat/stream')
+async def chat_events(v:ChatIn,user:User=Depends(current_user)):
+    """Use the same chat turn and approval rules over a cancellable connection."""
+    from sqlalchemy import event
+    from .chat_stream import response_for
+
+    def turn(stream):
+        stream.check()
+        # Own the session in the worker for the lifetime of the streamed turn.
+        with SessionLocal() as db:
+            db.info['write_source'] = 'api:POST /api/chat/stream'
+            event.listen(db, 'before_commit', lambda _session: stream.check())
+            return _complete_chat_turn(v,user,db,stream=stream)
+
+    return response_for(turn)
+
+
+class ChatAttachmentIn(BaseModel):
+    intake_id: int = Field(gt=0)
+    session_id: str = Field(default='', max_length=70)
+    project_id: int | None = Field(default=None, gt=0)
+
+
+@app.post('/api/chat/attachment')
+def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Turn one uploaded photo or bill into an ordinary review ticket."""
+    from . import finance_intake, intake_wiring
+    from .db import IntakeItem
+    from .intake_documents import verified_source
+
+    if user.role == 'viewer':
+        raise HTTPException(403, 'Viewers cannot send attachments.')
+    source = db.get(IntakeItem, value.intake_id)
+    if (not source or source.uploaded_by != user.id or not intake_wiring.visible(db, user, source)
+            or source.media_type not in ('application/pdf', 'image/jpeg', 'image/png')):
+        raise HTTPException(404, 'Photo or PDF not found.')
+    if source.ticket_id:
+        raise HTTPException(409, 'This upload already has a draft. Open it in your Inbox.')
+    project = db.get(Project, value.project_id) if value.project_id else None
+    if not project or project.deleted_at or not can_access_project(db, user, project.id):
+        raise HTTPException(422, 'Choose the project for this attachment and try again.')
+    try:
+        verified_source(source)
+    except (OSError, ValueError):
+        raise HTTPException(422, 'This file could not be verified.') from None
+    # An uploaded image need not be a bill. When the finance reader cannot
+    # verify a proposed entry for this project, draft filing the source instead.
+    kind = 'intake_file_accept'
+    data = {'intake_id': source.id, 'name': source.filename, 'project_id': project.id}
+    evidence = None
+    if project.company_id and user.role in FINANCE_WRITE:
+        try:
+            result = finance_intake.preview(db, user, source, 'file', project.company_id)
+            row = next(iter(result['items']), None)
+            if row and row['data'].get('project_id') == project.id:
+                kind, data, evidence = row['kind'], row['data'], row['source']
+        except (OSError, ValueError, PermissionError):
+            pass
+    _lock_ticket_changes(db)
+    source = db.get(IntakeItem, value.intake_id, with_for_update=True, populate_existing=True)
+    if not source or source.ticket_id:
+        raise HTTPException(409, 'This upload already has a draft. Open it in your Inbox.')
+    session_id = value.session_id or str(uuid.uuid4())
+    session = db.get(ChatSession, session_id)
+    if session and session.user_id != user.id:
+        raise HTTPException(404, 'Conversation not found.')
+    if session is None:
+        session = ChatSession(id=session_id, user_id=user.id)
+        db.add(session)
+        pin_scope(db, session, user, visible_project_ids(db, user), new=True)
+    else:
+        pin_scope(db, session, user, visible_project_ids(db, user), new=False)
+    original = ChatMessage(session_id=session.id, user_id=user.id, speaker='user', content='Attached ' + source.filename)
+    db.add(original)
+    db.flush()
+    db.info.update(write_source='chat', ai_origin=True, source_message_id=original.id)
+    authorize_intent(user, kind)
+    check_proposal_access(db, user, kind, data)
+    try:
+        ticket, item = add_proposal(db, session, kind, data, original.id, provider='rules')
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    if evidence:
+        item.field_evidence = {**(item.field_evidence or {}), 'finance_source': evidence}
+    source.status, source.ticket_id = 'drafted', ticket.id
+    text = ('I drafted a Books entry from the file. Check the details before approval.' if evidence else
+            'I drafted filing this attachment in the project. If it is a bill, enter the details in Books for review.')
+    return enrich_chat_reply(db, user, _preview_reply(db, session, text, item=item))
+
+
+def _complete_chat_turn(v, user, db, *, stream=None):
+    reply=enrich_chat_reply(db,user,_chat_turn(v,user,db,stream=stream))
     if isinstance(reply,dict) and not reply.get('preview') and not reply.get('ask') and not reply.get('holding_item') and not reply.get('build_request'):
         from .projectchat import team_chat_offer   # only an offer: the person decides whether anything is posted
         offer=team_chat_offer(db,user,v.message)
         if offer:reply['team_chat_offer']=offer
+    suggestions = next_questions(user, reply)
+    if suggestions:
+        reply['suggestions'] = suggestions
+    if v.card_protocol == 'a2ui-v0.9.1' and reply.get('record_cards'):
+        from .chat_cards import a2ui_messages
+
+        messages = a2ui_messages(reply.pop('record_cards'), reply['message_id'])
+        if messages:
+            reply['a2ui'] = messages
     return reply
 
 def _visible_parties(db,allowed,user=None):
@@ -1698,7 +1997,18 @@ def _visible_parties(db,allowed,user=None):
     return [{'id':x.id,'name':x.name,'kind':x.kind,'phone':x.phone}for x in db.scalars(stmt)]
 
 
-def _chat_turn(v:ChatIn,user:User,db:Session):
+def _chat_query_reply(db, user, session, lookup):
+    from . import chat_query
+
+    try:
+        result, snapshot = chat_query.query(db, user, lookup)
+    except ValueError:
+        return _preview_reply(db, session, chat_query.denied(lookup.get('language')))
+    response = chat_query.answer(result, snapshot)
+    return _preview_reply(db, session, response.pop('reply'), **response)
+
+
+def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if v.attachment_ids:
         from .expense_images import validate_receipts
 
@@ -1708,7 +2018,17 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             raise HTTPException(422, str(error)) from None
     sid=v.session_id or str(uuid.uuid4())
     session=db.get(ChatSession,sid)
+    new_session = session is None
     if session and session.user_id!=user.id:raise HTTPException(403,'This conversation belongs to another user')
+    regenerated = None
+    if v.revision or v.revise_reply_id:
+        if not session or not v.revision or not v.revise_reply_id or v.attachment_ids:
+            raise HTTPException(422, 'Choose the last written exchange to try again.')
+        old_user, old_reply = revision_target(db, session, v.revise_reply_id)
+        db.info['chat_revision'] = (old_user.id, old_reply.id)
+        if v.revision == 'regenerate':
+            regenerated = old_user
+            v = v.model_copy(update={'message': old_user.content})
     if not session:
         session=ChatSession(id=sid,user_id=user.id,pending=None);db.add(session);db.flush()
     msg=v.message.strip()
@@ -1719,6 +2039,22 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         db.rollback()    # chat history is permanent and chained, so a message holding a secret is answered but never stored
         return {'session_id':sid,'reply':refused['text'],'pending':False,'changed':False,'links':refused['links']}
     allowed = visible_project_ids(db, user)
+    memory_scope = pin_scope(db, session, user, allowed, new=new_session)
+    selected=db.get(Config,'provider')
+    provider=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
+    from . import chat_converse
+
+    memory_words = None
+    if regenerated is not None and session.memory_scope_hash != memory_scope:
+        if regenerated.memory_words is None:
+            raise HTTPException(409, 'Edit the message before trying again with your current project access.')
+        memory_words = msg = regenerated.memory_words
+    elif provider != 'demo' and chat_converse.enabled() and not session.memory_forgotten:
+        from .project_parties import active_contacts
+
+        visible = project_data(db, allowed, include_money=False)
+        memory_words = redact_words(v.message, visible, _visible_parties(db, allowed, user),
+                                    active_contacts(db, [project['id'] for project in visible]))
     if v.active_task_id is not None:
         active_task = db.get(Task, v.active_task_id)
         if not active_task or active_task.deleted_at or not can_access_task(db, user, active_task):
@@ -1735,7 +2071,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         if not any(p['name'].casefold() in msg.casefold()
                    for p in project_data(db, allowed, include_money=False)):
             msg=f'{msg} for {scoped.name}'
-    original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message)
+    original=ChatMessage(session_id=sid,user_id=user.id,speaker='user',content=v.message,memory_words=memory_words)
     db.add(original);db.flush()
     db.info.update(write_source='chat',ai_origin=True,source_message_id=original.id)
     # v0.6.2: no ticket is created up front. A ticket appears only when the chat
@@ -1785,6 +2121,12 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             text = ('Review the original and corrected amounts. Approval reverses the original expense and posts the replacement.'
                     if kind == 'finance_correct_expense' else 'Draft ready for review. Nothing has been posted.')
             return _preview_reply(db, session, text, item=item, questions=questions)
+        from . import chat_query
+        if chat_query.enabled() and not v.attachment_ids:
+            lookup = (chat_query.my_tasks(v.message, scoped.name if v.project_id is not None else None)
+                      or (chat_query.simple_request(v.message) if v.project_id is None else None))
+            if lookup:
+                return _chat_query_reply(db, user, session, lookup)
         from .chat_actions import chat_action_reply
         action=chat_action_reply(db,user,msg,original.id)
         if isinstance(action,dict):
@@ -1869,7 +2211,6 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             return _preview_reply(db,session,missing[1],item=item,pending=True,question=missing[0])
         session.pending=None;db.commit()
         return _preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item)
-    selected=db.get(Config,'provider');provider=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
     # Older free-text turns cannot be rescoped when staff lose project or money access.
     finance = user.role in FINANCE_READ
     costs, budget_lines = [], []
@@ -1913,22 +2254,66 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
             ontology = build_ai_context(db, user, allowed)
-            from . import chat_converse
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
+            stream_options = {}
+            if stream is not None:
+                stream_options = {'stream': stream, 'preview_answer': records is not None
+                                  and not chat_converse.bare_create_intent(original.content)}
+            lookup_options = {}
+            context = None
+            if records is not None:
+                context = context_for_model(db, session, user.id, memory_scope,
+                                            exclude=(original.id, *db.info.get('chat_revision', ())))
+                lookup_options = {'lookup_identity': (user.id, user.role),
+                                  'lookup_projects': None if allowed is None else sorted(allowed)}
+            selected_model = model_for(db, provider, msg, has_attachment=bool(v.attachment_ids))
+            if selected_model:
+                lookup_options['model_override'] = selected_model
             extracted = extract(msg, projects, provider, records=records,
-                                context=context_for_model(db, sid) if finance and allowed is None else None,
+                                context=context,
                                 parties=_visible_parties(db, allowed, user), costs=costs, budget_lines=budget_lines,
-                                ontology=ontology)
+                                ontology=ontology, **lookup_options, **stream_options)
+            if stream is not None:
+                stream.check()
     except Exception as error:
-        return _preview_reply(db,session,f'AI provider error: {str(error)[:300]}. No business record changed.')
+        from .providers import friendly_ai_error
+        from .provider_stream import ChatStopped
+        if isinstance(error,ChatStopped):
+            raise
+        return _preview_reply(db,session,f'AI provider error: {friendly_ai_error(error)} No business record changed.')
     intent=extracted.get('intent','unknown')
     if intent == 'answer':
         from . import chat_converse
         if not chat_converse.enabled():
             return _preview_reply(db, session, 'I could not turn that into a StudioOS action. No business record changed.')
-        return _preview_reply(db, session, str(extracted.get('reply') or '') + chat_converse.NOTE)
+        if 'query_scope' in extracted:
+            return _preview_reply(db, session, extracted['reply'], query_scope=extracted['query_scope'],
+                                  record_cards=extracted.get('record_cards'), record_summary=extracted.get('record_summary'),
+                                  approval_id=extracted.get('approval_id'))
+        bare = chat_converse.bare_create_intent(original.content)
+        if bare and not extracted.get('items'):
+            # "create a project" with no details: start the draft and let StudioOS ask for the missing details.
+            extracted = {'intent': bare, 'data': {}}
+            intent = bare
+        else:
+            if extracted.get('figures'):
+                return _preview_reply(db, session, extracted['reply'], figures=extracted['figures'], links=extracted.get('links'))
+            return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE,
+                                  links=extracted.get('links'))
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
+        from . import chat_query
+        from .chat_structured_drafts import TICKET_KINDS
+
+        if (chat_query.enabled() and extracted.get('action') == 'approvals_manager_review'
+                and user.role in ('admin', 'manager')):
+            fields = extracted.get('fields') or {}
+            ticket_id = fields.get('ticket_id') if isinstance(fields, dict) else None
+            if ticket_id is not None and (type(ticket_id) is not int or not 1 <= ticket_id < 10**18):
+                return _preview_reply(db, session, 'Enter a valid change request number.')
+            lookup = chat_query.simple_request(f'Review ticket #{ticket_id}' if ticket_id is not None else 'Waiting approvals')
+            return _chat_query_reply(db, user, session, lookup)
+
         ai_action = run_ai_action(
             db, user, extracted.get('action') or '',
             extracted.get('fields') if isinstance(extracted.get('fields'), dict) else (extracted.get('data') or {}),
@@ -1937,15 +2322,25 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
         if isinstance(ai_action, dict):
             return _preview_reply(db, session, ai_action['text'], links=ai_action.get('links'), questions=ai_action.get('questions'))
         kind, data, questions, said = ai_action
-        authorize_intent(user, kind)
+        site_expense = (extracted.get('action') == 'site_expense_draft' and kind == 'finance_expense'
+                        and data.get('site_expense') is True)
+        if not site_expense:
+            authorize_intent(user, kind)
         check_proposal_access(db, user, kind, data)
         try:
-            _, item = add_proposal(db, session, kind, data, original.id, provider=provider)
+            ticket, item = add_proposal(db, session, kind, data, original.id, provider=provider)
+            structured = chat_query.enabled() and (
+                site_expense or kind in TICKET_KINDS
+                or extracted.get('action') in ('draft_recurring_entry', 'record_client_receipt')
+            )
+            if structured:
+                validate_item(db, item)
         except ValueError as error:
             db.rollback()
             return _preview_reply(db, session, str(error))
         db.commit()
-        return _preview_reply(db, session, said, item=item, questions=questions)
+        return _preview_reply(db, session, said, item=item, questions=questions,
+                              approval_id=ticket.id if structured else None)
     from .new_types import unmatched_business_information
     if unmatched_business_information(intent,extracted.get('data') or {},original.content,db):
         parked=park_new_type(db,session,user,original,original.content)
@@ -1958,6 +2353,18 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     questions=list(extracted.get('questions') or [])
     data=sanitize_ai_data(intent,extracted.get('data',{}))
     authorize_intent(user,intent)
+    if intent == 'query_budget':
+        from .chat_figures import calculate
+        from .mcp_protocol import ToolError
+
+        project = extracted.get('data', {}).get('project')
+        if not isinstance(project, str) or not project.strip():
+            project = project_match(msg, projects)
+        try:
+            result = calculate(db, user, {'kind': 'budget', 'project': project})
+        except ToolError:
+            return _preview_reply(db, session, 'No matching projects or budgets found.')
+        return _preview_reply(db, session, result.sentence(), figures=[result.card()])
     if intent not in ITEM_TYPES:
         response=_preview_reply(db,session,handle_query(intent,data,db,user))
         if questions:response['questions']=questions

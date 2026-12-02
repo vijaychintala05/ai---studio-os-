@@ -18,7 +18,7 @@ BUDGET_FIELDS = {'budget_set': {'project_id', 'scope', 'ref_id', 'amount_paise'}
 ROLES = {'budget_set': ('admin', 'manager'), 'budget_retire': ('admin', 'manager'), 'budget_ack': ('admin', 'manager'),
          'budget_setting': ('admin',)}
 MODE_KEY = 'budget_breach_mode'
-READ_ROLES = ('admin', 'manager', 'accounts')       # a site engineer never sees a budget or a cost
+from .roles import MONEY_READ_ROLES as READ_ROLES       # a site engineer never sees a budget or a cost
 
 
 def breach_mode(db):

@@ -124,8 +124,9 @@ class TaskComment(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
     author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
-    author_name: Mapped[str] = mapped_column(String(150), default="")
-    body: Mapped[str] = mapped_column(Text)
+    note: Mapped[str] = mapped_column(Text, default="")
+    author_name: Mapped[str | None] = mapped_column(String(150), nullable=True, default="")
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
     mentions: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
     chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -148,7 +149,6 @@ class TaskTemplate(Base):
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
 class Cost(Base):
     __tablename__ = "costs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -222,6 +222,8 @@ class ChatSession(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"),nullable=True,index=True)
     pending: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    memory_scope_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    memory_forgotten: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text('false'))
 
 class Party(Base):
     """Business contacts separate from project/expense free-text fields."""
@@ -433,8 +435,59 @@ class ChatMessage(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'),index=True)
     speaker: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
+    memory_words: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
     chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # v0.9.0 tamper evidence
+
+
+class ChatCardToken(Base):
+    __tablename__ = 'chat_card_tokens'
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey('tasks.id'))
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey('approval_tickets.id'))
+    review_fingerprints: Mapped[dict | None] = mapped_column(JSON)
+    __table_args__ = (CheckConstraint(
+        '(task_id IS NULL AND ticket_id IS NOT NULL) OR (task_id IS NOT NULL AND ticket_id IS NULL)',
+        name='ck_chat_card_token_target',
+    ),)
+    action: Mapped[str] = mapped_column(String(24))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChatFeedback(Base):
+    """A person's current rating for a reply in their own chat."""
+    __tablename__ = 'chat_feedback'
+    __table_args__ = (CheckConstraint("rating IN ('up', 'down')", name='ck_chat_feedback_rating'),)
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    rating: Mapped[str] = mapped_column(String(4))
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class ChatRevision(Base):
+    """An immutable link from a superseded exchange to its new reply."""
+    __tablename__ = 'chat_revisions'
+    old_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    old_user_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
+    new_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), index=True)
+
+class ChatFigureSnapshot(Base):
+    """Display values and sources that accompanied a verified chat reply."""
+    __tablename__ = 'chat_figure_snapshots'
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    payload: Mapped[list[dict]] = mapped_column(JSON)
+
+class ChatAlertPreference(Base):
+    """One person's opt-out and temporary snooze for a chat alert."""
+    __tablename__ = 'chat_alert_preferences'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class ContextSummary(Base):
     """A derived digest, not the authoritative record."""

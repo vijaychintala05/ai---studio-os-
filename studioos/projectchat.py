@@ -18,7 +18,7 @@ from .security import current_user
 
 router = APIRouter(prefix='/api/projects', tags=['Project chat'])
 
-CHAT_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
+from .roles import CHAT_ROLES
 PER_HOUR = 60
 PAGE = 50
 

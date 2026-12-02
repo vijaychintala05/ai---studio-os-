@@ -15,7 +15,7 @@ from .security import current_user
 router = APIRouter(prefix='/api/search', tags=['Search'])
 
 PER_GROUP = 8
-PARTY_ROLES = ('admin', 'manager', 'accounts')
+from .roles import PARTY_READ_ROLES as PARTY_ROLES
 
 
 def _like(q):

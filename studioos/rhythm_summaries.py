@@ -10,6 +10,7 @@ from collections import defaultdict
 from sqlalchemy import func, select
 
 from . import rhythm_core as core
+from .access import visible_project_ids
 from .db import ApprovalTicket, ApprovalTicketItem, FlexibleRecord, GLJournal, GLLine, SiteReport, Task
 from .security import APPROVERS, FINANCE_READ
 from .time_rules import STUDIO_UTC_OFFSET_MINUTES
@@ -47,14 +48,18 @@ def _meetings(db, user, today):
     """Meetings today, and follow-ups from the last 7 days, from the Work pack's meeting notes that name this person."""
     names = _names(user)
     meetings, follow = [], []
-    for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'meeting_note', FlexibleRecord.deleted_at.is_(None))):
+    allowed = visible_project_ids(db, user)
+    query = select(FlexibleRecord).where(FlexibleRecord.record_type == 'meeting_note', FlexibleRecord.deleted_at.is_(None))
+    if allowed is not None:
+        query = query.where(FlexibleRecord.project_id.in_(allowed))
+    for r in db.scalars(query):
         d = r.data or {}
         when = str(d.get('meeting_date') or '')
         if not _mentions(d.get('attendees'), names):
             continue
         if when == today.isoformat():
             meetings.append(f"{d.get('meeting_type') or 'Meeting'} today" + (f": {d['decisions']}"[:80] if d.get('decisions') else ''))
-        elif when and today - dt.timedelta(days=7) <= dt.date.fromisoformat(when) < today and d.get('next_steps'):
+        elif (today - dt.timedelta(days=7)).isoformat() <= when < today.isoformat() and d.get('next_steps'):
             follow.append(f"follow up from {when}: {str(d['next_steps'])[:80]}")
     return meetings + follow
 
