@@ -209,3 +209,5 @@
 /portal-api/ui/
 /portal-api/ui/{name}
 /sw.js
+/api/tasks/form-options
+/api/tasks/{task_id}
