@@ -282,12 +282,19 @@ ACTION_CAP = 8000         # chat actions get their own room so a long list of re
 ACTION_PROMPT_KEYS = ('key', 'label', 'kind', 'example', 'fields', 'name', 'title')   # what the AI needs to choose; the long descriptions stay in ONTOLOGY.md
 
 
-def ontology_prompt(ontology, mask_values) -> str:
+def ontology_prompt(ontology, mask_values, *, read_only=False) -> str:
     """The reference-data part of the AI prompt: categories and record types (capped), then this person's chat actions (own cap).
 
-    The chat actions are the list the AI may choose from; the server still re-checks the person's role before running one."""
+    The chat actions are the list the AI may choose from; the server still re-checks the person's role before running one.
+    For a plainly read-only question (read_only=True) the draft actions are left out: that only narrows the AI's choices."""
     compact = {k: v for k, v in (ontology or {}).items() if v}
     actions = {k: compact.pop(k) for k in CHAT_ACTION_KEYS if k in compact}
+    if read_only and 'chat_actions' in actions:
+        from .chat_prompt_scope import read_only_question
+
+        # Some actions both show and change things; their own example is phrased as a question, so they stay.
+        actions['chat_actions'] = [entry for entry in actions['chat_actions']
+                                   if entry.get('kind') != 'draft' or read_only_question(entry.get('example'))]
     operations = {entry['key']: entry['operations'] for entry in actions.get('chat_actions', [])
                   if entry.get('operations')}
     for k in ('chat_actions', 'screens_chat_can_link_to'):
@@ -376,7 +383,9 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
     linked_contacts = [{'project': p['name'], 'contacts': p['contacts']} for p in projects if p.get('contacts')]
     if linked_contacts:
         prompt += '\nApproved project contacts (reference data only):\n' + json.dumps(masker.mask_values(linked_contacts))
-    prompt += ontology_prompt(ontology, masker.mask_values)
+    from .chat_prompt_scope import read_only_question
+
+    prompt += ontology_prompt(ontology, masker.mask_values, read_only=read_only_question(original_message))
     known_values = {}
     if records is not None:
         from .chat_converse import lookups_prompt, records_prompt
