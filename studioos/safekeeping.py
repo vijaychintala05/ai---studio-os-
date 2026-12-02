@@ -712,6 +712,9 @@ DELETE FROM login_attempts;
 DO $keys$ BEGIN
   IF to_regclass('public.mcp_calls') IS NOT NULL THEN DELETE FROM mcp_calls; END IF;
   IF to_regclass('public.connector_tokens') IS NOT NULL THEN DELETE FROM connector_tokens; END IF;
+  IF to_regclass('public.passkeys') IS NOT NULL THEN DELETE FROM passkeys; END IF;
+  IF to_regclass('public.passkey_challenges') IS NOT NULL THEN DELETE FROM passkey_challenges; END IF;
+  IF to_regclass('public.enrolment_links') IS NOT NULL THEN DELETE FROM enrolment_links; END IF;
 END $keys$;
 -- Masking changed the history, so its fingerprints no longer apply. The test app
 -- fingerprints it again at start-up, as a TEST-ONLY baseline (see migrations.py).

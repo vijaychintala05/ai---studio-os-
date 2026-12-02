@@ -1863,6 +1863,7 @@ _TRACKED = frozenset({
     'record_attachments',
     'finance_expense_billings',
     'finance_expense_lines',
+    'project_milestones', 'drawing_revisions', 'project_rfis', 'boq_items', 'leave_requests',
 })
 # These existing routes write access controls, append-only conversations,
 # reminders, or indexed file metadata. Each exception names its table and route.
@@ -1881,6 +1882,12 @@ _API_OPERATIONAL_WRITES = {
     'universal_workflow_notices': (r'api:GET /api/graph/notices', r'api:POST /api/graph/rules/run'),
     'documents': (r'api:POST /api/documents/index-nas',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos',),
+    # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
+    'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),
+    'drawing_revisions': (r'api:(POST|PATCH) /api/work-mgmt/drawings(/[0-9]+)?',),
+    'project_rfis': (r'api:(POST|PATCH) /api/work-mgmt/rfis(/[0-9]+)?',),
+    'boq_items': (r'api:(POST|PATCH) /api/work-mgmt/boq(/[0-9]+)?',),
+    'leave_requests': (r'api:(POST|PATCH) /api/work-mgmt/leave(/[0-9]+)?',),
 }
 
 
@@ -2078,3 +2085,5 @@ from . import viewspec_models as _viewspec_models  # noqa: E402,F401  (UI-1, sch
 from . import projectchat as _projectchat  # noqa: E402,F401  (project chat, schema v36)
 from . import snag_photos as _snag_photos  # noqa: E402,F401  (snag photos, schema v37)
 from . import client_portal_models as _client_portal_models  # noqa: E402,F401  (client portal, schema v51)
+from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
+from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)

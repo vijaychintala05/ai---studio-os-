@@ -82,3 +82,53 @@ def approved_undo(client,ticket_id,reason):
     assert original['status']=='reversed'
     record=saved.json()['committed_records'][0]
     return httpx.Response(200,json={'ticket_id':ticket_id,'status':'reversed','soft_deleted':record['soft_deleted'],'approval_ticket_id':draft.json()['ticket_id']})
+
+
+def select_shard_items(items, shard: int, total_shards: int):
+    """Deterministically partition pytest items across ``total_shards`` shards.
+
+    Groups items by test file (preserving module-scoped fixtures) and assigns
+    files greedily largest-first to the shard with the fewest tests so every
+    shard does roughly equal work and the union of shards 1..N is 100% of items.
+    """
+    if total_shards < 1 or shard < 1 or shard > total_shards:
+        raise ValueError(f'Invalid shard {shard}/{total_shards}')
+    if total_shards == 1:
+        return list(items), []
+
+    groups: dict[str, list] = {}
+    for item in items:
+        key = item.nodeid.split('::', 1)[0]
+        groups.setdefault(key, []).append(item)
+
+    ordered_groups = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    buckets: list[list] = [[] for _ in range(total_shards)]
+    bucket_sizes = [0] * total_shards
+    for _key, group_items in ordered_groups:
+        target = min(range(total_shards), key=lambda idx: (bucket_sizes[idx], idx))
+        buckets[target].extend(group_items)
+        bucket_sizes[target] += len(group_items)
+
+    selected_set = set(id(it) for it in buckets[shard - 1])
+    selected = [it for it in items if id(it) in selected_set]
+    deselected = [it for it in items if id(it) not in selected_set]
+    return selected, deselected
+
+
+def pytest_collection_modifyitems(config, items):
+    raw_shard = os.environ.get('STUDIOOS_TEST_SHARD', '').strip()
+    raw_total = os.environ.get('STUDIOOS_TEST_SHARDS', '').strip()
+    if not raw_shard and not raw_total:
+        return
+    if not raw_shard or not raw_total:
+        raise pytest.UsageError('Set both STUDIOOS_TEST_SHARD and STUDIOOS_TEST_SHARDS together.')
+    try:
+        shard = int(raw_shard)
+        total = int(raw_total)
+        selected, deselected = select_shard_items(items, shard, total)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = selected
+

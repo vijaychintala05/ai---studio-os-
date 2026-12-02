@@ -140,13 +140,14 @@ function salesRegisterTableHtml(book) {
       const st = salesQuoteStatus(quote, group, today);
       const actions = quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
         ? salesButton('revise', 'Revise', quote.id) + ' ' + salesButton('accept', 'Mark accepted', quote.id) : '';
+      const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a>`;
       return `<tr><th scope="row">${esc(quote.quote_number)}</th>
         <td>${esc(salesName(book.options.clients, quote.client_id))}</td>
         <td>${esc(salesName(book.options.projects, quote.project_id))}</td>
         <td>v${Number(quote.version)}</td><td>${esc(quote.valid_until)}</td>
         <td class="num">${esc(salesMoney(quote.total_paise))}</td>
         <td>${pill(st.label, st.tone)}</td>
-        <td>${actions}</td></tr>`;
+        <td>${actions} ${quotePdf}</td></tr>`;
     });
     return salesTable(
       ['Quote', 'Client', 'Project', 'Version', 'Valid until', 'Total', 'Status', 'Actions'],
@@ -163,7 +164,7 @@ function salesRegisterTableHtml(book) {
       <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
-      <td><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
+      <td><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button> <a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
   });
   return salesTable(
     ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'PDF'],
@@ -210,7 +211,8 @@ function salesStatement(book) {
   const advances = statement.advances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
     <td>${canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : ''}</td></tr>`);
-  return salesPanel('Customer statement', clientPicker + salesTiles([
+  const pdfLink = `<p><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a></p>`;
+  return salesPanel('Customer statement', clientPicker + pdfLink + salesTiles([
     ['Open receivable', statement.receivable_paise], ['Unallocated retainers', statement.unallocated_advance_paise],
   ]) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices for this client.')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers for this client.'));
@@ -269,6 +271,7 @@ function salesForm(book) {
   const {options, statement} = book;
   const company = salesCompany(book);
   const quote = book.quotes?.find(row => row.id === id);
+  const copy = book.form.copyId ? book.invoices?.find(row => row.id === book.form.copyId) : null;   // "Copy as new": client, project and items start from that invoice
   const today = options.today;
   const client = (selected = book.clientId, locked = false) => salesSelect('client_id', 'Client',
     salesOption('', 'Choose a client', selected) + salesOptions(options.clients, selected), true, locked);
@@ -288,7 +291,7 @@ function salesForm(book) {
     const termsSelect = invoice ? salesSelect('payment_terms_days', 'Payment terms',
       [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']]
         .map(([d, l]) => salesOption(d, l, 30)).join(''), false) : '';
-    fields = client(quote?.client_id ?? book.clientId, linked) + project(quote?.project_id, linked) +
+    fields = client(quote?.client_id ?? copy?.client_id ?? book.clientId, linked) + project(quote?.project_id ?? copy?.project_id, linked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', invoice ? '' : quote?.quote_number, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
       salesInput('date', invoice ? 'Invoice date' : 'Quote date', today, 'date') +
@@ -301,7 +304,7 @@ function salesForm(book) {
     }
     fields += salesInput('note', 'Note (optional)', quote?.note, 'text', ' maxlength="400"');
     items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
-      <div data-sales-lines>${(quote?.lines || [{}]).map((ln, idx) => salesLine(ln, idx)).join('')}</div>
+      <div data-sales-lines>${(quote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
@@ -662,7 +665,9 @@ document.addEventListener('click', event => {
   } else if (action === 'close') {
     book.form = null;
   } else {
-    book.form = {type: action === 'convert' ? 'invoice' : action, id: Number(button.dataset.id) || null, key: formRequestKey()};
+    book.form = action === 'copy'
+      ? {type: 'invoice', id: null, copyId: Number(button.dataset.id) || null, key: formRequestKey()}
+      : {type: action === 'convert' ? 'invoice' : action, id: Number(button.dataset.id) || null, key: formRequestKey()};
   }
   render();
   const opened = document.querySelector('[data-sales-form]');

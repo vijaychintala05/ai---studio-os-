@@ -16,6 +16,7 @@
   <section id="login" class="card" hidden aria-labelledby="login-title">
     <h1 id="login-title">Welcome</h1>
     <p class="muted">Sign in with the phone number or email address your studio has on file for you. We will send you a 6-digit code.</p>
+    <button class="btn primary" type="button" id="passkey-btn" hidden>Sign in with my passkey</button>
     <form id="ask-form" novalidate>
       <label for="ident">Phone number or email</label>
       <input id="ident" name="ident" type="text" inputmode="email" autocomplete="username" required maxlength="200">
@@ -64,6 +65,8 @@
     <p id="main-msg" class="msg" role="alert" hidden></p>
   </section>
 </main>
+<script src="/portal-api/ui/passkey_codec.js"></script>
 <script src="/portal-api/ui/portal.js"></script>
+<script src="/portal-api/ui/portal_passkey.js"></script>
 </body>
 </html>

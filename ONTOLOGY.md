@@ -96,6 +96,107 @@ Universal records (`flexible_records`, defined in `record_types` and linked via 
 
 ---
 
+## 3a. What chat can do with the bookkeeping features (`studioos/chat_actions.py`)
+
+One list names every chat action. Chat routing, the AI's context (`ontology_context.build_ai_context`) and this table are kept in sync by `tests/test_chat_actions.py`.
+
+Rules every action follows:
+- **Only what the person's role may do.** The roles below equal the roles of the matching screen. An action a role cannot use is not offered or mentioned to that role.
+- **Reads respect project and contact access** (the same checks as the screens).
+- **Money changes are drafts for approval.** Chat never writes a business record; the AI writes no SQL.
+- **Sensitive screens get a link, never a change.** For these screens chat replies with a button to the screen, and only to a role that may open it:
+  - `pdflook` — Document look (Admin only)
+  - `approvalrules` — Approval rules (Admin only)
+  - `team` — Team and roles (Admin only)
+  - `settings` — AI settings (Admin only)
+  - `safety` — Data safety (Admin only)
+- **Nothing is sent by StudioOS.** A reminder is a message plus WhatsApp or email links the person presses themselves.
+
+| Action | Kind | Roles | What it does |
+| --- | --- | --- | --- |
+| `open_pdf` | read | admin, manager, accounts | Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history. |
+| `supplier_bill_draft` | draft | admin, manager, accounts | Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates). |
+| `bill_payment_draft` | draft | admin, manager, accounts | Drafts a payment against a posted supplier bill for approval. |
+| `capabilities` | read | everyone with a screen role (the link is shown only if the role may open the screen) | Lists what chat can do for the person asking, based on their role. |
+| `open_statement` | read | admin, accounts, manager | Link to the statement PDF of a vendor (what is owed to them, bills and payments). |
+| `open_client_statement` | read | admin, manager, accounts | Link to the statement PDF of a client: what is owed and every invoice. |
+| `payment_history` | read | admin, manager, accounts | Total, settled, still owed and the part-payments on one bill or invoice. |
+| `overdue_invoices` | read | admin, manager, accounts | Client invoices past their due date with the balance still owed. |
+| `remind_client` | read | admin, manager, accounts | A ready message for an invoice and WhatsApp or email links. Nothing is sent by StudioOS. |
+| `find_by_amount` | read | admin, manager, accounts | Finds invoices, bills, receipts and payments by an exact amount or part of a number. |
+| `work_hub` | read | everyone | Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on the Work hub screen, never from chat. |
+| `recurring_entries` | read | admin, manager, accounts | Lists the approved recurring templates and when each is next due. |
+| `draft_recurring_entry` | draft | admin, manager, accounts | Makes the next draft from an approved recurring template. Nothing posts until it is approved. |
+| `bank_lines` | read | admin, manager, accounts | Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen. |
+| `month_end` | read | admin, manager, accounts | What to look at before a month is closed: open requests, unmatched bank lines, overdue items, balance. Closing is a separate approved step. |
+| `copy_document` | screen | admin, manager, accounts | A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval. |
+| `record_client_receipt` | draft | admin, manager, accounts | Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved. |
+| `go_to_screen` | screen | everyone with a screen role (the link is shown only if the role may open the screen) | A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these. |
+| `sales_summary` | Sales summary | read | admin, manager, accounts | Total invoiced, received, and still owed across posted client invoices. |
+| `sales_quotes_list` | List quotations | read | admin, manager, accounts | Lists recent client quotations with their status and totals. |
+| `sales_unbilled_expenses` | Unbilled expenses | read | admin, manager, accounts | Lists recent billable expenses that can be added to a client invoice. |
+| `draft_sales_quote` | Draft or accept a quotation | draft | admin, manager, accounts | Drafts a new client quotation or accepts an existing quotation for approval. |
+| `draft_sales_invoice` | Draft a sales invoice | draft | admin, manager, accounts | Drafts a client tax invoice for approval. Nothing posts until approved. |
+| `draft_sales_credit_note` | Draft a credit note or vendor credit | draft | admin, manager, accounts | Drafts a client credit note or supplier vendor credit for approval. |
+| `draft_sales_advance` | Draft or allocate a client advance | draft | admin, manager, accounts | Drafts a client retainer/advance or allocates an existing advance against an invoice. |
+| `books_bills_due` | Bills due and Books home | read | admin, accounts | Summarises overdue bills, bills due this week, and bank reconciliation status. |
+| `books_project_accounting` | Project accounting summary | read | admin, manager, accounts | Shows recorded expenses and accounting totals for a project you can access. |
+| `books_journal_or_transfer_draft` | Draft a Books entry | draft | admin, manager, accounts | Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval. |
+| `books_ledger_query` | Ledger and contact lookup | read | any signed-in user | Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role. |
+| `books_ledger_draft` | Draft a ledger or bank reconciliation entry | draft | any signed-in user | Drafts a finance-ledger proposal or bank reconciliation match for approval. |
+| `costs_and_payments` | View or draft costs and payments | draft | admin, manager, accounts | Lists recorded costs and payments or drafts a new payment for approval. |
+| `cost_payment_review` | Review or reverse a cost or payment | draft | admin, manager | Drafts an approval, correction, rejection, or reversal for a cost or payment. |
+| `my_petty_cash_and_claims` | My petty cash and reimbursements | read | any signed-in user | Shows your petty cash balance and what the company owes you in reimbursements. |
+| `site_expense_draft` | Draft a site expense | draft | admin, manager, site_engineer | Drafts a site expense for approval (within the ₹5,000 site limit). |
+| `books_reports` | Financial and tax reports | read | admin, accounts | Summarises P&L, Balance Sheet, Cash Flow, Trial Balance, AR Ageing, GSTR-1/3B, TDS Register, and Project Profitability. |
+| `period_and_tax_read` | Period locks and tax rules | read | admin, manager, accounts | Checks period-close readiness, active period locks, and configured GST/TDS tax rules. |
+| `period_and_tax_draft` | Propose a period lock or tax rule change | draft | admin, accounts | Drafts a period close/lock or tax-rule change for approval. |
+| `ledger_reports` | Ledger reports and integrity | read | any signed-in user | Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role. |
+| `projects_and_tasks_read` | Projects, tasks, time and site work | read | any signed-in user | Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items. |
+| `project_budget_and_rates` | Project budgets and time rates | read | admin, manager, accounts | Views project budgets, money totals, and billable time rates. |
+| `time_and_status_propose` | Log time or daily status | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
+| `time_workload_read` | Check team workload | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
+| `timer_and_work_propose` | Timers and work structure | draft | admin, architect, manager, site_engineer | Starts or stops a task timer and proposes work structure changes. |
+| `project_and_work_manage` | Manage project work and budgets | draft | admin, manager | Views project members, recycle bin, templates, transitions, and proposes project budgets. |
+| `project_members_admin` | Administer project members and jobs | draft | admin | Updates project members and runs administrative rhythm or waiting checks. |
+| `tickets_and_approvals_read` | Waiting change requests and approvals | read | any signed-in user | Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes". |
+| `approvals_manager_review` | Review approvals and proposals | draft | admin, manager | Views approvals, portal decisions, schema suggestions, and submits or reviews proposals. |
+| `viewspecs_and_dashboards` | Saved views and dashboards | draft | accounts, admin, architect, manager, site_engineer | Previews, validates, and proposes saved views and dashboard templates. |
+| `records_and_views_read` | Custom record types, views and intake | read | any signed-in user | Reads custom record types, graph/universal records, saved views, dashboards, form fields, and intake items. |
+| `portal_staff_actions` | Client portal (staff) | draft | admin, architect, manager | Views client portal status, deliverables, and conversations, and proposes client-visible updates. |
+| `admin_ops_and_schema` | Admin schema, AI logs and portal setup | draft | admin | Admin-only operations for portal setup, AI call logs, record-type dictionary, and schema improvements. |
+
+PDF look (logo, brand colour, company block, payment-history default, and a Standard or Compact layout style for each document) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
+
+Read-only helpers behind these actions: `studioos/bookkeeping_find.py` (find by amount or number, also used by the search box), `studioos/month_end.py` (the Month-end checklist screen, `monthend`), `studioos/bookkeeping_share.py` (reminder and payment-note messages).
+
+
+## 3b. How much of the application chat covers (`studioos/chat_coverage.py`)
+
+Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; sensitive screens get a link and are never changed from chat.
+
+<!-- chat-coverage:start -->
+| Label | Routes | Meaning |
+| --- | --- | --- |
+| `ready` | 293 | Chat can do it today. |
+| `link` | 60 | Sensitive screen: chat gives a link, never a change. |
+| `never` | 71 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
+| `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
+
+| Phase | Area | Routes still to do |
+| --- | --- | --- |
+| 2 | Sales | 0 |
+| 3 | Purchases and banking | 0 |
+| 4 | Reports and tax | 0 |
+| 5 | Projects and work | 0 |
+| 6 | People, approvals and records | 0 |
+| 7 | Sweep | 0 |
+
+Every route has one label (`studioos/chat_coverage.py`); a test fails for a route with no label, and the number of `later` routes can only go down.
+<!-- chat-coverage:end -->
+
+---
+
 ## 4. Shared categories (Taxonomy rules)
 
 1. **Retire, never rename or delete:**
@@ -103,6 +204,11 @@ Universal records (`flexible_records`, defined in `record_types` and linked via 
    - Books `FinanceExpenseCategory` rows are append-only: retiring appends a new `retired=True` version so historical `FinanceExpense` records keep their category name untouched.
 2. **Always include `"Other"`:** Every governed list includes `"Other"` so staff and AI never invent labels or force a wrong match.
 3. **Governed file categories (`Document.category`):** `Drawing`, `Render`, `Material selection`, `Quotation`, `Contract`, `Invoice`, `Site photo`, `Report`, `Other` — changed only via approved `document_categorize` tickets.
+4. **Governed names for documents and payments (used by chat and the PDFs):**
+   - PDF document kinds: `invoice`, `bill`, `receipt`, `credit note`, `quotation`, `purchase order`, `payment voucher`, `remittance advice` (plus vendor statement and client statement).
+   - PDF layout styles: `standard`, `compact` (chosen per document kind).
+   - Payment-history row kinds: `payment`, `tds`, `advance`, `credit`. A reversed row is shown as Reversed and never counted.
+   - Document statuses: `Paid`, `Partially paid`, `Overdue`, `Unpaid`, `Void`.
 
 ---
 
@@ -115,3 +221,15 @@ Universal records (`flexible_records`, defined in `record_types` and linked via 
 - **Privacy masking for external AI.** Client names, contacts, and amounts are masked via `studioos/privacy_mask.py` before leaving StudioOS.
 - **Append-only history.** `audit_events`, `chat_messages`, and posted Books/GL tables are immutable.
 - **Additive migrations only.** Every schema change adds tables or nullable/defaulted columns with an upgraded-equals-fresh test.
+
+## Work Management Suite (Schema v72)
+
+Governed entities and taxonomies exposed via `/api/work-mgmt/*` and `studioos/ontology_context.py`:
+- **Project Milestones (`project_milestones`):** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`.
+- **Drawing Revisions (`drawing_revisions`):**
+  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`.
+  - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
+  - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
+- **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
+- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
+- **Leave & Holidays (`leave_requests`):** `leave_kinds`: `leave`, `holiday`; `leave_statuses`: `pending`, `approved`, `rejected`.
