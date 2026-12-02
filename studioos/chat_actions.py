@@ -30,8 +30,8 @@ from .finance_text import read_entry
 from .project_links import CLIENT_KINDS
 from .security import FINANCE_WRITE
 
-AMOUNT_ROLES = ('admin', 'accounts', 'manager')
-ADMIN_ONLY = ('admin',)
+from .roles import AMOUNT_ROLES
+from .roles import ADMIN_ONLY
 
 # key, plain label, kind (read / draft / screen), roles, what it does. Kept in sync with ONTOLOGY.md by a test.
 ACTIONS = (
@@ -276,6 +276,8 @@ def action_fields_schema(model_cls) -> list[dict]:
 
 def actions_for(user) -> list[dict]:
     """The actions this person may use (the list the AI is told about, and the one chat answers from)."""
+    from .chat_structured_drafts import SiteExpenseChatIn, enabled, schemas
+
     out = []
     for a in ACTIONS:
         if a['roles'] is not None and (user is None or user.role not in a['roles']):
@@ -283,6 +285,15 @@ def actions_for(user) -> list[dict]:
         entry = {'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about'], 'example': EXAMPLES.get(a['key'], '')}
         if a['kind'] == 'draft' and a['key'] in _DRAFT_MODELS:
             entry['fields'] = action_fields_schema(_load_draft_model(a['key']))
+        operations = schemas(a['key'], user, action_fields_schema)
+        if operations:
+            entry['operations'] = operations
+        if enabled() and a['key'] == 'draft_recurring_entry':
+            entry['fields'] = [{'name': 'title', 'type': 'str', 'required': True}]
+        if enabled() and a['key'] == 'site_expense_draft':
+            entry['fields'] = action_fields_schema(SiteExpenseChatIn)
+        if enabled() and a['key'] == 'approvals_manager_review':
+            entry['fields'] = [{'name': 'ticket_id', 'type': 'int', 'required': False}]
         out.append(entry)
     return out
 
@@ -580,13 +591,13 @@ def _recurring_list(db, user) -> dict:
                   + '\nSay "generate recurring <title>" to make the next draft for approval.')
 
 
-def _recurring_draft(db, user, match, source_id):
+def _recurring_draft(db, user, title):
     if not _may(user, 'draft_recurring_entry'):
         return _no('drafting recurring entries')
     import uuid
     from .db import FinanceRecurringEntry
     from .recurring_budgets import ENTRY_KIND_TO_ITEM
-    title = match.group('title').strip().strip('"\'')
+    title = title.strip().strip('"\'')
     rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)))
             if r.title.casefold() == title.casefold()]
     if len(rows) != 1:
@@ -869,6 +880,20 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
     if not _may(user, key):
         return _no(action['label'].lower())
     fields = dict(fields or {})
+    from . import chat_structured_drafts as structured
+
+    if structured.enabled() and key == 'site_expense_draft':
+        try:
+            return structured.prepare_site_expense(db, user, fields, source_id)
+        except ValueError as error:
+            return _reply(str(error))
+    if structured.enabled() and key in structured.OPERATIONS:
+        if not structured.available_for(key, user):
+            return _no(action['label'].lower())
+        try:
+            return structured.prepare(key, fields, source_id)
+        except ValueError as error:
+            return _reply(str(error))
     if key == 'record_client_receipt':
         return _validate_and_build_receipt_draft(db, user, fields, source_id)
     if key == 'capabilities':
@@ -879,6 +904,11 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
         return _work_hub(db, user, str(fields.get('question') or EXAMPLES['work_hub']))
     if key == 'recurring_entries':
         return _recurring_list(db, user)
+    if key == 'draft_recurring_entry' and structured.enabled():
+        title = fields.get('title')
+        if not isinstance(title, str) or not title.strip() or len(title) > 150:
+            return _reply('Which recurring entry should be drafted? Enter its title.')
+        return _recurring_draft(db, user, title)
     if key == 'bank_lines':
         return _bank_lines(db, user)
     if key == 'month_end':
@@ -956,7 +986,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
         return _payment_history(db, user, m)
     m = RECURRING_DRAFT.match(msg)
     if m and not RECURRING_LIST.match(msg):
-        return _recurring_draft(db, user, m, source_id)
+        return _recurring_draft(db, user, m.group('title'))
     if RECURRING_LIST.match(msg):
         return _recurring_list(db, user)
     if BANK_LINES.search(msg):

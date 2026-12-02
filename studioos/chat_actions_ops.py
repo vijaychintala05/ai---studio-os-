@@ -11,12 +11,13 @@ from .access import visible_project_ids
 from .bookkeeping_share import _rs
 from .db import ApprovalTicket, Project, RecordType, Task
 from .security import FINANCE_WRITE
+from .work_rules_core import CLOSED_TASK_STATUSES
 
-STAFF_WRITE_ROLES = ('accounts', 'admin', 'architect', 'manager', 'site_engineer')
-WORK_ROLES = ('admin', 'architect', 'manager', 'site_engineer')
-PORTAL_STAFF_ROLES = ('admin', 'architect', 'manager')
-APPROVER_ROLES = ('admin', 'manager')
-ADMIN_ONLY = ('admin',)
+from .roles import STAFF_WRITE_ROLES
+from .roles import WORK_ROLES
+from .roles import PORTAL_STAFF_ROLES
+from .roles import APPROVER_ROLES
+from .roles import ADMIN_ONLY
 
 
 def _reply(text: str, links: list[dict] | None = None, questions: list[str] | None = None) -> dict:
@@ -39,7 +40,7 @@ def handle_projects_and_tasks(db, user, kind: str = 'projects') -> dict:
         pq = pq.where(Project.id.in_(allowed or {-1}))
     projects = list(db.scalars(pq.order_by(Project.id).limit(10)))
     if kind == 'tasks':
-        tq = select(Task).where(Task.deleted_at.is_(None), Task.status != 'done')
+        tq = select(Task).where(Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))
         if allowed is not None:
             tq = tq.where(Task.project_id.in_(allowed or {-1}))
         tasks = list(db.scalars(tq.order_by(Task.id).limit(10)))
@@ -56,7 +57,10 @@ def handle_projects_and_tasks(db, user, kind: str = 'projects') -> dict:
 def handle_tickets_and_approvals(db, user) -> dict:
     if user is None:
         return _no('viewing change requests')
-    pending = list(db.scalars(select(ApprovalTicket).where(ApprovalTicket.status.in_(('draft', 'in_review'))).order_by(ApprovalTicket.id.desc()).limit(10)))
+    from .main import _visible_tickets, _waiting_ticket_filter
+
+    stmt = _visible_tickets(user).where(_waiting_ticket_filter()).order_by(ApprovalTicket.id.desc())
+    pending = list(db.scalars(stmt.limit(10)))
     if not pending:
         return _reply('There are no open change requests waiting right now.', [{'label': 'Open Inbox', 'view': 'inbox', 'kind': 'screen'}])
     lines = [f'Open change requests ({len(pending)} shown) — approve or reject only via the confirm button, never by typing "yes":']

@@ -179,8 +179,8 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 | Label | Routes | Meaning |
 | --- | --- | --- |
 | `ready` | 293 | Chat can do it today. |
-| `link` | 60 | Sensitive screen: chat gives a link, never a change. |
-| `never` | 71 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
+| `link` | 62 | Sensitive screen: chat gives a link, never a change. |
+| `never` | 80 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 
 | Phase | Area | Routes still to do |

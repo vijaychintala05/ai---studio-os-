@@ -7,26 +7,8 @@ from sqlalchemy import select
 from .db import CustomFieldValue, FieldRule, add_audit
 
 
-PROJECT_FIELDS = {
-    'start_date': ('Start date', 'date', 30),
-    'end_date': ('Target end date', 'date', 30),
-    'project_code': ('Project code', 'text', 40),
-    'project_type': ('Project type', 'text', 60),
-    'manager': ('Project manager', 'text', 150),
-    'description': ('Description', 'textarea', 2000),
-}
-TASK_FIELDS = {
-    'priority': ('Priority', 'select', 20),
-    'start_date': ('Start date', 'date', 30),
-    'description': ('Description', 'textarea', 2000),
-}
-PERSON_FIELDS = {
-    'email': ('Email', 'email', 200),
-    'phone': ('Phone', 'tel', 20),
-    'designation': ('Designation', 'text', 100),
-    'department': ('Department', 'text', 100),
-    'joining_date': ('Joining date', 'date', 30),
-}
+from .form_field_defs import PERSON_FIELDS, PROJECT_FIELDS, TASK_FIELDS   # the one definition of the form columns
+
 PRIORITIES = ('Low', 'Medium', 'High', 'Urgent')
 _ACCEPTED_PRIORITIES = PRIORITIES + ('Critical',)
 PROJECT_TYPES = ('Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other')
@@ -220,3 +202,27 @@ def checked_custom_values(db, form, data):
 
 def save_custom_values(db, form, record_id, values):
     db.add_all(CustomFieldValue(form=form, record_id=record_id, field=key, value=value) for key, value in values.items())
+
+
+def custom_labels(db, form):
+    """The active extra fields on a form, as (name, label) pairs in form order."""
+    return [(field['name'], field['label']) for field in form_specs(db)[form]['fields'] if field.get('custom')]
+
+
+def custom_values(db, form, record_ids):
+    """Saved extra-field values for these records: {record_id: [{'name', 'label', 'value'}]}, blanks and retired fields left out.
+
+    One reader for every screen, API and chat answer, so a value shows up everywhere or nowhere."""
+    ids = [record_id for record_id in record_ids if type(record_id) is int]
+    labels = dict(custom_labels(db, form))
+    if not ids or not labels:
+        return {}
+    saved = {}
+    for row in db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == form, CustomFieldValue.record_id.in_(ids),
+    ).order_by(CustomFieldValue.id)):
+        if row.field in labels and (row.value or '').strip():
+            saved.setdefault(row.record_id, {})[row.field] = row.value
+    return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
+                        for name in labels if name in values]
+            for record_id, values in saved.items()}

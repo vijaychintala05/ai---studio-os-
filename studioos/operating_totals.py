@@ -1,7 +1,7 @@
 """Read-only project expense and commitment totals in exact paise."""
 from collections import defaultdict
 
-from sqlalchemy import case, func, select
+from sqlalchemy import String, case, cast, func, select
 
 from .db import (
     AccountingPolicy, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment,
@@ -42,6 +42,15 @@ def _posted_expense_totals(db, project_id):
 
 def project_expense(db, project_id):
     return _posted_expense_totals(db, project_id).get(project_id, 0), 'posted_books'
+
+
+def period_expense(db, start, end, project_ids=None):
+    """Net posted expense accounts for [start, end), using the journal date."""
+    day = func.coalesce(GLJournal.entry_date, cast(func.date(GLJournal.posted_at), String))
+    query = _posted_expenses(func.sum(_NET_DEBIT)).where(day >= start, day < end)
+    if project_ids is not None:
+        query = query.where(GLLine.project_id.in_(project_ids))
+    return int(db.scalar(query) or 0)
 
 
 def project_supplier_totals(db, project_id):

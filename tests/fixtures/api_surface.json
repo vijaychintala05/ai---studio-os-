@@ -292,6 +292,13 @@
   "POST /api/auth/change-password",
   "GET /api/projects/{project_id}/members",
   "PUT /api/projects/{project_id}/members",
+  "POST /api/chat/forget",
+  "POST /api/chat/feedback",
+  "POST /api/chat/voice",
+  "GET /api/chat/alerts",
+  "POST /api/chat/alerts",
+  "GET /api/settings/ai-experience",
+  "POST /api/settings/ai-experience/routing",
   "GET /",
   "GET /sw.js",
   "GET /health",
@@ -344,10 +351,14 @@
   "POST /api/settings/provider/config",
   "DELETE /api/settings/provider/config/{provider}",
   "POST /api/settings/provider/test",
+  "POST /api/chat/card-action",
+  "POST /api/chat/refresh-cards",
   "GET /api/chat/history/{session_id}",
   "GET /api/agents",
   "POST /api/agents/review",
   "POST /api/chat",
+  "POST /api/chat/stream",
+  "POST /api/chat/attachment",
   "GET /api/waiting",
   "POST /api/waiting/check",
   "GET /api/record-types",
@@ -494,7 +505,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 431,
+ "route_count": 442,
  "routes": [
   {
    "dependencies": [],
@@ -1621,11 +1632,83 @@
     "current_user",
     "get_db"
    ],
+   "handler": "chat_alerts",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/chat/alerts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "set_chat_alert",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/alerts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "chat_answer",
    "methods": [
     "POST"
    ],
    "path": "/api/chat/answer",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "chat_attachment",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/attachment",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "use_chat_card_action",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/card-action",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_feedback",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/feedback",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "forget_chat",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/forget",
    "status_code": null
   },
   {
@@ -1645,11 +1728,45 @@
     "current_user",
     "get_db"
    ],
+   "handler": "refresh_chat_cards",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/refresh-cards",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "chat_sessions",
    "methods": [
     "GET"
    ],
    "path": "/api/chat/sessions",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "chat_events",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/stream",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "chat_voice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/voice",
    "status_code": null
   },
   {
@@ -3914,6 +4031,32 @@
     "GET"
    ],
    "path": "/api/settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "quality",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/ai-experience",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "save_routing",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/settings/ai-experience/routing",
    "status_code": null
   },
   {
