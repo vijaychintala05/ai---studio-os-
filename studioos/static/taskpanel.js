@@ -87,7 +87,7 @@ function tpRenderDynamicTypeFields(d) {
       <div class="tp-type-card-head"><strong>Personal task settings</strong><span class="tp-tag-mini tp-tag-mini-personal">#personal</span></div>
       <div class="field">
         <label for="tpVisibilityTop">Visibility</label>
-        <select class="form-input" id="tpVisibilityTop" data-tp-field="visibility">
+        <select class="form-input tp-select ${tpVisibilityToneClass(d.visibility)}" id="tpVisibilityTop" data-tp-field="visibility">
           <option value="private"${d.visibility === 'private' ? ' selected' : ''}>Only me (private)</option>
           <option value="team"${d.visibility === 'team' ? ' selected' : ''}>Whole team (shared non-project task)</option>
         </select>
@@ -121,7 +121,7 @@ function tpRenderReviewSection(d) {
   const needClient = req === 'client' || req === 'internal_and_client';
   return `<div class="field">
       <label for="tpReviewReq">Review requirement</label>
-      <select class="form-input" id="tpReviewReq" data-tp-field="review_requirement">
+      <select class="form-input tp-select ${tpReviewToneClass(req)}" id="tpReviewReq" data-tp-field="review_requirement">
         <option value="none"${req === 'none' ? ' selected' : ''}>No review required</option>
         <option value="internal"${req === 'internal' ? ' selected' : ''}>Internal review</option>
         ${d.mode === 'project' ? `<option value="client"${req === 'client' ? ' selected' : ''}>Client approval</option>` : ''}
@@ -206,7 +206,7 @@ function tpRenderPanel() {
     <div class="tp-grid-2">
       <div class="field">
         <label for="tpType">Task type</label>
-        <select class="form-input" id="tpType" name="task_type" data-tp-field="task_type">
+        <select class="form-input tp-select ${tpTypeToneClass(d.task_type)}" id="tpType" name="task_type" data-tp-field="task_type">
           ${typeList.filter(t => d.mode === 'personal' ? t.key === 'personal' : t.key !== 'personal').map(t => `<option value="${esc(t.key)}"${t.key === d.task_type ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}
         </select>
       </div>
@@ -275,7 +275,7 @@ function tpRenderPanel() {
         </div>
         <div class="field">
           <label for="tpStatus">Status</label>
-          <select class="form-input" id="tpStatus" name="status" data-tp-field="status">
+          <select class="form-input tp-select ${tpStatusToneClass(d.status)}" id="tpStatus" name="status" data-tp-field="status">
             <option value="open"${d.status === 'open' ? ' selected' : ''}>Not started</option>
             <option value="in_progress"${d.status === 'in_progress' ? ' selected' : ''}>In progress</option>
             <option value="in_review"${d.status === 'in_review' ? ' selected' : ''}>In review</option>
@@ -593,7 +593,7 @@ document.addEventListener('change', async e => {
     d.suggested_due_date = ms?.suggested_due_date || '';
     if (d.suggested_due_date && !d.due_date) d.due_date = d.suggested_due_date;
     tpSyncMount();
-  } else if (k === 'task_type' || k === 'review_requirement' || k === 'recurring' || k === 'visibility') {
+  } else if (k === 'task_type' || k === 'review_requirement' || k === 'recurring' || k === 'visibility' || k === 'status') {
     if (k === 'task_type') d.type_fields = {};
     tpSyncMount();
   }
@@ -811,6 +811,48 @@ function tpNormStatus(status) {
   return 'open';
 }
 
+function tpStatusToneClass(status) {
+  const s = tpNormStatus(status);
+  return 'tp-tone-' + s;
+}
+
+function tpPriorityToneClass(prio) {
+  const p = String(prio || '').toLowerCase();
+  if (p === 'critical') return 'tp-tone-critical';
+  if (p === 'high' || p === 'urgent') return 'tp-tone-high';
+  if (p === 'medium') return 'tp-tone-medium';
+  if (p === 'low') return 'tp-tone-low';
+  return '';
+}
+
+function tpTypeToneClass(ttype) {
+  const k = String(ttype || '').toLowerCase();
+  if (k === 'personal') return 'tp-tone-teal';
+  if (k === 'design' || k === 'visualization_3d') return 'tp-tone-terracotta';
+  if (k === 'working_drawing' || k === 'client_coordination') return 'tp-tone-blue';
+  if (k === 'site_execution' || k === 'site_inspection') return 'tp-tone-olive';
+  if (k === 'procurement') return 'tp-tone-amber';
+  if (k === 'site_snag') return 'tp-tone-critical';
+  if (k === 'administrative') return 'tp-tone-open';
+  return '';
+}
+
+function tpReviewToneClass(req) {
+  const r = String(req || 'none').toLowerCase();
+  if (r === 'internal') return 'tp-tone-blue';
+  if (r === 'client') return 'tp-tone-amber';
+  if (r === 'internal_and_client') return 'tp-tone-terracotta';
+  return '';
+}
+
+function tpVisibilityToneClass(vis) {
+  const v = String(vis || '').toLowerCase();
+  if (v === 'private') return 'tp-tone-teal';
+  if (v === 'team') return 'tp-tone-green';
+  if (v === 'project') return 'tp-tone-blue';
+  return '';
+}
+
 function tpPriorityTone(p) {
   return p === 'Critical' ? 'critical' : p === 'High' ? 'warn' : 'gray';
 }
@@ -833,7 +875,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
   const collabNote = (t.collaborators || []).length ? ` +${t.collaborators.length}` : '';
   const curStatus = tpNormStatus(t.status);
   const moveControl = (showMove && canAct)
-    ? `<select class="tp-move-select" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
+    ? `<select class="tp-move-select ${tpStatusToneClass(curStatus)}" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
     : '';
   return `<article class="tp-task-card" tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}">
     <div class="tp-task-card-head">
@@ -894,15 +936,15 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
     </div>
     <div class="tp-filter-strip" role="region" aria-label="Task filters">
       <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
-      <select class="tp-filter-select" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
+      <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
         <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
         ${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${f.status === c.key ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
       </select>
-      <select class="tp-filter-select" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
+      <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
         <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
         ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option value="${p}"${f.priority === p ? ' selected' : ''}>${p}</option>`).join('')}
       </select>
-      <select class="tp-filter-select" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
+      <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
         <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
         ${typeChoices.map(([k, lbl]) => `<option value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
       </select>
@@ -1147,6 +1189,13 @@ document.addEventListener('click', e => {
     const ctx = clrBtn.dataset.tpFltClear;
     tpViewPrefs.filters[ctx] = {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
     if (typeof render === 'function') render();
+    return;
+  }
+  // Clicking anywhere on a task row or task card opens its details drawer (ignoring nested interactive controls).
+  if (e.target.closest && e.target.closest('button, a, select, input, textarea, label, option')) return;
+  const taskEl = e.target.closest && e.target.closest('[data-record-type="task"][data-record-id]');
+  if (taskEl && typeof openTaskDetailDrawer === 'function') {
+    openTaskDetailDrawer(Number(taskEl.dataset.recordId));
   }
 });
 

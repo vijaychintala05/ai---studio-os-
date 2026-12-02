@@ -754,3 +754,113 @@
   color: var(--muted, #666);
   margin-bottom: 6px;
 }
+
+/* Clickable task rows & cards + Colour-coded dropdowns (100% CSP-safe) */
+tr[data-record-type="task"],
+.tp-task-card[data-record-type="task"] {
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+tr[data-record-type="task"]:hover {
+  background: #f5f3ec;
+}
+
+.tp-task-card[data-record-type="task"]:hover {
+  border-color: #b7b2a6;
+  box-shadow: 0 3px 10px rgba(28, 27, 24, 0.07);
+}
+
+.tp-select,
+.tp-filter-select,
+.tp-move-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%2357534a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  padding-right: 28px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tp-select:focus,
+.tp-filter-select:focus,
+.tp-move-select:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(46, 93, 75, 0.2);
+}
+
+/* Colour-coded tones for status, priority, task type, review & visibility dropdowns */
+.tp-tone-open {
+  background-color: #f3f2ee;
+  border-color: #c8c4b8;
+  color: #3d3a33;
+}
+
+.tp-tone-in_progress,
+.tp-tone-amber {
+  background-color: #fef6e7;
+  border-color: #e4b560;
+  color: #8a4f0a;
+}
+
+.tp-tone-in_review,
+.tp-tone-blue {
+  background-color: #eaf3f8;
+  border-color: #8ebcd4;
+  color: #18516d;
+}
+
+.tp-tone-blocked,
+.tp-tone-critical {
+  background-color: #fdeeed;
+  border-color: #e69b96;
+  color: #a11e14;
+}
+
+.tp-tone-done,
+.tp-tone-green {
+  background-color: #edf6ec;
+  border-color: #96c493;
+  color: #24572c;
+}
+
+.tp-tone-high {
+  background-color: #fef2e6;
+  border-color: #e5a366;
+  color: #9a3e08;
+}
+
+.tp-tone-medium {
+  background-color: #f8f4e6;
+  border-color: #d6c58c;
+  color: #6b561c;
+}
+
+.tp-tone-low,
+.tp-tone-teal {
+  background-color: #e8f3f0;
+  border-color: #8ab5ad;
+  color: #1f4d44;
+}
+
+.tp-tone-olive {
+  background-color: #f1f3e8;
+  border-color: #b1ba8e;
+  color: #465028;
+}
+
+.tp-tone-terracotta {
+  background-color: #faf0e8;
+  border-color: #dfb08e;
+  color: #8a461c;
+}
+
+.tp-move-select {
+  border-radius: 999px;
+  padding: 4px 26px 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
