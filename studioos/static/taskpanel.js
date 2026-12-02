@@ -576,6 +576,17 @@ async function openTaskDetailDrawer(taskId) {
         </div>` : ''}
       </div>
 
+      ${canEdit ? `<div class="tp-stage-stepper" role="group" aria-label="Task workflow stage">
+        ${[['open', '1. Open'], ['in_progress', '2. In progress'], ['in_review', '3. In review'], ['done', '4. Completed']].map(([k, lbl], idx) => {
+          const cur = tpNormStatus(t.status);
+          const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
+          const active = cur === k;
+          const passed = order[cur] > idx;
+          return `<button type="button" class="tp-step-btn ${tpStatusToneClass(k)}${active ? ' active' : ''}${passed ? ' passed' : ''}" data-tp-transition="${k}" data-id="${Number(t.id)}" aria-pressed="${active}">${passed ? '✓ ' : ''}${lbl}</button>`;
+        }).join('')}
+        <button type="button" class="tp-step-btn tp-tone-blocked tp-step-blocked${tpNormStatus(t.status) === 'blocked' ? ' active' : ''}" data-tp-transition="blocked" data-id="${Number(t.id)}" aria-pressed="${tpNormStatus(t.status) === 'blocked'}">Blocked</button>
+      </div>` : ''}
+
       <div class="tp-prop-grid">
         <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v">${esc(t.assignee || 'Unassigned')}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Schedule</span><strong class="tp-prop-v">${esc(dateRange)}</strong></div>
@@ -850,8 +861,8 @@ const tpViewPrefs = {
   globalScope: 'all', // 'all' | 'project' | 'personal'
   projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
   filters: {
-    global: {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
-    project: {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
+    global: {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
+    project: {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
   },
 };
 
@@ -874,6 +885,13 @@ function tpApplyInlineFilters(list, f, context) {
         .filter(Boolean).join(' ').toLowerCase();
       return hay.includes(q);
     });
+  }
+  if (f.projectId && f.projectId !== 'all') {
+    if (f.projectId === 'personal') {
+      out = out.filter(t => t.is_personal || t.project_id === null);
+    } else {
+      out = out.filter(t => String(t.project_id) === String(f.projectId));
+    }
   }
   if (f.status && f.status !== 'all') {
     out = out.filter(t => tpNormStatus(t.status) === f.status);
@@ -910,7 +928,7 @@ function tpApplyInlineFilters(list, f, context) {
 }
 
 function tpHasActiveFilters(f) {
-  return Boolean((f.q && f.q.trim()) || f.status !== 'all' || f.priority !== 'all' || f.taskType !== 'all' || f.mine || f.overdue || f.waitingReview);
+  return Boolean((f.q && f.q.trim()) || (f.projectId && f.projectId !== 'all') || f.status !== 'all' || f.priority !== 'all' || f.taskType !== 'all' || f.mine || f.overdue || f.waitingReview);
 }
 
 function tpNormStatus(status) {
@@ -988,9 +1006,9 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
   const overdue = Boolean(t.is_overdue || t.overdue);
   const collabNote = (t.collaborators || []).length ? ` +${t.collaborators.length}` : '';
   const curStatus = tpNormStatus(t.status);
-  const moveControl = (showMove && canAct)
+  const moveControl = canAct
     ? `<select class="tp-move-select ${tpStatusToneClass(curStatus)}" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
-    : '';
+    : tpStatusPillHtml(t.status);
   return `<article class="tp-task-card" tabindex="0" role="button" aria-label="Open task ${esc(t.title)}" data-record-type="task" data-record-id="${Number(t.id)}">
     <div class="tp-task-card-head">
       <div class="tp-task-card-title">${esc(t.title)}</div>
@@ -1005,7 +1023,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
       <span>Due: ${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</span>
     </div>
     <div class="tp-task-card-foot">
-      <div>${showMove ? moveControl : tpStatusPillHtml(t.status)}</div>
+      <div>${moveControl}</div>
       <div class="row-actions">
         <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
         ${(canAct && curStatus !== 'done' && !showMove) ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
@@ -1017,7 +1035,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
 function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
   const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
   const f = filter || tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
-  const activeCount = [Boolean(f.q && f.q.trim()), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine)].filter(Boolean).length;
+  const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
   const typeChoices = [
     ['general', 'General'], ['design', 'Design'], ['working_drawing', 'Working drawing'],
     ['visualization_3d', '3D visualization'], ['site_execution', 'Site execution'], ['site_inspection', 'Site inspection'],
@@ -1052,6 +1070,11 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
       <div class="tp-filter-controls">
         <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
         <div class="tp-filter-selects">
+          ${context === 'global' ? `<select class="tp-filter-select${f.projectId && f.projectId !== 'all' ? ' tp-tone-teal' : ''}" aria-label="Filter by project" data-tp-flt="projectId" data-tp-ctx="${context}">
+            <option value="all"${!f.projectId || f.projectId === 'all' ? ' selected' : ''}>All projects</option>
+            <option value="personal"${f.projectId === 'personal' ? ' selected' : ''}>Personal (no project)</option>
+            ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(f.projectId) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>` : ''}
           <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
             <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
             ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
@@ -1265,7 +1288,9 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
       <td class="tp-col-compact">${start ? esc(start) : '—'}</td>
       <td class="tp-col-compact">${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
       <td class="tp-col-compact">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
-      <td class="tp-col-compact">${tpStatusPillHtml(t.status)}</td>
+      <td class="tp-col-compact">${canAct
+        ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
+        : tpStatusPillHtml(t.status)}</td>
       <td class="tp-col-compact">${actions}</td>
     </tr>`;
   }).join('');
@@ -1319,7 +1344,7 @@ document.addEventListener('click', e => {
   const clrBtn = e.target.closest && e.target.closest('[data-tp-flt-clear]');
   if (clrBtn) {
     const ctx = clrBtn.dataset.tpFltClear;
-    tpViewPrefs.filters[ctx] = {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
+    tpViewPrefs.filters[ctx] = {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
     if (typeof render === 'function') render();
     return;
   }
@@ -1377,16 +1402,54 @@ document.addEventListener('change', async e => {
   const nextStatus = sel.value;
   sel.disabled = true;
   try {
-    const res = await api(`/api/tasks/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({status: nextStatus, progress: nextStatus === 'done' ? 100 : undefined}),
+    const res = await api(`/api/tasks/${id}/transition`, {
+      method: 'POST',
+      body: JSON.stringify({status: nextStatus}),
     });
-    notify(`Status change request #${res.ticket_id} opened. Approve it in Change requests to save.`);
+    if (res.applied) {
+      notify(`Task moved to ${statusWords(nextStatus)}.`);
+    } else {
+      notify(`Status change request #${res.ticket_id} sent for approval.`);
+    }
     await refresh();
   } catch (err) {
     notify(err.message, true);
+    if (nextStatus === 'in_review' && String(err.message || '').toLowerCase().includes('evidence')) {
+      await openTaskDetailDrawer(id);
+    }
+    await refresh();
   } finally {
     sel.disabled = false;
+  }
+});
+
+document.addEventListener('click', async e => {
+  const stepBtn = e.target.closest && e.target.closest('[data-tp-transition]');
+  if (!stepBtn) return;
+  const id = Number(stepBtn.dataset.id);
+  const nextStatus = stepBtn.dataset.tpTransition;
+  const evidenceUrl = ($('tpRevEvidenceUrl')?.value || '').trim() || null;
+  stepBtn.disabled = true;
+  try {
+    const res = await api(`/api/tasks/${id}/transition`, {
+      method: 'POST',
+      body: JSON.stringify({status: nextStatus, evidence_url: evidenceUrl}),
+    });
+    if (res.applied) {
+      notify(`Task moved to ${statusWords(nextStatus)}.`);
+    } else {
+      notify(`Status change request #${res.ticket_id} sent for approval.`);
+    }
+    await refresh();
+    await openTaskDetailDrawer(id);
+  } catch (err) {
+    notify(err.message || 'Could not update task status.', true);
+    if (nextStatus === 'in_review') {
+      const evInp = $('tpRevEvidenceUrl');
+      if (evInp) evInp.focus();
+    }
+  } finally {
+    stepBtn.disabled = false;
   }
 });
 

@@ -140,3 +140,45 @@ def test_task_controls_stage_templates_reminders_and_chat_context(admin):
         'active_task_id': created['id'],
     })
     assert chat_res.status_code == 200, chat_res.text
+
+
+def test_task_workflow_transitions_open_to_done(admin):
+    pr = write(admin, 'post', '/api/projects', {'name': 'Fictional Oak Villa'})
+    assert pr.status_code == 200, pr.text
+    _approve(admin, pr.json()['ticket_id'])
+    proj_id = next(p['id'] for p in admin.get('/api/projects').json() if p['name'] == 'Fictional Oak Villa')
+
+    tr = write(admin, 'post', '/api/tasks', {
+        'project_id': proj_id,
+        'title': 'Finalize staircase railing detail',
+        'task_type': 'working_drawing',
+    })
+    assert tr.status_code == 200, tr.text
+    _approve(admin, tr.json()['ticket_id'])
+    tid = next(t['id'] for t in admin.get('/api/tasks').json() if t['title'] == 'Finalize staircase railing detail')
+
+    # 1. Open -> In progress (applied immediately via approved ticket)
+    r1 = write(admin, 'post', f'/api/tasks/{tid}/transition', {'status': 'in_progress'})
+    assert r1.status_code == 200, r1.text
+    assert r1.json()['applied'] is True
+    assert admin.get(f'/api/tasks/{tid}').json()['status'] == 'in_progress'
+
+    # 2. In progress -> In review without evidence is rejected clearly
+    r2_fail = write(admin, 'post', f'/api/tasks/{tid}/transition', {'status': 'in_review'})
+    assert r2_fail.status_code == 400
+    assert 'evidence' in r2_fail.text.lower()
+
+    # 3. In progress -> In review WITH evidence URL succeeds
+    r2 = write(admin, 'post', f'/api/tasks/{tid}/transition', {
+        'status': 'in_review',
+        'evidence_url': 'https://example.com/fictional-stair-detail.pdf',
+    })
+    assert r2.status_code == 200, r2.text
+    assert r2.json()['applied'] is True
+    assert admin.get(f'/api/tasks/{tid}').json()['status'] == 'in_review'
+
+    # 4. In review -> Done succeeds
+    r3 = write(admin, 'post', f'/api/tasks/{tid}/transition', {'status': 'done'})
+    assert r3.status_code == 200, r3.text
+    assert r3.json()['applied'] is True
+    assert admin.get(f'/api/tasks/{tid}').json()['status'] == 'done'

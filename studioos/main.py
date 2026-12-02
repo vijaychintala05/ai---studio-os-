@@ -287,6 +287,12 @@ class TaskEvidenceUploadIn(BaseModel):
     base64: str = Field(min_length=1)
 
 
+class TaskTransitionIn(BaseModel):
+    status: str = Field(pattern='^(open|in_progress|in_review|blocked|done)$')
+    note: str = ''
+    evidence_url: str | None = None
+
+
 class TaskReviewSubmitIn(BaseModel):
     note: str = ""
     links: list | None = None
@@ -1013,6 +1019,52 @@ def complete_task(task_id:int,user:User=Depends(permit('admin','manager','archit
     if same:return {'ticket_id':same.ticket_id,'item_id':same.id,'state':'pending','changed':False,'repeat':True}   # already asked: same waiting ticket
     try: return _manual_draft(db,user,'update_task',{'id':t.id,'project':t.project_id,'title':t.title,'assignee':t.assignee,'due_date':t.due_date,'status':'done','progress':100})
     except ValueError as e: raise HTTPException(400,str(e))   # v0.17: an open earlier task it depends on is a plain refusal, not a server error
+
+
+@app.post('/api/tasks/{task_id}/transition')
+def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer', 'accounts')), db: Session = Depends(get_db)):
+    """Move a task cleanly across Open -> In progress -> In review -> Done (or Blocked) via an approval ticket."""
+    from . import task_controls
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
+        raise HTTPException(403, 'You do not have permission to update this project task.')
+    target = v.status
+    progress_map = {'open': 0, 'in_progress': max(t.progress or 0, 25), 'in_review': max(t.progress or 0, 85), 'blocked': t.progress or 0, 'done': 100}
+    data = {'id': t.id, 'project': t.project_id, 'title': t.title, 'status': target, 'progress': progress_map[target]}
+    if target == 'in_review':
+        links = list(t.links or [])
+        if v.evidence_url and v.evidence_url.strip():
+            links.append({'label': 'Review evidence', 'url': v.evidence_url.strip()})
+        attachments = list(t.attachments or [])
+        tf = dict(t.type_fields or {})
+        t_ctl = task_controls.get_controls(db)
+        needs_ev = bool(t_ctl.get('evidence_required_for_review', True)) or (t.task_type or 'general') in set(t_ctl.get('evidence_required_types') or [])
+        if needs_ev and not (links or attachments or tf.get('evidence')):
+            raise HTTPException(400, 'Attach a photo/file or paste a link as evidence before moving this task to In review.')
+        req = t.review_requirement or 'none'
+        next_stage = 'client_pending' if req == 'client' else 'internal_pending'
+        history = list(t.review_history or []) + [{
+            'action': 'submitted', 'stage': next_stage,
+            'actor': user.display_name or user.username,
+            'note': (v.note or '').strip()[:300], 'at': now().isoformat(),
+        }]
+        data.update({'review_stage': next_stage, 'review_history': history, 'links': links, 'attachments': attachments})
+    try:
+        drafted = _manual_draft(db, user, 'update_task', data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ticket_id = drafted.get('ticket_id')
+    item_id = drafted.get('item_id')
+    item = db.get(ApprovalTicketItem, item_id) if item_id else None
+    if item and can_review(db, user.role, 'update_task', item, user_id=user.id):
+        try:
+            _approve_and_save(ticket_id, ApproveSaveIn(note=(v.note or f'Moved task to {target}').strip()[:300]), user, db)
+            return {'ticket_id': ticket_id, 'status': target, 'applied': True}
+        except HTTPException:
+            return {'ticket_id': ticket_id, 'status': target, 'applied': False}
+    return {'ticket_id': ticket_id, 'status': target, 'applied': False}
 
 @app.get('/api/site-expenses/options')
 def site_expense_options(project_id:int|None=None,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):

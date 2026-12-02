@@ -1639,3 +1639,56 @@ tr[data-record-type="task"]:focus-visible,
     border-right: 0;
   }
 }
+
+
+/* Workflow Stage Stepper inside Task Details Drawer */
+.tp-stage-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f5f3ee;
+  border: 1px solid #e4e0d7;
+}
+
+.tp-step-btn {
+  flex: 1 1 auto;
+  border: 1px solid #d7d3ca;
+  background: #ffffff;
+  color: #4b473f;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tp-step-btn:hover {
+  border-color: #a9a294;
+}
+
+.tp-step-btn.passed {
+  background: #eef6f0;
+  border-color: #b7d7be;
+  color: #1f542a;
+}
+
+.tp-step-btn.active {
+  box-shadow: 0 0 0 2px rgba(28, 27, 24, 0.14);
+  font-weight: 700;
+}
+
+.tp-step-btn.tp-tone-open.active { background: #1c1b18; border-color: #1c1b18; color: #ffffff; }
+.tp-step-btn.tp-tone-in_progress.active { background: #c97a16; border-color: #c97a16; color: #ffffff; }
+.tp-step-btn.tp-tone-in_review.active { background: #18516d; border-color: #18516d; color: #ffffff; }
+.tp-step-btn.tp-tone-done.active { background: #24572c; border-color: #24572c; color: #ffffff; }
+.tp-step-btn.tp-tone-blocked.active { background: #a11e14; border-color: #a11e14; color: #ffffff; }
+
+.tp-step-blocked {
+  flex: 0 0 auto;
+}
