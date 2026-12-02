@@ -506,49 +506,84 @@ function senseAiPresenceHtml(stateLabel, animate) {
 }
 
 function senseAiDrawerBodyHtml() {
-  const stateLabel = SENSE_AI.thinking ? 'Thinking · Orbital synthesis' : 'Ready · Calm studio intelligence';
-  const chips = [
-    ['What is pending approval?', 'Show pending approvals'],
-    ['Budget summary', 'Show the budget summary'],
-    ['Overdue tasks', 'Show overdue tasks'],
+  const thinking = Boolean(state.thinking || SENSE_AI.thinking);
+  const stateLabel = thinking ? (state.thinkingText || 'Thinking · Orbital synthesis') : 'Ready · Calm studio intelligence';
+  const msgs = Array.isArray(state.messages) ? state.messages : [];
+  let lastCardIndex = -1;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].card) { lastCardIndex = i; break; }
+  }
+  const samples = typeof cxSamplesForRole === 'function' ? cxSamplesForRole() : [
+    {label: 'Add a task', fill: 'Add task: '},
+    {label: 'Personal task', fill: 'Personal task: '},
+    {label: "What's pending?", send: 'Show pending tasks'},
   ];
-  const thread = SENSE_AI.messages.length
-    ? SENSE_AI.messages.map(m =>
-        `<div class="sense-ai-bubble ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.text)}` +
-        (m.ticketId ? `<div class="section-gap"><button type="button" class="btn btn-accent btn-sm" data-sense-review-ticket="${Number(m.ticketId)}">Review &amp; Approve #${Number(m.ticketId)}</button></div>` : '') +
-        `</div>`
-      ).join('')
-    : `<div class="sense-ai-bubble ai">Ask about any project, pending approval, or draft an entry without leaving this screen. Nothing is saved until approved.</div>` +
-      `<div class="sense-ai-chips">${chips.map(([l, msg]) => `<button type="button" class="sense-filter-pill" data-sense-ai-chip="${esc(msg)}">${esc(l)}</button>`).join('')}</div>`;
-  return senseAiPresenceHtml(stateLabel, SENSE_AI.thinking) +
-    `<div class="sense-ai-thread" id="senseAiThread">${thread}</div>`;
+  const thread = msgs.length
+    ? msgs.map((m, i) => typeof cxMessage === 'function'
+        ? cxMessage(m, i, lastCardIndex)
+        : `<div class="sense-ai-bubble ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.reply || m.text || '')}</div>`
+      ).join('') + (thinking && typeof cxThinking === 'function' ? cxThinking() : '')
+    : `<div class="sense-ai-bubble ai">Tell me what happened, ask about a project, or draft a task or expense without leaving this screen. Nothing is saved until approved.</div>` +
+      `<div class="sense-ai-chips">${samples.map(s =>
+        s.fill
+          ? `<button type="button" class="sense-filter-pill" data-sense-ai-fill="${esc(s.fill)}">${esc(s.label)}</button>`
+          : `<button type="button" class="sense-filter-pill" data-sense-ai-chip="${esc(s.send)}">${esc(s.label)}</button>`
+      ).join('')}</div>`;
+  return senseAiPresenceHtml(stateLabel, thinking) +
+    `<div class="sense-ai-thread cx-thread" id="senseAiThread">${thread}</div>`;
 }
 
 function senseOpenAskDrawer() {
   const foot = `<form id="senseAiDrawerForm" class="sense-ai-composer">` +
-    `<input name="message" class="form-input" maxlength="2000" placeholder="Ask StudioOS or draft an entry…" required>` +
+    `<input id="senseAiInput" name="message" class="form-input" maxlength="2000" placeholder="Ask StudioOS or draft a task / entry…" required>` +
     `<button type="submit" class="btn btn-primary btn-sm">Send</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Full view</button></form>`;
   openSenseDrawer('Ask StudioOS', '5-Orb AI studio concierge · drafts require approval.', senseAiDrawerBodyHtml(), foot, 'ask');
+  const thr = $('senseAiThread');
+  if (thr) thr.scrollTop = thr.scrollHeight;
 }
 
 async function senseSendAiDrawerMessage(text) {
-  SENSE_AI.messages.push({role: 'user', text});
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  if (typeof sendChat === 'function') {
+    await sendChat(clean);
+    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') {
+      $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
+      const thr = $('senseAiThread');
+      if (thr) thr.scrollTop = thr.scrollHeight;
+    }
+    return;
+  }
   SENSE_AI.thinking = true;
   if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
   try {
     const r = await api('/api/chat', {
       method: 'POST',
-      body: JSON.stringify({message: text, session_id: state.sessionId || null}),
+      body: JSON.stringify({message: clean, session_id: state.sessionId || ''}),
     });
     if (r.session_id) state.sessionId = r.session_id;
-    SENSE_AI.messages.push({role: 'ai', text: r.reply || 'Done.', ticketId: r.ticket_id || r.card?.id || null});
+    state.messages.push({role: 'user', reply: clean});
+    state.messages.push({role: 'assistant', reply: r.reply || 'Done.', card: r.card || null, asks: r.asks || [], ticket_id: r.ticket_id || r.card?.id || null});
   } catch (err) {
-    SENSE_AI.messages.push({role: 'ai', text: err.message || 'Could not reach StudioOS AI.'});
+    state.messages.push({role: 'assistant', reply: err.message || 'Could not reach StudioOS AI.'});
   } finally {
     SENSE_AI.thinking = false;
     if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
   }
+}
+
+if (typeof onAfterRender === 'function') {
+  onAfterRender(() => {
+    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') {
+      const body = $('senseDrawerBody');
+      if (body) {
+        body.innerHTML = senseAiDrawerBodyHtml();
+        const thr = $('senseAiThread');
+        if (thr) thr.scrollTop = thr.scrollHeight;
+      }
+    }
+  });
 }
 
 // ------------------------------------------------------------------ Split-Pane Approvals Inbox
@@ -626,6 +661,12 @@ document.addEventListener('click', async e => {
   }
   const op = e.target.closest('[data-sense-open-party]');
   if (op) { closeSenseDrawer(); openParty(Number(op.dataset.senseOpenParty)); return; }
+  const fillChip = e.target.closest('[data-sense-ai-fill]');
+  if (fillChip) {
+    const inp = $('senseAiInput');
+    if (inp) { inp.value = fillChip.dataset.senseAiFill; inp.focus(); }
+    return;
+  }
   const chip = e.target.closest('[data-sense-ai-chip]');
   if (chip) { senseSendAiDrawerMessage(chip.dataset.senseAiChip); return; }
   const rev = e.target.closest('[data-sense-review-ticket]');
