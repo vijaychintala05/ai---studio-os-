@@ -1660,3 +1660,25 @@ document.addEventListener('change', e => {
     if (lbl) lbl.textContent = f ? `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)` : 'No file selected';
   }
 });
+
+
+/* Close the Details drawer before delete confirmation opens so only one dialog is active */
+document.addEventListener('click', e => {
+  const delBtn = e.target.closest && e.target.closest('#senseDrawer [data-nw="delete-task"]');
+  if (delBtn && typeof closeSenseDrawer === 'function') {
+    closeSenseDrawer();
+  }
+}, true);
+
+/* Stage task template management (add & remove via approval tickets) */
+async function tpAddStageTemplate(payload) {
+  const res = await api('/api/tasks/templates', {method: 'POST', body: JSON.stringify(payload)});
+  notify(`Stage task template request #${res.ticket_id} opened. Approve in Change requests to save.`);
+  return res;
+}
+
+async function tpDeleteStageTemplate(templateId) {
+  const res = await api(`/api/tasks/templates/${Number(templateId)}`, {method: 'DELETE'});
+  notify(`Template removal request #${res.ticket_id} opened. Approve in Change requests to save.`);
+  return res;
+}

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import Audit, Config, Project, Task, TaskComment, TaskTemplate, User, now
+from .work_rules_core import CLOSED_TASK_STATUSES
 
 TASK_CONTROLS_KEY = 'task_controls_v1'
 TASK_CONTROLS_TYPE = 'task_controls_update'
@@ -404,7 +405,7 @@ def task_reminders_summary(db: Session, tasks: list[Task]) -> dict:
     due_soon = []
     waiting_review = []
     for t in tasks:
-        if t.deleted_at is not None or str(t.status or '').lower() in ('done', 'closed', 'cancelled'):
+        if t.deleted_at is not None or str(t.status or '').lower() in CLOSED_TASK_STATUSES:
             continue
         if str(t.status or '').lower() == 'in_review':
             waiting_review.append({'id': t.id, 'title': t.title, 'due_date': t.due_date or ''})

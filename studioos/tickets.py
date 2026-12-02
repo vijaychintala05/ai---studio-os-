@@ -34,6 +34,7 @@ from . import form_fields
 from . import project_budget
 from . import task_panel
 from . import task_controls
+from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
@@ -850,7 +851,7 @@ def apply_item(db:Session,item,actor):
             priority=clean['priority'] or details.get('priority') or 'Medium',
             description=details.get('description') if 'description' in details else (str(d['description']).strip() if d.get('description') else None),
             status=status_val,
-            progress=d.get('progress') or (100 if status_val in ('done', 'closed') else 0),
+            progress=d.get('progress') or (100 if status_val in CLOSED_TASK_STATUSES else 0),
             task_type=clean['task_type'],
             visibility=clean['visibility'],
             created_by_id=ticket.submitter_id if ticket else None,
@@ -871,7 +872,7 @@ def apply_item(db:Session,item,actor):
             branch=str(d.get('branch') or '').strip()[:100],
             revision_no=1,
             updated_at=now(),
-            completed_at=now() if status_val in ('done', 'closed') else None,
+            completed_at=now() if status_val in CLOSED_TASK_STATUSES else None,
         )
         db.add(obj)
         db.flush()
@@ -879,7 +880,7 @@ def apply_item(db:Session,item,actor):
     elif typ=='update_task':
         obj=db.get(Task,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Task no longer exists')
-        was_done = obj.status in ('done', 'closed')
+        was_done = obj.status in CLOSED_TASK_STATUSES
         clean = task_panel.validate_task_data(db, d, is_update=True, existing_task=obj)
         non_columns = {'id', 'project', 'stage_id', 'subtasks', 'dependencies', 'add_time_minutes'}
         for k,v in d.items():
@@ -899,7 +900,7 @@ def apply_item(db:Session,item,actor):
                 setattr(obj,k,v)
         obj.revision_no = (obj.revision_no or 1) + 1
         obj.updated_at = now()
-        if obj.status in ('done', 'closed') and obj.completed_at is None:
+        if obj.status in CLOSED_TASK_STATUSES and obj.completed_at is None:
             obj.completed_at = now()
         add_mins = d.get('add_time_minutes')
         if isinstance(add_mins, int) and not isinstance(add_mins, bool) and add_mins > 0:
@@ -916,7 +917,7 @@ def apply_item(db:Session,item,actor):
                     status='approved',
                 ))
         task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=False)
-        if not was_done and obj.status in ('done', 'closed') and obj.recurrence:
+        if not was_done and obj.status in CLOSED_TASK_STATUSES and obj.recurrence:
             ctl = task_controls.get_controls(db)
             nxt = task_controls.next_occurrence_dates(obj, ctl.get('working_days'))
             if nxt:
