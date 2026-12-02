@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-CLOSED = ('done', 'closed', 'cancelled')
+from .work_rules_core import CLOSED_TASK_STATUSES   # the one definition of a finished task
+
+CLOSED = CLOSED_TASK_STATUSES
 AT_RISK_DAYS = 3          # a blocked task due within this many days makes a project "at risk" (a proposed default)
 MORNING_HOUR, MORNING_MINUTE = 8, 30       # from the plan
 OWNER_HOUR, OWNER_MINUTE = 20, 0           # proposed: after the 7 pm status, before the 9 pm quiet hours

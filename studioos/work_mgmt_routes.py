@@ -20,6 +20,7 @@ from .access import can_access_project, visible_project_ids
 from .db import Document, Project, Task, User, add_audit
 from .deps import get_db
 from .security import current_user, permit
+from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMilestone, ProjectRfi
 
 
@@ -35,8 +36,8 @@ BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
 LEAVE_KINDS = ('leave', 'holiday')
 LEAVE_STATUSES = ('pending', 'approved', 'rejected')
 
-WORK_WRITE_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
-APPROVER_ROLES = ('admin', 'manager')
+from .roles import WORK_ROLES as WORK_WRITE_ROLES
+from .roles import APPROVER_ROLES
 
 
 def _require_project(db: Session, user: User, project_id: int) -> Project:
@@ -202,7 +203,7 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
 @router.get('/capacity')
 def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
     allowed = visible_project_ids(db, user)
-    tq = select(Task).where(Task.deleted_at.is_(None), Task.status != 'done')
+    tq = select(Task).where(Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))
     if allowed is not None:
         tq = tq.where(Task.project_id.in_(allowed or {-1}))
     tasks = list(db.scalars(tq))
@@ -506,7 +507,7 @@ def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, 
     if due_within_days is not None:
         today = date.today()
         cutoff = (today + timedelta(days=due_within_days)).isoformat()
-        rows = [t for t in rows if t.due_date and str(t.due_date) <= cutoff and t.status != 'done']
+        rows = [t for t in rows if t.due_date and str(t.due_date) <= cutoff and t.status not in CLOSED_TASK_STATUSES]
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     return {'tasks': [
         {'id': t.id, 'project_id': t.project_id, 'project_name': pnames.get(t.project_id, ''),

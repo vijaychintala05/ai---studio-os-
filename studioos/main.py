@@ -36,7 +36,7 @@ from . import form_fields
 import hashlib
 import secrets
 from sqlalchemy.exc import OperationalError
-from .providers import parse_money, detect_money, project_match, vendor_match, extract
+from .providers import parse_money, detect_money, project_match, vendor_match, extract, ENV_KEY_NAMES
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
 from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
@@ -678,7 +678,7 @@ app.include_router(documents_router)
 from .money_routes import approvals_router   # money routes moved out of main.py (split step 4)
 app.include_router(approvals_router)
 
-PROVIDER_KEYS={"demo":None,"openai":"OPENAI_API_KEY","claude":"ANTHROPIC_API_KEY","gemini":"GEMINI_API_KEY","groq":"GROQ_API_KEY"}
+PROVIDER_KEYS={"demo":None,**ENV_KEY_NAMES}   # the one provider list lives in providers.PROVIDERS
 
 @app.get('/api/settings')
 def get_settings(db:Session=Depends(get_db)):
@@ -805,21 +805,18 @@ def internal_summary(db):
             'total_budget':money(sum(x.budget_paise for x in projects)),
             'costs':cost_totals(db)}
 
+from .roles import INTENT_RULES
+
+
 def authorize_intent(user,intent):
     if intent == form_fields.RULE_TYPE and user.role != 'admin':
         raise HTTPException(403, 'Only the owner can change form rules.')
     financial={'record_cost','update_cost','record_payment','legacy_money_action','query_budget','query_summary','query_activity'}
     if intent in financial and user.role not in FINANCE_READ:raise HTTPException(403,'Financial access required')
     if intent in FINANCE_TYPES and user.role not in FINANCE_WRITE:raise HTTPException(403,'Financial access required')
-    if intent in ('create_project','update_project','create_client','update_client','create_vendor','update_vendor') and user.role not in ('admin','manager'):
-        raise HTTPException(403,'Manager access required')
-    if intent=='create_task' and user.role not in ('admin','manager','architect'):
-        raise HTTPException(403,'Architect or manager access required')
-    # v0.9.5 (review F20): site engineers may PROPOSE progress on tasks; approval still applies.
-    if intent in ('update_task', 'task_comment') and user.role not in ('admin','manager','architect','site_engineer'):
-        raise HTTPException(403,'Task updates need a project role')
-    if intent=='site_update' and user.role not in ('admin','manager','site_engineer'):raise HTTPException(403,'Site access required')
-    if intent=='suggest_schema' and user.role not in ('admin','manager'):raise HTTPException(403,'Manager access required')
+    rule = INTENT_RULES.get(intent)           # one table says who may propose each change (studioos/roles.py)
+    if rule and user.role not in rule[0]:
+        raise HTTPException(403, rule[1])
 
 def sanitize_ai_data(intent,data):
     """Whitelist by proposal type. Preserve incomplete values for preview but never commit invalid data."""
@@ -886,21 +883,7 @@ def check_proposal_access(db,user,kind,data):
         if not can_access_project(db,user,pid):
             raise HTTPException(422,'That project is not assigned to you. Ask the Admin to add you to it.')
 
-def _fmt_inr(amount):
-    """Format a rupee amount with Indian lakh/crore grouping (e.g. 25,00,000.00)."""
-    val = float(amount or 0)
-    sign = '-' if val < 0 else ''
-    whole, dec = f'{abs(val):.2f}'.split('.')
-    if len(whole) > 3:
-        head, tail = whole[:-3], whole[-3:]
-        parts = []
-        while len(head) > 2:
-            parts.append(head[-2:])
-            head = head[:-2]
-        if head:
-            parts.append(head)
-        whole = ','.join(reversed(parts)) + ',' + tail
-    return f'{sign}₹{whole}.{dec}'
+from .money_format import inr_from_rupees as _fmt_inr   # the one rupee formatter
 
 
 def handle_query(intent,data,db,user=None):

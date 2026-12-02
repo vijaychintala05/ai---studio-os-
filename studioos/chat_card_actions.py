@@ -12,12 +12,7 @@ from .db import ApprovalTicket, ChatCardToken, Task, User, add_audit, now
 from .work_rules_core import CLOSED_TASK_STATUSES
 
 ACTION_TITLES = {'complete': 'Mark done', 'due_date': 'Change due date', 'reassign': 'Reassign', 'comment': 'Add comment'}
-ACTION_ROLES = {
-    'complete': ('admin', 'manager', 'architect', 'site_engineer'),
-    'due_date': ('admin', 'manager', 'architect'),
-    'reassign': ('admin', 'manager', 'architect'),
-    'comment': ('admin', 'manager', 'architect', 'site_engineer'),
-}
+from .roles import CARD_ACTION_ROLES as ACTION_ROLES
 INPUT_TITLES = {'due_date': 'New due date', 'reassign': 'Team member name or username', 'comment': 'Comment'}
 TOKEN_TTL = timedelta(minutes=10)
 

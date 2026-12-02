@@ -27,6 +27,17 @@ These rules apply to every AI agent working in this repository (Codex, Claude, o
 - **The AI never writes SQL** and never gets tools that change data directly. New AI abilities go through tickets.
 - **Security headers and the strict Content Security Policy stay:** no inline scripts or styles in the page.
 
+## One source of truth (a test fails if you add a second copy)
+Define each fact once and import it. Never retype it in another file, the chat, or the browser.
+- **Which task statuses are finished:** `CLOSED_TASK_STATUSES` in `studioos/work_rules_core.py`. Never compare `Task.status` to a literal.
+- **Who may do what:** `studioos/roles.py` (role lists and `INTENT_RULES` for proposals). Never write a role tuple in another module.
+- **Which fields a task, project or person form saves:** `studioos/form_field_defs.py`. The forms, screens, APIs, the chat's data catalog and the AI prompt all read it.
+- **Extra fields a firm adds:** read them only through `form_fields.custom_values`.
+- **AI providers, key names, default and suggested models:** `PROVIDERS` in `studioos/providers.py`.
+- **Rupee text:** `studioos/money_format.py`.
+- A chat answer or card must be built from the same reader the screen uses, so it cannot show different data.
+See `tests/test_single_source.py`.
+
 ## Every change needs
 - Tests for the change, using fictional data. Bug fixes start with a test that fails before the fix.
 - A short entry in the pull request: what changed, why, what was tested, and what was **not** tested. Be honest about what you could not run.

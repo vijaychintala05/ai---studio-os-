@@ -7,6 +7,11 @@ not here; the missing source for each is listed in HELD_FOR_OWNER.md."""
 from __future__ import annotations
 
 from . import viewspec_core as core
+from .work_rules_core import CLOSED_TASK_STATUSES
+
+# A task is open when it is none of the finished statuses (one definition: work_rules_core.CLOSED_TASK_STATUSES).
+# One 'neq' per finished status: the view runner supports neq but not not_in.
+NOT_FINISHED = [{'field': 'status', 'op': 'neq', 'value': status} for status in CLOSED_TASK_STATUSES]
 
 SPEC = 1
 
@@ -26,12 +31,12 @@ TEMPLATES = [
                    item={'sort': [{'field': 'due_date', 'dir': 'asc'}]})},
     {'key': 'overdue_tasks', 'title': 'Overdue tasks', 'about': 'Tasks past their due date and not done, oldest first.', 'scope': 'system',
      'spec': _spec('tpl.overdue_tasks', 'Overdue tasks', 'table', 'system.task', ['title', 'assignee', 'due_date', 'status'],
-                   colour=[{'when': {'field': 'status', 'op': 'neq', 'value': 'done'}, 'token': 'danger'}],
-                   item={'filter': {'and': [{'field': 'status', 'op': 'neq', 'value': 'done'}, {'field': 'due_date', 'op': 'before', 'value': {'relative': 'today'}}]},
+                   colour=[{'when': {'and': NOT_FINISHED}, 'token': 'danger'}],
+                   item={'filter': {'and': [*NOT_FINISHED, {'field': 'due_date', 'op': 'before', 'value': {'relative': 'today'}}]},
                          'sort': [{'field': 'due_date', 'dir': 'asc'}]})},
     {'key': 'task_calendar', 'title': 'Task calendar', 'about': 'Tasks on the days they are due.', 'scope': 'system',
      'spec': _spec('tpl.task_calendar', 'Task calendar', 'calendar', 'system.task', ['title', 'assignee', 'due_date'],
-                   layout={'date_field': 'due_date'}, item={'filter': {'and': [{'field': 'status', 'op': 'neq', 'value': 'done'}]}})},
+                   layout={'date_field': 'due_date'}, item={'filter': {'and': NOT_FINISHED}})},
     {'key': 'snag_board', 'title': 'Snags by status', 'about': 'Open snags in columns by status, urgent first.', 'scope': 'system',
      'spec': _spec('tpl.snag_board', 'Snags by status', 'board', 'work_issue', ['title', 'severity', 'due_date', 'issue_status'],
                    group={'columns': {'field': 'issue_status'}}, actions=['open', 'move_status'], layout={'card': 'compact'},

@@ -551,39 +551,28 @@ def _claude_system(model, prompt):
 
 GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 
-DEFAULT_MODELS = {
-    'openai': 'gpt-4o-mini',
-    'claude': 'claude-haiku-5-5',
-    'gemini': 'gemini-3.5-flash',
-    'groq': 'openai/gpt-oss-120b',
+# The one list of AI providers. Everything else (key names, labels, default and suggested models, the Settings screen,
+# the model-routing admin and the live-provider checks) is read from here, so adding a provider is one entry.
+# Google shut gemini-2.0-flash down on 2026-06-01, so it is no longer a default or a suggestion. The Model box in
+# Settings stays free text, because providers retire and add models often.
+PROVIDERS = {
+    'openai': {'label': 'OpenAI', 'key_env': 'OPENAI_API_KEY', 'model_env': 'OPENAI_MODEL', 'key_placeholder': 'sk-...',
+               'default_model': 'gpt-4o-mini', 'suggested_models': ('gpt-4o-mini',)},
+    'claude': {'label': 'Anthropic Claude', 'key_env': 'ANTHROPIC_API_KEY', 'model_env': 'ANTHROPIC_MODEL',
+               'key_placeholder': 'sk-ant-...', 'default_model': 'claude-haiku-5-5',
+               'suggested_models': ('claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5')},
+    'gemini': {'label': 'Google Gemini', 'key_env': 'GEMINI_API_KEY', 'model_env': 'GEMINI_MODEL', 'key_placeholder': 'AIza...',
+               'default_model': 'gemini-3.5-flash',
+               'suggested_models': ('gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite')},
+    'groq': {'label': 'Groq', 'key_env': 'GROQ_API_KEY', 'model_env': 'GROQ_MODEL', 'key_placeholder': 'gsk_...',
+             'default_model': 'openai/gpt-oss-120b', 'suggested_models': ('openai/gpt-oss-120b', 'openai/gpt-oss-20b')},
 }
-# Offered as suggestions in Settings. The Model box stays free text, because providers retire and add models often.
-# Google shut gemini-2.0-flash down on 2026-06-01, so it is no longer a default or a suggestion.
-SUGGESTED_MODELS = {
-    'openai': ('gpt-4o-mini',),
-    'claude': ('claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'),
-    'gemini': ('gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'),
-    'groq': ('openai/gpt-oss-120b', 'openai/gpt-oss-20b'),
-}
-ENV_KEY_NAMES = {
-    'openai': 'OPENAI_API_KEY',
-    'claude': 'ANTHROPIC_API_KEY',
-    'gemini': 'GEMINI_API_KEY',
-    'groq': 'GROQ_API_KEY',
-}
-ENV_MODEL_NAMES = {
-    'openai': 'OPENAI_MODEL',
-    'claude': 'ANTHROPIC_MODEL',
-    'gemini': 'GEMINI_MODEL',
-    'groq': 'GROQ_MODEL',
-}
-PROVIDER_LABELS = {
-    'demo': 'Offline Demo Parser',
-    'openai': 'OpenAI',
-    'claude': 'Anthropic Claude',
-    'gemini': 'Google Gemini',
-    'groq': 'Groq',
-}
+DEMO_LABEL = 'Offline Demo Parser'
+DEFAULT_MODELS = {key: value['default_model'] for key, value in PROVIDERS.items()}
+SUGGESTED_MODELS = {key: value['suggested_models'] for key, value in PROVIDERS.items()}
+ENV_KEY_NAMES = {key: value['key_env'] for key, value in PROVIDERS.items()}
+ENV_MODEL_NAMES = {key: value['model_env'] for key, value in PROVIDERS.items()}
+PROVIDER_LABELS = {'demo': DEMO_LABEL, **{key: value['label'] for key, value in PROVIDERS.items()}}
 
 
 def _mask_key(key: str | None) -> str:
@@ -644,6 +633,8 @@ def provider_status(provider: str, db=None) -> dict:
         'model': model,
         'key_hint': _mask_key(key),
         'suggested_models': list(SUGGESTED_MODELS.get(provider, ())),
+        'label': PROVIDER_LABELS.get(provider, provider),
+        'key_placeholder': PROVIDERS.get(provider, {}).get('key_placeholder', ''),
     }
 
 
