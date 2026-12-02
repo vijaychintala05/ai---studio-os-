@@ -249,3 +249,16 @@ empty in Settings uses the active model. `STUDIOOS_DAILY_USD_CAP` still applies 
 To opt in to Claude prompt caching, set `STUDIOOS_CLAUDE_PROMPT_CACHE=true` and configure both cache prices for
 each Claude model you plan to cache. StudioOS marks the fixed instructions for reuse and bills based on reported
 usage. Reservations use the highest applicable input price.
+
+### Chat record cards
+
+`STUDIOOS_CHAT_CARDS` defaults to `false`. Leave it off while the full chat-first rollout is under review.
+Set it to `true` on a disposable fictional environment to exercise governed queries and the card UI.
+For model-selected lookups, enable `STUDIOOS_CHAT_CONVERSATION` and use the supported Groq chat tools configuration. The personal open-task card also works in the offline demo.
+Staff see the records and fields their role and project access permit. Task card changes create drafts for the existing review flow. Sales, Books, and site expense drafts use the same validations as their screens. Project assignments drafted in chat require the owner’s approval before access changes.
+A button is usable for ten minutes and once per card action. Ask for the task again to get fresh buttons.
+Set the switch to `false` to return to the existing chat and views paths. Previously served query results are hidden in chat history while the switch is off.
+
+Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
+`/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
+the component tree before conversion. The browser uses the built-in renderer with its existing format.

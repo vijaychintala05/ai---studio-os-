@@ -56,7 +56,10 @@ def handle_projects_and_tasks(db, user, kind: str = 'projects') -> dict:
 def handle_tickets_and_approvals(db, user) -> dict:
     if user is None:
         return _no('viewing change requests')
-    pending = list(db.scalars(select(ApprovalTicket).where(ApprovalTicket.status.in_(('draft', 'in_review'))).order_by(ApprovalTicket.id.desc()).limit(10)))
+    from .main import _visible_tickets, _waiting_ticket_filter
+
+    stmt = _visible_tickets(user).where(_waiting_ticket_filter()).order_by(ApprovalTicket.id.desc())
+    pending = list(db.scalars(stmt.limit(10)))
     if not pending:
         return _reply('There are no open change requests waiting right now.', [{'label': 'Open Inbox', 'view': 'inbox', 'kind': 'screen'}])
     lines = [f'Open change requests ({len(pending)} shown) — approve or reject only via the confirm button, never by typing "yes":']

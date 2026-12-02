@@ -200,7 +200,7 @@ function cxMessage(m, i, lastCardIndex) {
     return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble"><div data-chat-reply="${i}"></div>${(m.files || []).map(f => `<div class="cx-file">📎 ${esc(f)}</div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}${stopped}</div></div>`;
   }
   const live = m.card && lastCardIndex[m.card.id] === i;
-  const card = !m.card ? '' : live ? cxCard(m.card, m.ask) : `<div class="cx-stale">${esc(m.card.items?.[0]?.line || 'Draft')} <span class="muted">· updated below</span></div>`;
+  const card = m.approvalReview ? cxCard(m.approvalReview.preview, [], m.approvalReview) : !m.card ? '' : live ? cxCard(m.card, m.ask) : `<div class="cx-stale">${esc(m.card.items?.[0]?.line || 'Draft')} <span class="muted">· updated below</span></div>`;
   const asks = live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : '');
   const hold = m.build_request ? cxBuildRequest(m.build_request)
     : m.holding_item ? `<div class="cx-note">Kept unchanged in the waiting area. <button class="cx-link" data-action="open-new-type" data-id="${Number(m.holding_item.id)}">Open</button></div>` : '';
@@ -226,6 +226,126 @@ function cxMessage(m, i, lastCardIndex) {
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
     <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
+}
+
+function cxRenderCard(card) {
+  const tags = {Card: 'section', Column: 'div', Row: 'div', List: 'div', Table: 'div',
+    Text: 'span', Badge: 'span', Link: 'button', Button: 'button'};
+  const screens = new Set(['tasks', 'projects', 'documents', 'account', 'universal', 'tickets', 'books', 'site', 'sales']);
+  const build = component => {
+    const type = component.type;
+    const text = card.dataModel[component.text?.slice(1)] ?? '';
+    if (type === 'Chart') return cxRecordChart(component.series, card.dataModel, text);
+    if (type === 'Progress') {
+      const meter = document.createElement('progress');
+      meter.max = 100;
+      meter.value = component.value;
+      meter.setAttribute('aria-label', text);
+      return meter;
+    }
+    if (!Object.hasOwn(tags, type)) return document.createDocumentFragment();
+    const node = document.createElement(tags[type]);
+    node.className = 'cx-record-' + type.toLowerCase();
+    if (Array.isArray(component.children)) {
+      for (const child of component.children) node.append(build(child));
+    } else {
+      node.textContent = text;
+    }
+    if (type === 'Link' && screens.has(component.view)) {
+      node.type = 'button';
+      node.classList.add('btn', 'btn-secondary', 'btn-sm');
+      node.addEventListener('click', () => {
+        const view = component.view;
+        const id = component.recordId;
+        if (Number.isSafeInteger(id) && id > 0) {
+          if (view === 'projects') { openProject(id, 'tasks'); return; }
+          if (view === 'tasks' || view === 'documents') {
+            state.ovRecord = {view, type: view === 'tasks' ? 'task' : 'document', id};
+            if (view === 'tasks') state.ovFilter = {status: 'all', mine: false, sort: state.ovFilter.sort};
+          }
+        }
+        switchView(view);
+      });
+    } else if (type === 'Button') {
+      return cxTaskCardAction(node, component, text, card.dataModel[component.field?.slice(1)]);
+    } else if (type === 'Link') {
+      node.type = 'button';
+      node.disabled = true;
+    }
+    return node;
+  };
+  return build(card.component);
+}
+
+function cxRecordChart(series, data, title) {
+  const chart = document.createElement('ul');
+  chart.className = 'cx-record-chart';
+  chart.setAttribute('aria-label', title);
+  const max = Math.max(1, ...series.map(point => point.count));
+  for (const point of series) {
+    const li = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = data[point.label.slice(1)];
+    const count = document.createElement('span');
+    count.textContent = String(point.count);
+    const bar = document.createElement('meter');
+    bar.max = max;
+    bar.value = point.count;
+    bar.setAttribute('aria-hidden', 'true');
+    li.append(label, count, bar);
+    chart.append(li);
+  }
+  return chart;
+}
+
+function cxTaskCardAction(button, component, label, fieldLabel) {
+  const form = document.createElement('form');
+  form.className = 'cx-record-action';
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  let input;
+  if (component.action !== 'complete') {
+    const field = document.createElement('label');
+    field.textContent = fieldLabel;
+    input = document.createElement(component.action === 'comment' ? 'textarea' : 'input');
+    if (component.action !== 'comment') input.type = component.action === 'due_date' ? 'date' : 'text';
+    input.className = 'form-input';
+    input.required = true;
+    input.maxLength = component.action === 'comment' ? 1000 : 150;
+    field.append(input);
+    form.append(field);
+  }
+  button.type = 'submit';
+  button.classList.add('btn', 'btn-secondary', 'btn-sm');
+  button.textContent = label;
+  form.append(button, status);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = '';
+    const session = state.session;
+    try {
+      const response = await api('/api/chat/card-action', {method: 'POST', body: JSON.stringify({
+        token: component.token, card_id: component.cardId, action: component.action, value: input?.value || '',
+      })});
+      if (session !== state.session) return;
+      component.used = true;
+      pushReply(response);
+      render();
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+  button.disabled = component.used === true;
+  if (!input) return form;
+  input.disabled = button.disabled;
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = label;
+  details.append(summary, form);
+  return details;
 }
 
 function cxFigures(figures) {
@@ -398,7 +518,7 @@ function cxMissingForm(card, asks) {
 
 const MARK_LABEL = {sourced: 'from your words', answered: 'you answered', edited: 'edited', guessed: 'AI guess, please check', missing: 'missing', invalid: 'check this'};
 const MARK_SYMBOL = {sourced: '✓', answered: '✓', edited: '✓', guessed: '?', missing: '!', invalid: '!'};
-function cxCard(card, asks) {
+function cxCard(card, asks, review = null) {
   const reviewStatus = card.review_status || card.status;
   const saved = reviewStatus === 'committed', reversed = reviewStatus === 'reversed', rejected = reviewStatus === 'rejected';
   const head = saved ? '<span class="cx-state ok">Saved ✓</span>' : reversed ? '<span class="cx-state">Undone</span>' : rejected ? '<span class="cx-state">Rejected</span>' : '<span class="cx-state draft">Draft · not saved</span>';
@@ -414,7 +534,7 @@ function cxCard(card, asks) {
       const editing = state.editing && state.editing.item === item.id && state.editing.field === f.key;
       if (editing) return cxEditForm(item, f);
       const mark = f.marker || 'guessed';
-      return `<button class="cx-field m-${esc(mark)}" ${saved || reversed || decided || f.locked ? 'disabled' : ''} data-action="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}" title="${esc(f.source ? 'Source: ' + f.source : MARK_LABEL[mark] || '')}">
+      return `<button class="cx-field m-${esc(mark)}" ${saved || reversed || decided || f.locked || review ? 'disabled' : ''} data-action="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}" title="${esc(f.source ? 'Source: ' + f.source : MARK_LABEL[mark] || '')}">
         <span class="cx-f-label">${esc(f.label)}${f.required && mark === 'missing' ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</span><span class="cx-f-value">${esc(f.display)}</span><span class="cx-f-mark" aria-label="${esc(MARK_LABEL[mark] || mark)}">${MARK_SYMBOL[mark] || '?'}</span></button>`;
     }).join('');
     const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item)).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
@@ -422,7 +542,7 @@ function cxCard(card, asks) {
     const status = item.status === 'approved' && !saved ? '<span class="tag good">Approved</span>' : '';
     if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div><div class="cx-done-line">${esc(String(item.line || '').split(' · ').slice(1).join(' · '))}</div></div>`;
     const pendingCount = card.items.filter(x => x.status === 'pending').length;
-    const notNow = item.can_reject === true && item.status === 'pending' && pendingCount > 1 ? `<button class="cx-link cx-notnow" data-action="cx-reject-item" data-id="${Number(item.id)}">Reject</button>` : '';
+    const notNow = !review && item.can_reject === true && item.status === 'pending' && pendingCount > 1 ? `<button class="cx-link cx-notnow" data-action="cx-reject-item" data-id="${Number(item.id)}">Reject</button>` : '';
     return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${item.attachments?.length ? approvalFiles(item) : ''}${flags}${confirm}</div>`;
   }).join('');
   let actions;
@@ -431,9 +551,9 @@ function cxCard(card, asks) {
   else if (reversed) actions = '';
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
-    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}">Approve and save</button>${hasPending ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
+    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
-  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${cxMissingForm(card, asks)}${actions}</section>`;
+  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
 // v0.10.0: what a structured draft adds to the card: the double-entry lines, the steps
 // of a procedure, why each account was chosen, and anything still stopping it being saved.
@@ -559,7 +679,19 @@ function cxUpdateJump() {
 function afterChatRender() {
   if (state.view !== 'assistant') return;
   document.querySelectorAll('[data-chat-reply]').forEach(node => {
-    node.replaceChildren(cxFormatReply(state.messages[Number(node.dataset.chatReply)]?.reply));
+    const message = state.messages[Number(node.dataset.chatReply)];
+    if (message?.recordCards?.length) {
+      // The structured data is rendered as text nodes, including any markup in stored fields.
+      const cards = message.recordCards.map(cxRenderCard);
+      if (message.recordSummary) {
+        const summary = document.createElement('p');
+        summary.textContent = message.recordSummary;
+        cards.unshift(summary);
+      }
+      node.replaceChildren(...cards);
+    } else {
+      node.replaceChildren(cxFormatReply(message?.reply));
+    }
   });
   cxShowStreamText(state.streamText || '');
   if (state.historyOpen) document.querySelector('.cx-drawer [data-action="cx-history-close"]')?.focus();
@@ -654,7 +786,7 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
-  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
+  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
 async function cxSaveFeedback(message, rating, reason) {
@@ -692,6 +824,7 @@ async function cxStreamChat(body, controller, session) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let cards;
   try {
     while (true) {
       const {value, done} = await reader.read();
@@ -703,7 +836,8 @@ async function cxStreamChat(body, controller, session) {
         buffer = buffer.slice(next + 2);
         if (!event.startsWith('event: ') || !data?.startsWith('data: ')) continue;
         const payload = JSON.parse(data.slice(6));
-        if (event === 'event: result') return payload;
+        if (event === 'event: record_cards') cards = payload;
+        if (event === 'event: result') return cards ? {...payload, record_cards: cards} : payload;
         if (event === 'event: error') throw new Error(plainRequestError(payload.status, payload.detail));
         if (event === 'event: answer' && session === state.session) {
           state.streamText = payload.text;
@@ -821,7 +955,7 @@ async function openSession(id) {
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
   state.memoryForgotten = !!h.memory_forgotten;
-  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
+  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, recordCards: m.record_cards, recordSummary: m.record_summary, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
   state.feedbackFor = null;
   state.chatRevision = null;
@@ -1112,8 +1246,16 @@ document.addEventListener('click', async e => {
         [...document.querySelectorAll(`input[name="cx-confirm"][data-ticket="${id}"]:checked`)].map(x => x.value);
       b.disabled = true;
       try {
-        const r = await api(`/api/tickets/${id}/approve-and-save`, {method: 'POST', body: JSON.stringify({confirmed, review_fingerprints: JSON.parse(b.dataset.review)})});
-        await reloadCard();
+        const r = b.dataset.cardToken
+          ? await api('/api/chat/card-action', {method: 'POST', body: JSON.stringify({
+            token: b.dataset.cardToken, card_id: Number(b.dataset.cardId), action: 'approve', confirmed,
+          })})
+          : await api(`/api/tickets/${id}/approve-and-save`, {method: 'POST', body: JSON.stringify({confirmed, review_fingerprints: JSON.parse(b.dataset.review)})});
+        if (b.dataset.cardToken) {
+          for (const message of state.messages) {
+            if (Number(b.dataset.cardId) === message.approvalReview?.card_id) message.approvalReview = null;
+          }
+        } else await reloadCard();
         const n = (r.committed_records || []).length;
         state.messages.push({role: 'assistant', reply: `Saved. ${n === 1 ? 'The record is' : n + ' records are'} now in StudioOS${isAdmin() ? ', and you can undo it from the card' : ''}.`, reveal: !REDUCED_MOTION});
         render(); refresh();

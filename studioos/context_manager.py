@@ -5,12 +5,11 @@ Full ChatMessage rows stay intact for recovery, auditing and model swaps.
 """
 from __future__ import annotations
 from datetime import timedelta, timezone
-from hashlib import sha256
-import json
 
 from sqlalchemy import select
 
-from .db import ChatMessage, ChatRevision, ContextSummary, Project, now
+from .chat_query import SCOPE_MARKER, active_projects, scope_key
+from .db import ChatMessage, ChatRevision, ContextSummary, now
 from .hooks import log_compaction
 from .privacy_mask import Masker, PH
 
@@ -29,12 +28,8 @@ def redact_words(message, projects, parties, contacts):
 
 
 def pin_scope(db, session, user, allowed, *, new):
-    projects = select(Project.id).where(Project.deleted_at.is_(None))
-    if allowed is not None:
-        projects = projects.where(Project.id.in_(allowed))
-    ids = sorted(db.scalars(projects))
-    # A finance role change must invalidate memory even when the project set is identical.
-    scope = sha256(json.dumps([user.role, ids], separators=(',', ':')).encode()).hexdigest()
+    # Role or project changes invalidate earlier conversation memory.
+    scope = scope_key(user.role, active_projects(db, allowed))
     if new:
         session.memory_scope_hash = scope
     elif session.memory_scope_hash != scope:
@@ -61,6 +56,8 @@ def maybe_compact(db,session):
     # A carefully bounded synopsis of actual utterances, no invented claims.
     statements=[]
     for m in messages[:-RECENT_WINDOW]:
+        if m.speaker == 'assistant' and SCOPE_MARKER in m.content:
+            continue
         content=' '.join(m.content.split())[:180]
         if content:statements.append(f'[{m.speaker} #{m.id}] {content}')
     if not statements:return None
@@ -86,7 +83,8 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
     if use_replies:
         latest=db.scalar(select(ContextSummary).where(ContextSummary.session_id==session.id)
                          .order_by(ContextSummary.id.desc()).limit(1))
-        q=q.where(ChatMessage.speaker.in_(('user', 'assistant')))
+        q=q.where((ChatMessage.speaker == 'user') |
+                  ((ChatMessage.speaker == 'assistant') & ~ChatMessage.content.contains(SCOPE_MARKER)))
     else:
         q=q.where(ChatMessage.speaker=='user', ChatMessage.memory_words.is_not(None))
     if exclude:q=q.where(ChatMessage.id.not_in(exclude))

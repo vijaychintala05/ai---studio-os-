@@ -453,7 +453,7 @@ def check_report(catalog: dict, d: dict, *, require_columns: bool = True):
     if not isinstance(d['title'], str) or not 2 <= len(d['title'].strip()) <= 120:
         raise GraphError('Report title required (2–120 characters)')
     base = d['base']
-    if base not in catalog['types'] and base not in ('system.task',):
+    if base not in catalog['types'] and base != 'system.task' and base not in catalog.get('system_bases', ()):
         raise GraphError('A report starts from an active type or from tasks')
     compiled = {'filters': [], 'group_by': [], 'measures': [], 'columns': []}
     filters = d.get('filters', [])

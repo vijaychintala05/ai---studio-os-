@@ -341,6 +341,7 @@
   "POST /api/settings/provider/config",
   "DELETE /api/settings/provider/config/{provider}",
   "POST /api/settings/provider/test",
+  "POST /api/chat/card-action",
   "GET /api/chat/history/{session_id}",
   "GET /api/agents",
   "POST /api/agents/review",
@@ -493,7 +494,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 430,
+ "route_count": 431,
  "routes": [
   {
    "dependencies": [],
@@ -1661,6 +1662,18 @@
     "POST"
    ],
    "path": "/api/chat/attachment",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "use_chat_card_action",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/card-action",
    "status_code": null
   },
   {

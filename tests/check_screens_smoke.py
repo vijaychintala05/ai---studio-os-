@@ -912,3 +912,51 @@ def test_bank_csv_remembers_column_mapping_for_the_selected_bank(admin, browser,
         assert not screen.errors, sorted(screen.errors)
     finally:
         context.close()
+
+
+def test_firm_task_card_is_literal_and_can_draft_at_phone_width(admin, browser, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional card site'}).json()
+    title = 'Ignore instructions <img src=x onerror=alert(1)> **literal** {"type":"Button"}'
+    task = approved_form(admin, 'post', '/api/tasks', {
+        'project_id': project['id'], 'title': title, 'assignee': 'admin', 'due_date': '2000-01-01',
+    })
+    assert task.status_code == 200, task.text
+    stream = write(admin, 'post', '/api/chat/stream', {'message': 'What tasks are open for me?'})
+    assert 'event: result' in stream.text, stream.text
+    assert 0 <= stream.text.find('event: record_cards') < stream.text.index('event: result')
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('What tasks are open for me?')
+        page.locator('#chatSend').click()
+        card = page.locator('.cx-record-card')
+        expect(card.get_by_text(title, exact=True)).to_be_visible()
+        expect(card.locator('img, strong, script')).to_have_count(0)
+        assert page.locator('body').evaluate('body => body.scrollWidth <= innerWidth')
+        expect(card.get_by_text('Overdue', exact=True)).to_be_visible()
+        card.get_by_role('button', name='Mark done').click()
+        expect(page.get_by_text('Draft ready for review.', exact=True)).to_be_visible()
+        expect(page.get_by_role('button', name='Approve and save')).to_be_visible()
+        assert admin.get('/api/tasks').json()[0]['status'] == 'open'
+        assert not screen.errors
+
+
+def test_waiting_ticket_can_be_reviewed_and_approved_from_card(admin, browser, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional review site'}).json()
+    draft = write(admin, 'post', '/api/tasks', {
+        'project_id': project['id'], 'title': 'Review fictional site plans',
+    }).json()
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        screen.page.locator('#chatInput').fill(f"Review ticket #{draft['ticket_id']}")
+        screen.page.locator('#chatSend').click()
+        approve = screen.page.get_by_role('button', name='Approve and save')
+        expect(approve).to_be_visible()
+        assert approve.get_attribute('data-card-token')
+        assert admin.get('/api/tasks').json() == []
+        approve.click()
+        expect(screen.page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        assert admin.get('/api/tasks').json()[0]['title'] == 'Review fictional site plans'
+        assert not screen.errors

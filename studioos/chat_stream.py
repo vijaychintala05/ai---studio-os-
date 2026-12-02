@@ -64,7 +64,12 @@ def response_for(turn):
 
         def complete():
             try:
-                result = ('result', turn(stream))
+                payload = turn(stream)
+                cards = payload.pop('record_cards', None)
+                if cards:
+                    stream.check()
+                    anyio.from_thread.run(send.send, ('record_cards', cards))
+                result = ('result', payload)
             except ChatStopped:
                 return
             except HTTPException as error:
