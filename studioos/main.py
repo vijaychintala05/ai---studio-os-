@@ -245,7 +245,46 @@ class TaskUpdateIn(BaseModel):
     recurrence: dict | None = None
     reminders: list | None = None
     type_fields: dict[str, str] | None = None
+    subtasks: list | None = None
+    add_time_minutes: int | None = None
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
+
+
+class TaskControlsIn(BaseModel):
+    task_code_prefix: str | None = None
+    default_view: str | None = None
+    working_days: list[str] | None = None
+    personal_task_auto_approve: str | None = None
+    evidence_required_for_review: bool | None = None
+    evidence_required_types: list[str] | None = None
+    allow_direct_progress_move: bool | None = None
+    default_checklists: dict[str, list[str]] | None = None
+
+
+class TaskTemplateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    stage: str = Field(default='Design and planning', max_length=80)
+    task_type: str = Field(default='general', max_length=40)
+    title: str = Field(min_length=2, max_length=400)
+    description: str | None = Field(default=None, max_length=2000)
+    priority: str = Field(default='Medium', max_length=20)
+    review_requirement: str = Field(default='none', max_length=30)
+    checklist: list[str] = Field(default_factory=list)
+    due_offset_days: int | None = None
+
+
+class ApplyStageTemplatesIn(BaseModel):
+    stage: str | None = None
+    template_ids: list[int] | None = None
+
+
+class TaskCommentIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class TaskEvidenceUploadIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    base64: str = Field(min_length=1)
 
 
 class TaskReviewSubmitIn(BaseModel):
@@ -285,6 +324,7 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1,max_length=5000)
     session_id: str | None = Field(default="",max_length=70)
     project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
+    active_task_id: int | None = None   # optional task open in the Details drawer so chat knows which task is being discussed
     attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
 
 class ProviderIn(BaseModel):
@@ -650,6 +690,156 @@ def task_rows(db,allowed=None,user=None):
 def get_task_form_options(project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
     return task_panel.task_form_options(db, user, project_id)
 
+@app.get('/api/tasks/controls')
+def get_task_controls(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import task_controls
+    return {'controls': task_controls.get_controls(db), 'can_edit': user.role == 'admin'}
+
+@app.post('/api/tasks/controls')
+def post_task_controls(v: TaskControlsIn, user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
+    from . import task_controls
+    payload = v.model_dump(exclude_unset=True)
+    if not payload:
+        raise HTTPException(400, 'No task setting changes provided')
+    try:
+        task_controls.validate_controls(payload)
+        return _manual_draft(db, user, task_controls.TASK_CONTROLS_TYPE, payload)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+@app.get('/api/tasks/templates')
+def get_task_templates(stage: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import task_controls
+    return {'templates': task_controls.list_templates(db, stage=stage), 'can_edit': user.role == 'admin'}
+
+@app.post('/api/tasks/templates')
+def post_task_template(v: TaskTemplateIn, user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
+    from . import task_controls
+    payload = v.model_dump()
+    try:
+        task_controls.validate_template(payload)
+        return _manual_draft(db, user, task_controls.TASK_TEMPLATE_CREATE_TYPE, payload)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+@app.delete('/api/tasks/templates/{template_id}')
+def delete_task_template(template_id: int, user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
+    from . import task_controls
+    try:
+        return _manual_draft(db, user, task_controls.TASK_TEMPLATE_DELETE_TYPE, {'template_id': template_id})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+@app.get('/api/tasks/reminders')
+def get_task_reminders(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import task_controls
+    stmt = select(Task).where(Task.deleted_at.is_(None))
+    all_t = [t for t in db.scalars(stmt).all() if can_access_task(db, user, t)]
+    return task_controls.task_reminders_summary(db, all_t)
+
+@app.post('/api/projects/{project_id}/apply-stage-templates')
+def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, user: User = Depends(permit('admin', 'manager', 'architect')), db: Session = Depends(get_db)):
+    from datetime import date as _date, timedelta as _td
+    from . import task_controls
+    project = db.get(Project, project_id)
+    if not project or project.deleted_at or not can_access_project(db, user, project_id):
+        raise HTTPException(404, 'Project not found')
+    stage = (v.stage or project.stage or '').strip() or None
+    templates = task_controls.list_templates(db, stage=stage)
+    if v.template_ids:
+        id_set = set(v.template_ids)
+        templates = [t for t in templates if t['id'] in id_set]
+    if not templates:
+        raise HTTPException(400, f'No task templates found for stage "{stage or "any"}".')
+    sid = f'manual-tpl-{uuid.uuid4().hex[:16]}'
+    session = ChatSession(id=sid, user_id=user.id, pending=None)
+    db.add(session); db.flush()
+    msg = ChatMessage(session_id=sid, user_id=user.id, speaker='user', content=f'Load {len(templates)} stage tasks for {project.name} ({stage or "all stages"})')
+    db.add(msg); db.flush()
+    today = _date.today()
+    ticket = None
+    items = []
+    for tpl in templates:
+        due = (today + _td(days=int(tpl['due_offset_days']))).isoformat() if tpl.get('due_offset_days') is not None else ''
+        data = {
+            'project': project.id,
+            'title': tpl['title'],
+            'description': tpl.get('description') or None,
+            'task_type': tpl.get('task_type') or 'general',
+            'priority': tpl.get('priority') or 'Medium',
+            'review_requirement': tpl.get('review_requirement') or 'none',
+            'checklist': [{'text': c, 'done': False} for c in (tpl.get('checklist') or [])],
+            'due_date': due,
+            'status': 'open',
+        }
+        ticket, item = add_proposal(db, session, 'create_task', data, msg.id, provider='manual')
+        items.append(item.id)
+    db.commit()
+    return {'ticket_id': ticket.id, 'item_ids': items, 'count': len(items), 'stage': stage}
+
+@app.get('/api/tasks/{task_id}/comments')
+def get_task_comments(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import task_controls
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    return {'comments': task_controls.list_comments(db, t.id)}
+
+@app.post('/api/tasks/{task_id}/comments')
+def post_task_comment(task_id: int, v: TaskCommentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import task_controls
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    db.info['write_source'] = f'api:POST /api/tasks/{task_id}/comments'
+    try:
+        row = task_controls.add_comment(db, t, user, v.body)
+        db.commit()
+        return {'comment': task_controls.comment_dict(row)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+def _task_evidence_root() -> Path:
+    return Path(os.getenv('STUDIOOS_UPLOAD_DIR', str(Path(__file__).resolve().parent.parent / 'uploads'))) / 'task_evidence'
+
+@app.post('/api/tasks/{task_id}/evidence-upload')
+def upload_task_evidence(task_id: int, v: TaskEvidenceUploadIn, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer', 'accounts')), db: Session = Depends(get_db)):
+    import base64 as _b64
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    raw_name = Path(v.filename or 'evidence').name
+    ext = Path(raw_name).suffix.lower()
+    allowed_ext = {'.png', '.jpg', '.jpeg', '.webp', '.pdf', '.dwg', '.dxf'}
+    if ext not in allowed_ext:
+        raise HTTPException(400, f'Unsupported file type. Allowed: {", ".join(sorted(allowed_ext))}')
+    try:
+        raw_b64 = v.base64.split(',', 1)[1] if ',' in v.base64 else v.base64
+        content = _b64.b64decode(raw_b64, validate=True)
+    except Exception:
+        raise HTTPException(400, 'Invalid base64 file content')
+    if not content or len(content) > 10 * 1024 * 1024:
+        raise HTTPException(400, 'File must be between 1 byte and 10 MB')
+    safe_stem = re.sub(r'[^A-Za-z0-9._-]', '_', Path(raw_name).stem)[:60] or 'file'
+    stored_name = f'{uuid.uuid4().hex[:10]}_{safe_stem}{ext}'
+    dest_dir = _task_evidence_root() / str(task_id)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / stored_name).write_bytes(content)
+    url = f'/api/tasks/{task_id}/evidence/{stored_name}'
+    return {'name': raw_name, 'stored_name': stored_name, 'url': url, 'size_bytes': len(content)}
+
+@app.get('/api/tasks/{task_id}/evidence/{filename}')
+def get_task_evidence(task_id: int, filename: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    if '/' in filename or '\\' in filename or '..' in filename:
+        raise HTTPException(400, 'Invalid filename')
+    path = _task_evidence_root() / str(task_id) / filename
+    if not path.is_file():
+        raise HTTPException(404, 'Evidence file not found')
+    return FileResponse(path)
+
 @app.get('/api/tasks/{task_id}')
 def get_task_detail(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
@@ -749,7 +939,13 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
     links = v.links if v.links is not None else list(t.links or [])
     attachments = v.attachments if v.attachments is not None else list(t.attachments or [])
     tf = dict(t.type_fields or {})
-    if not (links or attachments or tf.get('evidence')):
+    from . import task_controls
+    t_ctl = task_controls.get_controls(db)
+    needs_evidence = bool(t_ctl.get('evidence_required_for_review', True))
+    req_types = set(t_ctl.get('evidence_required_types') or [])
+    if req_types and (t.task_type or 'general') not in req_types and not needs_evidence:
+        needs_evidence = False
+    if (needs_evidence or (t.task_type or 'general') in req_types) and not (links or attachments or tf.get('evidence')):
         raise HTTPException(400, 'Attach a file or add a link as evidence before submitting this task for review.')
     req = t.review_requirement or 'none'
     next_stage = 'client_pending' if req == 'client' else ('internal_pending' if req in ('internal', 'internal_and_client') else 'internal_pending')
@@ -1439,6 +1635,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session):
     msg=v.message.strip()
     if not msg:raise HTTPException(400,'Empty message')
     allowed = visible_project_ids(db, user)
+    if v.active_task_id is not None:
+        active_task = db.get(Task, v.active_task_id)
+        if not active_task or active_task.deleted_at or not can_access_task(db, user, active_task):
+            raise HTTPException(404, 'Task not found')
+        if v.project_id is None and active_task.project_id is not None:
+            v.project_id = active_task.project_id
+        if active_task.title.casefold() not in msg.casefold():
+            msg = f'{msg} (regarding task "{active_task.title}" #{active_task.id})'
     if v.project_id is not None:
         # The scope strip: a message that names no project is understood as being about the project in view. The person may only
         # scope to a project they can access; the text saved with the conversation stays exactly what they typed.

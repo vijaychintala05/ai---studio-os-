@@ -787,6 +787,9 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
             'tasks': project_tasks,
             'documents': project_documents,
         }
+    from . import task_controls
+    out['controls'] = task_controls.get_controls(db)
+    out['templates'] = task_controls.list_templates(db)
     return out
 
 
@@ -918,11 +921,15 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
             pass
     effort_variance = (time_spent - task.estimated_minutes) if task.estimated_minutes is not None else None
 
+    from . import task_controls
+    prefix = task_controls.get_controls(db).get('task_code_prefix') or 'TSK'
+    base['task_code'] = f'{prefix}-{task.id:04d}'
     base.update({
         'created_by_id': task.created_by_id,
         'created_by': (creator.display_name or creator.username) if creator else '',
         'branch': task.branch or '',
         'review_history': list(task.review_history or []),
+        'comments': task_controls.list_comments(db, task.id),
         'time_spent_minutes': time_spent,
         'subtasks': subtasks,
         'dependencies': dependencies,
