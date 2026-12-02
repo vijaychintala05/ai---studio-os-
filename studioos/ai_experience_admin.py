@@ -15,7 +15,9 @@ from .security import permit
 
 router = APIRouter(prefix='/api/settings/ai-experience')
 ADMIN = permit('admin')
-LIVE_PROVIDERS = ('groq', 'openai', 'claude', 'gemini')
+from .providers import PROVIDERS as _PROVIDERS
+
+LIVE_PROVIDERS = tuple(_PROVIDERS)   # every real provider; the offline demo parser is not one
 MODEL_NAME = re.compile(r'[A-Za-z0-9._:/-]{1,120}')
 COMPLEX = re.compile(r'\b(?:compare|analyse|analyze|explain why|summari[sz]e|step by step|and then)\b', re.I)
 

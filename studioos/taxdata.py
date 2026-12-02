@@ -27,7 +27,7 @@ class TaxRule(Base):
 
 TAX_TYPES = {'tax_rule_add', 'tax_rule_retire'}
 TAX_FIELDS = {'tax_rule_add': {'kind', 'key', 'scope', 'value', 'effective_from'}, 'tax_rule_retire': {'rule_id'}}
-ROLES = ('admin', 'accounts')
+from .roles import TAX_ROLES as ROLES
 
 
 def live_rules(db):

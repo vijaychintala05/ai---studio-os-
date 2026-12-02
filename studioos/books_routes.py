@@ -31,9 +31,9 @@ from .security import FINANCE_WRITE, current_user, permit
 
 router = APIRouter(prefix='/api/books', tags=['Books'])
 
-BOOKS_ROLES = ('admin', 'accounts')
-AMOUNT_ROLES = ('admin', 'accounts', 'manager')
-CONTACT_ROLES = ('admin', 'accounts', 'manager', 'architect')
+from .roles import BOOKS_ROLES
+from .roles import AMOUNT_ROLES
+from .roles import CONTACT_ROLES
 AGEING = (('current', 0, 30), ('days_31_60', 31, 60), ('days_61_90', 61, 90), ('over_90', 91, 10 ** 6))
 
 

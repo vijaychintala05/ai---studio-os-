@@ -19,9 +19,9 @@ from .db import (
 )
 from .security import FINANCE_WRITE
 
-BOOKS_ROLES = ('admin', 'accounts')
-APPROVER_ROLES = ('admin', 'manager')
-SITE_EXPENSE_ROLES = ('admin', 'manager', 'site_engineer')
+from .roles import BOOKS_ROLES
+from .roles import APPROVER_ROLES
+from .roles import SITE_EXPENSE_ROLES
 
 
 def _reply(text: str, links: list[dict] | None = None, questions: list[str] | None = None) -> dict:

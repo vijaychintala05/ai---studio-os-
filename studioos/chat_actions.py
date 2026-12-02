@@ -30,8 +30,8 @@ from .finance_text import read_entry
 from .project_links import CLIENT_KINDS
 from .security import FINANCE_WRITE
 
-AMOUNT_ROLES = ('admin', 'accounts', 'manager')
-ADMIN_ONLY = ('admin',)
+from .roles import AMOUNT_ROLES
+from .roles import ADMIN_ONLY
 
 # key, plain label, kind (read / draft / screen), roles, what it does. Kept in sync with ONTOLOGY.md by a test.
 ACTIONS = (
