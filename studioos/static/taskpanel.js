@@ -730,3 +730,205 @@ document.addEventListener('click', async e => {
     d.reminders.splice(Number(b.dataset.i), 1); tpSyncMount();
   }
 });
+
+/* ---------------- Reusable Task Views (List · Kanban · Card) ---------------- */
+const TP_VIEW_KEY = 'studioos-task-view';
+const TP_PP_VIEW_KEY = 'studioos-pp-task-view';
+const TP_KANBAN_COLUMNS = [
+  {key: 'open', label: 'Not started'},
+  {key: 'in_progress', label: 'In progress'},
+  {key: 'in_review', label: 'In review'},
+  {key: 'blocked', label: 'Blocked'},
+  {key: 'done', label: 'Done'},
+];
+
+const tpViewPrefs = {
+  globalView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_VIEW_KEY)) || 'list',
+  globalScope: 'all', // 'all' | 'project' | 'personal'
+  projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
+};
+
+function tpNormStatus(status) {
+  const s = String(status || 'open').toLowerCase();
+  if (s === 'closed' || s === 'cancelled') return 'done';
+  if (TP_KANBAN_COLUMNS.some(c => c.key === s)) return s;
+  return 'open';
+}
+
+function tpPriorityTone(p) {
+  return p === 'Critical' ? 'critical' : p === 'High' ? 'warn' : 'gray';
+}
+
+function tpTaskBadgesHtml(t) {
+  const tags = (t.tags || []).slice(0, 4).map(tag =>
+    `<span class="tp-tag-mini${tag.toLowerCase() === 'personal' ? ' tp-tag-mini-personal' : ''}">#${esc(tag)}</span>`
+  ).join('');
+  const typeTag = t.task_type && t.task_type !== 'general' && t.task_type !== 'personal'
+    ? `<span class="tp-tag-mini">${esc(t.task_type_label || t.task_type)}</span>` : '';
+  const subTag = t.subtask_count
+    ? `<span class="tp-tag-mini">${Number(t.subtask_count)} subtask${t.subtask_count === 1 ? '' : 's'}</span>` : '';
+  return (typeTag || tags || subTag) ? `<div class="tp-badge-row">${typeTag}${tags}${subTag}</div>` : '';
+}
+
+function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
+  const due = t.due_date || t.due || '';
+  const start = t.start_date || '';
+  const overdue = Boolean(t.is_overdue || t.overdue);
+  const collabNote = (t.collaborators || []).length ? ` +${t.collaborators.length}` : '';
+  const curStatus = tpNormStatus(t.status);
+  const moveControl = (showMove && canAct)
+    ? `<select class="tp-move-select" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
+    : '';
+  return `<article class="tp-task-card" tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}">
+    <div class="tp-task-card-head">
+      <div class="tp-task-card-title">${esc(t.title)}</div>
+      ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
+    </div>
+    ${t.description ? `<p class="tp-task-card-desc">${esc(t.description)}</p>` : ''}
+    ${tpTaskBadgesHtml(t)}
+    <div class="tp-task-card-meta">
+      ${showProject ? `<span>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}</span>` : ''}
+      <span>👤 ${esc(t.assignee || 'Unassigned')}${esc(collabNote)}</span>
+      ${start ? `<span>Start: ${esc(start)}</span>` : ''}
+      <span>Due: ${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</span>
+    </div>
+    <div class="tp-task-card-foot">
+      <div>${showMove ? moveControl : pill(statusWords(t.status), curStatus === 'done' ? 'good' : 'warn')}</div>
+      <div class="row-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
+        ${(canAct && curStatus !== 'done' && !showMove) ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
+      </div>
+    </div>
+  </article>`;
+}
+
+function tpRenderTaskViewBar({context, view, scope, projectId}) {
+  const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  return `<div class="tp-view-bar">
+    <div class="tp-view-bar-group">
+      <div class="tp-seg" role="group" aria-label="Task view mode">
+        ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards']].map(([k, lbl]) =>
+          `<button type="button" class="tp-seg-btn${view === k ? ' active' : ''}" data-tp-view="${k}" data-tp-ctx="${context}">${lbl}</button>`
+        ).join('')}
+      </div>
+      ${context === 'global' ? `<div class="tp-seg" role="group" aria-label="Task scope filter">
+        ${[['all', 'All'], ['project', 'Projects'], ['personal', 'Personal']].map(([k, lbl]) =>
+          `<button type="button" class="tp-seg-btn${scope === k ? ' active' : ''}" data-tp-scope="${k}">${lbl}</button>`
+        ).join('')}
+      </div>` : ''}
+    </div>
+    ${(context === 'project' && canCreateProject && projectId)
+      ? `<button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
+  </div>`;
+}
+
+function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAct = false, canDelete = false, view: viewOverride = null, scope: scopeOverride = null} = {}) {
+  const view = viewOverride || (context === 'project' ? tpViewPrefs.projectView : tpViewPrefs.globalView);
+  const scope = scopeOverride || (context === 'global' ? tpViewPrefs.globalScope : 'all');
+  let list = Array.isArray(rawList) ? rawList : [];
+  if (context === 'global' && scope === 'personal') list = list.filter(t => t.is_personal || t.project_id === null);
+  else if (context === 'global' && scope === 'project') list = list.filter(t => !t.is_personal && t.project_id !== null);
+
+  const bar = tpRenderTaskViewBar({context, view, scope, projectId});
+  if (!list.length) {
+    const emptyMsg = context === 'global' && scope === 'personal'
+      ? empty('☑', 'No personal tasks yet', 'Create a personal non-project task with "+ New task".')
+      : (context === 'project'
+        ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
+        : (state.ovFilterActive && state.ovTotalTasks > 0
+          ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
+          : empty('☑', 'No tasks yet', 'Create a project task or personal task manually, or by talking to AI.')));
+    return bar + emptyMsg;
+  }
+
+  if (view === 'kanban') {
+    const cols = TP_KANBAN_COLUMNS.map(col => {
+      const items = list.filter(t => tpNormStatus(t.status) === col.key);
+      return `<div class="tp-kanban-col" data-kanban-col="${col.key}">
+        <div class="tp-kanban-head"><span>${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
+        ${items.length
+          ? items.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: true})).join('')
+          : '<div class="tp-kanban-empty">No tasks</div>'}
+      </div>`;
+    }).join('');
+    return bar + `<div class="tp-kanban">${cols}</div>`;
+  }
+
+  if (view === 'card') {
+    const cards = list.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: false})).join('');
+    return bar + `<div class="tp-card-grid">${cards}</div>`;
+  }
+
+  // Default: List view
+  const showProject = context === 'global';
+  const rows = list.map(t => {
+    const due = t.due_date || t.due || '';
+    const start = t.start_date || '';
+    const overdue = Boolean(t.is_overdue || t.overdue);
+    const collabNote = (t.collaborators || []).length ? ` <span class="muted">+${t.collaborators.length}</span>` : '';
+    const actions = canAct && typeof taskActions === 'function'
+      ? taskActions(t, canDelete)
+      : `<button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>`;
+    return `<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}">
+      <td><strong>${esc(t.title)}</strong>${tpTaskBadgesHtml(t)}</td>
+      ${showProject ? `<td>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
+      <td>${esc(t.assignee || 'Unassigned')}${collabNote}</td>
+      <td>${start ? esc(start) : '—'}</td>
+      <td>${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
+      <td>${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
+      <td>${pill(statusWords(t.status), tpNormStatus(t.status) === 'done' ? 'good' : 'warn')}</td>
+      <td>${actions}</td>
+    </tr>`;
+  }).join('');
+
+  return bar + `<div class="table-wrap"><table class="data-table"><thead><tr>
+    <th>Task</th>${showProject ? '<th>Project / Scope</th>' : ''}<th>Assigned to</th><th>Start date</th><th>Due date</th><th>Priority</th><th>Status</th><th>Action</th>
+  </tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+document.addEventListener('click', e => {
+  const vb = e.target.closest && e.target.closest('[data-tp-view]');
+  if (vb) {
+    const v = vb.dataset.tpView;
+    const ctx = vb.dataset.tpCtx;
+    if (ctx === 'project') {
+      tpViewPrefs.projectView = v;
+      try { localStorage.setItem(TP_PP_VIEW_KEY, v); } catch (_) {}
+    } else {
+      tpViewPrefs.globalView = v;
+      try { localStorage.setItem(TP_VIEW_KEY, v); } catch (_) {}
+    }
+    if (typeof render === 'function') render();
+    return;
+  }
+  const sb = e.target.closest && e.target.closest('[data-tp-scope]');
+  if (sb) {
+    tpViewPrefs.globalScope = sb.dataset.tpScope;
+    if (typeof render === 'function') render();
+    return;
+  }
+  const np = e.target.closest && e.target.closest('[data-tp-new-for-project]');
+  if (np && typeof modal === 'function') {
+    modal('task', {projectId: Number(np.dataset.tpNewForProject)});
+  }
+});
+
+document.addEventListener('change', async e => {
+  const sel = e.target.closest && e.target.closest('[data-tp-move-id]');
+  if (!sel) return;
+  const id = Number(sel.dataset.tpMoveId);
+  const nextStatus = sel.value;
+  sel.disabled = true;
+  try {
+    const res = await api(`/api/tasks/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({status: nextStatus, progress: nextStatus === 'done' ? 100 : undefined}),
+    });
+    notify(`Status change request #${res.ticket_id} opened. Approve it in Change requests to save.`);
+    await refresh();
+  } catch (err) {
+    notify(err.message, true);
+  } finally {
+    sel.disabled = false;
+  }
+});

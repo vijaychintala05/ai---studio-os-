@@ -252,3 +252,71 @@ def test_demo_extractor_personal_task_and_start_date():
     assert 'personal' in data['tags']
     assert data['start_date'] == '2026-12-03'
     assert data['due_date'] == '2026-12-04'
+
+
+def test_project_page_tasks_and_list_kanban_card_views(admin):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    pid = _create_project(admin, 'Fictional Terrace Studio')
+    # Create an open task and a completed task on the project.
+    r1 = write(admin, 'post', '/api/tasks', {
+        'project_id': pid, 'title': 'Draft terrace pergola', 'task_type': 'design',
+        'start_date': '2026-12-03', 'due_date': '2026-12-08', 'priority': 'High', 'tags': ['exterior'],
+    })
+    assert r1.status_code == 200, r1.text
+    _approve_and_commit(admin, r1.json()['ticket_id'])
+
+    r2 = write(admin, 'post', '/api/tasks', {
+        'project_id': pid, 'title': 'Site measurement completed', 'status': 'done',
+        'start_date': '2026-12-01', 'due_date': '2026-12-02', 'priority': 'Medium',
+    })
+    assert r2.status_code == 200, r2.text
+    _approve_and_commit(admin, r2.json()['ticket_id'])
+
+    page = admin.get(f'/api/projects/{pid}/page')
+    assert page.status_code == 200, page.text
+    tdata = page.json()['data']['tasks']
+    assert tdata['open'] == 1 and tdata['done'] == 1
+    assert len(tdata['all_items']) == 2
+    open_item = next(x for x in tdata['all_items'] if x['title'] == 'Draft terrace pergola')
+    assert open_item['start_date'] == '2026-12-03'
+    assert open_item['priority'] == 'High'
+    assert open_item['task_type_label'] == 'Design'
+    assert open_item['tags'] == ['exterior']
+
+    # Verify JS view renderer produces List, Kanban (5 columns), and Card views cleanly.
+    if shutil.which('node'):
+        js_path = Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'taskpanel.js'
+        script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const ctx = {
+  state: { user: { role: 'admin', display_name: 'Owner', username: 'admin' }, projects: [{ id: 1, name: 'Fictional Terrace Studio' }], tasks: [] },
+  document: { addEventListener: () => {} },
+  esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
+  pill: (l, v) => `<span class="tag ${v||''}">${l}</span>`,
+  statusWords: s => ({open:'Open', in_progress:'In progress', in_review:'In review', blocked:'Blocked', done:'Done'}[s] || s),
+  empty: (i, t) => `<div class="empty">${t}</div>`,
+  taskActions: (t) => `<button data-id="${t.id}">Act</button>`,
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+const sample = [
+  { id: 1, project_id: 1, project: 'Fictional Terrace Studio', is_personal: false, title: 'Draft terrace pergola', status: 'open', priority: 'High', start_date: '2026-12-03', due_date: '2026-12-08', tags: ['exterior'] },
+  { id: 2, project_id: null, project: 'Personal', is_personal: true, title: 'Visit client site', status: 'done', priority: 'Medium', start_date: '2026-12-02', due_date: '2026-12-02', tags: ['personal'] },
+];
+const listHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'list', canAct: true, canDelete: true });
+const kanbanHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'kanban', canAct: true, canDelete: true });
+const cardHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'card', canAct: true, canDelete: true });
+const ppKanban = ctx.tpRenderTaskViews([sample[0]], { context: 'project', projectId: 1, view: 'kanban', canAct: true, canDelete: true });
+if (!listHtml.includes('<table class="data-table">')) throw new Error('missing list table');
+if (!kanbanHtml.includes('data-kanban-col="open"') || !kanbanHtml.includes('data-kanban-col="done"')) throw new Error('missing kanban cols');
+if (!cardHtml.includes('class="tp-card-grid"') || !cardHtml.includes('Visit client site')) throw new Error('missing cards');
+if (!ppKanban.includes('data-tp-new-for-project="1"')) throw new Error('missing project new task button');
+if ([listHtml, kanbanHtml, cardHtml, ppKanban].some(h => /\bstyle\s*=/i.test(h))) throw new Error('inline style found');
+console.log('OK');
+"""
+        res = subprocess.run(['node', '-e', script, str(js_path)], capture_output=True, text=True, check=True)
+        assert 'OK' in res.stdout
