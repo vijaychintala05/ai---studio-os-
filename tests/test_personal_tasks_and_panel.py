@@ -310,12 +310,16 @@ const sample = [
 const listHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'list', canAct: true, canDelete: true });
 const kanbanHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'kanban', canAct: true, canDelete: true });
 const cardHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'card', canAct: true, canDelete: true });
+const timelineHtml = ctx.tpRenderTaskViews(sample, { context: 'global', view: 'timeline', canAct: true, canDelete: true });
 const ppKanban = ctx.tpRenderTaskViews([sample[0]], { context: 'project', projectId: 1, view: 'kanban', canAct: true, canDelete: true });
+const ppTimeline = ctx.tpRenderTaskViews([sample[0]], { context: 'project', projectId: 1, view: 'timeline', canAct: true, canDelete: true });
 if (!listHtml.includes('<table class="data-table">')) throw new Error('missing list table');
 if (!kanbanHtml.includes('data-kanban-col="open"') || !kanbanHtml.includes('data-kanban-col="done"')) throw new Error('missing kanban cols');
 if (!cardHtml.includes('class="tp-card-grid"') || !cardHtml.includes('Visit client site')) throw new Error('missing cards');
+if (!timelineHtml.includes('class="tp-timeline-table"') || !timelineHtml.includes('tp-tl-bar')) throw new Error('missing timeline');
 if (!ppKanban.includes('data-tp-new-for-project="1"')) throw new Error('missing project new task button');
-if ([listHtml, kanbanHtml, cardHtml, ppKanban].some(h => /\bstyle\s*=/i.test(h))) throw new Error('inline style found');
+if (!ppTimeline.includes('class="tp-timeline-table"')) throw new Error('missing project timeline');
+if ([listHtml, kanbanHtml, cardHtml, timelineHtml, ppKanban, ppTimeline].some(h => /\bstyle\s*=/i.test(h))) throw new Error('inline style found');
 console.log('OK');
 """
         res = subprocess.run(['node', '-e', script, str(js_path)], capture_output=True, text=True, check=True)

@@ -807,7 +807,7 @@ function tpRenderTaskViewBar({context, view, scope, projectId}) {
   return `<div class="tp-view-bar">
     <div class="tp-view-bar-group">
       <div class="tp-seg" role="group" aria-label="Task view mode">
-        ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards']].map(([k, lbl]) =>
+        ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']].map(([k, lbl]) =>
           `<button type="button" class="tp-seg-btn${view === k ? ' active' : ''}" data-tp-view="${k}" data-tp-ctx="${context}">${lbl}</button>`
         ).join('')}
       </div>
@@ -820,6 +820,117 @@ function tpRenderTaskViewBar({context, view, scope, projectId}) {
     ${(context === 'project' && canCreateProject && projectId)
       ? `<button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
   </div>`;
+}
+
+function tpParseDayMs(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const ms = Date.parse(iso + 'T00:00:00Z');
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function tpFmtDayIso(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function tpRenderTimeline(list, {showProject}) {
+  const DAY = 86400000;
+  const scheduled = [];
+  const unscheduled = [];
+  for (const t of list) {
+    const sStr = t.start_date || '';
+    const dStr = t.due_date || t.due || '';
+    const sMs = tpParseDayMs(sStr);
+    const dMs = tpParseDayMs(dStr);
+    if (sMs === null && dMs === null) {
+      unscheduled.push(t);
+    } else {
+      const startMs = sMs !== null ? sMs : dMs;
+      const endMs = dMs !== null ? Math.max(dMs, startMs) : startMs;
+      scheduled.push({task: t, startMs, endMs, sStr, dStr});
+    }
+  }
+  scheduled.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayMs = tpParseDayMs(todayIso);
+
+  let html = '<div class="tp-timeline-wrap">';
+  if (!scheduled.length) {
+    html += empty('◷', 'No scheduled tasks yet', 'Add a start date or due date to tasks to see them on the timeline.');
+  } else {
+    let minMs = Math.min(...scheduled.map(x => x.startMs), todayMs);
+    let maxMs = Math.max(...scheduled.map(x => x.endMs), todayMs);
+    // Add 1 day padding on each side and ensure at least a 7-day window.
+    minMs -= DAY;
+    maxMs += DAY;
+    if (maxMs - minMs < 7 * DAY) maxMs = minMs + 7 * DAY;
+    const span = maxMs - minMs;
+    const xOf = ms => Math.max(0, Math.min(1000, Math.round(((ms - minMs) / span) * 1000)));
+    const todayX = xOf(todayMs);
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => tpFmtDayIso(minMs + Math.round(span * f)));
+
+    const rows = scheduled.map(({task: t, startMs, endMs, sStr, dStr}) => {
+      const x1 = xOf(startMs);
+      const x2 = xOf(endMs + DAY);
+      const width = Math.max(14, Math.min(1000 - x1, x2 - x1));
+      const curStatus = tpNormStatus(t.status);
+      const overdue = Boolean(t.is_overdue || t.overdue);
+      const barCls = overdue ? 'tp-tl-bar tp-tl-bar-overdue'
+        : curStatus === 'done' ? 'tp-tl-bar tp-tl-bar-done'
+        : t.is_personal ? 'tp-tl-bar tp-tl-bar-personal'
+        : 'tp-tl-bar';
+      const dateLabel = sStr && dStr ? `${sStr} → ${dStr}` : (sStr ? `Starts ${sStr}` : `Due ${dStr}`);
+      return `<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}">
+        <td class="tp-tl-info-col">
+          <div><button type="button" class="link-btn" data-action="open-task-detail" data-id="${Number(t.id)}"><strong>${esc(t.title)}</strong></button></div>
+          <div class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')} · ${esc(dateLabel)}</div>
+          ${tpTaskBadgesHtml(t)}
+        </td>
+        <td class="tp-tl-track-col">
+          <svg class="tp-tl-svg" viewBox="0 0 1000 28" preserveAspectRatio="none" role="img" aria-label="${esc(t.title)}: ${esc(dateLabel)}">
+            <rect class="tp-tl-bg" x="0" y="2" width="1000" height="24" rx="4"></rect>
+            <line class="tp-tl-grid" x1="250" y1="0" x2="250" y2="28"></line>
+            <line class="tp-tl-grid" x1="500" y1="0" x2="500" y2="28"></line>
+            <line class="tp-tl-grid" x1="750" y1="0" x2="750" y2="28"></line>
+            <rect class="${barCls}" x="${x1}" y="6" width="${width}" height="16" rx="4" data-action="open-task-detail" data-id="${Number(t.id)}"><title>${esc(t.title)} (${esc(dateLabel)})</title></rect>
+            <line class="tp-tl-today" x1="${todayX}" y1="0" x2="${todayX}" y2="28"><title>Today (${esc(todayIso)})</title></line>
+          </svg>
+        </td>
+      </tr>`;
+    }).join('');
+
+    html += `<div class="tp-timeline-header">
+      <span>Showing ${scheduled.length} scheduled task${scheduled.length === 1 ? '' : 's'} (${esc(ticks[0])} to ${esc(ticks[4])})</span>
+      <div class="tp-timeline-legend">
+        <span><span class="tp-tl-swatch tp-tl-swatch-open"></span>Project</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-personal"></span>Personal</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-done"></span>Done</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-overdue"></span>Overdue</span>
+      </div>
+    </div>
+    <table class="tp-timeline-table">
+      <thead><tr>
+        <th class="tp-tl-info-col">Task</th>
+        <th class="tp-tl-track-col"><div class="tp-tl-ticks">${ticks.map(d => `<span>${esc(d)}</span>`).join('')}</div></th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  }
+
+  if (unscheduled.length) {
+    html += `<div class="tp-tl-unscheduled">
+      <div class="tp-tl-unscheduled-title">Unscheduled tasks (no start or due date) · ${unscheduled.length}</div>
+      <div class="tp-list-items">
+        ${unscheduled.map(t => `<div class="tp-list-row">
+          <span><strong>${esc(t.title)}</strong> <span class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')}</span></span>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+  html += '</div>';
+  return html;
 }
 
 function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAct = false, canDelete = false, view: viewOverride = null, scope: scopeOverride = null} = {}) {
@@ -857,6 +968,10 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   if (view === 'card') {
     const cards = list.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: false})).join('');
     return bar + `<div class="tp-card-grid">${cards}</div>`;
+  }
+
+  if (view === 'timeline') {
+    return bar + tpRenderTimeline(list, {showProject: context === 'global'});
   }
 
   // Default: List view

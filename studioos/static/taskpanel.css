@@ -442,3 +442,134 @@
   background: var(--surface, #fff);
   color: var(--ink, #1c1b18);
 }
+
+/* Timeline View (CSP-safe SVG Gantt track, zero inline styles) */
+.tp-timeline-wrap {
+  padding: 14px;
+  overflow-x: auto;
+}
+
+.tp-timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 0.84rem;
+  color: var(--muted, #555);
+}
+
+.tp-timeline-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tp-tl-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.tp-tl-swatch-open { background: #2e5d4b; }
+.tp-tl-swatch-personal { background: #5a7d76; }
+.tp-tl-swatch-done { background: #7b9e6b; }
+.tp-tl-swatch-overdue { background: #b42318; }
+
+.tp-timeline-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 720px;
+}
+
+.tp-timeline-table th,
+.tp-timeline-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, #e2e0da);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.tp-timeline-table th {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #666);
+  background: var(--surface-alt, #faf9f6);
+}
+
+.tp-tl-info-col {
+  width: 34%;
+  min-width: 230px;
+}
+
+.tp-tl-track-col {
+  width: 66%;
+  min-width: 420px;
+}
+
+.tp-tl-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--muted, #666);
+  font-weight: 500;
+}
+
+.tp-tl-svg {
+  display: block;
+  width: 100%;
+  height: 28px;
+}
+
+.tp-tl-bg {
+  fill: var(--surface-alt, #f3f1ec);
+}
+
+.tp-tl-grid {
+  stroke: var(--border, #e2e0da);
+  stroke-width: 1;
+}
+
+.tp-tl-today {
+  stroke: #d7923c;
+  stroke-width: 2;
+  stroke-dasharray: 4 2;
+}
+
+.tp-tl-bar {
+  fill: #2e5d4b;
+  cursor: pointer;
+}
+
+.tp-tl-bar-personal {
+  fill: #5a7d76;
+}
+
+.tp-tl-bar-done {
+  fill: #7b9e6b;
+}
+
+.tp-tl-bar-overdue {
+  fill: #b42318;
+}
+
+.tp-tl-unscheduled {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-alt, #faf9f6);
+  border: 1px solid var(--border, #e2e0da);
+}
+
+.tp-tl-unscheduled-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted, #666);
+  margin-bottom: 6px;
+}
