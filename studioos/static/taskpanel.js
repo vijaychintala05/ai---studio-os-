@@ -300,27 +300,28 @@ function tpRenderPanel() {
         </div>
       </div>
 
-      <!-- Subtasks -->
-      <div class="tp-list-block">
-        <div class="tp-list-head"><strong>Subtasks</strong><span class="muted">${d.subtasks.length} item${d.subtasks.length === 1 ? '' : 's'}</span></div>
-        <div class="tp-list-items">
-          ${d.subtasks.map((s, i) => `<div class="tp-list-row"><span>${esc(s.title)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-subtask" data-i="${i}" aria-label="Remove subtask">×</button></div>`).join('')}
+      <!-- Subtasks & Checklist side-by-side -->
+      <div class="tp-grid-2">
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Subtasks</strong><span class="muted">${d.subtasks.length} item${d.subtasks.length === 1 ? '' : 's'}</span></div>
+          <div class="tp-list-items">
+            ${d.subtasks.map((s, i) => `<div class="tp-list-row"><span>${esc(s.title)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-subtask" data-i="${i}" aria-label="Remove subtask">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpSubtaskInput" type="text" placeholder="Add a subtask…">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-subtask">+ Add</button>
+          </div>
         </div>
-        <div class="tp-inline-add">
-          <input class="form-input" id="tpSubtaskInput" type="text" placeholder="Add a subtask title…">
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-subtask">+ Add subtask</button>
-        </div>
-      </div>
 
-      <!-- Checklist -->
-      <div class="tp-list-block">
-        <div class="tp-list-head"><strong>Checklist</strong><span class="muted">${d.checklist.length} item${d.checklist.length === 1 ? '' : 's'}</span></div>
-        <div class="tp-list-items">
-          ${d.checklist.map((c, i) => `<div class="tp-list-row"><span>☐ ${esc(c.text)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-check" data-i="${i}" aria-label="Remove checklist item">×</button></div>`).join('')}
-        </div>
-        <div class="tp-inline-add">
-          <input class="form-input" id="tpCheckInput" type="text" placeholder="Add a checklist item…">
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-check">+ Add item</button>
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Checklist</strong><span class="muted">${d.checklist.length} item${d.checklist.length === 1 ? '' : 's'}</span></div>
+          <div class="tp-list-items">
+            ${d.checklist.map((c, i) => `<div class="tp-list-row"><span>☐ ${esc(c.text)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-check" data-i="${i}" aria-label="Remove checklist item">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpCheckInput" type="text" placeholder="Add checklist item…">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-check">+ Add</button>
+          </div>
         </div>
       </div>
 
@@ -552,49 +553,60 @@ async function openTaskDetailDrawer(taskId) {
     const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
 
+    const dateRange = (t.start_date && t.due_date) ? `${t.start_date} → ${t.due_date}` : (t.due_date || t.start_date || 'Not set');
+    const createdFmt = String(t.created_at || '').slice(0, 16).replace('T', ' ');
+    const completedFmt = t.completed_at ? String(t.completed_at).slice(0, 16).replace('T', ' ') : '—';
     const drawerHtml = `<div class="tp-detail">
-      <div class="tp-drawer-bar">
-        <div class="row-actions">
-          ${tpStatusPillHtml(t.status)}
-          ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
-          ${t.is_overdue ? '<span class="tag critical">Overdue</span>' : ''}
+      <div class="tp-drawer-hero">
+        <div class="tp-drawer-bar">
+          <div class="row-actions">
+            ${tpStatusPillHtml(t.status)}
+            ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
+            ${t.is_overdue ? '<span class="tag critical">Overdue</span>' : ''}
+          </div>
+          <div class="row-actions">
+            ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask AI</button>
+          </div>
         </div>
-        <div class="row-actions">
-          ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask AI about this</button>
-        </div>
+        ${t.description ? `<p class="tp-drawer-desc">${esc(t.description)}</p>` : ''}
+        ${(t.is_personal || (t.tags || []).length) ? `<div class="tp-chips">
+          ${t.is_personal ? '<span class="tp-chip tp-chip-personal">#personal</span>' : ''}
+          ${(t.tags || []).filter(x => x.toLowerCase() !== 'personal').map(x => `<span class="tp-chip">#${esc(x)}</span>`).join('')}
+        </div>` : ''}
       </div>
-      ${t.description ? `<p>${esc(t.description)}</p>` : ''}
-      <div class="tp-chips">
-        ${t.is_personal ? '<span class="tp-chip tp-chip-personal">#personal</span>' : ''}
-        ${(t.tags || []).filter(x => x.toLowerCase() !== 'personal').map(x => `<span class="tp-chip">#${esc(x)}</span>`).join('')}
+
+      <div class="tp-prop-grid">
+        <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v">${esc(t.assignee || 'Unassigned')}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Schedule</span><strong class="tp-prop-v">${esc(dateRange)}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Progress</span><strong class="tp-prop-v">${Number(t.progress || 0)}%</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(t.review_requirement === 'none' ? 'No review' : (t.review_requirement || 'No review').replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Visibility</span><strong class="tp-prop-v">${esc(t.visibility || 'project')}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${Number(t.time_spent_minutes || 0)} min${t.estimated_minutes ? ' / ' + Number(t.estimated_minutes) + ' est' : ''}</strong></div>
       </div>
-      <div class="tp-meta-grid">
-        <div class="tp-meta-card"><small>Assignee</small><strong>${esc(t.assignee || 'Unassigned')}</strong></div>
-        <div class="tp-meta-card"><small>Start date</small><strong>${esc(t.start_date || '—')}</strong></div>
-        <div class="tp-meta-card"><small>Due date</small><strong>${esc(t.due_date || '—')}</strong></div>
-        <div class="tp-meta-card"><small>Progress</small><strong>${Number(t.progress || 0)}%</strong></div>
-        <div class="tp-meta-card"><small>Review rule</small><strong>${esc(t.review_requirement || 'none')}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
-        <div class="tp-meta-card"><small>Visibility</small><strong>${esc(t.visibility || 'project')}</strong></div>
-      </div>
+
       ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
       ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
       ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
-      ${(!t.is_personal && canEdit) ? `<div class="tp-section"><div class="tp-section-title">Quick time log</div>
+      ${(!t.is_personal && canEdit) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
         <div class="row-actions">
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-log-time="30" data-id="${Number(t.id)}">+30 min</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-log-time="60" data-id="${Number(t.id)}">+1 hr</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-log-time="120" data-id="${Number(t.id)}">+2 hrs</button>
+          <button type="button" class="tp-act-btn" data-tp-log-time="30" data-id="${Number(t.id)}">+30 min</button>
+          <button type="button" class="tp-act-btn" data-tp-log-time="60" data-id="${Number(t.id)}">+1 hr</button>
+          <button type="button" class="tp-act-btn" data-tp-log-time="120" data-id="${Number(t.id)}">+2 hrs</button>
         </div>
       </div>` : ''}
       ${canSubmitReview ? `<div class="tp-section"><div class="tp-section-title">Submit for review</div>
-        <div class="tp-inline-add">
-          <input class="form-input" id="tpRevEvidenceUrl" type="url" placeholder="Evidence link (https://… or upload a file below)">
-          <button type="button" class="btn btn-primary btn-sm" data-tp-action="submit-review" data-id="${Number(t.id)}">Submit for review</button>
-        </div>
-        <div class="tp-evidence-row">
-          <input type="file" id="tpEvidenceFile" accept=".png,.jpg,.jpeg,.webp,.pdf,.dwg,.dxf" aria-label="Upload review evidence file">
-          <button type="button" class="btn btn-secondary btn-sm" data-tp-action="upload-evidence" data-id="${Number(t.id)}">Upload file</button>
+        <div class="tp-review-box">
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpRevEvidenceUrl" type="url" placeholder="Paste evidence link (https://…) or upload a file below">
+            <button type="button" class="btn btn-primary btn-sm" data-tp-action="submit-review" data-id="${Number(t.id)}">Submit for review</button>
+          </div>
+          <div class="tp-evidence-row">
+            <label class="tp-file-label" for="tpEvidenceFile">📎 Choose photo / PDF / drawing</label>
+            <input class="tp-file-hidden" type="file" id="tpEvidenceFile" accept=".png,.jpg,.jpeg,.webp,.pdf,.dwg,.dxf" aria-label="Upload review evidence file">
+            <span class="muted tp-file-name" id="tpEvidenceFileName">No file selected</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="upload-evidence" data-id="${Number(t.id)}">Upload file</button>
+          </div>
         </div>
       </div>` : ''}
       ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(t.review_stage || 'pending')})</div>
@@ -605,24 +617,26 @@ async function openTaskDetailDrawer(taskId) {
       </div>` : ''}
       <div class="tp-section">
         <div class="tp-section-title">Task discussion (${comments.length})</div>
-        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted">No comments yet. Use @name to mention a teammate.</p>'}
-        <div class="tp-comment-form">
-          <textarea class="form-input" id="tpCommentInput" placeholder="Write a comment or @mention a teammate…"></textarea>
-          <button type="button" class="btn btn-primary btn-sm" data-tp-action="post-comment" data-id="${Number(t.id)}">Post</button>
+        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted tp-empty-note">No comments yet. Use @name to mention a teammate.</p>'}
+        <div class="tp-comment-composer">
+          <textarea class="form-input" id="tpCommentInput" rows="2" placeholder="Write a comment or @mention a teammate…"></textarea>
+          <div class="tp-comment-foot">
+            <span class="muted">Comments are permanent and append-only</span>
+            <button type="button" class="btn btn-primary btn-sm" data-tp-action="post-comment" data-id="${Number(t.id)}">Post</button>
+          </div>
         </div>
       </div>
-      <div class="tp-section">
-        <div class="tp-section-title">System information</div>
-        <div class="tp-meta-grid">
-          <div class="tp-meta-card"><small>Task ID</small><strong>${esc(t.task_code)}</strong></div>
-          <div class="tp-meta-card"><small>Created by</small><strong>${esc(t.created_by || '—')}</strong></div>
-          <div class="tp-meta-card"><small>Revision</small><strong>R${Number(t.revision_no || 1)}</strong></div>
-          <div class="tp-meta-card"><small>Time spent</small><strong>${Number(t.time_spent_minutes || 0)} min${t.estimated_minutes ? ' / ' + Number(t.estimated_minutes) + ' est' : ''}</strong></div>
-          <div class="tp-meta-card"><small>Created</small><strong>${esc(String(t.created_at || '').slice(0, 16))}</strong></div>
-          <div class="tp-meta-card"><small>Completed</small><strong>${esc(t.completed_at ? String(t.completed_at).slice(0, 16) : '—')}</strong></div>
+      <details class="tp-sys-details">
+        <summary>System information <span class="muted">${esc(t.task_code)} · R${Number(t.revision_no || 1)} · Created ${esc(createdFmt)}</span></summary>
+        <div class="tp-prop-grid tp-sys-grid">
+          <div class="tp-prop-row"><span class="tp-prop-k">Task ID</span><strong class="tp-prop-v">${esc(t.task_code)}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Created by</span><strong class="tp-prop-v">${esc(t.created_by || '—')}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Revision</span><strong class="tp-prop-v">R${Number(t.revision_no || 1)}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Created</span><strong class="tp-prop-v">${esc(createdFmt)}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Completed</span><strong class="tp-prop-v">${esc(completedFmt)}</strong></div>
         </div>
         ${revRows ? `<div class="tp-list-items">${revRows}</div>` : ''}
-      </div>
+      </details>
     </div>`;
     const drawerTitle = `${t.task_code} · ${t.title}`;
     const drawerSub = `${t.is_personal ? 'Personal task' : t.project} · ${t.task_type_label} · ${t.priority}`;
@@ -1035,31 +1049,39 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
       </div>
     </div>
     <div class="tp-filter-strip" role="region" aria-label="Task filters">
-      <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
-      <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
-        <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
-        ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
-      </select>
-      <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
-        <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
-        ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
-      </select>
-      <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
-        <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
-        ${typeChoices.map(([k, lbl]) => `<option class="${k === 'personal' ? 'tp-opt-personal' : ''}" value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
-      </select>
-      <button type="button" class="tp-filter-toggle${f.mine ? ' active' : ''}" aria-pressed="${Boolean(f.mine)}" data-tp-flt-mine="${context}">My tasks</button>
-      <button type="button" class="tp-filter-toggle${f.overdue ? ' active' : ''}" aria-pressed="${Boolean(f.overdue)}" data-tp-flt-preset="overdue" data-tp-ctx="${context}">Overdue</button>
-      <button type="button" class="tp-filter-toggle${f.waitingReview ? ' active' : ''}" aria-pressed="${Boolean(f.waitingReview)}" data-tp-flt-preset="waitingReview" data-tp-ctx="${context}">Waiting review</button>
-      <select class="tp-filter-select" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">
-        <option value="due"${f.sort === 'due' ? ' selected' : ''}>Sort: Due date</option>
-        <option value="start"${f.sort === 'start' ? ' selected' : ''}>Sort: Start date</option>
-        <option value="priority"${f.sort === 'priority' ? ' selected' : ''}>Sort: Priority</option>
-        <option value="newest"${f.sort === 'newest' ? ' selected' : ''}>Sort: Newest</option>
-      </select>
-      <div class="tp-filter-meta" aria-live="polite">
-        <span>${Number(shownCount)} of ${Number(totalInScope)}</span>
-        ${activeCount ? `<button type="button" class="link-btn" data-tp-flt-clear="${context}">Clear (${activeCount})</button>` : ''}
+      <div class="tp-filter-controls">
+        <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
+        <div class="tp-filter-selects">
+          <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
+            <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
+            ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
+          </select>
+          <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
+            <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
+            ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
+          </select>
+          <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
+            <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
+            ${typeChoices.map(([k, lbl]) => `<option class="${k === 'personal' ? 'tp-opt-personal' : ''}" value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
+          </select>
+          <select class="tp-filter-select" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">
+            <option value="due"${f.sort === 'due' ? ' selected' : ''}>Sort: Due date</option>
+            <option value="start"${f.sort === 'start' ? ' selected' : ''}>Sort: Start date</option>
+            <option value="priority"${f.sort === 'priority' ? ' selected' : ''}>Sort: Priority</option>
+            <option value="newest"${f.sort === 'newest' ? ' selected' : ''}>Sort: Newest</option>
+          </select>
+        </div>
+      </div>
+      <div class="tp-filter-presets">
+        <div class="tp-preset-pills">
+          <button type="button" class="tp-filter-toggle${f.mine ? ' active' : ''}" aria-pressed="${Boolean(f.mine)}" data-tp-flt-mine="${context}">My tasks</button>
+          <button type="button" class="tp-filter-toggle${f.overdue ? ' active' : ''}" aria-pressed="${Boolean(f.overdue)}" data-tp-flt-preset="overdue" data-tp-ctx="${context}">Overdue</button>
+          <button type="button" class="tp-filter-toggle${f.waitingReview ? ' active' : ''}" aria-pressed="${Boolean(f.waitingReview)}" data-tp-flt-preset="waitingReview" data-tp-ctx="${context}">Waiting review</button>
+        </div>
+        <div class="tp-filter-meta" aria-live="polite">
+          <span>${Number(shownCount)} of ${Number(totalInScope)}</span>
+          ${activeCount ? `<button type="button" class="link-btn" data-tp-flt-clear="${context}">Clear (${activeCount})</button>` : ''}
+        </div>
       </div>
     </div>
   </div>`;
@@ -1568,3 +1590,12 @@ function taskControlsPanelHtml() {
     <div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-action="save-task-controls">Save task settings via approval</button></div>
   </div></section>`;
 }
+
+
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'tpEvidenceFile') {
+    const lbl = $('tpEvidenceFileName');
+    const f = e.target.files?.[0];
+    if (lbl) lbl.textContent = f ? `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)` : 'No file selected';
+  }
+});
