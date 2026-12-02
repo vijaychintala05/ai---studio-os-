@@ -688,6 +688,12 @@ function afterChatRender() {
         summary.textContent = message.recordSummary;
         cards.unshift(summary);
       }
+      if (message.refreshed) {
+        const note = document.createElement('p');
+        note.className = 'cx-fine';
+        note.textContent = 'Updated to match your current records.';
+        cards.push(note);
+      }
       node.replaceChildren(...cards);
     } else {
       node.replaceChildren(cxFormatReply(message?.reply));
@@ -951,11 +957,29 @@ async function reloadCard() {
   return h;
 }
 
+// After a change is saved, ask the server for today's version of the record cards already on screen.
+async function cxRefreshCards() {
+  if (!state.sessionId) return;
+  const session = state.sessionId;
+  try {
+    const response = await api('/api/chat/refresh-cards', {method: 'POST', body: JSON.stringify({session_id: session})});
+    if (session !== state.sessionId) return;
+    for (const fresh of response.messages || []) {
+      const message = state.messages.find(item => item.id === fresh.id);
+      if (!message) continue;
+      message.reply = fresh.reply;
+      message.recordCards = fresh.record_cards;
+      message.recordSummary = fresh.record_summary || undefined;
+      message.refreshed = fresh.refreshed === true;
+    }
+  } catch (error) { /* the cards refresh the next time the conversation is opened */ }
+}
+
 async function openSession(id) {
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
   state.memoryForgotten = !!h.memory_forgotten;
-  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, recordCards: m.record_cards, recordSummary: m.record_summary, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
+  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
   state.feedbackFor = null;
   state.chatRevision = null;
@@ -1256,6 +1280,7 @@ document.addEventListener('click', async e => {
             if (Number(b.dataset.cardId) === message.approvalReview?.card_id) message.approvalReview = null;
           }
         } else await reloadCard();
+        await cxRefreshCards();
         const n = (r.committed_records || []).length;
         state.messages.push({role: 'assistant', reply: `Saved. ${n === 1 ? 'The record is' : n + ' records are'} now in StudioOS${isAdmin() ? ', and you can undo it from the card' : ''}.`, reveal: !REDUCED_MOTION});
         render(); refresh();

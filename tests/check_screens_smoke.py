@@ -960,3 +960,34 @@ def test_waiting_ticket_can_be_reviewed_and_approved_from_card(admin, browser, m
         expect(screen.page.get_by_text('Saved.', exact=False).last).to_be_visible()
         assert admin.get('/api/tasks').json()[0]['title'] == 'Review fictional site plans'
         assert not screen.errors
+
+
+def test_a_task_card_follows_the_task_after_it_is_approved_from_the_chat(admin, browser, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional refresh site'}).json()
+    for title in ('Fictional first refresh task', 'Fictional second refresh task'):
+        made = approved_form(admin, 'post', '/api/tasks', {
+            'project_id': project['id'], 'title': title, 'assignee': 'admin', 'due_date': '2000-01-01',
+        })
+        assert made.status_code == 200, made.text
+    with browser.new_context(service_workers='block', viewport={'width': 390, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('What tasks are open for me?')
+        page.locator('#chatSend').click()
+        cards = page.locator('.cx-record-card')
+        first = cards.filter(has_text='Fictional first refresh task')
+        second = cards.filter(has_text='Fictional second refresh task')
+        expect(first).to_have_count(1)
+        expect(second.get_by_role('button', name='Mark done')).to_be_visible()
+        first.get_by_role('button', name='Mark done').click()
+        expect(page.get_by_text('Draft ready for review.', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Approve and save').click()
+        expect(page.get_by_text('Saved.', exact=False).last).to_be_visible()
+        # The list on screen now matches the saved task: the finished one is gone, the other keeps working buttons.
+        expect(first).to_have_count(0)
+        expect(second).to_have_count(1)
+        expect(second.get_by_role('button', name='Mark done')).to_be_visible()
+        expect(page.get_by_text('Updated to match your current records.', exact=True)).to_be_visible()
+        assert {row['title']: row['status'] for row in admin.get('/api/tasks').json()}['Fictional first refresh task'] == 'done'
+        assert not screen.errors, sorted(screen.errors)

@@ -2,6 +2,8 @@
 
 LABELS = {
     'hi': {
+        'These records have changed. Nothing matches this lookup any more.':
+            'ये रिकॉर्ड बदल गए हैं। अब कोई रिकॉर्ड इस खोज से मेल नहीं खाता।',
         'Open tasks assigned to you': 'आपको सौंपे गए खुले काम', 'Tasks assigned to you': 'आपको सौंपे गए काम',
         'Task': 'काम', 'Project': 'प्रोजेक्ट', 'Client': 'ग्राहक', 'Supplier': 'आपूर्तिकर्ता',
         'File': 'फ़ाइल', 'Staff member': 'टीम सदस्य', 'Site update': 'साइट की जानकारी',
@@ -27,6 +29,8 @@ LABELS = {
             'आपकी पहुँच में कोई मिलता-जुलता रिकॉर्ड नहीं मिला। विवरण जाँचकर फिर पूछें।',
     },
     'te': {
+        'These records have changed. Nothing matches this lookup any more.':
+            'ఈ రికార్డులు మారాయి. ఇప్పుడు ఈ శోధనకు సరిపోయే రికార్డులు లేవు.',
         'Open tasks assigned to you': 'మీకు కేటాయించిన పెండింగ్ పనులు', 'Tasks assigned to you': 'మీకు కేటాయించిన పనులు',
         'Task': 'పని', 'Project': 'ప్రాజెక్ట్', 'Client': 'క్లయింట్', 'Supplier': 'సరఫరాదారు',
         'File': 'ఫైల్', 'Staff member': 'బృంద సభ్యుడు', 'Site update': 'సైట్ సమాచారం',
@@ -52,6 +56,8 @@ LABELS = {
             'మీకు కనిపించే రికార్డుల్లో సరిపోలేవి దొరకలేదు. వివరాలు చూసి మళ్లీ అడగండి.',
     },
     'hinglish': {
+        'These records have changed. Nothing matches this lookup any more.':
+            'Ye records badal gaye hain. Ab is search se koi record match nahi karta.',
         'Open tasks assigned to you': 'Aapko assign kiye gaye open tasks', 'Tasks assigned to you': 'Aapko assign kiye gaye tasks',
         'Task': 'Kaam', 'Task comment': 'Kaam par comment', 'Waiting change request': 'Pending badlaav request',
         'name': 'Naam', 'status': 'Haalat', 'location': 'Jagah', 'due date': 'Aakhri tareekh',
@@ -68,6 +74,9 @@ LABELS = {
             'Aapki pahunch mein koi matching record nahi mila. Details check karke phir poochhein.',
     },
 }
+
+
+EMPTIED = 'These records have changed. Nothing matches this lookup any more.'
 
 
 def label(language, text, **values):

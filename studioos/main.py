@@ -1007,6 +1007,48 @@ def use_chat_card_action(v: ChatCardActionIn, user: User = Depends(current_user)
     return {**draft, 'preview': ticket_view(db, user, ticket), 'reply': 'Draft ready for review.'}
 
 
+class ChatRefreshIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+
+
+@app.post('/api/chat/refresh-cards')
+def refresh_chat_cards(v: ChatRefreshIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Today's version of the latest record cards in a conversation, for after a change was approved.
+
+    Each lookup is run again as the signed-in person, so access is re-checked; task buttons get fresh one-time tokens."""
+    from . import chat_card_actions, chat_cards, chat_query
+
+    session = db.get(ChatSession, v.session_id)
+    if not session or session.user_id != user.id:
+        raise HTTPException(404, 'Conversation not found')
+    if not chat_query.enabled():
+        return {'messages': []}
+    scope = chat_query.scope_key(user.role, chat_query.active_projects(db, visible_project_ids(db, user)))
+    rows = db.scalars(select(ChatMessage).where(
+        ChatMessage.session_id == v.session_id, ChatMessage.speaker == 'assistant',
+        ChatMessage.content.contains(chat_query.SCOPE_MARKER),
+    ).order_by(ChatMessage.id.desc()).limit(5)).all()
+    out = []
+    for message in reversed(rows):
+        body = message.content.partition(LINKS_MARK)[0]
+        try:
+            stored = json.loads(body.partition(chat_query.SCOPE_MARKER)[2])
+            result, changed = chat_query.replay(db, user, stored, scope)
+            cards = chat_cards.build(result)
+        except (ValueError, KeyError, TypeError):
+            out.append({'id': message.id, 'reply': 'This lookup is no longer available in chat.', 'record_cards': [],
+                        'record_summary': None, 'refreshed': False})
+            continue
+        if cards:
+            chat_card_actions.issue_task_actions(db, user, message.id, cards, result.get('language', 'en'))
+        out.append({'id': message.id, 'reply': chat_query.refreshed_reply(result, changed), 'record_cards': cards,
+                    'record_summary': chat_query.summary(result) if result['mode'] == 'list' and cards else None,
+                    'refreshed': changed})
+    add_audit(db, 'chat_card_render', 'chat_session', 0, 'Record cards refreshed after a change', str(user.id))
+    db.commit()
+    return {'messages': out}
+
+
 @app.get('/api/chat/history/{session_id}')
 def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
     session=db.get(ChatSession,session_id)
@@ -1060,6 +1102,7 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
 
     query_scope = chat_query.scope_key(user.role, permitted)
     unavailable_sources = set()
+    refreshed_sources = set()
     query_cards = {}
     query_summaries = {}
 
@@ -1071,14 +1114,13 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         if marker:
             try:
                 stored = json.loads(snapshot)
-                if not chat_query.enabled() or stored['scope'] != query_scope:
-                    raise ValueError('Chat access changed')
-                result, current = chat_query.query(db, user, stored['args'])
-                if stored['fingerprint'] != current['fingerprint']:
-                    raise ValueError('Visible records changed')
+                result, changed = chat_query.replay(db, user, stored, query_scope)
             except (ValueError, KeyError, TypeError):
                 unavailable_sources.add(message.id)
                 return 'This lookup is no longer available in chat.', []
+            if changed:                   # the records changed since this was shown: show today's, and say so
+                refreshed_sources.add(message.id)
+                text = chat_query.refreshed_reply(result, True)
             try:
                 query_cards[message.id] = chat_cards.build(result)
                 if result['mode'] == 'list':
@@ -1106,6 +1148,7 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                          'figures':figures.get(m.id),
                          **({'record_cards': query_cards[m.id]} if query_cards.get(m.id) else {}),
                          **({'record_summary': query_summaries[m.id]} if query_cards.get(m.id) and m.id in query_summaries else {}),
+                         **({'refreshed': True} if m.id in refreshed_sources else {}),
                          'superseded':m.id in superseded,
                          'after_saving':bool(cut and m.id>cut)} for m in entries],
             'summaries':[{'id':x.id,'through_message_id':x.through_message_id,'summary':x.summary} for x in summaries
