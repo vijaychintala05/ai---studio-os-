@@ -7,7 +7,7 @@ import re
 from sqlalchemy import select
 
 from . import chat_query_records, graph_core as graph, graph_query, universal_engine, views_core
-from .chat_card_words import figure_label, label
+from .chat_card_words import EMPTIED, figure_label, label
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .db import Document, Party, Project, Task, User
 from .mcp_protocol import Tool
@@ -61,6 +61,17 @@ def active_projects(db, allowed):
     if allowed is not None:
         query = query.where(Project.id.in_(allowed))
     return set(db.scalars(query))
+
+
+def replay(db, user, stored, scope):
+    """Run a stored lookup again as this person, with their access today.
+
+    Returns (result, changed). Raises ValueError if chat cards are off or the person's role or projects have changed
+    since the lookup was made. A lookup whose data changed is shown fresh, never hidden."""
+    if not enabled() or stored['scope'] != scope:
+        raise ValueError('Chat access changed')
+    result, current = query(db, user, stored['args'])
+    return result, stored['fingerprint'] != current['fingerprint']
 
 
 def scope_key(role, projects):
@@ -302,6 +313,13 @@ def reply(result):
     for row in result['rows']:
         lines.append(' · '.join(f'{label(language, name)}: {value[:400]}' for name, value in zip(labels, row['cells'])))
     return '\n'.join(lines)
+
+
+def refreshed_reply(result, changed):
+    """The words for a lookup run again: today's answer, or a plain note when the change emptied the list."""
+    if changed and not result['matched']:
+        return label(result.get('language'), EMPTIED)
+    return reply(result)
 
 
 def answer(result, snapshot):
