@@ -992,3 +992,28 @@ def test_a_task_card_follows_the_task_after_it_is_approved_from_the_chat(admin, 
         expect(page.get_by_text('Updated to match your current records.', exact=True)).to_be_visible()
         assert {row['title']: row['status'] for row in admin.get('/api/tasks').json()}['Fictional first refresh task'] == 'done'
         assert not screen.errors, sorted(screen.errors)
+
+
+def test_a_manager_sees_only_the_sign_in_link_buttons_on_the_portal_screen(admin, browser, monkeypatch):
+    from .test_client_passkeys import DOMAIN, make_portal
+
+    monkeypatch.setenv('STUDIOOS_PORTAL_DOMAIN', DOMAIN)
+    pid, _cid = make_portal(admin, 'Fictional link villa', 'link-villa')
+    add_user(admin, 'fictional.link.pm', 'manager')
+    with client_for('fictional.link.pm') as manager:
+        with browser.new_context(service_workers='block', viewport={'width': 430, 'height': 900}) as context:
+            screen = Screen(context, manager)
+            page = screen.page
+            page.evaluate('(id) => openProject(id)', pid)
+            page.get_by_text('Files & Portal', exact=True).click()
+            page.get_by_text('Sign-in links', exact=True).click()
+            expect(page.get_by_role('button', name='Sign-in link', exact=True)).to_be_visible()
+            expect(page.get_by_role('button', name='Lost device')).to_be_visible()
+            for hidden in ('Switch off', 'Add person', 'Save'):
+                expect(page.get_by_role('button', name=hidden, exact=True)).to_have_count(0)
+            expect(page.get_by_label('Address name (letters, numbers, hyphens)')).to_have_count(0)
+            page.get_by_role('button', name='Sign-in link', exact=True).click()
+            page.get_by_role('button', name='Create link').click()
+            expect(page.get_by_text('Sign-in link for Asha Fictional', exact=True)).to_be_visible()
+            expect(page.get_by_role('textbox', name='Sign-in link')).to_have_value(re.compile(r'^https://link-villa\.portal\.example\.test/portal-api/ui/enrol\.html#.+'))
+            assert not screen.errors, sorted(screen.errors)
