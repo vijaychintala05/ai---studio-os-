@@ -54,7 +54,8 @@ function paDraftBanner() {
 }
 
 function paTabs() {
-  const a = state.pa, tabs = [['chat', 'Messages'], ['files', 'Files'], ['records', 'What was agreed']].concat(isAdmin() ? [['setup', 'Setup']] : []);
+  const a = state.pa, tabs = [['chat', 'Messages'], ['files', 'Files'], ['records', 'What was agreed']]
+    .concat(isAdmin() ? [['setup', 'Setup']] : state.user?.role === 'manager' ? [['setup', 'Sign-in links']] : []);
   return `<div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" class="pa-tab${a.tab === k ? ' active' : ''}" aria-selected="${a.tab === k}" data-pa="tab" data-tab="${k}">${l}</button>`).join('')}</div>`;
 }
 
@@ -174,11 +175,15 @@ function paRecords() {
 function paSetup() {
   const s = state.pa.setup;
   if (!s) return '<div class="loading">Loading…</div>';
-  const portal = s.portal;
+  const portal = s.portal, owner = s.can_manage === true;
   const contacts = s.contacts.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${c.active ? 'On' : 'Off'}</td>
     <td>${Number(c.passkeys) ? `${Number(c.passkeys)} passkey${Number(c.passkeys) === 1 ? '' : 's'}` : 'No passkey yet'}</td>
-    <td><button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button>
+    <td>${owner ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact" data-id="${Number(c.id)}" data-on="${c.active ? '0' : '1'}">${c.active ? 'Switch off' : 'Switch on'}</button>` : ''}
     ${c.active && portal?.enabled ? `<button type="button" class="btn btn-secondary btn-sm" data-pa="contact-link" data-id="${Number(c.id)}">Sign-in link</button><button type="button" class="btn btn-secondary btn-sm" data-pa="contact-recover" data-id="${Number(c.id)}">Lost device</button>` : ''}</td></tr>`).join('');
+  if (!owner) {
+    return `<p class="muted">${portal ? `Clients open <strong>${esc(portal.address || portal.slug)}</strong> (${portal.enabled ? 'on' : 'off'}).` : 'The portal is not set up for this project yet. Ask the owner.'} Give a client their one-time link in person or by phone or WhatsApp. It works once and expires in 24 hours.</p>
+      ${contacts ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Status</th><th>Passkeys</th><th></th></tr></thead><tbody>${contacts}</tbody></table></div>` : '<p class="muted">Nobody can sign in yet. Ask the owner to add the client.</p>'}`;
+  }
   return `<p class="muted">${portal ? `Clients open <strong>${esc(portal.address || portal.slug)}</strong> (${portal.enabled ? 'on' : 'off'}).` : 'Not set up for this project yet.'}${s.domain_set ? '' : ' The portal domain is not set on the server yet (see the Runbook).'}</p>
     <form data-pa-form="portal"><label class="w-sub" for="paSlug">Address name (letters, numbers, hyphens)</label>
       <input id="paSlug" name="slug" class="form-input" maxlength="40" required value="${esc(portal?.slug || '')}">

@@ -3178,7 +3178,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin',)]"
+    "permit.<locals>.authorize[('admin', 'manager')]"
    ],
    "handler": "staff_portal_status",
    "methods": [
@@ -3269,7 +3269,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin',)]"
+    "permit.<locals>.authorize[('admin', 'manager')]"
    ],
    "handler": "staff_make_link",
    "methods": [

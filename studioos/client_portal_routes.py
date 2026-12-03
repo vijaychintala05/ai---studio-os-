@@ -25,6 +25,7 @@ from .auth_routes import client_ip
 from .client_portal_models import ProjectPortal, ClientContact, ClientLoginCode, ClientSession
 from .db import SessionLocal, Project, LoginAttempt, add_audit, now
 from .deps import get_db
+from .roles import CLIENT_LINK_ROLES
 from .portal_sender import send_code
 from .security import permit, _naive, portal_passwordless
 
@@ -283,8 +284,17 @@ def _project(db, project_id):
     return p
 
 
+def _can_link(db: Session, user, project_id: int) -> bool:
+    """The owner always; a project manager only for a project they can see."""
+    from .access import can_access_project      # imported here: the portal listener loads this file before the app
+
+    return user.role == 'admin' or (user.role in CLIENT_LINK_ROLES and can_access_project(db, user, project_id))
+
+
 @router.get('/api/portal/{project_id}')
-def staff_portal_status(project_id: int, user=Depends(permit('admin')), db: Session = Depends(get_db)):
+def staff_portal_status(project_id: int, user=Depends(permit(*CLIENT_LINK_ROLES)), db: Session = Depends(get_db)):
+    if not _can_link(db, user, project_id):
+        raise HTTPException(404, 'Project not found')
     _project(db, project_id)
     portal = db.scalar(select(ProjectPortal).where(ProjectPortal.project_id == project_id))
     contacts = db.scalars(select(ClientContact).where(ClientContact.project_id == project_id).order_by(ClientContact.id)).all()
@@ -295,6 +305,7 @@ def staff_portal_status(project_id: int, user=Depends(permit('admin')), db: Sess
     return {'portal': {'slug': portal.slug, 'enabled': portal.enabled,
                        'address': f'{portal.slug}.{domain}' if domain else ''} if portal else None,
             'domain_set': bool(domain),
+            'can_manage': user.role == 'admin',          # only the owner changes the portal itself; a manager can send links
             'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active,
                           'passkeys': have.get(c.id, 0)} for c in contacts]}
 
