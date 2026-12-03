@@ -119,14 +119,36 @@ class Task(Base):
 
 
 class TaskComment(Base):
-    __tablename__ = 'task_comments'
+    """Append-only, fingerprinted per-task discussion comment."""
+    __tablename__ = "task_comments"
     id: Mapped[int] = mapped_column(primary_key=True)
-    task_id: Mapped[int] = mapped_column(ForeignKey('tasks.id'), index=True)
-    author_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
-    note: Mapped[str] = mapped_column(Text)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    author_name: Mapped[str | None] = mapped_column(String(150), nullable=True, default="")
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mentions: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class TaskTemplate(Base):
+    """Reusable studio task template grouped by project stage."""
+    __tablename__ = "task_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    stage: Mapped[str] = mapped_column(String(80), default="Design and planning", index=True)
+    task_type: Mapped[str] = mapped_column(String(40), default="general")
+    title: Mapped[str] = mapped_column(String(400))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str] = mapped_column(String(20), default="Medium")
+    review_requirement: Mapped[str] = mapped_column(String(30), default="none")
+    checklist: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    due_offset_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 class Cost(Base):
     __tablename__ = "costs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -1819,7 +1841,7 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_baselines', 'project_budget_revisions', 'work_transition_log', 'time_entry_log', 'view_spec_versions', 'task_comments')
+WORK_HISTORY_TABLES = ('project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -1860,7 +1882,7 @@ _TRACKED = frozenset({
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
     'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
-    'site_reports', 'snag_photos', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'tasks', 'tax_rules',
+    'site_reports', 'snag_photos', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
     'universal_edges', 'universal_metadata_versions', 'universal_pack_installs', 'universal_record_revisions',
@@ -1907,6 +1929,7 @@ _API_OPERATIONAL_WRITES = {
     ),
     'client_sessions': (r'api:PATCH /api/portal/[0-9]+/contacts/[0-9]+',),
     'project_chat_messages': (r'api:POST /api/projects/[0-9]+/chat',),
+    'task_comments': (r'api:POST /api/tasks/[0-9]+/comments',),
     'client_chat_messages': (r'api:POST /api/portal/[0-9]+/chat',),
     'portal_activity_reads': (r'api:POST /api/portal/[0-9]+/inbox/seen',),
     'universal_workflow_notices': (r'api:GET /api/graph/notices', r'api:POST /api/graph/rules/run'),

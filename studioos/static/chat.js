@@ -905,7 +905,8 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
         ids.push(saved.id);
       }
       state.thinkingText = 'Drafting your entry…'; render();
-      r = await api('/api/chat', {method: 'POST', body: JSON.stringify({message: v, session_id: state.sessionId, attachment_ids: ids, ...(state.scope && state.scope.project_id ? {project_id: state.scope.project_id} : {})})});
+      const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
+      r = await api('/api/chat', {method: 'POST', body: JSON.stringify({message: v, session_id: state.sessionId, attachment_ids: ids, ...(state.scope && state.scope.project_id ? {project_id: state.scope.project_id} : {}), ...(activeTaskId ? {active_task_id: activeTaskId} : {})})});
       const attached = new Set((r.preview?.items || []).flatMap(item => item.after?.receipt_ids || []));
       if (ids.some(id => !attached.has(id))) {
         r.reply += '\n\nThe file uploaded, but it was not linked to this change.';
@@ -916,9 +917,11 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       r = await api('/api/new-types/intake', {method: 'POST', body: JSON.stringify({text: v || 'Attached files', session_id: state.sessionId, attachments})});
       r = {...r, reply: `I've kept ${files.length === 1 ? 'that file' : 'those files'} unchanged for review. To draft an expense from a receipt photo right away, include a short note (for example, "Paid ₹1,200 to Ravi").`};
     } else {
+      const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
       r = await cxStreamChat({
         message: v, session_id: state.sessionId,
         ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
+        ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
       }, controller, session);
     }

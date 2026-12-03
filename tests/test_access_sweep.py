@@ -99,7 +99,7 @@ def _arguments(project_id, company, document_id, client_id):
             'record_id': MISSING, 'key': 'fictional-not-present', 'type_key': TYPE,
             'target': 'system.document', 'kind': 'task', 'name': 'fictional-not-present',
             'pack': 'fictional-not-present', 'session_id': 'fictional-no-session',
-            'sha256': '0' * 64}
+            'filename': 'fictional-not-present.png', 'sha256': '0' * 64}
 
 
 def _check_payload(body, *, scoped):

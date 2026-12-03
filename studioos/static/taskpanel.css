@@ -1027,3 +1027,668 @@ tr[data-record-type="task"]:hover {
   justify-content: flex-end;
   padding: 8px 14px;
 }
+
+
+/* Phase 1-3 Upgrades: Unified 5-state pills, Focus rings (WCAG 2.1 AA), Touch targets, Drawer actions & Task Settings */
+.tp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.tp-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 6px;
+}
+
+.tp-tag-mini-plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted, #6b665c);
+  padding: 1px 4px;
+}
+
+.tp-select:focus-visible,
+.tp-filter-select:focus-visible,
+.tp-move-select:focus-visible,
+.tp-view-btn:focus-visible,
+.tp-scope-pill:focus-visible,
+.tp-filter-toggle:focus-visible,
+.tp-prio-btn:focus-visible,
+.tp-seg-btn:focus-visible,
+tr[data-record-type="task"]:focus-visible,
+.tp-task-card[data-record-type="task"]:focus-visible {
+  outline: 2px solid #2e5d4b;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(46, 93, 75, 0.18);
+}
+
+.tp-drawer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.tp-check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--surface-alt, #f6f4ee);
+  font-size: 0.86rem;
+}
+
+.tp-check-item input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: #2e5d4b;
+  cursor: pointer;
+}
+
+.tp-check-item.done span {
+  text-decoration: line-through;
+  color: var(--muted, #777);
+}
+
+.tp-comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tp-comment {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--surface-alt, #f7f6f2);
+  border: 1px solid var(--border, #e2e0da);
+}
+
+.tp-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--muted, #666);
+  margin-bottom: 4px;
+}
+
+.tp-comment-body {
+  font-size: 0.86rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tp-comment-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.tp-comment-form textarea {
+  flex: 1 1 auto;
+  min-height: 44px;
+  resize: vertical;
+}
+
+.tp-evidence-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.tp-settings-card {
+  margin-top: 18px;
+}
+
+.tp-days-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tp-day-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d8d5ce);
+  background: var(--surface, #fff);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .tp-chip-x,
+  .tp-move-select,
+  .tp-filter-toggle,
+  .tp-view-btn {
+    min-height: 36px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}
+
+
+/* ---- UI Polish: Task Creation Panel, Responsive Toolbar (Desktop/iPad/Phone), Row Actions & Organized Details Drawer ---- */
+
+/* 1. Task Creation Panel — crisp white inputs, refined borders, tighter rhythm */
+.tp-dialog {
+  width: min(860px, 96vw);
+  max-height: 92vh;
+}
+
+.tp-panel {
+  gap: 12px;
+}
+
+.tp-panel .form-input,
+.tp-panel select.form-input,
+.tp-panel textarea.form-input {
+  background: #ffffff;
+  border: 1px solid #d7d3ca;
+  border-radius: 9px;
+  padding: 8px 11px;
+  font-size: 0.88rem;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tp-panel .form-input:hover {
+  border-color: #bab4a7;
+}
+
+.tp-panel .form-input:focus {
+  border-color: #2e5d4b;
+  box-shadow: 0 0 0 3px rgba(46, 93, 75, 0.14);
+  outline: none;
+}
+
+.tp-panel .field label {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: #3f3c35;
+  margin-bottom: 4px;
+}
+
+.tp-card-section {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #e3dfd6;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(28, 27, 24, 0.03);
+  gap: 10px;
+}
+
+.tp-card-essential {
+  border-left: 1px solid #e3dfd6;
+  border-top: 3px solid #d7923c;
+}
+
+.tp-card-planning {
+  border-left: 1px solid #e3dfd6;
+  border-top: 3px solid #2e5d4b;
+  background: #fcfbf9;
+}
+
+.tp-mode-bar {
+  padding: 8px 10px;
+  background: #f5f3ee;
+  border-radius: 11px;
+}
+
+/* 2. Tasks Toolbar & Filter Strip — Desktop, iPad, and Phone responsive grid */
+.tp-toolbar {
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.tp-toolbar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tp-filter-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #eae7df;
+}
+
+.tp-filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.tp-filter-search {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: none;
+  height: 36px;
+}
+
+.tp-filter-selects {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.tp-filter-select {
+  height: 36px;
+  padding: 5px 10px;
+}
+
+.tp-filter-presets {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tp-preset-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* iPad / Tablet (641px - 1023px) */
+@media (max-width: 1023px) {
+  .tp-filter-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tp-filter-search {
+    width: 100%;
+    flex: 0 0 auto;
+  }
+  .tp-filter-selects {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 7px;
+    width: 100%;
+  }
+  .tp-filter-select {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+/* Phone (<= 640px) */
+@media (max-width: 640px) {
+  .tp-toolbar {
+    padding: 10px 12px;
+  }
+  .tp-toolbar-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .tp-toolbar-left,
+  .tp-toolbar-right {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .tp-scope-tabs,
+  .tp-view-switcher {
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+  }
+  .tp-filter-selects {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tp-preset-pills {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .tp-filter-toggle {
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+}
+
+/* 3. Clean Row Action Buttons */
+.tp-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.tp-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid #d9d5cc;
+  background: #ffffff;
+  color: #36332d;
+  font: inherit;
+  font-size: 0.77rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.tp-act-btn:hover {
+  background: #f4f2ec;
+  border-color: #bcb6a8;
+  color: #1c1b18;
+}
+
+.tp-act-done {
+  background: #eef6f0;
+  border-color: #b7d7be;
+  color: #1f542a;
+  font-weight: 600;
+}
+
+.tp-act-done:hover {
+  background: #dff0e3;
+  border-color: #88be94;
+  color: #16401f;
+}
+
+.tp-act-del {
+  background: transparent;
+  border-color: transparent;
+  color: #7c766b;
+}
+
+.tp-act-del:hover {
+  background: #fdeeed;
+  border-color: #ebb5b1;
+  color: #a11e14;
+}
+
+/* 4. Organized Task Details Drawer */
+.tp-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.tp-drawer-hero {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: #f8f7f3;
+  border: 1px solid #e6e2d9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tp-drawer-bar {
+  margin-bottom: 0;
+}
+
+.tp-drawer-desc {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.48;
+  color: #2f2d28;
+}
+
+.tp-prop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid #e5e2da;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.tp-prop-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #efede7;
+  border-right: 1px solid #efede7;
+}
+
+.tp-prop-row:nth-child(2n) {
+  border-right: 0;
+}
+
+.tp-prop-row:nth-last-child(-n+2) {
+  border-bottom: 0;
+}
+
+.tp-prop-k {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #777166;
+  font-weight: 600;
+}
+
+.tp-prop-v {
+  font-size: 0.86rem;
+  color: #1c1b18;
+  font-weight: 600;
+}
+
+.tp-detail .tp-section {
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid #eae7df;
+}
+
+.tp-section-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tp-section-inline .tp-section-title {
+  margin: 0;
+}
+
+.tp-review-box {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #faf9f6;
+  border: 1px solid #e5e2da;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tp-review-box .tp-inline-add {
+  margin-top: 0;
+}
+
+.tp-file-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tp-file-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px dashed #bdb8ab;
+  background: #ffffff;
+  color: #2f2d28;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.tp-file-label:hover {
+  border-color: #2e5d4b;
+  background: #f2f8f5;
+}
+
+.tp-file-name {
+  font-size: 0.78rem;
+  flex: 1 1 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-empty-note {
+  margin: 0 0 8px 0;
+  font-size: 0.83rem;
+}
+
+.tp-comment-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid #e0ddd4;
+  background: #ffffff;
+}
+
+.tp-comment-composer textarea {
+  border: 0;
+  padding: 2px;
+  resize: vertical;
+  min-height: 46px;
+  background: transparent;
+}
+
+.tp-comment-composer textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.tp-comment-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #efede7;
+  font-size: 0.75rem;
+}
+
+.tp-sys-details {
+  border: 1px solid #e5e2da;
+  border-radius: 10px;
+  padding: 9px 12px;
+  background: #faf9f6;
+}
+
+.tp-sys-details summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #4b473f;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+}
+
+.tp-sys-grid {
+  margin-top: 10px;
+}
+
+@media (max-width: 480px) {
+  .tp-prop-grid {
+    grid-template-columns: 1fr;
+  }
+  .tp-prop-row {
+    border-right: 0;
+  }
+}
+
+
+/* Workflow Stage Stepper inside Task Details Drawer */
+.tp-stage-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f5f3ee;
+  border: 1px solid #e4e0d7;
+}
+
+.tp-step-btn {
+  flex: 1 1 auto;
+  border: 1px solid #d7d3ca;
+  background: #ffffff;
+  color: #4b473f;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tp-step-btn:hover {
+  border-color: #a9a294;
+}
+
+.tp-step-btn.passed {
+  background: #eef6f0;
+  border-color: #b7d7be;
+  color: #1f542a;
+}
+
+.tp-step-btn.active {
+  box-shadow: 0 0 0 2px rgba(28, 27, 24, 0.14);
+  font-weight: 700;
+}
+
+.tp-step-btn.tp-tone-open.active { background: #1c1b18; border-color: #1c1b18; color: #ffffff; }
+.tp-step-btn.tp-tone-in_progress.active { background: #c97a16; border-color: #c97a16; color: #ffffff; }
+.tp-step-btn.tp-tone-in_review.active { background: #18516d; border-color: #18516d; color: #ffffff; }
+.tp-step-btn.tp-tone-done.active { background: #24572c; border-color: #24572c; color: #ffffff; }
+.tp-step-btn.tp-tone-blocked.active { background: #a11e14; border-color: #a11e14; color: #ffffff; }
+
+.tp-step-blocked {
+  flex: 0 0 auto;
+}

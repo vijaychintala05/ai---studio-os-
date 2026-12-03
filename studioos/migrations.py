@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 81
+LATEST_VERSION = 82
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -524,6 +524,15 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 81, 'Progressive project setup, invoice-derived budgets, and budget revision history', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=81)"))
+        # v82: extend task_comments with author_name/body/mentions/chain_hash and add task_templates.
+        _json_t = 'JSONB' if engine.dialect.name == 'postgresql' else 'JSON'
+        add_column('task_comments', 'author_name', "VARCHAR(150) DEFAULT ''")
+        add_column('task_comments', 'body', 'TEXT')
+        add_column('task_comments', 'mentions', _json_t)
+        add_column('task_comments', 'chain_hash', 'VARCHAR(64)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 82, 'Per-task discussion comments metadata and reusable stage task templates', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=82)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

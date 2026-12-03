@@ -240,3 +240,8 @@
 /api/projects/controls
 /api/projects/progressive-options
 /api/projects/{project_id}/budget-options
+/api/tasks/controls
+/api/tasks/reminders
+/api/tasks/templates
+/api/tasks/{task_id}/comments
+/api/tasks/{task_id}/evidence/{filename}
