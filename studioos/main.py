@@ -33,6 +33,7 @@ from .two_person import is_own_entry,is_owner_self_approval, OWN_ENTRY_MESSAGE, 
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one list of finished task states
 from . import chat_ux
 from . import form_fields
+from . import project_budget
 from . import task_panel
 import hashlib
 import secrets
@@ -158,8 +159,13 @@ class ProjectIn(BaseModel):
     client: str = Field(default="",max_length=200)
     company_id: int | None = Field(default=None, strict=True)
     client_id: int | None = Field(default=None, strict=True)
-    stage: str = Field(default="Planning",max_length=100)
-    budget: str | float | int = "0"
+    stage: str = Field(default="Enquiry",max_length=100)
+    budget: str | float | int | None = None
+    budget_status: str | None = None
+    contract_value: str | float | int | None = None
+    contract_status: str | None = None
+    service_type: str | None = None
+    cost_centre: str | None = None
     location: str = Field(default="", max_length=200)
     client_phone: str = Field(default="", max_length=20)
     start_date: str | None = None
@@ -170,6 +176,23 @@ class ProjectIn(BaseModel):
     description: str | None = None
     custom: dict[str, str] = Field(default_factory=dict)
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
+
+
+class ProjectBudgetFromInvoiceIn(BaseModel):
+    invoice_id: int = Field(gt=0, strict=True)
+    basis: str = "after_target_margin"
+    margin_bps: int | None = None
+    reason: str = ""
+    request_key: str | None = Field(default=None, min_length=12, max_length=100)
+
+
+class ProjectControlsIn(BaseModel):
+    budget_from_invoice_only: bool | None = None
+    payments_require_invoice: bool | None = None
+    remind_no_project_budget: bool | None = None
+    default_margin_bps: int | None = None
+    default_project_stage: str | None = None
+    project_code_prefix: str | None = None
 
 class TaskIn(BaseModel):
     project_id: int | None = None
@@ -435,7 +458,13 @@ def get_projects(user:User=Depends(current_user),db:Session=Depends(get_db)):
                  'custom': extra.get(row.id, [])}
                 for row in rows]
     if not include_company:
-        projects = [{k: v for k, v in p.items() if k not in ('budget', 'budget_paise')} for p in projects]
+        projects = [
+            {k: v for k, v in p.items() if k not in (
+                'budget', 'budget_paise', 'approved_budget_paise',
+                'budget_status', 'budget_undecided', 'contract_value_paise', 'contract_status',
+            )}
+            for p in projects
+        ]
     return projects
 
 def _form_session_id(user,kind,request_key):
@@ -476,7 +505,15 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         again=_first_ticket_for(db,session_id) if request_key else None
         if again:return again
         raise
-    return {'ticket_id':ticket.id,'item_id':item.id,'state':'pending','changed':False}
+    res = {'ticket_id':ticket.id,'item_id':item.id,'state':'pending','changed':False}
+    if kind in ('finance_expense', 'finance_po', 'finance_bill', 'finance_direct_bill', 'record_cost'):
+        pid = data.get('project_id')
+        if pid is None and isinstance(data.get('project'), int):
+            pid = data.get('project')
+        rem = project_budget.no_budget_reminder(db, pid) if isinstance(pid, int) else None
+        if rem:
+            res['budget_reminder'] = rem
+    return res
 
 
 @app.get('/api/projects/form-options')
@@ -488,7 +525,86 @@ def project_form_options(user: User = Depends(permit('admin', 'manager')), db: S
     clients = db.execute(select(Party.id, Party.name).where(
         Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None),
     ).order_by(Party.name, Party.id)).mappings()
-    return {'companies': [dict(row) for row in companies], 'clients': [dict(row) for row in clients]}
+    return {
+        'companies': [dict(row) for row in companies],
+        'clients': [dict(row) for row in clients],
+    }
+
+
+@app.get('/api/projects/progressive-options')
+def project_progressive_options(user: User = Depends(permit('admin', 'manager')), db: Session = Depends(get_db)):
+    base = project_form_options(user=user, db=db)
+    managers = [
+        {'id': u.id, 'username': u.username, 'display_name': u.display_name or u.username, 'role': u.role}
+        for u in db.scalars(select(User).where(User.active.is_(True), User.role != 'viewer').order_by(User.display_name, User.username))
+    ]
+    next_code, next_cc = project_budget.next_project_code(db)
+    return {
+        **base,
+        'managers': managers,
+        'stages': list(project_budget.PROJECT_STAGES),
+        'service_types': list(project_budget.SERVICE_TYPES),
+        'project_types': list(form_fields.PROJECT_TYPES),
+        'controls': project_budget.get_controls(db),
+        'next_project_code': next_code,
+        'next_cost_centre': next_cc,
+    }
+
+
+@app.get('/api/projects/controls')
+def get_project_controls(_user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return {'controls': project_budget.get_controls(db), 'stages': list(project_budget.PROJECT_STAGES)}
+
+
+@app.post('/api/projects/controls')
+def update_project_controls(v: ProjectControlsIn, user: User = Depends(permit('admin')), db: Session = Depends(get_db)):
+    data = v.model_dump(exclude_none=True)
+    try:
+        project_budget.validate_controls(data)
+        return _manual_draft(db, user, project_budget.PROJECT_CONTROLS_TYPE, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get('/api/projects/{project_id}/budget-options')
+def project_budget_options(project_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    require_project_access(db, user, project_id)
+    proj = db.get(Project, project_id)
+    if not proj or proj.deleted_at:
+        raise HTTPException(404, 'Project not found')
+    from .operating_totals import portfolio_totals, amounts
+    by_project, _ = portfolio_totals(db, project_id)
+    costs = by_project.get(project_id, amounts(0, 0))
+    return {
+        'project': project_dict(proj),
+        'costs': costs,
+        'controls': project_budget.get_controls(db),
+        'eligible_invoices': project_budget.eligible_project_invoices(db, project_id),
+        'revisions': project_budget.budget_revisions_for(db, project_id),
+    }
+
+
+@app.post('/api/projects/{project_id}/budget-from-invoice')
+def post_project_budget_from_invoice(
+    project_id: int,
+    v: ProjectBudgetFromInvoiceIn,
+    user: User = Depends(permit('admin', 'manager')),
+    db: Session = Depends(get_db),
+):
+    require_project_access(db, user, project_id)
+    data = {
+        'project_id': project_id,
+        'invoice_id': v.invoice_id,
+        'basis': v.basis,
+        'reason': v.reason,
+    }
+    if v.margin_bps is not None:
+        data['margin_bps'] = v.margin_bps
+    try:
+        project_budget.validate_budget_from_invoice(db, data)
+        return _manual_draft(db, user, project_budget.BUDGET_FROM_INVOICE_TYPE, data, request_key=v.request_key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get('/api/form-fields')
@@ -502,12 +618,25 @@ def post_project(v:ProjectIn,user:User=Depends(permit('admin','manager')),db:Ses
         data = v.model_dump(include={'name', 'client', 'stage', 'location', 'client_phone'})
         data.update(v.model_dump(include={'company_id', 'client_id'}, exclude_unset=True))
         data.update(form_fields.details(v.model_dump(), form_fields.PROJECT_FIELDS))
+        if v.service_type:
+            data['service_type'] = v.service_type.strip()[:60]
+        if v.cost_centre:
+            data['cost_centre'] = v.cost_centre.strip()[:40]
+        if v.contract_status:
+            data['contract_status'] = v.contract_status.strip().lower()
+        if v.contract_value is not None and not (isinstance(v.contract_value, str) and not v.contract_value.strip()):
+            data['contract_value_paise'] = parse_amount(v.contract_value, allow_zero=True)
+            if not v.contract_status:
+                data['contract_status'] = 'estimated'
         if v.custom:
             data['custom'] = v.custom
         budget = v.budget
-        if isinstance(budget, str) and not budget.strip():
-            budget = '0'
-        data['amount_paise'] = parse_amount(budget, allow_zero=True)
+        if budget is None or (isinstance(budget, str) and not budget.strip()) or v.budget_status == 'not_decided':
+            data['amount_paise'] = None
+            data['budget_status'] = 'not_decided'
+        else:
+            data['amount_paise'] = parse_amount(budget, allow_zero=True)
+            data['budget_status'] = v.budget_status or 'approved'
         return _manual_draft(db, user, 'create_project', data, request_key=v.request_key)
     except ValueError as e: raise HTTPException(400,str(e))
 
@@ -835,8 +964,21 @@ def _portfolio_snapshot(db):
     out=[]
     for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)).all():
         a=by_project.get(p.id,empty)
-        remaining=p.budget_paise-a['known_costs_paise']
-        out.append({**project_dict(p),**a,'remaining':money(remaining),'remaining_paise':remaining,'over_budget':a['known_costs_paise']>p.budget_paise})
+        approved = project_budget.effective_budget_paise(p)
+        if approved is None:
+            out.append({
+                **project_dict(p), **a,
+                'remaining': None, 'remaining_paise': None,
+                'over_budget': False, 'utilisation_pct': None,
+            })
+        else:
+            remaining = approved - a['known_costs_paise']
+            util = round((a['known_costs_paise'] * 100.0) / approved, 1) if approved > 0 else None
+            out.append({
+                **project_dict(p), **a,
+                'remaining': money(remaining), 'remaining_paise': remaining,
+                'over_budget': a['known_costs_paise'] > approved, 'utilisation_pct': util,
+            })
     return out,total
 
 def budget_rows(db):

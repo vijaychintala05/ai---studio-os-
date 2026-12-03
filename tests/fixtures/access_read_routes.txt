@@ -237,3 +237,6 @@
 /sw.js
 /api/tasks/form-options
 /api/tasks/{task_id}
+/api/projects/controls
+/api/projects/progressive-options
+/api/projects/{project_id}/budget-options

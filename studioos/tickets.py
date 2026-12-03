@@ -31,6 +31,7 @@ from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_ph
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
 from . import project_membership, project_parties
 from . import form_fields
+from . import project_budget
 from . import task_panel
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
@@ -53,15 +54,16 @@ FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bil
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
-ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|{project_membership.TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE}
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
  project_membership.TYPE: project_membership.FIELDS,
  form_fields.RULE_TYPE: form_fields.RULE_FIELDS,
- 'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom'} | set(form_fields.PROJECT_FIELDS),
- 'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id'},
+ **project_budget.PROJECT_BUDGET_FIELDS,
+ 'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom','service_type','cost_centre','contract_value_paise','contract_status','budget_status'} | set(form_fields.PROJECT_FIELDS),
+ 'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','service_type','cost_centre','contract_value_paise','contract_status','budget_status','project_type','manager','end_date','description'},
  'create_client':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
@@ -357,6 +359,15 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
     if not ticket.summary:ticket.summary=(first.content if first else 'Conversation proposal')[:500]
     before=snapshot_for_edit(db,intent,data)
     flags=review_flags(db,intent,data) if intent not in CHART_TYPES else []
+    if intent in ('finance_expense', 'finance_po', 'finance_bill', 'finance_direct_bill', 'record_cost'):
+        pid = data.get('project_id')
+        if pid is None and data.get('project'):
+            proj = _find_project(db, data.get('project'))
+            pid = proj.id if proj else None
+        if isinstance(pid, int):
+            rem = project_budget.no_budget_reminder(db, pid)
+            if rem:
+                flags.append(rem)
     if before is None and intent.startswith('update_'):flags.append('MISSING: verified existing record ID')
     if provider=='demo':flags.append('Offline interpreter: limited language recognition')
     if intent in ('suggest_schema','propose_data_type'):flags.append('Schema suggestion only; ADMIN approval required; no DDL')
@@ -390,6 +401,12 @@ def payment_request_key(item):
 def validate_item(db:Session,item):
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
+    if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:
+        return project_budget.validate_budget_from_invoice(db, item.after_data or {})
+    if item.item_type == project_budget.PROJECT_CONTROLS_TYPE:
+        return project_budget.validate_controls(item.after_data or {})
+    if item.item_type in FINANCE_TYPES:
+        project_budget.check_invoice_only_payment(db, item.item_type, item.after_data or {})
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.validate_rule(db, item.after_data or {})
     if item.item_type == project_membership.TYPE:
@@ -562,8 +579,12 @@ def validate_item(db:Session,item):
                                                                    for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))):
             raise ValueError('Another project already has this name')   # v0.9.4 (review M4)
         _valid_phone(d.get('client_phone'))
-        amount=d.get('amount_paise',0)
-        if not isinstance(amount,int) or isinstance(amount,bool) or amount<0:raise ValueError('Invalid budget')
+        amount=d.get('amount_paise')
+        if amount is not None and (not isinstance(amount,int) or isinstance(amount,bool) or amount<0):raise ValueError('Invalid budget')
+        if d.get('contract_value_paise') is not None and (not isinstance(d['contract_value_paise'], int) or isinstance(d['contract_value_paise'], bool) or d['contract_value_paise'] < 0):
+            raise ValueError('Invalid client contract value')
+        if d.get('contract_status') and d['contract_status'] not in project_budget.CONTRACT_STATUSES:
+            raise ValueError('Choose a valid contract status (not_decided, estimated, finalised)')
         if kind=='update_project' and not item.before_data:raise ValueError('Existing project ID required')
         project = db.get(Project, d['id']) if kind == 'update_project' else None
         validate_project_links(db, d, project)
@@ -665,6 +686,12 @@ def validate_item(db:Session,item):
 def apply_item(db:Session,item,actor):
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
+    if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:
+        return project_budget.apply_budget_from_invoice(db, item, actor)
+    if item.item_type == project_budget.PROJECT_CONTROLS_TYPE:
+        return project_budget.apply_controls(db, item, actor)
+    if item.item_type in FINANCE_TYPES:
+        project_budget.check_invoice_only_payment(db, item.item_type, item.after_data or {})
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.apply_rule(db, item, actor)
     if item.item_type == project_membership.TYPE:
@@ -718,10 +745,25 @@ def apply_item(db:Session,item,actor):
     if typ=='create_project':
         client = client_record(db, d['client_id']) if d.get('client_id') is not None else None
         details = {'start_date': '', **form_fields.details(d, form_fields.PROJECT_FIELDS)}
+        if not details.get('project_code'):
+            auto_code, auto_cc = project_budget.next_project_code(db)
+            details['project_code'] = auto_code
+        else:
+            auto_cc = f"CC-{details['project_code']}"
+        raw_amt = d.get('amount_paise')
+        explicit_undecided = d.get('budget_status') == 'not_decided' or raw_amt is None
+        approved_amt = None if explicit_undecided else int(raw_amt)
+        b_status = 'not_decided' if approved_amt is None else (d.get('budget_status') or 'approved')
+        c_val = d.get('contract_value_paise')
+        c_status = d.get('contract_status') or ('estimated' if c_val is not None else 'not_decided')
         obj=Project(name=d['name'].strip(),client=client.name if client else d.get('client',''),
           client_id=client.id if client else None,company_id=d.get('company_id'),
           client_phone=d.get('client_phone',''),location=d.get('location',''),
-          budget_paise=d.get('amount_paise') or 0,stage=d.get('stage','Planning'), **details)
+          budget_paise=approved_amt or 0, approved_budget_paise=approved_amt, budget_status=b_status,
+          contract_value_paise=c_val, contract_status=c_status,
+          service_type=(d.get('service_type') or '').strip()[:60] or None,
+          cost_centre=(d.get('cost_centre') or auto_cc).strip()[:40],
+          stage=d.get('stage') or project_budget.get_controls(db).get('default_project_stage', 'Enquiry'), **details)
         db.add(obj)
         # New named client becomes a separately linked, reversible party record.
         if 'client_id' not in d and d.get('client'):
@@ -918,7 +960,13 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             return list(dict.fromkeys((item.flags or []) + warnings))
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_expense':
             parser_flags = [flag for flag in (item.flags or []) if flag in ('low_confidence', 'ambiguous_project')]
-            return parser_flags + review_flags(db, item.item_type, item.after_data or {})
+            out_flags = parser_flags + review_flags(db, item.item_type, item.after_data or {})
+            pid = (item.after_data or {}).get('project_id')
+            if isinstance(pid, int):
+                rem = project_budget.no_budget_reminder(db, pid)
+                if rem and rem not in out_flags:
+                    out_flags.append(rem)
+            return out_flags
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)

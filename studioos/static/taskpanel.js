@@ -885,7 +885,7 @@ function tpTaskBadgesHtml(t) {
     `<span class="tp-tag-mini${tag.toLowerCase() === 'personal' ? ' tp-tag-mini-personal' : ''}">#${esc(tag)}</span>`
   ).join('');
   const typeTag = t.task_type && t.task_type !== 'general' && t.task_type !== 'personal'
-    ? `<span class="tp-tag-mini">${esc(t.task_type_label || t.task_type)}</span>` : '';
+    ? `<span class="tp-tag-mini tp-tag-mini-type">${esc(t.task_type_label || t.task_type)}</span>` : '';
   const subTag = t.subtask_count
     ? `<span class="tp-tag-mini">${Number(t.subtask_count)} subtask${t.subtask_count === 1 ? '' : 's'}</span>` : '';
   return (typeTag || tags || subTag) ? `<div class="tp-badge-row">${typeTag}${tags}${subTag}</div>` : '';
@@ -1158,19 +1158,19 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
       ? taskActions(t, canDelete)
       : `<button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>`;
     return `<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}">
-      <td><strong>${esc(t.title)}</strong>${tpTaskBadgesHtml(t)}</td>
-      ${showProject ? `<td>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
-      <td>${esc(t.assignee || 'Unassigned')}${collabNote}</td>
-      <td class="tp-nowrap">${start ? esc(start) : '—'}</td>
-      <td class="tp-nowrap">${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
-      <td>${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
-      <td>${pill(statusWords(t.status), tpNormStatus(t.status) === 'done' ? 'good' : 'warn')}</td>
-      <td>${actions}</td>
+      <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
+      ${showProject ? `<td class="tp-col-project">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
+      <td class="tp-col-compact">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
+      <td class="tp-col-compact">${start ? esc(start) : '—'}</td>
+      <td class="tp-col-compact">${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
+      <td class="tp-col-compact">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
+      <td class="tp-col-compact">${pill(statusWords(t.status), tpNormStatus(t.status) === 'done' ? 'good' : 'warn')}</td>
+      <td class="tp-col-compact">${actions}</td>
     </tr>`;
   }).join('');
 
-  return bar + `<div class="table-wrap"><table class="data-table"><thead><tr>
-    <th>Task</th>${showProject ? '<th>Project / Scope</th>' : ''}<th>Assigned to</th><th>Start date</th><th>Due date</th><th>Priority</th><th>Status</th><th>Action</th>
+  return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
+    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th><th class="tp-col-compact">Action</th>
   </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 

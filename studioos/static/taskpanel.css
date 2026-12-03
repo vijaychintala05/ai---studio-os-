@@ -370,23 +370,68 @@
 .tp-badge-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 4px;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
 }
 
 .tp-tag-mini {
-  display: inline-block;
-  padding: 1px 7px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
   background: var(--surface-alt, #eeece6);
-  color: var(--muted, #555);
+  border: 1px solid #e2dfd7;
+  color: var(--muted, #4f4b42);
+}
+
+.tp-tag-mini-type {
+  background: #edf3f8;
+  border-color: #cbdce9;
+  color: #204b72;
+  font-weight: 600;
 }
 
 .tp-tag-mini-personal {
   background: #e6f2ef;
+  border-color: #b7d6cd;
   color: #1f4f45;
   font-weight: 600;
+}
+
+.tp-list-wrap .data-table {
+  min-width: 860px;
+}
+
+.tp-list-wrap .data-table th,
+.tp-list-wrap .data-table td {
+  vertical-align: middle;
+}
+
+.tp-col-task {
+  min-width: 260px;
+  width: 34%;
+}
+
+.tp-list-title {
+  display: block;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink, #1c1b18);
+}
+
+.tp-col-project {
+  min-width: 150px;
+  width: 18%;
+}
+
+.tp-col-compact {
+  white-space: nowrap;
+  width: 1%;
 }
 
 /* Task Views Switcher, Filter Strip, Kanban Board & Card Grid */
