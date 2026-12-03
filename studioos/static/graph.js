@@ -22,6 +22,10 @@ async function gLoad() {
 async function gPropose(kind, data, evidence) {
   const r = await gApi('/api/universal/proposals', {kind, data, evidence});
   notify(`Ticket #${r.ticket_id} opened. Nothing is saved until it is approved.`);
+  if (typeof refresh === 'function') await refresh();
+  if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
+    senseOfferImmediateReview(r.ticket_id, evidence || 'Review change request');
+  }
   return r;
 }
 
@@ -365,8 +369,10 @@ document.addEventListener('click', async e => {
     }
     if (a === 'install') {
       b.disabled = true;
-      await gPropose('metadata_pack_install', {pack: b.dataset.key, version: Number(b.dataset.version), sha256: b.dataset.sha},
+      b.textContent = 'Proposing…';
+      const r = await gPropose('metadata_pack_install', {pack: b.dataset.key, version: Number(b.dataset.version), sha256: b.dataset.sha},
         'Install the business pack ' + b.dataset.key);
+      if (r && r.ticket_id) b.textContent = `Pending approval (#${r.ticket_id})`;
       return;
     }
     if (a === 'adopt') {

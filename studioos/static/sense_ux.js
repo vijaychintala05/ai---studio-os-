@@ -346,6 +346,7 @@ document.addEventListener('click', async e => {
       state.bk.billOpts = null;
       state.bk.journalOpts = null;
       state.home.data = null;
+      if (state.g) { state.g.catalog = null; state.g.list = null; }
       await refresh();
     } catch (err) {
       notify(err.message, true);
