@@ -5,7 +5,8 @@ Rules this file keeps:
   (for example villa-one.portal.example.com), so the browser itself will not offer it on any other project's address.
   The server also checks that the contact's project is the project of the address the request arrived on.
 - The address (and so the relying-party id) comes only from the Host header of an enabled portal, never from the request body.
-- Staff cannot create a passkey FOR a client. The Admin makes a one-time link; the client opens it and creates their own.
+- Staff cannot create a passkey FOR a client. The Admin, or a manager on a project they can see, makes a one-time link; the client
+  opens it and creates their own. Every link is recorded in the audit history with who made it and why.
 - Sign-in answers are the same for every failure. Failures are counted per network address like the code sign-in.
 - Clients never get any new write ability: this file only signs people in. What a client may write stays pinned elsewhere.
 """
@@ -22,12 +23,14 @@ from sqlalchemy.orm import Session
 
 from .auth_routes import client_ip
 from .client_portal_models import ClientContact, ClientSession, ProjectPortal
-from .client_portal_routes import (WINDOW_MINUTES, _attempts, _cookie_flags, _limit, _note, _portal_for_host, portal_domain)
+from .client_portal_routes import (WINDOW_MINUTES, _attempts, _can_link, _cookie_flags, _limit, _note, _portal_for_host,
+                                  portal_domain)
 from .db import Project, SessionLocal, add_audit, now
 from .deps import get_db
 from .passkey_enrol_routes import BAD_LINK, EnrolmentLink, _hash, issue_link
 from .passkey_models import Passkey
 from .passkey_routes import (_b64, _client_data_challenge, _new_challenge, _unb64, _use_challenge, _webauthn, active_passkeys)
+from .roles import CLIENT_LINK_ROLES
 from .security import permit, portal_passwordless
 
 router = APIRouter()
@@ -147,7 +150,10 @@ class LinkIn(BaseModel):
 
 
 @router.post('/api/portal/{project_id}/contacts/{contact_id}/enrolment-link')
-def staff_make_link(project_id: int, contact_id: int, v: LinkIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
+def staff_make_link(project_id: int, contact_id: int, v: LinkIn, user=Depends(permit(*CLIENT_LINK_ROLES)),
+                    db: Session = Depends(get_db)):
+    if not _can_link(db, user, project_id):
+        raise HTTPException(404, 'Project not found')
     if v.purpose not in ('first_passkey', 'recovery'):
         raise HTTPException(400, 'Unknown link purpose')
     contact = db.get(ClientContact, contact_id)
