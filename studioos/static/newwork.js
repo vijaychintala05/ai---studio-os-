@@ -207,7 +207,7 @@ function nwRecycleView() {
     (del ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Deleted by</th><th>When</th><th>Restorable until</th><th>Reason</th><th></th></tr></thead><tbody>${del}</tbody></table></div>`
       : empty('♻', 'Nothing in the recycle list', 'Deleted tasks appear here until the restore window ends.')) + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Project templates</div></div><div class="panel-body">${list(templates, 'templates')}</div></section>` +
-    `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Workflows</div></div><div class="panel-body">${list(workflows, 'workflows')}</div></section>`;
+    `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Workflows</div><div class="panel-sub">Step-by-step approval and status flows for tasks and records.</div></div><button type="button" class="btn btn-primary btn-sm" data-wf="new">+ New workflow</button></div><div class="panel-body">${list(workflows, 'workflows')}</div></section>`;
 }
 
 // ------------------------------------------------------------------ Saved views (stored view specs, run through the report engine)
@@ -239,7 +239,8 @@ function nwViewsView() {
     `<div><button type="button" class="btn btn-secondary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="user">Add for me</button>` +
     `${['admin', 'manager'].includes(state.user?.role) && !t.in_use ? ` <button type="button" class="btn btn-primary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="system">Add for everyone</button>` : ''}</div></div>`).join('');
   const readyMade = tpl ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made views</div><div class="panel-sub">Adding one opens a change request; it appears once it is approved.</div></div></div><div class="panel-body">${tpl}</div></section>` : '';
-  return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') + readyMade +
+  const cvdNewBtn = typeof cvdCanBuildView === 'function' && cvdCanBuildView() ? '<div class="section-gap"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-view">+ New custom view</button></div>' : '';
+  return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + cvdNewBtn + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') + readyMade +
     `<section class="panel"><div class="panel-head"><div class="panel-title">Views you can see</div></div><div class="w-types">${list || empty('◔', 'No saved views yet', 'A view is made by proposing it; an AI client can draft one for you to approve.')}</div></section>` + body;
 }
 
