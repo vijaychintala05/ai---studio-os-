@@ -21,6 +21,9 @@ const NAV_SECTIONS = [
     {view: 'inbox', label: 'Files to sort', words: 'inbox files photos upload intake sort'},
     {view: 'newtypes', tab: 'waiting', label: 'Waiting for a place', words: 'new kinds of information parked unplaced'},
   ]},
+  {id: 'mywork', label: 'My work', icon: 'task', tabs: [
+    {view: 'mywork', label: 'My work', words: 'my work today week overdue assigned blocked approvals personal workspace'},
+  ]},
   {id: 'projects', label: 'Projects', icon: 'projects', tabs: [
     {view: 'projects', label: 'Projects', words: 'clients sites jobs'},
     {view: 'projectstatus', label: 'Status and links', need: 'approver', words: 'health documents due links'},
@@ -144,7 +147,7 @@ function navSectionOf(view, ntTab) {
 
 function tabCount(t) {
   const c = state.inboxCounts || {};
-  const n = t.view === 'approvals' ? c.approvals : t.view === 'tickets' ? c.tickets : t.view === 'newtypes' && t.tab === 'waiting' ? c.parked : 0;
+  const n = t.view === 'mywork' ? c.mywork : t.view === 'approvals' ? c.approvals : t.view === 'tickets' ? c.tickets : t.view === 'newtypes' && t.tab === 'waiting' ? c.parked : 0;
   return n ? ` <span class="tab-count" aria-label="${n} waiting">${n}</span>` : '';
 }
 function navTabIsCurrent(tab, view, ntTab, section) {
@@ -245,7 +248,7 @@ function navRefresh() {
     const money = isApprover() ? (state.approvals?.costs?.length || 0) + (state.approvals?.payments?.length || 0) : 0;
     badge.textContent = String(requests); badge.hidden = !requests;
     badge.setAttribute('aria-label', requests + ' change requests waiting');
-    state.inboxCounts = {tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
+    state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person
     const inboxBtn = nav.querySelector('[data-section="inbox"]');
     if (inboxBtn) inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';

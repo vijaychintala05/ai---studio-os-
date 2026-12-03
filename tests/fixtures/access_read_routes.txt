@@ -101,6 +101,9 @@
 /api/intake/items/{item_id}/file
 /api/intake/whatsapp
 /api/my-approval-rights
+/api/my-work
+/api/my-work/brief
+/api/my-work/item/{kind}/{item_id}
 /api/new-types/approved-designs
 /api/new-types/dictionary
 /api/new-types/inbox

@@ -273,6 +273,9 @@
   "GET /api/snag-photos/{photo_id}/file",
   "GET /api/search",
   "GET /api/home",
+  "GET /api/my-work",
+  "GET /api/my-work/brief",
+  "GET /api/my-work/item/{kind}/{item_id}",
   "POST /api/auth/login",
   "GET /api/auth/setup",
   "POST /api/auth/setup",
@@ -517,7 +520,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 454,
+ "route_count": 457,
  "routes": [
   {
    "dependencies": [],
@@ -2779,6 +2782,45 @@
     "GET"
    ],
    "path": "/api/my-approval-rights",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "get_my_work",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/my-work",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "get_my_work_brief",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/my-work/brief",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "get_my_work_item",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/my-work/item/{kind}/{item_id}",
    "status_code": null
   },
   {
