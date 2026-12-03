@@ -63,6 +63,60 @@ what was agreed, messages). **Staff keep using StudioOS over Tailscale; only the
 
 **Setting up a project's portal (staff, in StudioOS)**: open **Projects**, open the project, and scroll to its **Client portal** section (or tap the Client portal chip at the top of the page). As the owner, open the Setup tab and set the address name (for example `sharma`), add the client's phone or email, then share files and write up conversations. Everything a client sees is something a person chose to share.
 
+## Linking the website and the app (Cloudflare, your own domain)
+Names used here: website `sensestudios.in` (ChatGPT Sites), staff app `app.sensestudios.in`, enquiry form `forms.sensestudios.in`.
+Replace them with your own.
+
+**1. A staff sign-in link on the website.** Add a footer link "Team sign-in" to `https://app.sensestudios.in`. Nothing else connects them.
+
+**2. The client portal with Cloudflare's free plan: a catch.** Each project gets its own address, `<name>.portal.sensestudios.in`.
+Cloudflare's free certificate covers the main name and first-level names only (`app.sensestudios.in`), **not** `*.portal.sensestudios.in`,
+so those addresses would show a certificate error. Pick one before you start:
+- **Advanced Certificate Manager** in Cloudflare (a paid add-on, about USD 10 a month), which covers `*.portal.sensestudios.in`; or
+- **a second, cheap domain for clients only** (for example `sensestudios-clients.in`) added to Cloudflare. Set
+  `STUDIOOS_PORTAL_DOMAIN` to that domain: each project then gets `<name>.sensestudios-clients.in`, which the free certificate covers.
+Then follow "Client portal" above. Add a wildcard `*` record (or `*.portal`) in Cloudflare and a tunnel public hostname with the
+wildcard, pointing to the portal listener (`portal:8004` when the portal profile is running). Sign-in codes need email or a
+WhatsApp/SMS provider; set up `STUDIOOS_PORTAL_SENDER` first, and make sure the mail domain has working email records.
+
+## Website enquiry form
+A visitor's enquiry becomes a **quarantined** inbox item, exactly like a message from an unknown WhatsApp number. Nothing is
+created, saved or approved until the owner releases it and a person drafts and approves it. It runs as its own small listener
+(`enquiry` in `compose.yaml`) that has one route, `POST /enquiry`; every other address says "Not found". It does nothing until you
+switch it on.
+1. **Settings (env file):** `STUDIOOS_ENQUIRY_ENABLED=true`, `STUDIOOS_ENQUIRY_ORIGINS=https://sensestudios.in,https://www.sensestudios.in`
+   (the form is refused from anywhere else), `STUDIOOS_ENQUIRY_PEPPER` (32 or more random characters; the form refuses to run live
+   without it), optional `STUDIOOS_ENQUIRY_THANKS_URL=https://sensestudios.in/thanks`, and `STUDIOOS_TRUSTED_PROXIES` as for the tunnel.
+   Redeploy.
+2. **Tunnel:** in Cloudflare (Zero Trust, Networks, Tunnels, your tunnel, Public hostnames) add `forms.sensestudios.in`, type HTTP,
+   URL `enquiry:8005`. Do not add the staff app to this hostname.
+3. **The form on the website** (paste as an HTML block if your site builder allows it; otherwise ask the builder for an "HTML embed"):
+   ```html
+   <form method="post" action="https://forms.sensestudios.in/enquiry">
+     <input name="name" placeholder="Your name" required maxlength="120">
+     <input name="phone" placeholder="Phone" maxlength="30">
+     <input name="email" type="email" placeholder="Email" maxlength="200">
+     <select name="project_type">
+       <option value="">Project type</option><option>Residential</option><option>Commercial</option><option>Interior</option>
+       <option>Hospitality</option><option>Institutional</option><option>Landscape</option><option>Other</option>
+     </select>
+     <input name="location" placeholder="Location" maxlength="150">
+     <input name="budget" placeholder="Budget (approx.)" maxlength="60">
+     <textarea name="message" placeholder="Tell us about your project" maxlength="2000"></textarea>
+     <label><input type="checkbox" name="consent" value="on" required> You may contact me about this enquiry</label>
+     <input name="company_website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+     <button type="submit">Send enquiry</button>
+   </form>
+   ```
+   The hidden `company_website` box catches robots; a real visitor never sees or fills it. Phone or email is needed, not both.
+4. **Try it:** send a test enquiry. It appears in **Inbox** as quarantined (source: website). The owner opens it, chooses **Release**, then
+   drafts it as a client or project as usual. Rejecting it deletes nothing else.
+5. **Limits and extra protection:** 5 enquiries per address per hour and 200 a day (`STUDIOOS_ENQUIRY_PER_IP_HOUR`, `_PER_DAY`);
+   the same message twice is stored once. Optional: add a Cloudflare rate-limit rule on `forms.sensestudios.in`, or Cloudflare Turnstile
+   (a free robot check) and set `STUDIOOS_ENQUIRY_TURNSTILE_SECRET`; the page then needs Turnstile's widget, which your site builder
+   must allow.
+6. **Switch it off** at any time with `STUDIOOS_ENQUIRY_ENABLED=false`; the form then answers "Not found".
+
 ## Running as a non-root user
 The app image now runs as user id 10001, not root. Folders the app writes to (`BACKUP_PATH`, `FILES_PATH`, and the offsite
 folder for the backup service) must be writable by that id, for example `chown -R 10001:10001 <folder>` on the NAS.
