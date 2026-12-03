@@ -13,6 +13,7 @@ SENSE_JS = (STATIC / 'sense_ux.js').read_text(encoding='utf-8')
 BOOKS_JS = (STATIC / 'books.js').read_text(encoding='utf-8')
 PROJECT_JS = (STATIC / 'projectpage.js').read_text(encoding='utf-8')
 HOME_JS = (STATIC / 'home.js').read_text(encoding='utf-8')
+GRAPH_JS = (STATIC / 'graph.js').read_text(encoding='utf-8')
 
 
 def test_sense_studios_palette_and_surface_tokens():
@@ -81,3 +82,12 @@ def test_strict_csp_zero_inline_styles_or_handlers_in_sense_files():
     assert '.style.' not in SENSE_JS
     assert 'eval(' not in SENSE_JS
     assert 'prefers-reduced-motion' in SENSE_CSS
+
+
+def test_business_packs_immediate_review_and_catalog_refresh():
+    assert 'senseOfferImmediateReview' in GRAPH_JS
+    assert 'Pending approval (#' in GRAPH_JS
+    assert 'state.g.catalog = null' in SENSE_JS
+    assert 'state.g.list = null' in SENSE_JS
+    assert not re.search(r'\sstyle\s*=', GRAPH_JS), 'Inline style= found in graph.js'
+    assert not re.search(r'\son[a-z]+\s*=\s*["\']', GRAPH_JS), 'Inline event handler found in graph.js'
