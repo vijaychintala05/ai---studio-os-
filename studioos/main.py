@@ -1229,12 +1229,16 @@ from .money_routes import costs_router, ReversalIn
 app.include_router(costs_router)
 
 @app.get('/api/site-reports')
-def get_site_reports(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     names={p.id:p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()}
     allowed=visible_project_ids(db,user)
     stmt=select(SiteReport).where(SiteReport.deleted_at.is_(None))
     if allowed is not None: stmt=stmt.where(SiteReport.project_id.in_(allowed or {-1}))
-    return [{"id":x.id,"project":names.get(x.project_id,''),"note":x.note,"created_at":x.created_at.isoformat()} for x in db.scalars(stmt.order_by(SiteReport.id.desc()).limit(50)).all()]
+    rows=list(db.scalars(stmt.order_by(SiteReport.id.desc()).limit(50)))
+    # An older report opened from search is added to the page; the same project limits apply to it.
+    if include is not None and all(x.id!=include for x in rows):
+        rows+=db.scalars(stmt.where(SiteReport.id==include)).all()
+    return [{"id":x.id,"project":names.get(x.project_id,''),"note":x.note,"created_at":x.created_at.isoformat()} for x in rows]
 
 @app.post('/api/site-reports')
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):

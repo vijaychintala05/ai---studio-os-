@@ -346,6 +346,11 @@ document.addEventListener('click', async e => {
       else if (view) {
         if (view === 'tasks') state.ovFilter = {status: 'all', mine: false, sort: state.ovFilter.sort};
         switchView(view);
+        if (view === 'site' && !(state.site || []).some(r => r.id === x.id)) {
+          api(`/api/site-reports?include=${Number(x.id)}`)
+            .then(rows => { state.site = rows; render(); })
+            .catch(err => notify(err.message, true));
+        }
       }
     }
     return;
