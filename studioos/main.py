@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Depends, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
@@ -159,6 +159,11 @@ class ProjectIn(BaseModel):
     client: str = Field(default="",max_length=200)
     company_id: int | None = Field(default=None, strict=True)
     client_id: int | None = Field(default=None, strict=True)
+
+    @field_validator('company_id', 'client_id', mode='before')
+    @classmethod
+    def _blank_means_not_chosen(cls, value):
+        return None if value in ('', None) else value
     stage: str = Field(default="Enquiry",max_length=100)
     budget: str | float | int | None = None
     budget_status: str | None = None
@@ -2730,7 +2735,9 @@ def chat_card(db,user,ticket):
                          'display':display.get(k, chat_ux.format_value(k,after.get(k))),'raw':after.get(k),
                          'marker':((item.get('field_evidence') or {}).get(k) or {}).get('marker') or ('missing' if after.get(k) in (None,'') else 'guessed'),
                          'source':((item.get('field_evidence') or {}).get(k) or {}).get('source_words')}
-                        for k in chat_ux.ordered_fields(after)]
+                        for k in chat_ux.ordered_fields(after)
+                        # a project budget is optional: left blank it means "not decided yet", so the card does not ask for it
+                        if not (item['item_type'] == 'create_project' and k == 'amount_paise' and after.get(k) in (None, '', 0))]
         if item['item_type'] in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
             from . import chat_forms
             item['fields'] = chat_forms.merge(db, user, item, item['fields'], filter_projects(project_data(db), visible_project_ids(db, user)))
