@@ -735,7 +735,7 @@ def test_delete_and_restore_task_through_the_recycle_bin(admin, browser):
         row = page.get_by_role('row').filter(has_text=title)
         row.click()
         page.locator('#senseDrawer').get_by_role('button', name='Delete task').click()
-        page.get_by_role('dialog').get_by_role('textbox').fill('Fictional task entered by mistake')
+        page.locator('dialog[open]').get_by_role('textbox').fill('Fictional task entered by mistake')
         with page.expect_response(lambda response: response.url.endswith('/api/work/propose')) as proposed:
             page.get_by_role('button', name='Propose deletion').click()
         assert proposed.value.ok
