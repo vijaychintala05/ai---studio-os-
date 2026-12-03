@@ -77,7 +77,22 @@ def start_finance_lock(db, cost_id=None):
 
 
 def project_dict(p):
-    return {"id":p.id,"name":p.name,"client":p.client,"stage":p.stage,"budget":money(p.budget_paise),"budget_paise":p.budget_paise,"location":p.location,"client_phone":p.client_phone}
+    from .project_budget import effective_budget_paise
+    approved = effective_budget_paise(p)
+    return {
+        "id": p.id, "name": p.name, "client": p.client, "stage": p.stage,
+        "budget": money(approved) if approved is not None else None,
+        "budget_paise": approved if approved is not None else 0,
+        "approved_budget_paise": approved,
+        "budget_status": p.budget_status or ("approved" if approved is not None else "not_decided"),
+        "budget_undecided": approved is None,
+        "contract_value_paise": p.contract_value_paise,
+        "contract_status": p.contract_status or "not_decided",
+        "service_type": p.service_type or "",
+        "project_code": p.project_code or "",
+        "cost_centre": p.cost_centre or "",
+        "location": p.location, "client_phone": p.client_phone,
+    }
 
 
 def project_data(db, allowed=None, *, include_money=True):

@@ -7,7 +7,57 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 69
+LATEST_VERSION = 82
+
+PROGRESSIVE_PROJECT_COLUMNS = {
+    'service_type': 'VARCHAR(60)',
+    'cost_centre': 'VARCHAR(40)',
+    'contract_value_paise': 'BIGINT',
+    'contract_status': "VARCHAR(30) DEFAULT 'not_decided'",
+    'budget_status': "VARCHAR(30) DEFAULT 'not_decided'",
+    'approved_budget_paise': 'BIGINT',
+    'budget_source_invoice_id': 'INTEGER',
+}
+
+
+def _task_panel_columns(dialect: str) -> dict[str, str]:
+    json_t = 'JSONB' if dialect == 'postgresql' else 'JSON'
+    ts_t = 'TIMESTAMP WITH TIME ZONE' if dialect == 'postgresql' else 'DATETIME'
+    return {
+        'task_type': "VARCHAR(40) NOT NULL DEFAULT 'general'",
+        'visibility': "VARCHAR(20) NOT NULL DEFAULT 'project'",
+        'created_by_id': 'INTEGER REFERENCES users(id)',
+        'collaborators': json_t,
+        'estimated_minutes': 'INTEGER',
+        'checklist': json_t,
+        'review_requirement': "VARCHAR(30) NOT NULL DEFAULT 'none'",
+        'reviewer': "VARCHAR(150) NOT NULL DEFAULT ''",
+        'client_reviewer': "VARCHAR(150) NOT NULL DEFAULT ''",
+        'review_stage': "VARCHAR(30) NOT NULL DEFAULT ''",
+        'review_history': json_t,
+        'attachments': json_t,
+        'links': json_t,
+        'tags': json_t,
+        'recurrence': json_t,
+        'reminders': json_t,
+        'type_fields': json_t,
+        'branch': "VARCHAR(100) NOT NULL DEFAULT ''",
+        'revision_no': 'INTEGER NOT NULL DEFAULT 1',
+        'updated_at': ts_t,
+        'completed_at': ts_t,
+    }
+
+EXPENSE_BILLABLE_AND_GST_COLUMNS = {
+    'finance_expenses': {
+        'customer_id': 'INTEGER REFERENCES parties(id)',
+        'billable': 'BOOLEAN',
+        'markup_bps': 'INTEGER',
+        'reference_number': 'VARCHAR(80)',
+        'tax_mode': 'VARCHAR(10)',
+        'tax_paise': 'BIGINT',
+        'place_of_supply': 'VARCHAR(2)',
+    },
+}
 
 LEGACY_TRACKER_TABLES = ('costs', 'payments', 'financial_adjustments', 'payment_reversals')
 ZOHO_BOOKKEEPING_COLUMNS = {
@@ -110,7 +160,8 @@ def _apply_migrations(engine, connection=None):
     missing_tables=expected-existing
     needed_columns={
         'costs':{'status'},'payments':{'status','idempotency_key'},
-        'chat_sessions':{'user_id'}, 'settings':{'value_text'},
+        'chat_sessions':{'user_id', 'memory_scope_hash', 'memory_forgotten'}, 'settings':{'value_text'},
+        'chat_messages': {'memory_words'},
         'approval_ticket_items':{'decided_at','last_edited_by'},
         'ai_corrections':{'project_id'},
         'users':{'totp_pending_session_hash'},
@@ -121,6 +172,10 @@ def _apply_migrations(engine, connection=None):
     }
     for table, columns in FORM_FIELD_COLUMNS.items():
         needed_columns.setdefault(table, set()).update(columns)
+    for table, columns in EXPENSE_BILLABLE_AND_GST_COLUMNS.items():
+        needed_columns.setdefault(table, set()).update(columns)
+    needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
+    needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -155,6 +210,9 @@ def _apply_migrations(engine, connection=None):
         add_column('payments','status',"VARCHAR(20) NOT NULL DEFAULT 'approved'")
         add_column('payments','idempotency_key','VARCHAR(100)')
         add_column('chat_sessions','user_id','INTEGER')
+        add_column('chat_sessions', 'memory_scope_hash', 'VARCHAR(64)')
+        add_column('chat_sessions', 'memory_forgotten', 'BOOLEAN NOT NULL DEFAULT false')
+        add_column('chat_messages', 'memory_words', 'TEXT')
         if engine.dialect.name=='sqlite':
             conn.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS ux_payment_idempotency ON payments(idempotency_key)'))
         elif engine.dialect.name=='postgresql':
@@ -413,6 +471,114 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 69, 'Approved receipt links on Books records', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=69)"))
+        # v70 & v71: billable expenses + itemised GST expenses on Books.
+        for table, columns in EXPENSE_BILLABLE_AND_GST_COLUMNS.items():
+            for column, sql_type in columns.items():
+                add_column(table, column, sql_type)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 70, 'Billable Books expenses: client, mark-up, reference and invoice link', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=70)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 71, 'Itemised Books expenses with GST', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=71)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 72, 'Work management: milestones, drawing revisions, RFIs, BOQ progress, leave requests', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=72)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 73, 'Passkeys (WebAuthn): passkeys, challenges, enrolment links', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=73)"))
+        # Base.metadata.create_all adds both chat control tables on fresh installs and upgrades.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 74, 'Chat reply ratings and revision links', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=74)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 75, 'Server-verified figures for chat replies', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=75)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 76, 'Permission-scoped chat memory and forget control', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=76)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 77, 'Per-person chat alert preferences', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=77)"))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 78, 'Redacted user words for chat memory', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=78)"))
+        # Base.metadata.create_all adds the hashed, one-time chat card token table.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 79, 'One-time chat card action tokens and task comments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=79)"))
+        # v80: personal tasks (nullable project_id), task types, planning, review & system fields.
+        _apply_v72_tasks(conn, engine.dialect.name, add_column)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 80, 'Personal tasks, task types, start dates, reviews, subtasks and planning fields', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=80)"))
+        # v81: progressive project setup, invoice-derived budgets, and append-only budget revisions.
+        for column, sql_type in PROGRESSIVE_PROJECT_COLUMNS.items():
+            add_column('projects', column, sql_type)
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_projects_budget_source_invoice_id ON projects(budget_source_invoice_id)'))
+        if 'budget_paise' in {c['name'] for c in inspect(conn).get_columns('projects')}:
+            conn.execute(text(
+                "UPDATE projects SET approved_budget_paise = budget_paise, budget_status = 'approved' "
+                "WHERE approved_budget_paise IS NULL AND (budget_status IS NULL OR budget_status = 'not_decided') AND budget_paise > 0"
+            ))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 81, 'Progressive project setup, invoice-derived budgets, and budget revision history', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=81)"))
+        # v82: extend task_comments with author_name/body/mentions/chain_hash and add task_templates.
+        _json_t = 'JSONB' if engine.dialect.name == 'postgresql' else 'JSON'
+        add_column('task_comments', 'author_name', "VARCHAR(150) DEFAULT ''")
+        add_column('task_comments', 'body', 'TEXT')
+        add_column('task_comments', 'mentions', _json_t)
+        add_column('task_comments', 'chain_hash', 'VARCHAR(64)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 82, 'Per-task discussion comments metadata and reusable stage task templates', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=82)"))
+    if engine.dialect.name == 'sqlite':
+        _sqlite_make_tasks_project_nullable(engine)
+
+
+def _apply_v72_tasks(conn, dialect: str, add_column) -> None:
+    if dialect == 'postgresql':
+        conn.execute(text('ALTER TABLE tasks ALTER COLUMN project_id DROP NOT NULL'))
+    for column, sql_type in _task_panel_columns(dialect).items():
+        add_column('tasks', column, sql_type)
+    conn.execute(text('CREATE INDEX IF NOT EXISTS ix_tasks_created_by_id ON tasks(created_by_id)'))
+
+
+def _sqlite_make_tasks_project_nullable(engine) -> None:
+    """Rebuild SQLite tasks table when project_id is still NOT NULL, preserving every row."""
+    with engine.connect() as probe:
+        info = probe.execute(text('PRAGMA table_info(tasks)')).fetchall()
+    proj_col = next((row for row in info if row[1] == 'project_id'), None)
+    if not proj_col or proj_col[3] == 0:
+        return
+    cols = [row[1] for row in info]
+    col_list = ', '.join(f'"{c}"' for c in cols)
+    from sqlalchemy.schema import CreateTable
+    from .db import Task
+    create_sql = str(CreateTable(Task.__table__).compile(dialect=engine.dialect))
+    temp_create_sql = create_sql.replace('CREATE TABLE tasks', 'CREATE TABLE tasks_v72_new', 1)
+    raw = engine.raw_connection()
+    try:
+        cur = raw.cursor()
+        cur.execute('PRAGMA foreign_keys=OFF')
+        raw.commit()
+        cur.execute('BEGIN')
+        cur.execute('DROP TABLE IF EXISTS tasks_v72_new')
+        cur.execute(temp_create_sql)
+        cur.execute(f'INSERT INTO tasks_v72_new ({col_list}) SELECT {col_list} FROM tasks')
+        cur.execute('DROP TABLE tasks')
+        cur.execute('ALTER TABLE tasks_v72_new RENAME TO tasks')
+        cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_project_id ON tasks (project_id)')
+        cur.execute('CREATE INDEX IF NOT EXISTS ix_tasks_created_by_id ON tasks (created_by_id)')
+        raw.commit()
+        cur.execute('PRAGMA foreign_keys=ON')
+        cur.close()
+    except Exception:
+        raw.rollback()
+        raise
+    finally:
+        raw.close()
 
 
 def _retire_tracker_tables(conn, dialect):

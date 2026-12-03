@@ -51,7 +51,9 @@ services:
       DATABASE_URL: postgresql+psycopg://${STUDIOOS_APP_DB_USER:-studioos}:${STUDIOOS_APP_DB_PASSWORD:-${DB_PASSWORD}}@db:5432/studioos
       STUDIOOS_DB_ROLE: ${STUDIOOS_DB_ROLE:-owner}
       STUDIOOS_ADMIN_USERNAME: ${STUDIOOS_ADMIN_USERNAME:-admin}
-      STUDIOOS_ADMIN_PASSWORD: ${STUDIOOS_ADMIN_PASSWORD:?Set STUDIOOS_ADMIN_PASSWORD in the env file}
+      # Leave the password empty and set STUDIOOS_SETUP_CODE to create the owner account on screen instead.
+      STUDIOOS_ADMIN_PASSWORD: ${STUDIOOS_ADMIN_PASSWORD:-}
+      STUDIOOS_SETUP_CODE: ${STUDIOOS_SETUP_CODE:-}
       STUDIOOS_SECURE_COOKIE: ${STUDIOOS_SECURE_COOKIE:-false}
       STUDIOOS_IDLE_MINUTES: ${STUDIOOS_IDLE_MINUTES:-30}
       STUDIOOS_REQUIRE_ADMIN_2FA: ${STUDIOOS_REQUIRE_ADMIN_2FA:-true}
@@ -75,6 +77,10 @@ services:
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-}
+      STUDIOOS_CHAT_CONVERSATION: ${STUDIOOS_CHAT_CONVERSATION:-false}
+      STUDIOOS_CHAT_CARDS: ${STUDIOOS_CHAT_CARDS:-false}
       STUDIOOS_NAS_ROOT: /mnt/nas/projects
       STUDIOOS_SNAPSHOTS_DIR: /backups/primary/pre-migration
       STUDIOOS_HOOK_LOG_DIR: /backups/primary/hook-logs
@@ -103,6 +109,26 @@ services:
       STUDIOOS_PORTAL_SMTP_FROM: ${STUDIOOS_PORTAL_SMTP_FROM:-}
       STUDIOOS_PORTAL_WEBHOOK_URL: ${STUDIOOS_PORTAL_WEBHOOK_URL:-}
       STUDIOOS_PORTAL_WEBHOOK_TOKEN: ${STUDIOOS_PORTAL_WEBHOOK_TOKEN:-}
+      # Passkey sign-in and passwordless (RUNBOOK.md, "Passkey sign-in"). Passkeys stay off while the two addresses are empty.
+      STUDIOOS_WEBAUTHN_RP_ID: ${STUDIOOS_WEBAUTHN_RP_ID:-}
+      STUDIOOS_WEBAUTHN_ORIGINS: ${STUDIOOS_WEBAUTHN_ORIGINS:-}
+      STUDIOOS_PASSWORDLESS: ${STUDIOOS_PASSWORDLESS:-false}
+      STUDIOOS_PORTAL_PASSWORDLESS: ${STUDIOOS_PORTAL_PASSWORDLESS:-false}
+      # Daily jobs and the studio's time zone (India is 330 minutes ahead of UTC).
+      STUDIOOS_JOBS_HOUR: ${STUDIOOS_JOBS_HOUR:-7}
+      STUDIOOS_TZ_OFFSET_MINUTES: ${STUDIOOS_TZ_OFFSET_MINUTES:-330}
+      # Email out, email in and WhatsApp (all off while empty). Secrets stay in the env file only.
+      STUDIOOS_SMTP_HOST: ${STUDIOOS_SMTP_HOST:-}
+      STUDIOOS_SMTP_PORT: ${STUDIOOS_SMTP_PORT:-587}
+      STUDIOOS_SMTP_USER: ${STUDIOOS_SMTP_USER:-}
+      STUDIOOS_SMTP_PASSWORD: ${STUDIOOS_SMTP_PASSWORD:-}
+      STUDIOOS_SMTP_FROM: ${STUDIOOS_SMTP_FROM:-}
+      STUDIOOS_IMAP_HOST: ${STUDIOOS_IMAP_HOST:-}
+      STUDIOOS_IMAP_USER: ${STUDIOOS_IMAP_USER:-}
+      STUDIOOS_IMAP_PASSWORD: ${STUDIOOS_IMAP_PASSWORD:-}
+      STUDIOOS_IMAP_FOLDER: ${STUDIOOS_IMAP_FOLDER:-INBOX}
+      STUDIOOS_WHATSAPP_APP_SECRET: ${STUDIOOS_WHATSAPP_APP_SECRET:-}
+      STUDIOOS_WHATSAPP_VERIFY_TOKEN: ${STUDIOOS_WHATSAPP_VERIFY_TOKEN:-}
       TZ: Asia/Kolkata
     volumes: &app_volumes
       # Read-only: StudioOS indexes file names only and can never change your NAS files.
@@ -147,6 +173,34 @@ services:
       STUDIOOS_MCP_ALLOWED_ORIGINS: ${STUDIOOS_MCP_ALLOWED_ORIGINS:-}
       STUDIOOS_MCP_MAX_PER_MINUTE: ${STUDIOOS_MCP_MAX_PER_MINUTE:-60}
       STUDIOOS_PUBLIC_HOST: ${STUDIOOS_PUBLIC_HOST:-}
+      TZ: Asia/Kolkata
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Website enquiry form: the listener the public website posts to. It has one route (POST /enquiry), does nothing until
+  # STUDIOOS_ENQUIRY_ENABLED=true, and only ever creates a quarantined inbox item. See RUNBOOK.md, "Website enquiry form".
+  enquiry:
+    logging: *bounded_logs
+    image: studioos-app:${STUDIOOS_VERSION}
+    command: ["uvicorn", "studioos.enquiry_listener:app", "--host", "0.0.0.0", "--port", "8005", "--no-proxy-headers"]
+    ports:
+      - "127.0.0.1:${STUDIOOS_ENQUIRY_PORT:-8005}:8005"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      STUDIOOS_ENV: ${STUDIOOS_ENV:?Set STUDIOOS_ENV to production or test}
+      DATABASE_URL: postgresql+psycopg://${STUDIOOS_APP_DB_USER:-studioos}:${STUDIOOS_APP_DB_PASSWORD:-${DB_PASSWORD}}@db:5432/studioos
+      STUDIOOS_DB_ROLE: ${STUDIOOS_DB_ROLE:-owner}
+      STUDIOOS_TRUSTED_PROXIES: ${STUDIOOS_TRUSTED_PROXIES:-}
+      STUDIOOS_ENQUIRY_ENABLED: ${STUDIOOS_ENQUIRY_ENABLED:-false}
+      STUDIOOS_ENQUIRY_ORIGINS: ${STUDIOOS_ENQUIRY_ORIGINS:-}
+      STUDIOOS_ENQUIRY_THANKS_URL: ${STUDIOOS_ENQUIRY_THANKS_URL:-}
+      STUDIOOS_ENQUIRY_PEPPER: ${STUDIOOS_ENQUIRY_PEPPER:-}
+      STUDIOOS_ENQUIRY_TURNSTILE_SECRET: ${STUDIOOS_ENQUIRY_TURNSTILE_SECRET:-}
+      STUDIOOS_ENQUIRY_PER_IP_HOUR: ${STUDIOOS_ENQUIRY_PER_IP_HOUR:-5}
+      STUDIOOS_ENQUIRY_PER_DAY: ${STUDIOOS_ENQUIRY_PER_DAY:-200}
       TZ: Asia/Kolkata
     depends_on:
       app:

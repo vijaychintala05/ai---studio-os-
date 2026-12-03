@@ -25,12 +25,16 @@ from .staff_reimbursements import PAYMENT_FIELDS
 from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
 from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLAccount,TicketRecordLink,TicketRecordEvent,
-    Config,Project,ProjectParty,Task,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
+    Config,Project,ProjectParty,Task,TaskComment,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
     ChatMessage,NewTypeInbox,SchemaDesign,RecordType,User,add_audit,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
-from . import project_parties
+from . import project_membership, project_parties
 from . import form_fields
+from . import project_budget
+from . import task_panel
+from . import task_controls
+from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
@@ -51,21 +55,27 @@ FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bil
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
-ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|{DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
-            'create_task','update_task','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
-            'site_update','generic_record','suggest_schema','propose_data_type'} | form_fields.OWNER_ONLY_TYPES
+ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+            'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
+            'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
+ project_membership.TYPE: project_membership.FIELDS,
  form_fields.RULE_TYPE: form_fields.RULE_FIELDS,
  form_fields.PERSON_VALUES_TYPE: {'user_id', 'custom'},
- 'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom'} | set(form_fields.PROJECT_FIELDS),
- 'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id'},
+ **project_budget.PROJECT_BUDGET_FIELDS,
+ task_controls.TASK_CONTROLS_TYPE: {'task_code_prefix','default_view','working_days','personal_task_auto_approve','evidence_required_for_review','evidence_required_types','allow_direct_progress_move','default_checklists'},
+ task_controls.TASK_TEMPLATE_CREATE_TYPE: {'name','stage','task_type','title','description','priority','review_requirement','checklist','due_offset_days'},
+ task_controls.TASK_TEMPLATE_DELETE_TYPE: {'template_id','id'},
+ 'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom','service_type','cost_centre','contract_value_paise','contract_status','budget_status'} | set(form_fields.PROJECT_FIELDS),
+ 'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','service_type','cost_centre','contract_value_paise','contract_status','budget_status','project_type','manager','end_date','description'},
  'create_client':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
- 'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS),
- 'update_task':{'id','project','title','assignee','due_date','progress','status'},
+ 'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS) | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'update_task':{'id','project','title','assignee','due_date','progress','status','add_time_minutes'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'task_comment':{'id','project','note'},
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
  'update_cost':{'id','project','kind','title','vendor','amount_paise'},
  'reverse_saved_ticket':{'original_ticket_id','reason','expected_digest'},
@@ -159,7 +169,7 @@ def policy(db:Session):
     if x:
         try:stored=json.loads(x.value)
         except (ValueError,TypeError):pass
-    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type') or t in form_fields.OWNER_ONLY_TYPES or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
+    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE,project_membership.TYPE) or t in form_fields.OWNER_ONLY_TYPES or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
     return {**rules, **dict.fromkeys(project_parties.FIELDS, ['admin', 'manager'])}
 
 # v0.10.0: a type may let managers (or accounts) approve its records and links; types, links
@@ -265,6 +275,21 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     if db.info.get('auto_approve_view') and item_type in VIEW_TYPES and item is not None:   # a server-side automatic approval of a person's own personal view
         from .viewspec_rules import auto_eligible_item
         return auto_eligible_item(db,item)
+    if item_type in ('create_task', 'update_task') and item is not None and user_id is not None:
+        data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
+        if task_panel.is_personal_task_data(data):
+            tid = item.get('ticket_id') if isinstance(item, dict) else getattr(item, 'ticket_id', None)
+            ticket = db.get(ApprovalTicket, tid) if tid else None
+            if ticket and ticket.submitter_id == user_id and task_controls.personal_task_can_self_approve(db, role):
+                return True
+        elif item_type == 'update_task' and isinstance(data, dict) and type(data.get('id')) is int:
+            existing = db.get(Task, data['id'])
+            if existing and existing.project_id is None and existing.created_by_id == user_id and task_controls.personal_task_can_self_approve(db, role):
+                return True
+            if existing and role in ('manager', 'architect', 'site_engineer') and task_controls.get_controls(db).get('allow_direct_progress_move', True):
+                non_status = set(data.keys()) - {'id', 'project', 'title', 'status', 'progress'}
+                if not non_status and data.get('status') in ('open', 'in_progress', 'blocked'):
+                    return True
     if role in policy(db).get(item_type,[]):return True
     if role=='manager' and item_type in LIMITED_MONEY_TYPES and item is not None:   # v0.25: owner-granted limit; off unless the owner sets one
         data=item.get('after') if isinstance(item,dict) else getattr(item,'after_data',None)
@@ -356,6 +381,15 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
     if not ticket.summary:ticket.summary=(first.content if first else 'Conversation proposal')[:500]
     before=snapshot_for_edit(db,intent,data)
     flags=review_flags(db,intent,data) if intent not in CHART_TYPES else []
+    if intent in ('finance_expense', 'finance_po', 'finance_bill', 'finance_direct_bill', 'record_cost'):
+        pid = data.get('project_id')
+        if pid is None and data.get('project'):
+            proj = _find_project(db, data.get('project'))
+            pid = proj.id if proj else None
+        if isinstance(pid, int):
+            rem = project_budget.no_budget_reminder(db, pid)
+            if rem:
+                flags.append(rem)
     if before is None and intent.startswith('update_'):flags.append('MISSING: verified existing record ID')
     if provider=='demo':flags.append('Offline interpreter: limited language recognition')
     if intent in ('suggest_schema','propose_data_type'):flags.append('Schema suggestion only; ADMIN approval required; no DDL')
@@ -389,10 +423,27 @@ def payment_request_key(item):
 def validate_item(db:Session,item):
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
+    if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:
+        return project_budget.validate_budget_from_invoice(db, item.after_data or {})
+    if item.item_type == project_budget.PROJECT_CONTROLS_TYPE:
+        return project_budget.validate_controls(item.after_data or {})
+    if item.item_type == task_controls.TASK_CONTROLS_TYPE:
+        return task_controls.validate_controls(item.after_data or {})
+    if item.item_type == task_controls.TASK_TEMPLATE_CREATE_TYPE:
+        return task_controls.validate_template(item.after_data or {})
+    if item.item_type == task_controls.TASK_TEMPLATE_DELETE_TYPE:
+        tid = (item.after_data or {}).get('template_id') or (item.after_data or {}).get('id')
+        if not isinstance(tid, int):
+            raise ValueError('template_id is required')
+        return {'template_id': tid}
+    if item.item_type in FINANCE_TYPES:
+        project_budget.check_invoice_only_payment(db, item.item_type, item.after_data or {})
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.validate_rule(db, item.after_data or {})
     if item.item_type == form_fields.PERSON_VALUES_TYPE:
         return form_fields.validate_person_values(db, item.after_data or {})
+    if item.item_type == project_membership.TYPE:
+        return project_membership.validate(db, item)
     if item.item_type in project_parties.FIELDS:
         return project_parties.validate(db, item.item_type, item.after_data or {})
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS:
@@ -561,8 +612,12 @@ def validate_item(db:Session,item):
                                                                    for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))):
             raise ValueError('Another project already has this name')   # v0.9.4 (review M4)
         _valid_phone(d.get('client_phone'))
-        amount=d.get('amount_paise',0)
-        if not isinstance(amount,int) or isinstance(amount,bool) or amount<0:raise ValueError('Invalid budget')
+        amount=d.get('amount_paise')
+        if amount is not None and (not isinstance(amount,int) or isinstance(amount,bool) or amount<0):raise ValueError('Invalid budget')
+        if d.get('contract_value_paise') is not None and (not isinstance(d['contract_value_paise'], int) or isinstance(d['contract_value_paise'], bool) or d['contract_value_paise'] < 0):
+            raise ValueError('Invalid client contract value')
+        if d.get('contract_status') and d['contract_status'] not in project_budget.CONTRACT_STATUSES:
+            raise ValueError('Choose a valid contract status (not_decided, estimated, finalised)')
         if kind=='update_project' and not item.before_data:raise ValueError('Existing project ID required')
         project = db.get(Project, d['id']) if kind == 'update_project' else None
         validate_project_links(db, d, project)
@@ -598,8 +653,12 @@ def validate_item(db:Session,item):
         if len(bmask) > 4 and bmask.isdigit():
             raise ValueError('Do not store full bank account numbers; use a masked value like XXXX1234')
     elif kind in ('create_task','update_task','site_update'):
+        project = None
         if kind.startswith('update_'):
             if not item.before_data:raise ValueError('Referenced task not found')
+        elif kind=='create_task' and task_panel.is_personal_task_data(d):
+            if d.get('project') not in (None, ''):
+                raise ValueError('Personal tasks cannot be linked to a project.')
         else:
             project=_find_project(db,d.get('project'))
             if not project:
@@ -610,10 +669,26 @@ def validate_item(db:Session,item):
             if kind == 'create_task':
                 form_fields.details(d, form_fields.TASK_FIELDS)
                 form_fields.checked_custom_values(db, 'task', d)
-            if not isinstance(d.get('title'),str) or len(d['title'].strip())<2:raise ValueError('Task title required')
+                if not isinstance(d.get('title'),str) or len(d['title'].strip())<2:raise ValueError('Task title required')
+                task_panel.validate_task_data(db, d, is_update=False, project_id=project.id if project else None)
+            else:
+                existing = db.get(Task, d['id']) if type(d.get('id')) is int else None
+                if not existing or existing.deleted_at:
+                    raise ValueError('Referenced task not found')
+                if 'title' in d and (not isinstance(d.get('title'),str) or len(d['title'].strip())<2):
+                    raise ValueError('Task title required')
+                task_panel.validate_task_data(db, d, is_update=True, existing_task=existing)
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
             if not isinstance(d.get('note'),str) or len(d['note'].strip())<2:raise ValueError('Site note required')
+    elif kind == 'task_comment':
+        task = db.get(Task, d['id']) if type(d.get('id')) is int else None
+        project = _find_project(db, d.get('project'))
+        note = d.get('note')
+        if not task or task.deleted_at or not project or task.project_id != project.id:
+            raise ValueError('Choose an available task.')
+        if not isinstance(note, str) or not 1 <= len(note.strip()) <= 1000:
+            raise ValueError('Enter a comment of up to 1,000 characters.')
     elif kind=='generic_record':
         if not isinstance(d.get('record_type'),str) or len(d['record_type'])<2:raise ValueError('Record type required')
         if not isinstance(d.get('data'),dict):raise ValueError('Record fields required')
@@ -644,10 +719,31 @@ def validate_item(db:Session,item):
 def apply_item(db:Session,item,actor):
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
+    if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:
+        return project_budget.apply_budget_from_invoice(db, item, actor)
+    if item.item_type == project_budget.PROJECT_CONTROLS_TYPE:
+        return project_budget.apply_controls(db, item, actor)
+    if item.item_type == task_controls.TASK_CONTROLS_TYPE:
+        task_controls.apply_controls(db, item.after_data or {}, actor=actor)
+        return {'type': 'task_controls', 'id': 0, 'item_id': item.id}
+    if item.item_type == task_controls.TASK_TEMPLATE_CREATE_TYPE:
+        t = db.get(ApprovalTicket, item.ticket_id)
+        tpl = task_controls.apply_template_create(db, item.after_data or {}, user_id=t.submitter_id if t else None)
+        add_audit(db, 'ticket_commit', 'task_template', tpl.id, f'Ticket #{item.ticket_id}, item #{item.id}: {item.item_type}', actor=actor)
+        return {'type': 'task_template', 'id': tpl.id, 'item_id': item.id}
+    if item.item_type == task_controls.TASK_TEMPLATE_DELETE_TYPE:
+        tpl = task_controls.apply_template_delete(db, item.after_data or {})
+        add_audit(db, 'ticket_commit', 'task_template', tpl.id, f'Ticket #{item.ticket_id}, item #{item.id}: {item.item_type}', actor=actor)
+        return {'type': 'task_template', 'id': tpl.id, 'item_id': item.id}
+    if item.item_type in FINANCE_TYPES:
+        project_budget.check_invoice_only_payment(db, item.item_type, item.after_data or {})
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.apply_rule(db, item, actor)
     if item.item_type == form_fields.PERSON_VALUES_TYPE:
         return form_fields.apply_person_values(db, item, actor)
+    if item.item_type == project_membership.TYPE:
+        validate_item(db, item)
+        return project_membership.apply(db, item, actor)
     if item.item_type in project_parties.FIELDS:
         return project_parties.apply(db, item, actor)
     if item.item_type in WORK_TYPES:
@@ -696,10 +792,25 @@ def apply_item(db:Session,item,actor):
     if typ=='create_project':
         client = client_record(db, d['client_id']) if d.get('client_id') is not None else None
         details = {'start_date': '', **form_fields.details(d, form_fields.PROJECT_FIELDS)}
+        if not details.get('project_code'):
+            auto_code, auto_cc = project_budget.next_project_code(db)
+            details['project_code'] = auto_code
+        else:
+            auto_cc = f"CC-{details['project_code']}"
+        raw_amt = d.get('amount_paise')
+        explicit_undecided = d.get('budget_status') == 'not_decided' or raw_amt is None
+        approved_amt = None if explicit_undecided else int(raw_amt)
+        b_status = 'not_decided' if approved_amt is None else (d.get('budget_status') or 'approved')
+        c_val = d.get('contract_value_paise')
+        c_status = d.get('contract_status') or ('estimated' if c_val is not None else 'not_decided')
         obj=Project(name=d['name'].strip(),client=client.name if client else d.get('client',''),
           client_id=client.id if client else None,company_id=d.get('company_id'),
           client_phone=d.get('client_phone',''),location=d.get('location',''),
-          budget_paise=d.get('amount_paise') or 0,stage=d.get('stage','Planning'), **details)
+          budget_paise=approved_amt or 0, approved_budget_paise=approved_amt, budget_status=b_status,
+          contract_value_paise=c_val, contract_status=c_status,
+          service_type=(d.get('service_type') or '').strip()[:60] or None,
+          cost_centre=(d.get('cost_centre') or auto_cc).strip()[:40],
+          stage=d.get('stage') or project_budget.get_controls(db).get('default_project_stage', 'Enquiry'), **details)
         db.add(obj)
         # New named client becomes a separately linked, reversible party record.
         if 'client_id' not in d and d.get('client'):
@@ -741,17 +852,125 @@ def apply_item(db:Session,item,actor):
         for k,v in d.items():
             if k!='id':setattr(obj,k,v)
     elif typ=='create_task':
-        project=_find_project(db,d.get('project'))
-        if not project:raise ValueError('Project order not yet resolved; reorder ticket items')
-        obj=Task(project_id=project.id,title=d['title'].strip(),assignee=d.get('assignee',''),
-                 due_date=d.get('due_date',''),progress=d.get('progress') or 0,
-                 **form_fields.details(d, form_fields.TASK_FIELDS));db.add(obj)
+        personal = task_panel.is_personal_task_data(d)
+        project = None if personal else _find_project(db, d.get('project'))
+        if not personal and not project:
+            raise ValueError('Project order not yet resolved; reorder ticket items')
+        clean = task_panel.validate_task_data(db, d, is_update=False, project_id=project.id if project else None)
+        ticket = db.get(ApprovalTicket, item.ticket_id)
+        details = form_fields.details(d, form_fields.TASK_FIELDS)
+        status_val = str(d.get('status') or 'open').strip().lower() or 'open'
+        obj = Task(
+            project_id=None if personal else project.id,
+            title=d['title'].strip(),
+            assignee=str(d.get('assignee') or '').strip(),
+            due_date=clean['due_date'],
+            start_date=clean['start_date'] or details.get('start_date') or None,
+            priority=clean['priority'] or details.get('priority') or 'Medium',
+            description=details.get('description') if 'description' in details else (str(d['description']).strip() if d.get('description') else None),
+            status=status_val,
+            progress=d.get('progress') or (100 if status_val in CLOSED_TASK_STATUSES else 0),
+            task_type=clean['task_type'],
+            visibility=clean['visibility'],
+            created_by_id=ticket.submitter_id if ticket else None,
+            collaborators=clean['collaborators'] or [],
+            estimated_minutes=clean['estimated_minutes'],
+            checklist=clean['checklist'] or [],
+            review_requirement=clean['review_requirement'],
+            reviewer=clean['reviewer'],
+            client_reviewer=clean['client_reviewer'],
+            review_stage=str(d.get('review_stage') or ''),
+            review_history=list(d.get('review_history') or []),
+            attachments=clean['attachments'] or [],
+            links=clean['links'] or [],
+            tags=clean['tags'] or [],
+            recurrence=clean['recurrence'],
+            reminders=clean['reminders'] or [],
+            type_fields=clean['type_fields'] or {},
+            branch=str(d.get('branch') or '').strip()[:100],
+            revision_no=1,
+            updated_at=now(),
+            completed_at=now() if status_val in CLOSED_TASK_STATUSES else None,
+        )
+        db.add(obj)
+        db.flush()
+        task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=True)
     elif typ=='update_task':
         obj=db.get(Task,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Task no longer exists')
+        was_done = obj.status in CLOSED_TASK_STATUSES
+        clean = task_panel.validate_task_data(db, d, is_update=True, existing_task=obj)
+        non_columns = {'id', 'project', 'stage_id', 'subtasks', 'dependencies', 'add_time_minutes'}
         for k,v in d.items():
-            if k in ('id','project'):continue
-            setattr(obj,k,v)
+            if k in non_columns:continue
+            if k in ('start_date', 'due_date', 'task_type', 'visibility', 'priority',
+                     'review_requirement', 'reviewer', 'client_reviewer',
+                     'collaborators', 'tags', 'links', 'attachments', 'checklist',
+                     'recurrence', 'reminders', 'type_fields', 'estimated_minutes'):
+                val = clean.get(k)
+                if k == 'start_date':
+                    setattr(obj, k, val or None)
+                elif k in ('due_date', 'reviewer', 'client_reviewer'):
+                    setattr(obj, k, val or '')
+                elif val is not None or k in ('recurrence', 'estimated_minutes'):
+                    setattr(obj, k, val)
+            else:
+                setattr(obj,k,v)
+        obj.revision_no = (obj.revision_no or 1) + 1
+        obj.updated_at = now()
+        if obj.status in CLOSED_TASK_STATUSES and obj.completed_at is None:
+            obj.completed_at = now()
+        add_mins = d.get('add_time_minutes')
+        if isinstance(add_mins, int) and not isinstance(add_mins, bool) and add_mins > 0:
+            from .time_models import TimeEntry
+            tkt = db.get(ApprovalTicket, item.ticket_id)
+            uid = tkt.submitter_id if (tkt and tkt.submitter_id) else obj.created_by_id
+            if uid is not None:
+                db.add(TimeEntry(
+                    user_id=uid,
+                    task_id=obj.id,
+                    work_date=now().date().isoformat(),
+                    minutes=min(add_mins, 24 * 60),
+                    note=f'Logged on {obj.title[:120]}',
+                    status='approved',
+                ))
+        task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=False)
+        if not was_done and obj.status in CLOSED_TASK_STATUSES and obj.recurrence:
+            ctl = task_controls.get_controls(db)
+            nxt = task_controls.next_occurrence_dates(obj, ctl.get('working_days'))
+            if nxt:
+                nxt_start, nxt_due = nxt
+                db.add(Task(
+                    project_id=obj.project_id,
+                    title=obj.title,
+                    description=obj.description,
+                    assignee=obj.assignee,
+                    start_date=nxt_start,
+                    due_date=nxt_due or '',
+                    status='open',
+                    progress=0,
+                    priority=obj.priority,
+                    task_type=obj.task_type,
+                    visibility=obj.visibility,
+                    created_by_id=obj.created_by_id,
+                    collaborators=list(obj.collaborators or []),
+                    estimated_minutes=obj.estimated_minutes,
+                    checklist=[{'text': (c.get('text') if isinstance(c, dict) else str(c)), 'done': False} for c in (obj.checklist or [])],
+                    review_requirement=obj.review_requirement,
+                    reviewer=obj.reviewer,
+                    client_reviewer=obj.client_reviewer,
+                    tags=list(obj.tags or []),
+                    recurrence=dict(obj.recurrence),
+                    reminders=list(obj.reminders or []),
+                    type_fields=dict(obj.type_fields or {}),
+                    revision_no=1,
+                    updated_at=now(),
+                ))
+                db.flush()
+    elif typ == 'task_comment':
+        submitter = db.get(ApprovalTicket, item.ticket_id).submitter_id
+        obj = TaskComment(task_id=d['id'], author_id=submitter, note=d['note'].strip())
+        db.add(obj)
     elif typ=='site_update':
         p=_find_project(db,d['project']);obj=SiteReport(project_id=p.id,note=d['note'],report_date=d.get('date') or '');db.add(obj)
     elif typ=='generic_record':
@@ -789,12 +1008,12 @@ def apply_item(db:Session,item,actor):
     db.flush()
     entity={'create_project':'project','update_project':'project','create_task':'task','update_task':'task',
       'create_client':'party','update_client':'party','create_vendor':'party','update_vendor':'party',
-      'record_cost':'cost','update_cost':'cost','record_payment':'payment','site_update':'site_report',
+      'record_cost':'cost','update_cost':'cost','record_payment':'payment','site_update':'site_report','task_comment':'task_comment',
       'generic_record':'flexible_record','suggest_schema':'schema_suggestion',
       'propose_data_type':'schema_design'}[typ]
     if form := form_fields.TICKET_FORMS.get(typ):
         form_fields.save_custom_values(db, form, obj.id, form_fields.checked_custom_values(db, form, d))
-    if typ.startswith('create_') or typ in ('record_cost','record_payment','site_update','generic_record','suggest_schema','propose_data_type'):
+    if typ.startswith('create_') or typ in ('record_cost','record_payment','task_comment','site_update','generic_record','suggest_schema','propose_data_type'):
         db.add(TicketRecordLink(ticket_id=item.ticket_id,item_id=item.id,entity_type=entity,entity_id=obj.id))
     db.add(TicketRecordEvent(ticket_id=item.ticket_id,item_id=item.id,entity_type=entity,entity_id=obj.id,
                operation='update' if typ.startswith('update_') else 'create'))
@@ -835,7 +1054,13 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             return list(dict.fromkeys((item.flags or []) + warnings))
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_expense':
             parser_flags = [flag for flag in (item.flags or []) if flag in ('low_confidence', 'ambiguous_project')]
-            return parser_flags + review_flags(db, item.item_type, item.after_data or {})
+            out_flags = parser_flags + review_flags(db, item.item_type, item.after_data or {})
+            pid = (item.after_data or {}).get('project_id')
+            if isinstance(pid, int):
+                rem = project_budget.no_budget_reminder(db, pid)
+                if rem and rem not in out_flags:
+                    out_flags.append(rem)
+            return out_flags
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)
@@ -848,6 +1073,8 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             person = db.get(User, ident) if type(ident) is int else None
             labels = {field['name']: field['label'] for field in form_fields.form_specs(db)['person']['fields'] if field.get('custom')}
             return {'person_fields': labels, 'display_values': {'user_id': person.display_name if person else None}}
+        if item.item_type == project_membership.TYPE:
+            return {'display_values': project_membership.display_values(db, data)}
         if item.item_type in TRANSFER_JOURNAL_TYPES:
             return {'display_values': tj_display(db, data)}
         if item.item_type in DIRECT_BILL_TYPES:

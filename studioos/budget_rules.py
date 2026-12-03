@@ -18,7 +18,7 @@ BUDGET_FIELDS = {'budget_set': {'project_id', 'scope', 'ref_id', 'amount_paise'}
 ROLES = {'budget_set': ('admin', 'manager'), 'budget_retire': ('admin', 'manager'), 'budget_ack': ('admin', 'manager'),
          'budget_setting': ('admin',)}
 MODE_KEY = 'budget_breach_mode'
-READ_ROLES = ('admin', 'manager', 'accounts')       # a site engineer never sees a budget or a cost
+from .roles import MONEY_READ_ROLES as READ_ROLES       # a site engineer never sees a budget or a cost
 
 
 def breach_mode(db):
@@ -110,7 +110,7 @@ def check_time_approval(db, entry, cost_paise):
     if breach_mode(db) != 'block' or not entry.task_id or not cost_paise:
         return
     task = db.get(Task, entry.task_id)
-    if not task:
+    if not task or task.project_id is None:
         return
     act = actuals(db, task.project_id)
     stage_id = _stage_of(db).get(task.id)

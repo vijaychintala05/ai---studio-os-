@@ -67,8 +67,9 @@ class TokenIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     scope: str = Field(default='read', pattern='^(read|read_draft)$')
     days: int = Field(default=90, ge=1, le=365)
-    password: str = Field(min_length=1, max_length=200)
+    password: str = Field(default='', max_length=200)
     code: str | None = Field(default=None,min_length=6,max_length=40)
+    passkey: dict | None = None   # a fresh passkey answer instead of password and code
 
 
 def _token_out(t: ConnectorToken, owner: str | None = None) -> dict:
@@ -103,7 +104,7 @@ def create_token(v: TokenIn, request: Request, user: User = Depends(current_user
         raise HTTPException(403, 'Finish two-factor setup first')
     if v.scope == 'read_draft' and me.role == 'viewer':
         raise HTTPException(403, 'Viewers can only create read-only keys')
-    confirm_sensitive_action(db,me,request,v.password,v.code)
+    confirm_sensitive_action(db,me,request,v.password,v.code,v.passkey)
     active = db.scalar(select(func.count()).select_from(ConnectorToken).where(
         ConnectorToken.user_id == me.id, ConnectorToken.revoked_at.is_(None), ConnectorToken.expires_at > now())) or 0
     if active >= 5:
@@ -312,8 +313,10 @@ async def mcp_post(request: Request):
 def _visible(db, user):
     from .access import visible_project_ids
     allowed = visible_project_ids(db, user)
-    return allowed, [p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)).all()
-                     if allowed is None or p.id in allowed]
+    stmt = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)
+    if allowed is not None:
+        stmt = stmt.where(Project.id.in_(allowed))
+    return allowed, db.scalars(stmt).all()
 
 
 def _project(db, user, name):
@@ -458,12 +461,12 @@ def t_search_documents(db, user, args):
     if not words:
         raise P.ToolError('Give a word to search for, like "kitchen elevation"')
     q = select(Document).order_by(Document.id.desc())
+    if allowed is not None:
+        q = q.where(Document.project_id.in_(allowed))
     if args.get('project'):
         q = q.where(Document.project_id == _project(db, user, args['project']).id)
     found = []
     for d in db.scalars(q.limit(5000)).all():
-        if allowed is not None and d.project_id not in allowed:
-            continue
         hay = (d.name + ' ' + d.relative_path).casefold()
         if all(w in hay for w in words):
             found.append({'name': d.name, 'path': d.relative_path, 'project': names.get(d.project_id), 'type': d.doc_type,

@@ -90,9 +90,7 @@ def local_today() -> date:
         return datetime.now(timezone.utc).date()
 
 
-def inr(paise) -> str:
-    from .chat_ux import inr as _inr
-    return _inr(paise)
+from .money_format import inr   # the one rupee formatter
 
 
 # ------------------------------------------------------------------ standards (data files)

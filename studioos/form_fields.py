@@ -7,27 +7,10 @@ from sqlalchemy import select
 from .db import CustomFieldValue, FieldRule, User, add_audit
 
 
-PROJECT_FIELDS = {
-    'start_date': ('Start date', 'date', 30),
-    'end_date': ('Target end date', 'date', 30),
-    'project_code': ('Project code', 'text', 40),
-    'project_type': ('Project type', 'text', 60),
-    'manager': ('Project manager', 'text', 150),
-    'description': ('Description', 'textarea', 2000),
-}
-TASK_FIELDS = {
-    'priority': ('Priority', 'select', 20),
-    'start_date': ('Start date', 'date', 30),
-    'description': ('Description', 'textarea', 2000),
-}
-PERSON_FIELDS = {
-    'email': ('Email', 'email', 200),
-    'phone': ('Phone', 'tel', 20),
-    'designation': ('Designation', 'text', 100),
-    'department': ('Department', 'text', 100),
-    'joining_date': ('Joining date', 'date', 30),
-}
+from .form_field_defs import PERSON_FIELDS, PROJECT_FIELDS, TASK_FIELDS   # the one definition of the form columns
+
 PRIORITIES = ('Low', 'Medium', 'High', 'Urgent')
+_ACCEPTED_PRIORITIES = PRIORITIES + ('Critical',)
 PROJECT_TYPES = ('Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other')
 RULE_TYPE = 'field_rule_change'
 RULE_FIELDS = {'form', 'field', 'label', 'required', 'add'}
@@ -59,12 +42,14 @@ _CORE_FIELDS = {
 
 
 def form_specs(db):
+    from .security import passwordless
     """Define controls once for typed forms and the review editor."""
     choices = {'project_type': PROJECT_TYPES, 'priority': PRIORITIES}
     result = {}
     for form, fields in _FORMS.items():
         core = [{'name': name, 'label': label, 'type': kind, 'required': required, 'locked': required}
-                for name, label, kind, required in _CORE_FIELDS[form]]
+                for name, label, kind, required in _CORE_FIELDS[form]
+                if not (name == 'password' and passwordless())]   # passwords off: a one-time sign-in link is made instead
         extras = []
         for name, (label, kind, length) in fields.items():
             field = {'name': name, 'label': label, 'type': kind, 'maxlength': length,
@@ -107,7 +92,7 @@ def details(data, fields):
                     raise ValueError()
             except ValueError:
                 raise ValueError(f'{label} must be a valid calendar date.') from None
-        elif kind == 'select' and key == 'priority' and value not in PRIORITIES:
+        elif kind == 'select' and key == 'priority' and value not in _ACCEPTED_PRIORITIES:
             raise ValueError('Choose a valid task priority.')
         elif kind == 'email' and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
             raise ValueError('Enter a valid email address.')
@@ -203,7 +188,10 @@ def checked_custom_values(db, form, data):
         if value.strip():
             clean[key] = value.strip()
     missing = []
+    is_personal_task = form == 'task' and str(data.get('task_type') or '').strip().lower() == 'personal'
     for field in fields:
+        if is_personal_task and field['name'] == 'project_id':
+            continue
         key = 'project' if field['name'] == 'project_id' else field['name']
         value = clean.get(key) if field.get('custom') else data.get(key)
         if field['required'] and (value is None or (isinstance(value, str) and not value.strip())):
@@ -256,3 +244,26 @@ def person_values(db):
     for row in rows:
         values.setdefault(row.record_id, []).append({'name': row.field, 'label': field_labels[row.field], 'value': row.value})
     return values
+
+def custom_labels(db, form):
+    """The active extra fields on a form, as (name, label) pairs in form order."""
+    return [(field['name'], field['label']) for field in form_specs(db)[form]['fields'] if field.get('custom')]
+
+
+def custom_values(db, form, record_ids):
+    """Saved extra-field values for these records: {record_id: [{'name', 'label', 'value'}]}, blanks and retired fields left out.
+
+    One reader for every screen, API and chat answer, so a value shows up everywhere or nowhere."""
+    ids = [record_id for record_id in record_ids if type(record_id) is int]
+    labels = dict(custom_labels(db, form))
+    if not ids or not labels:
+        return {}
+    saved = {}
+    for row in db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == form, CustomFieldValue.record_id.in_(ids),
+    ).order_by(CustomFieldValue.id)):
+        if row.field in labels and (row.value or '').strip():
+            saved.setdefault(row.record_id, {})[row.field] = row.value
+    return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
+                        for name in labels if name in values]
+            for record_id, values in saved.items()}

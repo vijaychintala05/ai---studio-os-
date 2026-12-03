@@ -64,7 +64,13 @@ safekeeping drill --file "$BACKUP_FILE" > "$upgrade_work/drill.json" || fail "Re
 
 say "3/5 Preparing the exact image for version $NEW"
 install -m 0600 -- "$ENVFILE" "$ENVFILE.before-$NEW"
-if [[ "$TARGET" == test ]]; then
+if [[ "$TARGET" == test && "${STUDIOOS_UPDATE_SOURCE:-build}" == registry ]]; then
+  # One-click update (ops/update.sh): use the PUBLISHED image for this release, proven to come from these exact files.
+  # The live run below then uses this same local image, exactly as when the image is built here.
+  source ops/_registry.sh
+  registry_prepare_image "$NEW"
+  RELEASE_IMAGE=$(release_image_id) || fail "The downloaded image could not be identified. Nothing was changed."
+elif [[ "$TARGET" == test ]]; then
   build_ca=$(env_value STUDIOOS_BUILD_CA_FILE || true)
   build_ca=${build_ca:-/dev/null}
   [[ -r "$build_ca" ]] || fail "The public build CA file cannot be read. Nothing was changed."

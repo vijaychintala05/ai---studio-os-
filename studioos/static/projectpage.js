@@ -22,8 +22,15 @@ async function ppLoad(id) {
 
 function ppSection(key, d) {
   if (key === 'tasks') {
+    const canDelete = ['admin', 'manager'].includes(state.user?.role);
+    const canAct = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const list = d.all_items || d.items || [];
+    const summary = `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>`;
+    if (typeof tpRenderTaskViews === 'function') {
+      return summary + tpRenderTaskViews(list, {context: 'project', projectId: state.pp.id, canAct, canDelete});
+    }
     const rows = d.items.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.assignee || '—')}</td><td>${esc(t.due || '—')}</td><td>${t.overdue ? pill('Overdue', 'critical') : pill(t.status, 'gray')}</td></tr>`).join('');
-    return `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>` +
+    return summary +
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Who</th><th>Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('☑', 'No tasks yet', 'Tasks added to this project appear here.'));
   }
   if (key === 'snags') {
@@ -37,8 +44,29 @@ function ppSection(key, d) {
     return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(r.date)}</strong> ${esc(r.note)}</li>`).join('')}</ul>` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
-    const base = `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(ppRs(d.budget_paise))}</div><div class="v-tile-label">Contract value</div></div>` +
-      `<div class="v-tile"><div class="v-tile-value">${esc(ppRs(d.cost_to_date_paise))}</div><div class="v-tile-label">Cost to date · Posted in Books</div></div></div>`;
+    const canDerive = ['admin', 'manager'].includes(state.user?.role);
+    const undecided = Boolean(d.budget_undecided);
+    const contractLabel = d.contract_value_paise != null ? ppRs(d.contract_value_paise) : 'Not decided';
+    const budgetLabel = !undecided ? ppRs(d.approved_budget_paise ?? d.budget_paise) : 'Not decided';
+    const utilLabel = d.utilisation_pct != null ? `${Number(d.utilisation_pct)}%` : 'Not applicable';
+    const profitLabel = d.expected_profit_paise != null ? ppRs(d.expected_profit_paise) : 'Not available';
+    const reminder = undecided
+      ? `<div class="pp-reminder-banner"><strong>No approved budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
+      : '';
+    const deriveBtn = canDerive
+      ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
+      : '';
+    const revs = (d.budget_revisions || []).length
+      ? `<div class="section-gap"><div class="w-sub">Approved budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
+      : '';
+    const base = reminder + `<div class="pp-fin-grid">` +
+      `<div class="pp-fin-tile"><small>Contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Approved budget</small><strong>${esc(budgetLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Expected profit</small><strong>${esc(profitLabel)}</strong></div>` +
+      `</div>` + deriveBtn + revs;
     const acc = state.pp.accounting;
     if (!acc) return base;
     const netTone = (acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
@@ -104,11 +132,20 @@ function ppOverviewPanel(d, hl, tone, blocker) {
   const kpis = `<div class="sense-kpi-grid">` +
     (tasks ? `<div class="sense-kpi"><div class="sense-kpi-label">Tasks</div><div class="sense-kpi-val">${Number(tasks.open)} open</div><div class="sense-kpi-sub">${Number(tasks.overdue)} overdue · ${Number(tasks.done)} done</div></div>` : '') +
     (snags ? `<div class="sense-kpi"><div class="sense-kpi-label">Open snags</div><div class="sense-kpi-val">${Number(snags.open)}</div><div class="sense-kpi-sub">Active site defects</div></div>` : '') +
-    (money ? `<div class="sense-kpi"><div class="sense-kpi-label">Contract value</div><div class="sense-kpi-val">${esc(ppRs(money.budget_paise))}</div><div class="sense-kpi-sub">Cost ${esc(ppRs(money.cost_to_date_paise))}</div></div>` : '') +
+    (money ? `<div class="sense-kpi"><div class="sense-kpi-label">Approved budget</div><div class="sense-kpi-val">${money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))}</div><div class="sense-kpi-sub">Cost ${esc(ppRs(money.cost_to_date_paise))}</div></div>` : '') +
     (acc ? `<div class="sense-kpi"><div class="sense-kpi-label">Net profit</div><div class="sense-kpi-val ${(acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg'}">${esc(ppRs(acc.profit?.net_profit_paise))}</div><div class="sense-kpi-sub">POs ${esc(ppRs(acc.purchase_orders?.committed_paise))}</div></div>` : '') +
     `</div>`;
+  const pending = d.project?.pending_setup || [];
+  const canManage = ['admin', 'manager'].includes(state.user?.role);
+  const setupCard = pending.length
+    ? `<div class="pp-setup-card"><div class="pp-step-head"><strong>Pending project setup</strong><span class="tag warn">${pending.length} pending</span></div><div class="pp-setup-list">${pending.map(item =>
+        `<div class="pp-setup-row"><span>${esc(item.label)}</span>${canManage ? (item.action === 'derive-budget'
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-pp-derive-budget="${Number(d.project.id)}">Set from invoice</button>`
+          : `<button type="button" class="btn btn-secondary btn-sm" data-pp="edit-details">Update</button>`) : '<span class="muted">Pending</span>'}</div>`
+      ).join('')}</div></div>`
+    : '';
   const people = d.data?.people ? `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">People</div></div><div class="panel-body">${ppSection('people', d.data.people)}</div></section>` : '';
-  return `<section class="panel"><div class="panel-head"><div class="panel-title">Overview</div><div>${pill(hl, tone)}</div></div><div class="panel-body">${blocker}${kpis}</div></section>${people}`;
+  return `<section class="panel"><div class="panel-head"><div class="panel-title">Overview</div><div>${pill(hl, tone)}</div></div><div class="panel-body">${blocker}${kpis}${setupCard}</div></section>${people}`;
 }
 
 function ppView() {
@@ -162,13 +199,21 @@ function ppView() {
     : esc(p.client_name)) : '';
   const company = p.company_name ? '<span>Company: '+esc(p.company_name)+'</span>' : '';
   const canEdit = !d.as_role && ['admin', 'manager'].includes(state.user?.role) && state.projectFormOptions?.companies.length;
-  const links = company || client || canEdit ? '<div class="row-actions section-gap">'+company+
+  const canEditDetails = !d.as_role && ['admin', 'manager'].includes(state.user?.role);
+  const links = company || client || canEdit || canEditDetails ? '<div class="row-actions section-gap">'+company+
     (client?'<span>Client: '+client+'</span>':'')+
-    (canEdit?'<button type="button" class="btn btn-secondary btn-sm" data-pp="links">Change company or client</button>':'')+'</div>' : '';
+    (canEdit?'<button type="button" class="btn btn-secondary btn-sm" data-pp="links">Change company or client</button>':'')+
+    (canEditDetails?'<button type="button" class="btn btn-secondary btn-sm" data-pp="edit-details">Edit location or contract value</button>':'')+'</div>' : '';
   const editor = canEdit && state.pp.editLinks ? '<section class="panel section-gap"><form class="panel-body" id="ppLinksForm"><div class="form-grid">'+
     projectOwnerFields(state.projectFormOptions, p)+'</div><div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button>'+
     '<button type="button" class="btn btn-secondary" data-pp="links-cancel">Cancel</button></div></form></section>' : '';
-  return strip + head(p.name, [p.stage, p.location].filter(Boolean).join(' · ')) + links + editor + tabBar + bodyPanel;
+  const curBudget = d.data?.money?.budget_paise != null ? (Number(d.data.money.budget_paise) / 100).toFixed(2) : '';
+  const detailsEditor = canEditDetails && state.pp.editDetails ? '<section class="panel section-gap"><form class="panel-body" id="ppDetailsForm"><div class="form-grid">'+
+    '<label class="g-field"><span>Location</span><input name="location" class="form-input" maxlength="200" value="'+esc(p.location || '')+'" placeholder="City or site address"></label>'+
+    '<label class="g-field"><span>Contract value (₹)</span><input name="budget" class="form-input" inputmode="decimal" value="'+esc(curBudget)+'" placeholder="Leave blank to keep current"></label>'+
+    '</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>'+
+    '<button type="button" class="btn btn-secondary" data-pp="details-cancel">Cancel</button></div></form></section>' : '';
+  return strip + head(p.name, [p.stage, p.location].filter(Boolean).join(' · ')) + links + editor + detailsEditor + tabBar + bodyPanel;
 }
 
 const _ppRender = render;
@@ -188,6 +233,7 @@ function openProject(id, tab = 'overview') {
   state.pp.data = null;
   state.pp.tab = tab;
   state.pp.editLinks = false;
+  state.pp.editDetails = false;
   state.pp.contactEdit = null;
   switchView('project');
 }
@@ -206,6 +252,11 @@ document.addEventListener('click', e => {
     state.pp.editLinks = b.dataset.pp === 'links';
     render();
     document.querySelector(state.pp.editLinks ? '#ppLinksForm select' : '[data-pp="links"]')?.focus();
+  }
+  if (b.dataset.pp === 'edit-details' || b.dataset.pp === 'details-cancel') {
+    state.pp.editDetails = b.dataset.pp === 'edit-details';
+    render();
+    document.querySelector(state.pp.editDetails ? '#ppDetailsForm input' : '[data-pp="edit-details"]')?.focus();
   }
   if (b.dataset.pp === 'contact-add' || b.dataset.pp === 'contact-remove' || b.dataset.pp === 'contact-cancel') {
     const linkId = Number(b.dataset.link || 0);
@@ -255,6 +306,36 @@ document.addEventListener('submit', async e => {
       })});
       if (state.pp.id === projectId) { state.pp.contactEdit = null; render(); }
       notify(`Project contact change #${ticket.ticket_id} sent for approval.`);
+    } catch (error) { notify(error.message, true); }
+    finally { if (button) button.disabled = false; }
+    return;
+  }
+  if (e.target.id === 'ppDetailsForm' && state.pp.id) {
+    e.preventDefault();
+    const button = e.submitter;
+    if (button?.disabled) return;
+    if (button) button.disabled = true;
+    const projectId = state.pp.id;
+    const values = Object.fromEntries(new FormData(e.target));
+    const data = {id: projectId, location: String(values.location || '').trim()};
+    const rawBudget = String(values.budget || '').replace(/,/g, '').trim();
+    if (rawBudget !== '') {
+      const budgetPaise = Math.round(Number(rawBudget) * 100);
+      if (!Number.isFinite(budgetPaise) || budgetPaise < 0) {
+        if (button) button.disabled = false;
+        notify('Enter a valid contract value in rupees.', true);
+        return;
+      }
+      data.amount_paise = budgetPaise;
+    }
+    try {
+      await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({
+        kind: 'update_project', data,
+        evidence: 'Project location or contract value updated on the project page',
+      })});
+      if (state.pp.id === projectId) state.pp.editDetails = false;
+      await refresh();
+      notify(typeof draftSentMessage === 'function' ? draftSentMessage() : 'Project change sent for approval.');
     } catch (error) { notify(error.message, true); }
     finally { if (button) button.disabled = false; }
     return;

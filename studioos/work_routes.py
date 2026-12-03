@@ -74,7 +74,7 @@ def recycle(user: User = Depends(permit('admin', 'manager')), db: Session = Depe
     query = (
         select(WorkDeletion, Task.title, Project.name)
         .join(Task, Task.id == WorkDeletion.task_id)
-        .join(Project, Project.id == Task.project_id)
+        .outerjoin(Project, Project.id == Task.project_id)
         .where(WorkDeletion.restored_at.is_(None), WorkDeletion.restore_until >= now(), Task.deleted_at.is_not(None))
         .order_by(WorkDeletion.id.desc())
     )
@@ -82,7 +82,7 @@ def recycle(user: User = Depends(permit('admin', 'manager')), db: Session = Depe
     if allowed is not None:
         query = query.where(Task.project_id.in_(allowed))
     return {'restore_days': restore_days(db),
-            'items': [{'task_id': row.task_id, 'title': title, 'project': project, 'deleted_by': row.deleted_by,
+            'items': [{'task_id': row.task_id, 'title': title, 'project': project or 'Personal', 'deleted_by': row.deleted_by,
                        'deleted_at': row.deleted_at.isoformat(), 'restore_until': row.restore_until.isoformat(),
                        'reason': row.reason} for row, title, project in db.execute(query)]}
 

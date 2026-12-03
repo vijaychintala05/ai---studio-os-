@@ -13,6 +13,7 @@ test copy first. Use the scripts in `ops/`; add `--test` to work on the test cop
 | See containers, newest backups and safety status | `ops/status.sh` |
 | Verified backup now (then a test restore) | `ops/backup-now.sh [label]` |
 | Upgrade to the version in `VERSION` (test copy first) | `ops/upgrade.sh --test`, then `ops/upgrade.sh` |
+| Update to the newest approved release (one click; see below) | `ops/update.sh` |
 | Go back to an earlier version | `ops/rollback.sh --to <version>` |
 | Refresh the test copy from the newest live backup (personal details masked) | `ops/make-test-copy.sh` |
 
@@ -62,6 +63,60 @@ what was agreed, messages). **Staff keep using StudioOS over Tailscale; only the
 
 **Setting up a project's portal (staff, in StudioOS)**: open **Projects**, open the project, and scroll to its **Client portal** section (or tap the Client portal chip at the top of the page). As the owner, open the Setup tab and set the address name (for example `sharma`), add the client's phone or email, then share files and write up conversations. Everything a client sees is something a person chose to share.
 
+## Linking the website and the app (Cloudflare, your own domain)
+Names used here: website `sensestudios.in` (ChatGPT Sites), staff app `app.sensestudios.in`, enquiry form `forms.sensestudios.in`.
+Replace them with your own.
+
+**1. A staff sign-in link on the website.** Add a footer link "Team sign-in" to `https://app.sensestudios.in`. Nothing else connects them.
+
+**2. The client portal with Cloudflare's free plan: a catch.** Each project gets its own address, `<name>.portal.sensestudios.in`.
+Cloudflare's free certificate covers the main name and first-level names only (`app.sensestudios.in`), **not** `*.portal.sensestudios.in`,
+so those addresses would show a certificate error. Pick one before you start:
+- **Advanced Certificate Manager** in Cloudflare (a paid add-on, about USD 10 a month), which covers `*.portal.sensestudios.in`; or
+- **a second, cheap domain for clients only** (for example `sensestudios-clients.in`) added to Cloudflare. Set
+  `STUDIOOS_PORTAL_DOMAIN` to that domain: each project then gets `<name>.sensestudios-clients.in`, which the free certificate covers.
+Then follow "Client portal" above. Add a wildcard `*` record (or `*.portal`) in Cloudflare and a tunnel public hostname with the
+wildcard, pointing to the portal listener (`portal:8004` when the portal profile is running). Sign-in codes need email or a
+WhatsApp/SMS provider; set up `STUDIOOS_PORTAL_SENDER` first, and make sure the mail domain has working email records.
+
+## Website enquiry form
+A visitor's enquiry becomes a **quarantined** inbox item, exactly like a message from an unknown WhatsApp number. Nothing is
+created, saved or approved until the owner releases it and a person drafts and approves it. It runs as its own small listener
+(`enquiry` in `compose.yaml`) that has one route, `POST /enquiry`; every other address says "Not found". It does nothing until you
+switch it on.
+1. **Settings (env file):** `STUDIOOS_ENQUIRY_ENABLED=true`, `STUDIOOS_ENQUIRY_ORIGINS=https://sensestudios.in,https://www.sensestudios.in`
+   (the form is refused from anywhere else), `STUDIOOS_ENQUIRY_PEPPER` (32 or more random characters; the form refuses to run live
+   without it), optional `STUDIOOS_ENQUIRY_THANKS_URL=https://sensestudios.in/thanks`, and `STUDIOOS_TRUSTED_PROXIES` as for the tunnel.
+   Redeploy.
+2. **Tunnel:** in Cloudflare (Zero Trust, Networks, Tunnels, your tunnel, Public hostnames) add `forms.sensestudios.in`, type HTTP,
+   URL `enquiry:8005`. Do not add the staff app to this hostname.
+3. **The form on the website** (paste as an HTML block if your site builder allows it; otherwise ask the builder for an "HTML embed"):
+   ```html
+   <form method="post" action="https://forms.sensestudios.in/enquiry">
+     <input name="name" placeholder="Your name" required maxlength="120">
+     <input name="phone" placeholder="Phone" maxlength="30">
+     <input name="email" type="email" placeholder="Email" maxlength="200">
+     <select name="project_type">
+       <option value="">Project type</option><option>Residential</option><option>Commercial</option><option>Interior</option>
+       <option>Hospitality</option><option>Institutional</option><option>Landscape</option><option>Other</option>
+     </select>
+     <input name="location" placeholder="Location" maxlength="150">
+     <input name="budget" placeholder="Budget (approx.)" maxlength="60">
+     <textarea name="message" placeholder="Tell us about your project" maxlength="2000"></textarea>
+     <label><input type="checkbox" name="consent" value="on" required> You may contact me about this enquiry</label>
+     <input name="company_website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+     <button type="submit">Send enquiry</button>
+   </form>
+   ```
+   The hidden `company_website` box catches robots; a real visitor never sees or fills it. Phone or email is needed, not both.
+4. **Try it:** send a test enquiry. It appears in **Inbox** as quarantined (source: website). The owner opens it, chooses **Release**, then
+   drafts it as a client or project as usual. Rejecting it deletes nothing else.
+5. **Limits and extra protection:** 5 enquiries per address per hour and 200 a day (`STUDIOOS_ENQUIRY_PER_IP_HOUR`, `_PER_DAY`);
+   the same message twice is stored once. Optional: add a Cloudflare rate-limit rule on `forms.sensestudios.in`, or Cloudflare Turnstile
+   (a free robot check) and set `STUDIOOS_ENQUIRY_TURNSTILE_SECRET`; the page then needs Turnstile's widget, which your site builder
+   must allow.
+6. **Switch it off** at any time with `STUDIOOS_ENQUIRY_ENABLED=false`; the form then answers "Not found".
+
 ## Running as a non-root user
 The app image now runs as user id 10001, not root. Folders the app writes to (`BACKUP_PATH`, `FILES_PATH`, and the offsite
 folder for the backup service) must be writable by that id, for example `chown -R 10001:10001 <folder>` on the NAS.
@@ -72,7 +127,221 @@ Build with other ids if the NAS needs them: `--build-arg STUDIOOS_UID=<id> --bui
 `constraints.txt` fixes the exact version of every direct requirement. Update it on purpose, in a pull request, and run the
 full tests and the test-copy upgrade before a release.
 
+## First account and forgotten passwords
+- **Create the owner on screen:** leave `STUDIOOS_ADMIN_PASSWORD` empty, set `STUDIOOS_SETUP_CODE` (12+ random characters)
+  and start. The first screen asks for the code, your name, username and password. It works once, while there are no accounts.
+- **Forgot password:** on the sign-in screen. It needs the current code from the phone **and** one saved recovery code,
+  so it only works if two-factor login was already on. Staff without it ask the owner for a reset. An owner without it
+  (or without recovery codes) cannot reset on screen.
+
 ## Recovery
 - Database back to a backup: `ops/rollback.sh --restore-db <file>`. The current database is renamed and kept, never deleted.
 - Forgot the owner's two-factor device: run the server-side recovery command (`python -m studioos.recover_admin --disable-2fa`), which is audited.
 - Attached files come back from the backup folder; the app only reads the NAS project folders and never changes them.
+
+## Updating on the MinisCloud NAS (the way StudioOS runs there today)
+The NAS is managed from its web screens: **Docker → Local Images** and **Compose → studioostest**. There is no Git folder or terminal
+involved, so this is the update to use. (The next section, "Update with one click", is only for a NAS where you can open a terminal.)
+
+**Releasing (Vijay, not an agent):** merge a pull request that raises `VERSION`, then on GitHub create a release with tag `v` + that
+version (for example `v0.29.0`). GitHub checks that the tag matches `VERSION` and that the tests passed, builds the image, and
+attaches **`studioos-app-0.29.0.tar`** and a `.sha256` file to the release. Nothing is built on your PC any more.
+
+**Updating:**
+1. **Back up first.** Copy the `backups` folder off the NAS. The new version may also update the database.
+2. **Download** `studioos-app-<version>.tar` from the GitHub release, to your PC. Copy it to the NAS folder `application sense os`.
+   Optional check: the `.sha256` file's code should match (Windows: `certutil -hashfile studioos-app-<version>.tar SHA256`).
+3. On the NAS: **Docker → Local Images → Import Image**, pick the file, and check that `studioos-app:<version>` appears.
+   **Keep the old image** until the new version has run well for a few days; it is your way back.
+4. **Change the version in your Compose file, without hand-editing it.** On your PC, with your saved copy of the Compose file:
+   `python ops/set-compose-version.py "D:\app\ai - workmanager\compose.minisforum-test.yaml" <version>`
+   It writes a new file next to it with only the image lines changed (app **and** backup), and prints no passwords or keys.
+   Open the new file, copy everything, and paste it over **Compose → studioostest**.
+   (Or just edit the two `image:` lines by hand.)
+5. **Save and redeploy.** If the log shows "Connection refused" once and then "Application startup complete", that is fine.
+6. **Check:** sign in, your earlier entries are there, **Settings → AI providers** works, and a new `.dump` file appears in `backups`
+   after about 10 minutes.
+
+**Going back:** paste the old Compose file (keep a copy) or set the image lines back to the old version, then **Save and redeploy**.
+`python ops/set-compose-version.py <file> <old version>` does this too.
+
+**Downloading from the image store instead of importing a file.** Checked on the real NAS (1 Dec): **Local Images → Pull the specified
+image** asks only for the image name; it has no username or password field. So it can download a **public** image but, as far as that
+screen shows, not a **private** one. The file from the GitHub release (**Import Image**) always works and is the safe default.
+
+**Decision (Vijay, 1 Dec): make the image public for about a month while the app settles, then make it private again.**
+What "public" means: anyone who finds the package name can download the image and read the application's code (Python files and the
+role-prompt text files). It contains **no passwords, keys or business data**: the build only takes `studioos/`, `agents/`, `VERSION` and
+the two requirements files (`.dockerignore` hides everything else), and your settings live in your Compose file, not in the image.
+Copies already downloaded cannot be taken back.
+1. After the first release builds (GitHub: your profile, **Packages**, `studioos-app`), open **Package settings → Danger Zone →
+   Change visibility → Public**. (The package starts Private; there is no way to set this from the workflow.)
+2. On the NAS: **Local Images → Pull the specified image**, type `ghcr.io/<your-github-name-in-lower-case>/studioos-app:<version>`, OK.
+3. On your PC: `python ops/set-compose-version.py <your compose file> <version> --registry ghcr.io/<your-github-name>/studioos-app`,
+   paste the new file over **Compose → studioostest**, **Save and redeploy**.
+4. **In about a month, set the package back to Private** (same screen, **Change visibility → Private**). Put the date in your calendar.
+   After that the NAS can no longer pull new versions, so go back to the file import steps above. Versions already on the NAS keep running.
+Not tried on MinisCloud.
+
+**Passkeys need HTTPS.** Browsers only allow passkeys on an `https://` address with a real name. `http://100.x.x.x:8001` or
+`http://192.168.1.9:8001` will not work for passkeys. See "Passkey sign-in" below; Tailscale can give the NAS an HTTPS name.
+
+## Update with one click (only for a NAS where you can open a terminal)
+This downloads the newest **approved** release from the private image store, tries it on the **test copy**, and only then (after you
+type YES) updates the **live** copy. It takes the verified backup first and switches back by itself if the new version does not start.
+Nothing updates by itself; no `latest` image; only a release that Vijay created is ever used.
+
+**How a release gets approved (Vijay, not an agent):**
+1. A pull request raises the number in the `VERSION` file. All checks must be green. Vijay merges it.
+2. Vijay creates the tag on `main`: GitHub, **Releases, Draft a new release**, tag `v` + the version (for example `v0.29.0`), Publish.
+3. GitHub builds the image from exactly that commit and publishes it as a **private** package (`.github/workflows/release-image.yml`).
+   It refuses if the tag does not match `VERSION`, if the checks had not passed, or if that version was already published.
+   Open the run's summary: it shows the **image fingerprint** and the commit. Also check the package is **Private**
+   (GitHub, your profile, Packages, `studioos-app`, Package settings).
+
+**One-time setup on the NAS** (Vijay; none of this has been tried on the real NAS):
+1. The StudioOS folder on the NAS must be a Git checkout that can read the private repository: add a **read-only deploy key**
+   (repository Settings, Deploy keys, leave "Allow write access" off) and set `origin` to the SSH address.
+2. Let the NAS download the private image: create a GitHub token that can **only read packages** (a classic token with `read:packages`),
+   then on the NAS run once `docker login ghcr.io -u <your-github-name>` and paste the token when asked. It is kept in Docker's own
+   credential store, never in a StudioOS file.
+3. In the live env file set `STUDIOOS_REGISTRY_IMAGE=ghcr.io/<your-github-name-in-lower-case>/studioos-app`
+   (and keep `BACKUP_PATH` and `FILES_PATH` set; the update refuses to run without them).
+4. The test copy (`.env.test`) must already exist (`ops/make-test-copy.sh`).
+
+**To update:** on the NAS, in the StudioOS folder, run `ops/update.sh`.
+- `ops/update.sh --check` only says whether a newer release exists.
+- It asks, tries the test copy, then asks again before the live copy. Look at the test copy in your browser in between.
+- `ops/update.sh --yes` skips the questions; the test copy still has to pass before the live copy is touched.
+- If the test copy fails, or you answer anything but YES, the live copy is not changed and the folder goes back to how it was.
+
+**From your iMac or Windows PC instead** (optional): copy `ops/one-click/Update StudioOS.command` (iMac) or `Update StudioOS.bat`
+(Windows) to your desktop, create the settings file the top of that file describes (`NAS_HOST`, `NAS_USER`, `NAS_DIR`; no password,
+use an SSH key), and double-click it. It only connects to the NAS and runs `ops/update.sh` there. Not tried on a real Windows PC yet.
+
+**To go back to the previous version:** `ops/rollback.sh --to <old version>` (code only, keeps all data). The earlier image must still
+be on the NAS, so **never run `docker image prune -a` or `docker system prune -a`** there. `ops/rollback.sh --restore-db <backup>`
+also puts the database back, keeping the current one under a new name.
+
+**What can go wrong, in plain words:**
+- *"Could not download ..."*: the NAS is not signed in to the image store (setup step 2) or the token expired; make a new read-only token.
+- *"not built from the files in this folder"*: the downloaded image does not belong to the release the folder is on. Nothing was changed. Do not use it; tell the developer.
+- *"files ... were edited by hand"*: someone changed a tracked file in the StudioOS folder. Put it back (`git status` shows which), then run again.
+- *"Another update seems to be running"*: delete the `.update.lock` folder only if you are sure none is.
+
+## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
+Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
+1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).
+   In the live env file set `STUDIOOS_WEBAUTHN_RP_ID` to that name **without** `https://`, and `STUDIOOS_WEBAUTHN_ORIGINS` to the full `https://…` address.
+   **Passkeys are tied to this name. If the name changes later, every passkey stops working**, and each person must add new ones.
+2. Leave both settings empty to keep passkeys off (the sign-in button is then hidden).
+3. Restart, then each person opens **My account → Passkeys** and adds one on each phone or computer, plus a spare.
+4. Passkeys only work on the real address. They do not work on an IP address or over plain `http://`.
+5. **Sign-in links (Team screen, Admin only).** **Sign-in link** makes a one-time link for a person. They open it on their own phone or
+   computer and create a passkey, with no password. **Lost device** makes a recovery link: when it is used, all their old passkeys stop
+   working and they are signed out everywhere. A link works once, expires in 24 hours, and a new link cancels the older one. Give it to
+   them in person or by phone, not in a group chat. The Admin can also add a person with **no password** through the API (leave
+   `password` out); the answer carries their first link.
+6. **If the owner (Admin) is locked out,** on the server run (like the other `python -m studioos.…` commands, inside the app container):
+   `python -m studioos.passkey_recover --user admin --reason "lost phone"`
+   It prints a one-time link and writes the event to the audit history. Practise this on the **test copy** before you ever need it.
+7. Test copies delete every passkey and link when they are made, so nobody can sign in to a test copy with a live passkey.
+8. **Confirming sensitive actions.** Where StudioOS asks for your password (and a code), a person who has a passkey sees
+   **Confirm with my passkey instead**. It covers: creating an AI connector key, setting up or turning off two-factor login,
+   replacing recovery codes, and adding another passkey. The password way still works. (Money approvals never asked for a
+   password; they keep their two-person rule unchanged.)
+9. **Admin two-factor rule:** with `STUDIOOS_REQUIRE_ADMIN_2FA=true` the Admin still has to set up an authenticator app, even when
+   signing in with a passkey. Changing that so a passkey counts is part of the step that turns passwords off.
+10. **Clients (portal):** on the project's **Client portal → Setup** tab each person has **Sign-in link** and **Lost device**. The client opens
+    the link on their own phone or computer (on their own project address) and creates a passkey. A client passkey works only on that
+    one project's address. Needs the portal domain from the "Client portal" section above; the link is a normal `https://` address.
+
+## Staff address with a Cloudflare Tunnel and your own domain
+Gives staff a real `https://` address with no open router port. Use a subdomain such as `app.yourstudio.com`; keep the public
+website on the main name. The staff address must never change once people add passkeys.
+1. **Put the domain's DNS on Cloudflare** (free plan). First copy every existing record (website, email MX and TXT) so nothing breaks
+   when the nameservers change.
+2. In Cloudflare **Zero Trust → Networks → Tunnels → Create a tunnel (Cloudflared)**, name it `studioos`, and copy the token.
+   Put it only in `.env.live` as `CLOUDFLARE_TUNNEL_TOKEN=...`. Never paste it in chat.
+3. On the tunnel's **Public hostname** tab add `app.yourstudio.com`, type **HTTP**, URL **`app:8000`**.
+4. Add this service to the Compose project (pick the current stable `cloudflared` tag from Docker Hub) and redeploy:
+   ```yaml
+     tunnel:
+       image: cloudflare/cloudflared:<stable tag>
+       command: tunnel --no-autoupdate run
+       environment:
+         TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in the env file}
+       depends_on:
+         app:
+           condition: service_healthy
+       restart: unless-stopped
+   ```
+5. In the live env file set `STUDIOOS_SECURE_COOKIE=true`, `STUDIOOS_WEBAUTHN_RP_ID=app.yourstudio.com` (no `https://`),
+   `STUDIOOS_WEBAUTHN_ORIGINS=https://app.yourstudio.com`, and `STUDIOOS_TRUSTED_PROXIES` to the Docker network of the tunnel
+   (for example `172.16.0.0/12`; check with `docker network inspect <project>_default`). Without it every sign-in attempt looks like
+   it comes from the tunnel and the failed-sign-in limit is shared by everyone.
+   **Leave `STUDIOOS_PUBLIC_HOST` empty**: it is the address of the AI connector and hides the staff pages on that name.
+6. Open `https://app.yourstudio.com`, sign in with your password, and add passkeys (see "Passkey sign-in"). Do not switch passwords off yet.
+7. Keep the app port closed on the router. Optional: put **Cloudflare Access** (an email sign-in) in front of the name as a second gate
+   for the first weeks, and a Cloudflare rate-limiting rule on `/api/auth/login`.
+
+## Switching passwords off (staff and clients)
+Do this only when Vijay says so. Two separate switches in the live env file, both `false` until then:
+- `STUDIOOS_PASSWORDLESS=true` — staff can sign in only with a passkey. Passwords, "forgot password" and "change password" stop working;
+  the add-person form drops its password box and makes a one-time link instead. The Admin no longer needs an authenticator app.
+- `STUDIOOS_PORTAL_PASSWORDLESS=true` — clients can sign in only with a passkey. Emailed or texted codes stop working.
+
+**Before you switch:**
+1. Every active staff member (the Admin too) needs **2** passkeys; every client on a switched-on portal needs **1**.
+   Check: `python -m studioos.passkey_preflight` (lists each person who would be locked out; changes nothing).
+2. Make sure `STUDIOOS_WEBAUTHN_RP_ID` / `STUDIOOS_WEBAUTHN_ORIGINS` are set (staff) and `STUDIOOS_PORTAL_DOMAIN` (clients).
+3. **Recovery drill on the test copy first** (the test copy has `STUDIOOS_PASSWORDLESS=false`, because test copies delete all passkeys):
+   run `python -m studioos.passkey_recover --user admin`, open the link on a spare device, create a passkey, sign in with it.
+   Do not switch the live copy until this has worked once. Also try **Lost device** for one test person.
+4. Real-device check: an Android phone, a Windows PC, an iPhone and an iMac each create a passkey and sign in; also sign in on a PC or
+   iMac using the phone's passkey (the "use my phone" QR code).
+5. Take the usual verified backup (`ops/backup-now.sh`).
+
+**Switching:** set the flag to `true`, then restart (`ops/start.sh`). StudioOS repeats the pre-flight check at start-up and refuses to
+start, naming the people, if anyone would be locked out. After it has started once, a person added later is not checked again; give
+them a sign-in link as usual.
+
+**Going back (rollback):** set the flag to `false` and restart. Anyone who still has a password can sign in with it again; accounts
+made with no password need a sign-in link first. Passkeys stay registered.
+
+**If the Admin is locked out:** on the server run `python -m studioos.passkey_recover --user admin`, as in the section above.
+Test on the test copy first, on an Android phone, a Windows PC, an iPhone and an iMac.
+
+## Optional WhatsApp chat reminders
+
+Set `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_URL` and `STUDIOOS_CHAT_WHATSAPP_WEBHOOK_TOKEN` for the configured provider.
+Each person turns reminders on in Chat. The morning job sends at most one reminder per day to their saved work
+number. It posts `to`, `via` (`whatsapp`), and a generic `text` to the HTTPS webhook using Bearer authentication.
+The provider sends the approved WhatsApp template. The reminder contains no project names, task details, or amounts.
+
+## AI usage and model choices
+
+The Admin can open **Settings → AI usage and quality** to see the last seven days of metered calls, reported spend,
+reservations, slow calls and chat feedback. A call with missing billing data stays reserved against the daily cap.
+
+To offer additional chat models for the active provider, set `STUDIOOS_MODEL_RATES` to a JSON object keyed by
+`provider:model`. Each entry needs `input` and `output` prices in USD per million tokens, with optional
+`cache_read` and `cache_write` prices in the same units. Use the provider's published prices. Leaving a model choice
+empty in Settings uses the active model. `STUDIOOS_DAILY_USD_CAP` still applies across all models.
+
+To opt in to Claude prompt caching, set `STUDIOOS_CLAUDE_PROMPT_CACHE=true` and configure both cache prices for
+each Claude model you plan to cache. StudioOS marks the fixed instructions for reuse and bills based on reported
+usage. Reservations use the highest applicable input price.
+
+### Chat record cards
+
+`STUDIOOS_CHAT_CARDS` defaults to `false`. Leave it off while the full chat-first rollout is under review.
+Set it to `true` on a disposable fictional environment to exercise governed queries and the card UI.
+For model-selected lookups, enable `STUDIOOS_CHAT_CONVERSATION` and use the supported Groq chat tools configuration. The personal open-task card also works in the offline demo.
+Staff see the records and fields their role and project access permit. Task card changes create drafts for the existing review flow. Sales, Books, and site expense drafts use the same validations as their screens. Project assignments drafted in chat require the owner’s approval before access changes.
+A button is usable for ten minutes and once per card action. Ask for the task again to get fresh buttons.
+Set the switch to `false` to return to the existing chat and views paths. Previously served query results are hidden in chat history while the switch is off.
+
+Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
+`/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
+the component tree before conversion. The browser uses the built-in renderer with its existing format.

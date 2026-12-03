@@ -12,11 +12,12 @@ from .test_v093_mcp_app import call, key, on
 # service settings, and infrastructure logs. Their own lifecycle rules apply.
 OPERATIONAL_TABLES = {
     'ai_call_log', 'ai_corrections', 'approval_ticket_items', 'approval_tickets',
-    'asked_questions', 'audit_events', 'chat_messages', 'chat_sessions',
+    'asked_questions', 'audit_events', 'chat_alert_preferences', 'chat_feedback', 'chat_figure_snapshots',
+    'chat_card_tokens', 'chat_messages', 'chat_revisions', 'chat_sessions',
     'connector_tokens', 'context_summaries', 'improve_suggestions', 'intake_items',
     'job_runs', 'login_attempts', 'login_sessions', 'mcp_calls', 'new_type_inbox',
     'schema_migrations', 'settings', 'summary_deliveries', 'time_timers', 'users',
-    'write_journal',
+    'write_journal', 'passkeys', 'passkey_challenges', 'enrolment_links',
 }
 
 

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import time_rules_core as core
-from .access import can_access_project, visible_project_ids
+from .access import can_access_project, can_access_task, task_visible, visible_project_ids
 from .db import Task, User
 from .deps import get_db
 from .security import current_user, permit
@@ -78,18 +78,16 @@ def workload(assignee: str, due_date: str, start_date: str = '', estimate_minute
     allowed = visible_project_ids(db, user)
     if task_id:
         task = db.get(Task, task_id)
-        if not task or task.deleted_at or (allowed is not None and task.project_id not in allowed):
+        if not task or task.deleted_at or not can_access_task(db, user, task):
             raise HTTPException(404, 'Task not found')
     query = (select(Task, TaskEstimate.minutes, TaskStructure.start_date)
                       .outerjoin(TaskEstimate, TaskEstimate.task_id == Task.id)
                       .outerjoin(TaskStructure, TaskStructure.task_id == Task.id)
                       .where(Task.assignee == assignee, Task.deleted_at.is_(None),
                              Task.status.notin_(CLOSED_TASK_STATUSES)))
-    if allowed is not None:
-        query = query.where(Task.project_id.in_(allowed))
-    rows = db.execute(query).all()
+    rows = [r for r in db.execute(query).all() if task_visible(user, allowed, r[0])]
     can_see_leave = person and (person.id == user.id or user.role in MANAGE_ROLES)
-    tasks = [{'id': t.id, 'minutes': m or 0, 'start': s or '', 'due': t.due_date} for t, m, s in rows]
+    tasks = [{'id': t.id, 'minutes': m or t.estimated_minutes or 0, 'start': s or t.start_date or '', 'due': t.due_date} for t, m, s in rows]
     try:
         result = core.workload_check(
             tasks=tasks, new_task={'id': task_id or None, 'minutes': estimate_minutes, 'start': start_date, 'due': due_date},
@@ -143,7 +141,7 @@ def timer_start(v: TimerStart, user: User = Depends(permit('admin', 'manager', '
         raise HTTPException(400, 'Start the timer on one task or one named general activity')
     if v.task_id:
         t = db.get(Task, v.task_id)
-        if not t or t.deleted_at or not can_access_project(db, user, t.project_id):
+        if not t or t.deleted_at or not can_access_task(db, user, t):
             raise HTTPException(404, 'Task not found')
     db.add(TimerRun(user_id=user.id, task_id=v.task_id, activity=v.activity.strip()))
     db.commit()

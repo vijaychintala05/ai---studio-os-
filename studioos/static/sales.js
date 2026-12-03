@@ -140,13 +140,14 @@ function salesRegisterTableHtml(book) {
       const st = salesQuoteStatus(quote, group, today);
       const actions = quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
         ? salesButton('revise', 'Revise', quote.id) + ' ' + salesButton('accept', 'Mark accepted', quote.id) : '';
+      const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a>`;
       return `<tr><th scope="row">${esc(quote.quote_number)}</th>
         <td>${esc(salesName(book.options.clients, quote.client_id))}</td>
         <td>${esc(salesName(book.options.projects, quote.project_id))}</td>
         <td>v${Number(quote.version)}</td><td>${esc(quote.valid_until)}</td>
         <td class="num">${esc(salesMoney(quote.total_paise))}</td>
         <td>${pill(st.label, st.tone)}</td>
-        <td>${actions}</td></tr>`;
+        <td>${actions} ${quotePdf}</td></tr>`;
     });
     return salesTable(
       ['Quote', 'Client', 'Project', 'Version', 'Valid until', 'Total', 'Status', 'Actions'],
@@ -163,7 +164,7 @@ function salesRegisterTableHtml(book) {
       <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
-      <td><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
+      <td><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button> <a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
   });
   return salesTable(
     ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'PDF'],
@@ -210,7 +211,8 @@ function salesStatement(book) {
   const advances = statement.advances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
     <td>${canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : ''}</td></tr>`);
-  return salesPanel('Customer statement', clientPicker + salesTiles([
+  const pdfLink = `<p><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a></p>`;
+  return salesPanel('Customer statement', clientPicker + pdfLink + salesTiles([
     ['Open receivable', statement.receivable_paise], ['Unallocated retainers', statement.unallocated_advance_paise],
   ]) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices for this client.')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers for this client.'));
@@ -269,6 +271,7 @@ function salesForm(book) {
   const {options, statement} = book;
   const company = salesCompany(book);
   const quote = book.quotes?.find(row => row.id === id);
+  const copy = book.form.copyId ? book.invoices?.find(row => row.id === book.form.copyId) : null;   // "Copy as new": client, project and items start from that invoice
   const today = options.today;
   const client = (selected = book.clientId, locked = false) => salesSelect('client_id', 'Client',
     salesOption('', 'Choose a client', selected) + salesOptions(options.clients, selected), true, locked);
@@ -288,7 +291,7 @@ function salesForm(book) {
     const termsSelect = invoice ? salesSelect('payment_terms_days', 'Payment terms',
       [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']]
         .map(([d, l]) => salesOption(d, l, 30)).join(''), false) : '';
-    fields = client(quote?.client_id ?? book.clientId, linked) + project(quote?.project_id, linked) +
+    fields = client(quote?.client_id ?? copy?.client_id ?? book.clientId, linked) + project(quote?.project_id ?? copy?.project_id, linked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', invoice ? '' : quote?.quote_number, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
       salesInput('date', invoice ? 'Invoice date' : 'Quote date', today, 'date') +
@@ -301,7 +304,7 @@ function salesForm(book) {
     }
     fields += salesInput('note', 'Note (optional)', quote?.note, 'text', ' maxlength="400"');
     items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
-      <div data-sales-lines>${(quote?.lines || [{}]).map((ln, idx) => salesLine(ln, idx)).join('')}</div>
+      <div data-sales-lines>${(quote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
@@ -436,7 +439,7 @@ function syncSalesProject(form, book) {
   const company = salesFormCompany(book, form);
   const note = form.querySelector('[data-sales-project-company]');
   note.hidden = !project;
-  if (project) note.textContent = 'Company from the project: ' + company.name;
+  if (project) note.textContent = 'Company from the project: ' + company.name + '.';
   const registerCompany = form.closest('[data-sales-screen]')?.querySelector('[name="sales_company"]');
   if (registerCompany) registerCompany.disabled = Boolean(project);
   const credit = form.dataset.salesForm === 'credit';
@@ -452,6 +455,23 @@ function syncSalesProject(form, book) {
       delete client.dataset.manualClient;
     }
   }
+  // A project bills its own approved client (the server refuses any other), so say why the
+  // client changed and how to bill someone else, instead of switching it silently.
+  if (project?.client_id && client?.disabled) {
+    const clients = book.options?.clients || [];
+    const nameOf = id => (clients.find(c => Number(c.id) === Number(id)) || {}).name || '';
+    const projectClient = nameOf(project.client_id) || "the project's client";
+    let text = `Client from the project: ${projectClient}. A project's documents go to its own client. To bill someone else, set Project to "No project".`;
+    const manual = client.dataset.manualClient;
+    const replaced = manual && manual !== String(project.client_id) ? nameOf(manual) : '';
+    if (replaced) text += ` ${replaced} was replaced.`;
+    note.textContent = `${note.textContent} ${text}`.trim();
+  }
+  // Show the notice as a warning while the project has set the client, so it is not missed.
+  const warn = Boolean(project?.client_id && client?.disabled);
+  note.classList?.toggle('notice', warn);
+  note.classList?.toggle('warn', warn);
+  note.classList?.toggle('muted', !warn);
   const refreshSelect = (field, choices, placeholder, fallback = null) => {
     if (!field) return;
     const previous = Number(field.value);
@@ -463,6 +483,13 @@ function syncSalesProject(form, book) {
   refreshSelect(form.elements.income_account_id, company.income_accounts, 'Choose an income account', company.accounts.income);
 }
 function salesNeedAccount(id, label) {
+  if (!id && label === 'sales income') {
+    // The line's SAC or HSN code picks the income account; the company default exists only when it has a single income account.
+    throw new Error('No income account matches this line. Enter its SAC or HSN code (9954... for turnkey work, 998391 for design fees), or set a single default income account in Chart of accounts.');
+  }
+  if (!id && label === 'accounts receivable') {
+    throw new Error('This company has no accounts receivable account yet. Add one under Money > Ledger & setup > Chart of accounts > + New account (type Accounts Receivable), then try again.');
+  }
   if (!id) throw new Error(`Ask Accounts to set up the ${label} account for this company.`);
   return id;
 }
@@ -638,7 +665,9 @@ document.addEventListener('click', event => {
   } else if (action === 'close') {
     book.form = null;
   } else {
-    book.form = {type: action === 'convert' ? 'invoice' : action, id: Number(button.dataset.id) || null, key: formRequestKey()};
+    book.form = action === 'copy'
+      ? {type: 'invoice', id: null, copyId: Number(button.dataset.id) || null, key: formRequestKey()}
+      : {type: action === 'convert' ? 'invoice' : action, id: Number(button.dataset.id) || null, key: formRequestKey()};
   }
   render();
   const opened = document.querySelector('[data-sales-form]');

@@ -31,12 +31,13 @@ READ_QUERY = {
     '/api/books/reports/export.csv': {'kind': 'pnl'},
     '/api/universal/documents/due': {'project_id': '{project_id}'},
     '/api/site-expenses/options': {'project_id': '{project_id}'},
+    '/api/sales/unbilled-expenses': {'entity_id': '{entity_id}', 'client_id': '{client_id}'},
 }
 # Missing records are intentional for resources not created by this fixture. Happy
 # paths for those resource types remain covered by their dedicated feature tests.
 ABSENT_PARAMETERS = dict.fromkeys((
     'account_id', 'action_id', 'bank_id', 'bill_id', 'chart_index', 'inbox_id',
-    'invoice_id', 'issue_id', 'item_id', 'obj_id', 'payment_id', 'photo_id', 'po_id', 'ticket_id',
+    'invoice_id', 'issue_id', 'item_id', 'note_id', 'obj_id', 'payment_id', 'photo_id', 'po_id', 'quote_id', 'receipt_id', 'task_id', 'ticket_id',
     'version',
 ), MISSING)
 
@@ -98,7 +99,7 @@ def _arguments(project_id, company, document_id, client_id):
             'record_id': MISSING, 'key': 'fictional-not-present', 'type_key': TYPE,
             'target': 'system.document', 'kind': 'task', 'name': 'fictional-not-present',
             'pack': 'fictional-not-present', 'session_id': 'fictional-no-session',
-            'sha256': '0' * 64}
+            'filename': 'fictional-not-present.png', 'sha256': '0' * 64}
 
 
 def _check_payload(body, *, scoped):

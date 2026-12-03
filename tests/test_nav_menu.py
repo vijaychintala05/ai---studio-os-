@@ -105,7 +105,7 @@ def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_show_their_own_bar
         lit = run_node(f"navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'admin', undefined).filter(t => navTabIsCurrent(t, {json.dumps(view)}, '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)")
         assert lit == ['ledger'], (view, lit)
         assert run_node(f"navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), {json.dumps(view)}, 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
-    assert run_node("navHubBar('moneyfiles', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['bankfeed', 'moneyfiles', 'periodclose', 'findetail']
+    assert run_node("navHubBar('moneyfiles', 'admin', undefined).match(/data-view=\"([a-z]+)\"/g).map(x => x.slice(11, -1))") == ['bankfeed', 'monthend', 'moneyfiles', 'periodclose', 'findetail']
     # Tax rules is a sub-tab of Reports & tax and lights that tab.
     assert run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'accounts', undefined).filter(t => navTabIsCurrent(t, 'taxrules', '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)") == ['reports']
     # Hubs in the other sections still work as they did.

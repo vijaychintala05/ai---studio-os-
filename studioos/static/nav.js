@@ -26,6 +26,7 @@ const NAV_SECTIONS = [
     {view: 'projectstatus', label: 'Status and links', need: 'approver', words: 'health documents due links'},
     {view: 'tasks', label: 'Tasks', words: 'to do assign deadlines'},
     {view: 'work', label: 'Work', words: 'stages dependencies work plan'},
+    {view: 'workmgmt', label: 'Work hub', words: 'milestones drawings revision rfi boq capacity leave'},
     {view: 'planbudget', label: 'Plan and budget', words: 'baseline slip schedule'},
     {view: 'site', label: 'Site reports', words: 'daily visit photos snag'},
     {view: 'documents', label: 'Documents', words: 'nas files drawings folders'},
@@ -43,6 +44,7 @@ const NAV_SECTIONS = [
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
     {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
+    {view: 'monthend', label: 'Month-end checklist', need: 'books', inside: 'bankfeed', words: 'close month end checklist unmatched overdue balance'},
     {view: 'moneyfiles', label: 'Attachments', need: 'books', words: 'receipts proof files bill documents attach', inside: 'bankfeed'},
     {view: 'periodclose', label: 'Period close', need: 'books', words: 'lock month close legal hold gst registration', inside: 'bankfeed'},
     {view: 'findetail', label: 'Stock and purchases', need: 'books', words: 'inventory goods receipt material issue project cost purchase path supplier invoice', inside: 'bankfeed'},
@@ -51,6 +53,7 @@ const NAV_SECTIONS = [
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
     {view: 'team', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
     {view: 'settings', label: 'AI settings', need: 'admin', words: 'provider model keys'},
+    {view: 'pdflook', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
     {view: 'aireader', label: 'AI reader', need: 'admin', words: 'fields extraction'},
     {view: 'agents', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
     {view: 'newtypes', tab: 'types', label: 'Record types', words: 'fields kinds of record'},

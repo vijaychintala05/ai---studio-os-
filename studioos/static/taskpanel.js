@@ -1,0 +1,1684 @@
+'use strict';
+/* StudioOS Task Creation Panel & Task Detail Drawer
+ * Fixed 4-level information hierarchy with dynamic task-type-specific fields,
+ * personal (non-project) task support, start dates, milestones, subtasks,
+ * review workflow, dependencies, recurrence, reminders, and system metrics.
+ */
+
+const tpState = {
+  options: null,
+  projectCache: new Map(),
+  draft: null,
+  previewOpen: false,
+  detailTask: null,
+  editTaskId: null,
+  activeTaskId: null,
+  controls: null,
+};
+
+function tpResetDraft(opts = {}) {
+  const pre = opts.prefill || {};
+  const me = state.user?.display_name || state.user?.username || '';
+  const canProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  const hasProjects = Array.isArray(state.projects) && state.projects.length > 0;
+  const startPersonal = Boolean(opts.personal) || pre.task_type === 'personal' || !canProject || (!hasProjects && !opts.projectId && !pre.project_id);
+  const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || (state.projects[0]?.id || ''));
+  const baseTags = Array.isArray(pre.tags) ? [...pre.tags] : [];
+  if (startPersonal && !baseTags.some(t => String(t).toLowerCase() === 'personal')) baseTags.unshift('personal');
+  tpState.previewOpen = false;
+  tpState.draft = {
+    mode: startPersonal ? 'personal' : 'project',
+    title: pre.title || '',
+    description: pre.description || '',
+    task_type: startPersonal ? 'personal' : (pre.task_type || 'general'),
+    project_id: defaultProject,
+    stage_id: pre.stage_id ? String(pre.stage_id) : '',
+    assignee: pre.assignee || (startPersonal ? me : ''),
+    collaborators: Array.isArray(pre.collaborators) ? [...pre.collaborators] : [],
+    start_date: pre.start_date || '',
+    due_date: pre.due_date || '',
+    estimated_hours: pre.estimated_minutes ? String(Math.round((pre.estimated_minutes / 60) * 10) / 10) : '',
+    priority: pre.priority || 'Medium',
+    status: pre.status || 'open',
+    subtasks: Array.isArray(pre.subtasks) ? [...pre.subtasks] : [],
+    checklist: Array.isArray(pre.checklist) ? [...pre.checklist] : [],
+    dependencies: [],
+    review_requirement: pre.review_requirement || 'none',
+    reviewer: pre.reviewer || '',
+    client_reviewer: pre.client_reviewer || '',
+    attachments: Array.isArray(pre.attachments) ? [...pre.attachments] : [],
+    links: Array.isArray(pre.links) ? [...pre.links] : [],
+    tags: baseTags,
+    recurring: Boolean(pre.recurrence),
+    recurrence_frequency: pre.recurrence?.frequency || 'weekly',
+    recurrence_interval: pre.recurrence?.interval || 1,
+    recurrence_until: pre.recurrence?.until || '',
+    reminders: Array.isArray(pre.reminders) ? [...pre.reminders] : [],
+    visibility: pre.visibility || (startPersonal ? 'private' : 'project'),
+    type_fields: pre.type_fields ? {...pre.type_fields} : {},
+    suggested_due_date: '',
+  };
+}
+
+async function tpLoadOptions(projectId = null) {
+  const key = projectId ? String(projectId) : '_base';
+  if (projectId && tpState.projectCache.has(key)) {
+    const cached = tpState.projectCache.get(key);
+    if (tpState.options) tpState.options.project_context = cached;
+    return tpState.options;
+  }
+  const url = projectId ? `/api/tasks/form-options?project_id=${encodeURIComponent(projectId)}` : '/api/tasks/form-options';
+  const data = await api(url);
+  tpState.options = data;
+  if (projectId && data.project_context) tpState.projectCache.set(key, data.project_context);
+  return data;
+}
+
+function tpTypeMeta(typeKey) {
+  const list = tpState.options?.task_types || [];
+  return list.find(t => t.key === typeKey) || {key: 'general', label: 'General', requires_project: true, due_date_hint: '', fields: []};
+}
+
+function tpPeopleList() {
+  const ctx = tpState.options?.project_context;
+  if (tpState.draft?.mode === 'project' && ctx?.members?.length) return ctx.members;
+  return tpState.options?.people || [];
+}
+
+function tpRenderDynamicTypeFields(d) {
+  const meta = tpTypeMeta(d.task_type);
+  if (!meta.fields || !meta.fields.length) return '';
+  const toneCls = tpTypeToneClass(d.task_type);
+  if (d.task_type === 'personal') {
+    return `<div class="tp-type-card ${toneCls}">
+      <div class="tp-type-card-head"><strong>Personal task settings</strong><span class="tp-tag-mini tp-tag-mini-personal">#personal</span></div>
+      <div class="field">
+        <label for="tpVisibilityTop">Visibility</label>
+        <select class="form-input tp-select ${tpVisibilityToneClass(d.visibility)}" id="tpVisibilityTop" data-tp-field="visibility">
+          <option class="tp-opt-low" value="private"${d.visibility === 'private' ? ' selected' : ''}>● Only me (private)</option>
+          <option class="tp-opt-done" value="team"${d.visibility === 'team' ? ' selected' : ''}>● Whole team (shared non-project task)</option>
+        </select>
+        <div class="tp-hint">Private personal tasks are visible only to you (and any collaborators you add).</div>
+      </div>
+    </div>`;
+  }
+  const controls = meta.fields.map(f => {
+    const val = d.type_fields[f.key] || '';
+    const id = 'tp-tf-' + f.key;
+    if (f.type === 'select') {
+      return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><select class="form-input tp-select" id="${esc(id)}" data-tp-tf="${esc(f.key)}"><option value="">Choose…</option>${(f.options || []).map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></div>`;
+    }
+    if (f.type === 'textarea') {
+      return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><textarea class="form-input" id="${esc(id)}" rows="2" placeholder="${esc(f.placeholder || '')}" data-tp-tf="${esc(f.key)}">${esc(val)}</textarea></div>`;
+    }
+    return `<div class="field"><label for="${esc(id)}">${esc(f.label)}</label><input class="form-input" id="${esc(id)}" type="text" placeholder="${esc(f.placeholder || '')}" value="${esc(val)}" data-tp-tf="${esc(f.key)}"></div>`;
+  }).join('');
+  return `<div class="tp-type-card ${toneCls}">
+    <div class="tp-type-card-head"><strong>${esc(meta.label)} details</strong><span class="muted">${esc(meta.due_date_hint || '')}</span></div>
+    <div class="tp-grid-2">${controls}</div>
+  </div>`;
+}
+
+function tpRenderReviewSection(d) {
+  const req = d.review_requirement || 'none';
+  const people = tpPeopleList();
+  const ctx = tpState.options?.project_context;
+  const clients = ctx?.client_approvers || [];
+  const needInternal = req === 'internal' || req === 'internal_and_client';
+  const needClient = req === 'client' || req === 'internal_and_client';
+  return `<div class="field">
+      <label for="tpReviewReq">Review requirement</label>
+      <select class="form-input tp-select ${tpReviewToneClass(req)}" id="tpReviewReq" data-tp-field="review_requirement">
+        <option value="none"${req === 'none' ? ' selected' : ''}>No review required</option>
+        <option value="internal"${req === 'internal' ? ' selected' : ''}>Internal review</option>
+        ${d.mode === 'project' ? `<option value="client"${req === 'client' ? ' selected' : ''}>Client approval</option>` : ''}
+        ${d.mode === 'project' ? `<option value="internal_and_client"${req === 'internal_and_client' ? ' selected' : ''}>Internal review + Client approval</option>` : ''}
+      </select>
+    </div>
+    ${needInternal ? `<div class="field">
+      <label for="tpReviewer">Internal reviewer <span class="req-star">*</span></label>
+      <select class="form-input" id="tpReviewer" data-tp-field="reviewer" required>
+        <option value="">Choose reviewer…</option>
+        ${people.map(p => `<option value="${esc(p.display_name)}"${p.display_name === d.reviewer ? ' selected' : ''}>${esc(p.display_name)} (${esc(p.role)})</option>`).join('')}
+      </select>
+    </div>` : ''}
+    ${needClient ? `<div class="field">
+      <label for="tpClientReviewer">Authorized client approver</label>
+      ${clients.length ? `<select class="form-input" id="tpClientReviewer" data-tp-field="client_reviewer">
+        <option value="">Choose client approver…</option>
+        ${clients.map(c => `<option value="${esc(c.name)}"${c.name === d.client_reviewer ? ' selected' : ''}>${esc(c.name)}${c.email ? ' · ' + esc(c.email) : ''}</option>`).join('')}
+      </select>` : `<input class="form-input" id="tpClientReviewer" type="text" placeholder="Client approver name" value="${esc(d.client_reviewer)}" data-tp-field="client_reviewer">`}
+    </div>` : ''}
+    ${req === 'internal_and_client' ? `<div class="tp-warn-box">Internal review is enforced before client approval. Submitting for review will require an attachment or link as evidence.</div>` : ''}
+    ${(needInternal || needClient) && req !== 'internal_and_client' ? `<div class="tp-hint">Submitting this task for review will require at least one attachment or link as evidence.</div>` : ''}`;
+}
+
+function tpRenderPreview(d) {
+  if (!tpState.previewOpen) return '';
+  const projName = d.mode === 'personal' ? 'Personal (no project)' : ((state.projects || []).find(p => String(p.id) === String(d.project_id))?.name || 'Not selected');
+  const meta = tpTypeMeta(d.task_type);
+  return `<div class="tp-preview-box">
+    <strong>Task preview</strong>
+    <div class="tp-meta-grid">
+      <div class="tp-meta-card"><small>Task</small><strong>${esc(d.title || 'Untitled task')}</strong></div>
+      <div class="tp-meta-card"><small>Scope</small><strong>${esc(projName)}</strong></div>
+      <div class="tp-meta-card"><small>Type</small><strong>${esc(meta.label)}</strong></div>
+      <div class="tp-meta-card"><small>Assignee</small><strong>${esc(d.assignee || 'Unassigned')}${d.collaborators.length ? ' +' + d.collaborators.length : ''}</strong></div>
+      <div class="tp-meta-card"><small>Dates</small><strong>${esc(d.start_date || '—')} → ${esc(d.due_date || '—')}</strong></div>
+      <div class="tp-meta-card"><small>Priority · Status</small><strong>${esc(d.priority)} · ${esc(statusWords(d.status))}</strong></div>
+    </div>
+  </div>`;
+}
+
+function tpRenderPanel() {
+  const d = tpState.draft;
+  if (!d) return '';
+  const opts = tpState.options || {};
+  const canProject = opts.can_create_project_task !== false;
+  const ctx = opts.project_context;
+  const people = tpPeopleList();
+  const milestones = d.mode === 'project' ? (ctx?.milestones || []) : [];
+  const openTasks = d.mode === 'project' ? (ctx?.tasks || []) : [];
+  const projectDocs = d.mode === 'project' ? (ctx?.documents || []) : [];
+  const typeList = opts.task_types || [];
+  const extras = (typeof extraCreateFields === 'function')
+    ? createFields('task').filter(f => f.custom).map(f => `<div class="field"><label for="f-${esc(f.name)}">${esc(f.label)}</label>${regControl(f, 'f-' + f.name, '', 'custom.' + f.name)}</div>`).join('')
+    : '';
+
+  return `<div class="tp-panel">
+    <div class="tp-mode-bar">
+      <div class="tp-seg" role="group" aria-label="Task scope">
+        <button type="button" class="tp-seg-btn${d.mode === 'project' ? ' active' : ''}" data-tp-action="mode" data-mode="project" ${canProject && (state.projects || []).length ? '' : 'disabled title="No project available or role restricted"'}>Project task</button>
+        <button type="button" class="tp-seg-btn${d.mode === 'personal' ? ' active' : ''}" data-tp-action="mode" data-mode="personal">Personal task (no project)</button>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-tp-action="toggle-preview">${tpState.previewOpen ? 'Hide preview' : 'Preview'}</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-tp-action="copy-sample">Copy sample task</button>
+      </div>
+    </div>
+
+    ${tpRenderPreview(d)}
+
+    <!-- Level 1: Essential information -->
+    <div class="tp-card-section tp-card-essential">
+      <div class="tp-section-head">
+        <span class="tp-section-badge tp-badge-essential">1 · Essential details</span>
+        <span class="muted">Quick 10–15s task setup</span>
+      </div>
+      <div class="field">
+        <label for="f-title">Task name <span class="req-star">*</span></label>
+        <input class="form-input" id="f-title" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
+      </div>
+      <div class="field">
+        <label for="tpDesc">Description</label>
+        <textarea class="form-input" id="tpDesc" name="description" rows="2" maxlength="2000" placeholder="Optional brief or notes" data-tp-field="description">${esc(d.description)}</textarea>
+      </div>
+
+      <div class="tp-grid-2">
+        <div class="field">
+          <label for="tpType">Task type</label>
+          <select class="form-input tp-select ${tpTypeToneClass(d.task_type)}" id="tpType" name="task_type" data-tp-field="task_type">
+            ${typeList.filter(t => d.mode === 'personal' ? t.key === 'personal' : t.key !== 'personal').map(t => `<option value="${esc(t.key)}"${t.key === d.task_type ? ' selected' : ''}>${esc(t.label)}</option>`).join('')}
+          </select>
+        </div>
+        ${d.mode === 'project' ? `<div class="field">
+          <label for="tpProject">Project <span class="req-star">*</span></label>
+          <select class="form-input tp-select" id="tpProject" name="project_id" required data-tp-field="project_id">
+            <option value="">Choose project…</option>
+            ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(p.id) === String(d.project_id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>
+        </div>` : `<div class="field">
+          <label>Scope</label>
+          <div class="tp-chips"><span class="tp-chip tp-chip-personal">Personal task · No project required</span></div>
+        </div>`}
+      </div>
+
+      ${tpRenderDynamicTypeFields(d)}
+
+      <div class="tp-grid-2">
+        <div class="field">
+          <label for="tpAssignee">Assignee (Primary owner) <span class="req-star">*</span></label>
+          <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
+          <datalist id="tpPeopleList">${people.map(p => `<option value="${esc(p.display_name)}">`).join('')}</datalist>
+        </div>
+        <div class="field">
+          <label for="tpCollabPick">Collaborators</label>
+          <div class="tp-chips">${d.collaborators.map((c, i) => `<span class="tp-chip">${esc(c)}<button type="button" class="tp-chip-x" data-tp-action="rm-collab" data-i="${i}" aria-label="Remove collaborator">×</button></span>`).join('')}</div>
+          <select class="form-input tp-select" id="tpCollabPick" data-tp-action="add-collab">
+            <option value="">+ Add collaborator…</option>
+            ${people.filter(p => p.display_name !== d.assignee && !d.collaborators.includes(p.display_name)).map(p => `<option value="${esc(p.display_name)}">${esc(p.display_name)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level 2: Planning -->
+    <div class="tp-card-section tp-card-planning">
+      <div class="tp-section-head">
+        <span class="tp-section-badge tp-badge-planning">2 · Planning &amp; Schedule</span>
+        <span class="muted">Dates, priority, subtasks &amp; review</span>
+      </div>
+      <div class="tp-grid-3">
+        ${d.mode === 'project' ? `<div class="field">
+          <label for="tpMilestone">Milestone / Stage</label>
+          <select class="form-input" id="tpMilestone" name="stage_id" data-tp-field="stage_id">
+            <option value="">None</option>
+            ${milestones.map(m => `<option value="${Number(m.id)}"${String(m.id) === String(d.stage_id) ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
+          </select>
+          ${d.suggested_due_date ? `<div class="tp-hint">Suggested due: ${esc(d.suggested_due_date)} <button type="button" class="link-btn" data-tp-action="use-suggested-due">Apply</button></div>` : ''}
+        </div>` : ''}
+        <div class="field">
+          <label for="tpStartDate">Start date</label>
+          <input class="form-input" id="tpStartDate" name="start_date" type="date" value="${esc(d.start_date)}" data-tp-field="start_date">
+        </div>
+        <div class="field">
+          <label for="tpDueDate">Due date</label>
+          <input class="form-input" id="tpDueDate" name="due_date" type="date" value="${esc(d.due_date)}" data-tp-field="due_date">
+        </div>
+      </div>
+
+      <div class="tp-grid-3">
+        <div class="field">
+          <label for="tpEffort">Est. effort (hours)</label>
+          <input class="form-input" id="tpEffort" type="number" min="0" max="1500" step="0.5" placeholder="e.g. 4" value="${esc(d.estimated_hours)}" data-tp-field="estimated_hours">
+        </div>
+        <div class="field">
+          <label>Priority</label>
+          <div class="tp-priority-group" role="group" aria-label="Priority">
+            ${['Low', 'Medium', 'High', 'Critical'].map(p => `<button type="button" class="tp-prio-btn${d.priority === p ? ' active' : ''}" data-tp-action="prio" data-prio="${p}">${p}</button>`).join('')}
+          </div>
+        </div>
+        <div class="field">
+          <label for="tpStatus">Status</label>
+          <select class="form-input tp-select ${tpStatusToneClass(d.status)}" id="tpStatus" name="status" data-tp-field="status">
+            <option value="open"${d.status === 'open' ? ' selected' : ''}>Not started</option>
+            <option value="in_progress"${d.status === 'in_progress' ? ' selected' : ''}>In progress</option>
+            <option value="in_review"${d.status === 'in_review' ? ' selected' : ''}>In review</option>
+            <option value="blocked"${d.status === 'blocked' ? ' selected' : ''}>Blocked</option>
+            <option value="done"${d.status === 'done' ? ' selected' : ''}>Done</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Subtasks & Checklist side-by-side -->
+      <div class="tp-grid-2">
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Subtasks</strong><span class="muted">${d.subtasks.length} item${d.subtasks.length === 1 ? '' : 's'}</span></div>
+          <div class="tp-list-items">
+            ${d.subtasks.map((s, i) => `<div class="tp-list-row"><span>${esc(s.title)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-subtask" data-i="${i}" aria-label="Remove subtask">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpSubtaskInput" type="text" placeholder="Add a subtask…">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-subtask">+ Add</button>
+          </div>
+        </div>
+
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Checklist</strong><span class="muted">${d.checklist.length} item${d.checklist.length === 1 ? '' : 's'}</span></div>
+          <div class="tp-list-items">
+            ${d.checklist.map((c, i) => `<div class="tp-list-row"><span>☐ ${esc(c.text)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-check" data-i="${i}" aria-label="Remove checklist item">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpCheckInput" type="text" placeholder="Add checklist item…">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-check">+ Add</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Review requirement -->
+      <div class="tp-grid-2">
+        ${tpRenderReviewSection(d)}
+      </div>
+
+      <!-- Attachments, Links & Tags -->
+      <div class="tp-grid-2">
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Links &amp; Attachments</strong><span class="muted">${d.links.length + d.attachments.length}</span></div>
+          <div class="tp-list-items">
+            ${d.links.map((l, i) => `<div class="tp-list-row"><span>🔗 ${esc(l.label)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-link" data-i="${i}">×</button></div>`).join('')}
+            ${d.attachments.map((a, i) => `<div class="tp-list-row"><span>📎 ${esc(a.name)}</span><button type="button" class="tp-chip-x" data-tp-action="rm-attach" data-i="${i}">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpLinkUrl" type="url" placeholder="https://…">
+            <input class="form-input" id="tpLinkLabel" type="text" placeholder="Label (optional)">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-link">+ Link</button>
+          </div>
+          ${projectDocs.length ? `<div class="tp-inline-add">
+            <select class="form-input" id="tpDocSelect">
+              <option value="">Attach project file…</option>
+              ${projectDocs.map(doc => `<option value="${Number(doc.id)}" data-name="${esc(doc.name)}">${esc(doc.name)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-doc">+ Attach</button>
+          </div>` : ''}
+        </div>
+
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Tags</strong><span class="muted">${d.tags.length}</span></div>
+          <div class="tp-chips">
+            ${d.tags.map((t, i) => {
+              const locked = d.mode === 'personal' && t.toLowerCase() === 'personal';
+              return `<span class="tp-chip${locked ? ' tp-chip-personal' : ''}">#${esc(t)}${locked ? '' : `<button type="button" class="tp-chip-x" data-tp-action="rm-tag" data-i="${i}">×</button>`}</span>`;
+            }).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpTagInput" type="text" placeholder="e.g. client-visit, urgent">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-tag">+ Tag</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Level 3: Advanced options (collapsed by default) -->
+    <details class="tp-advanced">
+      <summary>3 · Advanced configuration <span class="muted">Dependencies · Recurrence · Reminders · Visibility</span></summary>
+      <div class="tp-advanced-body">
+        ${d.mode === 'project' ? `<div class="tp-list-block">
+          <div class="tp-list-head"><strong>Dependencies</strong><span class="muted">${d.dependencies.length}</span></div>
+          <div class="tp-list-items">
+            ${d.dependencies.map((dep, i) => `<div class="tp-list-row"><span>#${Number(dep.predecessor_id)} ${esc(dep.title || '')} (${esc(dep.kind)})</span><button type="button" class="tp-chip-x" data-tp-action="rm-dep" data-i="${i}">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <select class="form-input" id="tpDepTask">
+              <option value="">Select predecessor task…</option>
+              ${openTasks.map(t => `<option value="${Number(t.id)}" data-title="${esc(t.title)}" data-due="${esc(t.due_date || '')}">#${Number(t.id)} ${esc(t.title)}${t.due_date ? ' (due ' + esc(t.due_date) + ')' : ''}</option>`).join('')}
+            </select>
+            <select class="form-input" id="tpDepKind">
+              <option value="hard">Blocks (hard)</option>
+              <option value="soft">Warning (soft)</option>
+              <option value="related">Related</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-dep">+ Add</button>
+          </div>
+        </div>` : ''}
+
+        <div class="tp-list-block">
+          <label class="row-actions"><input type="checkbox" id="tpRecurring" data-tp-field="recurring"${d.recurring ? ' checked' : ''}> <strong>Recurring task</strong></label>
+          ${d.recurring ? `<div class="tp-grid-3">
+            <div class="field"><label for="tpRecFreq">Repeats</label><select class="form-input" id="tpRecFreq" data-tp-field="recurrence_frequency">
+              ${['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'].map(f => `<option value="${f}"${d.recurrence_frequency === f ? ' selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}
+            </select></div>
+            <div class="field"><label for="tpRecInt">Every</label><input class="form-input" id="tpRecInt" type="number" min="1" max="52" value="${Number(d.recurrence_interval || 1)}" data-tp-field="recurrence_interval"></div>
+            <div class="field"><label for="tpRecUntil">Until (optional)</label><input class="form-input" id="tpRecUntil" type="date" value="${esc(d.recurrence_until)}" data-tp-field="recurrence_until"></div>
+          </div>` : ''}
+        </div>
+
+        <div class="tp-list-block">
+          <div class="tp-list-head"><strong>Reminders</strong><span class="muted">${d.reminders.length}</span></div>
+          <div class="tp-list-items">
+            ${d.reminders.map((r, i) => `<div class="tp-list-row"><span>⏰ ${esc(r.when)}${r.note ? ' · ' + esc(r.note) : ''}</span><button type="button" class="tp-chip-x" data-tp-action="rm-rem" data-i="${i}">×</button></div>`).join('')}
+          </div>
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpRemWhen" type="text" placeholder="e.g. 1 day before, 9:00 AM">
+            <input class="form-input" id="tpRemNote" type="text" placeholder="Note (optional)">
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-rem">+ Reminder</button>
+          </div>
+        </div>
+
+        ${d.mode === 'project' ? `<div class="field">
+          <label for="tpVisibilityAdv">Visibility</label>
+          <select class="form-input" id="tpVisibilityAdv" data-tp-field="visibility">
+            <option value="project"${d.visibility === 'project' ? ' selected' : ''}>Project team</option>
+            <option value="team"${d.visibility === 'team' ? ' selected' : ''}>Whole team</option>
+            <option value="private"${d.visibility === 'private' ? ' selected' : ''}>Only me (private)</option>
+          </select>
+        </div>` : ''}
+
+        ${extras}
+      </div>
+    </details>
+  </div>`;
+}
+
+function tpSyncMount() {
+  const host = $('modalFields');
+  const dlg = $('entryDialog');
+  if (!host || dlg?.dataset.type !== 'task') return;
+  const openAdv = host.querySelector('.tp-advanced')?.open;
+  const prevScroll = dlg.scrollTop;
+  const activeId = document.activeElement && dlg.contains(document.activeElement) ? document.activeElement.id : '';
+  host.innerHTML = tpRenderPanel();
+  if (openAdv) {
+    const adv = host.querySelector('.tp-advanced');
+    if (adv) adv.open = true;
+  }
+  dlg.scrollTop = prevScroll;
+  if (activeId) {
+    const focusEl = document.getElementById(activeId);
+    if (focusEl && typeof focusEl.focus === 'function') {
+      try { focusEl.focus({preventScroll: true}); } catch (_) {}
+    }
+  }
+}
+
+async function openTaskPanel(opts = {}) {
+  const d = $('entryDialog');
+  d.dataset.type = 'task';
+  d.dataset.requestKey = formRequestKey();
+  d.classList.add('tp-dialog');
+  $('saveEntry').disabled = false;
+  if (opts.editTask) {
+    tpState.editTaskId = Number(opts.editTask.id);
+    d.dataset.editTaskId = String(opts.editTask.id);
+    $('modalTitle').textContent = `Edit task · ${opts.editTask.task_code || ('#' + opts.editTask.id)}`;
+    $('saveEntry').textContent = 'Save changes via approval';
+    tpResetDraft({prefill: opts.editTask, projectId: opts.editTask.project_id, personal: opts.editTask.is_personal});
+  } else {
+    tpState.editTaskId = null;
+    delete d.dataset.editTaskId;
+    $('modalTitle').textContent = 'Create task';
+    $('saveEntry').textContent = 'Send for approval';
+    tpResetDraft(opts);
+  }
+  try {
+    await tpLoadOptions(tpState.draft.project_id || null);
+  } catch (err) {
+    notify(err.message || 'Could not load task options.', true);
+    return;
+  }
+  $('modalFields').innerHTML = tpRenderPanel();
+  d.showModal();
+}
+
+function tpBuildPayload() {
+  const d = tpState.draft;
+  if (!d) return null;
+  if (!d.title || d.title.trim().length < 2) throw new Error('Enter a task name (at least 2 characters).');
+  if (d.mode === 'project' && !d.project_id) throw new Error('Select a project, or switch to Personal task.');
+  if (d.start_date && d.due_date && d.due_date < d.start_date) throw new Error('Due date cannot be before start date.');
+  if ((d.review_requirement === 'internal' || d.review_requirement === 'internal_and_client') && !d.reviewer) {
+    throw new Error('Select an internal reviewer when internal review is enabled.');
+  }
+  const estHrs = parseFloat(d.estimated_hours);
+  const estMins = Number.isFinite(estHrs) && estHrs > 0 ? Math.round(estHrs * 60) : null;
+  const payload = {
+    project_id: d.mode === 'personal' ? null : Number(d.project_id),
+    title: d.title.trim(),
+    description: d.description.trim() || null,
+    task_type: d.mode === 'personal' ? 'personal' : d.task_type,
+    visibility: d.visibility,
+    stage_id: d.mode === 'project' && d.stage_id ? Number(d.stage_id) : null,
+    assignee: d.assignee.trim(),
+    collaborators: d.collaborators,
+    start_date: d.start_date || null,
+    due_date: d.due_date || '',
+    estimated_minutes: estMins,
+    priority: d.priority || 'Medium',
+    status: d.status || 'open',
+    subtasks: d.subtasks,
+    checklist: d.checklist,
+    dependencies: d.dependencies.map(x => ({predecessor_id: x.predecessor_id, kind: x.kind})),
+    review_requirement: d.review_requirement || 'none',
+    reviewer: d.reviewer || '',
+    client_reviewer: d.client_reviewer || '',
+    attachments: d.attachments,
+    links: d.links,
+    tags: d.tags,
+    recurrence: d.recurring ? {frequency: d.recurrence_frequency, interval: Number(d.recurrence_interval || 1), until: d.recurrence_until || ''} : null,
+    reminders: d.reminders,
+    type_fields: d.type_fields,
+  };
+  const form = $('entryForm');
+  if (form && typeof regCollect === 'function') {
+    const raw = Object.fromEntries(new FormData(form).entries());
+    regCollect('task', raw);
+    if (raw.custom) payload.custom = raw.custom;
+  }
+  return payload;
+}
+
+async function openTaskDetailDrawer(taskId) {
+  try {
+    const t = await api(`/api/tasks/${Number(taskId)}`);
+    tpState.detailTask = t;
+    tpState.activeTaskId = t.id;
+    const body = $('senseDrawerBody');
+    const foot = $('senseDrawerFoot');
+    $('senseDrawerTitle').textContent = `${t.task_code} · ${t.title}`;
+    $('senseDrawerSub').textContent = `${t.is_personal ? 'Personal task' : t.project} · ${t.task_type_label} · ${t.priority}`;
+    const tfRows = Object.entries(t.type_fields || {}).map(([k, v]) => `<div class="tp-meta-card"><small>${esc(k.replaceAll('_', ' '))}</small><strong>${esc(v)}</strong></div>`).join('');
+    const subRows = (t.subtasks || []).map(s => `<div class="tp-list-row"><span>#${s.id} ${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>${tpStatusPillHtml(s.status)}</div>`).join('');
+    const checklistItems = Array.isArray(t.checklist) ? t.checklist : [];
+    const checklistRows = checklistItems.map((c, idx) => {
+      const txt = typeof c === 'string' ? c : (c?.text || c?.label || '');
+      const done = Boolean(typeof c === 'object' && c?.done);
+      return `<label class="tp-check-item${done ? ' done' : ''}"><input type="checkbox" data-tp-check-idx="${idx}" data-task-id="${Number(t.id)}"${done ? ' checked' : ''}><span>${esc(txt)}</span></label>`;
+    }).join('');
+    const comments = Array.isArray(t.comments) ? t.comments : [];
+    const commentRows = comments.map(c => `<div class="tp-comment">
+      <div class="tp-comment-head"><strong>${esc(c.author_name || 'Team member')}</strong><span>${esc(String(c.created_at || '').slice(0, 16).replace('T', ' '))}</span></div>
+      <div class="tp-comment-body">${esc(c.body)}</div>
+    </div>`).join('');
+    const revRows = (t.review_history || []).map(r => `<div class="tp-list-row"><span><strong>${esc(r.action)}</strong> (${esc(r.stage || '')}) by ${esc(r.actor || '')}${r.note ? ' — ' + esc(r.note) : ''}</span><small class="muted">${esc(String(r.at || '').slice(0, 16))}</small></div>`).join('');
+    const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
+    const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
+    const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
+
+    const dateRange = (t.start_date && t.due_date) ? `${t.start_date} → ${t.due_date}` : (t.due_date || t.start_date || 'Not set');
+    const createdFmt = String(t.created_at || '').slice(0, 16).replace('T', ' ');
+    const completedFmt = t.completed_at ? String(t.completed_at).slice(0, 16).replace('T', ' ') : '—';
+    const drawerHtml = `<div class="tp-detail">
+      <div class="tp-drawer-hero">
+        <div class="tp-drawer-bar">
+          <div class="row-actions">
+            ${tpStatusPillHtml(t.status)}
+            ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
+            ${t.is_overdue ? '<span class="tag critical">Overdue</span>' : ''}
+          </div>
+          <div class="row-actions">
+            ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-action="edit-detail-task" data-id="${Number(t.id)}">Edit task</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="ask-about-task" data-id="${Number(t.id)}">Ask AI</button>
+            ${canDeleteTask ? `<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${Number(t.id)}" title="Delete task" aria-label="Delete task">Delete</button>` : ''}
+          </div>
+        </div>
+        ${t.description ? `<p class="tp-drawer-desc">${esc(t.description)}</p>` : ''}
+        ${(t.is_personal || (t.tags || []).length) ? `<div class="tp-chips">
+          ${t.is_personal ? '<span class="tp-chip tp-chip-personal">#personal</span>' : ''}
+          ${(t.tags || []).filter(x => x.toLowerCase() !== 'personal').map(x => `<span class="tp-chip">#${esc(x)}</span>`).join('')}
+        </div>` : ''}
+      </div>
+
+      ${canEdit ? `<div class="tp-stage-stepper" role="group" aria-label="Task workflow stage">
+        ${[['open', '1. Open'], ['in_progress', '2. In progress'], ['in_review', '3. In review'], ['done', '4. Completed']].map(([k, lbl], idx) => {
+          const cur = tpNormStatus(t.status);
+          const order = {open: 0, in_progress: 1, in_review: 2, done: 3, blocked: -1};
+          const active = cur === k;
+          const passed = order[cur] > idx;
+          return `<button type="button" class="tp-step-btn ${tpStatusToneClass(k)}${active ? ' active' : ''}${passed ? ' passed' : ''}" data-tp-transition="${k}" data-id="${Number(t.id)}" aria-pressed="${active}">${passed ? '✓ ' : ''}${lbl}</button>`;
+        }).join('')}
+        <button type="button" class="tp-step-btn tp-tone-blocked tp-step-blocked${tpNormStatus(t.status) === 'blocked' ? ' active' : ''}" data-tp-transition="blocked" data-id="${Number(t.id)}" aria-pressed="${tpNormStatus(t.status) === 'blocked'}">Blocked</button>
+      </div>` : ''}
+
+      <div class="tp-prop-grid">
+        <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v">${esc(t.assignee || 'Unassigned')}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Schedule</span><strong class="tp-prop-v">${esc(dateRange)}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Progress</span><strong class="tp-prop-v">${Number(t.progress || 0)}%</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(t.review_requirement === 'none' ? 'No review' : (t.review_requirement || 'No review').replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Visibility</span><strong class="tp-prop-v">${esc(t.visibility || 'project')}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${Number(t.time_spent_minutes || 0)} min${t.estimated_minutes ? ' / ' + Number(t.estimated_minutes) + ' est' : ''}</strong></div>
+      </div>
+
+      ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
+      ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
+      ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
+      ${(!t.is_personal && canEdit) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
+        <div class="row-actions">
+          <button type="button" class="tp-act-btn" data-tp-log-time="30" data-id="${Number(t.id)}">+30 min</button>
+          <button type="button" class="tp-act-btn" data-tp-log-time="60" data-id="${Number(t.id)}">+1 hr</button>
+          <button type="button" class="tp-act-btn" data-tp-log-time="120" data-id="${Number(t.id)}">+2 hrs</button>
+        </div>
+      </div>` : ''}
+      ${canSubmitReview ? `<div class="tp-section"><div class="tp-section-title">Submit for review</div>
+        <div class="tp-review-box">
+          <div class="tp-inline-add">
+            <input class="form-input" id="tpRevEvidenceUrl" type="url" placeholder="Paste evidence link (https://…) or upload a file below">
+            <button type="button" class="btn btn-primary btn-sm" data-tp-action="submit-review" data-id="${Number(t.id)}">Submit for review</button>
+          </div>
+          <div class="tp-evidence-row">
+            <label class="tp-file-label" for="tpEvidenceFile">📎 Choose photo / PDF / drawing</label>
+            <input class="tp-file-hidden" type="file" id="tpEvidenceFile" accept=".png,.jpg,.jpeg,.webp,.pdf,.dwg,.dxf" aria-label="Upload review evidence file">
+            <span class="muted tp-file-name" id="tpEvidenceFileName">No file selected</span>
+            <button type="button" class="btn btn-secondary btn-sm" data-tp-action="upload-evidence" data-id="${Number(t.id)}">Upload file</button>
+          </div>
+        </div>
+      </div>` : ''}
+      ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(t.review_stage || 'pending')})</div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-tp-action="review-approve" data-id="${Number(t.id)}">Approve review</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-tp-action="review-changes" data-id="${Number(t.id)}">Request changes</button>
+        </div>
+      </div>` : ''}
+      <div class="tp-section">
+        <div class="tp-section-title">Task discussion (${comments.length})</div>
+        ${commentRows ? `<div class="tp-comment-list">${commentRows}</div>` : '<p class="muted tp-empty-note">No comments yet. Use @name to mention a teammate.</p>'}
+        <div class="tp-comment-composer">
+          <textarea class="form-input" id="tpCommentInput" rows="2" placeholder="Write a comment or @mention a teammate…"></textarea>
+          <div class="tp-comment-foot">
+            <span class="muted">Comments are permanent and append-only</span>
+            <button type="button" class="btn btn-primary btn-sm" data-tp-action="post-comment" data-id="${Number(t.id)}">Post</button>
+          </div>
+        </div>
+      </div>
+      <details class="tp-sys-details">
+        <summary>System information <span class="muted">${esc(t.task_code)} · R${Number(t.revision_no || 1)} · Created ${esc(createdFmt)}</span></summary>
+        <div class="tp-prop-grid tp-sys-grid">
+          <div class="tp-prop-row"><span class="tp-prop-k">Task ID</span><strong class="tp-prop-v">${esc(t.task_code)}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Created by</span><strong class="tp-prop-v">${esc(t.created_by || '—')}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Revision</span><strong class="tp-prop-v">R${Number(t.revision_no || 1)}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Created</span><strong class="tp-prop-v">${esc(createdFmt)}</strong></div>
+          <div class="tp-prop-row"><span class="tp-prop-k">Completed</span><strong class="tp-prop-v">${esc(completedFmt)}</strong></div>
+        </div>
+        ${revRows ? `<div class="tp-list-items">${revRows}</div>` : ''}
+      </details>
+    </div>`;
+    const drawerTitle = `${t.task_code} · ${t.title}`;
+    const drawerSub = `${t.is_personal ? 'Personal task' : t.project} · ${t.task_type_label} · ${t.priority}`;
+    if (typeof openSenseDrawer === 'function') {
+      openSenseDrawer(drawerTitle, drawerSub, drawerHtml, '', 'task-detail');
+    } else {
+      $('senseDrawerTitle').textContent = drawerTitle;
+      $('senseDrawerSub').textContent = drawerSub;
+      body.innerHTML = drawerHtml;
+      foot.hidden = true;
+      $('senseDrawerScrim').hidden = false;
+      $('senseDrawer').hidden = false;
+      $('senseDrawerScrim').classList.add('open');
+      $('senseDrawer').classList.add('open');
+    }
+  } catch (err) {
+    notify(err.message || 'Could not load task details.', true);
+  }
+}
+
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (!tpState.draft || !el.closest || !el.closest('.tp-panel')) return;
+  if (el.dataset.tpField) {
+    const k = el.dataset.tpField;
+    tpState.draft[k] = el.type === 'checkbox' ? el.checked : el.value;
+  } else if (el.dataset.tpTf) {
+    tpState.draft.type_fields[el.dataset.tpTf] = el.value;
+  }
+});
+
+document.addEventListener('change', async e => {
+  const el = e.target;
+  if (!tpState.draft || !el.closest || !el.closest('.tp-panel')) return;
+  const d = tpState.draft;
+  if (el.dataset.tpAction === 'add-collab') {
+    if (el.value && !d.collaborators.includes(el.value)) {
+      d.collaborators.push(el.value);
+      tpSyncMount();
+    }
+    return;
+  }
+  if (!el.dataset.tpField) return;
+  const k = el.dataset.tpField;
+  d[k] = el.type === 'checkbox' ? el.checked : el.value;
+  if (k === 'project_id') {
+    d.stage_id = '';
+    d.suggested_due_date = '';
+    d.client_reviewer = '';
+    d.dependencies = [];
+    if (d.project_id) {
+      try { await tpLoadOptions(d.project_id); } catch (_) {}
+    }
+    tpSyncMount();
+  } else if (k === 'stage_id') {
+    const ms = (tpState.options?.project_context?.milestones || []).find(m => String(m.id) === String(d.stage_id));
+    d.suggested_due_date = ms?.suggested_due_date || '';
+    if (d.suggested_due_date && !d.due_date) d.due_date = d.suggested_due_date;
+    tpSyncMount();
+  } else if (k === 'task_type' || k === 'review_requirement' || k === 'recurring' || k === 'visibility' || k === 'status') {
+    if (k === 'task_type') d.type_fields = {};
+    tpSyncMount();
+  }
+});
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-tp-action]');
+  if (!b) return;
+  const act = b.dataset.tpAction;
+  if (act === 'submit-review') {
+    const url = ($('tpRevEvidenceUrl')?.value || '').trim();
+    const body = {note: 'Submitted for review'};
+    if (url) body.links = [{label: 'Review evidence', url}];
+    try {
+      const res = await api(`/api/tasks/${Number(b.dataset.id)}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
+      notify(`Review submission #${res.ticket_id} opened in Change requests.`);
+      await refresh();
+    } catch (err) { notify(err.message, true); }
+    return;
+  }
+  if (act === 'review-approve' || act === 'review-changes') {
+    try {
+      const decision = act === 'review-approve' ? 'approve' : 'request_changes';
+      const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify({decision})});
+      notify(`Review decision #${res.ticket_id} opened in Change requests.`);
+      await refresh();
+    } catch (err) { notify(err.message, true); }
+    return;
+  }
+  const d = tpState.draft;
+  if (!d) return;
+  if (act === 'mode') {
+    const nextMode = b.dataset.mode;
+    if (nextMode === d.mode) return;
+    d.mode = nextMode;
+    if (nextMode === 'personal') {
+      d.task_type = 'personal';
+      d.project_id = '';
+      d.stage_id = '';
+      d.visibility = 'private';
+      d.review_requirement = d.review_requirement === 'client' || d.review_requirement === 'internal_and_client' ? 'none' : d.review_requirement;
+      if (!d.assignee) d.assignee = state.user?.display_name || state.user?.username || '';
+      if (!d.tags.some(t => t.toLowerCase() === 'personal')) d.tags.unshift('personal');
+    } else {
+      d.task_type = 'general';
+      d.visibility = 'project';
+      d.project_id = String(state.projects?.[0]?.id || '');
+      d.tags = d.tags.filter(t => t.toLowerCase() !== 'personal');
+      if (d.project_id) {
+        try { await tpLoadOptions(d.project_id); } catch (_) {}
+      }
+    }
+    tpSyncMount();
+  } else if (act === 'prio') {
+    d.priority = b.dataset.prio;
+    tpSyncMount();
+  } else if (act === 'toggle-preview') {
+    tpState.previewOpen = !tpState.previewOpen;
+    tpSyncMount();
+  } else if (act === 'copy-sample') {
+    const today = new Date().toISOString().slice(0, 10);
+    if (d.mode === 'personal') {
+      d.title = 'Visit new client place for site briefing';
+      d.description = 'Initial walkthrough and requirements capture.';
+      d.start_date = today;
+      d.due_date = today;
+      d.priority = 'Medium';
+    } else {
+      d.title = 'Prepare living room concept layout';
+      d.description = 'Two furniture layout options with material mood board.';
+      d.task_type = 'design';
+      d.start_date = today;
+      d.priority = 'High';
+      d.type_fields = {space: 'Living room', design_stage: 'Concept', deliverable: 'Layout options'};
+    }
+    tpSyncMount();
+  } else if (act === 'use-suggested-due') {
+    if (d.suggested_due_date) { d.due_date = d.suggested_due_date; tpSyncMount(); }
+  } else if (act === 'add-subtask') {
+    const v = ($('tpSubtaskInput')?.value || '').trim();
+    if (v.length >= 2) { d.subtasks.push({title: v}); tpSyncMount(); }
+  } else if (act === 'rm-subtask') {
+    d.subtasks.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'add-check') {
+    const v = ($('tpCheckInput')?.value || '').trim();
+    if (v) { d.checklist.push({text: v, done: false}); tpSyncMount(); }
+  } else if (act === 'rm-check') {
+    d.checklist.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'rm-collab') {
+    d.collaborators.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'add-link') {
+    const url = ($('tpLinkUrl')?.value || '').trim();
+    const label = ($('tpLinkLabel')?.value || '').trim() || url;
+    if (!/^https?:\/\//i.test(url)) { notify('Enter a link starting with http:// or https://', true); return; }
+    d.links.push({label, url}); tpSyncMount();
+  } else if (act === 'rm-link') {
+    d.links.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'add-doc') {
+    const sel = $('tpDocSelect');
+    if (sel && sel.value) {
+      const opt = sel.selectedOptions[0];
+      d.attachments.push({document_id: Number(sel.value), name: opt?.dataset.name || opt?.textContent || 'File'});
+      tpSyncMount();
+    }
+  } else if (act === 'rm-attach') {
+    d.attachments.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'add-tag') {
+    const v = ($('tpTagInput')?.value || '').trim().replace(/^#/, '');
+    if (v && !d.tags.some(t => t.toLowerCase() === v.toLowerCase())) { d.tags.push(v); tpSyncMount(); }
+  } else if (act === 'rm-tag') {
+    d.tags.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'add-dep') {
+    const sel = $('tpDepTask');
+    const kind = $('tpDepKind')?.value || 'hard';
+    if (!sel || !sel.value) return;
+    const opt = sel.selectedOptions[0];
+    const predId = Number(sel.value);
+    const predDue = opt?.dataset.due || '';
+    if (kind === 'hard' && d.start_date && predDue && d.start_date < predDue) {
+      notify(`Start date (${d.start_date}) cannot be before hard dependency due date (${predDue}).`, true);
+      return;
+    }
+    if (!d.dependencies.some(x => x.predecessor_id === predId)) {
+      d.dependencies.push({predecessor_id: predId, title: opt?.dataset.title || '', kind});
+      tpSyncMount();
+    }
+  } else if (act === 'rm-dep') {
+    d.dependencies.splice(Number(b.dataset.i), 1); tpSyncMount();
+  } else if (act === 'add-rem') {
+    const when = ($('tpRemWhen')?.value || '').trim();
+    const note = ($('tpRemNote')?.value || '').trim();
+    if (when || note) { d.reminders.push({when, note}); tpSyncMount(); }
+  } else if (act === 'rm-rem') {
+    d.reminders.splice(Number(b.dataset.i), 1); tpSyncMount();
+  }
+});
+
+/* ---------------- Reusable Task Views (List · Kanban · Card) ---------------- */
+const TP_VIEW_KEY = 'studioos-task-view';
+const TP_PP_VIEW_KEY = 'studioos-pp-task-view';
+const TP_KANBAN_COLUMNS = [
+  {key: 'open', label: 'Not started'},
+  {key: 'in_progress', label: 'In progress'},
+  {key: 'in_review', label: 'In review'},
+  {key: 'blocked', label: 'Blocked'},
+  {key: 'done', label: 'Done'},
+];
+
+const tpViewPrefs = {
+  globalView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_VIEW_KEY)) || 'list',
+  globalScope: 'all', // 'all' | 'project' | 'personal'
+  projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
+  filters: {
+    global: {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
+    project: {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
+  },
+};
+
+const TP_VIEW_ICONS = {
+  list: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="5" y1="4" x2="14" y2="4"/><line x1="5" y1="8" x2="14" y2="8"/><line x1="5" y1="12" x2="14" y2="12"/><circle cx="2.5" cy="4" r="0.8"/><circle cx="2.5" cy="8" r="0.8"/><circle cx="2.5" cy="12" r="0.8"/></svg>',
+  kanban: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="3.5" height="12" rx="1"/><rect x="6.25" y="2" width="3.5" height="8.5" rx="1"/><rect x="11" y="2" width="3.5" height="10.5" rx="1"/></svg>',
+  card: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="5.5" height="5" rx="1"/><rect x="9" y="2" width="5.5" height="5" rx="1"/><rect x="1.5" y="9" width="5.5" height="5" rx="1"/><rect x="9" y="9" width="5.5" height="5" rx="1"/></svg>',
+  timeline: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2" y1="4" x2="9" y2="4"/><line x1="5" y1="8" x2="14" y2="8"/><line x1="3" y1="12" x2="11" y2="12"/></svg>',
+};
+
+const TP_PRIO_RANK = {Critical: 0, High: 1, Urgent: 1, Medium: 2, Low: 3};
+
+function tpApplyInlineFilters(list, f, context) {
+  const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean).map(s => String(s).toLowerCase()));
+  let out = list.slice();
+  if (f.q && f.q.trim()) {
+    const q = f.q.trim().toLowerCase();
+    out = out.filter(t => {
+      const hay = [t.title, t.project, t.assignee, t.description, t.task_type_label, ...(t.tags || []), ...(t.collaborators || [])]
+        .filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+  if (f.projectId && f.projectId !== 'all') {
+    if (f.projectId === 'personal') {
+      out = out.filter(t => t.is_personal || t.project_id === null);
+    } else {
+      out = out.filter(t => String(t.project_id) === String(f.projectId));
+    }
+  }
+  if (f.status && f.status !== 'all') {
+    out = out.filter(t => tpNormStatus(t.status) === f.status);
+  }
+  if (f.priority && f.priority !== 'all') {
+    out = out.filter(t => String(t.priority || 'Medium').toLowerCase() === f.priority.toLowerCase());
+  }
+  if (f.taskType && f.taskType !== 'all') {
+    out = out.filter(t => String(t.task_type || 'general').toLowerCase() === f.taskType.toLowerCase());
+  }
+  if (f.mine && me.size) {
+    out = out.filter(t => {
+      const a = String(t.assignee || '').toLowerCase();
+      const collabs = (t.collaborators || []).map(c => String(c || '').toLowerCase());
+      return me.has(a) || collabs.some(c => me.has(c));
+    });
+  }
+  if (f.overdue) {
+    out = out.filter(t => Boolean(t.is_overdue || t.overdue));
+  }
+  if (f.waitingReview) {
+    out = out.filter(t => tpNormStatus(t.status) === 'in_review');
+  }
+  if (f.sort === 'start') {
+    out.sort((a, b) => (a.start_date || '9999-99-99').localeCompare(b.start_date || '9999-99-99'));
+  } else if (f.sort === 'priority') {
+    out.sort((a, b) => (TP_PRIO_RANK[a.priority || 'Medium'] ?? 2) - (TP_PRIO_RANK[b.priority || 'Medium'] ?? 2));
+  } else if (f.sort === 'newest') {
+    out.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  } else {
+    out.sort((a, b) => (a.due_date || a.due || '9999-99-99').localeCompare(b.due_date || b.due || '9999-99-99'));
+  }
+  return out;
+}
+
+function tpHasActiveFilters(f) {
+  return Boolean((f.q && f.q.trim()) || (f.projectId && f.projectId !== 'all') || f.status !== 'all' || f.priority !== 'all' || f.taskType !== 'all' || f.mine || f.overdue || f.waitingReview);
+}
+
+function tpNormStatus(status) {
+  const s = String(status || 'open').toLowerCase();
+  if (s === 'closed' || s === 'cancelled') return 'done';
+  if (TP_KANBAN_COLUMNS.some(c => c.key === s)) return s;
+  return 'open';
+}
+
+function tpStatusToneClass(status) {
+  const s = tpNormStatus(status);
+  return 'tp-tone-' + s;
+}
+
+function tpPriorityToneClass(prio) {
+  const p = String(prio || '').toLowerCase();
+  if (p === 'critical') return 'tp-tone-critical';
+  if (p === 'high' || p === 'urgent') return 'tp-tone-high';
+  if (p === 'medium') return 'tp-tone-medium';
+  if (p === 'low') return 'tp-tone-low';
+  return '';
+}
+
+function tpTypeToneClass(ttype) {
+  const k = String(ttype || '').toLowerCase();
+  if (k === 'personal') return 'tp-tone-teal';
+  if (k === 'design' || k === 'visualization_3d') return 'tp-tone-terracotta';
+  if (k === 'working_drawing' || k === 'client_coordination') return 'tp-tone-blue';
+  if (k === 'site_execution' || k === 'site_inspection') return 'tp-tone-olive';
+  if (k === 'procurement') return 'tp-tone-amber';
+  if (k === 'site_snag') return 'tp-tone-critical';
+  if (k === 'administrative') return 'tp-tone-open';
+  return '';
+}
+
+function tpReviewToneClass(req) {
+  const r = String(req || 'none').toLowerCase();
+  if (r === 'internal') return 'tp-tone-blue';
+  if (r === 'client') return 'tp-tone-amber';
+  if (r === 'internal_and_client') return 'tp-tone-terracotta';
+  return '';
+}
+
+function tpVisibilityToneClass(vis) {
+  const v = String(vis || '').toLowerCase();
+  if (v === 'private') return 'tp-tone-teal';
+  if (v === 'team') return 'tp-tone-green';
+  if (v === 'project') return 'tp-tone-blue';
+  return '';
+}
+
+function tpPriorityTone(p) {
+  return p === 'Critical' ? 'critical' : p === 'High' ? 'warn' : 'gray';
+}
+
+function tpStatusPillHtml(status) {
+  const norm = tpNormStatus(status);
+  return `<span class="tp-status-pill ${tpStatusToneClass(norm)}"><span class="tp-status-dot" aria-hidden="true"></span>${esc(statusWords(status))}</span>`;
+}
+
+function tpTaskBadgesHtml(t) {
+  const tags = (t.tags || []).slice(0, 4).map(tag =>
+    `<span class="tp-tag-mini ${tag.toLowerCase() === 'personal' ? 'tp-tag-mini-personal' : 'tp-tag-mini-plain'}">#${esc(tag)}</span>`
+  ).join('');
+  const typeTag = t.task_type && t.task_type !== 'general' && t.task_type !== 'personal'
+    ? `<span class="tp-tag-mini tp-tag-mini-type">${esc(t.task_type_label || t.task_type)}</span>` : '';
+  const subTag = t.subtask_count
+    ? `<span class="tp-tag-mini tp-tag-mini-plain">${Number(t.subtask_count)} subtask${t.subtask_count === 1 ? '' : 's'}</span>` : '';
+  return (typeTag || tags || subTag) ? `<div class="tp-badge-row">${typeTag}${tags}${subTag}</div>` : '';
+}
+
+function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
+  const due = t.due_date || t.due || '';
+  const start = t.start_date || '';
+  const overdue = Boolean(t.is_overdue || t.overdue);
+  const collabNote = (t.collaborators || []).length ? ` +${t.collaborators.length}` : '';
+  const curStatus = tpNormStatus(t.status);
+  const moveControl = canAct
+    ? `<select class="tp-move-select ${tpStatusToneClass(curStatus)}" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
+    : tpStatusPillHtml(t.status);
+  return `<article class="tp-task-card" tabindex="0" role="button" aria-label="Open task ${esc(t.title)}" data-record-type="task" data-record-id="${Number(t.id)}">
+    <div class="tp-task-card-head">
+      <div class="tp-task-card-title">${esc(t.title)}</div>
+      ${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}
+    </div>
+    ${t.description ? `<p class="tp-task-card-desc">${esc(t.description)}</p>` : ''}
+    ${tpTaskBadgesHtml(t)}
+    <div class="tp-task-card-meta">
+      ${showProject ? `<span>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}</span>` : ''}
+      <span>👤 ${esc(t.assignee || 'Unassigned')}${esc(collabNote)}</span>
+      ${start ? `<span>Start: ${esc(start)}</span>` : ''}
+      <span>Due: ${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</span>
+    </div>
+    <div class="tp-task-card-foot">
+      <div>${moveControl}</div>
+      <div class="row-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
+        ${(canAct && curStatus !== 'done' && !showMove) ? `<button type="button" class="btn btn-secondary btn-sm" data-action="complete" data-id="${Number(t.id)}">Mark complete</button>` : ''}
+      </div>
+    </div>
+  </article>`;
+}
+
+function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
+  const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  const f = filter || tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
+  const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
+  const typeChoices = [
+    ['general', 'General'], ['design', 'Design'], ['working_drawing', 'Working drawing'],
+    ['visualization_3d', '3D visualization'], ['site_execution', 'Site execution'], ['site_inspection', 'Site inspection'],
+    ['procurement', 'Procurement'], ['client_coordination', 'Client coordination'], ['site_snag', 'Site snag'],
+    ['administrative', 'Administrative'], ...(context === 'global' ? [['personal', 'Personal']] : []),
+  ];
+
+  const leftSlot = context === 'global'
+    ? `<div class="tp-scope-tabs" role="tablist" aria-label="Task scope">
+        <button type="button" class="tp-scope-pill${scope === 'all' ? ' active' : ''}" role="tab" aria-selected="${scope === 'all'}" data-tp-scope="all">All <span class="tp-pill-count">${Number(counts.all)}</span></button>
+        <button type="button" class="tp-scope-pill${scope === 'project' ? ' active' : ''}" role="tab" aria-selected="${scope === 'project'}" data-tp-scope="project">Projects <span class="tp-pill-count">${Number(counts.project)}</span></button>
+        <button type="button" class="tp-scope-pill tp-scope-pill-personal${scope === 'personal' ? ' active' : ''}" role="tab" aria-selected="${scope === 'personal'}" data-tp-scope="personal">Personal <span class="tp-pill-count">${Number(counts.personal)}</span></button>
+      </div>`
+    : `<div class="tp-scope-tabs">
+        <span class="tp-scope-pill active">Project tasks <span class="tp-pill-count">${Number(counts.all)}</span></span>
+      </div>`;
+
+  return `<div class="tp-toolbar">
+    <div class="tp-toolbar-top">
+      <div class="tp-toolbar-left">${leftSlot}</div>
+      <div class="tp-toolbar-right">
+        <div class="tp-view-switcher" role="group" aria-label="Task view mode">
+          ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']].map(([k, lbl]) =>
+            `<button type="button" class="tp-view-btn${view === k ? ' active' : ''}" aria-pressed="${view === k}" data-tp-view="${k}" data-tp-ctx="${context}">${TP_VIEW_ICONS[k]}<span>${lbl}</span></button>`
+          ).join('')}
+        </div>
+        ${(context === 'project' && canCreateProject && projectId)
+          ? `<button type="button" class="btn btn-secondary btn-sm" data-tp-load-stage-tpl="${Number(projectId)}">Load stage tasks</button><button type="button" class="btn btn-primary btn-sm" data-tp-new-for-project="${Number(projectId)}">+ New task</button>` : ''}
+      </div>
+    </div>
+    <div class="tp-filter-strip" role="region" aria-label="Task filters">
+      <div class="tp-filter-controls">
+        <input type="search" class="tp-filter-search" placeholder="Search tasks, assignee, #tag…" aria-label="Search tasks" value="${esc(f.q || '')}" data-tp-flt="q" data-tp-ctx="${context}">
+        <div class="tp-filter-selects">
+          ${context === 'global' ? `<select class="tp-filter-select${f.projectId && f.projectId !== 'all' ? ' tp-tone-teal' : ''}" aria-label="Filter by project" data-tp-flt="projectId" data-tp-ctx="${context}">
+            <option value="all"${!f.projectId || f.projectId === 'all' ? ' selected' : ''}>All projects</option>
+            <option value="personal"${f.projectId === 'personal' ? ' selected' : ''}>Personal (no project)</option>
+            ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(f.projectId) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
+          </select>` : ''}
+          <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
+            <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
+            ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
+          </select>
+          <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
+            <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
+            ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
+          </select>
+          <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
+            <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
+            ${typeChoices.map(([k, lbl]) => `<option class="${k === 'personal' ? 'tp-opt-personal' : ''}" value="${k}"${f.taskType === k ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
+          </select>
+          <select class="tp-filter-select" aria-label="Sort tasks" data-tp-flt="sort" data-tp-ctx="${context}">
+            <option value="due"${f.sort === 'due' ? ' selected' : ''}>Sort: Due date</option>
+            <option value="start"${f.sort === 'start' ? ' selected' : ''}>Sort: Start date</option>
+            <option value="priority"${f.sort === 'priority' ? ' selected' : ''}>Sort: Priority</option>
+            <option value="newest"${f.sort === 'newest' ? ' selected' : ''}>Sort: Newest</option>
+          </select>
+        </div>
+      </div>
+      <div class="tp-filter-presets">
+        <div class="tp-preset-pills">
+          <button type="button" class="tp-filter-toggle${f.mine ? ' active' : ''}" aria-pressed="${Boolean(f.mine)}" data-tp-flt-mine="${context}">My tasks</button>
+          <button type="button" class="tp-filter-toggle${f.overdue ? ' active' : ''}" aria-pressed="${Boolean(f.overdue)}" data-tp-flt-preset="overdue" data-tp-ctx="${context}">Overdue</button>
+          <button type="button" class="tp-filter-toggle${f.waitingReview ? ' active' : ''}" aria-pressed="${Boolean(f.waitingReview)}" data-tp-flt-preset="waitingReview" data-tp-ctx="${context}">Waiting review</button>
+        </div>
+        <div class="tp-filter-meta" aria-live="polite">
+          <span>${Number(shownCount)} of ${Number(totalInScope)}</span>
+          ${activeCount ? `<button type="button" class="link-btn" data-tp-flt-clear="${context}">Clear (${activeCount})</button>` : ''}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function tpParseDayMs(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const ms = Date.parse(iso + 'T00:00:00Z');
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function tpFmtDayIso(ms) {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function tpRenderTimeline(list, {showProject}) {
+  const DAY = 86400000;
+  const scheduled = [];
+  const unscheduled = [];
+  for (const t of list) {
+    const sStr = t.start_date || '';
+    const dStr = t.due_date || t.due || '';
+    const sMs = tpParseDayMs(sStr);
+    const dMs = tpParseDayMs(dStr);
+    if (sMs === null && dMs === null) {
+      unscheduled.push(t);
+    } else {
+      const startMs = sMs !== null ? sMs : dMs;
+      const endMs = dMs !== null ? Math.max(dMs, startMs) : startMs;
+      scheduled.push({task: t, startMs, endMs, sStr, dStr});
+    }
+  }
+  scheduled.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayMs = tpParseDayMs(todayIso);
+
+  let html = '<div class="tp-timeline-wrap">';
+  if (!scheduled.length) {
+    html += empty('◷', 'No scheduled tasks yet', 'Add a start date or due date to tasks to see them on the timeline.');
+  } else {
+    let minMs = Math.min(...scheduled.map(x => x.startMs), todayMs);
+    let maxMs = Math.max(...scheduled.map(x => x.endMs), todayMs);
+    // Add 1 day padding on each side and ensure at least a 7-day window.
+    minMs -= DAY;
+    maxMs += DAY;
+    if (maxMs - minMs < 7 * DAY) maxMs = minMs + 7 * DAY;
+    const span = maxMs - minMs;
+    const xOf = ms => Math.max(0, Math.min(1000, Math.round(((ms - minMs) / span) * 1000)));
+    const todayX = xOf(todayMs);
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => tpFmtDayIso(minMs + Math.round(span * f)));
+
+    const rows = scheduled.map(({task: t, startMs, endMs, sStr, dStr}) => {
+      const x1 = xOf(startMs);
+      const x2 = xOf(endMs + DAY);
+      const width = Math.max(14, Math.min(1000 - x1, x2 - x1));
+      const curStatus = tpNormStatus(t.status);
+      const overdue = Boolean(t.is_overdue || t.overdue);
+      const barCls = overdue ? 'tp-tl-bar tp-tl-bar-overdue'
+        : curStatus === 'done' ? 'tp-tl-bar tp-tl-bar-done'
+        : t.is_personal ? 'tp-tl-bar tp-tl-bar-personal'
+        : 'tp-tl-bar';
+      const dateLabel = sStr && dStr ? `${sStr} → ${dStr}` : (sStr ? `Starts ${sStr}` : `Due ${dStr}`);
+      return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
+        <td class="tp-tl-info-col">
+          <div><button type="button" class="link-btn" data-action="open-task-detail" data-id="${Number(t.id)}"><strong>${overdue ? '⚠ ' : (curStatus === 'done' ? '✓ ' : '')}${esc(t.title)}</strong></button></div>
+          <div class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')} · ${esc(dateLabel)}</div>
+          ${tpTaskBadgesHtml(t)}
+        </td>
+        <td class="tp-tl-track-col">
+          <svg class="tp-tl-svg" viewBox="0 0 1000 28" preserveAspectRatio="none" role="img" aria-label="${esc(t.title)}: ${esc(dateLabel)}">
+            <rect class="tp-tl-bg" x="0" y="2" width="1000" height="24" rx="4"></rect>
+            <line class="tp-tl-grid" x1="250" y1="0" x2="250" y2="28"></line>
+            <line class="tp-tl-grid" x1="500" y1="0" x2="500" y2="28"></line>
+            <line class="tp-tl-grid" x1="750" y1="0" x2="750" y2="28"></line>
+            <rect class="${barCls}" x="${x1}" y="6" width="${width}" height="16" rx="4" data-action="open-task-detail" data-id="${Number(t.id)}"><title>${esc(t.title)} (${esc(dateLabel)})</title></rect>
+            <line class="tp-tl-today" x1="${todayX}" y1="0" x2="${todayX}" y2="28"><title>Today (${esc(todayIso)})</title></line>
+          </svg>
+        </td>
+      </tr>`;
+    }).join('');
+
+    html += `<div class="tp-timeline-header">
+      <span>Showing ${scheduled.length} scheduled task${scheduled.length === 1 ? '' : 's'} (${esc(ticks[0])} to ${esc(ticks[4])})</span>
+      <div class="tp-timeline-legend">
+        <span><span class="tp-tl-swatch tp-tl-swatch-open"></span>Project</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-personal"></span>Personal</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-done"></span>Done</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-overdue"></span>Overdue</span>
+      </div>
+    </div>
+    <table class="tp-timeline-table">
+      <thead><tr>
+        <th class="tp-tl-info-col">Task</th>
+        <th class="tp-tl-track-col"><div class="tp-tl-ticks">${ticks.map(d => `<span>${esc(d)}</span>`).join('')}</div></th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  }
+
+  if (unscheduled.length) {
+    html += `<div class="tp-tl-unscheduled">
+      <div class="tp-tl-unscheduled-title">Unscheduled tasks (no start or due date) · ${unscheduled.length}</div>
+      <div class="tp-list-items">
+        ${unscheduled.map(t => `<div class="tp-list-row">
+          <span><strong>${esc(t.title)}</strong> <span class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')}</span></span>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="open-task-detail" data-id="${Number(t.id)}">Details</button>
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+  html += '</div>';
+  return html;
+}
+
+function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAct = false, canDelete = false, view: viewOverride = null, scope: scopeOverride = null} = {}) {
+  const view = viewOverride || (context === 'project' ? tpViewPrefs.projectView : tpViewPrefs.globalView);
+  const scope = scopeOverride || (context === 'global' ? tpViewPrefs.globalScope : 'all');
+  const allRows = Array.isArray(rawList) ? rawList : [];
+  const personalRows = allRows.filter(t => t.is_personal || t.project_id === null);
+  const projectRows = allRows.filter(t => !t.is_personal && t.project_id !== null);
+  const counts = {all: allRows.length, project: projectRows.length, personal: personalRows.length};
+
+  const scoped = context === 'global'
+    ? (scope === 'personal' ? personalRows : scope === 'project' ? projectRows : allRows)
+    : allRows;
+  const f = tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
+  const list = tpApplyInlineFilters(scoped, f, context);
+
+  const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope: scoped.length, shownCount: list.length, filter: f});
+  if (!list.length) {
+    const emptyMsg = tpHasActiveFilters(f)
+      ? empty('☑', 'No tasks match your filters', 'Try clearing one or more filters above.')
+      : (context === 'global' && scope === 'personal'
+        ? empty('☑', 'No personal tasks yet', 'Create a personal non-project task with "+ New task".')
+        : (context === 'project'
+          ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
+          : (state.ovFilterActive && state.ovTotalTasks > 0
+            ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
+            : empty('☑', 'No tasks yet', 'Create a project task or personal task manually, or by talking to AI.'))));
+    return bar + emptyMsg;
+  }
+
+  if (view === 'kanban') {
+    const cols = TP_KANBAN_COLUMNS.map(col => {
+      const items = list.filter(t => tpNormStatus(t.status) === col.key);
+      return `<div class="tp-kanban-col" data-kanban-col="${col.key}">
+        <div class="tp-kanban-head"><span>${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
+        ${items.length
+          ? items.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: true})).join('')
+          : '<div class="tp-kanban-empty">No tasks</div>'}
+      </div>`;
+    }).join('');
+    return bar + `<div class="tp-kanban">${cols}</div>`;
+  }
+
+  if (view === 'card') {
+    const cards = list.map(t => tpTaskCardHtml(t, {showProject: context === 'global', canAct, showMove: false})).join('');
+    return bar + `<div class="tp-card-grid">${cards}</div>`;
+  }
+
+  if (view === 'timeline') {
+    return bar + tpRenderTimeline(list, {showProject: context === 'global'});
+  }
+
+  // Default: List view
+  const showProject = context === 'global';
+  const rows = list.map(t => {
+    const due = t.due_date || t.due || '';
+    const start = t.start_date || '';
+    const overdue = Boolean(t.is_overdue || t.overdue);
+    const collabNote = (t.collaborators || []).length ? ` <span class="muted">+${t.collaborators.length}</span>` : '';
+    return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
+      <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
+      ${showProject ? `<td class="tp-col-project">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
+      <td class="tp-col-compact">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
+      <td class="tp-col-compact">${start ? esc(start) : '—'}</td>
+      <td class="tp-col-compact">${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
+      <td class="tp-col-compact">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
+      <td class="tp-col-compact">${canAct
+        ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
+        : tpStatusPillHtml(t.status)}</td>
+    </tr>`;
+  }).join('');
+
+  return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
+    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
+  </tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+document.addEventListener('click', e => {
+  const vb = e.target.closest && e.target.closest('[data-tp-view]');
+  if (vb) {
+    const v = vb.dataset.tpView;
+    const ctx = vb.dataset.tpCtx;
+    if (ctx === 'project') {
+      tpViewPrefs.projectView = v;
+      try { localStorage.setItem(TP_PP_VIEW_KEY, v); } catch (_) {}
+    } else {
+      tpViewPrefs.globalView = v;
+      try { localStorage.setItem(TP_VIEW_KEY, v); } catch (_) {}
+    }
+    if (typeof render === 'function') render();
+    return;
+  }
+  const sb = e.target.closest && e.target.closest('[data-tp-scope]');
+  if (sb) {
+    tpViewPrefs.globalScope = sb.dataset.tpScope;
+    if (typeof render === 'function') render();
+    return;
+  }
+  const np = e.target.closest && e.target.closest('[data-tp-new-for-project]');
+  if (np && typeof modal === 'function') {
+    modal('task', {projectId: Number(np.dataset.tpNewForProject)});
+    return;
+  }
+  const mineBtn = e.target.closest && e.target.closest('[data-tp-flt-mine]');
+  if (mineBtn) {
+    const ctx = mineBtn.dataset.tpFltMine;
+    tpViewPrefs.filters[ctx].mine = !tpViewPrefs.filters[ctx].mine;
+    if (typeof render === 'function') render();
+    return;
+  }
+  const presetBtn = e.target.closest && e.target.closest('[data-tp-flt-preset]');
+  if (presetBtn) {
+    const ctx = presetBtn.dataset.tpCtx;
+    const key = presetBtn.dataset.tpFltPreset;
+    tpViewPrefs.filters[ctx][key] = !tpViewPrefs.filters[ctx][key];
+    if (typeof render === 'function') render();
+    return;
+  }
+  const clrBtn = e.target.closest && e.target.closest('[data-tp-flt-clear]');
+  if (clrBtn) {
+    const ctx = clrBtn.dataset.tpFltClear;
+    tpViewPrefs.filters[ctx] = {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
+    if (typeof render === 'function') render();
+    return;
+  }
+  const openFromChat = e.target.closest && e.target.closest('[data-action="cx-open-task-panel"]');
+  if (openFromChat) {
+    try {
+      const raw = JSON.parse(openFromChat.dataset.prefill || '{}');
+      const prefill = {...raw};
+      if (raw.project && !raw.project_id) {
+        const match = (state.projects || []).find(p => String(p.id) === String(raw.project) || String(p.name).toLowerCase() === String(raw.project).toLowerCase());
+        if (match) prefill.project_id = match.id;
+      }
+      openTaskPanel({prefill, personal: prefill.task_type === 'personal' || raw.project === null});
+    } catch (_) {
+      openTaskPanel();
+    }
+    return;
+  }
+  // Clicking anywhere on a task row or task card opens its details drawer (ignoring nested interactive controls).
+  if (e.target.closest && e.target.closest('button, a, select, input, textarea, label, option')) return;
+  const taskEl = e.target.closest && e.target.closest('[data-record-type="task"][data-record-id]');
+  if (taskEl && typeof openTaskDetailDrawer === 'function') {
+    openTaskDetailDrawer(Number(taskEl.dataset.recordId));
+  }
+});
+
+document.addEventListener('input', e => {
+  const inp = e.target.closest && e.target.closest('[data-tp-flt="q"]');
+  if (!inp) return;
+  const ctx = inp.dataset.tpCtx;
+  const pos = inp.selectionStart;
+  tpViewPrefs.filters[ctx].q = inp.value;
+  if (typeof render === 'function') {
+    render();
+    const fresh = document.querySelector(`[data-tp-flt="q"][data-tp-ctx="${ctx}"]`);
+    if (fresh) {
+      fresh.focus();
+      try { fresh.setSelectionRange(pos, pos); } catch (_) {}
+    }
+  }
+});
+
+document.addEventListener('change', e => {
+  const flt = e.target.closest && e.target.closest('[data-tp-flt]');
+  if (!flt || flt.dataset.tpFlt === 'q') return;
+  const ctx = flt.dataset.tpCtx;
+  tpViewPrefs.filters[ctx][flt.dataset.tpFlt] = flt.value;
+  if (typeof render === 'function') render();
+});
+
+document.addEventListener('change', async e => {
+  const sel = e.target.closest && e.target.closest('[data-tp-move-id]');
+  if (!sel) return;
+  const id = Number(sel.dataset.tpMoveId);
+  const nextStatus = sel.value;
+  sel.disabled = true;
+  try {
+    const res = await api(`/api/tasks/${id}/transition`, {
+      method: 'POST',
+      body: JSON.stringify({status: nextStatus}),
+    });
+    if (res.applied) {
+      notify(`Task moved to ${statusWords(nextStatus)}.`);
+    } else {
+      notify(`Status change request #${res.ticket_id} sent for approval.`);
+    }
+    await refresh();
+  } catch (err) {
+    notify(err.message, true);
+    if (nextStatus === 'in_review' && String(err.message || '').toLowerCase().includes('evidence')) {
+      await openTaskDetailDrawer(id);
+    }
+    await refresh();
+  } finally {
+    sel.disabled = false;
+  }
+});
+
+document.addEventListener('click', async e => {
+  const stepBtn = e.target.closest && e.target.closest('[data-tp-transition]');
+  if (!stepBtn) return;
+  const id = Number(stepBtn.dataset.id);
+  const nextStatus = stepBtn.dataset.tpTransition;
+  const evidenceUrl = ($('tpRevEvidenceUrl')?.value || '').trim() || null;
+  stepBtn.disabled = true;
+  try {
+    const res = await api(`/api/tasks/${id}/transition`, {
+      method: 'POST',
+      body: JSON.stringify({status: nextStatus, evidence_url: evidenceUrl}),
+    });
+    if (res.applied) {
+      notify(`Task moved to ${statusWords(nextStatus)}.`);
+    } else {
+      notify(`Status change request #${res.ticket_id} sent for approval.`);
+    }
+    await refresh();
+    await openTaskDetailDrawer(id);
+  } catch (err) {
+    notify(err.message || 'Could not update task status.', true);
+    if (nextStatus === 'in_review') {
+      const evInp = $('tpRevEvidenceUrl');
+      if (evInp) evInp.focus();
+    }
+  } finally {
+    stepBtn.disabled = false;
+  }
+});
+
+
+/* Keyboard accessibility: Enter / Space opens focused task row or card */
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const target = e.target;
+  if (!target || !target.matches || !target.matches('[data-record-type="task"][data-record-id]')) return;
+  if (target.closest('button, a, select, input, textarea')) return;
+  e.preventDefault();
+  openTaskDetailDrawer(Number(target.dataset.recordId));
+});
+
+/* Phase 1-3 interactive drawer actions: Edit, Checklist toggle, Time log, Comment, Evidence upload, Ask AI, Load stage templates */
+document.addEventListener('click', async e => {
+  const actEl = e.target.closest && e.target.closest('[data-tp-action]');
+  if (actEl) {
+    const act = actEl.dataset.tpAction;
+    const id = Number(actEl.dataset.id || 0);
+    if (act === 'edit-detail-task' && tpState.detailTask) {
+      if (typeof closeSenseDrawer === 'function') closeSenseDrawer();
+      openTaskPanel({editTask: tpState.detailTask});
+      return;
+    }
+    if (act === 'ask-about-task' && tpState.detailTask) {
+      tpState.activeTaskId = tpState.detailTask.id;
+      if (typeof senseOpenAskDrawer === 'function') senseOpenAskDrawer();
+      return;
+    }
+    if (act === 'post-comment' && id) {
+      const inp = $('tpCommentInput');
+      const body = (inp?.value || '').trim();
+      if (!body) { notify('Write a comment first.', true); return; }
+      actEl.disabled = true;
+      try {
+        await api(`/api/tasks/${id}/comments`, {method: 'POST', body: JSON.stringify({body})});
+        notify('Comment posted.');
+        await openTaskDetailDrawer(id);
+      } catch (err) {
+        notify(err.message || 'Could not post comment.', true);
+      } finally {
+        actEl.disabled = false;
+      }
+      return;
+    }
+    if (act === 'upload-evidence' && id) {
+      const fileInp = $('tpEvidenceFile');
+      const f = fileInp?.files?.[0];
+      if (!f) { notify('Choose a photo, PDF, or drawing file first.', true); return; }
+      actEl.disabled = true;
+      try {
+        const b64 = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+          r.onerror = () => reject(new Error('Could not read file'));
+          r.readAsDataURL(f);
+        });
+        const data = await api(`/api/tasks/${id}/evidence-upload`, {
+          method: 'POST',
+          body: JSON.stringify({filename: f.name, base64: b64}),
+        });
+        const urlInp = $('tpRevEvidenceUrl');
+        if (urlInp) urlInp.value = window.location.origin + data.url;
+        notify(`Uploaded "${data.name}". Click "Submit for review" to attach it.`);
+      } catch (err) {
+        notify(err.message || 'Could not upload evidence file.', true);
+      } finally {
+        actEl.disabled = false;
+      }
+      return;
+    }
+  }
+
+  const timeBtn = e.target.closest && e.target.closest('[data-tp-log-time]');
+  if (timeBtn) {
+    const mins = Number(timeBtn.dataset.tpLogTime);
+    const id = Number(timeBtn.dataset.id);
+    timeBtn.disabled = true;
+    try {
+      const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins})});
+      notify(`Logged ${mins} min (change request #${res.ticket_id}). Approve to save.`);
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not log time.', true);
+    } finally {
+      timeBtn.disabled = false;
+    }
+    return;
+  }
+
+  const tplBtn = e.target.closest && e.target.closest('[data-tp-load-stage-tpl]');
+  if (tplBtn) {
+    const projectId = Number(tplBtn.dataset.tpLoadStageTpl);
+    tplBtn.disabled = true;
+    try {
+      const res = await api(`/api/projects/${projectId}/apply-stage-templates`, {method: 'POST', body: JSON.stringify({})});
+      notify(`Loaded ${res.count} stage task${res.count === 1 ? '' : 's'} into approval ticket #${res.ticket_id}.`);
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not load stage templates.', true);
+    } finally {
+      tplBtn.disabled = false;
+    }
+    return;
+  }
+
+  const saveCtlBtn = e.target.closest && e.target.closest('[data-action="save-task-controls"]');
+  if (saveCtlBtn) {
+    saveCtlBtn.disabled = true;
+    try {
+      const days = [...document.querySelectorAll('input[name="tcWorkingDay"]:checked')].map(x => x.value);
+      const payload = {
+        task_code_prefix: ($('tcPrefix')?.value || 'TSK').trim(),
+        default_view: $('tcDefaultView')?.value || 'list',
+        working_days: days.length ? days : ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+        personal_task_auto_approve: $('tcPersonalPolicy')?.value || 'all_staff',
+        evidence_required_for_review: Boolean($('tcEvidenceReq')?.checked),
+        allow_direct_progress_move: Boolean($('tcDirectMove')?.checked),
+      };
+      const res = await api('/api/tasks/controls', {method: 'POST', body: JSON.stringify(payload)});
+      notify(`Task settings change request #${res.ticket_id} opened. Approve it in Change requests to apply.`);
+      await refresh();
+    } catch (err) {
+      notify(err.message || 'Could not save task settings.', true);
+    } finally {
+      saveCtlBtn.disabled = false;
+    }
+    return;
+  }
+});
+
+document.addEventListener('change', async e => {
+  const chk = e.target.closest && e.target.closest('[data-tp-check-idx]');
+  if (!chk || !tpState.detailTask) return;
+  const idx = Number(chk.dataset.tpCheckIdx);
+  const id = Number(chk.dataset.taskId);
+  const nextList = (tpState.detailTask.checklist || []).map((item, i) => {
+    const obj = typeof item === 'string' ? {text: item, done: false} : {...item};
+    if (i === idx) obj.done = chk.checked;
+    return obj;
+  });
+  chk.disabled = true;
+  try {
+    const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList})});
+    tpState.detailTask.checklist = nextList;
+    chk.closest('.tp-check-item')?.classList.toggle('done', chk.checked);
+    notify(`Checklist update request #${res.ticket_id} opened.`);
+  } catch (err) {
+    chk.checked = !chk.checked;
+    notify(err.message || 'Could not update checklist.', true);
+  } finally {
+    chk.disabled = false;
+  }
+});
+
+/* Phase 2: Owner-only Studio Task & Workflow Controls in Settings */
+async function loadTaskControls() {
+  try {
+    const res = await api('/api/tasks/controls');
+    tpState.controls = res.controls || null;
+  } catch (_) {}
+}
+
+function taskControlsPanelHtml() {
+  if (state.user?.role !== 'admin') return '';
+  if (!tpState.controls && !tpState._controlsLoaded) {
+    tpState._controlsLoaded = true;
+    loadTaskControls().then(() => { if (typeof render === 'function') render(); });
+  }
+  const c = tpState.controls || {
+    task_code_prefix: 'TSK',
+    default_view: 'list',
+    working_days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+    personal_task_auto_approve: 'all_staff',
+    evidence_required_for_review: true,
+    allow_direct_progress_move: true,
+  };
+  const days = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+  return `<section class="card tp-settings-card"><div class="card-head">
+    <div><h2>Task &amp; workflow controls</h2><p class="muted">Configure studio-wide task numbering, working week, personal task self-approval, and review evidence rules.</p></div>
+  </div><div class="card-body">
+    <div class="tp-grid-3">
+      <div class="field"><label for="tcPrefix">Task code prefix</label><input class="form-input" id="tcPrefix" value="${esc(c.task_code_prefix || 'TSK')}" maxlength="12"></div>
+      <div class="field"><label for="tcDefaultView">Default task view</label><select class="form-input" id="tcDefaultView">
+        ${[['list', 'List'], ['kanban', 'Kanban'], ['card', 'Cards'], ['timeline', 'Timeline']].map(([k, l]) => `<option value="${k}"${c.default_view === k ? ' selected' : ''}>${l}</option>`).join('')}
+      </select></div>
+      <div class="field"><label for="tcPersonalPolicy">Personal task approval</label><select class="form-input" id="tcPersonalPolicy">
+        <option value="all_staff"${c.personal_task_auto_approve === 'all_staff' ? ' selected' : ''}>Allow all staff to self-approve</option>
+        <option value="managers_architects"${c.personal_task_auto_approve === 'managers_architects' ? ' selected' : ''}>Managers &amp; architects only</option>
+        <option value="require_approval"${c.personal_task_auto_approve === 'require_approval' ? ' selected' : ''}>Require admin approval</option>
+      </select></div>
+    </div>
+    <div class="field"><label>Studio working days</label><div class="tp-days-row">
+      ${days.map(([k, l]) => `<label class="tp-day-chip"><input type="checkbox" name="tcWorkingDay" value="${k}"${(c.working_days || []).includes(k) ? ' checked' : ''}><span>${l}</span></label>`).join('')}
+    </div></div>
+    <div class="tp-list-items">
+      <label class="tp-check-item"><input type="checkbox" id="tcEvidenceReq"${c.evidence_required_for_review ? ' checked' : ''}><span>Require a photo, file, or link as evidence before submitting tasks for review</span></label>
+      <label class="tp-check-item"><input type="checkbox" id="tcDirectMove"${c.allow_direct_progress_move ? ' checked' : ''}><span>Allow assignees to move Open → In progress directly while keeping Done behind review</span></label>
+    </div>
+    <div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-action="save-task-controls">Save task settings via approval</button></div>
+  </div></section>`;
+}
+
+
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'tpEvidenceFile') {
+    const lbl = $('tpEvidenceFileName');
+    const f = e.target.files?.[0];
+    if (lbl) lbl.textContent = f ? `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)` : 'No file selected';
+  }
+});
+
+
+/* Close the Details drawer before delete confirmation opens so only one dialog is active */
+document.addEventListener('click', e => {
+  const delBtn = e.target.closest && e.target.closest('#senseDrawer [data-nw="delete-task"]');
+  if (delBtn && typeof closeSenseDrawer === 'function') {
+    closeSenseDrawer();
+  }
+}, true);
+
+/* Stage task template management (add & remove via approval tickets) */
+async function tpAddStageTemplate(payload) {
+  const res = await api('/api/tasks/templates', {method: 'POST', body: JSON.stringify(payload)});
+  notify(`Stage task template request #${res.ticket_id} opened. Approve in Change requests to save.`);
+  return res;
+}
+
+async function tpDeleteStageTemplate(templateId) {
+  const res = await api(`/api/tasks/templates/${Number(templateId)}`, {method: 'DELETE'});
+  notify(`Template removal request #${res.ticket_id} opened. Approve in Change requests to save.`);
+  return res;
+}

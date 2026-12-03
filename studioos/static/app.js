@@ -30,6 +30,7 @@ async function refresh(){
  if(!state.user)return;
  const gen=state.session;
  const keys=refreshKeys();
+ if(state.home)state.home.data=null;
  const results=await Promise.allSettled(keys.map(k=>api('/api/'+k)));
  if(gen!==state.session)return;
  state.refreshFailed=failedKeys(results,keys);
@@ -82,7 +83,7 @@ async function restoreTyping(){
   if(restored)notify('Welcome back. What you were typing has been kept.');
  }catch(e){}
 }
-function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!['admin','manager'].includes(state.user?.role))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!['admin','manager','site_engineer'].includes(state.user?.role))buttonLabel='';if(action==='task'&&!['admin','manager','architect'].includes(state.user?.role))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${buttonLabel?`<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>`:''}</div>`;}
+function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!['admin','manager'].includes(state.user?.role))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!['admin','manager','site_engineer'].includes(state.user?.role))buttonLabel='';if(action==='task'&&!['admin','manager','architect','site_engineer','accounts'].includes(state.user?.role))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${buttonLabel?`<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>`:''}</div>`;}
 function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
 function pill(label,variant=''){return `<span class="tag ${variant}">${esc(label)}</span>`;}
 function empty(icon,title,caption){return `<div class="empty"><div class="empty-big">${icon}</div><strong>${esc(title)}</strong><br>${esc(caption)}</div>`;}
@@ -90,21 +91,28 @@ function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known
 function projectRows(limit=0) {
  const rows = limit ? state.budgets.slice(0,limit) : state.budgets;
  if (!rows.length) return empty('▤','No projects yet','Create a project to get started.');
- return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Project</th><th>Stage</th><th>Budget</th><th>Expenses and orders</th><th>Headroom</th></tr></thead><tbody>'+rows.map(p=>
+ return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Project</th><th>Stage</th><th>Approved budget</th><th>Expenses and orders</th><th>Headroom</th></tr></thead><tbody>'+rows.map(p=>
   '<tr><td><strong>'+esc(p.name)+'</strong><div class="muted">'+esc(p.client||'No client')+'</div></td><td>'+pill(p.stage,'gray')+
-  '</td><td>'+inr(p.budget)+'</td><td>'+inr(p.known_costs)+'</td><td>'+pill(inr(p.remaining),p.remaining<0?'critical':'good')+'</td></tr>'
+  '</td><td>'+(p.budget_undecided?'<span class="muted">Not decided</span>':inr(p.budget))+'</td><td>'+inr(p.known_costs)+'</td><td>'+(p.budget_undecided?pill('Budget not decided','gray'):pill(inr(p.remaining),p.remaining<0?'critical':'good'))+'</td></tr>'
  ).join('')+'</tbody></table></div>';
 }
 function activityList(limit=7){const list=state.activity.slice(0,limit);return list.length?list.map(a=>`<div class="activity-row"><div class="activity-symbol">${a.entity_type==='cost'?'₹':a.entity_type==='task'?'☑':a.entity_type==='project'?'▤':'◷'}</div><div><div class="activity-text">${esc(plainChangeCopy(a.description))}</div><div class="activity-time">${time(a.created_at)} · ${esc(a.actor)}</div></div></div>`).join(''):empty('◷','No activity','Saved actions will be recorded here.');}
 function safetyBanner(){const s=state.safety;if(!isAdmin()||!s||s.overall!=='fail')return '';const bad=s.checks.filter(c=>c.level==='fail').map(c=>esc(c.title)).join(' · ');return `<div class="notice fail"><span><strong>Data safety needs attention:</strong> ${bad}</span><button class="btn btn-secondary btn-sm" data-view="safety">Open Data safety</button></div>`;}
 function overview(){const s=state.summary||{projects:0,open_tasks:0,budget_alerts:0,total_budget:0,costs:{actual:0,commitments:0,known_costs:0}};return safetyBanner()+head('Good to see you, '+(state.user?.display_name||state.user?.username||'team')+'.','Your architecture and construction firm, in one place.','New project','project')+`<div class="stats"><div class="stat"><div class="stat-top"><span>Active projects</span><span class="stat-icon">▤</span></div><div class="stat-value">${s.projects}</div><div class="stat-foot">Project portfolios</div></div><div class="stat"><div class="stat-top"><span>Open tasks</span><span class="stat-icon">☑</span></div><div class="stat-value">${s.open_tasks}</div><div class="stat-foot">Across all projects</div></div><div class="stat"><div class="stat-top"><span>Incurred costs</span><span class="stat-icon">₹</span></div><div class="stat-value stat-value-sm">${hasFinance()?inr(s.costs.actual):'—'}</div><div class="stat-foot">${s.costs.basis==='posted_books'?'From approved books':'Approved entries'}</div></div><div class="stat stat-warn"><div class="stat-top"><span>Budget alerts</span><span class="stat-icon">!</span></div><div class="stat-value">${hasFinance()?s.budget_alerts:'—'}</div><div class="stat-foot">Expenses and orders over budget</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Project portfolio</div><div class="panel-sub">Budgets and known financial exposure</div></div><button class="link-btn" data-view="projects">View projects →</button></div>${hasFinance()?projectRows(5):'<div class="panel-body">Project financial details are limited to authorized roles.</div>'}</section><section class="panel"><div class="panel-head"><div><div class="panel-title">Recent activity</div><div class="panel-sub">Every confirmed change is logged</div></div><button class="link-btn" data-view="activity">View all →</button></div><div class="panel-body">${activityList(6)}</div></section></div><div class="section-gap"><div class="budget-banner"><div><h2>Manage your firm by simply describing the work.</h2><p>AI suggests changes. An authorized person reviews and saves them.</p></div><button class="btn btn-primary" data-view="assistant">Open AI assistant ✦</button></div></div>`;}
-function projects(){return head('Projects','One source of truth for your design and construction jobs.','New project','project')+ (state.budgets.length?`<div class="list-cards">${state.budgets.map(p=>`<div class="project-card"><div class="project-top"><div class="project-initial">${esc(p.name.slice(0,1).toUpperCase())}</div><div><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button><div class="muted">${esc(p.client||'No client specified')}</div></div></div><div class="project-line"></div><div class="project-metrics"><div><div class="metric-label">Approved budget</div><div class="metric-val">${inr(p.budget)}</div></div><div><div class="metric-label">Expenses and orders</div><div class="metric-val">${inr(p.known_costs)}</div></div></div><div class="row-between mt-17"><span class="muted">${esc(p.stage)}</span>${peopleButton(p)}${pill(p.remaining<0?'Over budget':'Within known budget',p.remaining<0?'critical':'good')}</div></div>`).join('')}</div>`:(state.projects.length?`<div class="list-cards">${state.projects.map(p=>`<div class="project-card"><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button><p class="muted">${esc(p.client||'')} · ${esc(p.stage)}</p>${peopleButton(p)}</div>`).join('')}</div>`:empty('▤','No projects yet','Create your first project to begin.')));}
+function projects(){return head('Projects','One source of truth for your design and construction jobs.','New project','project')+ (state.budgets.length?`<div class="list-cards">${state.budgets.map(p=>`<div class="project-card"><div class="project-top"><div class="project-initial">${esc(p.name.slice(0,1).toUpperCase())}</div><div><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button><div class="muted">${esc(p.client||'Client not assigned')}${p.project_code?' · '+esc(p.project_code):''}</div>${customLines((state.projects.find(x=>x.id===p.id)||{}).custom)}</div></div><div class="project-line"></div><div class="project-metrics"><div><div class="metric-label">Approved budget</div><div class="metric-val">${p.budget_undecided?'Not decided':inr(p.budget)}</div></div><div><div class="metric-label">Expenses and orders</div><div class="metric-val">${inr(p.known_costs)}</div></div></div><div class="row-between mt-17"><span class="muted">${esc(p.stage)}</span>${peopleButton(p)}${p.budget_undecided?pill('Budget not decided','gray'):pill(p.remaining<0?'Over budget':'Within known budget',p.remaining<0?'critical':'good')}</div></div>`).join('')}</div>`:(state.projects.length?`<div class="list-cards">${state.projects.map(p=>`<div class="project-card"><button type="button" class="project-name" data-project-open="${Number(p.id)}">${esc(p.name)}</button><p class="muted">${esc(p.client||'')} · ${esc(p.stage)}</p>${customLines(p.custom)}${peopleButton(p)}</div>`).join('')}</div>`:empty('▤','No projects yet','Create your first project to begin.')));}
+function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
+function draftSentMessage(approverHint){return `Sent for approval${approverHint?' to '+approverHint:''}. It is not saved yet. Find it in Inbox → Waiting.`;}
+function plainStructuredValue(val){if(val===null||val===undefined||val==='')return '—';if(typeof val==='boolean')return val?'Yes':'No';if(Array.isArray(val))return val.length?val.map(plainStructuredValue).join('; '):'None';if(typeof val==='object'){const parts=Object.entries(val).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`${changeFieldLabel(k)}: ${plainStructuredValue(v)}`);return parts.length?parts.join(' · '):'—';}return String(val);}
+function exportTasksCsv(){const rows=[['Task','Type','Project','Assigned to','Start date','Due date','Priority','Status','Tags']];const f=state.ovFilter||{status:'all',mine:false,due:'all',sort:'due'};const me=new Set([state.user?.display_name,state.user?.username].filter(Boolean));const list=(typeof filterTaskRows==='function')?filterTaskRows(state.tasks||[],f,me):(state.tasks||[]);list.forEach(t=>rows.push([t.title||'',t.task_type_label||t.task_type||'General',t.is_personal?'Personal':(t.project||''),t.assignee||'Unassigned',t.start_date||'',t.due_date||'',t.priority||'Medium',statusWords(t.status),(t.tags||[]).join(' ')]));const csv=rows.map(r=>r.map(c=>{const s=String(c??'');return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`studioos-tasks-${new Date().toISOString().slice(0,10)}.csv`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}
 function taskActions(task, canDelete) {
- const complete=task.status==='open'?`<button class="btn btn-secondary btn-sm" data-action="complete" data-id="${task.id}">Mark complete</button>`:'';
- const remove=canDelete?`<button class="btn btn-secondary btn-sm" data-nw="delete-task" data-id="${task.id}">Delete task</button>`:'';
- return complete+remove||'—';
+ const detail=`<button type="button" class="tp-act-btn" data-action="open-task-detail" data-id="${task.id}">Details</button>`;
+ const complete=task.status!=='done'?`<button type="button" class="tp-act-btn tp-act-done" data-action="complete" data-id="${task.id}" title="Mark task complete">✓ Complete</button>`:'';
+ const remove=canDelete?`<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${task.id}" title="Delete task">Delete</button>`:'';
+ const inner=complete+detail+remove;
+ return inner?`<div class="tp-row-actions">${inner}</div>`:'—';
 }
-function tasks(){const canDelete=['admin','manager'].includes(state.user?.role);const canComplete=['admin','manager','architect','site_engineer'].includes(state.user?.role);return head('Team tasks','What needs to happen, who owns it, and what is complete.','New task','task')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Task register</div><div class="panel-sub">Changes appear after review and approval.</div></div></div>${state.tasks.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Project</th><th>Assigned to</th><th>Due date</th><th>Status</th>${canComplete?'<th>Action</th>':''}</tr></thead><tbody>${state.tasks.map(t=>`<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}"><td><strong>${esc(t.title)}</strong></td><td>${esc(t.project)}</td><td>${esc(t.assignee||'Unassigned')}</td><td>${t.due_date?esc(t.due_date):'—'}</td><td>${pill(statusWords(t.status),t.status==='done'?'good':'warn')}</td>${canComplete?`<td>${taskActions(t,canDelete)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:(state.ovFilterActive&&state.ovTotalTasks>0?empty('☑','No tasks match your current filters','Clear or adjust your filters to see all tasks.'):empty('☑','No tasks yet','Create tasks manually or by talking to AI.'))}</section>`;}
+function customLines(list){return (list||[]).map(c=>`<div class="panel-sub">${esc(c.label)}: ${esc(c.value)}</div>`).join('');}
+function tasks(){const canDelete=['admin','manager'].includes(state.user?.role);const canComplete=['admin','manager','architect','site_engineer'].includes(state.user?.role);const canAct=canComplete||state.user?.role==='accounts';const body=typeof tpRenderTaskViews==='function'?tpRenderTaskViews(state.tasks,{context:'global',canAct,canDelete}):(state.tasks.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Project</th><th>Assigned to</th><th>Start date</th><th>Due date</th><th>Status</th>${canAct?'<th>Action</th>':''}</tr></thead><tbody>${state.tasks.map(t=>`<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}"><td><strong>${esc(t.title)}</strong>${customLines(t.custom)}</td><td>${esc(t.project)}</td><td>${esc(t.assignee||'Unassigned')}</td><td>${t.start_date?esc(t.start_date):'—'}</td><td>${t.due_date?esc(t.due_date):'—'}</td><td>${pill(statusWords(t.status),t.status==='done'?'good':'warn')}</td>${canAct?`<td>${taskActions(t,canDelete)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('☑','No tasks yet','Create tasks manually or by talking to AI.'));return head('Team & personal tasks','Project deliverables and personal non-project tasks in one place.','New task','task')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Task register</div><div class="panel-sub">Changes appear after review and approval.</div></div>${state.tasks.length?'<button type="button" class="btn btn-secondary btn-sm" data-action="export-tasks-csv">Export CSV</button>':''}</div>${body}</section>`;}
 function budgets() {
  const report = state.budgetLedger?.session === state.session ? state.budgetLedger?.data : null;
  const kinds = {DIRECT_EXPENSE_POSTED:'Expense', SUPPLIER_BILL_ACCEPTED:'Supplier bill', DIRECT_BILL_POSTED:'Direct supplier bill',
@@ -126,13 +134,58 @@ function budgets() {
   '<button type="button" class="btn btn-secondary" data-action="books-payment">Record payment</button></div>'+
   (options?'<form id="budgetBooksForm" class="row-actions section-gap"><label for="budgetBooksProject">Project</label><select id="budgetBooksProject" name="project" class="form-input">'+options+
    '</select><button class="btn btn-secondary" type="submit">Show entries</button></form>':'')+'</div>'+list+
-  (report?.truncated||report?.orders_truncated?'<p class="panel-body muted">This list shows only part of the project history. The totals include all posted entries.</p>':'')+'</section>';
+  (report?.truncated||report?.orders_truncated?'<p class="panel-body muted">This list shows only part of the project history. The totals include all posted entries.</p>':'')+'</section>'+
+  (['admin','manager'].includes(state.user?.role)&&options?'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose project budget</div><div class="panel-sub">Set or revise a project’s approved budget. Nothing changes until approved.</div></div></div><div class="panel-body"><form id="budgetProposeForm" class="g-form"><label class="g-field"><span>Project</span><select name="project_id" class="form-input" required>'+options+'</select></label><label class="g-field"><span>Approved budget (₹)</span><input name="amount_rupees" class="form-input" inputmode="decimal" required placeholder="e.g. 2500000"></label><div class="g-field"><button class="btn btn-primary" type="submit">Propose budget change</button></div></form></div></section>':'');
 }
 function site(){return head('Site Reports','Store site observations and daily progress against projects.','New site report','site')+(['admin','manager','site_engineer'].includes(state.user?.role)?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+myPettyCashPanel()+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Site update timeline</div><div class="panel-sub">A simple first version; photos and checklists come later.</div></div></div><div class="panel-body">${state.site.length?state.site.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong> — ${esc(s.note)}</div><div class="activity-time">${time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section>`;}
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
 function documents(){const viewer=state.user?.role==='viewer';return head(viewer?'Project documents':'NAS Documents',viewer?'Files indexed for your projects.':'Read-only indexing of filenames, types and file paths stored on your NAS.','Scan NAS folder','index-nas')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">The application does not open, change or upload the original files.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${state.docs.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th></tr></thead><tbody>${state.docs.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><strong>${esc(d.name)}</strong></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>${viewer?'':'<div class="info-card section-gap"><div class="tip-icon">ⓘ</div><h3>How NAS indexing works</h3><p>Scan a connected project folder to find files by name and location. Originals stay in the project folder.</p></div>'}`;}
 function activity(){return head('Activity Log','An audit trail of confirmed changes across StudioOS.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">All recorded changes</div><div class="panel-sub">See who saved each change and when.</div></div></div><div class="panel-body">${activityList(80)}</div></section>`;}
-function settings(){const s=state.settings||{provider:'demo',providers:[]};const names={demo:'Offline Demo Parser',openai:'OpenAI',claude:'Anthropic Claude',gemini:'Google Gemini'};const descriptions={demo:'No API key needed. Recognizes limited sample phrases.',openai:'Uses the key your server administrator has set up.',claude:'Uses the key your server administrator has set up.',gemini:'Uses the key your server administrator has set up.'};return head('AI Provider Settings','The business database stays unchanged when you switch AI providers.')+`<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Select your intelligence engine</div><div class="panel-sub">Keys stay on the server and are never sent to the browser.</div></div></div><div class="panel-body">${s.providers.map(p=>`<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${names[p.id]}</div><div class="provider-desc">${descriptions[p.id]}</div></div>${p.id===s.provider?pill('Active','good'):`<button class="btn btn-secondary btn-sm" data-action="switch-provider" data-provider="${p.id}" ${p.configured?'':'disabled title="API key not configured"'}>Select</button>`}</div>`).join('')}<p class="muted">To enable another provider, set its environment variable and restart the application. Provider switching requires no data migration.</p></div></section><section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Before going live</h3><p>Stage 1 has login and role-based access. It still requires production security review, reliable backups and full construction accounting before rollout.</p></div></div></details></section></div>`;}
+function aiExperiencePanel(){
+ const data=state.aiExperience?.provider===state.settings?.provider ? state.aiExperience : null;
+ const usd=micro=>'$'+(Number(micro||0)/1e6).toFixed(4);
+ let content='<button class="btn btn-secondary" type="button" data-action="load-ai-experience">View AI usage and quality</button>';
+ if(data){
+  const options=key=>'<option value="">Use the active model</option>'+data.models.map(model=>
+   `<option value="${esc(model)}" ${data.routing[key]===model?'selected':''}>${esc(model)}</option>`).join('');
+  const rows=data.usage.map(row=>`<tr><td>${esc(row.provider)} · ${esc(row.model)}</td><td>${Number(row.calls)}</td><td>${usd(row.charged_micro)}</td><td>${usd(row.reserved_micro)}</td><td>${Number(row.slow)}</td><td>${Number(row.needs_review)}</td></tr>`).join('');
+  const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(row.date)}</span></li>`).join('');
+  content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
+   ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
+   ${reasons?`<h3>Recent feedback reasons</h3><ul>${reasons}</ul>`:''}
+   <form id="aiRoutingForm" class="g-form mt-12">
+   <label class="g-field"><span>Model for simple messages</span><select name="fast_model" class="form-input">${options('fast_model')}</select></label>
+   <label class="g-field"><span>Model for complex messages</span><select name="strong_model" class="form-input">${options('strong_model')}</select></label>
+   ${data.models.length?'':'<p class="muted">Additional options appear when their prices are set on the server.</p>'}
+   <div class="row-actions"><button class="btn btn-primary btn-sm" type="submit">Save model choices</button><button class="btn btn-secondary btn-sm" type="button" data-action="load-ai-experience">Refresh usage</button></div></form>`;
+ }
+ return `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">AI usage and quality</div></div><div class="panel-body">${content}</div></section>`;
+}
+function settings(){
+ const s=state.settings||{provider:'demo',providers:[]};
+ const editId=state.aiEditProvider||null;
+ const testRes=state.aiTestResult||null;
+ const rows=s.providers.map(p=>{
+  const srcLabel=p.id==='demo'?'Built-in offline parser':p.configured?(p.source==='saved'?`Connected (saved in Settings${p.key_hint?' · '+p.key_hint:''})`:`Connected (server key${p.key_hint?' · '+p.key_hint:''})`):'Not connected yet';
+  const modelText=p.id==='demo'?'Recognizes basic sample phrases without an API key.':`${srcLabel} · Model: ${p.model||'default'}`;
+  const isEditing=isAdmin()&&editId===p.id&&p.id!=='demo';
+  const testBanner=testRes&&testRes.provider===p.id?`<div class="notice ${testRes.ok?'':'fail'} mt-12"><span><strong>${testRes.ok?'✓ Working':'✕ Not working'}:</strong> ${esc(testRes.message)}</span></div>`:'';
+  const formHtml=isEditing?`<form class="g-form mt-12 ai-connect-form" data-ai-config-form="${esc(p.id)}"><label class="g-field"><span>API key ${p.configured?'(leave blank to keep current key)':''}</span><input type="password" name="api_key" class="form-input" autocomplete="off" placeholder="${esc(p.key_placeholder||'Paste API key')}" ${p.configured?'':'required'}></label><label class="g-field"><span>Model</span><input name="model" class="form-input" value="${esc(p.model||'')}" maxlength="120" list="model-options-${esc(p.id)}" required><datalist id="model-options-${esc(p.id)}">${(p.suggested_models||[]).map(m=>`<option value="${esc(m)}"></option>`).join('')}</datalist></label><label class="checkbox-row"><input type="checkbox" name="activate" checked> <span>Use ${esc(p.label||p.id)} right away</span></label><div class="row-actions"><button type="submit" class="btn btn-primary btn-sm">Save &amp; test</button>${p.source==='saved'?`<button type="button" class="btn btn-secondary btn-sm" data-action="disconnect-provider" data-provider="${esc(p.id)}">Disconnect</button>`:''}<button type="button" class="btn btn-secondary btn-sm" data-action="cancel-provider-edit">Cancel</button></div></form>`:'';
+  const actions=[
+   p.id===s.provider?pill('Active','good'):`<button class="btn btn-secondary btn-sm" data-action="switch-provider" data-provider="${esc(p.id)}" ${p.configured?'':'disabled title="Connect an API key first"'}>Use this AI</button>`,
+   isAdmin()?`<button class="btn btn-secondary btn-sm" data-action="test-provider" data-provider="${esc(p.id)}" ${p.configured?'':'disabled title="Connect an API key first"'}>Test connection</button>`:'',
+   isAdmin()&&p.id!=='demo'?`<button class="btn btn-secondary btn-sm" data-action="edit-provider" data-provider="${esc(p.id)}">${p.configured?'Edit':'Connect'}</button>`:'',
+  ].filter(Boolean).join(' ');
+  return `<div class="provider-row"><div><div class="provider-title"><span class="status-dot ${p.configured?'on':''}"></span>${esc(p.label||p.id)}</div><div class="provider-desc">${esc(modelText)}</div>${testBanner}${formHtml}</div><div class="row-actions">${actions}</div></div>`;
+ }).join('');
+ return head('AI Provider Settings','Connect OpenAI, Claude, Gemini, or Groq directly here and verify the connection in one click. Your business records stay unchanged when you switch.')+
+  `<div class="mb-18"><a class="btn btn-secondary" href="/api/export" download="studioos-export.json">↓ Export business records</a></div>`+
+  `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Connect &amp; test your AI</div><div class="panel-sub">API keys are stored on the server and never sent back to the browser.</div></div></div><div class="panel-body">${rows}</div></section>`+
+  `<section class="panel"><details class="tech-details"><summary class="panel-head"><div><div class="panel-title">How StudioOS is built</div><div class="panel-sub">Technical background — open only if you are curious</div></div></summary><div class="panel-body"><div class="info-card"><h3>Permanent</h3><p>PostgreSQL (or SQLite during local development), projects, costs, tasks, staff inputs and audit history.</p></div><div class="info-card"><h3>Replaceable</h3><p>OpenAI, Claude and Gemini adapters; prompts and model settings; document intelligence.</p></div><div class="info-card"><h3>Safe by design</h3><p>Switching AI providers never touches your database, and every AI suggestion still waits for human approval.</p></div></div></details></section></div>`+
+  (isAdmin()?aiExperiencePanel():'')+
+  (typeof projectControlsPanelHtml==='function'?projectControlsPanelHtml():'')+
+  (typeof taskControlsPanelHtml==='function'?taskControlsPanelHtml():'');
+}
 function assistant(){return head('AI Project Assistant','Describe work naturally. AI suggests changes; no AI proposal can directly save business records.')+`<div class="mb-14"><button class="btn btn-secondary" data-action="new-conversation">+ Start new conversation</button> <button class="btn btn-secondary" data-view="newtypes">Open New Data Inbox</button></div><div class="chat-shell"><section class="panel chat-panel"><div class="panel-head panel-head-rule"><div><div class="panel-title">StudioOS AI</div><div class="panel-sub">${state.settings?.provider==='demo'?'Demo interpreter — limited offline language support':`Provider: ${esc(state.settings?.provider||'loading')}`}</div></div><div class="chat-messages" id="chatMessages">${state.messages.length?state.messages.map(chatBubble).join(''):`<div class="chat-welcome"><div class="welcome-icon">✦</div><h3>Your firm's command centre.</h3><p>Create tasks, log purchases, ask about budgets and see exactly what was saved — all through conversation.</p><div class="chips"><button class="chip" data-prompt="Show all projects">Show all projects</button><button class="chip" data-prompt="What happened today?">What happened today?</button><button class="chip" data-prompt="Create project Villa A with budget ₹20 lakh">Create a sample project</button><button class="chip" data-prompt="Show the budget summary">Budget summary</button></div></div>`}</div><div class="chat-bottom"><form class="chat-form" id="chatForm"><textarea class="chat-input" id="chatInput" rows="1" placeholder="Ask anything about your projects, budgets or team..." required></textarea><button class="send-btn" type="submit" id="chatSend" aria-label="Send message">↑</button></form><label class="file-hint" for="chatFiles">Attach files or photos for review</label><input class="newtype-file-input" type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" /><div class="chat-hint">AI-created business changes are saved only after a reviewer approves them. Manual forms still use their existing paths.</div></div></section><aside><div class="info-card"><div class="tip-icon">✦</div><h3>Try these examples</h3><ul><li>“Create project Villa A with budget ₹20 lakh”</li><li>“Create task: Review drawings for Villa A”</li><li>“Purchased 25 bags of cement for Villa A”</li><li>“What is the budget for Villa A?”</li><li>“Show pending tasks”</li></ul></div><div class="info-card"><div class="tip-icon">◈</div><h3>Data protection by design</h3><p>AI suggests changes. An authorized person reviews and saves them. Payments do not duplicate costs.</p></div></aside></div>`;}
 function friendlyValue(k,value,itemType){   // names and rupees in review, not raw ids or paise
  const num=Number(value);const ok=value!==null&&value!==''&&Number.isInteger(num);
@@ -147,7 +200,7 @@ function evidenceGrid(i){
  return `<div class="preview-fields">${keys.map(k=>{
   const value=data[k], e=source[k]||{marker: value==null||value===''?'missing':'guessed'};
   const status=e.marker||'guessed', sourceText=e.source_words?`<small>Source: “${esc(e.source_words)}”</small>`:'<small>No exact source phrase located</small>';
-  const named=i.display_values?.[k]??friendlyValue(k,value,i.item_type);const v=named!==null?named:value===null||value===undefined||value===''?'— missing —':(k.endsWith('_paise')&&Number.isInteger(value))?inr(value/100):typeof value==='object'?JSON.stringify(value):String(value);
+  const named=i.display_values?.[k]??friendlyValue(k,value,i.item_type);const v=named!==null?named:value===null||value===undefined||value===''?'— missing —':(k.endsWith('_paise')&&Number.isInteger(value))?inr(value/100):typeof value==='object'?plainStructuredValue(value):String(value);
   return `<div class="preview-field"><div class="field-key">${esc(changeFieldLabel(k))} <span class="source-chip ${esc(status)}">${esc(status)}</span></div><div class="field-value">${esc(v)}</div>${sourceText}<button class="field-edit" data-action="edit-ticket-field" data-id="${Number(i.id)}" data-field="${esc(k)}">Edit field</button></div>`;
  }).join('')}</div>`;
 }
@@ -290,7 +343,7 @@ function formatProposedLines(lines){
   if(ln.quantity!=null&&ln.rate_paise!=null)parts.push(`${ln.quantity} × ${inr(ln.rate_paise/100)}`);
   else if(ln.amount_paise!=null)parts.push(inr(ln.amount_paise/100));
   if(ln.tax_rate_bps!=null)parts.push(`GST ${(ln.tax_rate_bps/100).toFixed(ln.tax_rate_bps%100?2:0)}%`);
-  return parts.length?parts.join(' · '):JSON.stringify(ln);
+  return parts.length?parts.join(' · '):plainStructuredValue(ln);
  }).join('; ');
 }
 function proposedValues(item, data){
@@ -312,7 +365,7 @@ function proposedValues(item, data){
   if(key==='receipt_intake_id'&&Number.isSafeInteger(value)&&value>0){
    return `<dt>Receipt</dt><dd><a href="/api/intake/items/${value}/file">Download receipt photo</a></dd>`;
   }
-  return `<dt>${esc(changeFieldLabel(key))}</dt><dd>${esc(typeof shown==='object'&&shown!==null?JSON.stringify(shown):shown??'—')}</dd>`;
+  return `<dt>${esc(changeFieldLabel(key))}</dt><dd>${esc(typeof shown==='object'&&shown!==null?plainStructuredValue(shown):shown??'—')}</dd>`;
  }).join('')+'</dl>':'<p class="muted">No values</p>';
 }
 function changeSaveReview(id){
@@ -373,6 +426,8 @@ function peopleButton(p){return isAdmin()?`<button class="btn btn-secondary btn-
 function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span class="muted">Owner</span>';
  return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
   `<button class="btn btn-secondary btn-sm" data-action="reset-password" data-id="${Number(x.id)}">Reset password</button>`+
+  `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
+  `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
   (x.two_factor?`<button class="btn btn-secondary btn-sm" data-action="user-reset-2fa" data-id="${Number(x.id)}">Reset two-factor</button>`:'')+`</div>`;}
 function team(){const me=state.user||{};return head('Team & Roles','Create logins, control access and assign people to projects.','Add person','user')+
  (isAdmin()&&!me.two_factor?`<div class="notice warn">Your Admin account has no two-factor login yet. <button class="btn btn-secondary btn-sm" data-view="account">Set it up</button></div>`:'')+
@@ -390,21 +445,21 @@ function twoFactorBody(){const t=state.twoFactor||{},setup=state.twoFactorSetup,
   <details class="account-more"><summary>Get new recovery codes</summary><form id="twoFactorCodesForm" class="form-grid">${accountField('tfc','Your password','password','password','current-password')}${codeField('tfc')}<button class="btn btn-secondary" type="submit">Replace my recovery codes</button></form></details>
   ${t.required?'':`<details class="account-more"><summary>Turn off two-factor login</summary><form id="twoFactorDisableForm" class="form-grid">${accountField('tfd','Your password','password','password','current-password')}${codeField('tfd')}<button class="btn btn-secondary" type="submit">Turn off</button></form></details>`}`;}
 function safetyView(){const s=state.safety;const label={ok:['All good','good'],warn:['Check soon','warn'],fail:['Action needed','critical']};
- if(!s)return head('Data safety','Backups, the copy off the NAS and restore tests.')+empty('⛨','No status yet','The backup service has not reported yet.');
+ if(!s)return head('Data safety','Backups, the off-site safety copy and restore checks.')+empty('⛨','No status yet','The backup service has not reported yet.');
  const [word,variant]=label[s.overall]||label.fail;
- return head('Data safety','Backups, the copy off the NAS and restore tests. Checked automatically.')+
+ return head('Data safety','Backups, the off-site safety copy and restore checks. Checked automatically.')+
  `<section class="panel"><div class="panel-head"><div><div class="panel-title">Overall</div><div class="panel-sub">${s.environment==='production'?'Live data':s.environment==='test'?'Test copy (not live data)':'Development'} · updated ${esc(time(s.updated_at)||'never')}</div></div>${pill(word,variant)}</div><div class="panel-body"><div class="safety-list">${s.checks.map(c=>`<div class="safety-row ${esc(c.level)}"><span class="safety-icon">${c.level==='ok'?'✓':c.level==='warn'?'!':'✕'}</span><div><div class="safety-title">${esc(c.title)}</div><div class="muted">${esc(c.detail)}</div></div></div>`).join('')}</div></div></section>
- <section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">If something goes wrong</div><div class="panel-sub">Step-by-step instructions are in RUNBOOK.md, included with StudioOS.</div></div></div><div class="panel-body"><ol class="steps"><li>Nothing is lost while backups show green: the newest verified backup and its off-NAS copy can always be restored.</li><li>To look inside an old backup without touching live data, use <code>restore-copy</code>.</li><li>To roll the live system back, use <code>swap-in</code>: the current database is renamed and kept, never deleted.</li></ol></div></section>`;}
+ <section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">If something goes wrong</div><div class="panel-sub">Step-by-step recovery instructions are included with your StudioOS operations guide.</div></div></div><div class="panel-body"><ol class="steps"><li>Nothing is lost while backups show green: the newest verified backup and its off-site copy can always be restored.</li><li>You can inspect an older backup as a separate copy without touching live records.</li><li>Rolling back keeps the current database renamed and safe — nothing is deleted.</li></ol></div></section>`;}
 function account(){const t=state.twoFactor||{};return head('My account','Your password and two-factor login.')+
  (state.mustSetup2fa?`<div class="notice warn">Two-factor login is required for the Admin account. Finish the setup below to unlock StudioOS.</div>`:'')+
  `<div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Two-factor login</div><div class="panel-sub">A code from your phone as well as your password.</div></div>${pill(t.enabled?'On':'Off',t.enabled?'good':'warn')}</div><div class="panel-body">${twoFactorBody()}</div></section>
- <section class="panel"><div class="panel-head"><div><div class="panel-title">Change password</div><div class="panel-sub">Your other devices will be signed out.</div></div></div><div class="panel-body"><form id="changePasswordForm" class="form-grid">${accountField('cp','Current password','current_password','password','current-password')}${accountField('cp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}${accountField('cp','Repeat new password','repeat_password','password','new-password','minlength="12"')}<button class="btn btn-primary" type="submit">Change password</button></form></div></section></div>`;}
+ <section class="panel"><div class="panel-head"><div><div class="panel-title">Change password</div><div class="panel-sub">Your other devices will be signed out.</div></div></div><div class="panel-body"><form id="changePasswordForm" class="form-grid">${accountField('cp','Current password','current_password','password','current-password')}${accountField('cp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}${accountField('cp','Repeat new password','repeat_password','password','new-password','minlength="12"')}<button class="btn btn-primary" type="submit">Change password</button></form></div></section></div>`+(typeof passkeyPanel==='function'?passkeyPanel():'');}
 
 
 function agents(){const a=state.agents||{agents:[],hooks:[],write_events:0,chat_messages:0,context_summaries:0};return head('Specialist agents & hooks','Editable Markdown roles. Enforced safety checks remain in the backend.')+`<div class="stats"><div class="stat"><div class="stat-top">Defined specialist agents</div><div class="stat-value">${a.agents?.length||0}</div></div><div class="stat"><div class="stat-top">Enabled lifecycle hooks</div><div class="stat-value">${a.hooks?.filter(h=>h.status==='enabled').length||0}</div></div><div class="stat"><div class="stat-top">Journalled business changes</div><div class="stat-value">${a.write_events||0}</div></div><div class="stat"><div class="stat-top">Retained chat messages</div><div class="stat-value">${a.chat_messages||0}</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Specialist agents</div><div class="panel-sub">The checks that run automatically and what each may do</div></div></div><div class="panel-body">${(a.agents||[]).map(x=>`<div class="provider-row"><div><div class="provider-title">${esc(x.name)}</div><div class="provider-desc" title="${esc(x.definition_file)}">${esc(x.permissions)}</div></div>${pill(x.defined?'Defined':'Missing',x.defined?'good':'critical')}</div>`).join('')}</div></section><section class="panel"><div class="panel-head"><div><div class="panel-title">Automatic lifecycle hooks</div><div class="panel-sub">Safe allowlisted handlers; no arbitrary scripts</div></div></div><div class="panel-body">${(a.hooks||[]).map(x=>`<div class="provider-row"><div><div class="provider-title" title="${esc(x.handler)}">${esc(x.event.replaceAll('_',' '))}</div></div>${pill(x.status,'good')}</div>`).join('')}<div class="info-card"><h3>Lossless conversation history</h3><p>Context summaries: ${a.context_summaries||0}. Original messages are always retained and chat write events point to the original instruction.</p></div><div class="info-card"><h3>Upgrade safety guard</h3><p>Every upgrade involving existing records must create a verified database backup before database changes begin. The upgrade stops if backup fails.</p></div></div></section></div><section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Schema reviewer — try an idea</div><div class="panel-sub">Advisory review only. Never applies migrations.</div></div></div><div class="panel-body"><form id="agentReviewForm" class="chat-form"><textarea id="agentReviewInput" class="chat-input" rows="2" placeholder="e.g. Add vendor GSTIN field and track subcontractor advances" required></textarea><button class="btn btn-primary" type="submit">Review</button></form><div id="agentReviewResult" class="muted mt-12">No proposed change has been reviewed in this session.</div></div></section>`;}
 
 document.addEventListener('DOMContentLoaded',()=>{try{window.__pristineState=JSON.parse(JSON.stringify(state));}catch(e){}});   // every screen's starting values, taken once all scripts have loaded
-function clearSessionData(){const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
+function clearSessionData(){state.chatController?.abort();if(typeof cxCancelVoice==='function')cxCancelVoice();const keep=new Set(['sessionId','session']);for(const k of Object.keys(state)){if(!keep.has(k))delete state[k];}
  if(window.__pristineState)Object.assign(state,JSON.parse(JSON.stringify(window.__pristineState)));
  if(typeof clearUniversalSession==='function')clearUniversalSession();
  if(typeof chatOffer!=='undefined')chatOffer=null;
@@ -413,6 +468,39 @@ function clearSessionData(){const keep=new Set(['sessionId','session']);for(cons
  const overlays=$('ovRoot');if(overlays){overlays.hidden=true;overlays.replaceChildren();}
  const outbox=$('outboxChip');if(outbox){outbox.hidden=true;outbox.replaceChildren();}
  const main=$('mainContent');if(main)main.innerHTML='';}   // nothing from the previous person stays in memory or on screen
+const AUTH_SCREENS={
+ loginForm:['Welcome to StudioOS',"Sign in to your studio's private command centre.",'loginUsername'],
+ setupForm:['Set up StudioOS','Create the owner account. This is done once. The setup code is in the settings you installed StudioOS with.','setupCode'],
+ forgotForm:['Reset your password','You need your phone and one of the recovery codes saved when you turned on two-factor login.','forgotUsername']};
+function showAuthForm(id){
+ for(const key of Object.keys(AUTH_SCREENS)){const form=$(key);form.hidden=key!==id;if(key!==id&&key!=='loginForm')form.reset();}
+ const [title,intro,focus]=AUTH_SCREENS[id];$('authTitle').textContent=title;$('authIntro').textContent=intro;
+ $('setupError').textContent='';$('forgotError').textContent='';$(focus).focus();
+}
+async function offerSetup(){try{if((await api('/api/auth/setup')).needed&&!state.user)showAuthForm('setupForm');}catch(error){/* the sign-in form stays */}}
+async function authSubmit(e,errorId,busyText,send){
+ e.preventDefault();const form=e.target,error=$(errorId),btn=form.querySelector('.auth-submit');error.textContent='';
+ if(btn.disabled)return;
+ const v=Object.fromEntries(new FormData(form));
+ if((v.password??v.new_password)!==v.repeat){error.textContent='The two passwords do not match.';return;}
+ delete v.repeat;
+ const prev=btn.innerHTML;btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent=busyText;
+ try{await send(v);}
+ catch(err){error.textContent=err.status===403&&typeof err.data?.detail==='string'?err.data.detail:err.message;}
+ finally{btn.disabled=false;btn.removeAttribute('aria-busy');btn.innerHTML=prev;}
+}
+$('forgotOpen').addEventListener('click',()=>{const name=$('loginUsername').value;showAuthForm('forgotForm');$('forgotUsername').value=name;});
+$('forgotBack').addEventListener('click',()=>showAuthForm('loginForm'));
+$('setupForm').addEventListener('submit',e=>authSubmit(e,'setupError','Creating…',async v=>{
+ const r=await api('/api/auth/setup',{method:'POST',body:JSON.stringify(v)});
+ if(r.enrolment_link){showAuthForm('loginForm');passkeyLinkDialog(v.display_name,r.enrolment_link,r.enrolment_expires_at,false);return;}   // passwords are off: the owner makes the first passkey with this link
+ showAuthForm('loginForm');state.view=homeViewFor(r.user&&r.user.role);signedIn(r);await refresh();switchView(state.view);
+}));
+$('forgotForm').addEventListener('submit',e=>authSubmit(e,'forgotError','Saving…',async v=>{
+ const r=await api('/api/auth/forgot-password',{method:'POST',body:JSON.stringify(v)});
+ showAuthForm('loginForm');$('loginUsername').value=v.username;$('loginPassword').value='';
+ $('loginError').textContent=`Password changed. Wait for a new code on your phone, then sign in. Recovery codes left: ${Number(r.recovery_codes_left)}.`;
+}));
 function showLogin(message=''){
  keepTyping();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -425,7 +513,7 @@ function showLogin(message=''){
  $('toasts').replaceChildren();
  $('loginError').textContent=message;
  $('loginLayer').classList.remove('hidden');
- $('loginUsername').focus();
+ showAuthForm('loginForm');
 }
 function updateIdentity(){
  $('sampleBadge').hidden=!state.settings?.sample_data;
@@ -438,14 +526,14 @@ function updateIdentity(){
  document.querySelectorAll('.admin-only').forEach(x=>x.classList.toggle('allowed',admin));
  const displayName=state.user?.display_name||state.user?.username||'StudioOS';
  $('userDisplay').textContent=displayName;
- $('userRole').textContent=state.user?.role?.replaceAll('_',' ')||'employee';
+ $('userRole').textContent=roleDisplayLabel(state.user?.role);
  const footAvatar=document.querySelector('.foot-user .avatar');
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
  applyRoleMenu();
  $('approvalBadge').textContent=(state.approvals?.costs?.length||0)+(state.approvals?.payments?.length||0);
 }
 function signedIn(r){state.user=r.user;state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
-async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();}}
+async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
  const btn=$('loginForm').querySelector('.auth-submit');
@@ -707,8 +795,35 @@ async function modal(type, opts={}){
   catch(error){if(state.session===session)notify(error.message,true);return;}
   if(state.session!==session)return;
  }
- if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){const draft=readSiteDraft(window.localStorage,state.user?.username);if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}if(opts&&opts.projectId){const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId)))sel.value=String(opts.projectId);}}
-async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm'),values=Object.fromEntries(new FormData(form).entries());
+ if(type==='task'&&typeof openTaskPanel==='function'){await openTaskPanel(opts);return;}
+ if(type==='project'&&typeof openProjectPanel==='function'){await openProjectPanel(opts);return;}
+ if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){const draft=readSiteDraft(window.localStorage,state.user?.username);if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}if(opts&&opts.projectId){const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId)))sel.value=String(opts.projectId);}}
+async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
+ if(type==='task'&&typeof tpBuildPayload==='function'){
+  let payload;
+  try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
+  if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
+  payload.request_key=d.dataset.requestKey;
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  const editId=d.dataset.editTaskId?Number(d.dataset.editTaskId):null;
+  const url=editId?`/api/tasks/${editId}`:'/api/tasks';
+  const method=editId?'PATCH':'POST';
+  if(editId){delete payload.project_id;}
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  return;
+ }
+ if(type==='project'&&typeof ppBuildProjectPayload==='function'){
+  let payload;
+  try{payload=ppBuildProjectPayload();}catch(err){notify(err.message,true);return;}
+  if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
+  payload.request_key=d.dataset.requestKey;
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  try{const saved=await api('/api/projects',{method:'POST',body:JSON.stringify(payload)});d.close();d.classList.remove('pp-dialog');notify(saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  return;
+ }
+ const values=Object.fromEntries(new FormData(form).entries());
  if(type==='project'){
   const links=projectLinkValues(values);
   delete values.client_id;
@@ -728,7 +843,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':'Draft sent for approval.'):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);
@@ -915,19 +1030,59 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    if (a === 'siteexpense') loadSiteExpenseOptions(true);
    return;
  }
- if(a==='complete'){await withBusyButton(b,'Submitting…',async()=>{try{const draft=await api('/api/tasks/'+b.dataset.id+'/complete',{method:'PATCH'});await refresh();notify('Task completion request #'+draft.ticket_id+' opened. Review it in Change requests to save the change.');}catch(err){notify(err.message,true);}});return;}if(a==='switch-provider'){await withBusyButton(b,'Switching…',async()=>{try{await api('/api/settings/provider',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});notify('AI provider changed; project data is untouched.');await refresh();}catch(err){notify(err.message,true);}});return;}});
+ if(a==='complete'){await withBusyButton(b,'Submitting…',async()=>{try{const draft=await api('/api/tasks/'+b.dataset.id+'/complete',{method:'PATCH'});await refresh();notify('Task completion request #'+draft.ticket_id+' opened. Review it in Change requests to save the change.');}catch(err){notify(err.message,true);}});return;}
+ if(a==='switch-provider'){await withBusyButton(b,'Switching…',async()=>{try{await api('/api/settings/provider',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});notify('AI provider changed; project data is untouched.');await refresh();}catch(err){notify(err.message,true);}});return;}
+ if(a==='load-ai-experience'){await withBusyButton(b,'Loading…',async()=>{try{
+  state.aiExperience=await api('/api/settings/ai-experience');render();
+ }catch(err){notify(err.message,true);}});return;}
+ if(a==='edit-provider'){state.aiEditProvider=state.aiEditProvider===b.dataset.provider?null:b.dataset.provider;render();return;}
+ if(a==='cancel-provider-edit'){state.aiEditProvider=null;render();return;}
+ if(a==='test-provider'){await withBusyButton(b,'Testing…',async()=>{try{const res=await api('/api/settings/provider/test',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});state.aiTestResult=res;render();notify(res.message,!res.ok);}catch(err){notify(err.message,true);}});return;}
+ if(a==='disconnect-provider'){if(!await askConfirm('Remove the saved API key for this provider?'))return;await withBusyButton(b,'Removing…',async()=>{try{await api(`/api/settings/provider/config/${encodeURIComponent(b.dataset.provider)}`,{method:'DELETE'});state.aiEditProvider=null;state.aiTestResult=null;notify('Saved API key removed.');await refresh();}catch(err){notify(err.message,true);}});return;}});
 async function accountSubmit(form){const v=Object.fromEntries(new FormData(form).entries());
  try{
   if(form.id==='changePasswordForm'){if(v.new_password!==v.repeat_password)throw new Error('The two new passwords do not match.');
    const r=await api('/api/auth/change-password',{method:'POST',body:JSON.stringify({current_password:v.current_password,new_password:v.new_password})});form.reset();notify('Password changed.'+(r.other_sessions_ended?' Other devices were signed out.':''));return;}
-  if(form.id==='twoFactorSetupForm'){state.twoFactorSetup=await api('/api/auth/2fa/setup',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});render();return;}
+  if(form.id==='twoFactorSetupForm'){state.twoFactorSetup=await api('/api/auth/2fa/setup',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});render();return;}
   if(form.id==='twoFactorEnableForm'){const r=await api('/api/auth/2fa/enable',{method:'POST',body:JSON.stringify({code:v.code})});state.twoFactorSetup=null;state.recoveryCodes=r.recovery_codes;
    const wasLocked=state.mustSetup2fa;state.mustSetup2fa=false;state.user={...state.user,two_factor:true};await refresh();notify(wasLocked?'Two-factor login is on. StudioOS is unlocked.':'Two-factor login is on.');return;}
-  if(form.id==='twoFactorCodesForm'){const r=await api('/api/auth/2fa/recovery-codes',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});state.recoveryCodes=r.recovery_codes;render();return;}
+  if(form.id==='twoFactorCodesForm'){const r=await api('/api/auth/2fa/recovery-codes',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.recoveryCodes=r.recovery_codes;render();return;}
   if(form.id==='twoFactorDisableForm'){if(!await askConfirm('Turn off two-factor login? Signing in will need only your password.'))return;
-   await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password,code:v.code})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
+   await api('/api/auth/2fa/disable',{method:'POST',body:JSON.stringify({password:v.password||'',code:v.code,passkey:passkeyFromForm(form)})});state.user={...state.user,two_factor:false};await refresh();notify('Two-factor login is off.');return;}
  }catch(err){notify(err.message,true);}}
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
+ if(e.target.id==='aiRoutingForm'){
+  e.preventDefault();
+  const values=Object.fromEntries(new FormData(e.target));
+  await withBusyButton(e.target.querySelector('[type="submit"]'),'Saving…',async()=>{try{
+   state.aiExperience=await api('/api/settings/ai-experience/routing',{method:'POST',body:JSON.stringify(values)});
+   render();notify('Model choices saved.');
+  }catch(err){notify(err.message,true);}});
+  return;
+ }
+ const aiForm=e.target&&e.target.closest&&e.target.closest('[data-ai-config-form]');
+ if(aiForm){
+  e.preventDefault();
+  const provider=aiForm.dataset.aiConfigForm;
+  const btn=aiForm.querySelector('[type="submit"]');
+  if(btn?.disabled)return;
+  if(btn)btn.disabled=true;
+  try{
+   await api('/api/settings/provider/config',{method:'POST',body:JSON.stringify({
+    provider,
+    api_key:aiForm.api_key.value.trim(),
+    model:aiForm.model.value.trim(),
+    activate:Boolean(aiForm.activate?.checked),
+   })});
+   const tested=await api('/api/settings/provider/test',{method:'POST',body:JSON.stringify({provider})});
+   state.aiTestResult=tested;
+   if(tested.ok)state.aiEditProvider=null;
+   await refresh();
+   notify(tested.message,!tested.ok);
+  }catch(err){notify(err.message,true);}
+  finally{if(btn&&btn.isConnected)btn.disabled=false;}
+  return;
+ }
  if(['changePasswordForm','twoFactorSetupForm','twoFactorEnableForm','twoFactorCodesForm','twoFactorDisableForm'].includes(e.target.id)){e.preventDefault();accountSubmit(e.target);return;}
  if(e.target.id==='previewRequirementForm'){
  e.preventDefault();const form=e.target;
@@ -1062,7 +1217,8 @@ document.addEventListener('click',e=>{
  showSitePhotoState(form);
  rememberEntryDraft(e);
 });
-document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('[data-action="retry-refresh"]'))refresh();});
+document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('[data-action="retry-refresh"]'))refresh();if(e.target.closest&&e.target.closest('[data-action="export-tasks-csv"]'))exportTasksCsv();const det=e.target.closest&&e.target.closest('[data-action="open-task-detail"]');if(det&&typeof openTaskDetailDrawer==='function')openTaskDetailDrawer(det.dataset.id);});
+document.addEventListener('submit',async e=>{const f=e.target&&e.target.closest&&e.target.closest('#budgetProposeForm');if(!f)return;e.preventDefault();const btn=f.querySelector('[type="submit"]');if(btn?.disabled)return;const amountPaise=rupeesToPaise(f.amount_rupees.value);if(!amountPaise||amountPaise<=0){notify('Enter a positive budget amount in rupees.',true);return;}if(btn)btn.disabled=true;try{await api('/api/budgets/propose',{method:'POST',body:JSON.stringify({kind:'budget_set',data:{project_id:Number(f.project_id.value),scope:'project',amount_paise:amountPaise}})});f.reset();notify(draftSentMessage());await refresh();}catch(err){notify(err.message,true);}finally{if(btn&&btn.isConnected)btn.disabled=false;}});
 onAfterRender(()=>{if(state.user&&!$('refreshBanner')&&(state.refreshFailed||[]).length&&!document.body.classList.contains('chat-mode')){$('mainContent').insertAdjacentHTML('afterbegin',refreshBanner());}});
 
 document.addEventListener('submit', async event => {

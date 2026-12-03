@@ -20,10 +20,16 @@ ITEM_TITLES = {
     'finance_reverse_legacy_balance_payment': 'Reverse a historical expense payment',
     'finance_project_company': 'Set the company for site expenses',
     'create_project': 'New project', 'update_project': 'Project change',
+    'project_budget_from_invoice': 'Set project budget from invoice',
+    'project_controls_update': 'Project & invoice controls',
+    'task_controls_update': 'Studio task settings',
+    'task_template_create': 'New task template',
+    'task_template_delete': 'Remove task template',
     'create_client': 'New client', 'update_client': 'Client change',
     'create_vendor': 'New vendor', 'update_vendor': 'Vendor change',
     'add_project_party': 'Add a project contact', 'remove_project_party': 'Remove a project contact',
-    'create_task': 'Task', 'update_task': 'Task update',
+    'create_task': 'Task', 'update_task': 'Task update', 'task_comment': 'Task comment',
+    'project_member_change': 'Project assignment',
     'record_cost': 'Expense', 'update_cost': 'Expense correction',
     'record_payment': 'Payment', 'site_update': 'Site note',
     'generic_record': 'Note', 'suggest_schema': 'Structure suggestion',
@@ -78,12 +84,24 @@ FIELD_LABELS = {
     'expense_id': 'Original expense', 'before_amount_paise': 'Original amount',
     'paid_through_id': 'Paid through', 'expense_account_id': 'Expense account', 'receipt_id': 'Receipt',
     'personal_payment': 'Paid personally', 'claim_id': 'Staff claim', 'payment_date': 'Payment date',
+    'task_type': 'Task type', 'visibility': 'Visibility', 'stage_id': 'Milestone',
+    'collaborators': 'Collaborators', 'estimated_minutes': 'Estimated effort', 'priority': 'Priority',
+    'description': 'Description', 'subtasks': 'Subtasks', 'checklist': 'Checklist',
+    'dependencies': 'Dependencies', 'review_requirement': 'Review requirement', 'reviewer': 'Reviewer',
+    'client_reviewer': 'Client approver', 'attachments': 'Attachments', 'links': 'Links',
+    'tags': 'Tags', 'recurrence': 'Recurrence', 'reminders': 'Reminders', 'type_fields': 'Type details',
+    'service_type': 'Service type', 'cost_centre': 'Cost centre', 'contract_value_paise': 'Contract value',
+    'contract_status': 'Contract status', 'budget_status': 'Budget status', 'invoice_id': 'Approved invoice',
+    'basis': 'Budget basis', 'margin_bps': 'Target margin', 'reason': 'Reason',
 }
 
 # Most important fields first; others follow in their own order.
-FIELD_ORDER = ['amount_paise', 'vendor', 'client', 'project', 'name', 'title', 'payment_mode', 'date',
-               'due_date', 'assignee', 'kind', 'gst_included', 'category', 'phone', 'client_phone',
-               'location', 'start_date', 'progress', 'status', 'note', 'gstin', 'trade', 'cost_id']
+FIELD_ORDER = ['amount_paise', 'vendor', 'client', 'project', 'name', 'title', 'task_type', 'priority',
+               'payment_mode', 'date', 'start_date', 'due_date', 'assignee', 'collaborators', 'stage_id',
+               'estimated_minutes', 'review_requirement', 'reviewer', 'client_reviewer', 'visibility',
+               'tags', 'subtasks', 'checklist', 'type_fields', 'description', 'kind', 'gst_included',
+               'category', 'phone', 'client_phone', 'location', 'progress', 'status', 'note', 'gstin',
+               'trade', 'cost_id']
 
 PAYMENT_MODES = {'cash': 'Cash', 'upi': 'UPI', 'bank_transfer': 'Bank transfer', 'cheque': 'Cheque', 'card': 'Card'}
 KINDS = {'expense': 'Already spent', 'commitment': 'Purchase order'}
@@ -92,18 +110,7 @@ BOILERPLATE = ('Draft preview ready. No business record was saved.',
                'Draft updated. No business record changed. Review the ticket preview.')
 
 
-def inr(paise) -> str:
-    """12,50,000 paise -> '₹12,500' using Indian digit grouping."""
-    if not isinstance(paise, int) or isinstance(paise, bool):
-        return '—'
-    rupees, rem = divmod(abs(paise), 100)
-    s = str(rupees)
-    if len(s) > 3:
-        head, tail = s[:-3], s[-3:]
-        head = re.sub(r'(\d)(?=(\d\d)+$)', r'\1,', head)
-        s = head + ',' + tail
-    out = '₹' + s + (f'.{rem:02d}' if rem else '')
-    return '-' + out if paise < 0 else out
+from .money_format import inr   # the one rupee formatter
 
 
 def format_value(field: str, value) -> str:
@@ -124,6 +131,26 @@ def format_value(field: str, value) -> str:
             return f'{int(d)} {months[int(m) - 1]} {y}'
     if field == 'progress' and isinstance(value, int):
         return f'{value}%'
+    if field == 'estimated_minutes' and isinstance(value, int):
+        h, m = divmod(value, 60)
+        return f'{h}h {m}m' if h and m else (f'{h}h' if h else f'{m}m')
+    if field == 'task_type':
+        return str(value).replace('_', ' ').title()
+    if field == 'review_requirement':
+        return {'none': 'No review required', 'internal': 'Internal review', 'client': 'Client approval',
+                'internal_and_client': 'Internal review + Client approval'}.get(str(value), str(value))
+    if field == 'visibility':
+        return {'private': 'Only me (private)', 'team': 'Whole team', 'project': 'Project team'}.get(str(value), str(value))
+    if field == 'tags' and isinstance(value, list):
+        return ', '.join(f'#{t}' for t in value if t) or '—'
+    if isinstance(value, list):
+        parts = []
+        for x in value:
+            if isinstance(x, dict):
+                parts.append(str(x.get('title') or x.get('text') or x.get('label') or x.get('name') or x.get('when') or x))
+            else:
+                parts.append(str(x))
+        return ', '.join(parts) or '—'
     if isinstance(value, bool):
         return 'Yes' if value else 'No'
     if isinstance(value, dict):
@@ -181,6 +208,8 @@ FREE_TEXT_QUESTIONS = {
     'amount_paise': 'What is the amount in rupees?', 'vendor': 'Who is the supplier?', 'note': 'What happened on site?',
     'cost_id': 'Which bill or expense is this payment for?', 'idea': 'What would you like to track?',
     'location': 'Where is the site?', 'handover_date': 'When is handover?', 'due_date': 'When is it due?',
+    'invoice_number': 'Which invoice is this receipt for?', 'deposit_account': 'Which bank or cash account received it?',
+    'reference': 'What is the payment reference (UTR or cheque number)?', 'receipt_date': 'When was it received?',
 }
 
 

@@ -57,11 +57,34 @@ class Project(Base):
     manager: Mapped[str | None] = mapped_column(String(150))
     end_date: Mapped[str | None] = mapped_column(String(30))
     description: Mapped[str | None] = mapped_column(Text)
+    service_type: Mapped[str | None] = mapped_column(String(60))
+    cost_centre: Mapped[str | None] = mapped_column(String(40))
+    contract_value_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    contract_status: Mapped[str | None] = mapped_column(String(30), nullable=True, default="not_decided")
+    budget_status: Mapped[str | None] = mapped_column(String(30), nullable=True, default="not_decided")
+    approved_budget_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    budget_source_invoice_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
+
+class ProjectBudgetRevision(Base):
+    """Append-only history of project budgets derived from approved client sales invoices."""
+    __tablename__ = "project_budget_revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    source_invoice_id: Mapped[int] = mapped_column(ForeignKey("sales_invoices.id"), index=True)
+    previous_budget_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    new_budget_paise: Mapped[int] = mapped_column(BigInteger)
+    basis: Mapped[str] = mapped_column(String(30), default="after_target_margin")
+    margin_bps: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey("approval_tickets.id"), nullable=True)
+    approved_by: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(400))
     assignee: Mapped[str] = mapped_column(String(150), default="")
     due_date: Mapped[str] = mapped_column(String(30), default="")
@@ -72,7 +95,60 @@ class Task(Base):
     priority: Mapped[str | None] = mapped_column(String(20))
     start_date: Mapped[str | None] = mapped_column(String(30))
     description: Mapped[str | None] = mapped_column(Text)
+    task_type: Mapped[str] = mapped_column(String(40), default="general")
+    visibility: Mapped[str] = mapped_column(String(20), default="project")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    collaborators: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    estimated_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checklist: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    review_requirement: Mapped[str] = mapped_column(String(30), default="none")
+    reviewer: Mapped[str] = mapped_column(String(150), default="")
+    client_reviewer: Mapped[str] = mapped_column(String(150), default="")
+    review_stage: Mapped[str] = mapped_column(String(30), default="")
+    review_history: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    attachments: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    links: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    tags: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    recurrence: Mapped[dict | None] = mapped_column(JSON_TYPE, nullable=True)
+    reminders: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    type_fields: Mapped[dict | None] = mapped_column(JSON_TYPE, nullable=True)
+    branch: Mapped[str] = mapped_column(String(100), default="")
+    revision_no: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+
+class TaskComment(Base):
+    """Append-only, fingerprinted per-task discussion comment."""
+    __tablename__ = "task_comments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), index=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    author_name: Mapped[str | None] = mapped_column(String(150), nullable=True, default="")
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mentions: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TaskTemplate(Base):
+    """Reusable studio task template grouped by project stage."""
+    __tablename__ = "task_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    stage: Mapped[str] = mapped_column(String(80), default="Design and planning", index=True)
+    task_type: Mapped[str] = mapped_column(String(40), default="general")
+    title: Mapped[str] = mapped_column(String(400))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[str] = mapped_column(String(20), default="Medium")
+    review_requirement: Mapped[str] = mapped_column(String(30), default="none")
+    checklist: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    due_offset_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 class Cost(Base):
     __tablename__ = "costs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -146,6 +222,8 @@ class ChatSession(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"),nullable=True,index=True)
     pending: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    memory_scope_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    memory_forgotten: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text('false'))
 
 class Party(Base):
     """Business contacts separate from project/expense free-text fields."""
@@ -357,8 +435,59 @@ class ChatMessage(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'),index=True)
     speaker: Mapped[str] = mapped_column(String(20))
     content: Mapped[str] = mapped_column(Text)
+    memory_words: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
     chain_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)  # v0.9.0 tamper evidence
+
+
+class ChatCardToken(Base):
+    __tablename__ = 'chat_card_tokens'
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), index=True)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey('tasks.id'))
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey('approval_tickets.id'))
+    review_fingerprints: Mapped[dict | None] = mapped_column(JSON)
+    __table_args__ = (CheckConstraint(
+        '(task_id IS NULL AND ticket_id IS NOT NULL) OR (task_id IS NOT NULL AND ticket_id IS NULL)',
+        name='ck_chat_card_token_target',
+    ),)
+    action: Mapped[str] = mapped_column(String(24))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChatFeedback(Base):
+    """A person's current rating for a reply in their own chat."""
+    __tablename__ = 'chat_feedback'
+    __table_args__ = (CheckConstraint("rating IN ('up', 'down')", name='ck_chat_feedback_rating'),)
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    rating: Mapped[str] = mapped_column(String(4))
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class ChatRevision(Base):
+    """An immutable link from a superseded exchange to its new reply."""
+    __tablename__ = 'chat_revisions'
+    old_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    old_user_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
+    new_reply_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), unique=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), index=True)
+
+class ChatFigureSnapshot(Base):
+    """Display values and sources that accompanied a verified chat reply."""
+    __tablename__ = 'chat_figure_snapshots'
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    payload: Mapped[list[dict]] = mapped_column(JSON)
+
+class ChatAlertPreference(Base):
+    """One person's opt-out and temporary snooze for a chat alert."""
+    __tablename__ = 'chat_alert_preferences'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class ContextSummary(Base):
     """A derived digest, not the authoritative record."""
@@ -778,10 +907,42 @@ class FinanceExpense(Base):
     note: Mapped[str] = mapped_column(String(400))
     submitted_by_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
     request_key: Mapped[str] = mapped_column(String(100))
+    # v68: billable expenses (client, billable flag, mark-up, supplier invoice reference)
+    customer_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True, index=True)
+    billable: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
+    markup_bps: Mapped[int | None] = mapped_column(Integer, nullable=True, default=0)
+    reference_number: Mapped[str | None] = mapped_column(String(80), nullable=True, default='')
+    # v69: itemised GST expenses (amount_paise stays total paid; tax_paise is Input GST inside it)
+    tax_mode: Mapped[str | None] = mapped_column(String(10), nullable=True, default='none')
+    tax_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=0)
+    place_of_supply: Mapped[str | None] = mapped_column(String(2), nullable=True, default='')
     __table_args__ = (
         UniqueConstraint('submitted_by_id', 'request_key', name='ux_expense_submitter_request'),
         Index('ix_expenses_vendor_date', 'entity_id', 'vendor_id', 'date'),
     )
+
+
+class FinanceExpenseLine(Base):
+    """v69: one expense account line of an itemised Books expense. Append-only."""
+    __tablename__ = 'finance_expense_lines'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    expense_id: Mapped[int] = mapped_column(ForeignKey('finance_expenses.id'), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    description: Mapped[str] = mapped_column(String(250), default='')
+    typed_paise: Mapped[int] = mapped_column(BigInteger)
+    net_paise: Mapped[int] = mapped_column(BigInteger)
+    tax_bps: Mapped[int] = mapped_column(Integer, default=0)
+    tax_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class FinanceExpenseBilling(Base):
+    """v68: link between a billable Books expense and a client sales invoice. Append-only."""
+    __tablename__ = 'finance_expense_billings'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    expense_id: Mapped[int] = mapped_column(ForeignKey('finance_expenses.id'), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey('sales_invoices.id'), index=True)
+    billed_paise: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class FinanceDirectBill(Base):
@@ -1680,7 +1841,7 @@ REVIEW_INDEXES = tuple(
     for table, columns in REVIEW_INDEX_COLUMNS.items()
     for column in columns
 )
-WORK_HISTORY_TABLES = ('project_baselines', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
+WORK_HISTORY_TABLES = ('project_baselines', 'project_budget_revisions', 'task_comments', 'work_transition_log', 'time_entry_log', 'view_spec_versions')
 
 
 @event.listens_for(Session, 'before_flush')
@@ -1719,9 +1880,9 @@ _TRACKED = frozenset({
     'finance_supplier_bills', 'finance_supplier_payments', 'finance_supplier_cash_payments', 'finance_text_entries', 'financial_adjustments',
     'flexible_records', 'gl_account_profiles', 'gl_accounts', 'gl_journals', 'gl_lines', 'gl_posting_recipes',
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
-    'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
+    'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
     'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
-    'site_reports', 'snag_photos', 'task_estimates', 'task_links', 'task_structure', 'tasks', 'tax_rules',
+    'site_reports', 'snag_photos', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
     'universal_edges', 'universal_metadata_versions', 'universal_pack_installs', 'universal_record_revisions',
@@ -1753,6 +1914,9 @@ _TRACKED = frozenset({
     'field_rules',
     'custom_field_values',
     'record_attachments',
+    'finance_expense_billings',
+    'finance_expense_lines',
+    'project_milestones', 'drawing_revisions', 'project_rfis', 'boq_items', 'leave_requests',
 })
 # These existing routes write access controls, append-only conversations,
 # reminders, or indexed file metadata. Each exception names its table and route.
@@ -1765,11 +1929,18 @@ _API_OPERATIONAL_WRITES = {
     ),
     'client_sessions': (r'api:PATCH /api/portal/[0-9]+/contacts/[0-9]+',),
     'project_chat_messages': (r'api:POST /api/projects/[0-9]+/chat',),
+    'task_comments': (r'api:POST /api/tasks/[0-9]+/comments',),
     'client_chat_messages': (r'api:POST /api/portal/[0-9]+/chat',),
     'portal_activity_reads': (r'api:POST /api/portal/[0-9]+/inbox/seen',),
     'universal_workflow_notices': (r'api:GET /api/graph/notices', r'api:POST /api/graph/rules/run'),
     'documents': (r'api:POST /api/documents/index-nas',),
     'snag_photos': (r'api:POST /api/snags/[0-9]+/photos',),
+    # Work management: day-to-day site and studio records written by the person at the screen, with an audit entry each.
+    'project_milestones': (r'api:(POST|PATCH) /api/work-mgmt/milestones(/[0-9]+)?',),
+    'drawing_revisions': (r'api:(POST|PATCH) /api/work-mgmt/drawings(/[0-9]+)?',),
+    'project_rfis': (r'api:(POST|PATCH) /api/work-mgmt/rfis(/[0-9]+)?',),
+    'boq_items': (r'api:(POST|PATCH) /api/work-mgmt/boq(/[0-9]+)?',),
+    'leave_requests': (r'api:(POST|PATCH) /api/work-mgmt/leave(/[0-9]+)?',),
 }
 
 
@@ -1967,3 +2138,5 @@ from . import viewspec_models as _viewspec_models  # noqa: E402,F401  (UI-1, sch
 from . import projectchat as _projectchat  # noqa: E402,F401  (project chat, schema v36)
 from . import snag_photos as _snag_photos  # noqa: E402,F401  (snag photos, schema v37)
 from . import client_portal_models as _client_portal_models  # noqa: E402,F401  (client portal, schema v51)
+from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
+from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)

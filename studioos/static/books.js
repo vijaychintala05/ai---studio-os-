@@ -147,7 +147,9 @@ function bkBillsDueHtml() {
   const later = (d.due_later || []).filter(filterRow);
   const shownCount = overdue.length + week.length + later.length;
   const accounts = (d.paying_accounts && d.paying_accounts[String(entId)]) || [];
-  const accOpts = accounts.map(a => `<option value="${Number(a.id)}">${esc(a.name)}</option>`).join('');
+  const defaultAcc = accounts.find(a => !/\bcash\b/i.test(String(a.name || ''))) || accounts[0];
+  const defaultAccId = defaultAcc ? Number(defaultAcc.id) : null;
+  const accOpts = accounts.map(a => `<option value="${Number(a.id)}"${Number(a.id) === defaultAccId ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
   const companyPicker = companyIds.length > 1
     ? `<label class="g-field"><span>Company</span><select id="bkDueCompany" class="form-input">${companyIds.map(id => `<option value="${id}"${id === entId ? ' selected' : ''}>${esc(compName(id))}</option>`).join('')}</select></label>`
     : '';
@@ -209,6 +211,38 @@ function bkBillLineRow(opts, entityId, projectLinked = false) {
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="rm-line">Remove</button></div></div>`;
 }
 
+/* "Copy as new": fill the open New supplier bill form from a posted bill. The person still types the new invoice number and dates. */
+function bkApplyBillCopy() {
+  const tpl = state.bk.billCopy;
+  const form = document.getElementById('bkBillForm');
+  if (!tpl || !form || tpl.applied || !state.bk.billOpts) return;
+  tpl.applied = true;
+  form.entity_id.value = String(tpl.entity_id);
+  form.supplier_id.value = String(tpl.supplier_id);
+  form.supply_type.value = tpl.supply_type;
+  if (form.tds_section) form.tds_section.value = tpl.tds_section;
+  if (form.tds_amount) form.tds_amount.value = (tpl.tds_paise / 100).toFixed(2);
+  form.payment_terms_days.value = String(tpl.payment_terms_days);
+  const box = document.getElementById('bkBillLines');
+  box.innerHTML = tpl.lines.map(() => bkBillLineRow(state.bk.billOpts, tpl.entity_id)).join('');
+  const rows = box.querySelectorAll('.bk-bill-line');
+  tpl.lines.forEach((ln, i) => {
+    rows[i].querySelector('[name="line_account"]').value = String(ln.account_id);
+    rows[i].querySelector('[name="line_project"]').value = ln.project_id ? String(ln.project_id) : '';
+    rows[i].querySelector('[name="line_desc"]').value = ln.description;
+    rows[i].querySelector('[name="line_amount"]').value = (ln.amount_paise / 100).toFixed(2);
+    rows[i].querySelector('[name="line_gst"]').value = String(ln.tax_rate_bps);
+  });
+  bkSyncBillCompany(form, state.bk.billOpts);
+  rows.forEach((row, i) => {                      // the company sync rebuilds the pickers, so set the choices again
+    row.querySelector('[name="line_account"]').value = String(tpl.lines[i].account_id);
+    row.querySelector('[name="line_project"]').value = tpl.lines[i].project_id ? String(tpl.lines[i].project_id) : '';
+  });
+  bkUpdateBillTotal(form);
+  form.invoice_number.focus();
+  notify(`Copied from bill ${tpl.copied_from}. Enter the new invoice number and dates, then send it for approval.`);
+}
+
 function bkBillFormHtml() {
   const opts = state.bk.billOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading bill form…</div></div></section>';
@@ -221,6 +255,7 @@ function bkBillFormHtml() {
   const docOpts = '<option value="">No file attached</option>' + opts.documents.map(d => `<option value="${Number(d.id)}">${esc(d.name)}</option>`).join('');
   const today = opts.today || '';
   const due = bkAddDays(today, 30);
+  if (state.bk.billCopy && !state.bk.billCopy.applied) setTimeout(bkApplyBillCopy, 0);
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Supports GST, TDS, Asset/COGS accounts, and partial PO billing. Sends a draft for approval.</div></div></div><div class="panel-body">` +
     `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
@@ -354,6 +389,30 @@ function bkManualJournalFormHtml() {
     `<button type="submit" class="btn btn-primary">Send for approval</button></div></form></div></section>`;
 }
 
+// Roles that may draft a change to the books (the server checks again on every request).
+const BK_WRITE_ROLES = ['admin', 'manager', 'accounts'];
+
+// Actions on one row of a vendor's payments: the voucher, and for a direct bill payment, a reversal.
+function bkPaymentActions(x, role) {
+  const pdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf" target="_blank" rel="noopener">Voucher PDF</a> <a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/remittance.pdf" target="_blank" rel="noopener">Remittance advice</a>` : '';
+  const reverse = x.id && x.direct && BK_WRITE_ROLES.includes(role)
+    ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="reverse-payment" data-id="${Number(x.id)}" data-ref="${esc(x.reference)}">Reverse payment</button>`
+    : '';
+  return [pdf, reverse].filter(Boolean).join(' ');
+}
+
+// A reversal is a new, approved entry: the payment stays on record and the bill is owed again.
+function bkProposePaymentReversal(paymentId, reason) {
+  return api('/api/universal/proposals', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'finance_reverse_direct_bill_payment',
+      evidence: 'Reverse a supplier payment from the vendor page',
+      data: {payment_id: Number(paymentId), reason},
+    }),
+  });
+}
+
 function bkPartyView() {
   if (!state.bk.partyId) return head('Contact', 'Choose a contact.') + empty('☎', 'No contact chosen', 'Open one from Books or from search.');
   if (!state.bk.party || state.bk.party.party.id !== state.bk.partyId) {
@@ -365,14 +424,13 @@ function bkPartyView() {
     const invoiceDate = b.bill_date ? `Bill date ${esc(b.bill_date)}` : 'Date unknown';
     const terms = b.payment_terms_days === 0 ? 'Due on receipt' : `${Number(b.payment_terms_days)} days`;
     const due = b.due_date ? ` · Due ${esc(b.due_date)}${b.payment_terms_days == null ? '' : ` · ${terms}`}` : '';
-    const pdf = b.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : '';
+    const pdf = b.id ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="bill" data-dp-id="${Number(b.id)}" data-dp-title="${esc(b.invoice_number)}">Details</button> <a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : '';
     return `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span><div class="muted">${invoiceDate}${due}</div>${b.attachments?.length ? approvalFiles(b) : ''}</td><td class="num">${esc(bkRs(b.amount_paise))}</td><td class="num">${esc(bkRs(b.paid_paise))}</td><td class="num">${esc(bkRs(b.owed_paise))}</td><td class="num">${Number(b.age_days)} d</td><td>${pdf}</td></tr>`;
   }).join('');
   const hasOpenBills = (d.bills || []).some(b => Number(b.owed_paise) > 0);
   const payments = d.payments || [];
   const pays = payments.map(x => {
-    const vPdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf" target="_blank" rel="noopener">Voucher PDF</a>` : '';
-    return `<tr><td><span class="code-mono">${esc(x.reference)}</span><div class="muted">${x.payment_date ? esc(x.payment_date) : 'Date unknown'}</div></td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${x.kind === 'cash' ? 'Cash' : x.matched ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td><td>${vPdf}</td></tr>`;
+    return `<tr><td><span class="code-mono">${esc(x.reference)}</span><div class="muted">${x.payment_date ? esc(x.payment_date) : 'Date unknown'}</div></td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${x.kind === 'cash' ? 'Cash' : x.matched ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td><td>${bkPaymentActions(x, state.user?.role)}</td></tr>`;
   }).join('');
   const projects = d.projects.map(x => {
     const roles = (x.roles || []).map(role => pill(role[0].toUpperCase() + role.slice(1), 'gray')).join(' ');
@@ -430,6 +488,23 @@ switchView = function (view) {
 };
 
 document.addEventListener('click', e => {
+  const reversePayment = e.target.closest('[data-bk="reverse-payment"]');
+  if (reversePayment) {
+    const ref = reversePayment.dataset.ref || 'this payment';
+    askText(`Why reverse ${ref}? A reversing entry is drafted for approval. Once it is approved, the bill is owed again and the payment leaves this list; the original payment and its reversal stay in the ledger history.`, '', 'Draft reversal')
+      .then(async reason => {
+        if (!reason || !String(reason).trim()) return;
+        reversePayment.disabled = true;
+        try {
+          const res = await bkProposePaymentReversal(reversePayment.dataset.id, String(reason).trim());
+          notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+        } catch (err) {
+          notify(err.message, true);
+          reversePayment.disabled = false;
+        }
+      });
+    return;
+  }
   if (e.target.closest('[data-bk="back-books"]')) {
     switchView('books');
     return;

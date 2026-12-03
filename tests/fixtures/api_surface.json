@@ -224,7 +224,11 @@
   "POST /api/books/clients",
   "GET /api/books/purchase-orders/{po_id}/pdf",
   "GET /api/books/bills/{bill_id}/pdf",
+  "GET /api/books/month-end",
+  "GET /api/books/bills/{bill_id}/copy-template",
+  "GET /api/books/bills/{bill_id}/payment-history",
   "GET /api/books/payments/{payment_id}/pdf",
+  "GET /api/books/payments/{payment_id}/remittance.pdf",
   "GET /api/books/projects/{project_id}/accounting",
   "GET /api/sales/options",
   "GET /api/sales/summary",
@@ -234,12 +238,21 @@
   "GET /api/sales/invoices",
   "POST /api/sales/invoices",
   "GET /api/sales/invoices/{invoice_id}/pdf",
+  "GET /api/sales/invoices/{invoice_id}/payment-history",
+  "GET /api/sales/receipts/{receipt_id}/pdf",
+  "GET /api/sales/credit-notes/{note_id}/pdf",
+  "GET /api/sales/quotes/{quote_id}/pdf",
   "POST /api/sales/receipts",
   "POST /api/sales/advances",
   "POST /api/sales/advances/allocate",
   "GET /api/sales/clients/{client_id}/statement",
+  "GET /api/sales/clients/{client_id}/statement.pdf",
   "POST /api/sales/vendor-credits",
   "POST /api/sales/credit-notes",
+  "GET /api/sales/unbilled-expenses",
+  "GET /api/settings/pdf-branding",
+  "PUT /api/settings/pdf-branding",
+  "GET /api/settings/pdf-branding/preview.pdf",
   "GET /api/viewspecs/primitives",
   "GET /api/viewspecs/builder",
   "POST /api/viewspecs/builder/switch",
@@ -261,6 +274,9 @@
   "GET /api/search",
   "GET /api/home",
   "POST /api/auth/login",
+  "GET /api/auth/setup",
+  "POST /api/auth/setup",
+  "POST /api/auth/forgot-password",
   "GET /api/auth/me",
   "GET /api/auth/2fa",
   "POST /api/auth/2fa/setup",
@@ -276,17 +292,46 @@
   "POST /api/auth/change-password",
   "GET /api/projects/{project_id}/members",
   "PUT /api/projects/{project_id}/members",
+  "POST /api/chat/forget",
+  "POST /api/chat/feedback",
+  "POST /api/chat/voice",
+  "GET /api/chat/alerts",
+  "POST /api/chat/alerts",
+  "GET /api/settings/ai-experience",
+  "POST /api/settings/ai-experience/routing",
   "GET /",
   "GET /sw.js",
   "GET /health",
   "GET /api/system/data-safety",
   "GET /api/projects",
   "GET /api/projects/form-options",
+  "GET /api/projects/progressive-options",
+  "GET /api/projects/controls",
+  "POST /api/projects/controls",
+  "GET /api/projects/{project_id}/budget-options",
+  "POST /api/projects/{project_id}/budget-from-invoice",
   "GET /api/form-fields",
   "POST /api/projects",
   "GET /api/tasks",
+  "GET /api/tasks/form-options",
+  "GET /api/tasks/controls",
+  "POST /api/tasks/controls",
+  "GET /api/tasks/templates",
+  "POST /api/tasks/templates",
+  "DELETE /api/tasks/templates/{template_id}",
+  "GET /api/tasks/reminders",
+  "POST /api/projects/{project_id}/apply-stage-templates",
+  "GET /api/tasks/{task_id}/comments",
+  "POST /api/tasks/{task_id}/comments",
+  "POST /api/tasks/{task_id}/evidence-upload",
+  "GET /api/tasks/{task_id}/evidence/{filename}",
+  "GET /api/tasks/{task_id}",
   "POST /api/tasks",
+  "PATCH /api/tasks/{task_id}",
+  "POST /api/tasks/{task_id}/submit-review",
+  "POST /api/tasks/{task_id}/review-decision",
   "PATCH /api/tasks/{task_id}/complete",
+  "POST /api/tasks/{task_id}/transition",
   "GET /api/site-expenses/options",
   "POST /api/site-expenses",
   "GET /api/costs",
@@ -315,10 +360,17 @@
   "GET /api/payments",
   "GET /api/settings",
   "POST /api/settings/provider",
+  "POST /api/settings/provider/config",
+  "DELETE /api/settings/provider/config/{provider}",
+  "POST /api/settings/provider/test",
+  "POST /api/chat/card-action",
+  "POST /api/chat/refresh-cards",
   "GET /api/chat/history/{session_id}",
   "GET /api/agents",
   "POST /api/agents/review",
   "POST /api/chat",
+  "POST /api/chat/stream",
+  "POST /api/chat/attachment",
   "GET /api/waiting",
   "POST /api/waiting/check",
   "GET /api/record-types",
@@ -386,11 +438,51 @@
   "GET /api/portal/{project_id}/documents",
   "GET /api/portal/{project_id}/deliverables",
   "POST /api/portal/{project_id}/deliverables",
-  "POST /api/portal/{project_id}/deliverables/{record_id}/edit"
+  "POST /api/portal/{project_id}/deliverables/{record_id}/edit",
+  "GET /api/work-mgmt/options",
+  "GET /api/work-mgmt/milestones",
+  "POST /api/work-mgmt/milestones",
+  "PATCH /api/work-mgmt/milestones/{milestone_id}",
+  "GET /api/work-mgmt/capacity",
+  "GET /api/work-mgmt/drawings",
+  "POST /api/work-mgmt/drawings",
+  "PATCH /api/work-mgmt/drawings/{drawing_id}",
+  "GET /api/work-mgmt/rfis",
+  "POST /api/work-mgmt/rfis",
+  "PATCH /api/work-mgmt/rfis/{rfi_id}",
+  "GET /api/work-mgmt/boq",
+  "POST /api/work-mgmt/boq",
+  "PATCH /api/work-mgmt/boq/{item_id}",
+  "GET /api/work-mgmt/tasks",
+  "GET /api/work-mgmt/tasks/export.csv",
+  "GET /api/work-mgmt/leave",
+  "POST /api/work-mgmt/leave",
+  "PATCH /api/work-mgmt/leave/{leave_id}",
+  "GET /api/auth/passkey/status",
+  "POST /api/auth/passkey/login/options",
+  "POST /api/auth/passkey/login/verify",
+  "POST /api/auth/passkey/confirm/options",
+  "GET /api/auth/passkeys",
+  "POST /api/auth/passkeys/register/options",
+  "POST /api/auth/passkeys/register/verify",
+  "DELETE /api/auth/passkeys/{passkey_id}",
+  "POST /api/users/{user_id}/enrolment-link",
+  "POST /api/auth/enrol/info",
+  "POST /api/auth/enrol/options",
+  "POST /api/auth/enrol/verify",
+  "GET /portal-api/passkey/status",
+  "POST /portal-api/passkey/login/options",
+  "POST /portal-api/passkey/login/verify",
+  "POST /api/portal/{project_id}/contacts/{contact_id}/enrolment-link",
+  "POST /portal-api/passkey/enrol/info",
+  "POST /portal-api/passkey/enrol/options",
+  "POST /portal-api/passkey/enrol/verify"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
   "GET /",
+  "GET /api/auth/passkey/status",
+  "GET /api/auth/setup",
   "GET /api/intake/whatsapp",
   "GET /api/settings",
   "GET /health",
@@ -400,19 +492,32 @@
   "GET /portal-api/deliverables",
   "GET /portal-api/deliverables/{record_id}/file",
   "GET /portal-api/me",
+  "GET /portal-api/passkey/status",
   "GET /portal-api/ui/",
   "GET /portal-api/ui/{name}",
   "GET /sw.js",
+  "POST /api/auth/enrol/info",
+  "POST /api/auth/enrol/options",
+  "POST /api/auth/enrol/verify",
+  "POST /api/auth/forgot-password",
   "POST /api/auth/login",
+  "POST /api/auth/passkey/login/options",
+  "POST /api/auth/passkey/login/verify",
+  "POST /api/auth/setup",
   "POST /api/intake/whatsapp",
   "POST /mcp",
   "POST /portal-api/chat",
   "POST /portal-api/deliverables/{record_id}/decision",
   "POST /portal-api/login/request",
   "POST /portal-api/login/verify",
-  "POST /portal-api/logout"
+  "POST /portal-api/logout",
+  "POST /portal-api/passkey/enrol/info",
+  "POST /portal-api/passkey/enrol/options",
+  "POST /portal-api/passkey/enrol/verify",
+  "POST /portal-api/passkey/login/options",
+  "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 364,
+ "route_count": 454,
  "routes": [
   {
    "dependencies": [],
@@ -691,6 +796,42 @@
   },
   {
    "dependencies": [],
+   "handler": "enrol_info",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/enrol/info",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/enrol/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/enrol/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "forgot_password",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/forgot-password",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
    "handler": "login",
    "methods": [
     "POST"
@@ -718,6 +859,111 @@
     "GET"
    ],
    "path": "/api/auth/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "confirm_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkey/confirm/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkey/login/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkey/login/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "passkey_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/passkey/status",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "my_passkeys",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/passkeys",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "register_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkeys/register/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "register_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/passkeys/register/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "revoke_passkey",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/auth/passkeys/{passkey_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "owner_setup_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/auth/setup",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "owner_setup",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/auth/setup",
    "status_code": null
   },
   {
@@ -908,6 +1154,32 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "supplier_bill_copy_template",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills/{bill_id}/copy-template",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "supplier_bill_payment_history",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills/{bill_id}/payment-history",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "supplier_bill_pdf",
    "methods": [
     "GET"
@@ -970,6 +1242,19 @@
   {
    "dependencies": [
     "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "month_end_checklist",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/month-end",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db"
    ],
    "handler": "party_page",
@@ -1016,6 +1301,19 @@
     "GET"
    ],
    "path": "/api/books/payments/{payment_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "payment_remittance_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/payments/{payment_id}/remittance.pdf",
    "status_code": null
   },
   {
@@ -1346,11 +1644,83 @@
     "current_user",
     "get_db"
    ],
+   "handler": "chat_alerts",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/chat/alerts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "set_chat_alert",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/alerts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "chat_answer",
    "methods": [
     "POST"
    ],
    "path": "/api/chat/answer",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "chat_attachment",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/attachment",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "use_chat_card_action",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/card-action",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "save_feedback",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/feedback",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "forget_chat",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/forget",
    "status_code": null
   },
   {
@@ -1370,11 +1740,45 @@
     "current_user",
     "get_db"
    ],
+   "handler": "refresh_chat_cards",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/refresh-cards",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "chat_sessions",
    "methods": [
     "GET"
    ],
    "path": "/api/chat/sessions",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "chat_events",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/stream",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "chat_voice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/voice",
    "status_code": null
   },
   {
@@ -2865,6 +3269,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "staff_make_link",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/portal/{project_id}/contacts/{contact_id}/enrolment-link",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
    ],
    "handler": "staff_edit_action",
@@ -3058,6 +3475,31 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "get_project_controls",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "update_project_controls",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager')]"
    ],
@@ -3066,6 +3508,58 @@
     "GET"
    ],
    "path": "/api/projects/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "project_progressive_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/progressive-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+   ],
+   "handler": "apply_project_stage_templates",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/{project_id}/apply-stage-templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "post_project_budget_from_invoice",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/projects/{project_id}/budget-from-invoice",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "project_budget_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/{project_id}/budget-options",
    "status_code": null
   },
   {
@@ -3313,11 +3807,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "get_customer_statement_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/clients/{client_id}/statement.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_sales_credit_note_draft",
    "methods": [
     "POST"
    ],
    "path": "/api/sales/credit-notes",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_credit_note_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/credit-notes/{note_id}/pdf",
    "status_code": null
   },
   {
@@ -3344,6 +3864,19 @@
     "POST"
    ],
    "path": "/api/sales/invoices",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "sales_invoice_payment_history",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/invoices/{invoice_id}/payment-history",
    "status_code": null
   },
   {
@@ -3417,6 +3950,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "sales_quote_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/quotes/{quote_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_sales_receipt_draft",
    "methods": [
     "POST"
@@ -3430,11 +3976,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "sales_receipt_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/receipts/{receipt_id}/pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "sales_summary",
    "methods": [
     "GET"
    ],
    "path": "/api/sales/summary",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "unbilled_expenses",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/unbilled-expenses",
    "status_code": null
   },
   {
@@ -3492,11 +4064,115 @@
     "get_db",
     "permit.<locals>.authorize[('admin',)]"
    ],
+   "handler": "quality",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/ai-experience",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "save_routing",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/settings/ai-experience/routing",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "get_pdf_branding",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/pdf-branding",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "save_pdf_branding",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/settings/pdf-branding",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "preview_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/pdf-branding/preview.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
    "handler": "choose_provider",
    "methods": [
     "POST"
    ],
    "path": "/api/settings/provider",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "configure_provider",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/settings/provider/config",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "disconnect_provider",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/settings/provider/config/{provider}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "test_provider",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/settings/provider/test",
    "status_code": null
   },
   {
@@ -3640,7 +4316,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "post_task",
    "methods": [
@@ -3652,14 +4328,214 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_controls",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "post_task_controls",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/controls",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_form_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_reminders",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/reminders",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_templates",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "post_task_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "delete_task_template",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/tasks/templates/{template_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_detail",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "patch_task",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/tasks/{task_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_comments",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}/comments",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "post_task_comment",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/comments",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "complete_task",
    "methods": [
     "PATCH"
    ],
    "path": "/api/tasks/{task_id}/complete",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "upload_task_evidence",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/evidence-upload",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_evidence",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}/evidence/{filename}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+   ],
+   "handler": "decide_task_review",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/review-decision",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "submit_task_review",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/submit-review",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "transition_task",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/transition",
    "status_code": null
   },
   {
@@ -4331,6 +5207,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin',)]"
    ],
+   "handler": "create_enrolment_link",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/users/{user_id}/enrolment-link",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
    "handler": "reset_user_two_factor",
    "methods": [
     "POST"
@@ -4616,6 +5505,244 @@
     "current_user",
     "get_db"
    ],
+   "handler": "list_boq",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/boq",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_boq",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/boq",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_boq",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/boq/{item_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "team_capacity",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/capacity",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_drawings",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/drawings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_drawing",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/drawings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_drawing",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/drawings/{drawing_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_leave",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/leave",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "create_leave",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/leave",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "review_leave",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/leave/{leave_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_milestones",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/milestones",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_milestone",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/milestones",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_milestone",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/milestones/{milestone_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "work_mgmt_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_rfis",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/rfis",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "create_rfi",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/work-mgmt/rfis",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+   ],
+   "handler": "update_rfi",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/work-mgmt/rfis/{rfi_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "list_filtered_tasks",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/tasks",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "export_tasks_csv",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/tasks/export.csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "work_queue",
    "methods": [
     "GET"
@@ -4869,6 +5996,60 @@
     "GET"
    ],
    "path": "/portal-api/me",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_info",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/enrol/info",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/enrol/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "enrol_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/enrol/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_options",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/login/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "login_verify",
+   "methods": [
+    "POST"
+   ],
+   "path": "/portal-api/passkey/login/verify",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "portal_passkey_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/portal-api/passkey/status",
    "status_code": null
   },
   {
