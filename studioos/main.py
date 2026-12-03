@@ -42,7 +42,7 @@ from .providers import parse_money, detect_money, project_match, vendor_match, e
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
 from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
-from .ticket_intelligence import source_evidence, review_flags, item_diff
+from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
                       log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
 from . import record_types as rtypes
@@ -541,8 +541,10 @@ def _draft_new_client_first(db, user, session, details, source_id, provider):
     if details.get('client_id') is not None or len(name) < 2 or (rule and user.role not in rule[0]):
         return None
     wanted = name.casefold()
-    known = db.scalars(select(Party.name).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None)))
-    if any((other or '').strip().casefold() == wanted for other in known):
+    known = set(db.scalars(select(Party.name).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None))))
+    known |= set(db.scalars(select(Project.client).where(Project.deleted_at.is_(None))))
+    # A same or similar name is not drafted: the project draft is flagged so a person says whether it is that client.
+    if any(similarity(name, other) >= SIMILAR_CLIENT for other in known if other):
         return None
     drafted = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
         ApprovalTicket.session_id == session.id, ApprovalTicketItem.item_type == 'create_client',

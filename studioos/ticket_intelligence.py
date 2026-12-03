@@ -22,6 +22,8 @@ def clean_phone(value):
 def normalized(value):
     return re.sub(r'[^a-z0-9]+',' ',str(value or '').casefold()).strip()
 
+SIMILAR_CLIENT = .72   # at or above this, two client names may be the same client
+
 def similarity(a,b):
     a,b=normalized(a),normalized(b)
     return SequenceMatcher(None,a,b).ratio() if a and b else 0
@@ -106,7 +108,7 @@ def review_flags(db,kind,data,exclude_id=None):
             known|={p.name for p in db.scalars(select(Party).where(Party.kind=='client',Party.deleted_at.is_(None))).all()}
             for existing in known:
                 score=similarity(client,existing)
-                if score>=.72:
+                if score>=SIMILAR_CLIENT:
                     flags.append(('possible_duplicate_client' if score==1 else 'near_match_existing_client')+f': {existing} ({score:.0%})')
         for p in db.scalars(select(Project)).all():
             if p.deleted_at:continue
