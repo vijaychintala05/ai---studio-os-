@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from studioos import intake_core, intake_wiring
 from studioos.ai_usage import last_call
+from studioos.db import SessionLocal, SiteReport
 
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)

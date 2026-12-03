@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from studioos.main import _fmt_inr
-from studioos.inr import fmt_inr, fmt_paise
+from studioos.money_format import inr
 
 STATIC = Path(__file__).resolve().parent.parent / 'studioos' / 'static'
 
@@ -17,9 +17,9 @@ def test_fmt_inr_uses_indian_lakh_and_crore_grouping():
 
 
 def test_formatter_keeps_integer_paise_and_whole_rupee_display():
-    assert fmt_inr(2500000, 0) == '₹25,00,000'
-    assert fmt_paise(123456789, always_show_paise=True) == '₹12,34,567.89'
-    assert fmt_paise(-15000000) == '-₹1,50,000'
+    assert inr(250000000) == '₹25,00,000'
+    assert inr(123456789, always_decimals=True) == '₹12,34,567.89'
+    assert inr(-15000000) == '-₹1,50,000'
 
 
 def test_overlays_removes_role_preview_for_non_admin_and_hides_new_for_viewer():
