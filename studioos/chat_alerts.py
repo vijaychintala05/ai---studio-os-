@@ -81,10 +81,10 @@ def cards_for(db, user, today, rows):
         if text and active(rows, key, moment):
             result.append({'key': key, 'title': LABEL[key], 'text': text, 'view': view})
 
-    if active(rows, 'morning', moment):
-        sections = rhythm_summaries.morning_sections(db, user, today, todos)
-        add('morning', rhythm_core.render_summary(f'Good morning {user.display_name or user.username}.',
-                                                  today, rhythm_core.MORNING_HEADINGS, sections), 'home')
+    if active(rows, 'morning', moment) and user.role != 'viewer':
+        from .mywork_routes import build_brief_for_user
+        brief = build_brief_for_user(db, user, today=today, hour=rhythm_core.MORNING_HOUR, allow_ai=False)
+        add('morning', brief['text'], 'mywork')
     overdue = [item for item in todos if item['reason'] == 'overdue']
     if overdue:
         add('overdue', '\n'.join(rhythm_core.item_line(item) for item in overdue[:8]), 'tasks')
