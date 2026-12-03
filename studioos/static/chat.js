@@ -153,7 +153,7 @@ function cxBrief() {
         <h2 class="mw-brief-title">${esc(b.greeting || '')}</h2>
         <p class="mw-brief-headline">${esc(b.headline || '')}</p>
       </div>
-      <button type="button" class="icon-btn" data-action="cx-brief-close" data-date="${esc(b.date)}" aria-label="Dismiss morning brief">✕</button>
+      <button type="button" class="icon-btn" data-action="cx-brief-close" data-date="${esc(b.date)}" aria-label="Dismiss morning brief" title="Dismiss morning brief">✕</button>
     </div>
     ${lines ? `<ul class="mw-brief-lines">${lines}</ul>` : ''}
     ${b.written_by === 'ai' ? '<div class="mw-brief-ai-note">Written by AI from your work list</div>' : ''}

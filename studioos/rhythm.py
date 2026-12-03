@@ -67,18 +67,13 @@ def _deliver(db, key, user_id, period, text):
 
 
 def run_morning(db, today):
-    from .mywork_routes import build_brief_for_user, collect_work_items
-
     made = 0
     for u in db.scalars(select(User).where(User.active.is_(True), User.role != 'viewer')):
-        items, meta = collect_work_items(db, u, today)
-        has_today_or_upcoming = any(
-            'today' in i.get('sections', ()) or 'upcoming' in i.get('sections', ())
-            for i in items
-        )
-        if has_today_or_upcoming or meta.get('closed_yesterday') or meta.get('projects_at_risk'):
-            brief = build_brief_for_user(db, u, items=items, meta=meta, today=today, hour=core.MORNING_HOUR, allow_ai=False)
-            made += _deliver(db, 'rhythm_morning', u.id, today.isoformat(), brief['text'])
+        todos = person_todos(db, u, today)
+        sections = summaries.morning_sections(db, u, today, todos)
+        if core.has_content(sections):
+            text = core.render_summary(f'Good morning {u.display_name or u.username}.', today, core.MORNING_HEADINGS, sections)
+            made += _deliver(db, 'rhythm_morning', u.id, today.isoformat(), text)
     return made
 
 
