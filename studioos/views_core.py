@@ -41,7 +41,7 @@ QUESTION_START = re.compile(r'^\s*(how many|how much|how long|what|which|who|who
 QUESTION_WORDS = re.compile(r'\b(how many|how much|kitne|kitna|kitni|total|sum of|average|by each|per person|per project|'
                             r'report|summary|breakdown|wise)\b', re.I)
 PRINT_REQUEST = re.compile(r'^\s*(?:please\s+)?(?:print\s+|(?:produce|make|create|prepare|show|give me)\s+(?:an?\s+)?printable\s+)', re.I)
-ENTRY_START = re.compile(r'^\s*(add|new|log|record|create|mark|enter|note|raise|book)\b', re.I)
+ENTRY_START = re.compile(r'^\s*(add|new|log|record|create|mark|enter|note|raise|book|pay|paid|settled|ordered)\b', re.I)
 
 
 def classify(message: str, type_words=()) -> dict:

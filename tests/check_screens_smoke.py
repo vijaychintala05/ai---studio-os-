@@ -797,6 +797,33 @@ def test_search_quick_look_opens_the_task_and_supplier_statement(admin, browser)
         context.close()
 
 
+def test_quick_look_opens_a_site_report_outside_the_timeline_page(admin, browser):
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Archive Site'}).json()
+    title = 'Fictional archival tiling report'
+    with SessionLocal() as db:
+        oldest = SiteReport(project_id=project['id'], note=title)
+        db.add(oldest)
+        db.flush()
+        record_id = oldest.id
+        db.add_all(SiteReport(project_id=project['id'], note=f'Fictional timeline report {index}') for index in range(50))
+        db.commit()
+    assert record_id not in [row['id'] for row in admin.get('/api/site-reports').json()]
+    context = browser.new_context(service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.keyboard.press('Control+k')
+        page.locator('#ovQuery').fill(title)
+        page.locator('[data-ov="peek"]').filter(has_text=title).click()
+        page.get_by_role('button', name='Open', exact=True).click()
+        row = page.locator(f'[data-record-type="site_report"][data-record-id="{record_id}"]')
+        expect(row).to_contain_text(title)
+        expect(row).to_be_focused()
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()
+
+
 def test_print_preview_uses_report_filters_and_shows_feedback(admin, browser):
     install(admin, 'work')
     target = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Print Site'}).json()['id']
@@ -818,6 +845,10 @@ def test_print_preview_uses_report_filters_and_shows_feedback(admin, browser):
         expect(preview).to_contain_text('Fictional High issue')
         expect(preview).not_to_contain_text('Fictional Low issue')
         expect(preview).not_to_contain_text('Fictional Medium issue')
+        page.emulate_media(media='print')
+        expect(page.get_by_role('heading', name='Ask and dashboards')).not_to_be_visible()
+        expect(preview).to_be_visible()
+        page.emulate_media(media='screen')
         page.get_by_role('button', name='Print', exact=True).click()
         assert page.evaluate('window.printRequested') is True
         expect(page.get_by_text('Print options requested. Choose a printer or Save as PDF.', exact=True)).to_be_visible()
@@ -1025,3 +1056,24 @@ def test_a_task_card_follows_the_task_after_it_is_approved_from_the_chat(admin, 
         expect(page.get_by_text('Updated to match your current records.', exact=True)).to_be_visible()
         assert {row['title']: row['status'] for row in admin.get('/api/tasks').json()}['Fictional first refresh task'] == 'done'
         assert not screen.errors, sorted(screen.errors)
+
+
+def test_a_missing_client_can_be_added_from_the_form_picker(admin, browser):
+    context = browser.new_context(service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        # any form with a client picker gets the option; a plain one keeps this test independent of one screen
+        page.evaluate("""() => document.body.insertAdjacentHTML('beforeend',
+            '<form id="qaProbe"><label for="qaSel">Client</label><select id="qaSel" name="client_id"><option value="">None</option></select></form>')""")
+        picker = page.locator('#qaSel')
+        expect(picker.locator('option', has_text='+ Add new client')).to_have_count(1)
+        picker.select_option(label='+ Add new client…')
+        box = page.locator('dialog[open]')
+        box.get_by_label('Name').fill('Fictional Picker Client')
+        box.get_by_role('button', name='Create draft').click()
+        box.get_by_role('button', name='Approve and use').click()
+        expect(picker.locator('option:checked')).to_have_text('Fictional Picker Client')
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()

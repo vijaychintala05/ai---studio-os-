@@ -121,15 +121,25 @@ def test_custom_person_values_require_approval_and_are_owner_private(admin):
         assert created.status_code == 200, created.text
         account = created.json()
         ticket_url = f'/api/tickets/{account["ticket_id"]}'
-        assert person['password'] not in admin.get(ticket_url).text
+        detail = admin.get(ticket_url)
+        assert detail.status_code == 200
+        assert person['password'] not in detail.text
         assert manager.get(ticket_url).status_code in (403, 404)
         assert account['ticket_id'] not in [row['id'] for row in manager.get('/api/tickets').json()]
         assert 'FICT-PERSON-7' not in admin.get('/api/users').text
-        approved = write(admin, 'post', ticket_url + '/approve-and-save')
+        item = detail.json()['items'][0]
+        updated = write(admin, 'patch', f'/api/tickets/items/{item["id"]}',
+                        {'after': {**item['after'], 'custom': {'desk_code': 'FICT-PERSON-9'}}})
+        assert updated.status_code == 200, updated.text
+        activity = write(manager, 'post', '/api/chat', {'message': 'Show recent activity'}).json()['reply']
+        assert 'FICT-PERSON-7' not in activity and 'FICT-PERSON-9' not in activity
+        fingerprint = updated.json()['items'][0]['review_fingerprint']
+        approved = write(admin, 'post', ticket_url + '/approve-and-save',
+                         {'review_fingerprints': {item['id']: fingerprint}})
         assert approved.status_code == 200, approved.text
         users = admin.get('/api/users').json()
         assert next(row for row in users if row['id'] == account['id'])['custom_fields'] == [
-            {'name': 'desk_code', 'label': 'Desk code', 'value': 'FICT-PERSON-7'},
+            {'name': 'desk_code', 'label': 'Desk code', 'value': 'FICT-PERSON-9'},
         ]
     with client_for(person['username']) as staff:
-        assert 'FICT-PERSON-7' not in staff.get('/api/auth/me').text
+        assert 'FICT-PERSON-9' not in staff.get('/api/auth/me').text

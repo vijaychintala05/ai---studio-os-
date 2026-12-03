@@ -132,9 +132,9 @@ ALLOWED_FIELDS={
  'finance_correct_expense':CORRECTION_FIELDS,
  'finance_reimburse_staff':PAYMENT_FIELDS,
  'finance_reverse_staff_payment':{'payment_id','reason'},
- 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines'},
+ 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines','receipt_ids'},
  'finance_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
- 'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key',*PAYMENT_DATE_FIELDS},
+ 'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key','receipt_ids',*PAYMENT_DATE_FIELDS},
  'finance_reverse_payment':{'payment_id','cash_payment_id','reason'},
  'finance_reverse_bill':{'bill_id','reason'},
  'finance_close_period':{'entity_id','year_month','reason'},
@@ -422,6 +422,12 @@ def payment_request_key(item):
 
 
 def validate_item(db:Session,item):
+    from .expense_images import ADDITIONAL_RECEIPT_KINDS, validate_receipts
+
+    if item.item_type in ADDITIONAL_RECEIPT_KINDS and 'receipt_ids' in item.after_data:
+        from .expense_entry import submitter
+
+        validate_receipts(db, item.after_data['receipt_ids'], submitter(db, item))
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:
@@ -785,7 +791,15 @@ def apply_item(db:Session,item,actor):
         return chart_of_accounts.apply(db,item,actor)
     if item.item_type in FINANCE_TYPES:
         from .accounting_kernel import apply_item as apply_finance
-        return apply_finance(db,item,actor)
+        from .expense_images import ADDITIONAL_RECEIPT_KINDS, link_receipts, validate_receipts
+
+        result = apply_finance(db, item, actor)
+        if item.item_type in ADDITIONAL_RECEIPT_KINDS and item.after_data.get('receipt_ids'):
+            from .expense_entry import submitter
+
+            receipts = validate_receipts(db, item.after_data['receipt_ids'], submitter(db, item))
+            link_receipts(db, item, result['id'], receipts, record_kind=result['type'])
+        return result
 
     from .agent_runtime import schema_review
     validate_item(db,item)

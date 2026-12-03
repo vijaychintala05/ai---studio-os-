@@ -158,12 +158,12 @@ class ProjectIn(BaseModel):
     name: str = Field(min_length=2,max_length=200)
     client: str = Field(default="",max_length=200)
     company_id: int | None = Field(default=None, strict=True)
-    client_id: int | None = Field(default=None, strict=True)
 
     @field_validator('company_id', 'client_id', mode='before')
     @classmethod
     def _blank_means_not_chosen(cls, value):
         return None if value in ('', None) else value
+    client_id: int | None = Field(default=None, strict=True)
     stage: str = Field(default="Enquiry",max_length=100)
     budget: str | float | int | None = None
     budget_status: str | None = None
@@ -528,6 +528,31 @@ def _first_ticket_for(db,session_id):
     if not item:return None
     return {'ticket_id':ticket.id,'item_id':item.id,'state':'pending','changed':False,'repeat':True}
 
+def _draft_new_client_first(db, user, session, details, source_id, provider):
+    """A project naming a client who is not in contacts gets that client drafted first, in the same ticket.
+
+    Returns the name when a client draft was added. A person still approves it; approval then links the project to it."""
+    from .project_links import CLIENT_KINDS
+
+    name = str(details.get('client') or '').strip()
+    rule = INTENT_RULES.get('create_client')
+    if details.get('client_id') is not None or len(name) < 2 or (rule and user.role not in rule[0]):
+        return None
+    wanted = name.casefold()
+    known = db.scalars(select(Party.name).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None)))
+    if any((other or '').strip().casefold() == wanted for other in known):
+        return None
+    drafted = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicket.session_id == session.id, ApprovalTicketItem.item_type == 'create_client',
+        ApprovalTicketItem.status != 'rejected'))
+    if any(str((item.after_data or {}).get('name') or '').strip().casefold() == wanted for item in drafted):
+        return None
+    client = {'name': name, 'phone': details.get('client_phone') or ''}
+    _, item = add_proposal(db, session, 'create_client', client, source_id, provider=provider)
+    validate_item(db, item)
+    return name
+
+
 def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft', request_key=None):
     import json
     if kind=='work_transition':check_proposal_access(db,user,kind,data)
@@ -546,6 +571,7 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
     source=ChatMessage(session_id=session.id,user_id=user.id,speaker='user',content=evidence+'\n'+json.dumps(data,ensure_ascii=False,sort_keys=True))
     db.add(source);db.flush()
     try:
+        new_client = _draft_new_client_first(db, user, session, data, source.id, 'form') if kind == 'create_project' else None
         ticket,item=add_proposal(db,session,kind,data,source.id,provider='form')
         validate_item(db,item)
     except ValueError:
@@ -557,6 +583,8 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         if again:return again
         raise
     res = {'ticket_id':ticket.id,'item_id':item.id,'state':'pending','changed':False}
+    if new_client:
+        res['new_client'] = new_client
     if kind in ('finance_expense', 'finance_po', 'finance_bill', 'finance_direct_bill', 'record_cost'):
         pid = data.get('project_id')
         if pid is None and isinstance(data.get('project'), int):
@@ -1367,14 +1395,24 @@ def test_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=Dep
     return test_provider_connection(v.provider,db=db)
 
 
+def _project_question(data, question):
+    """When a name was given but no such project exists, say so and how to create it first."""
+    name = data.get('project')
+    if not isinstance(name, str) or not name.strip():
+        return question
+    name = ' '.join(name.split())[:200]
+    return (f'I cannot find a project called {name}. If it is new, create it first '
+            f'(say "create a project called {name}"), or tell me an existing project.')
+
+
 def ask_missing(intent,data,db):
     if intent=='create_project':
         if not str(data.get('name') or '').strip(): return ('name','What should the project be called?')
     elif intent=='create_task':
-        if not resolve_project(db,data.get('project')): return ('project','Which existing project is this task for?')
+        if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this task for?'))
         if not data.get('title'): return ('title','What is the task?')
     elif intent=='record_cost':
-        if not resolve_project(db,data.get('project')): return ('project','Which existing project is this for?')
+        if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this for?'))
         if not data.get('title'): return ('title','What was purchased or expensed?')
         if not isinstance(data.get('amount_paise'),int) or data['amount_paise']<=0: return ('amount_paise','What is the total amount in rupees?')
         if data.get('kind') not in ('expense','commitment'): return ('kind','Is this an expense already incurred or a purchase order/commitment?')
@@ -1384,7 +1422,7 @@ def ask_missing(intent,data,db):
         if not db.get(Cost,int(data['cost_id'])): return ('cost_id','That cost ID was not found. Which valid cost ID should I use?')
         if not isinstance(data.get('amount_paise'),int) or data['amount_paise']<=0: return ('amount_paise','How much was paid, in rupees?')
     elif intent=='site_update':
-        if not resolve_project(db,data.get('project')): return ('project','Which project is this site update for?')
+        if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which project is this site update for?'))
         if not data.get('note'): return ('note','What happened on site?')
     elif intent=='suggest_schema':
         if not data.get('idea'): return ('idea','What information field or workflow would you like to track?')
@@ -1493,6 +1531,12 @@ def proposal_project_ids(db,kind,data):
         po = db.get(FinancePurchaseOrder, bill.po_id) if bill else None
         if po:
             ids.add(po.project_id)
+    if kind == 'finance_direct_bill_payment' and type(data.get('bill_id')) is int:
+        from .db import FinanceDirectBillLine
+
+        ids.update(db.scalars(select(FinanceDirectBillLine.project_id).where(
+            FinanceDirectBillLine.bill_id == data['bill_id'], FinanceDirectBillLine.project_id.is_not(None),
+        )))
     return ids
 
 def check_proposal_access(db,user,kind,data):
@@ -2105,6 +2149,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         contact_answer = answer_contacts(db, user, msg)
         if contact_answer is not None:
             return _preview_reply(db, session, contact_answer)
+        from .chat_new_party import unknown_vendor
+
+        vendor_name = unknown_vendor(db, msg)
+        if vendor_name and user.role in INTENT_RULES['create_vendor'][0]:
+            authorize_intent(user, 'create_vendor')
+            _, item = add_proposal(db, session, 'create_vendor', {'name': vendor_name}, original.id, provider='rules')
+            db.commit()
+            return _preview_reply(db, session, f'{vendor_name} is not in your vendors yet, so I drafted the vendor first. '
+                                  'Add their details and approve it. Then start a new chat and send your purchase again.', item=item)
         from .books_chat import supplier_document_draft
 
         supplier_draft = supplier_document_draft(db, user, msg, original.id)
@@ -2375,7 +2428,13 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if extracted.get('flags'):response['flags']=extracted['flags']
         return response
     definitions=extracted.get('items') or [{'intent':intent,'data':data}]
+    if any(proposal.get('intent', intent) in ('record_cost', 'record_payment') for proposal in definitions):
+        from .money_rules import SETUP_MESSAGE, books_configured
+
+        if not books_configured(db):
+            return _preview_reply(db, session, SETUP_MESSAGE)
     created=[]
+    new_clients=[]
     try:
         for position, proposal in enumerate(definitions):
             kind=proposal.get('intent',intent)
@@ -2389,6 +2448,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 questions.extend(q for q in missing_purchase if q != 'project' or not any(
                     ' or ' in question for question in questions
                 ))
+            if kind == 'create_project':
+                new_client = _draft_new_client_first(db, user, session, details, original.id, provider)
+                if new_client:
+                    new_clients.append(new_client)
             ticket,item=add_proposal(db,session,kind,details,original.id,provider=provider)
             if extracted.get('flags'):
                 item.flags=list(dict.fromkeys((item.flags or [])+list(extracted['flags'])))
@@ -2403,7 +2466,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     db.commit()
     if any('possible_duplicate' in f.casefold() for item in created for f in (item.flags or [])):
         questions.append('is_this_a_new_payment')
-    return _preview_reply(db,session,missing[1] if missing else 'Draft preview ready. No business record was saved.',
+    text = missing[1] if missing else 'Draft preview ready. No business record was saved.'
+    if new_clients:
+        text = (f"{', '.join(new_clients)} is not in your contacts yet, so I drafted the client first. "
+                'Check the client details, then approve the client and the project together. ' + text)
+    return _preview_reply(db,session,text,
              item=created[0],pending=bool(missing),questions=list(dict.fromkeys(questions)))
 
 # ---- v0.9.0 record types and the waiting area ---------------------------------
@@ -2850,6 +2917,8 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     ticket,item=_item_for_edit(db,v.item_id,user)
     if ticket.session_id!=session.id:raise HTTPException(404,'That draft is not in this conversation')
     if item.status!='pending':raise HTTPException(409,'This item has already been decided')
+    if item.item_type == form_fields.PERSON_VALUES_TYPE:
+        raise HTTPException(422, 'Review extra person details in the Inbox.')
     if item.item_type in ('finance_expense', 'finance_reimburse_staff') and v.field in ('request_key', 'site_expense', 'claim_id', 'receipt_intake_id'):
         raise HTTPException(422,'Keep the original expense reference.')
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS and v.field == 'idempotency_key':
@@ -3470,8 +3539,10 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
     item.status='pending';item.decided_by=None;item.review_note=v.note
     item.flags=review_flags(db,item.item_type,item.after_data)+['Edited by reviewer; requires reapproval']
     ticket.status='in_review'
-    add_audit(db,'edit_ticket_item','ticket_item',item.id,
-              f'Ticket #{ticket.id} item edited. Previous proposal: {json.dumps(old,ensure_ascii=False)[:260]}',actor=user.username)
+    audit_edit = f'Ticket #{ticket.id} item edited.'
+    if item.item_type != form_fields.PERSON_VALUES_TYPE:
+        audit_edit += f' Previous proposal: {json.dumps(old,ensure_ascii=False)[:260]}'
+    add_audit(db, 'edit_ticket_item', 'ticket_item', item.id, audit_edit, actor=user.username)
     changes=item_changes(db,item.item_type,old,item.after_data)
     log_decision(db,ticket,user,f'edited the {item_title(db,item)}: '+('; '.join(changes) if changes else 'no values changed')
                  +(f' (note: {v.note.strip()})' if v.note.strip() else ''))
