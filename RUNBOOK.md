@@ -252,7 +252,10 @@ Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords st
    password; they keep their two-person rule unchanged.)
 9. **Admin two-factor rule:** with `STUDIOOS_REQUIRE_ADMIN_2FA=true` the Admin still has to set up an authenticator app, even when
    signing in with a passkey. Changing that so a passkey counts is part of the step that turns passwords off.
-10. **Clients (portal):** on the project's **Client portal → Setup** tab each person has **Sign-in link** and **Lost device**. The client opens
+10. **Clients (portal):** on the project's **Client portal → Setup** tab each person has **Sign-in link** and **Lost device**.
+    The Admin and any **manager** can make these links (a manager sees a **Sign-in links** tab with only those two buttons; adding
+    people, switching them off and the portal address stay with the Admin). Every link is recorded in the audit history with who made it.
+    Give it to the client in person, by phone or by WhatsApp; no email or SMS setup is needed for clients who use passkeys. The client opens
     the link on their own phone or computer (on their own project address) and creates a passkey. A client passkey works only on that
     one project's address. Needs the portal domain from the "Client portal" section above; the link is a normal `https://` address.
 

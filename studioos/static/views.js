@@ -143,8 +143,8 @@ function vAnswerPanel() {
 function vHomePanel() {
   const h = state.v.home;
   if (!h) return '<div class="loading">Loading your dashboard…</div>';
-  if (!h.dashboard) return `<section class="panel v-pad"><p class="muted">No dashboard for your role yet.${isAdmin() ? ' Ask a question below, save it as a report, then “Add to my dashboard”.' : ' The Admin can make one.'}</p></section>`;
-  return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2></div><div class="v-dash">${h.tiles.map(t =>
+  if (!h.dashboard) return `<section class="panel v-pad"><p class="muted">No dashboard for your role yet.${isAdmin() ? ' Build one visually with the button below, or ask a question and save it as a report.' : ' Ask the Owner / Admin to set up a dashboard for your role.'}</p>${isAdmin() ? '<div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-dash">+ New dashboard</button></div>' : ''}</section>`;
+  return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2>${isAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</div><div class="v-dash">${h.tiles.map(t =>
     `<section class="panel v-dash-tile"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
 }
 
