@@ -2428,17 +2428,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if extracted.get('flags'):response['flags']=extracted['flags']
         return response
     definitions=extracted.get('items') or [{'intent':intent,'data':data}]
-    if any(proposal.get('intent', intent) in ('record_cost', 'record_payment') for proposal in definitions):
-        from .money_rules import SETUP_MESSAGE, books_configured
-
-        if not books_configured(db):
-            return _preview_reply(db, session, SETUP_MESSAGE)
     created=[]
     new_clients=[]
     try:
         for position, proposal in enumerate(definitions):
             kind=proposal.get('intent',intent)
             details=sanitize_ai_data(kind,proposal.get('data',{}))
+            if kind == 'create_project' and details.get('amount_paise') == 0:
+                details.pop('amount_paise')   # the reader sends 0 when no budget was said: that means not decided
             authorize_intent(user,kind)
             check_proposal_access(db,user,kind,details)
             if kind == 'record_cost':
@@ -2804,7 +2801,7 @@ def chat_card(db,user,ticket):
                          'source':((item.get('field_evidence') or {}).get(k) or {}).get('source_words')}
                         for k in chat_ux.ordered_fields(after)
                         # a project budget is optional: left blank it means "not decided yet", so the card does not ask for it
-                        if not (item['item_type'] == 'create_project' and k == 'amount_paise' and after.get(k) in (None, '', 0))]
+                        if not (item['item_type'] == 'create_project' and k == 'amount_paise' and after.get(k) in (None, ''))]
         if item['item_type'] in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
             from . import chat_forms
             item['fields'] = chat_forms.merge(db, user, item, item['fields'], filter_projects(project_data(db), visible_project_ids(db, user)))
@@ -3604,7 +3601,11 @@ def _commit_ticket(ticket_id,user,db):
                            +(f' ({skipped} not saved)' if skipped else ''))
         if saved:ticket.committed_through_message_id=saved.id
         db.commit()
-        out={'ticket_id':ticket.id,'status':'committed','committed_records':results,'rejected_items':skipped}
+        # A client drafted ahead of its project is saved first but listed last, so the first record is what was asked for.
+        listed = list(zip(approved, results))
+        if any(i.item_type == 'create_project' for i in approved):
+            listed.sort(key=lambda pair: pair[0].item_type == 'create_client')
+        out={'ticket_id':ticket.id,'status':'committed','committed_records':[r for _, r in listed],'rejected_items':skipped}
         if any(i.item_type=='propose_data_type' for i in approved):
             out['waiting_check']=run_waiting_check(db,user)
         return out

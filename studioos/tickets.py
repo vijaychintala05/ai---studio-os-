@@ -813,8 +813,8 @@ def apply_item(db:Session,item,actor):
         else:
             auto_cc = f"CC-{details['project_code']}"
         raw_amt = d.get('amount_paise')
-        # A blank or zero budget means "not decided yet" (never a real ₹0 budget); see project_budget.py.
-        explicit_undecided = d.get('budget_status') == 'not_decided' or raw_amt in (None, '', 0)
+        # A blank budget means "not decided yet"; a typed ₹0 is kept as a real budget.
+        explicit_undecided = d.get('budget_status') == 'not_decided' or raw_amt in (None, '')
         approved_amt = None if explicit_undecided else int(raw_amt)
         b_status = 'not_decided' if approved_amt is None else (d.get('budget_status') or 'approved')
         c_val = d.get('contract_value_paise')

@@ -69,7 +69,7 @@ function qaOpen(select, kind) {
       } else {
         const saved = await api(`/api/tickets/${Number(ticket)}/approve-and-save`,
           {method: 'POST', body: JSON.stringify({confirmed: [], note: 'Approved while filling in a form'})});
-        const record = (saved.committed_records || []).at(-1);
+        const record = (saved.committed_records || [])[0];
         if (record?.id) {
           select.add(new Option(name, String(record.id)), select.querySelector(`option[value="${QA_VALUE}"]`));
           select.value = String(record.id);
