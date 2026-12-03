@@ -140,7 +140,7 @@ def _money_today(db, today):
 
 def _progress(db, user, today, healths):
     names = _names(user)
-    mine = {t.project_id for t in db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None)))}
+    mine = {t.project_id for t in db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None))) if t.project_id is not None}
     reports = {}
     for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))):
         if (r.report_date or (_local_date(r.created_at) or today).isoformat()) == today.isoformat():

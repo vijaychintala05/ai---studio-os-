@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from . import rhythm_core as core
 from . import rhythm_summaries as summaries
@@ -27,13 +27,14 @@ def _status_map(db, ids):
 def person_todos(db, user, today):
     names = {n for n in (user.display_name, user.username) if n}
     allowed = visible_project_ids(db, user)
-    query = select(Task, Project.name).join(Project, Project.id == Task.project_id).where(
+    query = select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id).where(
         Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(core.CLOSED),
-        Project.deleted_at.is_(None))
-    if allowed is not None:
-        query = query.where(Task.project_id.in_(allowed))
-    rows = db.execute(query).all()
-    tasks = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'project': p} for t, p in rows]
+        or_(Task.project_id.is_(None), Project.deleted_at.is_(None)))
+    rows = [
+        (t, p) for t, p in db.execute(query).all()
+        if t.project_id is None or allowed is None or t.project_id in allowed
+    ]
+    tasks = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'project': p or 'Personal'} for t, p in rows]
     ids = {t['id'] for t in tasks}
     links = active_links(db, ids)
     status_of = _status_map(db, ids | {l['predecessor_id'] for l in links})

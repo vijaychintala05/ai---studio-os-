@@ -58,9 +58,39 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
     out = {'project': {'id': p.id, 'name': p.name, 'stage': p.stage, 'location': p.location, **links[project_id]},
            'health': {'status': health['status'], 'blocking': health.get('blocking')}, 'sections': allowed, 'data': {}, 'as_role': as_role}
     if 'tasks' in allowed:
-        assignee = {t.id: t.assignee for t in tasks}
-        out['data']['tasks'] = {'open': len(open_tasks), 'overdue': len(overdue), 'done': len(rows) - len(open_tasks),
-                                'items': [{**r, 'assignee': assignee.get(r['id'], ''), 'overdue': r in overdue} for r in (overdue + [x for x in open_tasks if x not in overdue])[:LIMIT]]}
+        from .task_panel import TASK_TYPES
+        by_id = {t.id: t for t in tasks}
+        overdue_ids = {r['id'] for r in overdue}
+        def _pp_task(r):
+            t = by_id[r['id']]
+            ttype = t.task_type or 'general'
+            return {
+                **r,
+                'assignee': t.assignee or '',
+                'overdue': r['id'] in overdue_ids,
+                'is_overdue': r['id'] in overdue_ids,
+                'start_date': t.start_date or '',
+                'due_date': t.due_date or '',
+                'priority': t.priority or 'Medium',
+                'task_type': ttype,
+                'task_type_label': TASK_TYPES.get(ttype, TASK_TYPES['general'])['label'],
+                'tags': list(t.tags or []),
+                'collaborators': list(t.collaborators or []),
+                'progress': t.progress or 0,
+                'description': t.description or '',
+                'project_id': p.id,
+                'project': p.name,
+                'is_personal': False,
+            }
+        ordered_open = overdue + [x for x in open_tasks if x not in overdue]
+        closed_tasks = [r for r in rows if r['status'] in core.CLOSED]
+        out['data']['tasks'] = {
+            'open': len(open_tasks),
+            'overdue': len(overdue),
+            'done': len(rows) - len(open_tasks),
+            'items': [_pp_task(r) for r in ordered_open[:LIMIT]],
+            'all_items': [_pp_task(r) for r in (ordered_open + closed_tasks)[:LIMIT]],
+        }
     if 'snags' in allowed:
         snags = [r for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.project_id == p.id,
                                                                     FlexibleRecord.deleted_at.is_(None)).order_by(FlexibleRecord.id.desc()))

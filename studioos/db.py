@@ -61,7 +61,7 @@ class Project(Base):
 class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id"), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(400))
     assignee: Mapped[str] = mapped_column(String(150), default="")
     due_date: Mapped[str] = mapped_column(String(30), default="")
@@ -72,6 +72,27 @@ class Task(Base):
     priority: Mapped[str | None] = mapped_column(String(20))
     start_date: Mapped[str | None] = mapped_column(String(30))
     description: Mapped[str | None] = mapped_column(Text)
+    task_type: Mapped[str] = mapped_column(String(40), default="general")
+    visibility: Mapped[str] = mapped_column(String(20), default="project")
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    collaborators: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    estimated_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checklist: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    review_requirement: Mapped[str] = mapped_column(String(30), default="none")
+    reviewer: Mapped[str] = mapped_column(String(150), default="")
+    client_reviewer: Mapped[str] = mapped_column(String(150), default="")
+    review_stage: Mapped[str] = mapped_column(String(30), default="")
+    review_history: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    attachments: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    links: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    tags: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    recurrence: Mapped[dict | None] = mapped_column(JSON_TYPE, nullable=True)
+    reminders: Mapped[list | None] = mapped_column(JSON_TYPE, nullable=True)
+    type_fields: Mapped[dict | None] = mapped_column(JSON_TYPE, nullable=True)
+    branch: Mapped[str] = mapped_column(String(100), default="")
+    revision_no: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class TaskComment(Base):

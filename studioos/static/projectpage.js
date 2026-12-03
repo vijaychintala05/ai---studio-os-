@@ -22,8 +22,15 @@ async function ppLoad(id) {
 
 function ppSection(key, d) {
   if (key === 'tasks') {
+    const canDelete = ['admin', 'manager'].includes(state.user?.role);
+    const canAct = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const list = d.all_items || d.items || [];
+    const summary = `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>`;
+    if (typeof tpRenderTaskViews === 'function') {
+      return summary + tpRenderTaskViews(list, {context: 'project', projectId: state.pp.id, canAct, canDelete});
+    }
     const rows = d.items.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.assignee || '—')}</td><td>${esc(t.due || '—')}</td><td>${t.overdue ? pill('Overdue', 'critical') : pill(t.status, 'gray')}</td></tr>`).join('');
-    return `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>` +
+    return summary +
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Who</th><th>Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('☑', 'No tasks yet', 'Tasks added to this project appear here.'));
   }
   if (key === 'snags') {

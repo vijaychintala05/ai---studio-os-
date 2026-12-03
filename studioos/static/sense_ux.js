@@ -112,7 +112,7 @@ function closeSenseDrawer() {
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.ticketId = null;
   scrim.classList.remove('open');
-  drawer.classList.remove('open');
+  drawer.classList.remove('open', 'sense-drawer-ask');
   setTimeout(() => {
     if (!SENSE_DRAWER.open) {
       scrim.hidden = true;
@@ -506,49 +506,40 @@ function senseAiPresenceHtml(stateLabel, animate) {
 }
 
 function senseAiDrawerBodyHtml() {
-  const stateLabel = SENSE_AI.thinking ? 'Thinking · Orbital synthesis' : 'Ready · Calm studio intelligence';
-  const chips = [
-    ['What is pending approval?', 'Show pending approvals'],
-    ['Budget summary', 'Show the budget summary'],
-    ['Overdue tasks', 'Show overdue tasks'],
-  ];
-  const thread = SENSE_AI.messages.length
-    ? SENSE_AI.messages.map(m =>
-        `<div class="sense-ai-bubble ${m.role === 'user' ? 'me' : 'ai'}">${esc(m.text)}` +
-        (m.ticketId ? `<div class="section-gap"><button type="button" class="btn btn-accent btn-sm" data-sense-review-ticket="${Number(m.ticketId)}">Review &amp; Approve #${Number(m.ticketId)}</button></div>` : '') +
-        `</div>`
-      ).join('')
-    : `<div class="sense-ai-bubble ai">Ask about any project, pending approval, or draft an entry without leaving this screen. Nothing is saved until approved.</div>` +
-      `<div class="sense-ai-chips">${chips.map(([l, msg]) => `<button type="button" class="sense-filter-pill" data-sense-ai-chip="${esc(msg)}">${esc(l)}</button>`).join('')}</div>`;
-  return senseAiPresenceHtml(stateLabel, SENSE_AI.thinking) +
-    `<div class="sense-ai-thread" id="senseAiThread">${thread}</div>`;
+  return typeof assistant === 'function' ? assistant() : '';
 }
 
 function senseOpenAskDrawer() {
-  const foot = `<form id="senseAiDrawerForm" class="sense-ai-composer">` +
-    `<input name="message" class="form-input" maxlength="2000" placeholder="Ask StudioOS or draft an entry…" required>` +
-    `<button type="submit" class="btn btn-primary btn-sm">Send</button>` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Full view</button></form>`;
-  openSenseDrawer('Ask StudioOS', '5-Orb AI studio concierge · drafts require approval.', senseAiDrawerBodyHtml(), foot, 'ask');
+  // Renders the unified full-view Chat component (which posts to /api/chat) inside the side drawer.
+  const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>`;
+  openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
+  const drawer = $('senseDrawer');
+  if (drawer) drawer.classList.add('sense-drawer-ask');
+  if (typeof afterChatRender === 'function') afterChatRender();
 }
 
 async function senseSendAiDrawerMessage(text) {
-  SENSE_AI.messages.push({role: 'user', text});
-  SENSE_AI.thinking = true;
-  if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
-  try {
-    const r = await api('/api/chat', {
-      method: 'POST',
-      body: JSON.stringify({message: text, session_id: state.sessionId || null}),
-    });
-    if (r.session_id) state.sessionId = r.session_id;
-    SENSE_AI.messages.push({role: 'ai', text: r.reply || 'Done.', ticketId: r.ticket_id || r.card?.id || null});
-  } catch (err) {
-    SENSE_AI.messages.push({role: 'ai', text: err.message || 'Could not reach StudioOS AI.'});
-  } finally {
-    SENSE_AI.thinking = false;
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') $('senseDrawerBody').innerHTML = senseAiDrawerBodyHtml();
-  }
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  if (typeof sendChat === 'function') await sendChat(clean);
+}
+
+if (typeof onAfterRender === 'function') {
+  onAfterRender(() => {
+    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask' && state.view !== 'assistant') {
+      const body = $('senseDrawerBody');
+      if (body) {
+        const hadFocus = document.activeElement?.id === 'chatInput';
+        const pos = hadFocus ? document.activeElement.selectionStart : null;
+        body.innerHTML = senseAiDrawerBodyHtml();
+        if (typeof afterChatRender === 'function') afterChatRender();
+        if (hadFocus) {
+          const inp = $('chatInput');
+          if (inp) { inp.focus(); try { if (pos !== null) inp.setSelectionRange(pos, pos); } catch (_) {} }
+        }
+      }
+    }
+  });
 }
 
 // ------------------------------------------------------------------ Split-Pane Approvals Inbox
@@ -626,6 +617,12 @@ document.addEventListener('click', async e => {
   }
   const op = e.target.closest('[data-sense-open-party]');
   if (op) { closeSenseDrawer(); openParty(Number(op.dataset.senseOpenParty)); return; }
+  const fillChip = e.target.closest('[data-sense-ai-fill]');
+  if (fillChip) {
+    const inp = $('senseAiInput');
+    if (inp) { inp.value = fillChip.dataset.senseAiFill; inp.focus(); }
+    return;
+  }
   const chip = e.target.closest('[data-sense-ai-chip]');
   if (chip) { senseSendAiDrawerMessage(chip.dataset.senseAiChip); return; }
   const rev = e.target.closest('[data-sense-review-ticket]');

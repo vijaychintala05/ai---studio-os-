@@ -295,8 +295,9 @@ def _current_status(db, wf, tid):
 
 def _validate_task_delete(db, d):
     t = _live_task(db, _int(d, 'task_id'))
-    from .period_rules import check_project_may_change
-    check_project_may_change(db, t.project_id)   # v0.20: a legal hold freezes deletion
+    if t.project_id is not None:
+        from .period_rules import check_project_may_change
+        check_project_may_change(db, t.project_id)   # v0.20: a legal hold freezes deletion
     _text(d, 'reason', 3, 500)
     return t
 
@@ -460,8 +461,9 @@ def _apply_transition(db, d, actor, item):
 
 
 def _children_map(db, project_id):
+    cond = Task.project_id.is_(None) if project_id is None else (Task.project_id == project_id)
     rows = db.execute(select(TaskStructure.task_id, TaskStructure.parent_task_id).join(Task, Task.id == TaskStructure.task_id)
-                      .where(Task.project_id == project_id, TaskStructure.parent_task_id.is_not(None))).all()
+                      .where(cond, TaskStructure.parent_task_id.is_not(None))).all()
     out = {}
     for child, parent in rows:
         out.setdefault(parent, []).append(child)

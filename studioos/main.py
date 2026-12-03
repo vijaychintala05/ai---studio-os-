@@ -33,6 +33,7 @@ from .two_person import is_own_entry,is_owner_self_approval, OWN_ENTRY_MESSAGE, 
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one list of finished task states
 from . import chat_ux
 from . import form_fields
+from . import task_panel
 import hashlib
 import secrets
 from sqlalchemy.exc import OperationalError
@@ -48,7 +49,7 @@ from . import chart_of_accounts as coa
 from . import chain
 from .db import RecordType
 from .access import (visible_project_ids, can_access_project, require_project_access, filter_projects,
-                     sees_all_projects, ALL_PROJECT_ROLES)
+                     sees_all_projects, ALL_PROJECT_ROLES, can_access_task, task_visible)
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -171,15 +172,74 @@ class ProjectIn(BaseModel):
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
 
 class TaskIn(BaseModel):
-    project_id: int
+    project_id: int | None = None
     title: str = Field(min_length=2,max_length=400)
     assignee: str = ""
     due_date: str = ""
     priority: str | None = None
     start_date: str | None = None
     description: str | None = None
+    task_type: str = "general"
+    visibility: str | None = None
+    stage_id: int | None = None
+    collaborators: list[str] = Field(default_factory=list)
+    estimated_minutes: int | None = None
+    status: str | None = None
+    subtasks: list = Field(default_factory=list)
+    checklist: list = Field(default_factory=list)
+    dependencies: list = Field(default_factory=list)
+    review_requirement: str = "none"
+    reviewer: str = ""
+    client_reviewer: str = ""
+    attachments: list = Field(default_factory=list)
+    links: list = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    recurrence: dict | None = None
+    reminders: list = Field(default_factory=list)
+    type_fields: dict[str, str] = Field(default_factory=dict)
+    branch: str = ""
     custom: dict[str, str] = Field(default_factory=dict)
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
+
+
+class TaskUpdateIn(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=400)
+    assignee: str | None = None
+    due_date: str | None = None
+    start_date: str | None = None
+    priority: str | None = None
+    description: str | None = None
+    status: str | None = None
+    progress: int | None = None
+    task_type: str | None = None
+    visibility: str | None = None
+    stage_id: int | None = None
+    collaborators: list[str] | None = None
+    estimated_minutes: int | None = None
+    checklist: list | None = None
+    dependencies: list | None = None
+    review_requirement: str | None = None
+    reviewer: str | None = None
+    client_reviewer: str | None = None
+    attachments: list | None = None
+    links: list | None = None
+    tags: list[str] | None = None
+    recurrence: dict | None = None
+    reminders: list | None = None
+    type_fields: dict[str, str] | None = None
+    request_key: str | None = Field(default=None, min_length=12, max_length=100)
+
+
+class TaskReviewSubmitIn(BaseModel):
+    note: str = ""
+    links: list | None = None
+    attachments: list | None = None
+
+
+class TaskReviewDecisionIn(BaseModel):
+    decision: str = Field(pattern='^(approve|request_changes)$')
+    stage: str | None = None   # 'internal' | 'client'
+    note: str = ""
 
 class SiteExpenseIn(BaseModel):
     project_id: int | None = None
@@ -205,7 +265,7 @@ class SiteIn(BaseModel):
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1,max_length=5000)
-    session_id: str = Field(default="",max_length=70)
+    session_id: str | None = Field(default="",max_length=70)
     project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
     attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
     revision: Literal['edit', 'regenerate'] | None = None
@@ -453,40 +513,210 @@ def post_project(v:ProjectIn,user:User=Depends(permit('admin','manager')),db:Ses
 
 @app.get('/api/tasks')
 def get_tasks(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    return task_rows(db,visible_project_ids(db,user))
+    return task_rows(db,visible_project_ids(db,user),user=user)
 
-def task_rows(db,allowed=None):
-    """Open and done tasks, limited to the given project ids (None = all)."""
-    query = select(Task, Project.name).outerjoin(
-        Project, (Project.id == Task.project_id) & Project.deleted_at.is_(None),
-    ).where(Task.deleted_at.is_(None)).order_by(Task.id.desc())
-    if allowed is not None:
-        query = query.where(Task.project_id.in_(allowed))
+def task_rows(db,allowed=None,user=None):
+    """Open and done tasks visible to the user (project tasks in scope + visible personal tasks)."""
+    from .work_models import ProjectStage, TaskStructure
+    query = (
+        select(Task, Project.name, TaskStructure.stage_id, ProjectStage.name)
+        .outerjoin(Project, (Project.id == Task.project_id) & Project.deleted_at.is_(None))
+        .outerjoin(TaskStructure, TaskStructure.task_id == Task.id)
+        .outerjoin(ProjectStage, (ProjectStage.id == TaskStructure.stage_id) & ProjectStage.deleted_at.is_(None))
+        .where(Task.deleted_at.is_(None))
+        .order_by(Task.id.desc())
+    )
     rows = db.execute(query).all()
-    extra = form_fields.custom_values(db, 'task', [task.id for task, _ in rows])
+    if user is not None:
+        rows = [r for r in rows if task_visible(user, allowed, r[0])]
+    elif allowed is not None:
+        rows = [r for r in rows if r[0].project_id in allowed]
+    task_ids = [r[0].id for r in rows]
+    extra = form_fields.custom_values(db, 'task', task_ids)
+    sub_counts: dict[int, int] = {}
+    if task_ids:
+        for pid, cnt in db.execute(
+            select(TaskStructure.parent_task_id, func.count(TaskStructure.task_id))
+            .join(Task, Task.id == TaskStructure.task_id)
+            .where(TaskStructure.parent_task_id.in_(task_ids), Task.deleted_at.is_(None))
+            .group_by(TaskStructure.parent_task_id)
+        ):
+            if pid is not None:
+                sub_counts[pid] = int(cnt)
     return [
-        {'id': task.id, 'project_id': task.project_id, 'project': name or '', 'title': task.title,
-         'assignee': task.assignee, 'due_date': task.due_date, 'status': task.status,
-         **form_fields.record_details(task, form_fields.TASK_FIELDS), 'custom': extra.get(task.id, [])}
-        for task, name in rows
+        {
+            **task_panel.serialize_task_row(
+                task, name, stage_id=stage_id, stage_name=stage_name or '', subtask_count=sub_counts.get(task.id, 0)
+            ),
+            'custom': extra.get(task.id, []),
+        }
+        for task, name, stage_id, stage_name in rows
     ]
 
+@app.get('/api/tasks/form-options')
+def get_task_form_options(project_id: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return task_panel.task_form_options(db, user, project_id)
+
+@app.get('/api/tasks/{task_id}')
+def get_task_detail(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    task = db.get(Task, task_id)
+    if not task or task.deleted_at:
+        raise HTTPException(404, 'Task not found')
+    detail = task_panel.serialize_task_detail(db, user, task)
+    if detail is None:
+        raise HTTPException(404, 'Task not found')
+    return detail
+
 @app.post('/api/tasks')
-def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect')),db:Session=Depends(get_db)):
+def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
     try:
-        require_project_access(db,user,v.project_id)
-        if not resolve_project(db,v.project_id):raise ValueError('Project not found')
-        data = {'project': v.project_id, 'title': v.title, 'assignee': v.assignee, 'due_date': v.due_date}
+        is_personal = (v.task_type or '').strip().lower() == 'personal' or (v.project_id is None and (v.task_type or '').strip().lower() in ('', 'personal'))
+        if is_personal:
+            project_ref = None
+        else:
+            if user.role not in ('admin', 'manager', 'architect'):
+                raise HTTPException(403, 'You can create personal tasks; ask a manager or architect to create project tasks.')
+            if v.project_id is None:
+                raise ValueError('Choose a project, or select Personal task for a non-project task.')
+            require_project_access(db,user,v.project_id)
+            if not resolve_project(db,v.project_id):raise ValueError('Project not found')
+            project_ref = v.project_id
+        assignee = (v.assignee or '').strip()
+        if is_personal and not assignee:
+            assignee = user.display_name or user.username
+        data: dict = {
+            'project': project_ref,
+            'title': v.title,
+            'assignee': assignee,
+            'due_date': v.due_date,
+            'task_type': 'personal' if is_personal else (v.task_type or 'general').strip().lower(),
+            'review_requirement': v.review_requirement or 'none',
+            'reviewer': v.reviewer or '',
+            'client_reviewer': v.client_reviewer or '',
+        }
+        if v.visibility:
+            data['visibility'] = v.visibility
+        if v.stage_id is not None:
+            data['stage_id'] = v.stage_id
+        if v.collaborators:
+            data['collaborators'] = v.collaborators
+        if v.estimated_minutes is not None:
+            data['estimated_minutes'] = v.estimated_minutes
+        if v.status:
+            data['status'] = v.status
+        if v.subtasks:
+            data['subtasks'] = v.subtasks
+        if v.checklist:
+            data['checklist'] = v.checklist
+        if v.dependencies:
+            data['dependencies'] = v.dependencies
+        if v.attachments:
+            data['attachments'] = v.attachments
+        if v.links:
+            data['links'] = v.links
+        if v.tags:
+            data['tags'] = v.tags
+        if v.recurrence:
+            data['recurrence'] = v.recurrence
+        if v.reminders:
+            data['reminders'] = v.reminders
+        if v.type_fields:
+            data['type_fields'] = v.type_fields
+        if v.branch:
+            data['branch'] = v.branch
         data.update(form_fields.details(v.model_dump(), form_fields.TASK_FIELDS))
         if v.custom:
             data['custom'] = v.custom
         return _manual_draft(db, user, 'create_task', data, request_key=v.request_key)
+    except HTTPException:
+        raise
     except ValueError as e: raise HTTPException(400,str(e))
 
+@app.patch('/api/tasks/{task_id}')
+def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
+        raise HTTPException(403, 'You do not have permission to edit this project task.')
+    patch = v.model_dump(exclude_unset=True, exclude={'request_key'})
+    if not patch:
+        raise HTTPException(400, 'No changes provided')
+    data = {'id': t.id, 'project': t.project_id, 'title': t.title, **patch}
+    try:
+        return _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+@app.post('/api/tasks/{task_id}/submit-review')
+def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    links = v.links if v.links is not None else list(t.links or [])
+    attachments = v.attachments if v.attachments is not None else list(t.attachments or [])
+    tf = dict(t.type_fields or {})
+    if not (links or attachments or tf.get('evidence')):
+        raise HTTPException(400, 'Attach a file or add a link as evidence before submitting this task for review.')
+    req = t.review_requirement or 'none'
+    next_stage = 'client_pending' if req == 'client' else ('internal_pending' if req in ('internal', 'internal_and_client') else 'internal_pending')
+    history = list(t.review_history or []) + [{
+        'action': 'submitted',
+        'stage': next_stage,
+        'actor': user.display_name or user.username,
+        'note': (v.note or '').strip()[:300],
+        'at': now().isoformat(),
+    }]
+    data = {
+        'id': t.id, 'project': t.project_id, 'title': t.title,
+        'status': 'in_review', 'review_stage': next_stage, 'review_history': history,
+        'links': links, 'attachments': attachments,
+    }
+    try:
+        return _manual_draft(db, user, 'update_task', data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+@app.post('/api/tasks/{task_id}/review-decision')
+def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depends(permit('admin','manager','architect')), db: Session = Depends(get_db)):
+    t = db.get(Task, task_id)
+    if not t or t.deleted_at or not can_access_task(db, user, t):
+        raise HTTPException(404, 'Task not found')
+    req = t.review_requirement or 'none'
+    cur_stage = t.review_stage or ''
+    if v.decision == 'request_changes':
+        next_stage, next_status = 'changes_requested', 'in_progress'
+    else:
+        if req == 'internal_and_client':
+            if v.stage == 'client' and cur_stage != 'client_pending':
+                raise HTTPException(400, 'Internal review must be approved before client approval.')
+            if cur_stage in ('', 'internal_pending'):
+                next_stage, next_status = 'client_pending', 'in_review'
+            else:
+                next_stage, next_status = 'approved', 'done'
+        else:
+            next_stage, next_status = 'approved', 'done'
+    history = list(t.review_history or []) + [{
+        'action': v.decision,
+        'stage': v.stage or cur_stage or next_stage,
+        'actor': user.display_name or user.username,
+        'note': (v.note or '').strip()[:300],
+        'at': now().isoformat(),
+    }]
+    data = {
+        'id': t.id, 'project': t.project_id, 'title': t.title,
+        'status': next_status, 'review_stage': next_stage, 'review_history': history,
+        'progress': 100 if next_status == 'done' else t.progress,
+    }
+    try:
+        return _manual_draft(db, user, 'update_task', data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
 @app.patch('/api/tasks/{task_id}/complete')
-def complete_task(task_id:int,user:User=Depends(permit('admin','manager','architect','site_engineer')),db:Session=Depends(get_db)):
+def complete_task(task_id:int,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
     t=db.get(Task,task_id)
-    if not t or t.deleted_at or not can_access_project(db,user,t.project_id): raise HTTPException(404,'Task not found')
+    if not t or t.deleted_at or not can_access_task(db,user,t): raise HTTPException(404,'Task not found')
     waiting=db.scalars(select(ApprovalTicketItem).join(ApprovalTicket,ApprovalTicket.id==ApprovalTicketItem.ticket_id).where(
         ApprovalTicketItem.item_type=='update_task',ApprovalTicketItem.status=='pending',
         ApprovalTicket.status.not_in(['committed','reversed']))).all()
@@ -665,7 +895,7 @@ def activity(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
     allowed=visible_project_ids(db,user)
     projects=[p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all() if allowed is None or p.id in allowed]
-    tasks=[t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None))).all() if allowed is None or t.project_id in allowed]
+    tasks=[t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None))).all() if task_visible(user, allowed, t)]
     b,a=_portfolio_snapshot(db) if user.role in FINANCE_READ else ([],{"actual":0,"commitments":0,"known_costs":0,"actual_paise":0,"commitments_paise":0,"known_costs_paise":0,"basis":"hidden"})
     return {"projects":sum(p.stage.strip().casefold() not in {"completed","closed","cancelled"} for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(x.budget_paise for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(x.budget_paise for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
 
@@ -841,7 +1071,7 @@ def proposal_project_ids(db,kind,data):
         if kind=='update_project':ids.add(rid)
         elif kind in ('update_task', 'task_comment'):
             t=db.get(Task,rid)
-            if t:ids.add(t.project_id)
+            if t and t.project_id is not None:ids.add(t.project_id)
         elif kind=='update_cost':
             c=db.get(Cost,rid)
             if c:ids.add(c.project_id)

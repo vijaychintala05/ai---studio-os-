@@ -11,7 +11,7 @@ import datetime as dt
 from sqlalchemy import func, select
 
 from . import time_rules_core as core
-from .access import can_access_project
+from .access import can_access_project, can_access_task
 from .db import ApprovalTicket, Config, Task, TicketRecordEvent, User, add_audit, now
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimeEntryLog, WorkHoliday, WorkLeave
 
@@ -127,7 +127,7 @@ def _entry(db, d):
 def _check_log(db, user, *, task_id, activity, work_date, minutes, exclude_id=None):
     if task_id is not None:
         t = db.get(Task, task_id) if type(task_id) is int else None
-        if not t or t.deleted_at or not can_access_project(db, user, t.project_id):
+        if not t or t.deleted_at or not can_access_task(db, user, t):
             raise ValueError('That task does not exist')
     d = core.parse_date(work_date, 'Work date')
     monday, sunday = core.week_bounds(d)
@@ -251,7 +251,7 @@ def _validate_task_estimate(db, item, d):
     actor = _actor(db, item)
     _need_roles(actor, ('admin', 'manager', 'architect'))
     t = db.get(Task, _int(d, 'task_id'))
-    if not t or t.deleted_at or not can_access_project(db, actor, t.project_id):
+    if not t or t.deleted_at or not can_access_task(db, actor, t):
         raise ValueError('That task does not exist')
     if type(d.get('minutes')) is not int or not 0 < d['minutes'] <= 100_000:
         raise ValueError('An estimate is a whole number of minutes above zero')

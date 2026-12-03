@@ -26,7 +26,7 @@ function ovSetScope(project) {
 const OV_TITLES = {search: 'Search', scope: 'Where are you working?', filter: 'Filter and sort', newform: 'New', peek: 'Quick look', role: 'Preview as role'};
 const OV_ROLES = ['admin', 'manager', 'architect', 'site_engineer', 'accounts'];
 const OV_NEW = [
-  {action: 'task', label: 'Task', roles: ['admin', 'manager', 'architect']},
+  {action: 'task', label: 'Task', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
   {action: 'site', label: 'Site report', roles: ['admin', 'manager', 'site_engineer']},
   {action: 'siteexpense', label: 'Site expense', roles: ['admin', 'manager', 'site_engineer']},
   {action: 'cost', label: 'Cost or purchase', roles: ['admin', 'manager', 'accounts']},

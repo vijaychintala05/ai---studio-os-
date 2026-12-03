@@ -308,7 +308,12 @@
   "GET /api/form-fields",
   "POST /api/projects",
   "GET /api/tasks",
+  "GET /api/tasks/form-options",
+  "GET /api/tasks/{task_id}",
   "POST /api/tasks",
+  "PATCH /api/tasks/{task_id}",
+  "POST /api/tasks/{task_id}/submit-review",
+  "POST /api/tasks/{task_id}/review-decision",
   "PATCH /api/tasks/{task_id}/complete",
   "GET /api/site-expenses/options",
   "POST /api/site-expenses",
@@ -495,7 +500,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 432,
+ "route_count": 437,
  "routes": [
   {
    "dependencies": [],
@@ -4217,7 +4222,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "post_task",
    "methods": [
@@ -4229,14 +4234,77 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_form_options",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/form-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_task_detail",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/tasks/{task_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer')]"
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "patch_task",
+   "methods": [
+    "PATCH"
+   ],
+   "path": "/api/tasks/{task_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
    ],
    "handler": "complete_task",
    "methods": [
     "PATCH"
    ],
    "path": "/api/tasks/{task_id}/complete",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect')]"
+   ],
+   "handler": "decide_task_review",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/review-decision",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'architect', 'site_engineer', 'accounts')]"
+   ],
+   "handler": "submit_task_review",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tasks/{task_id}/submit-review",
    "status_code": null
   },
   {

@@ -78,12 +78,21 @@ FIELD_LABELS = {
     'expense_id': 'Original expense', 'before_amount_paise': 'Original amount',
     'paid_through_id': 'Paid through', 'expense_account_id': 'Expense account', 'receipt_id': 'Receipt',
     'personal_payment': 'Paid personally', 'claim_id': 'Staff claim', 'payment_date': 'Payment date',
+    'task_type': 'Task type', 'visibility': 'Visibility', 'stage_id': 'Milestone',
+    'collaborators': 'Collaborators', 'estimated_minutes': 'Estimated effort', 'priority': 'Priority',
+    'description': 'Description', 'subtasks': 'Subtasks', 'checklist': 'Checklist',
+    'dependencies': 'Dependencies', 'review_requirement': 'Review requirement', 'reviewer': 'Reviewer',
+    'client_reviewer': 'Client approver', 'attachments': 'Attachments', 'links': 'Links',
+    'tags': 'Tags', 'recurrence': 'Recurrence', 'reminders': 'Reminders', 'type_fields': 'Type details',
 }
 
 # Most important fields first; others follow in their own order.
-FIELD_ORDER = ['amount_paise', 'vendor', 'client', 'project', 'name', 'title', 'payment_mode', 'date',
-               'due_date', 'assignee', 'kind', 'gst_included', 'category', 'phone', 'client_phone',
-               'location', 'start_date', 'progress', 'status', 'note', 'gstin', 'trade', 'cost_id']
+FIELD_ORDER = ['amount_paise', 'vendor', 'client', 'project', 'name', 'title', 'task_type', 'priority',
+               'payment_mode', 'date', 'start_date', 'due_date', 'assignee', 'collaborators', 'stage_id',
+               'estimated_minutes', 'review_requirement', 'reviewer', 'client_reviewer', 'visibility',
+               'tags', 'subtasks', 'checklist', 'type_fields', 'description', 'kind', 'gst_included',
+               'category', 'phone', 'client_phone', 'location', 'progress', 'status', 'note', 'gstin',
+               'trade', 'cost_id']
 
 PAYMENT_MODES = {'cash': 'Cash', 'upi': 'UPI', 'bank_transfer': 'Bank transfer', 'cheque': 'Cheque', 'card': 'Card'}
 KINDS = {'expense': 'Already spent', 'commitment': 'Purchase order'}
@@ -113,6 +122,26 @@ def format_value(field: str, value) -> str:
             return f'{int(d)} {months[int(m) - 1]} {y}'
     if field == 'progress' and isinstance(value, int):
         return f'{value}%'
+    if field == 'estimated_minutes' and isinstance(value, int):
+        h, m = divmod(value, 60)
+        return f'{h}h {m}m' if h and m else (f'{h}h' if h else f'{m}m')
+    if field == 'task_type':
+        return str(value).replace('_', ' ').title()
+    if field == 'review_requirement':
+        return {'none': 'No review required', 'internal': 'Internal review', 'client': 'Client approval',
+                'internal_and_client': 'Internal review + Client approval'}.get(str(value), str(value))
+    if field == 'visibility':
+        return {'private': 'Only me (private)', 'team': 'Whole team', 'project': 'Project team'}.get(str(value), str(value))
+    if field == 'tags' and isinstance(value, list):
+        return ', '.join(f'#{t}' for t in value if t) or '—'
+    if isinstance(value, list):
+        parts = []
+        for x in value:
+            if isinstance(x, dict):
+                parts.append(str(x.get('title') or x.get('text') or x.get('label') or x.get('name') or x.get('when') or x))
+            else:
+                parts.append(str(x))
+        return ', '.join(parts) or '—'
     if isinstance(value, bool):
         return 'Yes' if value else 'No'
     if isinstance(value, dict):
