@@ -60,7 +60,7 @@ function gRecordsView() {
   if (!c.types.length) {
     return `<section class="panel"><div class="panel-body"><div class="empty"><div class="empty-big">▦</div><h3>No record trackers set up yet</h3>
       <p class="muted">${isAdmin() ? 'Install a ready-made Business Pack (like Work management or People) or create a custom record type to start tracking work.' : 'Ask your Owner / Admin to install a Business Pack to start logging records here.'}</p>
-      ${isAdmin() ? '<div class="row-actions wh-center-actions"><button type="button" class="btn btn-primary btn-sm" data-g="tab" data-key="packs">Open Business packs →</button><button type="button" class="btn btn-secondary btn-sm" data-g="new-custom-type">+ New custom record type</button></div>' : ''}
+      ${isAdmin() ? '<div class="row-actions wh-center-actions"><button type="button" class="btn btn-primary btn-sm" data-g="tab" data-key="packs">Open business packs</button><button type="button" class="btn btn-secondary btn-sm" data-g="new-custom-type">+ New custom record type</button></div>' : ''}
       </div></div></section>`;
   }
   const t = gType(state.g.type) || c.types[0];
@@ -213,7 +213,7 @@ function gPacksView() {
       <div class="w-head">
         <div><strong>${esc(p.title)}</strong> ${p.installed_version ? pill('Installed v' + p.installed_version, 'good') : pill('Available')}</div>
         <div class="row-actions">
-          ${p.installed_version && firstType ? `<button type="button" class="btn btn-secondary btn-sm" data-g="open-pack-records" data-type="${esc(firstType.key)}">Open records →</button>` : ''}
+          ${p.installed_version && firstType ? `<button type="button" class="btn btn-secondary btn-sm" data-g="open-pack-records" data-type="${esc(firstType.key)}">Open records</button>` : ''}
           ${p.installed_version ? '' : p.pending_ticket_id
     ? `<button type="button" class="btn btn-secondary btn-sm" data-g="review-pack" data-ticket="${Number(p.pending_ticket_id)}">Pending approval (#${Number(p.pending_ticket_id)})</button>`
     : `<button type="button" class="btn btn-primary btn-sm" data-g="install" data-key="${esc(p.key)}" data-version="${Number(p.version)}" data-sha="${esc(p.sha256)}">Propose install</button>`}
