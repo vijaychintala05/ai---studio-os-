@@ -57,7 +57,7 @@ def test_jobs_keep_messages_once_and_change_nothing(admin):
         assert keys == ['rhythm_morning', f"rhythm_owner_p{p['id']}"]
         assert [(t.id, t.status, t.progress, t.due_date) for t in db.scalars(select(Task))] == before
         text = next(d.text for d in db.scalars(select(SummaryDelivery)) if d.summary_key == 'rhythm_morning')
-        assert 'Slab pour' in text and 'overdue' in text.lower()      # unified My Work morning brief
+        assert 'Slab pour' in text and 'Overdue Tasks:' in text      # v0.24: the sectioned layout puts it under its heading
     assert write(admin, 'post', '/api/rhythm/run/not_a_job').status_code == 404
 
 

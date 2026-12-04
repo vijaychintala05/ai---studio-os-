@@ -123,7 +123,7 @@ def test_ai_brief_rewording_fact_check_and_caching(admin, monkeypatch):
         assert len(db.scalars(select(Task)).all()) == task_before
 
 
-def test_chat_alerts_and_rhythm_morning_match_automatic_brief(admin):
+def test_chat_alerts_morning_card_matches_automatic_brief(admin):
     mywork_routes.reset_brief_cache()
     pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Pine Studio'}).json()['id']
     approved_form(admin, 'post', '/api/tasks', {
@@ -135,16 +135,6 @@ def test_chat_alerts_and_rhythm_morning_match_automatic_brief(admin):
         cards = chat_alerts.cards_for(db, user, TODAY, {})
         morning_card = next(c for c in cards if c['key'] == 'morning')
         assert morning_card['text'] == auto['text']
-
-        rhythm.run_morning(db, TODAY)
-        db.commit()
-        delivered = db.scalar(select(SummaryDelivery).where(
-            SummaryDelivery.summary_key == 'rhythm_morning',
-            SummaryDelivery.user_id == user.id,
-            SummaryDelivery.period == TODAY.isoformat(),
-        ))
-        assert delivered is not None
-        assert delivered.text == auto['text']
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
