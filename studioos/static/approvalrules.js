@@ -7,6 +7,7 @@ const AR_ROLES = [['manager', 'Manager'], ['accounts', 'Accounts'], ['architect'
 
 /* The same rule the server enforces: schema changes, book entries and reversals of saved changes are Admin only. */
 const arAdminOnly = type => type === 'suggest_schema' || type === 'propose_data_type' || type === 'reverse_saved_ticket'
+  || type === 'field_rule_change' || type === 'person_custom_fields'
   || type.startsWith('metadata_') || type.startsWith('finance_');
 
 const arName = type => type.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
