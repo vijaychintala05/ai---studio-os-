@@ -149,7 +149,7 @@ function ppOverviewPanel(d, hl, tone, blocker) {
 }
 
 function ppView() {
-  if (!state.pp.id) return head('Project', 'Choose a project from Projects.') + empty('▤', 'No project chosen', 'Open one from the Projects screen.');
+  if (!state.pp.id) return head('Project', 'Choose a project from Projects.') + empty('▤', 'No project chosen', 'Open one from the Projects screen.', {label: 'Open projects', view: 'projects'});
   if (!state.pp.data || state.pp.data.project.id !== state.pp.id) {
     const id = state.pp.id;
     ppLoad(id).then(render).catch(err => { notify(err.message, true); state.pp.id = null; state.pp.data = null; state.view = 'projects'; render(); });

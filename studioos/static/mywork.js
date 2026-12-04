@@ -274,7 +274,7 @@ function myworkView() {
     ? mwPlanView(d.plan)
     : (items.length
         ? `<div class="mw-list">${items.map(mwRow).join('')}</div>`
-        : empty('☑', 'Nothing here', 'No work items match this section and filter.'));
+        : empty('☑', 'No matching work', 'No work items match this section and filter.'));
 
   return head('My work', sub) +
     mwBriefCard(d.brief) +

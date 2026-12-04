@@ -75,7 +75,7 @@ function homeView() {
     siteQuickActions() +
     senseHomeQuickStrip() +
     (d.owed_to_you_paise ? `<p class="muted">Owed to you <strong>${esc(homeRs(d.owed_to_you_paise))}</strong></p>` : '') +
-    (d.widgets.length ? `<div class="home-grid">${d.widgets.map(homeWidget).join('')}</div>` : empty('⌂', 'Nothing to show', 'Nothing is waiting for you.'));
+    (d.widgets.length ? `<div class="home-grid">${d.widgets.map(homeWidget).join('')}</div>` : empty('⌂', "You're all caught up", 'Nothing is waiting for you.'));
 }
 
 const _homeRender = render;
