@@ -206,3 +206,7 @@ def test_core_stylesheets_use_theme_tokens_outside_print_and_sign_in_art():
         css = (STATIC / name).read_text(encoding='utf-8')
         css = re.sub(r'(linear-gradient|radial-gradient)\([^;{}]*\)', '', css)
         assert solid.search(css) is None, f'{name} colours come from tokens.css'
+
+def test_task_panel_colours_come_from_tokens():
+    tp_css = (STATIC / 'taskpanel.css').read_text(encoding='utf-8')
+    assert re.search(r'#[0-9a-fA-F]{3,8}\b', tp_css) is None, 'taskpanel.css colours come from tokens.css'
