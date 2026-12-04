@@ -210,3 +210,7 @@ def test_core_stylesheets_use_theme_tokens_outside_print_and_sign_in_art():
 def test_task_panel_colours_come_from_tokens():
     tp_css = (STATIC / 'taskpanel.css').read_text(encoding='utf-8')
     assert re.search(r'#[0-9a-fA-F]{3,8}\b', tp_css) is None, 'taskpanel.css colours come from tokens.css'
+
+def test_project_panel_colours_come_from_tokens():
+    pp_css = (STATIC / 'projectpanel.css').read_text(encoding='utf-8')
+    assert re.search(r'#[0-9a-fA-F]{3,8}\b', pp_css) is None, 'projectpanel.css colours come from tokens.css'
