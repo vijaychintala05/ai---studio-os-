@@ -41,6 +41,32 @@ def test_app_help_tool_resolves_report_location():
     assert answer['structuredContent']['links'][0]['view'] == 'chart'
 
 
+def test_app_help_tool_gives_role_checked_location_for_action():
+    tool = mcp_routes.TOOLS['app_help']
+    admin = tool.handler(None, SimpleNamespace(role='admin'), {'topic': 'sales_unbilled_expenses'})
+    site = tool.handler(None, SimpleNamespace(role='site_engineer'), {'topic': 'sales_unbilled_expenses'})
+    assert admin['structuredContent']['links'][0]['view'] == 'sales'
+    assert not site['structuredContent']['links']
+    assert 'ask' in site['structuredContent']['help'].lower()
+
+
+def test_where_to_create_task_follows_proposal_roles_and_page_access():
+    question = 'where can I create a task?'
+    assert is_action_message(question)
+    architect = chat_action_reply(None, SimpleNamespace(role='architect'), question, 1)
+    viewer = chat_action_reply(None, SimpleNamespace(role='viewer'), question, 1)
+    assert architect['links'][0]['view'] == 'tasks'
+    assert not viewer['links']
+
+
+def test_app_help_tool_locates_task_creation_for_eligible_role():
+    tool = mcp_routes.TOOLS['app_help']
+    architect = tool.handler(None, SimpleNamespace(role='architect'), {'topic': 'create task'})
+    viewer = tool.handler(None, SimpleNamespace(role='viewer'), {'topic': 'create task'})
+    assert architect['structuredContent']['links'][0]['view'] == 'tasks'
+    assert not viewer['structuredContent']['links']
+
+
 def test_capability_list_does_not_promise_every_change_can_be_drafted(admin, monkeypatch):
     from tests.conftest import write
     monkeypatch.delenv('STUDIOOS_CHAT_CARDS', raising=False)

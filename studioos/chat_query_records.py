@@ -4,7 +4,7 @@ import re
 
 from sqlalchemy import select
 
-from .db import AccountingEntity, Party, SiteReport, Task, TaskComment
+from .db import AccountingEntity, Party, SiteReport
 from .security import FINANCE_READ, FINANCE_WRITE
 
 FIELDS = {
@@ -62,6 +62,20 @@ def _supplier_payments(db, user, base, limit):
     return results
 
 def rows(db, user, base, projects, limit):
+    if base == 'system.task_comment':
+        from .main import get_task_comments, get_tasks
+
+        result = []
+        for task in get_tasks(user=user, db=db):
+            if task['project_id'] is not None and task['project_id'] not in projects:
+                continue
+            for comment in get_task_comments(task['id'], user=user, db=db)['comments']:
+                result.append({'id': comment['id'], 'type': base, 'project_id': task['project_id'],
+                               'label': f"#{comment['id']}",
+                               'values': {'task': task['title'], 'note': comment['body']}})
+                if len(result) > limit:
+                    raise ValueError('The lookup exceeds the record limit.')
+        return result
     if base == 'system.bank_line' and user.role in FINANCE_READ:
         from . import universal_routes
         result = []
@@ -134,9 +148,6 @@ def rows(db, user, base, projects, limit):
     if base == 'system.site_update':
         stmt = select(SiteReport).where(SiteReport.deleted_at.is_(None), SiteReport.project_id.in_(projects))
         make_values = lambda row: {'note': row.note, 'report_date': row.report_date}
-    elif base == 'system.task_comment':
-        stmt = select(TaskComment).join(Task).where(Task.deleted_at.is_(None), Task.project_id.in_(projects))
-        make_values = lambda row: {'task': db.get(Task, row.task_id).title, 'note': row.note}
     elif base == 'system.invoice' and user.role in FINANCE_WRITE:
         from .access import visible_project_ids
         from .sales_routes import list_invoices

@@ -10,9 +10,6 @@ import json
 import os
 import re
 
-from sqlalchemy import select
-
-from .db import Project, Task
 from .security import FINANCE_READ
 
 MAX_REPLY = 4000
@@ -84,10 +81,9 @@ def records_for(db, user, allowed) -> dict:
     from .chat_ux import inr
     from .work_rules_core import CLOSED_TASK_STATUSES
 
-    query = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)
-    if allowed is not None:
-        query = query.where(Project.id.in_(allowed))
-    rows = db.scalars(query).all()
+    from .main import get_projects, get_tasks
+
+    rows = [p for p in get_projects(user=user, db=db) if allowed is None or p['id'] in allowed]
     spent = {}
     if user.role in FINANCE_READ:
         from .operating_totals import portfolio_totals
@@ -95,18 +91,19 @@ def records_for(db, user, allowed) -> dict:
         spent = portfolio_totals(db)[0]
     projects = []
     for p in rows:
-        entry = {'name': p.name, 'client': p.client or '', 'stage': p.stage}
+        entry = {'name': p['name'], 'client': p['client'] or '', 'stage': p['stage']}
         if user.role in FINANCE_READ:
-            entry['budget'] = inr(p.budget_paise)
-            entry['spent'] = inr(spent.get(p.id, {}).get('actual_paise', 0))
+            entry['budget'] = inr(p['budget_paise'])
+            entry['spent'] = inr(spent.get(p['id'], {}).get('actual_paise', 0))
         projects.append(entry)
-    names = {p.id: p.name for p in rows}
-    tasks = db.scalars(select(Task).where(Task.deleted_at.is_(None), Task.project_id.in_(names),
-                                          Task.status.not_in(CLOSED_TASK_STATUSES))
-                       .order_by(Task.due_date == '', Task.due_date, Task.id)).all()
+    names = {p['id'] for p in rows}
+    tasks = [t for t in get_tasks(user=user, db=db)
+             if t['status'] not in CLOSED_TASK_STATUSES
+             and (t['project_id'] is None or t['project_id'] in names)]
+    tasks.sort(key=lambda t: (not bool(t['due_date']), t['due_date'], t['id']))
     return {'projects': projects,
-            'open_tasks': [{'project': names[t.project_id], 'title': t.title, 'assignee': t.assignee or '',
-                            'due': t.due_date or '', 'progress': t.progress} for t in tasks]}
+            'open_tasks': [{'project': t['project'], 'title': t['title'], 'assignee': t['assignee'],
+                            'due': t['due_date'], 'progress': t['progress']} for t in tasks]}
 
 
 def lookups_prompt(*, finance=False):

@@ -91,16 +91,27 @@ def test_open_task_summary_matches_visible_personal_tasks_on_screen(admin):
         _approve_and_commit(admin, response.json()['ticket_id'])
     screen_titles = {row['title'] for row in staff.get('/api/tasks').json()}
     assert 'Fictional team task' in screen_titles and 'Fictional private task' not in screen_titles
+    for row in admin.get('/api/tasks').json():
+        if row['title'] in ('Fictional team task', 'Fictional private task'):
+            response = write(admin, 'post', f"/api/tasks/{row['id']}/comments", {'body': row['title'] + ' comment'})
+            assert response.status_code == 200
     user_id = staff.get('/api/auth/me').json()['user']['id']
     with SessionLocal() as db:
         user = db.get(User, user_id)
         answer = chat_actions_ops.handle_projects_and_tasks(db, user, 'tasks')['text']
         lookup, _ = chat_query.query(db, user, {'type': 'system.task', 'fields': ['title']})
+        from studioos.chat_converse import records_for
+        prompt_records = records_for(db, user, set())
+        comments, _ = chat_query.query(db, user, {'type': 'system.task_comment', 'fields': ['note']})
     assert 'Fictional team task' in answer
     assert 'Fictional private task' not in answer
     assert lookup['matched'] == 1
     assert 'Fictional team task' in str(lookup)
     assert 'Fictional private task' not in str(lookup)
+    assert 'Fictional team task' in str(prompt_records)
+    assert 'Fictional private task' not in str(prompt_records)
+    assert 'Fictional team task comment' in str(comments)
+    assert 'Fictional private task comment' not in str(comments)
 
 
 def test_governed_tasks_do_not_expose_another_users_private_personal_task(admin):
@@ -177,6 +188,14 @@ def test_unbilled_expenses_do_not_treat_all_expenses_as_unbilled():
     result = handle_sales_unbilled_expenses(FakeDB(), SimpleNamespace(role='admin'))
     assert 'client' in result['text'].lower()
     assert result['links'][0]['view'] == 'sales'
+
+
+def test_bills_due_without_company_links_to_accounting_setup(monkeypatch):
+    from studioos import chat_actions_finance
+    monkeypatch.setattr(chat_actions_finance, '_first_entity', lambda db: None)
+    result = run_ai_action(None, SimpleNamespace(role='admin'), 'books_bills_due', {}, 1)
+    assert 'no company' in result['text'].lower()
+    assert result['links'][0]['view'] == 'ledger'
 
 
 def test_unknown_finance_report_is_not_silently_treated_as_profit_and_loss(monkeypatch):

@@ -103,7 +103,8 @@ def handle_bills_due(db, user, *, week_only: bool = False, calendar_week: bool =
         return _no('viewing bills due')
     ent = _first_entity(db)
     if ent is None:
-        return _reply('No company is set up in Books yet.')
+        return _reply('No company is set up for accounting yet. Open Ledger & setup to set one up.',
+                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
     from .books_routes import bills_due
     data = bills_due(user=user, db=db)
     overdue = data.get('overdue') or []

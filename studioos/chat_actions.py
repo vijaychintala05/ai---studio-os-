@@ -987,11 +987,13 @@ def is_action_message(message: str) -> bool:
         return True
     from .chat_capabilities import ambiguous_report_request, parse_report_request
     from .chat_gaps import GAP_QUESTION
-    from .chat_app_help import VENDOR_QUESTION, report_location_request
+    from .chat_app_help import CREATE_LOCATION, VENDOR_QUESTION, report_location_request
     from .chat_query import largest_supplier_request
     if largest_supplier_request(msg):
         return True
     if VENDOR_QUESTION.fullmatch(msg):
+        return True
+    if CREATE_LOCATION.fullmatch(msg):
         return True
     if report_location_request(msg):
         return True
@@ -1023,9 +1025,12 @@ def chat_action_reply(db, user, message: str, source_id: int):
     if ops_read:
         key = 'project_budget_and_rates' if ops_read['kind'].casefold() == 'project budget' else 'time_workload_read'
         return run_ai_action(db, user, key, {}, source_id)
-    from .chat_app_help import VENDOR_QUESTION, vendor_reply, report_location
+    from .chat_app_help import VENDOR_QUESTION, create_location, vendor_reply, report_location
     if VENDOR_QUESTION.fullmatch(msg):
         return vendor_reply(user)
+    creation = create_location(msg, user)
+    if creation:
+        return creation
     location = report_location(msg, user)
     if location:
         return location

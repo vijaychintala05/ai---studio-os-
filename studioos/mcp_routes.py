@@ -612,13 +612,19 @@ PROJECT_ARG = {'type': 'string', 'description': 'Project name as used in StudioO
 
 
 def t_app_help(db, user, args):
-    from .chat_app_help import capabilities, report_location, vendor_reply
+    from .chat_app_help import action_location, capabilities, create_location, report_location, vendor_reply
     from .chat_actions import legacy_for
     if (args.get('topic') or '').strip().casefold() in ('vendor', 'supplier', 'add vendor', 'add supplier'):
         answer = vendor_reply(user)
         return P.tool_result({'help': answer['text'], 'links': answer['links']}, answer['text'])
     topic = (args.get('topic') or '').strip()
+    location = create_location('where can I ' + topic, user) if topic else None
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
     location = report_location('where can I find ' + topic, user) if topic else None
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    location = action_location(topic, user)
     if location:
         return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
     rows = capabilities(user)
