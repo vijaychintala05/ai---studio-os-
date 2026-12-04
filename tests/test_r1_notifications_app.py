@@ -10,6 +10,7 @@ import pytest
 from studioos import notifications
 from studioos.db import NotificationEvent, NotificationRead, SessionLocal, User
 from studioos.security import hash_password
+from .conftest import write
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 PASSWORD = 'CobaltTest-Strong92!'
@@ -105,11 +106,11 @@ def test_money_in_a_title_is_refused_and_nothing_is_stored():
 
 
 def test_quiet_hours_are_per_person_and_validated(admin):
-    r = admin.put('/api/notifications/quiet-hours', json={'quiet_start': 24, 'quiet_end': 7})
+    r = write(admin, 'put', '/api/notifications/quiet-hours', {'quiet_start': 24, 'quiet_end': 7})
     assert r.status_code == 422
-    r = admin.put('/api/notifications/quiet-hours', json={'quiet_start': 7, 'quiet_end': 7})
+    r = write(admin, 'put', '/api/notifications/quiet-hours', {'quiet_start': 7, 'quiet_end': 7})
     assert r.status_code == 400
-    r = admin.put('/api/notifications/quiet-hours', json={'quiet_start': 23, 'quiet_end': 6})
+    r = write(admin, 'put', '/api/notifications/quiet-hours', {'quiet_start': 23, 'quiet_end': 6})
     assert r.status_code == 200
     assert admin.get('/api/notifications/quiet-hours').json() == {'quiet_start': 23, 'quiet_end': 6}
 
@@ -117,11 +118,12 @@ def test_quiet_hours_are_per_person_and_validated(admin):
 def test_api_inbox_and_read_for_the_signed_in_person(client):
     with SessionLocal() as db:
         u = make_user(db, 'fictional_api', role='staff')
-        notifications.send(db, [u.id], kind='test', urgency='needs_action', title='Task due today', link='/tasks/1', at=ist(11))
+        due_now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+        notifications.send(db, [u.id], kind='test', urgency='urgent', title='Task due today', link='/tasks/1', at=due_now)
         db.commit()
     login(client, 'fictional_api')
     mine = client.get('/api/notifications/mine').json()
     assert mine['unread'] == 1 and mine['items'][0]['title'] == 'Task due today'
     event_id = mine['items'][0]['id']
-    assert client.post(f'/api/notifications/{event_id}/read').status_code == 200
+    assert write(client, 'post', f'/api/notifications/{event_id}/read').status_code == 200
     assert client.get('/api/notifications/mine').json()['unread'] == 0
