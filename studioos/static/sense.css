@@ -449,3 +449,7 @@ select.form-input{padding-top:6px;padding-bottom:6px;line-height:1.35}
 .toasts {
   bottom: 84px;
 }
+@media (pointer:coarse){
+  .section-subtab,.sense-filter-pill,.w-tab,.tp-filter-toggle,.fb-check{min-height:44px}
+  .tp-filter-select{height:44px;line-height:42px}
+}
