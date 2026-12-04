@@ -19,7 +19,7 @@ async function ckCopyText(value) {
   ta.select();
   const ok = document.execCommand && document.execCommand('copy');
   ta.remove();
-  if (!ok) throw new Error('Copy failed. Please select and copy the text manually.');
+  if (!ok) throw new Error('Copy did not work. Select the text and copy it yourself.');
 }
 
 function connectorList() {

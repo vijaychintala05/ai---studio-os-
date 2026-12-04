@@ -622,8 +622,8 @@ function humanFlag(f) {
   if (/unusually_high_amount/i.test(s)) return 'This amount is unusually high for this kind of entry.';
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
-  if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Please check the interpreted date above.';
-  if (/low[_ ]confidence/i.test(s)) return 'The AI was not sure about this one. Please check the values.';
+  if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Check the date above.';
+  if (/low[_ ]confidence/i.test(s)) return 'The AI is not sure about this one. Check the values.';
   return s.replace(/_/g, ' ');
 }
 function cxFieldInput(item, f, id) {

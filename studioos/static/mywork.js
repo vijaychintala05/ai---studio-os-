@@ -115,14 +115,13 @@ async function mwLoadBrief(refresh = false) {
 function mwBriefCard(brief, opts = {}) {
   if (!brief) return '';
   const lines = (brief.lines || []).map(l =>
-    `<li><span>• ${esc(l.text)}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
+    `<li><span>${esc(l.text)}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
   ).join('');
   const planActive = state.mywork.view === 'plan';
   const actions = opts.compact
     ? `<button type="button" class="btn btn-primary btn-sm" data-mw-go="mywork">Open My work</button>`
     : `<button type="button" class="btn ${planActive ? 'btn-primary' : 'btn-secondary'} btn-sm" data-mw="toggle-plan">${planActive ? 'Back to list' : 'Plan my day'}</button>` +
-      `<button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Refresh</button>` +
-      `<button type="button" class="btn btn-accent btn-sm" data-mw-ask="What are my top priorities today based on my work list?">Ask AI</button>`;
+      `<button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Refresh</button>`;
   return `<section class="mw-brief" aria-label="Your daily brief">
     <div class="mw-brief-head">
       <div>
@@ -139,17 +138,19 @@ function mwBriefCard(brief, opts = {}) {
 function mwRow(item) {
   const typeLabel = MW_TYPE_LABELS[item.work_type] || item.work_type;
   const statusLabel = MW_STATUS_LABEL[item.status] || item.status;
+  const edge = item.overdue ? 'mw-row--overdue'
+    : (item.status === 'blocked' || item.status === 'waiting') ? 'mw-row--blocked' : '';
   const badges = [
-    item.overdue ? pill('Overdue', 'critical') : '',
     pill(typeLabel, 'gray'),
     item.priority === 'critical' || item.priority === 'high' ? pill(item.priority, MW_PRIO_TONE[item.priority] || '') : '',
     item.status !== 'open' ? pill(statusLabel, item.status === 'blocked' || item.status === 'waiting' ? 'warn' : item.status === 'done' ? 'good' : '') : '',
   ].filter(Boolean).join(' ');
   const due = item.due_date ? `Due ${esc(item.due_date)}` : 'No due date';
+  const overdue = item.overdue ? `<span class="mw-row-overdue">Overdue</span>` : '';
   const blocking = item.dependency?.blocking?.length
     ? `<span class="mw-row-impact">Blocking ${Number(item.dependency.blocking.length)}</span>` : '';
   const waiting = item.waiting_on ? `<span>Waiting on ${esc(item.waiting_on)}</span>` : '';
-  return `<button type="button" class="mw-row" data-mw-open="${esc(item.id)}">
+  return `<button type="button" class="mw-row ${edge}" data-mw-open="${esc(item.id)}">
     <div class="mw-row-top">
       <span class="mw-row-title">${esc(item.title)}</span>
       <span class="mw-row-meta">${badges}</span>
@@ -157,13 +158,13 @@ function mwRow(item) {
     <div class="mw-row-foot">
       <span class="mw-row-meta">
         <span>${esc(item.project_name || 'Personal')}</span>
-        <span>·</span>
         <span>${due}</span>
-        ${item.impact ? `<span>·</span><span class="mw-row-impact">${esc(item.impact)}</span>` : ''}
-        ${blocking ? `<span>·</span>${blocking}` : ''}
-        ${waiting ? `<span>·</span>${waiting}` : ''}
+        ${overdue}
+        ${item.impact ? `<span class="mw-row-impact">${esc(item.impact)}</span>` : ''}
+        ${blocking}
+        ${waiting}
       </span>
-      <span class="mw-row-next">${esc(item.next_action)} →</span>
+      <span class="mw-row-next">${esc(item.next_action)}</span>
     </div>
   </button>`;
 }
@@ -273,7 +274,7 @@ function myworkView() {
     ? mwPlanView(d.plan)
     : (items.length
         ? `<div class="mw-list">${items.map(mwRow).join('')}</div>`
-        : empty('☑', 'Nothing here', 'No work items match this section and filter.'));
+        : empty('☑', 'No matching work', 'No work items match this section and filter.'));
 
   return head('My work', sub) +
     mwBriefCard(d.brief) +

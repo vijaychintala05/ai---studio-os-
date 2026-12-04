@@ -25,8 +25,8 @@
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (!r.ok) {
           var detail = data && data.detail;
-          if (Array.isArray(detail)) detail = 'Please check what you typed and try again.';
-          var e = new Error(detail || 'Something went wrong. Please try again.');
+          if (Array.isArray(detail)) detail = 'Check what you typed and try again.';
+          var e = new Error(detail || 'That did not work. Try again.');
           e.status = r.status;
           throw e;
         }
@@ -42,7 +42,7 @@
     n.hidden = !text;
   }
   function fail(e, id) {
-    if (e && e.status === 401 && $('main') && !$('main').hidden) { toLogin('Please sign in again.'); return; }
+    if (e && e.status === 401 && $('main') && !$('main').hidden) { toLogin('Your session ended. Sign in again.'); return; }
     say(id, e && e.message ? e.message : 'Something went wrong.');
   }
   function when(iso) { try { return new Date(iso).toLocaleString(); } catch (e) { return ''; } }
@@ -133,14 +133,14 @@
       api('/deliverables/' + item.id + '/decision', 'POST', { decision: decision, comment: comment }).then(function () {
         loadFiles();
       }).catch(function (e) {
-        msg.textContent = e.status === 401 ? 'Please sign in again.' : e.message; msg.hidden = false;
-        if (e.status === 401) toLogin('Please sign in again.');
+        msg.textContent = e.status === 401 ? 'Your session ended. Sign in again.' : e.message; msg.hidden = false;
+        if (e.status === 401) toLogin('Your session ended. Sign in again.');
       }).then(function () { buttonsToLock.forEach(function (b) { b.disabled = false; }); });
     }
     approve.addEventListener('click', function () { if (a.state !== 'approved') submit('approved', '', [approve, change]); });
     change.addEventListener('click', function () { form.hidden = !form.hidden; if (!form.hidden) ta.focus(); });
     send.addEventListener('click', function () {
-      if (ta.value.trim().length < 3) { msg.textContent = 'Please say what you would like changed.'; msg.hidden = false; return; }
+      if (ta.value.trim().length < 3) { msg.textContent = 'Say what should change.'; msg.hidden = false; return; }
       submit('changes_requested', ta.value, [send, approve, change]);
     });
     buttons.appendChild(approve); buttons.appendChild(change);
@@ -262,7 +262,7 @@
       r.messages.forEach(addBubble);
       show('chat-empty', t.children.length === 0);
       if (initial || nearEnd) window.requestAnimationFrame(function () { t.scrollTop = t.scrollHeight; });
-    }).catch(function (e) { if (e.status === 401) toLogin('Please sign in again.'); });
+    }).catch(function (e) { if (e.status === 401) toLogin('Your session ended. Sign in again.'); });
   }
   $('chat-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
