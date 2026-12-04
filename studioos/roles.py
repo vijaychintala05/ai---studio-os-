@@ -28,6 +28,7 @@ TASK_SCREEN_ROLES = (*WORK_ROLES, 'viewer')              # roles whose navigatio
 CHAT_ROLES = WORK_ROLES                                  # project chat
 PHOTO_ROLES = WORK_ROLES                                 # snag photos
 PORTAL_STAFF_ROLES = ('admin', 'manager', 'architect')   # speak to a client for the studio
+CLIENT_LINK_ROLES = ('admin', 'manager')                 # see a project's portal people and make their one-time sign-in link (a manager: only on projects they can see)
 STAFF_WRITE_ROLES = ('accounts', 'admin', 'architect', 'manager', 'site_engineer')
 VIEW_PROPOSER_ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')
 

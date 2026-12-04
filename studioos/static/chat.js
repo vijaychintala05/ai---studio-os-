@@ -119,14 +119,60 @@ function cxOpenDraft() {
 }
 function cxCanSend() { return !state.thinking && !state.voiceStatus && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
 
+/* Pure rule for whether to show the morning brief card in chat (tested with node). */
+function briefShouldShow(seenDate, today, hour, pref, role) {
+  if (!today || role === 'viewer') return false;
+  if (Number(hour) >= 12) return false;
+  if (seenDate && String(seenDate) === String(today)) return false;
+  if (pref && (pref.enabled === false || pref.snoozed === true)) return false;
+  return true;
+}
+
+function cxBriefSeenKey(today) {
+  return `studioos-brief-seen:${state.user?.username || 'user'}:${today}`;
+}
+
+function cxBriefSeenDate(today) {
+  try { return localStorage.getItem(cxBriefSeenKey(today)) || ''; } catch (_) { return ''; }
+}
+
+function cxMarkBriefSeen(today) {
+  if (!today) return;
+  try { localStorage.setItem(cxBriefSeenKey(today), String(today)); } catch (_) {}
+}
+
+function cxBrief() {
+  const b = state.myworkBrief;
+  if (!b || !state.user) return '';
+  const pref = (state.chatAlerts?.preferences || []).find(p => p.key === 'morning') || null;
+  if (!briefShouldShow(cxBriefSeenDate(b.date), b.date, b.hour, pref, state.user.role)) return '';
+  const lines = (b.lines || []).map(l => `<li>• ${esc(l.text)}</li>`).join('');
+  return `<section class="cx-brief-card" aria-label="Morning brief">
+    <div class="cx-brief-head">
+      <div>
+        <h2 class="mw-brief-title">${esc(b.greeting || '')}</h2>
+        <p class="mw-brief-headline">${esc(b.headline || '')}</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="cx-brief-close" data-date="${esc(b.date)}" aria-label="Dismiss morning brief" title="Dismiss morning brief">✕</button>
+    </div>
+    ${lines ? `<ul class="mw-brief-lines">${lines}</ul>` : ''}
+    ${b.written_by === 'ai' ? '<div class="mw-brief-ai-note">Written by AI from your work list</div>' : ''}
+    <div class="cx-brief-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-action="cx-brief-open-mywork" data-date="${esc(b.date)}">Open My work</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cx-brief-close" data-date="${esc(b.date)}">Got it</button>
+    </div>
+  </section>`;
+}
+
 /* ------------------------------------------------------------------ view */
 function assistant() {
   const msgs = state.messages;
   const lastCardIndex = {};
   msgs.forEach((m, i) => { if (m.card?.id) lastCardIndex[m.card.id] = i; });
+  const morningCard = cxBrief();
   const body = msgs.length
-    ? msgs.map((m, i) => (m.afterSaving && !msgs[i - 1]?.afterSaving ? '<div class="cx-divider"><span>After saving</span></div>' : '') + cxMessage(m, i, lastCardIndex)).join('') + (state.thinking ? cxThinking() : '')
-    : cxWelcome();
+    ? morningCard + msgs.map((m, i) => (m.afterSaving && !msgs[i - 1]?.afterSaving ? '<div class="cx-divider"><span>After saving</span></div>' : '') + cxMessage(m, i, lastCardIndex)).join('') + (state.thinking ? cxThinking() : '')
+    : (morningCard ? morningCard + cxWelcome(true) : cxWelcome(false));
   const scopeBar = state.scope?.project_id
     ? `<div class="cx-scope-bar"${state.historyOpen ? ' inert' : ''}><span>Project context: <strong>${esc(state.scope.name)}</strong></span><button type="button" class="cx-link" data-action="cx-clear-scope">Clear</button></div>`
     : '';
@@ -170,10 +216,9 @@ function cxAlerts() {
   </aside>`;
 }
 
-function cxWelcome() {
+function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
-  return `<div class="cx-welcome"><div class="cx-mark">✦</div>
-    <h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">✦</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
     <p>${isViewer ? 'Ask about the projects and tasks you can see. Your role has read-only access.' : "Tell me what happened, ask about a project, or attach a bill or photo. I'll draft it; nothing is saved until it's approved."}</p>
     ${cxReminders()}
     <div class="cx-chips">${cxSamplesForRole().map(s => `<button class="cx-chip" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}">${esc(s.label)}</button>`).join('')}</div></div>`;
@@ -1473,13 +1518,15 @@ refresh = async function () {
   await _refresh();
   if (state.user && !state.mustSetup2fa) {
     const session = state.session;
-    const [waiting, recordTypes, alerts] = await Promise.allSettled([
+    const [waiting, recordTypes, alerts, brief] = await Promise.allSettled([
       api('/api/waiting'), api('/api/record-types'), api('/api/chat/alerts'),
+      state.user.role === 'viewer' ? Promise.resolve(null) : api('/api/my-work/brief'),
     ]);
     if (state.session !== session) return;
     if (waiting.status === 'fulfilled') state.waiting = waiting.value;
     if (recordTypes.status === 'fulfilled') state.recordTypes = recordTypes.value;
     if (alerts.status === 'fulfilled') state.chatAlerts = alerts.value;
+    if (brief.status === 'fulfilled' && brief.value) state.myworkBrief = brief.value;
     if (state.view !== 'assistant' || !state.messages.length) render();
   }
   await restoreConversation();
@@ -1487,6 +1534,18 @@ refresh = async function () {
 
 document.addEventListener('click', e => {
   if (e.target.closest('#navLogout')) signOut();
+  const briefClose = e.target.closest('[data-action="cx-brief-close"]');
+  if (briefClose) {
+    cxMarkBriefSeen(briefClose.dataset.date);
+    render();
+    return;
+  }
+  const briefOpen = e.target.closest('[data-action="cx-brief-open-mywork"]');
+  if (briefOpen) {
+    cxMarkBriefSeen(briefOpen.dataset.date);
+    state.mywork.data = null;
+    switchView('mywork');
+  }
 });
 
 document.addEventListener('keydown', event => {

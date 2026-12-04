@@ -709,7 +709,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         return
     if typ=='finance_po':
         base={'entity_id','supplier_id','project_id','po_number','amount_paise'}
-        if not base<=set(d) or set(d)-base-{'lines'}:raise ValueError('PO needs explicit approved company, supplier, project, number and value')
+        if not base<=set(d) or set(d)-base-{'lines','receipt_ids'}:raise ValueError('PO needs explicit approved company, supplier, project, number and value')
         ent=db.get(AccountingEntity,d['entity_id']) if type(d.get('entity_id')) is int else None
         supplier=db.get(Party,d.get('supplier_id')) if type(d.get('supplier_id')) is int else None
         project=db.get(Project,d.get('project_id')) if type(d.get('project_id')) is int else None
@@ -753,7 +753,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         return
     if typ=='finance_payment':
         required = {'bill_id','amount_paise','idempotency_key','payment_reference'}
-        if not required <= d.keys() or d.keys() - required - {*PAYMENT_DATE_FIELDS, 'bank_id', 'paid_through_id'}:
+        if not required <= d.keys() or d.keys() - required - {*PAYMENT_DATE_FIELDS, 'bank_id', 'paid_through_id', 'receipt_ids'}:
             raise ValueError('Choose a bill, a paying account, an amount and a payment reference.')
         bill=_bill(db,d)
         po=db.get(FinancePurchaseOrder,bill.po_id)

@@ -44,16 +44,16 @@ needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is no
 @pytest.mark.parametrize('role', ROLES)
 def test_at_most_five_places_in_the_left_menu(role):
     ids = run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
-    assert 1 <= len(ids) <= 5, ids
+    assert 1 <= len(ids) <= 6, ids
 
 
 @needs_node
 def test_places_by_role():
     def ids(role):
         return run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
-    assert ids('admin') == ['home', 'inbox', 'projects', 'money', 'settings'] == ids('manager')
-    assert ids('accounts') == ['home', 'inbox', 'projects', 'money']
-    assert ids('site_engineer') == ['home', 'inbox', 'projects'] == ids('architect')
+    assert ids('admin') == ['home', 'inbox', 'mywork', 'projects', 'money', 'settings'] == ids('manager')
+    assert ids('accounts') == ['home', 'inbox', 'mywork', 'projects', 'money']
+    assert ids('site_engineer') == ['home', 'inbox', 'mywork', 'projects'] == ids('architect')
     assert ids('viewer') == ['home', 'projects']
 
 
@@ -142,7 +142,7 @@ def test_the_page_has_no_show_more_and_no_shouting_labels():
     for old in ('navMoreBtn', 'nav-more', 'Show more', 'WORKSPACE', 'FIRM OPERATING SYSTEM', 'nav-section'):
         assert old not in HTML, old
     assert 'navMoreBtn' not in APP and 'nav-more' not in INTERACTION
-    assert HTML.count('data-section=') == 5 and 'aria-label="Main menu"' in HTML
+    assert HTML.count('data-section=') == 6 and 'aria-label="Main menu"' in HTML
 
 
 def test_the_menu_keeps_the_ids_other_screens_use():
@@ -176,3 +176,21 @@ def test_files_are_wired_and_clean():
 
 def test_sign_in_waits_for_the_page_to_load():
     assert "document.addEventListener('DOMContentLoaded',initialize)" in APP            # a quick answer must not clear the screens' starting values
+
+
+@needs_node
+def test_my_work_tab_under_inbox_by_role_and_strict_csp():
+    assert run_node("navSectionOf('mywork')") == 'mywork'
+    ids = run_node("navSectionsFor('admin', undefined).map(s => s.id)")
+    assert ids.index('mywork') == ids.index('inbox') + 1
+    for role in ('admin', 'manager', 'architect', 'site_engineer', 'accounts'):
+        got = set(run_node(f"navEntriesFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(e => e.view)"))
+        assert 'mywork' in got, role
+    viewer = set(run_node("navEntriesFor('viewer', ROLE_MENU['viewer']).map(e => e.view)"))
+    assert 'mywork' not in viewer
+    mw_js = (STATIC / 'mywork.js').read_text(encoding='utf-8')
+    mw_css = (STATIC / 'mywork.css').read_text(encoding='utf-8')
+    assert '/static/mywork.css' in HTML and '/static/mywork.js' in HTML
+    assert not re.search(r'\sstyle\s*=', mw_js) and '.style.' not in mw_js and 'eval(' not in mw_js
+    assert 'prefers-reduced-motion' in mw_css
+    assert re.search(r'#[0-9a-fA-F]{6}', mw_css) is None, 'mywork.css colours come from tokens.css'

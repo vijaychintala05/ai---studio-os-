@@ -70,6 +70,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/settings/pdf-branding(/preview\.pdf)?$', LINK, 'pdflook'),
     (r'^GET /api/work-mgmt/(options|milestones|drawings|rfis|tasks)$', READY, 'work_hub'),
     (r'^\w+ /api/work-mgmt(/.*)?$', LINK, 'workmgmt'),
+    (r'^GET /api/my-work(/.*)?$', LINK, 'mywork'),
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^\w+ /api/users.*$', LINK, 'team'),
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
@@ -77,6 +78,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/system/.*$', LINK, 'safety'),
     (r'^\w+ /api/auth/(2fa.*|change-password|passkeys.*|passkey/confirm/options)$', LINK, 'account'),
     (r'^POST /api/portal/\{project_id\}/contacts/\{contact_id\}/enrolment\-link$', LINK, 'projects'),   # a one-time client sign-in link
+    (r'^GET /api/portal/\{project_id\}$', LINK, 'projects'),   # who can sign in to a project's portal: the owner and managers; chat only opens the screen
     (r'^\w+ /api/agents.*$', LINK, 'agents'),
     (r'^GET /api/export$', LINK, 'settings'),
 
@@ -89,6 +91,9 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^(GET|POST) /api/auth/(setup|forgot-password)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^GET /api/auth/me$', NEVER, 'The app reads this itself on load.'),
     (r'^POST /api/auth/enrol/(info|options|verify)$', NEVER, 'Used on the one-time sign-in link page, before anyone is signed in.'),
+    (r'^GET /api/notifications/mine$', NEVER, 'Alerts are read on the Inbox screen; chat does not list or mark them.'),
+    (r'^POST /api/notifications/\{event_id\}/read$', NEVER, 'Marking an alert read is a tap on the Inbox screen.'),
+    (r'^(GET|PUT) /api/notifications/quiet-hours$', NEVER, 'Quiet hours are set on the Settings screen, not in chat.'),
     (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),
     (r'^POST /api/views/classify$', NEVER, 'Used by the chat screen to route a message.'),
