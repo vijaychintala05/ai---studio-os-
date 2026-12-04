@@ -8,9 +8,11 @@
     "POST /api/costs/{cost_id}/reject": "Retired tracker compatibility response. Review new expenses through Books change requests.",
     "POST /api/finance-ledger/legacy-expenses/{entity_id}/preview": "Retired tracker migration bridge. The page was removed at the Books cutover.",
     "POST /api/intake/whatsapp": "The WhatsApp provider calls this webhook directly.",
+    "POST /api/notifications/{event_id}/read": "v0.31 R1: the Inbox screen that marks alerts read comes with the web push slice (R2).",
     "POST /api/payments": "Retired tracker compatibility response. Record payments in Books.",
     "POST /api/payments/{payment_id}/approve": "Retired tracker compatibility response. Review payments through Books change requests.",
     "POST /api/payments/{payment_id}/reject": "Retired tracker compatibility response. Review payments through Books change requests.",
-    "POST /api/payments/{payment_id}/reverse": "Retired tracker compatibility response. Reverse payments in Books."
+    "POST /api/payments/{payment_id}/reverse": "Retired tracker compatibility response. Reverse payments in Books.",
+    "PUT /api/notifications/quiet-hours": "v0.31 R1: the quiet hours setting in Settings comes with the web push slice (R2)."
   }
 }
