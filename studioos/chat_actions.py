@@ -20,7 +20,8 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from .access import can_access_project, visible_project_ids
-from .bookkeeping_share import _rs, compose_message, share_block
+from .bookkeeping_share import compose_message, share_block
+from .money_format import inr_with_paise as _rs
 from .chart_of_accounts import local_today
 from .db import (
     AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder,
@@ -28,7 +29,7 @@ from .db import (
 )
 from .finance_text import read_entry
 from .project_links import CLIENT_KINDS
-from .security import FINANCE_WRITE
+from .security import FINANCE_READ, FINANCE_WRITE
 
 from .roles import AMOUNT_ROLES
 from .roles import ADMIN_ONLY
@@ -93,7 +94,7 @@ ACTIONS = (
      'about': 'Shows recorded expenses and accounting totals for a project you can access.'},
     {'key': 'books_journal_or_transfer_draft', 'label': 'Draft a Books entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval.'},
-    {'key': 'books_ledger_query', 'label': 'Ledger and contact lookup', 'kind': 'read', 'roles': None,
+    {'key': 'books_ledger_query', 'label': 'Ledger and contact lookup', 'kind': 'read', 'roles': FINANCE_READ,
      'about': 'Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role.'},
     {'key': 'books_ledger_draft', 'label': 'Draft a ledger or bank reconciliation entry', 'kind': 'draft', 'roles': None,
      'about': 'Drafts a finance-ledger proposal or bank reconciliation match for approval.'},
@@ -112,7 +113,7 @@ ACTIONS = (
      'about': 'Checks period-close readiness, active period locks, and configured GST/TDS tax rules.'},
     {'key': 'period_and_tax_draft', 'label': 'Propose a period lock or tax rule change', 'kind': 'draft', 'roles': ('admin', 'accounts'),
      'about': 'Drafts a period close/lock or tax-rule change for approval.'},
-    {'key': 'ledger_reports', 'label': 'Ledger reports and integrity', 'kind': 'read', 'roles': None,
+    {'key': 'ledger_reports', 'label': 'Ledger reports and integrity', 'kind': 'read', 'roles': FINANCE_READ,
      'about': 'Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role.'},
     # ---- Package 5: Projects & work ----
     {'key': 'projects_and_tasks_read', 'label': 'Projects, tasks, time and site work', 'kind': 'read', 'roles': None,
@@ -283,6 +284,22 @@ def actions_for(user) -> list[dict]:
         if a['roles'] is not None and (user is None or user.role not in a['roles']):
             continue
         entry = {'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about'], 'example': EXAMPLES.get(a['key'], '')}
+        if a['key'] in ('books_ledger_query', 'ledger_reports', 'project_budget_and_rates', 'time_workload_read'):
+            entry['example'] = ''
+        if a['key'] in ('books_ledger_query', 'ledger_reports'):
+            from .chat_capabilities import action_fields
+            entry['fields'] = action_fields(a['key'], user.role)
+        if a['key'] == 'books_reports':
+            from .chat_capabilities import CAPABILITIES
+            entry['report_capabilities'] = [
+                {'report': report, 'status': capability['status'], 'fields': capability['fields'],
+                 'examples': capability['examples']}
+                for (action, report), capability in CAPABILITIES.items()
+                if action == a['key'] and user.role in capability['roles']]
+        if a['key'] == 'project_budget_and_rates':
+            entry['fields'] = [{'name': 'project'}, {'name': 'report'}]
+        if a['key'] == 'time_workload_read':
+            entry['fields'] = [{'name': 'assignee'}, {'name': 'due_date'}]
         if a['kind'] == 'draft' and a['key'] in _DRAFT_MODELS:
             entry['fields'] = action_fields_schema(_load_draft_model(a['key']))
         operations = schemas(a['key'], user, action_fields_schema)
@@ -695,14 +712,16 @@ def secret_reply(user, message: str) -> dict | None:
 
 def _capabilities(db, user) -> dict:
     mine = actions_for(user)
-    groups = {'read': 'Look things up or open them', 'draft': 'Draft for approval (nothing is saved until it is approved)',
+    groups = {'read': 'Things you can ask about', 'draft': 'Requests about changes',
               'screen': 'Open a screen for you'}
-    lines = [f'Here is what I can do for you as {user.role.replace("_", " ")}:']
+    lines = [f'Here are topics you can ask about as {user.role.replace("_", " ")}. '
+             'Some requests can be answered or drafted here; others open a page. '
+             'Changes must be approved before they are saved.']
     for kind, title in groups.items():
         rows = [a for a in mine if a['kind'] == kind and a['key'] != 'capabilities']
         if rows:
             lines.append(f'\n{title}:')
-            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in rows]
+            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a.get('example') else '') for a in rows]
     older = legacy_for(user)
     if older:
         lines.append('\nAlso, in plain sentences: ' + ', '.join(x['label'].lower() for x in older) + '.')
@@ -876,9 +895,15 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
     key = str(action_key or '').strip()
     action = next((a for a in ACTIONS if a['key'] == key), None)
     if action is None:
-        return _reply('I cannot run that action. Ask "what can you do" to see what is available for your role.')
+        result = _reply('I cannot run that action. Ask "what can you do" to see what is available for your role.')
+        result['gap'] = {'reason': 'unsupported', 'action': 'unknown', 'report': 'unknown'}
+        return result
+    if fields is not None and not isinstance(fields, dict):
+        return _reply('I could not understand the details. Please try asking again.')
     if not _may(user, key):
-        return _no(action['label'].lower())
+        result = _no(action['label'].lower())
+        result['gap'] = {'reason': 'access_denied', 'action': key, 'report': (fields or {}).get('report')}
+        return result
     fields = dict(fields or {})
     from . import chat_structured_drafts as structured
 
@@ -919,8 +944,10 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
             if target.casefold() in (skey.casefold(), view.casefold(), label.casefold()):
                 if user.role not in roles:
                     return _reply(f'Only the Admin can open {label}. Ask the Admin to make that change.')
-                return _reply(f'{label} is changed on its own screen, not in chat, so nothing is changed here.',
-                              [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}])
+                result = _reply(f'{label} is changed on its own screen, not in chat, so nothing is changed here.',
+                                [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}])
+                result['gap'] = {'reason': 'page_only', 'action': key}
+                return result
         return _reply('I could not match that settings screen. Ask "what can you do" to see available screens.')
     from .chat_actions_finance import dispatch_finance_action
     fin = dispatch_finance_action(db, user, key, fields, source_id)
@@ -930,25 +957,48 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
     ops = dispatch_ops_action(db, user, key, fields, source_id)
     if ops is not None:
         return ops
-    return _reply(f'To use {action["label"]}, phrase it directly (for example: "{EXAMPLES.get(key, "")}").')
+    from .chat_screens import fallback
+    result = fallback(key, user)
+    result['gap'] = {'reason': 'unsupported', 'action': key, 'report': fields.get('report')}
+    return result
 
 
 SALES_SUMMARY_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\b.*\bsales summary\b', re.I)
 QUOTES_LIST_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|what are)\b.*\b(?:quotations?|quotes?)\b', re.I)
-BILLS_DUE_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|what)\b.*\bbills? due\b', re.I)
+BILLS_DUE_Q = re.compile(r'^\s*(?:please\s+)?(?:(?:show|list|what(?: are)?)\s+)?(?:the\s+)?bills? due(?:\s+(?:this week|next seven days|next 7 days))?\s*[?.!]*\s*$', re.I)
 MY_PETTY_CASH_Q = re.compile(r'^\s*(?:please\s+)?(?:show|what(?:\'s| is))\b.*\b(?:my petty cash|company owes me|my reimbursements?)\b', re.I)
-PNL_OR_TB_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\b.*\b(?P<kind>profit and loss|p&l|trial balance|balance sheet|gstr-?[13]b?|tds register)\b', re.I)
+PNL_OR_TB_Q = re.compile(r'^\s*(?:please\s+)?(?:show|give|what is)\s+(?:me\s+)?(?:the\s+)?(?P<kind>profit and loss|p&l|balance sheet|gstr-?[13]b?|tds register)(?:\s+for\s+(?P<company>[^?.!]{1,150}))?\s*[?.!]*\s*$', re.I)
 PERIOD_TAX_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list|check)\b.*\b(?:period locks?|tax rules?)\b', re.I)
 MY_PROJECTS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy projects\b', re.I)
 MY_TASKS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\bmy open tasks\b', re.I)
 WAITING_APPROVALS_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\b(?:waiting change requests?|pending approvals?)\b', re.I)
 RECORD_TYPES_Q = re.compile(r'^\s*(?:please\s+)?(?:show|list)\b.*\brecord types\b', re.I)
+OPS_READ_Q = re.compile(r'^\s*(?:please\s+)?(?:show|check)\s+(?:the\s+)?(?P<kind>project budget|team workload)\s*[?.!]?\s*$', re.I)
 
 
 def is_action_message(message: str) -> bool:
     """True when the message has the shape of one of the actions above (no database, no access check).
     The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
     msg = message.strip()
+    from .chat_converse import smalltalk_reply
+    if smalltalk_reply(msg):
+        return True
+    if OPS_READ_Q.fullmatch(msg):
+        return True
+    from .chat_capabilities import ambiguous_report_request, parse_report_request
+    from .chat_gaps import GAP_QUESTION
+    from .chat_app_help import VENDOR_QUESTION, report_location_request
+    from .chat_query import largest_supplier_request
+    if largest_supplier_request(msg):
+        return True
+    if VENDOR_QUESTION.fullmatch(msg):
+        return True
+    if report_location_request(msg):
+        return True
+    if GAP_QUESTION.fullmatch(msg):
+        return True
+    if parse_report_request(msg) or ambiguous_report_request(msg):
+        return True
     if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
             or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)
             or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)
@@ -965,6 +1015,32 @@ def is_action_message(message: str) -> bool:
 def chat_action_reply(db, user, message: str, source_id: int):
     """None when the message is not one of these actions. Otherwise a reply dict {'text', 'links'} or a draft tuple."""
     msg = message.strip()
+    from .chat_converse import smalltalk_reply
+    smalltalk = smalltalk_reply(msg)
+    if smalltalk:
+        return _reply(smalltalk)
+    ops_read = OPS_READ_Q.fullmatch(msg)
+    if ops_read:
+        key = 'project_budget_and_rates' if ops_read['kind'].casefold() == 'project budget' else 'time_workload_read'
+        return run_ai_action(db, user, key, {}, source_id)
+    from .chat_app_help import VENDOR_QUESTION, vendor_reply, report_location
+    if VENDOR_QUESTION.fullmatch(msg):
+        return vendor_reply(user)
+    location = report_location(msg, user)
+    if location:
+        return location
+    from .chat_capabilities import CAPABILITIES, ambiguous_report_request, parse_report_request
+    ambiguous = ambiguous_report_request(msg)
+    if ambiguous:
+        capability = CAPABILITIES[ambiguous]
+        if user is None or user.role not in capability['roles']:
+            return _no('viewing the ledger')
+        choice = 'a bank' if ambiguous[1] == 'bank_book' else 'an account'
+        return _reply(f"Is that a company or {choice}? Ask 'show {capability['phrase']}' and I will ask for the details.",
+                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+    report_request = parse_report_request(msg)
+    if report_request:
+        return run_ai_action(db, user, report_request[0], report_request[1], source_id)
     if WHAT_CAN.match(msg):
         return _capabilities(db, user)
     m = OPEN_PDF.match(msg)
@@ -996,6 +1072,10 @@ def chat_action_reply(db, user, message: str, source_id: int):
     m = FIND_AMOUNT.match(msg)
     if m:
         return _find_amount(db, user, m)
+    if BILLS_DUE_Q.match(msg):
+        from .chat_actions_finance import handle_bills_due
+        this_week = bool(re.search(r'\bthis week\b', msg, re.I))
+        return handle_bills_due(db, user, week_only=this_week or bool(re.search(r'\bnext (?:seven|7) days\b', msg, re.I)), calendar_week=this_week)
     if WORK_Q.match(msg):
         return _work_hub(db, user, msg)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):
@@ -1008,15 +1088,15 @@ def chat_action_reply(db, user, message: str, source_id: int):
         return handle_sales_summary(db, user)
     if QUOTES_LIST_Q.match(msg):
         return handle_sales_quotes_list(db, user)
-    if BILLS_DUE_Q.match(msg):
-        return handle_bills_due(db, user)
     if MY_PETTY_CASH_Q.match(msg):
         return handle_my_petty_cash_and_claims(db, user)
     m = PNL_OR_TB_Q.match(msg)
     if m:
-        return handle_books_report(db, user, m.group('kind'))
+        return handle_books_report(db, user, m.group('kind'), m.group('company'))
     if PERIOD_TAX_Q.match(msg):
-        return handle_period_and_tax_read(db, user)
+        return handle_period_and_tax_read(db, user,
+                                          include_periods=bool(re.search(r'\bperiod locks?\b', msg, re.I)),
+                                          include_tax=bool(re.search(r'\btax rules?\b', msg, re.I)))
     from .chat_actions_ops import handle_projects_and_tasks, handle_record_types_read, handle_tickets_and_approvals
     if MY_PROJECTS_Q.match(msg):
         return handle_projects_and_tasks(db, user, 'projects')

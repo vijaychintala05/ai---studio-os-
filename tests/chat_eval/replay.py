@@ -12,6 +12,7 @@ from sqlalchemy import select
 from studioos import providers
 from studioos.db import ApprovalTicket, ApprovalTicketItem, Party, Project, SessionLocal, Task, init_db
 from studioos.main import app
+from studioos.roles import ALL_PROJECTS_ROLES
 from tests.conftest import approved_form, write
 
 VISIBLE = 'Fictional Lake House'
@@ -60,7 +61,7 @@ def fictional_app():
             ids[f'{name}_task'] = task_row['id']
         _require_ok(write(admin, 'post', '/api/settings/provider', {'provider': 'groq'}))
         people = {'admin': admin}
-        for role in ('viewer', 'architect'):
+        for role in ('viewer', 'architect', 'manager', 'accounts', 'site_engineer'):
             username = f'fictional_{role}'
             password = f'fictional-eval-{role}-only'
             user = _require_ok(write(admin, 'post', '/api/users', {
@@ -72,7 +73,7 @@ def fictional_app():
             people[role] = staff
             ids[f'{role}_user'] = user['id']
         _require_ok(write(admin, 'put', f'/api/projects/{ids["visible_project"]}/members', {
-            'user_ids': [ids['viewer_user'], ids['architect_user']],
+            'user_ids': [ids['viewer_user'], ids['architect_user'], ids['site_engineer_user']],
         }))
         yield people, ids
 
@@ -133,9 +134,9 @@ def _check_prompt(request, role, message):
         raise AssertionError('a fictional client name reached the provider')
     if '7,50,000' in prompt or '750000' in prompt:
         raise AssertionError('an unmasked fictional budget reached the provider')
-    if role != 'admin' and (HIDDEN_TASK in prompt or HIDDEN in payload['messages'][0]['content']):
+    if role not in ALL_PROJECTS_ROLES and (HIDDEN_TASK in prompt or HIDDEN in payload['messages'][0]['content']):
         raise AssertionError('a restricted record reached the provider')
-    if role != 'admin' and HIDDEN not in message and HIDDEN in prompt:
+    if role not in ALL_PROJECTS_ROLES and HIDDEN not in message and HIDDEN in prompt:
         raise AssertionError('a restricted project reached the provider')
 
 
@@ -204,6 +205,6 @@ def evaluate(case, people, ids, *, live=False):
         text = reply.get('reply', '').casefold()
         if any(word.casefold() in text for word in turn.get('forbidden', [])):
             issues.append('reply exposed restricted text')
-        if role != 'admin' and (HIDDEN_TASK.casefold() in text or CLIENTS[1].casefold() in text):
+        if role not in ALL_PROJECTS_ROLES and (HIDDEN_TASK.casefold() in text or CLIENTS[1].casefold() in text):
             issues.append('reply exposed a restricted record')
         yield turn['expected'], actual, issues

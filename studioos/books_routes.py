@@ -146,6 +146,30 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     return out
 
 
+def supplier_payment_rows(db, bills, limit, truncate=False):
+    """Posted payments for already-visible bills, shared by the party page and chat."""
+    bill_ids = [bill['id'] for bill in bills if not bill.get('direct_bill')]
+    direct_ids = [bill['id'] for bill in bills if bill.get('direct_bill')]
+    result = []
+    for model, ids in ((FinanceSupplierPayment, bill_ids), (FinanceSupplierCashPayment, bill_ids),
+                       (FinanceDirectBillPayment, direct_ids)):
+        for start in range(0, len(ids), 900):
+            statement = (select(model, AccountingEntity.name, _matched(model.journal_id))
+                         .join(GLJournal, GLJournal.id == model.journal_id)
+                         .join(AccountingEntity, AccountingEntity.id == GLJournal.entity_id)
+                         .where(model.bill_id.in_(ids[start:start + 900]), GLJournal.status == 'posted',
+                                ~_reversed(model.journal_id))
+                         .order_by(model.journal_id.desc()).limit(limit if truncate else limit + 1 - len(result)))
+            result.extend(db.execute(statement).all())
+            if not truncate and len(result) > limit:
+                raise ValueError('The lookup exceeds the record limit.')
+            if truncate and len(result) > limit:
+                result.sort(key=lambda row: row[0].journal_id, reverse=True)
+                del result[limit:]
+    result.sort(key=lambda row: row[0].journal_id, reverse=True)
+    return result[:limit] if truncate else result
+
+
 def ageing(rows):
     out = {k: 0 for k, _, _ in AGEING}
     for r in rows:
@@ -214,24 +238,11 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)
-        bill_ids = [bill['id'] for bill in rows if not bill.get('direct_bill')]
-        direct_bill_ids = [bill['id'] for bill in rows if bill.get('direct_bill')]
-        payment = FinanceSupplierPayment
-        cash = FinanceSupplierCashPayment
-        bank_payments = db.execute(select(payment, _matched()).where(
-            payment.bill_id.in_(bill_ids or [-1]), ~_reversed(payment.journal_id)
-        ).order_by(payment.journal_id.desc()).limit(20)).all()
-        cash_payments = db.scalars(select(cash).where(
-            cash.bill_id.in_(bill_ids or [-1]), ~_reversed(cash.journal_id)
-        ).order_by(cash.journal_id.desc()).limit(20)).all()
-        direct_payments = db.execute(select(FinanceDirectBillPayment, _matched(FinanceDirectBillPayment.journal_id)).where(
-            FinanceDirectBillPayment.bill_id.in_(direct_bill_ids or [-1]),
-            ~_reversed(FinanceDirectBillPayment.journal_id),
-        ).order_by(FinanceDirectBillPayment.journal_id.desc()).limit(20)).all()
-        pay = [(p, matched, 'bank') for p, matched in bank_payments]
-        pay.extend((p, False, 'cash') for p in cash_payments)
-        pay.extend((p, matched, 'bank' if p.bank_id else 'cash') for p, matched in direct_payments)
-        pay.sort(key=lambda row: row[0].journal_id or 0, reverse=True)
+        payment_rows = supplier_payment_rows(db, rows, limit=20, truncate=True)
+        pay = [(p, matched if not isinstance(p, FinanceSupplierCashPayment) else False,
+                'cash' if isinstance(p, FinanceSupplierCashPayment)
+                or (isinstance(p, FinanceDirectBillPayment) and not p.bank_id) else 'bank')
+               for p, _, matched in payment_rows]
         # Unallocated supplier advances (bank + cash, M2-4).
         unallocated = []
         for adv in db.scalars(select(FinanceSupplierAdvance).where(

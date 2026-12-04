@@ -5,6 +5,7 @@ Plan: CHAT_EVERYTHING_PLAN.md. Labels:
 - `link`   sensitive: chat only opens the screen (the detail is the screen's view name in the menu). Never changed from chat.
 - `later`  planned; the detail is the phase (2 to 7) of the plan that makes it chat-ready.
 - `never`  not for chat, with a one-line reason.
+- `unsupported`  an older action name grouped this route, but its handler does not implement the operation.
 
 `tests/test_chat_coverage.py` fails when a route has no label, when a label points at something that does not exist, when a
 `ready` action's roles differ from its route's roles, and when the number of `later` routes is not the number recorded in
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import re
 
-READY, LINK, LATER, NEVER = 'ready', 'link', 'later', 'never'
+READY, LINK, LATER, NEVER, UNSUPPORTED = 'ready', 'link', 'later', 'never', 'unsupported'
 
 # Older chat actions (the AI's intents in studioos/main.py). Their roles are not written here: the tests ask the real
 # authorize_intent() function who may use each one.
@@ -107,7 +108,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- ready: Package 2 (Sales) ----------------------------------------------------------------------------------
     (r'^GET /api/sales/(summary|options)$', READY, 'sales_summary'),
     (r'^GET /api/sales/quotes$', READY, 'sales_quotes_list'),
-    (r'^GET /api/sales/unbilled-expenses$', READY, 'sales_unbilled_expenses'),
+    (r'^GET /api/sales/unbilled-expenses$', LINK, 'sales'),
     (r'^GET /api/sales/clients/\{client_id\}/statement$', READY, 'open_client_statement'),
     (r'^POST /api/sales/quotes(/\{quote_id\}/accept)?$', READY, 'draft_sales_quote'),
     (r'^POST /api/sales/invoices$', READY, 'draft_sales_invoice'),
@@ -117,19 +118,22 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/(bills-due|home|banks/\{bank_id\}/brs)$', READY, 'books_bills_due'),
     (r'^GET /api/books/projects/\{project_id\}/accounting$', READY, 'books_project_accounting'),
     (r'^POST /api/books/(manual-journals|transfers|accounts(/update)?|account-budgets|recurring|bills/allocate|bank-unreconcile)$', READY, 'books_journal_or_transfer_draft'),
-    (r'^GET /api/books/parties/\{party_id\}$', READY, 'books_ledger_query'),
-    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|chart|entities|inventory/po|paid-through|reversals|staff-claims|text-entries)(/.*)?$', READY, 'books_ledger_query'),
+    (r'^GET /api/books/parties/\{party_id\}$', LINK, 'books'),
+    (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
+    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|text-entries)(/.*)?$', LINK, 'ledger'),
     (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),
     (r'^(GET /api/costs|(GET|POST) /api/payments)$', READY, 'costs_and_payments'),
     (r'^(POST /api/costs/\{cost_id\}/(approve|correct|reject)|PATCH /api/costs/\{cost_id\}/recognize|POST /api/payments/\{payment_id\}/(approve|reject|reverse))$', READY, 'cost_payment_review'),
     (r'^(GET /api/petty-cash/mine|POST /api/petty-cash/proposals|GET /api/reimbursements/mine)$', READY, 'my_petty_cash_and_claims'),
     (r'^POST /api/site-expenses$', READY, 'site_expense_draft'),
     # ---- ready: Package 4 (Reports & tax) --------------------------------------------------------------------------
-    (r'^GET /api/books/reports/(ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|pnl|project-profitability|tds-register|trial-balance)$', READY, 'books_reports'),
-    (r'^GET /api/period/(holds|tax-profiles)$', READY, 'books_reports'),
+    (r'^GET /api/books/reports/(pnl|trial-balance)$', READY, 'books_reports'),
+    (r'^GET /api/books/reports/(ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|tds-register)$', LINK, 'reports'),
+    (r'^GET /api/period/(holds|tax-profiles)$', LINK, 'reports'),
     (r'^GET /api/(period/(check|locks)|tax-rules(/resolve)?)$', READY, 'period_and_tax_read'),
     (r'^POST /api/(period|tax-rules)/propose$', READY, 'period_and_tax_draft'),
-    (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|payables|project-costs|trial-balance)(/.*)?$', READY, 'ledger_reports'),
+    (r'^GET /api/finance-ledger/(payables|trial-balance)/\{entity_id\}$', READY, 'ledger_reports'),
+    (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|project-costs)(/.*)?$', LINK, 'ledger'),
     # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
     (r'^POST /api/books/(tax/settings|bank-rules)$', LINK, 'books'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------
@@ -157,12 +161,62 @@ RULES: tuple[tuple[str, str, object], ...] = (
 
 _COMPILED = tuple((re.compile(pattern), label, detail) for pattern, label, detail in RULES)
 
+# Older rules grouped many unrelated endpoints under one action key. A key's
+# existence is not evidence that its handler performs every grouped operation.
+# Only the routes below are represented by those narrow handlers today.
+_NARROW_ACTION_ROUTES = {
+    'admin_ops_and_schema': frozenset(),
+    'approvals_manager_review': frozenset(),
+    'portal_staff_actions': frozenset(),
+    'project_and_work_manage': frozenset(),
+    'project_members_admin': frozenset(),
+    'records_and_views_read': frozenset({'GET /api/record-types'}),
+    'projects_and_tasks_read': frozenset({'GET /api/projects', 'GET /api/tasks'}),
+    'tickets_and_approvals_read': frozenset({'GET /api/tickets'}),
+    'project_budget_and_rates': frozenset({'GET /api/budgets/project/{project_id}/money', 'GET /api/time/rates'}),
+    'viewspecs_and_dashboards': frozenset(),
+    'time_and_status_propose': frozenset(),
+    'timer_and_work_propose': frozenset(),
+    'books_bills_due': frozenset({'GET /api/books/bills-due'}),
+    'sales_summary': frozenset({'GET /api/sales/summary'}),
+    'draft_sales_quote': frozenset(),
+    'draft_sales_invoice': frozenset(),
+    'draft_sales_credit_note': frozenset(),
+    'draft_sales_advance': frozenset(),
+    'books_journal_or_transfer_draft': frozenset(),
+    'books_ledger_draft': frozenset(),
+    'costs_and_payments': frozenset(),
+    'cost_payment_review': frozenset(),
+    'period_and_tax_draft': frozenset(),
+    'period_and_tax_read': frozenset({'GET /api/period/locks'}),
+}
+
+
+def capability_for_route(method: str, path: str):
+    """Return the exact report represented by a route, if one is registered."""
+    if method.upper() != 'GET':
+        return None
+    from .chat_capabilities import CAPABILITIES
+
+    return next((key for key, data in CAPABILITIES.items() if data['route'] == path), None)
+
 
 def classify(method: str, path: str) -> tuple[str, object] | None:
     """(label, detail) for one route and method, or None when no rule covers it."""
+    capability = capability_for_route(method, path)
+    if capability:
+        from .chat_capabilities import CAPABILITIES
+        data = CAPABILITIES[capability]
+        if data['status'] == 'chat':
+            return READY, capability[0]
+        if data['status'] == 'page':
+            return LINK, data['view']
+        return UNSUPPORTED, capability[0]
     key = f'{method.upper()} {path}'
     for pattern, label, detail in _COMPILED:
         if pattern.match(key):
+            if label == READY and detail in _NARROW_ACTION_ROUTES and key not in _NARROW_ACTION_ROUTES[detail]:
+                return UNSUPPORTED, detail
             return label, detail
     return None
 
@@ -174,7 +228,7 @@ def rules_matching(method: str, path: str) -> list[int]:
 
 def summarise(routes: list[tuple[str, str]]) -> dict:
     """Counts by label and by phase for a list of (method, path)."""
-    out = {READY: 0, LINK: 0, NEVER: 0, LATER: 0, 'unlabelled': 0, 'phases': {}}
+    out = {READY: 0, LINK: 0, NEVER: 0, LATER: 0, UNSUPPORTED: 0, 'unlabelled': 0, 'phases': {}}
     for method, path in routes:
         found = classify(method, path)
         if found is None:
@@ -197,10 +251,9 @@ def ontology_block(routes: list[tuple[str, str]]) -> str:
     lines = [START, '| Label | Routes | Meaning |', '| --- | --- | --- |',
              f'| `ready` | {n[READY]} | Chat can do it today. |',
              f'| `link` | {n[LINK]} | Sensitive screen: chat gives a link, never a change. |',
+             f'| `unsupported` | {n[UNSUPPORTED]} | This operation is not implemented as a chat answer or proposal. |',
              f'| `never` | {n[NEVER]} | Not for chat (sign-in, health, file transfer, the portal, and similar). |',
-             f'| `later` | {n[LATER]} | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |', '']
-    lines += ['| Phase | Area | Routes still to do |', '| --- | --- | --- |']
-    lines += [f'| {phase} | {PHASES[phase]} | {n["phases"].get(phase, 0)} |' for phase in sorted(PHASES)]
-    lines += ['', 'Every route has one label (`studioos/chat_coverage.py`); a test fails for a route with no label, and the number of '
-              '`later` routes can only go down.', END]
+             f'| `later` | {n[LATER]} | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |', '',
+             'The unsupported count includes older action groups that never implemented all the operations they named. '
+             'Report-specific status and inputs are in `studioos/chat_capabilities.py`.', END]
     return '\n'.join(lines)

@@ -16,6 +16,7 @@ from .privacy_mask import Masker, PH
 COMPACT_EVERY=12
 RECENT_WINDOW=6
 MEMORY_AGE = timedelta(hours=24)
+ACTION_SCOPE_MARK = '\nCHAT-ACTION-SCOPE: '
 MEMORY_REDACTIONS = {'CLIENT': '[client name]', 'EMAIL': '[email address]',
                      'PHONE': '[phone number]', 'AMOUNT': '[amount]'}
 
@@ -56,7 +57,7 @@ def maybe_compact(db,session):
     # A carefully bounded synopsis of actual utterances, no invented claims.
     statements=[]
     for m in messages[:-RECENT_WINDOW]:
-        if m.speaker == 'assistant' and SCOPE_MARKER in m.content:
+        if m.speaker == 'assistant' and (SCOPE_MARKER in m.content or ACTION_SCOPE_MARK in m.content):
             continue
         content=' '.join(m.content.split())[:180]
         if content:statements.append(f'[{m.speaker} #{m.id}] {content}')
@@ -84,7 +85,8 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
         latest=db.scalar(select(ContextSummary).where(ContextSummary.session_id==session.id)
                          .order_by(ContextSummary.id.desc()).limit(1))
         q=q.where((ChatMessage.speaker == 'user') |
-                  ((ChatMessage.speaker == 'assistant') & ~ChatMessage.content.contains(SCOPE_MARKER)))
+                  ((ChatMessage.speaker == 'assistant') & ~ChatMessage.content.contains(SCOPE_MARKER)
+                   & ~ChatMessage.content.contains(ACTION_SCOPE_MARK)))
     else:
         q=q.where(ChatMessage.speaker=='user', ChatMessage.memory_words.is_not(None))
     if exclude:q=q.where(ChatMessage.id.not_in(exclude))

@@ -170,6 +170,7 @@ def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(a
     text = ontology_prompt(ctx, lambda value: value)
     for action in ctx['chat_actions']:
         assert f'"key": "{action["key"]}"' in text, f'the AI would not see {action["key"]}'
+    assert 'trial_balance' in text and 'bank_book' in text
     receipt = next(a for a in ctx['chat_actions'] if a['key'] == 'record_client_receipt')
     assert receipt['fields'] and '"deposit_account_id"' in text          # the draft's fields reach the AI too
     from studioos.providers import ACTION_PROMPT_KEYS
@@ -362,3 +363,22 @@ def test_each_draft_action_has_a_chat_action_path():
     dedicated = {'draft_recurring_entry', 'record_client_receipt', 'site_expense_draft', 'approvals_manager_review'}
     offered = {action['key'] for action in ACTIONS if action['kind'] == 'draft'}
     assert offered == set(OPERATIONS) | dedicated
+def test_invalid_model_fields_are_rejected_without_error():
+    from types import SimpleNamespace
+    from studioos.chat_actions import run_ai_action
+    for role in ('admin', 'site_engineer'):
+        reply = run_ai_action(None, SimpleNamespace(role=role), 'ledger_reports', 'invalid fields', 1)
+        assert isinstance(reply, dict)
+        assert reply['text']
+
+
+def test_page_only_sales_draft_does_not_claim_a_draft_or_parse_invented_amount(monkeypatch):
+    from types import SimpleNamespace
+    from studioos.chat_actions import run_ai_action
+    monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'false')
+    for amount in ('not-a-number', 12345):
+        result = run_ai_action(None, SimpleNamespace(role='admin'), 'draft_sales_invoice',
+                               {'client_name': 'Fictional Client', 'amount_paise': amount}, 1)
+        assert result['links'][0]['view'] == 'sales'
+        assert 'no draft' in result['text'].lower()
+        assert 'noted' not in result['text'].lower()

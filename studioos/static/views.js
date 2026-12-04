@@ -263,7 +263,7 @@ sendChat = async function (content, retryFiles = null, replaceIndex = -1, revisi
   // Classification is part of this send, so another conversation cannot replace
   // its context before the reader starts.
   state.thinking = true; render();
-  try { kind = (await vApi('/api/views/classify', {message: text})).kind; } catch (e) { kind = 'entry'; }
+  try { kind = (await vApi('/api/views/classify', {message: text, session_id: state.sessionId || null})).kind; } catch (e) { kind = 'entry'; }
   finally { state.thinking = false; }
   if (kind !== 'entry' && typeof cxLooksLikeEdit === 'function' && cxLooksLikeEdit(text)) kind = 'entry';   // an edit of the open draft
   if (kind === 'entry') return _vSend(content);

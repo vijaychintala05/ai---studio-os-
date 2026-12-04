@@ -1,5 +1,6 @@
 """The one rupee formatter. Amounts are whole paise (integers); this only turns them into text with lakh/crore grouping."""
 import re
+from functools import partial
 
 
 def inr(paise, *, always_decimals=False) -> str:
@@ -14,6 +15,9 @@ def inr(paise, *, always_decimals=False) -> str:
         digits = head + ',' + tail
     out = '₹' + digits + (f'.{rem:02d}' if rem or always_decimals else '')
     return '-' + out if paise < 0 else out
+
+
+inr_with_paise = partial(inr, always_decimals=True)
 
 
 def inr_from_rupees(amount) -> str:
