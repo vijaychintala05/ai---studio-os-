@@ -62,9 +62,10 @@ def rows(db, user, base, projects, limit):
     elif base == 'system.payment' and user.role in FINANCE_READ:
         return _supplier_payments(db, base, limit)
     elif base == 'system.approval':
-        from .main import _visible_tickets, _waiting_ticket_filter
+        from .main import _waiting_ticket_filter
+        from .tickets import visible_ticket_query
 
-        stmt = _visible_tickets(user).where(_waiting_ticket_filter())
+        stmt = visible_ticket_query(user).where(_waiting_ticket_filter())
         make_values = lambda row: {'ticket': row.id, 'status': row.status, 'submitted_date': row.created_at.date().isoformat()}
     else:
         raise ValueError('Choose a record type you can see.')

@@ -57,6 +57,7 @@ class UserIn(BaseModel):
     designation: str | None = None
     department: str | None = None
     joining_date: str | None = None
+    custom: dict[str, str] = Field(default_factory=dict, max_length=50)
 
 
 # v0.6.3: login throttling is stored in the database, so it survives restarts and
@@ -463,17 +464,19 @@ def logout(request:Request,response:Response,user:User=Depends(current_user)):
 
 @router.get('/api/users')
 def get_users(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
-    from .form_fields import PERSON_FIELDS, record_details
+    from .form_fields import PERSON_FIELDS, person_values, record_details
 
     members={}
     for m in db.scalars(select(ProjectMember)).all():members.setdefault(m.user_id,[]).append(m.project_id)
+    custom = person_values(db)
     return [{**user_dict(u), **record_details(u, PERSON_FIELDS), 'project_ids':sorted(members.get(u.id,[])),
-             'sees_all_projects':sees_all_projects(u)} for u in db.scalars(select(User).order_by(User.username)).all()]
+             'sees_all_projects':sees_all_projects(u), 'custom_fields': custom.get(u.id, [])}
+            for u in db.scalars(select(User).order_by(User.username)).all()]
 
 
 @router.post('/api/users')
 def add_user(v:UserIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
-    from .form_fields import PERSON_FIELDS, checked_custom_values, details
+    from .form_fields import PERSON_FIELDS, PERSON_VALUES_TYPE, checked_custom_values, details
 
     if v.role not in ROLES: raise HTTPException(400,'Invalid role')
     if v.role=='admin': raise HTTPException(403,'The admin role is reserved for the existing owner account')
@@ -483,7 +486,7 @@ def add_user(v:UserIn,user:User=Depends(permit('admin')),db:Session=Depends(get_
         if v.password is not None:check_new_password(v.password, v.username)
         data = v.model_dump(exclude={'password'})
         fields = details(data, PERSON_FIELDS)
-        checked_custom_values(db, 'person', {**data, **fields, 'password': True})
+        custom = checked_custom_values(db, 'person', {**data, **fields, 'password': True})
     except ValueError as e:raise HTTPException(400,str(e))
     if v.password is None:
         # A passkey-only account: no password exists, so no password can ever match. The Admin hands over a one-time link.
@@ -496,7 +499,14 @@ def add_user(v:UserIn,user:User=Depends(permit('admin')),db:Session=Depends(get_
         db.commit();return {**user_dict(created),'enrolment_link':link_url(token),'enrolment_expires_at':expires.isoformat()}
     created=User(username=v.username,display_name=v.display_name,role=v.role,password_hash=hash_password(v.password), **fields)
     db.add(created);db.flush();add_audit(db,'create','user',created.id,f'Created {v.role} user {v.username}',actor=user.username)
-    db.commit();return user_dict(created)
+    if custom:
+        from .main import _manual_draft
+
+        draft = _manual_draft(db, user, PERSON_VALUES_TYPE, {'user_id': created.id, 'custom': custom},
+                              evidence='Extra staff details submitted from the person form')
+        return {**user_dict(created), 'ticket_id': draft['ticket_id']}
+    db.commit()
+    return user_dict(created)
 
 
 class ActiveIn(BaseModel):

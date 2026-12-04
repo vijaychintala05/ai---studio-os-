@@ -347,6 +347,11 @@ function formatProposedLines(lines){
  }).join('; ');
 }
 function proposedValues(item, data){
+ if(item.item_type==='person_custom_fields'&&data?.custom){
+  const person=item.display_values?.user_id||'Staff account';
+  const details=Object.entries(data.custom).map(([key,value])=>`<dt>${esc(item.person_fields?.[key]||changeFieldLabel(key))}</dt><dd>${esc(value)}</dd>`).join('');
+  return `<dl class="change-values"><dt>Person</dt><dd>${esc(person)}</dd>${details}</dl>`;
+ }
  const entries=Object.entries(data||{}).filter(([key])=>!IMMUTABLE_ITEM_KEYS.has(key)||key==='receipt_intake_id');
  return entries.length?'<dl class="change-values">'+entries.map(([key,value])=>{
   let shown=item.display_values?.[key]??friendlyValue(key,value,item.item_type);
@@ -426,7 +431,7 @@ function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span
   (x.two_factor?`<button class="btn btn-secondary btn-sm" data-action="user-reset-2fa" data-id="${Number(x.id)}">Reset two-factor</button>`:'')+`</div>`;}
 function team(){const me=state.user||{};return head('Team & Roles','Create logins, control access and assign people to projects.','Add person','user')+
  (isAdmin()&&!me.two_factor?`<div class="notice warn">Your Admin account has no two-factor login yet. <button class="btn btn-secondary btn-sm" data-view="account">Set it up</button></div>`:'')+
- `<section class="panel"><div class="panel-head"><div><div class="panel-title">Team accounts</div><div class="panel-sub">Admin, managers and accounts see every project. Everyone else sees only projects you assign (Projects → People).</div></div></div><div class="table-wrap"><table class="data-table team-table"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Projects</th><th>Two-factor</th><th>Status</th><th>Actions</th></tr></thead><tbody>${state.users.map(x=>`<tr><td data-label="Name"><strong>${esc(x.display_name)}</strong></td><td data-label="Username">${esc(x.username)}</td><td data-label="Role">${pill(x.role.replaceAll('_',' '),'gray')}</td><td data-label="Projects">${x.sees_all_projects?'All projects':esc(projectNames(x.project_ids)||'None assigned')}</td><td data-label="Two-factor">${x.two_factor?pill('On','good'):pill('Off','gray')}</td><td data-label="Status">${x.active?'Active':pill('Deactivated','critical')}</td><td data-label="Actions">${userActions(x)}</td></tr>`).join('')}</tbody></table></div></section>`;}
+ `<section class="panel"><div class="panel-head"><div><div class="panel-title">Team accounts</div><div class="panel-sub">Admin, managers and accounts see every project. Everyone else sees only projects you assign (Projects → People).</div></div></div><div class="table-wrap"><table class="data-table team-table"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Projects</th><th>Two-factor</th><th>Status</th><th>Actions</th></tr></thead><tbody>${state.users.map(x=>`<tr><td data-label="Name"><strong>${esc(x.display_name)}</strong>${x.custom_fields?.length?`<details><summary>Extra details</summary><dl class="change-values">${x.custom_fields.map(field=>`<dt>${esc(field.label)}</dt><dd>${esc(field.value)}</dd>`).join('')}</dl></details>`:''}</td><td data-label="Username">${esc(x.username)}</td><td data-label="Role">${pill(x.role.replaceAll('_',' '),'gray')}</td><td data-label="Projects">${x.sees_all_projects?'All projects':esc(projectNames(x.project_ids)||'None assigned')}</td><td data-label="Two-factor">${x.two_factor?pill('On','good'):pill('Off','gray')}</td><td data-label="Status">${x.active?'Active':pill('Deactivated','critical')}</td><td data-label="Actions">${userActions(x)}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function accountField(form,label,name,type='password',autocomplete='off',extra=''){return `<div class="field"><label for="${form}-${name}">${label}</label><input class="form-input" id="${form}-${name}" name="${name}" type="${type}" autocomplete="${autocomplete}" required ${extra}></div>`;}
 function codeField(form){return accountField(form,'6-digit code from your app (or a recovery code)','code','text','one-time-code','minlength="6" maxlength="40"');}
 function twoFactorBody(){const t=state.twoFactor||{},setup=state.twoFactorSetup,codes=state.recoveryCodes;
@@ -567,7 +572,7 @@ function projectOwnerFields(options, project = {}, allowNew = false) {
    ? '<div class="field"><label for="f-company_display">Company</label><input class="form-input" id="f-company_display" value="'+esc(company.name)+'" readonly><input type="hidden" name="company_id" value="'+Number(company.id)+'"></div>'
    : '<div class="field"><label for="f-company_id">Company</label><select id="f-company_id" name="company_id" class="form-input" required><option value="">Choose a company</option>'+companies.map(row=>'<option value="'+Number(row.id)+'"'+(row.id===company?.id?' selected':'')+'>'+esc(row.name)+'</option>').join('')+'</select></div>';
  const clientField = '<div class="field"><label for="f-client_id">Client (optional)</label><select id="f-client_id" name="client_id" class="form-input"><option value="">No client yet</option>'+clients.map(row=>'<option value="'+Number(row.id)+'"'+(row.id===project.client_id?' selected':'')+'>'+esc(row.name)+'</option>').join('')+(allowNew?'<option value="new">+ Add client</option>':'')+'</select></div>';
- const newClient = allowNew ? '<div class="field" id="newProjectClient" hidden><label for="f-client">New client name</label><input class="form-input" id="f-client" name="client" minlength="2" maxlength="200" disabled><small class="muted">The client is created when the project is approved.</small></div>' : '';
+ const newClient = allowNew ? '<div class="field" id="newProjectClient" hidden><label for="f-client">New client name</label><input class="form-input" id="f-client" name="client" minlength="2" maxlength="200" disabled><small class="muted">Not in your contacts yet: the client is drafted first, with the project. Add their other details on that draft before approving.</small></div>' : '';
  return companyField + clientField + newClient;
 }
 function syncNewProjectClient(form) {
@@ -577,6 +582,9 @@ function syncNewProjectClient(form) {
  field.hidden = !addClient;
  form.elements.client.disabled = !addClient;
  form.elements.client.required = addClient;
+}
+function newClientMessage(saved) {
+ return saved.new_client ? ' ' + saved.new_client + ' is new: approve the client draft along with the project.' : '';
 }
 function projectLinkValues(values) {
  const links = {company_id: Number(values.company_id)};
@@ -814,7 +822,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
   const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
-  try{const saved=await api('/api/projects',{method:'POST',body:JSON.stringify(payload)});d.close();d.classList.remove('pp-dialog');notify(saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
+  try{const saved=await api('/api/projects',{method:'POST',body:JSON.stringify(payload)});d.close();d.classList.remove('pp-dialog');notify(saved.ticket_id?(draftSentMessage()+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
   return;
  }
@@ -838,7 +846,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);

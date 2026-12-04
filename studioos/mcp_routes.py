@@ -479,9 +479,9 @@ def t_search_documents(db, user, args):
 
 
 def t_waiting_approvals(db, user, args):
-    q = select(ApprovalTicket).where(ApprovalTicket.status.notin_(('committed', 'reversed'))).order_by(ApprovalTicket.id.desc())
-    if user.role not in ('admin', 'manager'):
-        q = q.where(ApprovalTicket.submitter_id == user.id)
+    from .tickets import visible_ticket_query
+
+    q = visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed', 'reversed'))).order_by(ApprovalTicket.id.desc())
     rows = []
     for t in db.scalars(q.limit(200)).all():
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id)).all()

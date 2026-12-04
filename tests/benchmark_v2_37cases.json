@@ -135,6 +135,10 @@
       "expect": {
         "items": [
           {
+            "type": "client",
+            "name": "Nisha Patel"
+          },
+          {
             "type": "project",
             "name": "Patel 2BHK",
             "location": "Whitefield",
@@ -683,6 +687,11 @@
       "expect": {
         "items": [
           {
+            "type": "client",
+            "name": "Prasad",
+            "phone": "9800000011"
+          },
+          {
             "type": "project",
             "client": "Prasad",
             "client_phone": "9800000011"
@@ -923,6 +932,11 @@
     }
   ],
   "contract_versions": [
+    {
+      "version": "client-first",
+      "changed_cases": [5, 31],
+      "reason": "A project naming a client who is not in contacts now drafts that client first, in the same ticket, for a person to approve."
+    },
     {
       "version": "0.9.1",
       "date": "2026-11-13",

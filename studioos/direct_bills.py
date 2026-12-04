@@ -30,7 +30,7 @@ DIRECT_BILL_FIELDS = {
     },
     'finance_reverse_direct_bill': {'bill_id', 'reason'},
     'finance_direct_bill_payment': {
-        'bill_id', 'paid_through_id', 'amount_paise', 'payment_reference', 'payment_date', 'idempotency_key',
+        'bill_id', 'paid_through_id', 'amount_paise', 'payment_reference', 'payment_date', 'idempotency_key', 'receipt_ids',
     },
     'finance_reverse_direct_bill_payment': {'payment_id', 'reason'},
     'finance_allocate_direct_bill': {

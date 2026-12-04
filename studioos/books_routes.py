@@ -205,7 +205,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
            'projects': projects, 'amounts': amounts}
     if user.role in AMOUNT_ROLES:
         rows = bill_rows(db, today, supplier_id=party_id, allowed_projects=allowed)
-        from .expense_images import for_record
+        from .expense_images import for_record, for_records
 
         public_bills = []
         for row in rows:
@@ -228,10 +228,12 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
             FinanceDirectBillPayment.bill_id.in_(direct_bill_ids or [-1]),
             ~_reversed(FinanceDirectBillPayment.journal_id),
         ).order_by(FinanceDirectBillPayment.journal_id.desc()).limit(20)).all()
-        pay = [(p, matched, 'bank') for p, matched in bank_payments]
-        pay.extend((p, False, 'cash') for p in cash_payments)
-        pay.extend((p, matched, 'bank' if p.bank_id else 'cash') for p, matched in direct_payments)
+        pay = [(p, matched, 'bank', 'supplier_payment') for p, matched in bank_payments]
+        pay.extend((p, False, 'cash', 'supplier_cash_payment') for p in cash_payments)
+        pay.extend((p, matched, 'bank' if p.bank_id else 'cash', 'direct_bill_payment') for p, matched in direct_payments)
         pay.sort(key=lambda row: row[0].journal_id or 0, reverse=True)
+        pay = pay[:20]
+        payment_receipts = for_records(db, [(kind, payment.id) for payment, _, _, kind in pay])
         # Unallocated supplier advances (bank + cash, M2-4).
         unallocated = []
         for adv in db.scalars(select(FinanceSupplierAdvance).where(
@@ -258,7 +260,9 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         ).order_by(FinancePurchaseOrder.id.desc()).limit(10)).all()
         out.update({'bills': public_bills,
                     'payments': [{'id': p.id, 'bill_id': p.bill_id, 'amount_paise': p.amount_paise, 'reference': p.payment_reference, 'payment_date': p.payment_date, 'matched': matched, 'kind': kind,
-                                  'direct': isinstance(p, FinanceDirectBillPayment)} for p, matched, kind in pay[:20]],
+                                  'direct': isinstance(p, FinanceDirectBillPayment),
+                                  'attachments': payment_receipts.get((record_kind, p.id), [])}
+                                 for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
@@ -1272,6 +1276,13 @@ def project_accounting(project_id: int, user: User = Depends(permit(*FINANCE_WRI
         raise HTTPException(404, 'Project not found.')
     require_project_access(db, user, proj.id)
     try:
-        return project_accounting_summary(db, proj.id)
+        from .expense_images import for_records
+
+        result = project_accounting_summary(db, proj.id)
+        orders = result['purchase_orders']
+        receipts = for_records(db, [('purchase_order', order['id']) for order in orders])
+        for order in orders:
+            order['attachments'] = receipts.get(('purchase_order', order['id']), [])
+        return result
     except ValueError as exc:
         raise HTTPException(404, str(exc))

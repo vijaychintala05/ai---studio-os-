@@ -430,7 +430,7 @@ function bkPartyView() {
   const hasOpenBills = (d.bills || []).some(b => Number(b.owed_paise) > 0);
   const payments = d.payments || [];
   const pays = payments.map(x => {
-    return `<tr><td><span class="code-mono">${esc(x.reference)}</span><div class="muted">${x.payment_date ? esc(x.payment_date) : 'Date unknown'}</div></td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${x.kind === 'cash' ? 'Cash' : x.matched ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td><td>${bkPaymentActions(x, state.user?.role)}</td></tr>`;
+    return `<tr><td><span class="code-mono">${esc(x.reference)}</span><div class="muted">${x.payment_date ? esc(x.payment_date) : 'Date unknown'}</div>${x.attachments?.length ? approvalFiles(x) : ''}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${x.kind === 'cash' ? 'Cash' : x.matched ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td><td>${bkPaymentActions(x, state.user?.role)}</td></tr>`;
   }).join('');
   const projects = d.projects.map(x => {
     const roles = (x.roles || []).map(role => pill(role[0].toUpperCase() + role.slice(1), 'gray')).join(' ');

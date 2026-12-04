@@ -5,7 +5,7 @@ import binascii
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from . import intake_core, intake_wiring
@@ -18,7 +18,11 @@ router = APIRouter(prefix='/api/expense-images', tags=['Books receipts'])
 RECEIPT_STATUS = intake_core.BOOKS_RECEIPT_STATUS
 RECEIPT_TYPES = {'image/jpeg', 'image/png', 'application/pdf'}
 MAX_RECEIPTS = 5
-BOOKS_ITEM_KINDS = {'finance_expense': 'expense', 'finance_direct_bill': 'direct_bill'}
+ADDITIONAL_RECEIPT_KINDS = frozenset({'finance_po', 'finance_payment', 'finance_direct_bill_payment'})
+BOOKS_ITEM_KINDS = {
+    'finance_expense': 'expense', 'finance_direct_bill': 'direct_bill', 'finance_po': 'purchase_order',
+    'finance_payment': 'supplier_payment', 'finance_direct_bill_payment': 'direct_bill_payment',
+}
 
 
 class ReceiptUpload(BaseModel):
@@ -49,8 +53,8 @@ def validate_receipts(db, ids, submitter):
     return [rows[ident] for ident in ids]
 
 
-def link_receipts(db, item, record_id, receipts):
-    kind = BOOKS_ITEM_KINDS[item.item_type]
+def link_receipts(db, item, record_id, receipts, *, record_kind=None):
+    kind = record_kind or BOOKS_ITEM_KINDS[item.item_type]
     for receipt in receipts:
         try:
             verified_source(receipt)
@@ -61,10 +65,21 @@ def link_receipts(db, item, record_id, receipts):
 
 
 def for_record(db, kind, record_id):
-    rows = db.scalars(select(IntakeItem).join(RecordAttachment, RecordAttachment.intake_item_id == IntakeItem.id)
-                      .where(RecordAttachment.kind == kind, RecordAttachment.record_id == record_id)
+    return for_records(db, [(kind, record_id)]).get((kind, record_id), [])
+
+
+def for_records(db, keys):
+    if not keys:
+        return {}
+    rows = db.execute(select(RecordAttachment.kind, RecordAttachment.record_id, IntakeItem)
+                      .join(RecordAttachment, RecordAttachment.intake_item_id == IntakeItem.id)
+                      .where(tuple_(RecordAttachment.kind, RecordAttachment.record_id).in_(keys))
                       .order_by(RecordAttachment.id))
-    return [public_receipt(row) for row in rows if _is_receipt(row)]
+    result = {}
+    for kind, record_id, receipt in rows:
+        if _is_receipt(receipt):
+            result.setdefault((kind, record_id), []).append(public_receipt(receipt))
+    return result
 
 
 def for_ticket_item(db, ticket, item):
