@@ -29,7 +29,7 @@ def run_node(expr):
 @needs_node
 def test_me_lists_every_screen_the_role_may_open_by_place():
     got = run_node("navMeSections('admin', undefined).map(s => [s.id, s.items.length])")
-    assert [g[0] for g in got] == ['home', 'inbox', 'projects', 'money', 'settings']
+    assert [g[0] for g in got] == ['home', 'inbox', 'mywork', 'projects', 'money', 'settings']
     flat = run_node("navMeSections('admin', undefined).flatMap(s => s.items.map(i => i.view))")
     assert set(flat) == set(run_node("navEntriesFor('admin', undefined).map(e => e.view)")) - {'assistant', 'account', 'me'}   # the menu map and Me agree
 
