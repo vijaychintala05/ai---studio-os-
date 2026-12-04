@@ -194,3 +194,8 @@ def test_my_work_tab_under_inbox_by_role_and_strict_csp():
     assert not re.search(r'\sstyle\s*=', mw_js) and '.style.' not in mw_js and 'eval(' not in mw_js
     assert 'prefers-reduced-motion' in mw_css
     assert re.search(r'#[0-9a-fA-F]{6}', mw_css) is None, 'mywork.css colours come from tokens.css'
+
+
+def test_task_panel_colours_come_from_tokens():
+    tp_css = (STATIC / 'taskpanel.css').read_text(encoding='utf-8')
+    assert re.search(r'#[0-9a-fA-F]{3,8}\b', tp_css) is None, 'taskpanel.css colours come from tokens.css'
