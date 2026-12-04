@@ -103,7 +103,7 @@ function pcTaxProfile(opts) {
 async function pcReason(question) {
   const reason = await askText(question, '', 'Draft for approval');
   if (reason === null || reason === undefined) return null;
-  if (String(reason).trim().length < 5) { notify('Please give a reason of at least 5 characters.', true); return null; }
+  if (String(reason).trim().length < 5) { notify('Give a reason of at least 5 characters.', true); return null; }
   return String(reason).trim();
 }
 

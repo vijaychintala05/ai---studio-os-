@@ -941,7 +941,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    if(a==='dismiss-codes'){state.recoveryCodes=null;render();return;}
    if(a==='cancel-2fa-setup'){state.twoFactorSetup=null;render();return;}
    const reason=await askText(a==='user-toggle'?(b.dataset.active==='1'?'Reason for deactivating this account:':'Reason for reactivating this account:'):'Reason for resetting their two-factor login (e.g. lost phone):','');
-   if(reason===null)return;if(reason.trim().length<5)throw new Error('Please give a reason of at least 5 characters.');
+   if(reason===null)return;if(reason.trim().length<5)throw new Error('Give a reason of at least 5 characters.');
    if(a==='user-toggle'){await api('/api/users/'+Number(b.dataset.id)+'/active',{method:'PATCH',body:JSON.stringify({active:b.dataset.active!=='1',reason})});notify(b.dataset.active==='1'?'Account deactivated and signed out.':'Account reactivated.');}
    else{await api('/api/users/'+Number(b.dataset.id)+'/reset-2fa',{method:'POST',body:JSON.stringify({reason})});notify('Two-factor login reset; they have been signed out.');}
    await refresh();
