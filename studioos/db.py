@@ -1353,6 +1353,37 @@ class SummaryDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__=(UniqueConstraint('summary_key','user_id','period',name='ux_summary_once'),)
 
+class NotificationEvent(Base):
+    """Append-only: one alert for one person (R1 notification core). Read state lives apart, so an event never changes."""
+    __tablename__ = 'notification_events'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipient_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    urgency: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(120))
+    body: Mapped[str] = mapped_column(Text, default='')
+    link: Mapped[str] = mapped_column(String(200), default='')
+    channel: Mapped[str] = mapped_column(String(20), default='inbox')
+    held: Mapped[bool] = mapped_column(Boolean, default=False)
+    deliver_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_by_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+class NotificationRead(Base):
+    """Append-only: the moment one person read one alert."""
+    __tablename__ = 'notification_reads'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class NotificationPreference(Base):
+    """One person's quiet hours (IST, whole hours). Defaults: 9 pm to 7 am."""
+    __tablename__ = 'notification_preferences'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    quiet_start: Mapped[int] = mapped_column(Integer, default=21)
+    quiet_end: Mapped[int] = mapped_column(Integer, default=7)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 class FinanceReversal(Base):
     """Append-only link between original and balanced corrective GL journals."""
     __tablename__ = 'finance_reversals'

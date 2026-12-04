@@ -122,6 +122,8 @@ from .rhythm_routes import router as rhythm_router   # v0.19.0: morning list, pr
 app.include_router(rhythm_router)
 from .period_routes import router as period_router   # v0.20.0: area locks, legal holds, tax profile
 app.include_router(period_router)
+from .notification_routes import router as notification_router   # v0.31 R1: in-app notices, read receipts, quiet hours
+app.include_router(notification_router)
 from .budget_routes import router as budget_router   # v0.21.0: budgets, forecast, health, money view
 app.include_router(budget_router)
 from .taxdata_routes import router as taxdata_router   # v0.22.0: tax rule data store (empty)
