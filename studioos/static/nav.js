@@ -54,23 +54,29 @@ const NAV_SECTIONS = [
     {view: 'taxrules', label: 'Tax rules', need: 'books', parent: 'reports', words: 'gst tds rate threshold rule section'},
   ]},
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
-    {view: 'team', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
-    {view: 'settings', label: 'AI settings', need: 'admin', words: 'provider model keys'},
-    {view: 'pdflook', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
-    {view: 'aireader', label: 'AI reader', need: 'admin', words: 'fields extraction'},
-    {view: 'agents', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
-    {view: 'newtypes', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
-    {view: 'universal', label: 'Other record types', words: 'custom records'},
-    {view: 'restructure', label: 'Change a record type', need: 'admin', words: 'rename fields'},
-    {view: 'selfcheck', label: 'System check', words: 'health diagnostics'},
-    {view: 'approvalrules', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
+    {view: 'team', group: 'People', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
+    {view: 'settings', group: 'AI', label: 'AI settings', need: 'admin', words: 'provider model keys'},
+    {view: 'pdflook', group: 'Documents', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
+    {view: 'aireader', group: 'AI', label: 'AI reader', need: 'admin', words: 'fields extraction'},
+    {view: 'agents', group: 'AI', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
+    {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
+    {view: 'universal', group: 'Records', label: 'Other record types', words: 'custom records'},
+    {view: 'restructure', group: 'Records', label: 'Change a record type', need: 'admin', words: 'rename fields'},
+    {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
+    {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
     {view: 'worktime', label: 'Working time', need: 'admin', words: 'holidays rates working days limits', inside: 'approvalrules'},
     {view: 'tryout', label: 'Try before proposing', need: 'admin', words: 'preview validate workflow report view layout history', inside: 'admintools'},
-    {view: 'admintools', label: 'Admin tools', need: 'admin', words: 'integrity history jobs rules intake senders correct cost packs', short: 'Checks and jobs'},
+    {view: 'admintools', group: 'System', label: 'Admin tools', need: 'admin', words: 'integrity history jobs rules intake senders correct cost packs', short: 'Checks and jobs'},
     {view: 'typetools', label: 'Record designer tools', need: 'admin', words: 'dictionary approved designs capability required fields', inside: 'admintools', short: 'Record designer'},
-    {view: 'safety', label: 'Data safety', need: 'admin', words: 'backups restore recovery'},
+    {view: 'safety', group: 'System', label: 'Data safety', need: 'admin', words: 'backups restore recovery'},
   ]},
 ];
+
+// The headings of the Settings list, in the order they are shown.
+const NAV_SETTINGS_GROUPS = ['People', 'AI', 'Records', 'Documents', 'System'];
+function navGroupTabs(tabs) {
+  return NAV_SETTINGS_GROUPS.map(name => ({name, tabs: tabs.filter(t => t.group === name)})).filter(g => g.tabs.length);
+}
 
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
 const NAV_BELONGS = {party: 'money', project: 'projects'};
@@ -268,6 +274,8 @@ function navRefresh() {
   const strip = document.getElementById('sectionTabs');
   if (!strip) return;
   const tabs = sec ? navPrimaryTabsFor(sec, role, menu) : [];
+  const indexed = Boolean(sec && sec.id === 'settings' && tabs.length > 1 && state.view !== 'assistant');
+  if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
   let subStrip = document.getElementById('sectionSubTabs');
   if (!sec || tabs.length < 2 || state.view === 'assistant') {
     strip.hidden = true; strip.innerHTML = '';
@@ -276,10 +284,13 @@ function navRefresh() {
   }
   strip.hidden = false;
   strip.setAttribute('aria-label', sec.label + ' screens');
-  strip.innerHTML = tabs.map(t => {
+  const tabButton = t => {
     const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
     return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
-  }).join('');
+  };
+  strip.innerHTML = indexed
+    ? navGroupTabs(tabs).map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(tabButton).join('')}</div>`).join('')
+    : tabs.map(tabButton).join('');
   if (!strip.dataset.scrollBound) {
     strip.dataset.scrollBound = '1';
     strip.addEventListener('scroll', () => navUpdateTabFade(strip), {passive: true});
