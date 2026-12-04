@@ -54,23 +54,26 @@ const NAV_SECTIONS = [
     {view: 'taxrules', label: 'Tax rules', need: 'books', parent: 'reports', words: 'gst tds rate threshold rule section'},
   ]},
   {id: 'settings', label: 'Settings', icon: 'settings', tabs: [
-    {view: 'team', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
-    {view: 'settings', label: 'AI settings', need: 'admin', words: 'provider model keys'},
-    {view: 'pdflook', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
-    {view: 'aireader', label: 'AI reader', need: 'admin', words: 'fields extraction'},
-    {view: 'agents', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
-    {view: 'newtypes', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
-    {view: 'universal', label: 'Other record types', words: 'custom records'},
-    {view: 'restructure', label: 'Change a record type', need: 'admin', words: 'rename fields'},
-    {view: 'selfcheck', label: 'System check', words: 'health diagnostics'},
-    {view: 'approvalrules', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
+    {view: 'team', group: 'People', label: 'Team and roles', need: 'admin', words: 'users people permissions'},
+    {view: 'settings', group: 'AI', label: 'AI settings', need: 'admin', words: 'provider model keys'},
+    {view: 'pdflook', group: 'Documents', label: 'Document look', need: 'admin', words: 'pdf logo brand colour invoice bill template letterhead payment history'},
+    {view: 'aireader', group: 'AI', label: 'AI reader', need: 'admin', words: 'fields extraction'},
+    {view: 'agents', group: 'AI', label: 'Automatic checks', need: 'approver', words: 'hooks agents'},
+    {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
+    {view: 'universal', group: 'Records', label: 'Other record types', words: 'custom records'},
+    {view: 'restructure', group: 'Records', label: 'Change a record type', need: 'admin', words: 'rename fields'},
+    {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
+    {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
     {view: 'worktime', label: 'Working time', need: 'admin', words: 'holidays rates working days limits', inside: 'approvalrules'},
     {view: 'tryout', label: 'Try before proposing', need: 'admin', words: 'preview validate workflow report view layout history', inside: 'admintools'},
-    {view: 'admintools', label: 'Admin tools', need: 'admin', words: 'integrity history jobs rules intake senders correct cost packs', short: 'Checks and jobs'},
+    {view: 'admintools', group: 'System', label: 'Admin tools', need: 'admin', words: 'integrity history jobs rules intake senders correct cost packs', short: 'Checks and jobs'},
     {view: 'typetools', label: 'Record designer tools', need: 'admin', words: 'dictionary approved designs capability required fields', inside: 'admintools', short: 'Record designer'},
-    {view: 'safety', label: 'Data safety', need: 'admin', words: 'backups restore recovery'},
+    {view: 'safety', group: 'System', label: 'Data safety', need: 'admin', words: 'backups restore recovery'},
   ]},
 ];
+
+// The Settings screens are grouped in the side list on wide screens, in this order.
+const NAV_SETTINGS_GROUPS = ['People', 'AI', 'Records', 'Documents', 'System'];
 
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
 const NAV_BELONGS = {party: 'money', project: 'projects'};
@@ -268,13 +271,18 @@ function navRefresh() {
   const strip = document.getElementById('sectionTabs');
   if (!strip) return;
   const tabs = sec ? navPrimaryTabsFor(sec, role, menu) : [];
+  // Settings: a grouped list down the left on wide screens; the tab row stays on narrow ones.
+  const onSettings = Boolean(sec && sec.id === 'settings' && state.view !== 'assistant');
+  const side = onSettings && tabs.length >= 2 && navWideNav();
+  document.body.classList.toggle('settings-page', onSettings);
+  navRenderSettingsRail(side ? sec : null, role, menu);
   let subStrip = document.getElementById('sectionSubTabs');
   if (!sec || tabs.length < 2 || state.view === 'assistant') {
     strip.hidden = true; strip.innerHTML = '';
     if (subStrip) { subStrip.hidden = true; subStrip.innerHTML = ''; }
     return;
   }
-  strip.hidden = false;
+  strip.hidden = side;
   strip.setAttribute('aria-label', sec.label + ' screens');
   strip.innerHTML = tabs.map(t => {
     const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
@@ -306,6 +314,26 @@ function navRefresh() {
     subStrip.hidden = true; subStrip.innerHTML = '';
   }
 }
+
+// The side list for Settings (wide screens only). It shows the same primary screens as the tab row, grouped.
+function navWideNav() { return window.matchMedia('(min-width: 1024px)').matches; }
+
+function navRenderSettingsRail(sec, role, menu) {
+  const rail = document.getElementById('settingsRail');
+  if (!rail) return;
+  if (!sec) { rail.hidden = true; rail.innerHTML = ''; return; }
+  const items = navPrimaryTabsFor(sec, role, menu);
+  rail.innerHTML = '<nav class="settings-nav" aria-label="Settings screens">' + NAV_SETTINGS_GROUPS.map(g => {
+    const members = items.filter(t => t.group === g);
+    if (!members.length) return '';
+    return `<div class="settings-group"><div class="settings-group-title">${esc(g)}</div>` + members.map(t => {
+      const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
+      return `<button type="button" class="settings-link" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
+    }).join('') + '</div>';
+  }).join('') + '</nav>';
+  rail.hidden = false;
+}
+if (window.matchMedia) window.matchMedia('(min-width: 1024px)').addEventListener('change', () => navRefresh());
 
 const _navRender = render;
 render = function () {
