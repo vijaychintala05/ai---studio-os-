@@ -238,6 +238,16 @@ render = function () {
       state.ovRecord = null;
       record.focus({preventScroll: true});
       queueMicrotask(() => { if (record.isConnected) record.scrollIntoView({block: 'center'}); });
+    } else if (target.type === 'site_report' && !target.loading) {
+      // The timeline only holds the newest reports: ask for this older one (the server applies the same access rules).
+      target.loading = true;
+      api('/api/site-reports?include=' + Number(target.id)).then(rows => {
+        const found = (rows || []).find(r => Number(r.id) === Number(target.id));
+        if (found && state.ovRecord === target && !(state.site || []).some(r => Number(r.id) === Number(found.id))) {
+          state.site = (state.site || []).concat(found).sort((a, b) => Number(b.id) - Number(a.id));
+          render();
+        }
+      }).catch(() => {});
     }
   }
 };
