@@ -276,9 +276,9 @@ def collect_work_items(
     snag_photo_counts: dict[int, int] = {}
     if snag_ids:
         for sid, cnt in db.execute(
-            select(SnagPhoto.snag_id, func.count(SnagPhoto.id))
-            .where(SnagPhoto.snag_id.in_(snag_ids))
-            .group_by(SnagPhoto.snag_id)
+            select(SnagPhoto.record_id, func.count(SnagPhoto.id))
+            .where(SnagPhoto.record_id.in_(snag_ids))
+            .group_by(SnagPhoto.record_id)
         ).all():
             snag_photo_counts[int(sid)] = int(cnt)
 
@@ -962,7 +962,7 @@ def get_my_work_item(
         attachments = list(task.attachments or [])
     elif kind == 'snag':
         audit_entity_type = 'flexible_record'
-        photos = db.scalars(select(SnagPhoto).where(SnagPhoto.snag_id == item_id).order_by(SnagPhoto.id)).all()
+        photos = db.scalars(select(SnagPhoto).where(SnagPhoto.record_id == item_id).order_by(SnagPhoto.id)).all()
         attachments = [{'id': p.id, 'name': getattr(p, 'filename', f'Photo #{p.id}')} for p in photos]
     elif kind in ('ticket', 'money_ticket'):
         audit_entity_type = 'approval_ticket'
