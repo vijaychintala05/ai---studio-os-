@@ -416,6 +416,22 @@ def test_general_ledger_requires_account_and_uses_reader(monkeypatch):
     assert 'Posted GL lines only' in result['text']
 
 
+def test_general_ledger_empty_entries_are_explained_through_chat(admin, monkeypatch):
+    from tests.conftest import write
+    monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Fictional Studio'}])
+    monkeypatch.setattr(universal_routes, 'chart_of_accounts_report', lambda **kw: {
+        'accounts': [{'id': 7, 'code': '100', 'name': 'Fictional cash'}]})
+    monkeypatch.setattr(universal_routes, 'general_ledger_report', lambda **kw: {
+        'account_code': '100', 'account_name': 'Fictional cash', 'opening_signed_debit_paise': 0,
+        'debit_paise': 0, 'credit_paise': 0, 'closing_signed_debit_paise': 0,
+        'entries': [], 'basis': 'Posted GL lines only'})
+    first = write(admin, 'post', '/api/chat', {'message': 'show general ledger'}).json()
+    answer = write(admin, 'post', '/api/chat', {
+        'session_id': first['session_id'], 'message': '100'}).json()
+    assert 'no entries' in answer['reply'].lower()
+    assert any(link.get('view') == 'ledger' for link in answer['links'])
+
+
 def test_general_ledger_account_followup(admin, monkeypatch):
     from tests.conftest import write
     monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Example Studio'}])
@@ -459,6 +475,27 @@ def test_project_costs_followup_uses_visible_project(admin, monkeypatch):
     assert '123.45' in second.json()['reply']
     assert 'Posted expense GL lines only' in second.json()['reply']
     assert seen == [project_id]
+
+
+def test_project_costs_hide_inaccessible_and_missing_projects_the_same_way(admin, monkeypatch):
+    from studioos import chat_actions_finance
+    from tests.conftest import approved_form, write
+    from tests.test_v098_universal_accounting import project
+    visible_id = project(admin)
+    hidden = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Hidden Project', 'budget': '100000'})
+    assert hidden.status_code == 200
+    monkeypatch.setattr(chat_actions_finance, 'visible_project_ids', lambda db, user: {visible_id})
+    def forbidden_reader(**kwargs):
+        raise AssertionError('An inaccessible project must not reach the cost reader')
+    monkeypatch.setattr(universal_routes, 'project_posted_costs', forbidden_reader)
+    answers = []
+    for name in ('Fictional Hidden Project', 'Fictional Missing Project'):
+        response = write(admin, 'post', '/api/chat', {'message': f'show project costs for {name}'})
+        assert response.status_code == 200
+        answers.append(response.json()['reply'])
+    assert answers[0] == answers[1]
+    assert 'could not find' in answers[0].lower()
+    assert 'Fictional Hidden Project' not in answers[0]
 
 
 def test_bills_due_this_week_shows_rows_without_other_buckets(monkeypatch):

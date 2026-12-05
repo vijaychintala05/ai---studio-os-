@@ -194,3 +194,23 @@ def test_my_work_tab_under_inbox_by_role_and_strict_csp():
     assert not re.search(r'\sstyle\s*=', mw_js) and '.style.' not in mw_js and 'eval(' not in mw_js
     assert 'prefers-reduced-motion' in mw_css
     assert re.search(r'#[0-9a-fA-F]{6}', mw_css) is None, 'mywork.css colours come from tokens.css'
+
+
+def test_core_stylesheets_use_theme_tokens_outside_print_and_sign_in_art():
+    solid = re.compile(r'#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\b')
+    styles = (STATIC / 'styles.css').read_text(encoding='utf-8').split('\n')
+    before_print = next(i for i, line in enumerate(styles) if line.startswith('@media print{:root'))
+    body = [line for line in styles[:before_print] if '.auth-art' not in line]
+    assert not [line for line in body if solid.search(line)], 'styles.css colours come from tokens.css'
+    for name in ('sense.css', 'nav.css', 'overlays.css', 'shell.css'):
+        css = (STATIC / name).read_text(encoding='utf-8')
+        css = re.sub(r'(linear-gradient|radial-gradient)\([^;{}]*\)', '', css)
+        assert solid.search(css) is None, f'{name} colours come from tokens.css'
+
+def test_task_panel_colours_come_from_tokens():
+    tp_css = (STATIC / 'taskpanel.css').read_text(encoding='utf-8')
+    assert re.search(r'#[0-9a-fA-F]{3,8}\b', tp_css) is None, 'taskpanel.css colours come from tokens.css'
+
+def test_project_panel_colours_come_from_tokens():
+    pp_css = (STATIC / 'projectpanel.css').read_text(encoding='utf-8')
+    assert re.search(r'#[0-9a-fA-F]{3,8}\b', pp_css) is None, 'projectpanel.css colours come from tokens.css'
