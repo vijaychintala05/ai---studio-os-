@@ -243,7 +243,7 @@ function cxMessage(m, i, lastCardIndex) {
     const failed = m.failed
       ? `<div class="cx-failed" role="alert"><span>Not sent: ${esc(m.errorText || 'Connection error')}</span><button type="button" class="cx-link" data-action="cx-retry" data-i="${i}">Retry</button><button type="button" class="cx-link" data-action="cx-dismiss-failed" data-i="${i}">Remove</button></div>`
       : '';
-    const stopped = m.stopped ? '<div class="cx-meta cx-meta-me" role="status">Reply stopped</div>' : '';
+    const stopped = m.stopped ? `<div class="cx-meta cx-meta-me" role="status">Reply stopped. <button type="button" class="cx-link" data-action="cx-retry" data-i="${i}">Retry</button></div>` : '';
     return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble"><div data-chat-reply="${i}"></div>${(m.files || []).map(f => `<div class="cx-file">📎 ${esc(f)}</div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}${stopped}</div></div>`;
   }
   const live = m.card && lastCardIndex[m.card.id] === i;
@@ -263,8 +263,8 @@ function cxMessage(m, i, lastCardIndex) {
   const reason = m.id && state.feedbackFor === m.id ? `<form class="cx-feedback-form" data-i="${i}">
     <label for="cx-feedback-reason">Tell us why (optional)</label>
     <input id="cx-feedback-reason" class="form-input" name="reason" maxlength="300" value="${esc(m.feedback?.reason || '')}">
-    <div class="row-actions"><button type="submit" class="btn btn-secondary btn-sm">Save feedback</button>
-    <button type="button" class="cx-link" data-action="cx-feedback-close">Done</button></div>
+    <div class="row-actions"><button type="submit" class="btn btn-secondary btn-sm">Send</button>
+    <button type="button" class="cx-icon-btn" data-action="cx-feedback-close" aria-label="Close feedback">×</button></div>
   </form>` : '';
   const suggestions = !state.thinking && i === state.messages.length - 1 && m.suggestions?.length
     ? `<div class="cx-chips cx-follow-ups" aria-label="Suggested questions">${m.suggestions.map((question, index) =>
@@ -1008,11 +1008,14 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
     if (session === state.session) {
       if (controller?.signal.aborted) {
         outgoing.stopped = true;
+        outgoing.retryPayload = {text: v, files, revision};
+        if (!state.draftText) state.draftText = v;
       } else {
         outgoing.failed = true;
-        outgoing.errorText = err.message || 'Could not send';
+        const offline = /failed to fetch|networkerror|load failed/i.test(err.message || '');
+        outgoing.errorText = offline ? 'No connection. Your message is kept; tap Retry.' : (err.message || 'Could not send');
         outgoing.retryPayload = {text: v, files, revision};
-        notify(err.message, true);
+        if (!offline) notify(err.message, true);
       }
     }
   } finally {
