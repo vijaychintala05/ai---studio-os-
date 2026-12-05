@@ -7,6 +7,7 @@ from .conftest import write, approved_form
 from .test_money_form_tickets import _payment_form
 from .test_v094_review_fixes import user, project, chat, FICTIONAL_USER_PASSWORD
 from .test_v098_universal_accounting import propose, save
+from studioos import form_fields
 from studioos.db import SessionLocal, FinanceDirectBill, FinanceReversal, ConnectorToken, Task
 
 
@@ -28,7 +29,7 @@ def test_f13_approval_is_rechecked_when_saving(admin):
     project(admin)
     m = user(admin, 'mgr31', 'manager')
     types = admin.get('/api/tickets/policy').json()
-    pol = {t: (['admin'] if (t in ('suggest_schema', 'propose_data_type','reverse_saved_ticket','field_rule_change','person_custom_fields') or t.startswith(('metadata_','finance_'))) else ['admin', 'manager']) for t in types}
+    pol = {t: (['admin'] if (t in ('suggest_schema', 'propose_data_type','reverse_saved_ticket') or t in form_fields.OWNER_ONLY_TYPES or t.startswith(('metadata_','finance_'))) else ['admin', 'manager']) for t in types}
     assert write(admin, 'put', '/api/tickets/policy', {'approvers': pol}).status_code == 200
     r = chat(admin, 'Add task: Fictional site measurement at Review Villa')
     assert write(m, 'post', f"/api/tickets/items/{r['item_id']}/approve", {}).status_code == 200

@@ -27,7 +27,7 @@ from .access import can_access_project, visible_project_ids, ALL_PROJECT_ROLES
 from .db import (RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision,
                  UniversalMetadataVersion, UniversalWorkflow, UniversalWorkflowNotice, UniversalReport,
                  UniversalPackInstall, UniversalSavedView, UniversalCalculation, User, Task, Project, Party,
-                 Document, Config, add_audit)
+                 Document, Config, add_audit, ApprovalTicket, ApprovalTicketItem)
 
 PACK_DIR = Path(__file__).with_name('business_packs')
 MAX_BASE_ROWS = 50000   # v0.12.0: was 10,000; filters on direct fields are now applied by the database first
@@ -523,11 +523,20 @@ def people(db: Session):
 
 # ------------------------------------------------------------------ catalog for the screens
 
+def _pending_pack_tickets(db: Session) -> dict:
+    """Pack key -> the open change request already asking to install it."""
+    rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicketItem.item_type == 'metadata_pack_install', ApprovalTicketItem.status != 'rejected',
+        ApprovalTicket.status.notin_(('committed', 'reversed'))).order_by(ApprovalTicketItem.id))
+    return {(item.after_data or {}).get('pack'): item.ticket_id for item in rows}
+
+
 def catalog_public(db: Session, user) -> dict:
     types = universal_types(db)
     rels = relations(db)
     packs = available_packs()
     done = installed_packs(db)
+    pending = _pending_pack_tickets(db) if user.role == 'admin' else {}
     pack_of = {}
     for p in done.values():
         for k in (p.contents or {}).get('types', []):
@@ -549,6 +558,7 @@ def catalog_public(db: Session, user) -> dict:
         'packs': [{'key': k, 'title': v['pack']['title'], 'description': v['pack'].get('description', ''),
                    'version': v['pack']['version'], 'sha256': v['sha256'],
                    'installed_version': done[k].version if k in done else None,
+                   'pending_ticket_id': None if k in done else pending.get(k),
                    'contents': {x: len(v['pack'].get(x, [])) for x in ('types', 'relations', 'reports', 'workflows')},
                    'type_titles': [t['title'] for t in v['pack']['types']]} for k, v in packs.items()],
         'reports': [{'key': r['key'], 'title': r['title'], 'base': r['base'], 'pack': r['pack'],

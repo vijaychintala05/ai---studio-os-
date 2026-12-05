@@ -1,4 +1,4 @@
-"""Run the fictional chat quality cases against Groq with the operator's own configuration."""
+"""Run fictional chat quality cases using the operator's selected provider."""
 from argparse import ArgumentParser
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -9,20 +9,32 @@ from tempfile import TemporaryDirectory
 RATES = ('STUDIOOS_INPUT_USD_PER_1M', 'STUDIOOS_OUTPUT_USD_PER_1M', 'STUDIOOS_DAILY_USD_CAP')
 
 
-def main():
+def make_parser():
     parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--provider', choices=('claude', 'groq'), default='claude',
+                        help='Provider to evaluate (default: Claude).')
     parser.add_argument('--lookup-smoke', action='store_true',
-                        help='Run one fictional records question and require a provider lookup.')
-    args = parser.parse_args()
-    config = {key: os.environ.get(key, '') for key in (
-        'GROQ_API_KEY', 'GROQ_MODEL', 'STUDIOOS_RATE_MODEL', *RATES,
-    )}
-    if not config['GROQ_API_KEY'].strip():
-        print('Set GROQ_API_KEY in your shell before running the live evaluation.')
+                        help='Run the Groq lookup smoke check.')
+    return parser
+
+
+def main():
+    args = make_parser().parse_args()
+    if args.lookup_smoke and args.provider != 'groq':
+        print('The lookup smoke check currently requires --provider groq.')
         return 2
-    model = config['GROQ_MODEL'].strip() or 'openai/gpt-oss-120b'
+    from studioos.providers import PROVIDERS
+    provider = PROVIDERS[args.provider]
+    key_name, model_name = provider['key_env'], provider['model_env']
+    config = {key: os.environ.get(key, '') for key in (
+        key_name, model_name, 'STUDIOOS_RATE_MODEL', *RATES,
+    )}
+    if not config[key_name].strip():
+        print(f'Set {key_name} in your shell before running the live evaluation.')
+        return 2
+    model = config[model_name].strip() or provider['default_model']
     if config['STUDIOOS_RATE_MODEL'].strip() != model:
-        print('Set STUDIOOS_RATE_MODEL to the selected Groq model.')
+        print('Set STUDIOOS_RATE_MODEL to the selected model.')
         return 2
     for key in RATES:
         try:
@@ -38,7 +50,7 @@ def main():
     for key in tuple(os.environ):
         if key.startswith('STUDIOOS_') or key == 'DATABASE_URL':
             del os.environ[key]
-    os.environ.update(config, GROQ_MODEL=model, PYTHON_DOTENV_DISABLED='1')
+    os.environ.update(config, **{model_name: model}, PYTHON_DOTENV_DISABLED='1')
     os.environ.update(
         STUDIOOS_ENV='test', STUDIOOS_ALLOW_LIVE_AI='true', STUDIOOS_CHAT_CONVERSATION='true',
     )
@@ -46,7 +58,7 @@ def main():
     with TemporaryDirectory(prefix='studioos-chat-eval-') as directory:
         os.chdir(directory)
         try:
-            return _score(lookup_smoke=args.lookup_smoke)
+            return _score(provider=args.provider, lookup_smoke=args.lookup_smoke)
         finally:
             from studioos.db import engine
 
@@ -54,7 +66,7 @@ def main():
             os.chdir(previous)
 
 
-def _score(*, lookup_smoke=False):
+def _score(*, provider='claude', lookup_smoke=False):
     from tests.chat_eval.replay import cases, evaluate, fictional_app
 
     passed = Counter()
@@ -65,7 +77,7 @@ def _score(*, lookup_smoke=False):
             'message': 'Look up the projects I can see and tell me which ones have work left.',
             'expected': 'answers', 'recording': None, 'require_lookup': True,
         }]}]
-    with fictional_app() as (people, ids):
+    with fictional_app(provider=provider) as (people, ids):
         for case in selected:
             locale = case['locale']
             for number, (expected, actual, issues) in enumerate(evaluate(case, people, ids, live=True), 1):

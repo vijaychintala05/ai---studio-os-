@@ -371,7 +371,7 @@ function cvdRenderDashDrawer() {
       <p class="muted">Once approved, this dashboard appears automatically on <strong>Home → Dashboards</strong> for the selected roles.</p>
       <div class="row-actions">
         <button type="button" class="btn btn-primary" data-cvd="d-propose" ${state.cvd.busy ? 'disabled' : ''}>${d.editingKey ? 'Propose dashboard update' : 'Propose dashboard'}</button>
-        <button type="button" class="btn btn-secondary" data-view="insights">Or ask a new chart question →</button>
+        <button type="button" class="btn btn-secondary" data-view="insights">Or ask a new chart question</button>
       </div>
     </div>
   </div>`;

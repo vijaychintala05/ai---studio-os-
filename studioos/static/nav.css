@@ -5,8 +5,8 @@
 /* the menu: the quiet surface beside the content, not a dark block */
 .shell .sidebar{width:232px;background:var(--subtle);color:var(--ink);border-right:var(--line-width) solid var(--line);padding:var(--space-5) var(--space-3) var(--space-4);gap:0}
 .shell .brand{padding:0 var(--space-2) var(--space-6);gap:var(--space-3)}
-.shell .brand-icon{width:40px;height:40px;background:var(--brand);color:#fff;border-radius:var(--radius-card);font-size:22px;font-weight:600;letter-spacing:0}
-.shell .brand-icon span{color:#fff}
+.shell .brand-icon{width:40px;height:40px;background:var(--brand);color:var(--action-ink);border-radius:var(--radius-card);font-size:22px;font-weight:600;letter-spacing:0}
+.shell .brand-icon span{color:var(--action-ink)}
 .shell .brand-name{font-size:var(--fs-title-s);line-height:var(--lh-title-s);letter-spacing:0;font-weight:600;color:var(--ink)}
 .shell .brand-name span{color:var(--link)}
 .shell .nav{display:grid;gap:var(--space-1)}
@@ -68,6 +68,28 @@
 .section-subtab:hover{color:var(--ink);border-color:var(--edge)}
 .section-subtab[aria-current="page"]{background:var(--action);color:var(--action-ink);border-color:var(--action);font-weight:600}
 body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
+
+/* Settings: one grouped list of screens beside the page. Narrower screens keep the sideways row, without headings. */
+.section-group{display:contents}
+.section-group-name{display:none}
+@media (min-width:1024px){
+  .page.has-settings-index{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:auto auto auto 1fr auto}
+  .page.has-settings-index>*{grid-column:2;min-width:0}
+  .page.has-settings-index>.topbar{grid-column:1/-1;grid-row:1}
+  .page.has-settings-index>.section-subtabs{grid-row:3}
+  .page.has-settings-index>.content{grid-row:4;width:100%;max-width:1080px;margin:0}
+  .page.has-settings-index>.footer{grid-row:5}
+  .page.has-settings-index>.section-tabs{grid-column:1;grid-row:2/6;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--space-5);
+    overflow:visible;padding:var(--space-6) var(--space-3);border-bottom:0;border-right:var(--line-width) solid var(--line)}
+  .page.has-settings-index>.section-tabs[hidden]{display:none}
+  .page.has-settings-index .section-group{display:grid;gap:2px}
+  .page.has-settings-index .section-group-name{display:block;padding:0 var(--space-3) var(--space-1);color:var(--muted);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:600}
+  .page.has-settings-index .section-tab{display:flex;align-items:center;justify-content:space-between;min-height:36px;padding:var(--space-1) var(--space-3);
+    border-radius:var(--radius-chip);text-align:left;white-space:normal}
+  .page.has-settings-index .section-tab::after{display:none}
+  .page.has-settings-index .section-tab:hover{background:var(--subtle)}
+  .page.has-settings-index .section-tab[aria-current="page"]{background:var(--card);box-shadow:inset 3px 0 0 var(--sense-amber)}
+}
 
 /* the account menu on the top bar */
 .user-menu{position:relative;margin-left:var(--space-2)}

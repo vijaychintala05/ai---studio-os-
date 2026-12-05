@@ -316,7 +316,7 @@ function wfRenderDrawer() {
 
   const dryBox = state.wf.dryResult ? (state.wf.dryResult.ok
     ? `<div class="wf-ok-box" role="status"><strong>Flow check passed.</strong> Every stage is reachable from the start and leads cleanly to a closed stage.</div>`
-    : `<div class="wf-err-box" role="alert"><strong>Please fix:</strong> ${esc(state.wf.dryResult.error)}</div>`) : '';
+    : `<div class="wf-err-box" role="alert"><strong>Fix this first:</strong> ${esc(state.wf.dryResult.error)}</div>`) : '';
 
   const html = `
     <div class="wf-builder">
@@ -484,7 +484,7 @@ document.addEventListener('click', async e => {
       if (name.length < 2) { state.wf.error = 'Give this workflow a short name first.'; wfRenderDrawer(); return; }
       const removed = wfRemovedLiveStatuses(d);
       if (removed.length && !d.confirmRemoved) {
-        state.wf.error = 'Please confirm that you understand existing records in removed stages will keep their status.';
+        state.wf.error = 'Confirm that records in removed stages keep their current status.';
         wfRenderDrawer(); return;
       }
       state.wf.busy = true; state.wf.error = ''; wfRenderDrawer();

@@ -548,7 +548,12 @@ async function openTaskDetailDrawer(taskId) {
       <div class="tp-comment-head"><strong>${esc(c.author_name || 'Team member')}</strong><span>${esc(String(c.created_at || '').slice(0, 16).replace('T', ' '))}</span></div>
       <div class="tp-comment-body">${esc(c.body)}</div>
     </div>`).join('');
-    const revRows = (t.review_history || []).map(r => `<div class="tp-list-row"><span><strong>${esc(r.action)}</strong> (${esc(r.stage || '')}) by ${esc(r.actor || '')}${r.note ? ' — ' + esc(r.note) : ''}</span><small class="muted">${esc(String(r.at || '').slice(0, 16))}</small></div>`).join('');
+    const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
+    const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
+      <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
+      <small class="muted">${esc((r.stage || '').replaceAll('_', ' '))} · ${esc(r.actor || '')} · ${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</small>
+      ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
+    </div>`).join('');
     const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
     const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
@@ -598,6 +603,8 @@ async function openTaskDetailDrawer(taskId) {
         <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${Number(t.time_spent_minutes || 0)} min${t.estimated_minutes ? ' / ' + Number(t.estimated_minutes) + ' est' : ''}</strong></div>
       </div>
 
+      ${revRows ? `<div class="tp-section"><div class="tp-section-title">Review history</div>
+        <div class="tp-list-items">${revRows}</div></div>` : ''}
       ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
       ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
       ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
@@ -648,7 +655,6 @@ async function openTaskDetailDrawer(taskId) {
           <div class="tp-prop-row"><span class="tp-prop-k">Created</span><strong class="tp-prop-v">${esc(createdFmt)}</strong></div>
           <div class="tp-prop-row"><span class="tp-prop-k">Completed</span><strong class="tp-prop-v">${esc(completedFmt)}</strong></div>
         </div>
-        ${revRows ? `<div class="tp-list-items">${revRows}</div>` : ''}
       </details>
     </div>`;
     const drawerTitle = `${t.task_code} · ${t.title}`;
@@ -733,7 +739,13 @@ document.addEventListener('click', async e => {
   if (act === 'review-approve' || act === 'review-changes') {
     try {
       const decision = act === 'review-approve' ? 'approve' : 'request_changes';
-      const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify({decision})});
+      const body = {decision};
+      if (decision === 'request_changes') {
+        const note = await requestDialog('What needs fixing? (optional)', {initial: '', action: 'Request changes', maxLength: 300});
+        if (note === null) return;
+        body.note = note.trim();
+      }
+      const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
       notify(`Review decision #${res.ticket_id} opened in Change requests.`);
       await refresh();
     } catch (err) { notify(err.message, true); }

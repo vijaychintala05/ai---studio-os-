@@ -13,6 +13,10 @@
   "POST /api/payments": "Retired old money tracker: new payments are recorded in Books.",
   "POST /api/payments/{payment_id}/approve": "Retired old money tracker: payments are approved through Books change requests.",
   "POST /api/payments/{payment_id}/reject": "Retired old money tracker: payments are reviewed through Books change requests.",
-  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books."
+  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books.",
+  "GET /api/notifications/mine": "v0.31 R1: the Inbox and the quiet-hours setting on Settings come with the web push slice (R2).",
+  "POST /api/notifications/{event_id}/read": "v0.31 R1: the Inbox and the quiet-hours setting on Settings come with the web push slice (R2).",
+  "GET /api/notifications/quiet-hours": "v0.31 R1: the Inbox and the quiet-hours setting on Settings come with the web push slice (R2).",
+  "PUT /api/notifications/quiet-hours": "v0.31 R1: the Inbox and the quiet-hours setting on Settings come with the web push slice (R2)."
  }
 }

@@ -317,7 +317,7 @@ async function bfDraftRule(form) {
 async function bfUnmatch(id) {
   const reason = await askText('Why should this match be undone? (at least 5 characters, kept in the history)', '', 'Draft un-match');
   if (reason === null || reason === undefined) return;
-  if (String(reason).trim().length < 5) { notify('Please give a reason of at least 5 characters.', true); return; }
+  if (String(reason).trim().length < 5) { notify('Give a reason of at least 5 characters.', true); return; }
   const r = await api('/api/books/bank-unreconcile', {method: 'POST',
     body: JSON.stringify({reconciliation_id: Number(id), reason: String(reason).trim(), request_key: bfKey()})});
   notify(`Un-match drafted as change request #${r.ticket_id}. The match stays until it is approved.`);

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from .access import visible_project_ids
 from .chart_of_accounts import chart_rows
-from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount,
+from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
 from .deps import get_db
@@ -147,6 +147,9 @@ class AcceptQuoteIn(BaseModel):
 def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M3-0: List all versioned quotes with acceptance status."""
     stmt = select(SalesQuote).order_by(SalesQuote.id.desc())
+    allowed = visible_project_ids(db, user)
+    if allowed is not None:
+        stmt = stmt.where(SalesQuote.project_id.in_(allowed))
     if entity_id is not None:
         stmt = stmt.where(SalesQuote.entity_id == entity_id)
     quotes = db.scalars(stmt).all()
@@ -251,7 +254,11 @@ def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FIN
     """M3-1: List posted client sales invoices."""
     from .sales_receipts import invoice_outstanding
 
-    stmt = select(SalesInvoice).order_by(SalesInvoice.id.desc())
+    stmt = (select(SalesInvoice).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
+            .where(GLJournal.status == 'posted').order_by(SalesInvoice.id.desc()))
+    allowed = visible_project_ids(db, user)
+    if allowed is not None:
+        stmt = stmt.where(SalesInvoice.project_id.in_(allowed))
     if entity_id is not None:
         stmt = stmt.where(SalesInvoice.entity_id == entity_id)
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())

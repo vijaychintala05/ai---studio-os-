@@ -241,7 +241,7 @@ function nwViewsView() {
   const readyMade = tpl ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made views</div><div class="panel-sub">Adding one opens a change request; it appears once it is approved.</div></div></div><div class="panel-body">${tpl}</div></section>` : '';
   const cvdNewBtn = typeof cvdCanBuildView === 'function' && cvdCanBuildView() ? '<div class="section-gap"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-view">+ New custom view</button></div>' : '';
   return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + cvdNewBtn + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') + readyMade +
-    `<section class="panel"><div class="panel-head"><div class="panel-title">Views you can see</div></div><div class="w-types">${list || empty('◔', 'No saved views yet', 'A view is made by proposing it; an AI client can draft one for you to approve.')}</div></section>` + body;
+    `<section class="panel"><div class="panel-head"><div class="panel-title">Views you can see</div></div><div class="w-types">${list || empty('◔', 'No saved views yet', 'A view is made by proposing it; an AI client can draft one for you to approve.', {label: 'Open dashboards', view: 'insights'})}</div></section>` + body;
 }
 
 // ------------------------------------------------------------------ wiring

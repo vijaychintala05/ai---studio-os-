@@ -15,6 +15,7 @@ OPERATIONAL_TABLES = {
     'asked_questions', 'audit_events', 'chat_alert_preferences', 'chat_feedback', 'chat_figure_snapshots',
     'chat_card_tokens', 'chat_messages', 'chat_revisions', 'chat_sessions',
     'connector_tokens', 'context_summaries', 'improve_suggestions', 'intake_items',
+    'notification_events', 'notification_preferences', 'notification_reads',   # v0.31 R1: system alerts, like summary_deliveries
     'job_runs', 'login_attempts', 'login_sessions', 'mcp_calls', 'new_type_inbox',
     'schema_migrations', 'settings', 'summary_deliveries', 'time_timers', 'users',
     'write_journal', 'passkeys', 'passkey_challenges', 'enrolment_links',

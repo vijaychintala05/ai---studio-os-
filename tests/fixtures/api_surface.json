@@ -177,6 +177,10 @@
   "GET /api/period/holds",
   "GET /api/period/tax-profiles",
   "POST /api/period/propose",
+  "GET /api/notifications/mine",
+  "POST /api/notifications/{event_id}/read",
+  "GET /api/notifications/quiet-hours",
+  "PUT /api/notifications/quiet-hours",
   "GET /api/budgets/project/{project_id}",
   "GET /api/budgets/project/{project_id}/money",
   "POST /api/budgets/propose",
@@ -520,7 +524,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 457,
+ "route_count": 461,
  "routes": [
   {
    "dependencies": [],
@@ -3065,6 +3069,54 @@
     "POST"
    ],
    "path": "/api/new-types/{inbox_id}/workflow/evaluate",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "mine",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/mine",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_quiet",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/quiet-hours",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "put_quiet",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/notifications/quiet-hours",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "read",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/{event_id}/read",
    "status_code": null
   },
   {

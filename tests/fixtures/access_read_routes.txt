@@ -248,3 +248,5 @@
 /api/tasks/templates
 /api/tasks/{task_id}/comments
 /api/tasks/{task_id}/evidence/{filename}
+/api/notifications/mine
+/api/notifications/quiet-hours

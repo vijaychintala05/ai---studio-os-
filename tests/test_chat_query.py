@@ -37,6 +37,45 @@ def test_task_and_project_scope_for_all_staff_roles(admin, ai):
             assert result['figures'][0]['number'] == ('2' if privileged else '1')
 
 
+def test_project_lookup_uses_the_projects_screen_reader(admin, monkeypatch):
+    from studioos import main
+    user_id = admin.get('/api/auth/me').json()['user']['id']
+    monkeypatch.setattr(main, 'get_projects', lambda **kwargs: [
+        {'id': 987, 'name': 'Fictional Screen Project', 'stage': 'Design', 'client': 'Fictional Client'}])
+    with SessionLocal() as db:
+        result, _ = chat_query.query(db, db.get(User, user_id), {
+            'type': 'system.project', 'fields': ['name', 'stage']})
+    assert result['matched'] == 1
+    assert result['rows'][0]['cells'] == ['Fictional Screen Project', 'Design']
+
+
+def test_document_lookup_uses_screen_reader_without_exposing_paths(admin, monkeypatch):
+    from studioos import documents_routes
+    user_id = admin.get('/api/auth/me').json()['user']['id']
+    monkeypatch.setattr(documents_routes, 'visible_documents', lambda **kwargs: [
+        {'id': 987, 'name': 'Fictional Drawing', 'doc_type': 'drawing',
+         'project_id': None, 'relative_path': 'fictional/private/path'}])
+    with SessionLocal() as db:
+        result, _ = chat_query.query(db, db.get(User, user_id), {
+            'type': 'system.document', 'fields': ['name', 'doc_type']})
+    assert result['matched'] == 1
+    assert result['rows'][0]['cells'] == ['Fictional Drawing', 'drawing']
+    assert 'fictional/private/path' not in str(result)
+
+
+def test_document_screen_filters_projects_before_limiting(monkeypatch):
+    from types import SimpleNamespace
+    from studioos import documents_routes
+    statements = []
+    monkeypatch.setattr(documents_routes, 'visible_project_ids', lambda db, user: {7})
+    class FakeDB:
+        def scalars(self, statement):
+            statements.append(str(statement.compile(compile_kwargs={'literal_binds': True})))
+            return SimpleNamespace(all=lambda: [])
+    assert documents_routes.visible_documents(db=FakeDB(), user=SimpleNamespace(role='viewer'), limit=500) == []
+    assert 'documents.project_id IN (7)' in statements[0] and 'LIMIT 500' in statements[0]
+
+
 def test_money_field_cannot_be_selected_filtered_or_summed_by_site_engineer(admin, ai, monkeypatch):
     first, _ = make_records(admin)
     staff_id = add_user(admin, 'fictional.site', 'site_engineer')

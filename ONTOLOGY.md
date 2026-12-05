@@ -178,21 +178,13 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 293 | Chat can do it today. |
-| `link` | 66 | Sensitive screen: chat gives a link, never a change. |
-| `never` | 103 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
+| `ready` | 70 | Chat can do it today. |
+| `link` | 84 | Sensitive screen: chat gives a link, never a change. |
+| `unsupported` | 205 | This operation is not implemented as a chat answer or proposal. |
+| `never` | 107 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 
-| Phase | Area | Routes still to do |
-| --- | --- | --- |
-| 2 | Sales | 0 |
-| 3 | Purchases and banking | 0 |
-| 4 | Reports and tax | 0 |
-| 5 | Projects and work | 0 |
-| 6 | People, approvals and records | 0 |
-| 7 | Sweep | 0 |
-
-Every route has one label (`studioos/chat_coverage.py`); a test fails for a route with no label, and the number of `later` routes can only go down.
+The unsupported count includes older action groups that never implemented all the operations they named. Report-specific status and inputs are in `studioos/chat_capabilities.py`.
 <!-- chat-coverage:end -->
 
 ---

@@ -67,7 +67,7 @@ async function plPickLogo(input) {
   plRemember(input.form);
   const file = input.files && input.files[0];
   if (!file) return;
-  if (file.size > 300000) { notify('That picture is over 300 KB. Please choose a smaller one.', true); input.value = ''; return; }
+  if (file.size > 300000) { notify('That picture is over 300 KB. Choose one under 300 KB.', true); input.value = ''; return; }
   const url = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

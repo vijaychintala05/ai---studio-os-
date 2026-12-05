@@ -40,6 +40,35 @@ REPORT_EXPORTS = {
 FORM_FAILURES: set[str] = set()
 
 
+def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypatch):
+    from .test_v098_universal_accounting import propose, save
+
+    monkeypatch.delenv('STUDIOOS_CHAT_CARDS', raising=False)
+    _, entity_id = books(admin)
+    save(admin, propose(admin, 'finance_setup', {
+        'entity_name': 'Fictional Other Studio', 'expense_code': '5000', 'ap_code': '2100',
+        'bank_code': '1000', 'bank_name': 'Fictional Other Bank', 'bank_masked': '****1234',
+    }))
+    companies = admin.get('/api/finance-ledger/entities').json()
+    company = next(row['name'] for row in companies if row['id'] == entity_id)
+    account = admin.get(f'/api/finance-ledger/chart/{entity_id}').json()['accounts'][0]['name']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('show chart of accounts')
+        page.locator('#chatSend').click()
+        expect(page.get_by_text('Which company?', exact=False)).to_be_visible()
+        page.locator('#chatInput').fill(company)
+        page.locator('#chatSend').click()
+        expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
+        page.get_by_role('button', name='Past conversations').click()
+        page.locator('[data-action="cx-open-session"]').first.click()
+        expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
+        page.locator('.cx-msg.ai').last.get_by_role('button', name='Open Chart of accounts').click()
+        expect(page.locator('#mainContent').get_by_text('Chart of accounts', exact=False).first).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
@@ -1103,3 +1132,94 @@ def test_a_manager_sees_only_the_sign_in_link_buttons_on_the_portal_screen(admin
             expect(page.get_by_text('Sign-in link for Asha Fictional', exact=True)).to_be_visible()
             expect(page.get_by_role('textbox', name='Sign-in link')).to_have_value(re.compile(r'^https://link-villa\.portal\.example\.test/portal-api/ui/enrol\.html#.+'))
             assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [360, 390, 1280])
+def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
+    from studioos.mywork_routes import local_clock
+
+    username = 'fictional.handoff.architect'
+    architect_id = add_user(admin, username, 'architect')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Handoff Studio'})
+    pid = project.json()['id']
+    assert write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [architect_id]}).status_code == 200
+    titles = ['Draw the fictional entrance', 'Review the fictional courtyard']
+    due = local_clock()[0].isoformat()
+    first_id, selected_id = [
+        approved_form(admin, 'post', '/api/tasks', {
+            'project_id': pid, 'title': title, 'assignee': username, 'due_date': due,
+        }).json()['id']
+        for title in titles
+    ]
+    install(admin, 'work')
+    _issue(admin, pid, architect_id)
+
+    phone = width < 768
+
+    def activate(locator):
+        if phone:
+            locator.tap()
+        else:
+            locator.click()
+
+    with client_for(username) as architect, browser.new_context(
+        viewport={'width': width, 'height': 800}, is_mobile=phone, has_touch=phone, service_workers='block',
+    ) as context:
+        screen = Screen(context, architect)
+        page = screen.page
+        if phone:
+            activate(page.locator('[data-shell-tab="home"]'))
+        else:
+            activate(page.locator('.nav-link[data-section="home"]'))
+        activate(page.get_by_role('button', name='Open My work', exact=True))
+
+        first = page.get_by_role('button', name=re.compile(titles[0]))
+        selected = page.get_by_role('button', name=re.compile(titles[1]))
+        expect(first).to_contain_text(f'Due {due}')
+        expect(selected).to_contain_text(f'Due {due}')
+        drawer = page.locator('#senseDrawer')
+        title = drawer.locator('#senseDrawerTitle')
+        open_record = drawer.get_by_role('button', name='Open record', exact=True)
+        close = drawer.get_by_role('button', name='Close panel')
+        status = drawer.locator('.tp-drawer-hero .tp-status-pill')
+        action = drawer.get_by_role('button', name='3. In review', exact=True)
+
+        activate(selected)
+        expect(title).to_have_text(titles[1])
+        activate(open_record)
+        expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
+        expect(status).to_have_text('Open')
+        for control in (status, action):
+            expect(control).to_be_in_viewport(ratio=1)
+            box = control.bounding_box()
+            assert box and 0 <= box['x'] and box['x'] + box['width'] <= width
+
+        drawer.get_by_placeholder('Paste evidence link', exact=False).fill('https://example.test/fictional-drawing')
+        with page.expect_response(re.compile(r'/api/tasks/\d+/transition$')) as transition:
+            activate(action)
+        response = transition.value
+        assert response.url.endswith(f'/api/tasks/{selected_id}/transition')
+        assert response.ok
+        result = response.json()
+        assert result['applied'] is False
+        assert architect.get(f'/api/tasks/{selected_id}').json()['status'] == 'open'
+        approved = write(admin, 'post', f'/api/tickets/{result["ticket_id"]}/approve-and-save')
+        assert approved.status_code == 200, approved.text
+        assert architect.get(f'/api/tasks/{first_id}').json()['status'] == 'open'
+
+        expect(action).to_be_enabled()
+        activate(close)
+        expect(drawer).to_be_hidden()
+        activate(selected)
+        activate(open_record)
+        expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
+        expect(status).to_have_text('In review')
+        activate(close)
+        expect(drawer).to_be_hidden()
+
+        activate(page.get_by_role('button', name=re.compile('Assigned to me')))
+        activate(page.get_by_role('button', name=re.compile('Fictional High issue')))
+        activate(open_record)
+        expect(page.get_by_role('heading', name='Fictional Handoff Studio', exact=True)).to_be_visible()
+        expect(drawer).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
