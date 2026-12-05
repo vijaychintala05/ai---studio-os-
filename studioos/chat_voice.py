@@ -67,7 +67,8 @@ async def chat_voice(request: Request, language: str = '', _user=Depends(current
     language = request.headers.get('X-StudioOS-Language', language)
     if language not in LANGUAGES:
         raise HTTPException(422, 'Choose a supported language hint.')
-    if request.headers.get('content-type') != 'audio/wav':
+    ctype = (request.headers.get('content-type') or '').split(';', 1)[0].strip().lower()
+    if ctype != 'audio/wav':
         raise HTTPException(415, 'Send a WAV voice recording.')
     data = bytearray()
     async for chunk in request.stream():
@@ -85,14 +86,14 @@ async def chat_voice(request: Request, language: str = '', _user=Depends(current
     try:
         result = await transcribe(key, audio, language)
         seconds = result.get('duration')
-        if type(seconds) not in (int, float) or not 0 < seconds <= duration + 0.1:
+        if type(seconds) not in (int, float) or not 0 <= seconds <= duration + 0.5:
             raise ValueError('Missing or invalid provider duration')
-        # The provider can round a clip's reported duration, but it cannot
-        # authorize a bill beyond the duration StudioOS sent.
-        ai_usage.settle_audio(call_id, min(seconds, duration))
         text = result.get('text')
         if not isinstance(text, str):
             raise ValueError('Missing transcription')
+        # The provider can round a clip's reported duration, but it cannot
+        # authorize a bill beyond the duration StudioOS sent.
+        ai_usage.settle_audio(call_id, min(max(seconds, 0.0), duration))
         return JSONResponse({'text': text.strip()[:5000]})
     except BaseException as error:
         ai_usage.fail_closed(call_id, 'Voice transcription ended without a confirmed charge')
