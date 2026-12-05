@@ -41,12 +41,12 @@ const NAV_SECTIONS = [
     {view: 'sales', label: 'Sales & receipts', need: 'finance', words: 'quotes tax invoices credit notes'},
     {view: 'receipts', label: 'Receipts & retainers', need: 'finance', parent: 'sales', words: 'client payments advances customer statement'},
     {view: 'budget', label: 'Budgets and costs', need: 'finance', words: 'expenses bills purchase orders'},
+    {view: 'bankfeed', label: 'Banking and controls', need: 'books', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
     {view: 'reports', label: 'Reports & tax', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
     {view: 'taxtools', label: 'Tax & Recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
     {view: 'ledger', label: 'Ledger & setup', need: 'finance', words: 'journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
-    {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},
     {view: 'monthend', label: 'Month-end checklist', need: 'books', inside: 'bankfeed', words: 'close month end checklist unmatched overdue balance'},
     {view: 'moneyfiles', label: 'Attachments', need: 'books', words: 'receipts proof files bill documents attach', inside: 'bankfeed'},
     {view: 'periodclose', label: 'Period close', need: 'books', words: 'lock month close legal hold gst registration', inside: 'bankfeed'},
@@ -297,7 +297,8 @@ function navRefresh() {
     }
     subStrip.hidden = false;
     subStrip.setAttribute('aria-label', 'In this tab');
-    subStrip.innerHTML = subs.map(t => {
+    // The tab itself is already lit above: this row lists only the pages inside it.
+    subStrip.innerHTML = '<span class="section-sublabel">In this section</span>' + subs.filter(t => t.parent).map(t => {
       const here = navAnchorOf(navTabsFor(sec, role, menu), state.view);      // a hub screen lights its hub's pill
       const current = t.view === state.view || (here && t.view === here.view);
       return `<button type="button" class="section-subtab" data-view="${esc(t.view)}"${current ? ' aria-current="page"' : ''}>${esc(t.label)}</button>`;

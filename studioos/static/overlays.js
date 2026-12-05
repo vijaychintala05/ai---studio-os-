@@ -274,16 +274,12 @@ function ovChrome() {
     const box = document.createElement('span');
     box.id = 'ovButtons';
     box.className = 'ov-buttons';
-    box.innerHTML = `<button type="button" class="icon-btn" data-ov="open" data-kind="search" aria-label="Search" title="Search (press /)">${icon('search', 24)}</button>` +
-      `<button type="button" class="icon-btn" data-ov="open" data-kind="scope" aria-label="Choose project" title="Choose project">${icon('scope', 24)}</button>` +
-      `<button type="button" class="icon-btn" data-ov="open" data-kind="newform" aria-label="New" title="New">${icon('plus', 24)}</button>`;
+    box.innerHTML = `<button type="button" class="icon-btn" data-ov="open" data-kind="search" aria-label="Search" title="Search (press /)">${icon('search', 24)}<span class="ov-word">Search</span></button>` +
+      `<button type="button" class="icon-btn" data-ov="open" data-kind="scope" aria-label="Choose project" title="Choose project">${icon('scope', 24)}<span class="ov-word">Project</span></button>`;
     tr.insertBefore(box, tr.firstChild);
   }
   const box = document.getElementById('ovButtons');
   if (box) {
-    const canAdd = OV_NEW.some(k => k.roles.includes(state.user.role));
-    const newBtn = box.querySelector('[data-kind="newform"]');
-    if (newBtn) newBtn.hidden = !canAdd;
     let extra = box.querySelector('[data-kind="filter"]');
     if (state.view === 'tasks' && !extra) {
       box.insertAdjacentHTML('beforeend', `<button type="button" class="icon-btn" data-ov="open" data-kind="filter" aria-label="Filter and sort" title="Filter and sort">${icon('filter', 24)}</button>`);
@@ -297,7 +293,7 @@ function ovChrome() {
     }
     if (state.view !== 'tasks' && extra) extra.remove();
     const preview = box.querySelector('[data-kind="role"]');
-    if (state.user.role === 'admin' && !preview) box.insertAdjacentHTML('beforeend', `<button type="button" class="icon-btn" data-ov="open" data-kind="role" aria-label="Preview as role" title="Preview as role">${icon('eye', 24)}</button>`);
+    if (state.user.role === 'admin' && !preview) box.insertAdjacentHTML('beforeend', `<button type="button" class="icon-btn" data-ov="open" data-kind="role" aria-label="Preview as role" title="Preview as role">${icon('eye', 24)}<span class="ov-word">Preview as</span></button>`);
     if (state.user.role !== 'admin' && preview) preview.remove();
   }
 }

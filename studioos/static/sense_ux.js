@@ -62,9 +62,15 @@ function senseRenderQuickMenu() {
   if (!menu || !btn) return;
   const role = state.user?.role || '';
   const groups = senseQuickItemsForRole(role);
-  btn.hidden = groups.length === 0;
-  if (!groups.length) { menu.hidden = true; return; }
-  menu.innerHTML = groups.map(g =>
+  // The one New button: the everyday entries first, leaving out any the groups below already offer.
+  const listed = new Set(groups.flatMap(g => g.items.map(it => it.id)));
+  const twin = {site: 'site-report', siteexpense: 'expense-new', project: 'project-new'};
+  const everyday = (typeof OV_NEW === 'undefined' ? [] : OV_NEW).filter(k => k.roles.includes(role) && !listed.has(twin[k.action]));
+  btn.hidden = !groups.length && !everyday.length;
+  if (btn.hidden) { menu.hidden = true; return; }
+  const first = everyday.length ? '<div class="sense-quick-group">Everyday</div>' + everyday.map(k =>
+    `<button type="button" class="sense-quick-item" role="menuitem" data-ov="new" data-action="${esc(k.action)}"><span>${esc(k.label)}</span></button>`).join('') : '';
+  menu.innerHTML = first + groups.map(g =>
     `<div class="sense-quick-group">${esc(g.label)}</div>` +
     g.items.map(it =>
       `<button type="button" class="sense-quick-item" role="menuitem" data-sense-new="${esc(it.id)}">` +
@@ -318,6 +324,7 @@ document.addEventListener('click', async e => {
     qBtn.setAttribute('aria-expanded', String(opening));
     return;
   }
+  if (e.target.closest('#senseQuickNewMenu [data-ov]')) { senseCloseQuickMenu(); return; }
   const qItem = e.target.closest('[data-sense-new]');
   if (qItem) {
     senseOpenAction(qItem.dataset.senseNew);

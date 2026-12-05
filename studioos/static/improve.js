@@ -41,10 +41,10 @@ function imEvidence(e) {
 
 function imView() {
   const im = state.im;
-  if (!im.loaded) { imLoad().then(render).catch(err => notify(err.message, true)); return head('Self-check', 'Loading…') + '<div class="loading">Loading…</div>'; }
+  if (!im.loaded) { imLoad().then(render).catch(err => notify(err.message, true)); return head('System check', 'Loading…') + '<div class="loading">Loading…</div>'; }
   const h = im.health;
   const today = imLocalDate();
-  return head('Self-check', 'What needs attention, what StudioOS suggests, and your summaries.') +
+  return head('System check', 'What needs attention, what StudioOS suggests, and your summaries.') +
     (h ? `<section class="panel"><div class="panel-head"><div><div class="panel-title">Health <span class="im-badge im-${esc(h.overall)}">${esc(IM_LEVEL[h.overall] || h.overall)}</span></div></div></div>
       <ul class="im-checks">${h.checks.map(c => `<li class="im-${esc(c.level)}"><span class="im-dot" aria-hidden="true"></span><span><strong>${esc(c.title)}</strong><br><span class="muted">${esc(c.detail)}${c.action ? ' · ' + esc(c.action) : ''}</span></span></li>`).join('')}</ul>
       ${h.failures.length ? `<details class="rs-bad v-pad"><summary>Recent failed jobs</summary><ul>${h.failures.map(f => `<li>${esc(IM_JOBS[f.job] || f.job)} · ${esc((f.at || '').slice(0, 16))}: ${esc(f.detail)}</li>`).join('')}</ul></details>` : ''}
@@ -68,7 +68,7 @@ render = function () {
     document.body.classList.remove('chat-mode');
     updateIdentity();
     $('mainContent').innerHTML = imView();
-    $('breadcrumb').textContent = 'Self-check';
+    $('breadcrumb').textContent = 'System check';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     return;
   }

@@ -741,3 +741,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 @media (max-width:599px){.cx-card.is-draft>.cx-actions{flex-wrap:nowrap;overflow-x:auto}.cx-card.is-draft>.cx-actions>.btn{flex:none;white-space:nowrap}}
 
 .b-table .d5 td:first-child{padding-left:78px}.b-table .d6 td:first-child{padding-left:92px}
+
+.section-sublabel{font-size:13px;color:var(--muted);align-self:center}
+.topbar .ov-buttons .icon-btn{width:auto;padding:0 10px;gap:6px}
+.ov-word{font-size:13px}
+@media (max-width:900px){.ov-word{display:none}}
