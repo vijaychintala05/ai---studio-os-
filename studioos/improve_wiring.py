@@ -349,44 +349,82 @@ def _take_lock(db: Session, holder: str, ttl: int = 600) -> bool:
         return False
 
 
+def _env_int(name: str, default: int, *, lo: int | None = None, hi: int | None = None) -> int:
+    raw = (os.getenv(name) or '').strip()
+    try:
+        val = int(raw) if raw else default
+    except ValueError:
+        val = default
+    if lo is not None:
+        val = max(lo, val)
+    if hi is not None:
+        val = min(hi, val)
+    return val
+
+
+def _release_lock(holder: str) -> None:
+    if not holder:
+        return
+    try:
+        with SessionLocal() as db:
+            row = db.get(Config, LOCK_KEY)
+            if row is not None and (row.value or '').startswith(f'{holder}|'):
+                row.value = f'{holder}|0'
+                db.commit()
+    except Exception:
+        pass
+
+
 def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     """One scheduler pass: run every due job (local time from STUDIOOS_TZ_OFFSET_MINUTES, default IST)."""
-    offset = int(os.getenv('STUDIOOS_TZ_OFFSET_MINUTES', '330'))
+    offset = _env_int('STUDIOOS_TZ_OFFSET_MINUTES', 330, lo=-720, hi=840)
+    jobs_hour = _env_int('STUDIOOS_JOBS_HOUR', 7, lo=0, hi=23)
     local_now = local_now or (now() + dt.timedelta(minutes=offset)).replace(tzinfo=None)
     with SessionLocal() as db:
         if not _take_lock(db, holder):
             return []
         runs = {k: (v + dt.timedelta(minutes=offset)).replace(tzinfo=None) for k, v in last_runs(db).items()}
-    done = [run_job(job, local_now.date()) for job in IM.due_jobs(local_now, runs, int(os.getenv('STUDIOOS_JOBS_HOUR', '7')))]
+    done = []
+    for job in IM.due_jobs(local_now, runs, jobs_hour):
+        with SessionLocal() as db:
+            _take_lock(db, holder)
+        done.append(run_job(job, local_now.date()))
     from . import rhythm   # v0.19: the morning list (8:30) and the owner's project summary, never in quiet hours
-    return done + [rhythm.run_job(job, local_now.date()) for job in rhythm.due_jobs(local_now, runs)]
+    for job in rhythm.due_jobs(local_now, runs):
+        with SessionLocal() as db:
+            _take_lock(db, holder)
+        done.append(rhythm.run_job(job, local_now.date()))
+    return done
 
 
 _THREAD = None
 _STOP_SCHEDULER = None
+_HOLDER = None
 
 
 def start_scheduler():
     """A daemon thread, every 5 minutes. Off when STUDIOOS_SCHEDULER=off (tests set it off)."""
-    global _THREAD, _STOP_SCHEDULER
+    global _THREAD, _STOP_SCHEDULER, _HOLDER
     if os.getenv('STUDIOOS_SCHEDULER', 'on').casefold() == 'off' or (_THREAD and _THREAD.is_alive()):
         return None
-    interval=300
-    if os.getenv('STUDIOOS_ENV')=='test' and os.getenv('STUDIOOS_SIMULATION_CLOCK'):
-        interval=max(1,min(300,int(os.getenv('STUDIOOS_SIMULATION_POLL_SECONDS','1'))))
+    interval = 300
+    if os.getenv('STUDIOOS_ENV') == 'test' and os.getenv('STUDIOOS_SIMULATION_CLOCK'):
+        interval = _env_int('STUDIOOS_SIMULATION_POLL_SECONDS', 1, lo=1, hi=300)
     holder = f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
     stopped = threading.Event()
 
     def loop():
-        if stopped.wait(min(30,interval)):
+        import logging
+        if stopped.wait(min(30, interval)):
             return
         while not stopped.is_set():
             try:
                 tick(holder)
-            except Exception as ex:   # never let the thread die
-                print('StudioOS scheduler:', str(ex)[:200])
+            except Exception:   # never let the thread die
+                logging.getLogger('studioos.scheduler').exception('StudioOS scheduler tick failed')
             stopped.wait(interval)
     _STOP_SCHEDULER = stopped
+    _HOLDER = holder
     _THREAD = threading.Thread(target=loop, name='studioos-scheduler', daemon=True)
     _THREAD.start()
     return _THREAD
@@ -395,7 +433,10 @@ def start_scheduler():
 def stop_scheduler():
     if _STOP_SCHEDULER is not None:
         _STOP_SCHEDULER.set()
-        _THREAD.join(timeout=2)
+        if _THREAD is not None:
+            _THREAD.join(timeout=2)
+    if _HOLDER:
+        _release_lock(_HOLDER)
 
 
 # ------------------------------------------------------------------ self-check
@@ -420,9 +461,14 @@ def health(db: Session) -> dict:
     except Exception:
         backup = {}
     week_ago = t - dt.timedelta(days=7)
+    stalled_cutoff = t - dt.timedelta(minutes=15)
+    failed_count = db.scalar(select(func.count()).select_from(JobRun).where(
+        ((JobRun.outcome == 'failed') | (JobRun.outcome.is_(None) & (JobRun.started_at < stalled_cutoff))),
+        JobRun.started_at >= week_ago,
+    )) or 0
     facts = {'schema_version': db.scalar(select(func.max(SchemaMigration.version))), 'latest_version': LATEST_VERSION,
              'backup': backup, 'job_runs': last_runs(db), 'email_configured': ImapMailbox().configured(),
-             'job_failures': db.scalar(select(func.count()).select_from(JobRun).where(JobRun.outcome == 'failed', JobRun.started_at >= week_ago)) or 0,
+             'job_failures': failed_count,
              'tickets_waiting': len(waiting), 'tickets_waiting_over_3_days': len(old),
              'quarantined': db.scalar(select(func.count()).select_from(IntakeItem).where(IntakeItem.status == 'quarantined')) or 0,
              'ai': ai_wiring.gateway(db).status(), 'disk_free_mb': free, 'ocr': TesseractOcr().available(),
