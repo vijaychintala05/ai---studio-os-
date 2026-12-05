@@ -9,3 +9,13 @@ def test_bare_add_task_makes_no_draft_and_asks_what_the_task_is(client, admin):
     assert 'What is the task?' in r.json()['reply'], r.json()['reply']
     with SessionLocal() as db:
         assert db.query(ApprovalTicketItem).count() == 0, 'a draft with no task name was created'
+
+
+def test_an_unknown_project_name_is_not_replaced_by_a_similar_one(client, admin):
+    from tests.conftest import approved_form
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Alpha Site', 'budget': '10000'})
+    write(client, 'post', '/api/chat', {'message': 'Add task: Fix gate at Fictional Zeta Site'})
+    with SessionLocal() as db:
+        wrong = [i for i in db.query(ApprovalTicketItem).filter(ApprovalTicketItem.item_type == 'create_task').all()
+                 if (i.after_data or {}).get('project') == 'Fictional Alpha Site']
+        assert not wrong, 'the task was silently given a different project'

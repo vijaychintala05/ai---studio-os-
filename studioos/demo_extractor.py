@@ -21,11 +21,16 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
     project=exact
     ambiguous=[]
     if project is None:
+        # Section B, defect 26: a place named after at/for/in is only matched to a project that has all of its words.
+        # 'Fictional Zeta Site' must not become 'Fictional Alpha Site'; the chat then asks which project.
+        place=re.search(r'\b(?:at|for|in)\s+((?:[A-Z][\w.\-]*\s*)+)',s)
+        place_words=[w.casefold() for w in re.findall(r'\w+',place.group(1))] if place else []
         words=re.findall(r'\b[A-Za-z]{4,}\b',s)
         for word in words:
             matches=[n for n in names if n.casefold().startswith(word.casefold()+' ')]
             if len(matches)>1:ambiguous=matches;break
-            if len(matches)==1 and word.casefold() not in ('site','paid','today','finish'):project=matches[0]
+            if len(matches)==1 and word.casefold() not in ('site','paid','today','finish') and all(w in matches[0].casefold().split() for w in place_words):
+                project=matches[0]
     vendors=[x['name'] for x in parties if x.get('kind')=='vendor']
     vendor=next((v for v in sorted(vendors,key=len,reverse=True) if v.casefold() in l),None)
     if vendor is None:
