@@ -41,6 +41,14 @@ _CORE_FIELDS = {
 }
 
 
+def card_label(item_type, key):
+    """Section B, defect 29: a card names a field the way its form does ('Task title'), not with a short word."""
+    for spec in _CORE_FIELDS.get(TICKET_FORMS.get(item_type), ()):
+        if spec[0] == key:
+            return spec[1]
+    return None
+
+
 def form_specs(db):
     from .security import passwordless
     """Define controls once for typed forms and the review editor."""

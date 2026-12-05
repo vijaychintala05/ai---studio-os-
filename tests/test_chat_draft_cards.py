@@ -25,3 +25,19 @@ def test_a_personal_task_does_not_ask_for_a_project(client, admin):
     r = write(client, 'post', '/api/chat', {'message': 'Add personal task: renew my driving licence'})
     assert r.status_code == 200, r.text
     assert 'project' not in (r.json().get('questions') or []), r.json()
+
+
+def test_card_field_labels_match_the_task_form(client, admin):
+    from tests.conftest import approved_form
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Label Site', 'budget': '10000'})
+    r = write(client, 'post', '/api/chat', {'message': 'Add task: Fix gate at Fictional Label Site'}).json()
+    item = (r.get('preview') or {}).get('items', [{}])[0]
+    labels = {f['key']: f['label'] for f in item.get('fields', [])}
+    assert labels.get('title') == 'Task title', labels
+
+
+def test_approve_is_off_while_a_required_detail_is_still_missing(client, admin):
+    r = write(client, 'post', '/api/chat', {'message': 'Add task: Fix gate at Fictional Nowhere Site'})
+    assert r.status_code == 200, r.text
+    preview = r.json().get('preview') or {}
+    assert preview.get('can_approve') is False, preview.get('can_approve')

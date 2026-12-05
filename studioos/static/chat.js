@@ -554,8 +554,12 @@ function cxMissingForm(card, asks) {
     return `<div class="cx-missing-field${field.required ? ' req' : ''}"><label for="${id}">${where}${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}</div>`;
   };
   const need = rows.filter(r => r.field.required), more = rows.filter(r => !r.field.required);
+  // Section B, defect 21: 'all in' only when no required field is missing on the whole card, not only in this small form.
+  const gaps = (card.items || []).flatMap(i => (i.flags || []).filter(f => /^MISSING required/.test(f)));
+  const gapNames = gaps.map(g => g.replace(/^MISSING required:\s*/, '').replace(/\s*\(fill these in[^)]*\)\s*$/, '')).join(', ');
   const head = need.length ? `<strong>${need.length === 1 ? '1 required detail to fill in' : need.length + ' required details to fill in'}</strong>` +
     `<span class="muted">Fill them in here, or just tell me in the chat, for example “${CX_EDIT_EXAMPLES[rows[0].item.item_type] || 'start date 5 December'}”.</span>`
+    : gaps.length ? `<strong>Still missing: ${esc(gapNames)}</strong><span class="muted">Fill them in here, or tell me in the chat.</span>`
     : '<strong>All the required details are in</strong><span class="muted">You can add more below, or tell me in the chat.</span>';
   return `<form class="cx-missing" data-ticket="${Number(card.id)}"><div class="cx-missing-head">${head}</div>${need.map(one).join('')}` +
     (more.length ? `<details class="cx-more"${need.length ? '' : ' open'}><summary>More details (optional)</summary>${more.map(one).join('')}</details>` : '') +

@@ -369,32 +369,38 @@ CONTENT_SECURITY_POLICY=("default-src 'self'; script-src 'self'; style-src 'self
 
 # CSRF-protected, session-authenticated APIs; public resources are the HTML shell,
 # login, health, and static CSS/JS only. Never put secrets into JavaScript.
+def _authenticate_api_request(request: Request):
+    with SessionLocal() as db:
+        user, _ = session_from_request(request, db)
+        db.expunge(user)
+        return user
+
+
 @app.middleware('http')
 async def secure_api(request:Request, call_next):
     # Keep the existing Host check for requests on the main listener. Public
     # connector traffic is routed to connector_listener, which only serves /mcp.
     from fastapi.responses import JSONResponse, PlainTextResponse
+    from starlette.concurrency import run_in_threadpool
     from .data_safety import environment
     # Client portal addresses serve ONLY /portal-api/; staff pages, the staff API and the docs are never reachable there,
     # and the portal API is never reachable on the staff address.
     on_portal=is_portal_host(request.headers.get('host',''))
     if on_portal and request.scope.get('path')=='/':request.scope['path']='/portal-api/ui/'   # a client opening their address gets the portal page
     public=os.getenv('STUDIOOS_PUBLIC_HOST','').strip().casefold()
+    req_host=request.headers.get('host','').strip().casefold().split(':',1)[0].rstrip('.')
     response=None
     if on_portal!=request.url.path.startswith('/portal-api/'):
         response=PlainTextResponse('Not found',status_code=404,headers={'Cache-Control':'no-store'})
     # v0.14.0: the WhatsApp webhook is the only other path there; it refuses anything not signed.
-    elif public and request.headers.get('host','').strip().casefold()==public and request.url.path not in ('/mcp','/api/intake/whatsapp'):
+    elif public and req_host==public.split(':',1)[0].rstrip('.') and request.url.path not in ('/mcp','/api/intake/whatsapp'):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
     elif environment()=='production' and request.url.path in ('/docs','/docs/oauth2-redirect','/redoc','/openapi.json'):
         response=JSONResponse(status_code=404,content={'detail':'Not found'},headers={'Cache-Control':'no-store'})
     # v0.14.0: the WhatsApp webhook signs its calls instead of signing in (checked in intake_routes).
     if response is None and request.url.path.startswith('/api/') and request.url.path not in ('/api/auth/login','/api/auth/setup','/api/auth/forgot-password','/api/intake/whatsapp','/api/auth/passkey/status','/api/auth/passkey/login/options','/api/auth/passkey/login/verify','/api/auth/enrol/info','/api/auth/enrol/options','/api/auth/enrol/verify'):
         try:
-            with SessionLocal() as db:
-                user,_=session_from_request(request,db)
-                db.expunge(user)
-                request.state.authenticated_user=user
+            request.state.authenticated_user=await run_in_threadpool(_authenticate_api_request,request)
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
     if response is None:
@@ -484,14 +490,27 @@ def service_worker():
 
 @app.get('/health')
 def health():
+    from fastapi.responses import JSONResponse
     from .data_safety import environment
     from .build_identity import runtime_identity
     from .db import engine
     identity=runtime_identity()
     if identity['version']!=APP_VERSION:
-        raise RuntimeError('Build version does not match the shipped source')
+        return JSONResponse(status_code=503,content={"ok":False,"detail":"Build version does not match the shipped source"})
     return {"ok":True,"app":"StudioOS","version":APP_VERSION,"environment":environment(),
             "build":identity,"database_backend":engine.dialect.name}
+
+
+@app.get('/health/ready')
+def health_ready():
+    from fastapi.responses import JSONResponse
+    from .db import engine
+    try:
+        with SessionLocal() as db:
+            db.execute(text('SELECT 1')).scalar()
+        return {"ok":True,"database":"ok","database_backend":engine.dialect.name}
+    except Exception:
+        return JSONResponse(status_code=503,content={"ok":False,"database":"unavailable"})
 
 @app.get('/api/system/data-safety')
 def data_safety_status(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -1813,6 +1832,12 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     query_summaries = {}
 
     def visible_content(message):
+        # Section B, defect 68: a line about your own action reads 'You ...', not your name.
+        if message.speaker == 'system' and message.user_id == user.id:
+            from .tickets import person as _person
+            own = _person(user) + ' '
+            if message.content.startswith(own):
+                return 'You ' + message.content[len(own):], []
         if message.speaker != 'assistant':
             return message.content, []
         text, links = split_links(message.content)
@@ -2886,8 +2911,12 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
         payload['can_approve'] = not block
         if block:
             approval_blocks.append(block)
+    # Section B, defect 22: nothing is approved while a required detail is missing, on any item or in the open question.
+    open_question = db.get(ChatSession, ticket.session_id) if ticket.session_id else None
+    detail_missing = bool((open_question and open_question.pending and open_question.pending.get('missing'))
+                          or any(f.startswith('MISSING required') for item in items for f in (item.flags or [])))
     can_approve = bool(
-        not finalized and pending and not approval_blocks and not save_blocks
+        not finalized and pending and not approval_blocks and not save_blocks and not detail_missing
         and all(item.status in ('pending', 'approved', 'rejected') for item in items)
     )
     can_commit = bool(
@@ -2924,7 +2953,7 @@ def chat_card(db,user,ticket):
         item['line']=chat_ux.item_line(item)
         after=item.get('after') or {}
         display = item.get('display_values') or {}
-        item['fields']=[{'key':k,'label':chat_ux.FIELD_LABELS.get(k,k.replace('_',' ').capitalize()),
+        item['fields']=[{'key':k,'label':form_fields.card_label(item['item_type'],k) or chat_ux.FIELD_LABELS.get(k,k.replace('_',' ').capitalize()),
                          'display':display.get(k, chat_ux.format_value(k,after.get(k))),'raw':after.get(k),
                          'marker':((item.get('field_evidence') or {}).get(k) or {}).get('marker') or ('missing' if after.get(k) in (None,'') else 'guessed'),
                          'source':((item.get('field_evidence') or {}).get(k) or {}).get('source_words')}
