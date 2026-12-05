@@ -2919,6 +2919,25 @@ def _review_block_reason(db, user, item):
     return ''
 
 
+ACCOUNT_REQUIRED_MESSAGE = 'Choose an account from the chart of accounts.'
+# The accounts each entry must name before it can be approved: on the entry itself, or on every line.
+_ENTRY_ACCOUNTS = {'finance_expense': ('expense_account_id',), 'sales_receipt': ('deposit_account_id',),
+                   'sales_advance': ('deposit_account_id', 'advance_account_id')}
+_LINE_ACCOUNTS = {'finance_direct_bill': 'account_id', 'sales_invoice': 'income_account_id'}
+
+
+def _missing_account(item):
+    data = item.after_data or {}
+    if any(not data.get(key) for key in _ENTRY_ACCOUNTS.get(item.item_type, ())):
+        return True
+    key = _LINE_ACCOUNTS.get(item.item_type)
+    if key is None:
+        return False
+    lines = data.get('lines')
+    return not isinstance(lines, list) or not lines or any(
+        not isinstance(line, dict) or not line.get(key) for line in lines)
+
+
 def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
     """Serialize ticket actions using the same role, scope and author checks as review."""
     if items is None:
@@ -2948,6 +2967,8 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
             continue
         if not block and item.item_type in RETIRED_TRACKER_KINDS:
             block = BOOKS_ENTRY_MESSAGE
+        if not block and _missing_account(item):
+            block = ACCOUNT_REQUIRED_MESSAGE
         if not block:
             try:
                 _require_second_person(ticket, item, user)
