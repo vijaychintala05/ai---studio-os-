@@ -16,7 +16,7 @@ from .security import FINANCE_READ
 
 READ_TOOLS = (
     'list_projects', 'get_project_status', 'get_budget_summary', 'list_open_tasks',
-    'search_documents', 'get_records', 'run_report', FIGURES_TOOL.name, SEARCH_TOOL.name,
+    'search_documents', 'get_records', 'run_report', 'app_help', FIGURES_TOOL.name, SEARCH_TOOL.name,
 )
 MAX_ARGUMENT_BYTES = 1200
 MAX_RESULT_BYTES = 14_000

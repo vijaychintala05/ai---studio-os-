@@ -26,6 +26,8 @@ READ_ALIASES = {
     'suppliers': 'system.supplier', 'vendors': 'system.supplier', 'documents': 'system.document',
     'site updates': 'system.site_update', 'site reports': 'system.site_update', 'task comments': 'system.task_comment',
     'invoices': 'system.invoice', 'sales invoices': 'system.invoice', 'supplier payments': 'system.payment',
+    'accounts': 'system.account', 'journals': 'system.journal', 'bills': 'system.bill', 'supplier bills': 'system.bill',
+    'bank lines': 'system.bank_line', 'bank statement lines': 'system.bank_line',
 }
 LOCAL_READ_REQUESTS = {
     'hi': {
@@ -63,12 +65,12 @@ def active_projects(db, allowed):
     return set(db.scalars(query))
 
 
-def replay(db, user, stored, scope):
+def replay(db, user, stored, scope, *, allow_without_cards=False):
     """Run a stored lookup again as this person, with their access today.
 
     Returns (result, changed). Raises ValueError if chat cards are off or the person's role or projects have changed
     since the lookup was made. A lookup whose data changed is shown fresh, never hidden."""
-    if not enabled() or stored['scope'] != scope:
+    if (not enabled() and not allow_without_cards) or stored['scope'] != scope:
         raise ValueError('Chat access changed')
     result, current = query(db, user, stored['args'])
     return result, stored['fingerprint'] != current['fingerprint']
@@ -82,28 +84,52 @@ class QueryResolver(graph_query.Resolver):
     def __init__(self, db, user):
         super().__init__(db, user)
         self.projects = active_projects(db, self.allowed)
+        self._screen_nodes_loaded = set()
 
     def can_project(self, project_id):
         return self.allowed is None if project_id is None else project_id in self.projects
 
+    def _load_screen_nodes(self, kind):
+        if kind in self._screen_nodes_loaded:
+            return
+        if kind == 'system.document':
+            from .documents_routes import visible_documents
+            rows = visible_documents(user=self.user, db=self.db, limit=graph_query.MAX_BASE_ROWS + 1)
+        else:
+            from .main import get_projects, get_tasks
+            rows = (get_tasks if kind == 'system.task' else get_projects)(user=self.user, db=self.db)
+        if len(rows) > graph_query.MAX_BASE_ROWS:
+            raise ValueError('The lookup exceeds the record limit.')
+        fields = graph.SYSTEM_TYPES[kind]['attrs']
+        label_field = graph.SYSTEM_TYPES[kind]['label']
+        for row in rows:
+            self._nodes[(kind, row['id'])] = {
+                'type': kind, 'id': row['id'], 'label': row[label_field],
+                'project_id': row.get('project_id'),
+                'values': {name: row.get(name) for name in fields if name in row and name != 'relative_path'},
+            }
+        self._screen_nodes_loaded.add(kind)
+
+    def system_node(self, kind, obj_id):
+        if kind in ('system.task', 'system.project', 'system.document'):
+            self._load_screen_nodes(kind)
+            return self._nodes.get((kind, obj_id))
+        return super().system_node(kind, obj_id)
+
     def base_rows(self, base):
         if base in chat_query_records.FIELDS:
             return chat_query_records.rows(self.db, self.user, base, self.projects, graph_query.MAX_BASE_ROWS)
+        if base in ('system.task', 'system.project', 'system.document'):
+            self._load_screen_nodes(base)
+            return [node for (kind, _), node in self._nodes.items() if kind == base]
         model = SYSTEM_MODELS.get(base)
         if model is None:
             return [row for row in super().base_rows(base)
                     if row['project_id'] is None or self.can_project(row['project_id'])]
         query = select(model).order_by(model.id)
-        if model in (Project, Task, Party):
+        if model is Party:
             query = query.where(model.deleted_at.is_(None))
-        if model is Project:
-            query = query.where(Project.id.in_(self.projects))
-        elif model in (Task, Document):
-            if model is Document and self.allowed is None:
-                query = query.where((Document.project_id.is_(None)) | Document.project_id.in_(self.projects))
-            else:
-                query = query.where(model.project_id.in_(self.projects))
-        elif model is Party:
+        if model is Party:
             kinds = ('client', 'customer', 'both') if base == 'system.client' else ('vendor', 'supplier', 'both')
             query = query.where(Party.kind.in_(kinds))
             parties = visible_party_ids(self.db, self.user, self.projects if self.allowed is not None else None)
@@ -213,8 +239,8 @@ def query(db, user, args):
             measure['path'] = field
         definition.update(figure=True, measures=[measure])
     if group_by:
-        if aggregate != 'count' or group_by not in available:
-            raise ValueError('Choose a readable field to count by.')
+        if aggregate not in ('count', 'sum') or group_by not in available:
+            raise ValueError('Choose a readable field to group by.')
         definition.pop('figure', None)
         definition.update(group_by=[group_by], columns=[], sort='measure_desc')
     views_core.checked(catalog, definition)
@@ -237,10 +263,11 @@ def query(db, user, args):
 TOOL = Tool(
     'chat_query', 'Look up firm records',
     'Read permitted records. Use filters with path, op and value. Use count or sum for figures. Use group_by with count for a chart. '
+    'Use group_by with sum and sum_field to compare totals by a readable field. '
     'For tasks use title, project, assignee, due_date, status and progress. Built-in types: '
     'system.task, system.project, system.client, system.supplier, system.document, system.user. '
     'Set language to en, hi, te or hinglish to match the question. Use assignee eq $me for the signed-in person. Other bases include system.site_update, system.task_comment and system.approval. '
-    'Finance staff can query system.invoice and system.payment. Active firm-defined types use their catalog keys.',
+    'Finance staff can query system.invoice, system.payment, system.account, system.journal, system.bill and system.bank_line. Active firm-defined types use their catalog keys.',
     {
         'type': {'type': 'string', 'maxLength': 80},
         'fields': {'type': 'array', 'maxItems': 8, 'items': {'type': 'string'}},
@@ -286,6 +313,14 @@ def simple_request(text):
     request = re.fullmatch(r'(?:show|list) (?:me )?(?:all )?([a-z ]+)[.!?]*', text)
     base = READ_ALIASES.get(request[1].strip()) if request else None
     return {'type': base} if base else None
+
+
+def largest_supplier_request(text):
+    if re.fullmatch(r'\s*(?:which|what)\s+(?:supplier|vendor)\s+(?:do we|we)\s+owe\s+(?:the\s+)?most\s*[?.!]*\s*', text or '', re.I):
+        return {'type': 'system.bill', 'aggregate': 'sum', 'sum_field': 'outstanding',
+                'group_by': 'supplier_key', 'limit': 1,
+                'filters': [{'path': 'outstanding', 'op': 'gt', 'value': 0}]}
+    return None
 
 
 def summary(result):

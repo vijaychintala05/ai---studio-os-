@@ -21,11 +21,20 @@ from .security import current_user, permit
 router = APIRouter()
 
 
+def visible_documents(*, user, db, limit):
+    """Read document metadata in the person's project scope, before applying the limit."""
+    allowed = visible_project_ids(db, user)
+    query = select(Document)
+    if allowed is not None:
+        query = query.where(Document.project_id.in_(allowed))
+    rows = db.scalars(query.order_by(Document.id.desc()).limit(limit)).all()
+    return [{"id":d.id,"name":d.name,"relative_path":d.relative_path,"project_id":d.project_id,
+             "size_bytes":d.size_bytes,"doc_type":d.doc_type,"category":d.category} for d in rows]
+
+
 @router.get('/api/documents')
 def documents(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    allowed=visible_project_ids(db,user)
-    # Staff limited to assigned projects do not see unassigned NAS files either.
-    return [{"id":d.id,"name":d.name,"relative_path":d.relative_path,"project_id":d.project_id,"size_bytes":d.size_bytes,"doc_type":d.doc_type,"category":d.category} for d in db.scalars(select(Document).order_by(Document.id.desc()).limit(500)).all() if allowed is None or d.project_id in allowed]
+    return visible_documents(user=user, db=db, limit=500)
 
 
 @router.get('/api/documents/categories')

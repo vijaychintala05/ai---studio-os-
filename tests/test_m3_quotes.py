@@ -44,6 +44,12 @@ def test_versioned_quotes_acceptance_lock_and_zero_gl_impact(admin):
     assert acc.status_code == 200, acc.text
     assert write(admin, 'post', f'/api/tickets/{acc.json()["ticket_id"]}/approve-and-save', {'confirmed': [], 'note': 'ok'}).status_code == 200
 
+    chat = write(admin, 'post', '/api/chat', {'message': 'list quotations'})
+    assert chat.status_code == 200
+    assert 'QT-2026-001' in chat.json()['reply']
+    assert 'version 2, accepted' in chat.json()['reply']
+    assert '₹5,900.00' in chat.json()['reply']
+
     # Further revision of accepted quote is refused
     q3 = write(admin, 'post', '/api/sales/quotes', {**base, 'note': 'Revision 3'})
     assert q3.status_code == 422 and 'accepted' in q3.text.casefold()

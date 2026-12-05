@@ -24,6 +24,7 @@ SITE_EXPENSE_ROLES = ('admin', 'manager', 'site_engineer')
 # Projects and work
 ALL_PROJECTS_ROLES = ('admin', 'manager', 'accounts')    # see every project, not just assigned ones
 WORK_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
+TASK_SCREEN_ROLES = (*WORK_ROLES, 'viewer')              # roles whose navigation includes the Tasks page
 CHAT_ROLES = WORK_ROLES                                  # project chat
 PHOTO_ROLES = WORK_ROLES                                 # snag photos
 PORTAL_STAFF_ROLES = ('admin', 'manager', 'architect')   # speak to a client for the studio

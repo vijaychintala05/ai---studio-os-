@@ -609,7 +609,40 @@ def t_propose_record(db, user, args, token):
 
 
 PROJECT_ARG = {'type': 'string', 'description': 'Project name as used in StudioOS', 'maxLength': 200}
+
+
+def t_app_help(db, user, args):
+    from .chat_app_help import action_location, capabilities, create_location, report_location, vendor_reply
+    from .chat_actions import legacy_for
+    if (args.get('topic') or '').strip().casefold() in ('vendor', 'supplier', 'add vendor', 'add supplier'):
+        answer = vendor_reply(user)
+        return P.tool_result({'help': answer['text'], 'links': answer['links']}, answer['text'])
+    topic = (args.get('topic') or '').strip()
+    location = create_location('where can I ' + topic, user) if topic else None
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    location = report_location('where can I find ' + topic, user) if topic else None
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    location = action_location(topic, user)
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    rows = capabilities(user)
+    actions = legacy_for(user)
+    text = 'You can ask about: ' + (', '.join(row['label'].lower() for row in actions) if actions else 'the records available to your role') + '.'
+    if rows:
+        chat_rows = [row['report'].replace('_', ' ') for row in rows if row['status'] == 'chat']
+        page_rows = [row['report'].replace('_', ' ') for row in rows if row['status'] == 'page']
+        if chat_rows:
+            text += ' Finance reports available in chat: ' + ', '.join(chat_rows) + '.'
+        if page_rows:
+            text += ' Reports available on a page: ' + ', '.join(page_rows) + '.'
+    return P.tool_result({'capabilities': rows, 'actions': actions}, text)
+
+
 TOOLS = {t.name: t for t in [
+    P.Tool('app_help', 'StudioOS help', 'Role-filtered help about known StudioOS chat capabilities and supported page locations.',
+           {'topic': {'type': 'string', 'maxLength': 100}}, handler=t_app_help),
     P.Tool('list_projects', 'List projects', 'Projects the person can see, with stage, client, open task count and (for finance roles) budget.',
            handler=t_list_projects),
     P.Tool('get_project_status', 'Project status', 'One project: open and overdue tasks with progress, latest site reports and, for finance roles, budget versus known costs.',

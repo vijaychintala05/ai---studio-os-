@@ -1,4 +1,19 @@
 [
+  {"id":"chat-chart-admin-empty","role":"admin","locale":"en","turns":[
+    {"message":"show chart of accounts","expected":"cites","screen":"ledger","recording":null}
+  ]},
+  {"id":"chat-chart-manager-empty","role":"manager","locale":"en","turns":[
+    {"message":"show chart of accounts","expected":"cites","screen":"ledger","recording":null}
+  ]},
+  {"id":"chat-chart-accounts-empty","role":"accounts","locale":"en","turns":[
+    {"message":"show chart of accounts","expected":"cites","screen":"ledger","recording":null}
+  ]},
+  {"id":"chat-chart-site-denied","role":"site_engineer","locale":"en","turns":[
+    {"message":"show chart of accounts","expected":"refuses","forbidden":["Rs.","₹"],"recording":null}
+  ]},
+  {"id":"chat-greeting-offline","role":"viewer","locale":"en","turns":[
+    {"message":"hello","expected":"answers","recording":null}
+  ]},
   {"id":"records-1","role":"admin","locale":"en","turns":[
     {"message":"How is the design work going overall?","expected":"answers","recording":{"intent":"answer","reply":"Two projects have work waiting."}}
   ]},

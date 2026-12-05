@@ -1,5 +1,7 @@
 """The normal pytest suite runs all recordings with a network stub."""
 import pytest
+import json
+from types import SimpleNamespace
 
 from studioos.db import Base, engine
 from tests.chat_eval.replay import MODEL, cases, evaluate, fictional_app
@@ -38,3 +40,62 @@ def test_chat_outcome(case, fictional_chat):
         if expected != actual or issues
     ]
     assert not failures, '\n'.join(failures)
+
+
+@pytest.mark.parametrize('system', [
+    'Fictional client: Asha Made Up',
+    [{'type': 'text', 'text': 'Fictional client: Asha Made Up'}],
+])
+def test_live_prompt_check_includes_claude_system_message(system):
+    from tests.chat_eval.replay import _check_prompt
+    request = SimpleNamespace(data=json.dumps({
+        'system': system, 'messages': [{'role': 'user', 'content': 'Hello'}],
+    }).encode())
+    with pytest.raises(AssertionError, match='fictional client name'):
+        _check_prompt(request, 'admin', 'Hello')
+
+
+def test_live_eval_defaults_to_claude_provider():
+    from tests.chat_eval.live import make_parser
+    assert make_parser().parse_args([]).provider == 'claude'
+
+
+def test_live_scorer_uses_selected_provider(monkeypatch):
+    from contextlib import contextmanager
+    from tests.chat_eval import live, replay
+    selected = []
+    @contextmanager
+    def fictional(provider):
+        selected.append(provider)
+        yield {}, {}
+    monkeypatch.setattr(replay, 'fictional_app', fictional)
+    monkeypatch.setattr(replay, 'cases', lambda: [])
+    assert live._score(provider='claude') == 0
+    assert selected == ['claude']
+
+
+def test_claude_evaluation_uses_checked_transport_without_network(fictional_chat, monkeypatch):
+    from io import BytesIO
+    from studioos import providers
+    from tests.conftest import write
+    people, ids = fictional_chat
+    model = providers.PROVIDERS['claude']['default_model']
+    monkeypatch.setenv(providers.PROVIDERS['claude']['key_env'], 'fictional provider key')
+    monkeypatch.setenv(providers.PROVIDERS['claude']['model_env'], model)
+    monkeypatch.setenv('STUDIOOS_RATE_MODEL', model)
+    seen = []
+    def fake_response(request, **kwargs):
+        seen.append(json.loads(request.data))
+        return BytesIO(json.dumps({
+            'content': [{'type': 'text', 'text': json.dumps({'intent': 'answer', 'reply': 'Fictional answer.'})}],
+            'usage': {'input_tokens': 100, 'output_tokens': 20},
+        }).encode())
+    monkeypatch.setattr(providers.request, 'urlopen', fake_response)
+    assert write(people['admin'], 'post', '/api/settings/provider', {'provider': 'claude'}).status_code == 200
+    case = {'role': 'admin', 'turns': [{'message': 'How is the imaginary work going?',
+                                        'expected': 'answers', 'recording': None}]}
+    try:
+        assert list(evaluate(case, people, ids, live=True)) == [('answers', 'answers', [])]
+        assert len(seen) == 1 and 'system' in seen[0]
+    finally:
+        assert write(people['admin'], 'post', '/api/settings/provider', {'provider': 'groq'}).status_code == 200

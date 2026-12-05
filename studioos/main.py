@@ -31,6 +31,7 @@ from .security import (ensure_admin, current_user, permit, ROLES, FINANCE_READ,
 from . import totp
 from .two_person import is_own_entry,is_owner_self_approval, OWN_ENTRY_MESSAGE, OWN_TICKET_MESSAGE, SUBMITTER_APPROVED_MESSAGE   # the one two-person check
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one list of finished task states
+from .roles import BOOKS_ROLES
 from . import chat_ux
 from . import form_fields
 from . import project_budget
@@ -41,7 +42,7 @@ from sqlalchemy.exc import OperationalError
 from .providers import parse_money, detect_money, project_match, vendor_match, extract, ENV_KEY_NAMES
 from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
-from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
+from .context_manager import ACTION_SCOPE_MARK, maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
                       log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
@@ -1603,10 +1604,13 @@ def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
     from . import chat_card_actions, chat_query
     query_scope = reply.pop('query_scope', None)
+    action_scope = reply.pop('action_scope', None)
     approval_id = reply.pop('approval_id', None)
-    content=str(reply.get('reply','')).replace(chat_query.SCOPE_MARKER, '\nQuery scope: ').replace(LINKS_MARK, '\nChat links: ')
+    content=str(reply.get('reply','')).replace(chat_query.SCOPE_MARKER, '\nQuery scope: ').replace(LINKS_MARK, '\nChat links: ').replace(ACTION_SCOPE_MARK, '\nAction scope: ')
     if query_scope:
         content += chat_query.SCOPE_MARKER + json.dumps(query_scope, separators=(',', ':'), ensure_ascii=False)
+    if action_scope:
+        content += ACTION_SCOPE_MARK + action_scope
     if reply.get('links'):content+=LINKS_MARK+json.dumps(reply['links'],separators=(',',':'))   # kept so a reopened conversation still shows the buttons
     if reply.get('proposal'):content+='\nPROPOSED ACTION: '+str(reply['proposal'])
     message = ChatMessage(session_id=session.id,user_id=session.user_id,speaker='assistant',content=content)
@@ -1776,11 +1780,16 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         if message.speaker != 'assistant':
             return message.content, []
         text, links = split_links(message.content)
+        text, action_marker, saved_action_scope = text.partition(ACTION_SCOPE_MARK)
+        if action_marker and saved_action_scope != query_scope:
+            unavailable_sources.add(message.id)
+            return 'You no longer have access to the sources for this reply.', []
         text, marker, snapshot = text.partition(chat_query.SCOPE_MARKER)
         if marker:
             try:
                 stored = json.loads(snapshot)
-                result, changed = chat_query.replay(db, user, stored, query_scope)
+                result, changed = chat_query.replay(db, user, stored, query_scope,
+                                                    allow_without_cards=stored.get('text_lookup') is True)
             except (ValueError, KeyError, TypeError):
                 unavailable_sources.add(message.id)
                 return 'This lookup is no longer available in chat.', []
@@ -1788,7 +1797,7 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                 refreshed_sources.add(message.id)
                 text = chat_query.refreshed_reply(result, True)
             try:
-                query_cards[message.id] = chat_cards.build(result)
+                query_cards[message.id] = chat_cards.build(result) if chat_query.enabled() else []
                 if result['mode'] == 'list':
                     query_summaries[message.id] = chat_query.summary(result)
             except ValueError:
@@ -1839,7 +1848,7 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, record_cards=None, record_summary=None, approval_id=None):
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -1852,6 +1861,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if links:obj['links']=links
     if figures:obj['figures']=figures
     if query_scope:obj['query_scope']=query_scope
+    if action_scope:obj['action_scope']=action_scope
     if record_cards:obj['record_cards']=record_cards
     if record_summary:obj['record_summary']=record_summary
     if approval_id:obj['approval_id']=approval_id
@@ -2067,6 +2077,66 @@ def _chat_query_reply(db, user, session, lookup):
     return _preview_reply(db, session, response.pop('reply'), **response)
 
 
+def _action_reply(db, session, action):
+    from .chat_capabilities import CAPABILITIES
+    from .chat_gaps import record_gap
+    record_gap(db, action.get('gap'))
+    books_report = action.get('clarify_books_report')
+    if books_report in ('pnl', 'p&l', 'profit and loss', 'trial balance', 'balance sheet', 'gst',
+                        'gst summary', 'gstr1', 'gstr-1', 'gstr3b', 'gstr-3b', 'tds', 'tds register'):
+        session.pending = {'intent': 'chat_books_company', 'report': books_report,
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        db.commit()
+    if action.get('clarify_party') is True:
+        session.pending = {'intent': 'chat_ledger_party',
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        db.commit()
+    clarification = action.get('clarify_ops')
+    if isinstance(clarification, dict):
+        allowed = {'project_budget_and_rates': {'project'}, 'time_workload_read': {'assignee', 'due_date'}}
+        key, missing = clarification.get('action'), clarification.get('missing')
+        if isinstance(key, str) and key in allowed and missing in allowed[key]:
+            extra = clarification.get('fields') if isinstance(clarification.get('fields'), dict) else {}
+            saved = {name: extra[name] for name in allowed[key] if isinstance(extra.get(name), str) and len(extra[name]) <= 200}
+            session.pending = {'intent': 'chat_ops_read', 'action': key, 'missing': missing, 'fields': saved,
+                               'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+            db.commit()
+    report = action.get('clarify_company')
+    if action.get('clarify_project') is True:
+        session.pending = {'intent': 'chat_ledger_project',
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        db.commit()
+    bank = action.get('clarify_bank')
+    if isinstance(bank, dict) and bank.get('report') == 'bank_book' and type(bank.get('company')) is int:
+        session.pending = {'intent': 'chat_ledger_bank', 'company': bank['company'],
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        db.commit()
+    account = action.get('clarify_account')
+    if isinstance(account, dict) and type(account.get('company')) is int:
+        session.pending = {'intent': 'chat_ledger_account', 'company': account['company'],
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        for key in ('start_date', 'end_date'):
+            if isinstance(account.get(key), str) and len(account[key]) <= 20:
+                session.pending[key] = account[key]
+        db.commit()
+    if report and any(key[1] == report and value['status'] == 'chat' for key, value in CAPABILITIES.items()):
+        session.pending = {'intent': 'chat_ledger_company', 'report': report,
+                           'expires': (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}
+        extra = action.get('clarify_fields') or {}
+        if report == 'bank_book' and isinstance(extra, dict) and isinstance(extra.get('bank'), str) and len(extra['bank']) <= 200:
+            session.pending['bank'] = extra['bank']
+        if report == 'general_ledger' and isinstance(extra, dict):
+            for key in ('account', 'start_date', 'end_date'):
+                if isinstance(extra.get(key), str) and len(extra[key]) <= 200:
+                    session.pending[key] = extra[key]
+        db.commit()
+    from . import chat_query
+    user = db.get(User, session.user_id)
+    allowed = visible_project_ids(db, user)
+    scope = chat_query.scope_key(user.role, chat_query.active_projects(db, allowed))
+    return _preview_reply(db, session, action['text'], links=action.get('links'), questions=action.get('questions'), action_scope=scope)
+
+
 def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if v.attachment_ids:
         from .expense_images import validate_receipts
@@ -2137,6 +2207,144 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     # actually proposes something (add_proposal) or parks new information
     # (new_types.intake). Plain questions no longer fill the inbox with empty drafts.
     db.commit()
+    pending_read = session.pending
+    from .chat_gaps import GAP_QUESTION, weekly_summary
+    if GAP_QUESTION.fullmatch(msg):
+        return _preview_reply(db, session, weekly_summary(db, user))
+    from .chat_actions import is_action_message
+    if (isinstance(pending_read, dict) and pending_read.get('intent') in {
+            'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
+            'chat_ledger_account', 'chat_ledger_bank', 'chat_ops_read'} and is_action_message(msg)):
+        session.pending = None
+        db.commit()
+        pending_read = None
+    if pending_read and pending_read.get('intent') == 'chat_books_company':
+        from .chat_actions import run_ai_action
+        from .chat_capabilities import parse_report_request
+        try:
+            active = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active = False
+        report = pending_read.get('report')
+        session.pending = None
+        db.commit()
+        if active and isinstance(report, str) and not parse_report_request(msg):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Company selection cancelled.')
+            return _action_reply(db, session, run_ai_action(db, user, 'books_reports',
+                                 {'report': report, 'company': msg}, original.id))
+    if pending_read and pending_read.get('intent') == 'chat_ledger_party':
+        from .chat_actions import run_ai_action
+        from .chat_capabilities import parse_report_request
+        try:
+            active_party = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active_party = False
+        session.pending = None
+        db.commit()
+        if active_party and not parse_report_request(msg):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Contact selection cancelled.')
+            return _action_reply(db, session, run_ai_action(db, user, 'books_ledger_query',
+                                 {'report': 'parties', 'party': msg}, original.id))
+    if pending_read and pending_read.get('intent') == 'chat_ops_read':
+        from .chat_actions import OPS_READ_Q, run_ai_action
+        from .chat_capabilities import parse_report_request
+        try:
+            active_ops = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active_ops = False
+        allowed = {'project_budget_and_rates': {'project'}, 'time_workload_read': {'assignee', 'due_date'}}
+        action_key, missing = pending_read.get('action'), pending_read.get('missing')
+        session.pending = None
+        db.commit()
+        if active_ops and isinstance(action_key, str) and action_key in allowed and missing in allowed[action_key] and not (OPS_READ_Q.fullmatch(msg) or parse_report_request(msg)):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Selection cancelled.')
+            saved = pending_read.get('fields') if isinstance(pending_read.get('fields'), dict) else {}
+            values = {name: saved[name] for name in allowed[action_key] if isinstance(saved.get(name), str) and len(saved[name]) <= 200}
+            values[missing] = msg[:200]
+            return _action_reply(db, session, run_ai_action(db, user, action_key, values, original.id))
+    if pending_read and pending_read.get('intent') == 'chat_ledger_project':
+        from .chat_capabilities import parse_report_request
+        from .chat_actions import run_ai_action
+        try:
+            active_project = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active_project = False
+        session.pending = None
+        db.commit()
+        if active_project and not parse_report_request(msg):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Project selection cancelled.')
+            return _action_reply(db, session, run_ai_action(db, user, 'ledger_reports',
+                                 {'report': 'project_costs', 'project': msg}, original.id))
+    if pending_read and pending_read.get('intent') == 'chat_ledger_account':
+        from .chat_capabilities import parse_report_request
+        from .chat_actions import run_ai_action
+        try:
+            active_account = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active_account = False
+        company_id = pending_read.get('company')
+        session.pending = None
+        db.commit()
+        if active_account and type(company_id) is int and not parse_report_request(msg):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Account selection cancelled.')
+            fields = {'report': 'general_ledger', 'company': company_id, 'account': msg}
+            for key in ('start_date', 'end_date'):
+                if isinstance(pending_read.get(key), str) and len(pending_read[key]) <= 20:
+                    fields[key] = pending_read[key]
+            return _action_reply(db, session, run_ai_action(db, user, 'ledger_reports', fields, original.id))
+    if pending_read and pending_read.get('intent') == 'chat_ledger_bank':
+        from .chat_capabilities import parse_report_request
+        from .chat_actions import run_ai_action
+        try:
+            active_bank = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active_bank = False
+        company_id = pending_read.get('company')
+        session.pending = None
+        db.commit()
+        if active_bank and type(company_id) is int and not parse_report_request(msg):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Bank selection cancelled.')
+            result = run_ai_action(db, user, 'books_ledger_query',
+                                   {'report': 'bank_book', 'company': company_id, 'bank': msg}, original.id)
+            return _action_reply(db, session, result)
+    if pending_read and pending_read.get('intent') == 'chat_ledger_company':
+        from .chat_capabilities import CAPABILITIES, parse_report_request
+        from .chat_actions import run_ai_action
+        try:
+            active = datetime.fromisoformat(pending_read['expires']) > datetime.now(timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            active = False
+        report = pending_read.get('report')
+        session.pending = None
+        db.commit()
+        choices = [key for key, capability in CAPABILITIES.items()
+                   if key[0] in ('books_ledger_query', 'ledger_reports')
+                   and key[1] == report and capability['status'] == 'chat']
+        if active and len(choices) == 1 and not parse_report_request(msg):
+            if msg.casefold() in ('cancel', 'discard', 'stop'):
+                return _preview_reply(db, session, 'Company selection cancelled.')
+            key = choices[0][0]
+            fields = {'report': report, 'company': msg}
+            if report == 'bank_book' and isinstance(pending_read.get('bank'), str) and len(pending_read['bank']) <= 200:
+                fields['bank'] = pending_read['bank']
+            if report == 'general_ledger':
+                for field in ('account', 'start_date', 'end_date'):
+                    if isinstance(pending_read.get(field), str) and len(pending_read[field]) <= 200:
+                        fields[field] = pending_read[field]
+            answer = run_ai_action(db, user, key, fields, original.id)
+            if 'could not find' in answer['text'].lower():
+                answer['clarify_company'] = report
+                if 'bank' in fields:
+                    answer['clarify_fields'] = {'bank': fields['bank']}
+                if report == 'general_ledger':
+                    answer['clarify_fields'] = {field: fields[field] for field in ('account', 'start_date', 'end_date') if field in fields}
+            return _action_reply(db, session, answer)
     if v.attachment_ids:
         db.info['chat_receipts'] = (original.id, v.attachment_ids)
     rule = form_fields.parse_rule_request(v.message)
@@ -2155,6 +2363,22 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     from .new_types import should_route_to_inbox, intake as park_new_type, public_inbox
     # v0.9.14: a money sentence for a company with a chart of accounts becomes a journal draft.
     if not session.pending:
+        from . import chat_query
+        supplier_query = chat_query.largest_supplier_request(msg)
+        if supplier_query:
+            if user.role not in FINANCE_READ:
+                from .chat_gaps import record_gap
+                record_gap(db, {'reason': 'access_denied', 'action': 'books_ledger_query', 'report': 'parties'})
+                return _preview_reply(db, session, 'Your role does not include viewing supplier balances. Ask the Admin or accounts.')
+            try:
+                result, snapshot = chat_query.query(db, user, supplier_query)
+            except ValueError:
+                return _preview_reply(db, session, 'I cannot complete that lookup. Open Books & cash to review supplier balances.',
+                                      links=[{'label': 'Open Books & cash', 'view': 'books', 'kind': 'screen'}] if user.role in BOOKS_ROLES else [])
+            if not result['matched']:
+                return _preview_reply(db, session, 'No outstanding supplier bills were found.')
+            snapshot['text_lookup'] = True
+            return _preview_reply(db, session, 'One supplier with the highest total outstanding on posted bills across companies:\n' + chat_query.reply(result), query_scope=snapshot)
         from .project_parties import answer_contacts
 
         contact_answer = answer_contacts(db, user, msg)
@@ -2198,7 +2422,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         from .chat_actions import chat_action_reply
         action=chat_action_reply(db,user,msg,original.id)
         if isinstance(action,dict):
-            return _preview_reply(db,session,action['text'],links=action['links'],questions=action.get('questions'))
+            return _action_reply(db, session, action)
         if action is not None:
             kind,data,questions,said=action
             authorize_intent(user,kind)
@@ -2344,16 +2568,22 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if stream is not None:
                 stream.check()
     except Exception as error:
+        from .ai_gateway import GatewayRefused
         from .providers import friendly_ai_error
         from .provider_stream import ChatStopped
         if isinstance(error,ChatStopped):
             raise
+        from .chat_gaps import record_gap
+        reason = ('ai_off' if error.outcome == 'off' else 'model_refused') if isinstance(error, GatewayRefused) else 'provider_error'
+        record_gap(db, {'reason': reason})
         return _preview_reply(db,session,f'AI provider error: {friendly_ai_error(error)} No business record changed.')
     intent=extracted.get('intent','unknown')
     if intent == 'answer':
         from . import chat_converse
         if not chat_converse.enabled():
-            return _preview_reply(db, session, 'I could not turn that into a StudioOS action. No business record changed.')
+            from .chat_gaps import record_gap
+            record_gap(db, {'reason': 'ai_off'})
+            return _preview_reply(db, session, 'I could not turn that into a StudioOS action. Free-form AI answers are turned off. No business record changed.')
         if 'query_scope' in extracted:
             return _preview_reply(db, session, extracted['reply'], query_scope=extracted['query_scope'],
                                   record_cards=extracted.get('record_cards'), record_summary=extracted.get('record_summary'),
@@ -2388,7 +2618,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             original.id,
         )
         if isinstance(ai_action, dict):
-            return _preview_reply(db, session, ai_action['text'], links=ai_action.get('links'), questions=ai_action.get('questions'))
+            return _action_reply(db, session, ai_action)
         kind, data, questions, said = ai_action
         site_expense = (extracted.get('action') == 'site_expense_draft' and kind == 'finance_expense'
                         and data.get('site_expense') is True)

@@ -40,6 +40,35 @@ REPORT_EXPORTS = {
 FORM_FAILURES: set[str] = set()
 
 
+def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypatch):
+    from .test_v098_universal_accounting import propose, save
+
+    monkeypatch.delenv('STUDIOOS_CHAT_CARDS', raising=False)
+    _, entity_id = books(admin)
+    save(admin, propose(admin, 'finance_setup', {
+        'entity_name': 'Fictional Other Studio', 'expense_code': '5000', 'ap_code': '2100',
+        'bank_code': '1000', 'bank_name': 'Fictional Other Bank', 'bank_masked': '****1234',
+    }))
+    companies = admin.get('/api/finance-ledger/entities').json()
+    company = next(row['name'] for row in companies if row['id'] == entity_id)
+    account = admin.get(f'/api/finance-ledger/chart/{entity_id}').json()['accounts'][0]['name']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('show chart of accounts')
+        page.locator('#chatSend').click()
+        expect(page.get_by_text('Which company?', exact=False)).to_be_visible()
+        page.locator('#chatInput').fill(company)
+        page.locator('#chatSend').click()
+        expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
+        page.get_by_role('button', name='Past conversations').click()
+        page.locator('[data-action="cx-open-session"]').first.click()
+        expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
+        page.locator('.cx-msg.ai').last.get_by_role('button', name='Open Chart of accounts').click()
+        expect(page.locator('#mainContent').get_by_text('Chart of accounts', exact=False).first).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
 @pytest.fixture(scope='module')
 def browser():
     with sync_playwright() as playwright:
