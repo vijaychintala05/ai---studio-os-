@@ -46,11 +46,14 @@ def verify(secret: str, code: str, last_step: int | None = None, at: float | Non
     if not secret or len(code) != DIGITS or not code.isdigit():
         return None
     now_step = current_step(at)
-    for step in range(now_step - WINDOW, now_step + WINDOW + 1):
-        if last_step is not None and step <= last_step:
-            continue
-        if hmac.compare_digest(code_at(secret, step), code):
-            return step
+    try:
+        for step in range(now_step - WINDOW, now_step + WINDOW + 1):
+            if last_step is not None and step <= last_step:
+                continue
+            if hmac.compare_digest(code_at(secret, step), code):
+                return step
+    except (ValueError, Exception):
+        return None
     return None
 
 
