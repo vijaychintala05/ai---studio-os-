@@ -37,3 +37,15 @@ replies['/api/books/accounts/update'] = {ticket_id: 3};
 """)
     assert 'Move under' in got['page']
     assert got['sent']['parent_id'] == 1
+
+
+def test_a_move_keeps_the_five_level_limit(monkeypatch):
+    rows = {n: {'id': n, 'name': f'Fictional {n}', 'parent': n - 1 if 1 < n <= 5 else None,
+                'is_group': False, 'nature': 'expense', 'active': True} for n in range(1, 8)}
+    rows[7]['parent'] = 6   # 6 has one sub-account, so moving it brings two levels
+    monkeypatch.setattr(C, 'chart_rows', lambda db, entity_id: rows)
+    monkeypatch.setattr(C, '_entity', lambda db, entity_id: None)
+    move = {'entity_id': 1, 'account_id': 6, 'parent_id': 5, 'why': 'Fictional move'}
+    with pytest.raises(ValueError, match='5 levels deep'):
+        C.validate(None, 'finance_update_account', move)
+    C.validate(None, 'finance_update_account', {**move, 'parent_id': 4})
