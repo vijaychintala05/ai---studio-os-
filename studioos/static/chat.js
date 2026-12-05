@@ -573,11 +573,11 @@ const MARK_SYMBOL = {sourced: '✓', answered: '✓', edited: '✓', guessed: '?
 function cxCard(card, asks, review = null) {
   const reviewStatus = card.review_status || card.status;
   const saved = reviewStatus === 'committed', reversed = reviewStatus === 'reversed', rejected = reviewStatus === 'rejected';
-  const head = saved ? '<span class="cx-state ok">Saved ✓</span>' : reversed ? '<span class="cx-state">Undone</span>' : rejected ? '<span class="cx-state">Rejected</span>' : '<span class="cx-state draft">Draft · not saved</span>';
+  const head = saved ? '<span class="cx-state ok">Saved ✓</span>' : reversed ? '<span class="cx-state">Undone</span>' : rejected ? (card.items.every(i => i.note === 'Discarded from the chat') ? '<span class="cx-state">Discarded</span>' : '<span class="cx-state">Rejected</span>') : '<span class="cx-state draft">Draft · not saved</span>';
   const inMissingForm = new Set(cxMissingFields(card, asks).map(r => r.item.id + ':' + r.field.key));
   const items = card.items.map(item => {
     if (item.status === 'rejected') {
-      return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Proposed change')}</span><span class="tag critical">Rejected</span></div>${item.note ? `<p>Rejected: ${esc(item.note)}</p>` : ''}</div>`;
+      return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Proposed change')}</span><span class="${item.note === 'Discarded from the chat' ? 'tag' : 'tag critical'}">${item.note === 'Discarded from the chat' ? 'Discarded' : 'Rejected'}</span></div>${item.note && item.note !== 'Discarded from the chat' ? `<p>Rejected: ${esc(item.note)}</p>` : ''}</div>`;
     }
     const decided = item.status !== 'pending';
     // an optional detail that is still blank is not a problem: it waits in "More details (optional)" below;
@@ -607,7 +607,7 @@ function cxCard(card, asks, review = null) {
     const projItem = card.items.find(x => x.item_type === 'create_project' && x.status === 'pending');
     const fullTaskBtn = taskItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-task-panel" data-prefill="${esc(JSON.stringify(taskItem.after || {}))}">Open full task form</button>` : '';
     const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
-    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
+    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard draft</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
