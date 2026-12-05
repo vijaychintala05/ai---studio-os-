@@ -26,12 +26,13 @@ from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
 from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLAccount,TicketRecordLink,TicketRecordEvent,
     Config,Project,ProjectParty,Task,TaskComment,Cost,SiteReport,SchemaSuggestion,Party,FlexibleRecord,
-    ChatMessage,NewTypeInbox,SchemaDesign,RecordType,add_audit,now)
+    ChatMessage,NewTypeInbox,SchemaDesign,RecordType,User,add_audit,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
 from . import project_membership, project_parties
 from . import form_fields
 from . import project_budget
+from . import roles
 from . import task_panel
 from . import task_controls
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -57,11 +58,12 @@ FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bil
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
-            'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE}
+            'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
  project_membership.TYPE: project_membership.FIELDS,
  form_fields.RULE_TYPE: form_fields.RULE_FIELDS,
+ form_fields.PERSON_VALUES_TYPE: {'user_id', 'custom'},
  **project_budget.PROJECT_BUDGET_FIELDS,
  task_controls.TASK_CONTROLS_TYPE: {'task_code_prefix','default_view','working_days','personal_task_auto_approve','evidence_required_for_review','evidence_required_types','allow_direct_progress_move','default_checklists'},
  task_controls.TASK_TEMPLATE_CREATE_TYPE: {'name','stage','task_type','title','description','priority','review_requirement','checklist','due_offset_days'},
@@ -131,9 +133,9 @@ ALLOWED_FIELDS={
  'finance_correct_expense':CORRECTION_FIELDS,
  'finance_reimburse_staff':PAYMENT_FIELDS,
  'finance_reverse_staff_payment':{'payment_id','reason'},
- 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines'},
+ 'finance_po':{'entity_id','supplier_id','project_id','po_number','amount_paise','lines','receipt_ids'},
  'finance_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
- 'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key',*PAYMENT_DATE_FIELDS},
+ 'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key','receipt_ids',*PAYMENT_DATE_FIELDS},
  'finance_reverse_payment':{'payment_id','cash_payment_id','reason'},
  'finance_reverse_bill':{'bill_id','reason'},
  'finance_close_period':{'entity_id','year_month','reason'},
@@ -168,7 +170,7 @@ def policy(db:Session):
     if x:
         try:stored=json.loads(x.value)
         except (ValueError,TypeError):pass
-    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE,project_membership.TYPE) or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
+    rules = {t: (['admin'] if t in ('suggest_schema','propose_data_type',form_fields.RULE_TYPE,project_membership.TYPE) or t in form_fields.OWNER_ONLY_TYPES or t in UNIVERSAL_TYPES or t in FINANCE_TYPES else sorted(set(stored.get(t,['admin']))|{'admin'})) for t in ITEM_TYPES}
     return {**rules, **dict.fromkeys(project_parties.FIELDS, ['admin', 'manager'])}
 
 # v0.10.0: a type may let managers (or accounts) approve its records and links; types, links
@@ -254,6 +256,55 @@ def lock_approver(db:Session,user_id:int)->None:
         from sqlalchemy import text
         db.execute(text('SELECT pg_advisory_xact_lock(:k)'),{'k':int(user_id)+7_000_000})
 
+def visible_ticket_query(user):
+    query = select(ApprovalTicket)
+    if user is None or user.role == 'admin':
+        return query
+    if user.role != 'manager':
+        return query.where(ApprovalTicket.submitter_id == user.id)
+    private = select(ApprovalTicketItem.id).where(
+        ApprovalTicketItem.ticket_id == ApprovalTicket.id,
+        ApprovalTicketItem.item_type == form_fields.PERSON_VALUES_TYPE,
+    ).exists()
+    return query.where(~private)
+
+
+DIRECT_SAVE_OPERATIONAL_TYPES = frozenset({'create_task', 'update_task', 'site_update'})
+BATCH_BLOCKING_FLAGS = ('possible_duplicate', 'near_match_existing', 'unusually_high_amount', 'amount_from_file')
+
+
+def has_blocking_flags(item) -> bool:
+    """True when an item carries a warning flag that requires individual human review."""
+    raw = item.get('flags') if isinstance(item, dict) else getattr(item, 'flags', None)
+    text = ' '.join(str(f).casefold() for f in (raw or []))
+    return any(flag in text for flag in BATCH_BLOCKING_FLAGS)
+
+
+def can_direct_save_operational(db: Session, user, item_type: str, item) -> bool:
+    """Routine human-entered operational work (tasks and site updates) may save in one step
+    through an auto-approved ticket when the user is authorized for that action and the item
+    carries no warning flags. Money, AI chat proposals, schema, and roles never use this lane."""
+    if user is None or item is None or item_type not in DIRECT_SAVE_OPERATIONAL_TYPES:
+        return False
+    if has_blocking_flags(item):
+        return False
+    data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
+    if not isinstance(data, dict):
+        return False
+    if item_type == 'create_task':
+        if task_panel.is_personal_task_data(data):
+            return task_controls.personal_task_can_self_approve(db, user.role)
+        return user.role in roles.TASK_CREATE_ROLES
+    if item_type == 'update_task':
+        existing = db.get(Task, data['id']) if type(data.get('id')) is int else None
+        if existing and existing.project_id is None:
+            return existing.created_by_id == user.id and task_controls.personal_task_can_self_approve(db, user.role)
+        return user.role in roles.TASK_UPDATE_ROLES
+    if item_type == 'site_update':
+        return user.role in roles.SITE_UPDATE_ROLES
+    return False
+
+
 def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     # Every supported policy already includes the owner. Avoid rebuilding the
     # complete stored-policy map for each item; other roles still read it.
@@ -261,6 +312,8 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     if db.info.get('auto_approve_view') and item_type in VIEW_TYPES and item is not None:   # a server-side automatic approval of a person's own personal view
         from .viewspec_rules import auto_eligible_item
         return auto_eligible_item(db,item)
+    if db.info.get('direct_save_operational') and item_type in DIRECT_SAVE_OPERATIONAL_TYPES and item is not None:
+        return True
     if item_type in ('create_task', 'update_task') and item is not None and user_id is not None:
         data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
         if task_panel.is_personal_task_data(data):
@@ -340,7 +393,8 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
             check_reservation(db, intent, data)
     if intent == 'create_project':
         data = dict(data)
-        if 'company_id' not in data:
+        if data.get('company_id') in (None, ''):   # an empty company field counts as not chosen
+            data.pop('company_id', None)
             companies = company_options(db)
             if len(companies) == 1:
                 data['company_id'] = companies[0]
@@ -407,6 +461,12 @@ def payment_request_key(item):
 
 
 def validate_item(db:Session,item):
+    from .expense_images import ADDITIONAL_RECEIPT_KINDS, validate_receipts
+
+    if item.item_type in ADDITIONAL_RECEIPT_KINDS and 'receipt_ids' in item.after_data:
+        from .expense_entry import submitter
+
+        validate_receipts(db, item.after_data['receipt_ids'], submitter(db, item))
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:
@@ -426,6 +486,8 @@ def validate_item(db:Session,item):
         project_budget.check_invoice_only_payment(db, item.item_type, item.after_data or {})
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.validate_rule(db, item.after_data or {})
+    if item.item_type == form_fields.PERSON_VALUES_TYPE:
+        return form_fields.validate_person_values(db, item.after_data or {})
     if item.item_type == project_membership.TYPE:
         return project_membership.validate(db, item)
     if item.item_type in project_parties.FIELDS:
@@ -723,6 +785,8 @@ def apply_item(db:Session,item,actor):
         project_budget.check_invoice_only_payment(db, item.item_type, item.after_data or {})
     if item.item_type == form_fields.RULE_TYPE:
         return form_fields.apply_rule(db, item, actor)
+    if item.item_type == form_fields.PERSON_VALUES_TYPE:
+        return form_fields.apply_person_values(db, item, actor)
     if item.item_type == project_membership.TYPE:
         validate_item(db, item)
         return project_membership.apply(db, item, actor)
@@ -766,7 +830,15 @@ def apply_item(db:Session,item,actor):
         return chart_of_accounts.apply(db,item,actor)
     if item.item_type in FINANCE_TYPES:
         from .accounting_kernel import apply_item as apply_finance
-        return apply_finance(db,item,actor)
+        from .expense_images import ADDITIONAL_RECEIPT_KINDS, link_receipts, validate_receipts
+
+        result = apply_finance(db, item, actor)
+        if item.item_type in ADDITIONAL_RECEIPT_KINDS and item.after_data.get('receipt_ids'):
+            from .expense_entry import submitter
+
+            receipts = validate_receipts(db, item.after_data['receipt_ids'], submitter(db, item))
+            link_receipts(db, item, result['id'], receipts, record_kind=result['type'])
+        return result
 
     from .agent_runtime import schema_review
     validate_item(db,item)
@@ -780,7 +852,8 @@ def apply_item(db:Session,item,actor):
         else:
             auto_cc = f"CC-{details['project_code']}"
         raw_amt = d.get('amount_paise')
-        explicit_undecided = d.get('budget_status') == 'not_decided' or raw_amt is None
+        # A blank budget means "not decided yet"; a typed ₹0 is kept as a real budget.
+        explicit_undecided = d.get('budget_status') == 'not_decided' or raw_amt in (None, '')
         approved_amt = None if explicit_undecided else int(raw_amt)
         b_status = 'not_decided' if approved_amt is None else (d.get('budget_status') or 'approved')
         c_val = d.get('contract_value_paise')
@@ -1050,6 +1123,11 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return item.flags or []
     def display_values(item):
         data = item.after_data or {}
+        if item.item_type == form_fields.PERSON_VALUES_TYPE:
+            ident = data.get('user_id')
+            person = db.get(User, ident) if type(ident) is int else None
+            labels = {field['name']: field['label'] for field in form_fields.form_specs(db)['person']['fields'] if field.get('custom')}
+            return {'person_fields': labels, 'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type == project_membership.TYPE:
             return {'display_values': project_membership.display_values(db, data)}
         if item.item_type in TRANSFER_JOURNAL_TYPES:

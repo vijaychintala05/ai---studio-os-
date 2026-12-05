@@ -37,7 +37,7 @@ function pcReadiness(company) {
   const pendingTickets = (state.tickets || []).filter(t => !['committed', 'reversed', 'rejected'].includes(t.status)).length;
   const comp = (home && home.companies || []).find(c => Number(c.entity_id) === Number(ui.pcEntity));
   const unmatched = comp ? Number(comp.unmatched_payments_count || 0) : null;
-  const ym = new Date().toISOString().slice(0, 7);
+  const ym = typeof localMonthIso === 'function' ? localMonthIso() : new Date().toISOString().slice(0, 7);
   const openLocks = Array.isArray(locks) ? locks.filter(l => l.open && l.year_month === ym).map(l => l.area) : [];
   const missingAreas = PC_AREAS.filter(([k]) => !openLocks.includes(k)).map(([, label]) => label);
   const rows = [
@@ -103,7 +103,7 @@ function pcTaxProfile(opts) {
 async function pcReason(question) {
   const reason = await askText(question, '', 'Draft for approval');
   if (reason === null || reason === undefined) return null;
-  if (String(reason).trim().length < 5) { notify('Please give a reason of at least 5 characters.', true); return null; }
+  if (String(reason).trim().length < 5) { notify('Give a reason of at least 5 characters.', true); return null; }
   return String(reason).trim();
 }
 

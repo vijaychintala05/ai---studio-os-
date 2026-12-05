@@ -33,7 +33,10 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows dev/test environment; Linux NAS always has fcntl
+    fcntl = None
 import hashlib
 import json
 import os
@@ -187,14 +190,16 @@ def exclusive_lock(folder: Path):
     folder.mkdir(parents=True, exist_ok=True)
     handle = (folder / '.safekeeping.lock').open('w')
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
         raise SafekeepingBusy('Another backup, restore test or restore is already running') from None
     try:
         yield
     finally:
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_UN)
         handle.close()
 
 
@@ -211,7 +216,8 @@ def write_status(cfg: Config, **changes) -> dict:
     cfg.status_dir.mkdir(parents=True, exist_ok=True)
     # Heartbeats and on-demand runs may write status from different processes.
     with (cfg.status_dir / '.status.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         status = read_status(cfg)
         status.update(changes)
         status['updated_at'] = iso(now())
@@ -231,26 +237,57 @@ def write_status(cfg: Config, **changes) -> dict:
 COPY_RE = re.compile(r'^COPY (\S+) \(.*\) FROM stdin;$')
 
 
-def dump_row_counts(path: Path, env: dict) -> dict[str, int]:
+def dump_row_counts(path: Path, env: dict, timeout: int = 1800) -> dict[str, int]:
     """Rows per table as stored INSIDE the backup file (independent of any database)."""
+    import threading
     proc = subprocess.Popen(['pg_restore', '--data-only', '--file=-', str(path)], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    stderr_chunks: list[str] = []
+
+    def _drain_stderr():
+        if proc.stderr is not None:
+            stderr_chunks.append(proc.stderr.read())
+
+    err_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    err_thread.start()
+    timed_out = threading.Event()
+
+    def _kill_on_timeout():
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, _kill_on_timeout)
+    timer.start()
     counts: dict[str, int] = {}
     current = None
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        line = line.rstrip('\n')
-        if current is None:
-            m = COPY_RE.match(line)
-            if m:
-                current = m.group(1)
-                counts[current] = 0
-        elif line == '\\.':
-            current = None
-        else:
-            counts[current] += 1
-    err = proc.stderr.read() if proc.stderr else ''
-    if proc.wait() != 0:
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip('\n')
+            if current is None:
+                m = COPY_RE.match(line)
+                if m:
+                    current = m.group(1)
+                    counts[current] = 0
+            elif line == '\\.':
+                current = None
+            else:
+                counts[current] += 1
+        rc = proc.wait(timeout=max(1, min(30, timeout)))
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise SafekeepingError(f'pg_restore timed out after {timeout}s while counting rows')
+    finally:
+        timer.cancel()
+        err_thread.join(timeout=5)
+    err = ''.join(stderr_chunks)
+    if timed_out.is_set():
+        raise SafekeepingError(f'pg_restore timed out after {timeout}s while counting rows')
+    if rc != 0:
         raise SafekeepingError('pg_restore could not read the backup data: ' + err.strip()[-300:])
     return counts
 
@@ -329,11 +366,16 @@ def mirror_files(src: Path | None, dest: Path) -> dict:
         if final.exists():
             if sha256_of(final)!=source.name:out['problems'].append('Existing attachment mirror is damaged: '+relative.as_posix())
             continue
-        partial=final.with_name(final.name+'.partial');shutil.copyfile(source,partial)
-        with partial.open('rb')as fh:os.fsync(fh.fileno())
-        if sha256_of(partial)!=source.name:
-            partial.unlink(missing_ok=True);out['problems'].append('Copy did not verify: '+relative.as_posix());continue
-        os.replace(partial,final);out['copied']+=1
+        partial=final.with_name(final.name+'.partial')
+        try:
+            shutil.copyfile(source,partial)
+            with partial.open('rb')as fh:os.fsync(fh.fileno())
+            if sha256_of(partial)!=source.name:
+                partial.unlink(missing_ok=True);out['problems'].append('Copy did not verify: '+relative.as_posix());continue
+            os.replace(partial,final);out['copied']+=1
+        except OSError as err:
+            partial.unlink(missing_ok=True)
+            out['problems'].append(f'Could not copy {relative.as_posix()}: {err}')
     return out
 
 
@@ -470,9 +512,13 @@ def backup(cfg: Config, label: str | None = None) -> dict:
                 offsite.update(ok=False, error=str(err)[:300])
         files = mirror_files(cfg.files_dir, cfg.primary)
         if cfg.offsite is not None and offsite['ok']:
-            off_files = mirror_files(cfg.files_dir, cfg.offsite)
-            files['offsite_copied'] = off_files['copied']
-            files['problems'] += ['Off-NAS: ' + p for p in off_files['problems']]
+            try:
+                off_files = mirror_files(cfg.files_dir, cfg.offsite)
+                files['offsite_copied'] = off_files['copied']
+                files['problems'] += ['Off-NAS: ' + p for p in off_files['problems']]
+            except (OSError, SafekeepingError) as err:
+                offsite.update(ok=False, error=('Attachment mirror failed: ' + str(err))[:300])
+                files['problems'].append('Off-NAS: ' + str(err)[:200])
         pruned = prune(cfg.primary, cfg) + (prune(cfg.offsite, cfg) if cfg.offsite and offsite['ok'] else [])
         result = {'time': iso(now()), 'file': name, 'size_bytes': manifest['size_bytes'], 'sha256': digest,
                   'verified': True, 'tables': len(tables), 'rows_total': manifest['rows_total'],
@@ -853,7 +899,16 @@ def due(last_iso: str | None, hours: int) -> bool:
         last = dt.datetime.fromisoformat(last_iso)
     except ValueError:
         return True
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
     return now() - last >= dt.timedelta(hours=hours) - dt.timedelta(minutes=2)
+
+
+def _safe_write_status(cfg: Config, **changes) -> None:
+    try:
+        write_status(cfg, **changes)
+    except OSError as err:
+        print('STATUS WRITE FAILED:', err, flush=True)
 
 
 def service(cfg: Config, once: bool = False) -> None:
@@ -861,7 +916,7 @@ def service(cfg: Config, once: bool = False) -> None:
           f'off-NAS copy {"ON -> " + str(cfg.offsite) if cfg.offsite else "NOT CONFIGURED"}', flush=True)
     while True:
         status = read_status(cfg)
-        write_status(cfg, heartbeat=iso(now()))
+        _safe_write_status(cfg, heartbeat=iso(now()))
         if due((status.get('last_backup') or {}).get('time'), cfg.interval_hours):
             try:
                 r = backup(cfg)
@@ -874,7 +929,7 @@ def service(cfg: Config, once: bool = False) -> None:
                 r = drill(cfg)
                 print(f"restore test {'ok' if r['ok'] else 'FAILED'}: {r.get('file')} {r.get('error') or ''}", flush=True)
             except Exception as err:
-                write_status(cfg, last_drill={'time': iso(now()), 'ok': False, 'error': str(err)[:400]})
+                _safe_write_status(cfg, last_drill={'time': iso(now()), 'ok': False, 'error': str(err)[:400]})
                 print('RESTORE TEST FAILED:', err, flush=True)
         if once:
             return

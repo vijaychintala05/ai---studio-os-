@@ -131,16 +131,16 @@ def test_pdf_links_open_only_for_roles_that_may_open_them(admin, books):
 def test_unknown_numbers_and_payment_history_answers(admin, books):
     assert 'could not find invoice NOPE-9' in say(admin, 'open invoice NOPE-9')['reply']
     answer = say(admin, 'how much is still owed on bill FICT-CHAT-B1')['reply']
-    assert 'total Rs. 1,000.00' in answer and 'settled Rs. 300.00' in answer and 'still owed Rs. 700.00' in answer
+    assert 'total ₹1,000.00' in answer and 'settled ₹300.00' in answer and 'still owed ₹700.00' in answer
     assert '1 part-payment so far' in answer and 'FICT-CHAT-PAY1' in answer
     inv = say(admin, 'what is the balance on invoice INV-CHAT-1')
-    assert 'still owed Rs. 1,180.00' in inv['reply'] and 'Nothing has been paid yet' in inv['reply']
+    assert 'still owed ₹1,180.00' in inv['reply'] and 'Nothing has been paid yet' in inv['reply']
     assert inv['links'][0]['href'].endswith('/pdf?payments=true')
 
 
 def test_overdue_list_and_reminder_message_are_ready_but_never_sent(admin, books):
     listed = say(admin, 'show overdue invoices')['reply']
-    assert 'INV-CHAT-1' in listed and 'Rs. 1,180.00 owed' in listed
+    assert 'INV-CHAT-1' in listed and '₹1,180.00 owed' in listed
     reminder = say(admin, 'remind invoice INV-CHAT-1')
     assert 'Reminder: invoice INV-CHAT-1' in reminder['reply'] and 'nothing is sent' in reminder['reply'].lower()
     kinds = {l['kind'] for l in reminder['links']}
@@ -203,12 +203,12 @@ def test_receipt_draft_needs_approval_and_everything_it_needs(admin, books):
     with SessionLocal() as db:
         rec = db.query(SalesReceipt).one()
         assert (rec.reference, rec.amount_paise, rec.invoice_id) == ('UTR-CHAT-1', 40_000, books['invoice'])
-    assert 'settled Rs. 400.00' in say(admin, 'what is the balance on invoice INV-CHAT-1')['reply']
+    assert 'settled ₹400.00' in say(admin, 'what is the balance on invoice INV-CHAT-1')['reply']
 
 
 def test_receipt_draft_refuses_too_much_tds_and_wrong_roles(admin, books):
     over = say(admin, f"received Rs 99999 on invoice INV-CHAT-1 ref UTR-BIG-1 into {books['bank']}")
-    assert not over.get('item_id') and 'more than the Rs. 1,180.00 still owed' in over['reply']
+    assert not over.get('item_id') and 'more than the ₹1,180.00 still owed' in over['reply']
     tds = say(admin, 'received 400 on invoice INV-CHAT-1 with TDS 40')
     assert tds['links'] == [{'label': 'Open Receipts', 'view': 'receipts', 'kind': 'screen'}]
     for role in ('architect', 'site_engineer', 'viewer'):

@@ -42,7 +42,10 @@ async function wmLoadAll() {
     state.wm.tasks = tsk.tasks || [];
     state.wm.leave = lv.leave || [];
     state.wm.loaded = true;
+    state.wm.failed = false;
   } catch (err) {
+    state.wm.failed = true;
+    state.wm.loaded = true;
     notify(err.message || 'Could not load Work Management data.', true);
   } finally {
     state.wm.loading = false;

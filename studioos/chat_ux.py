@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 
 ITEM_TITLES = {
+    'person_custom_fields': 'Extra person details',
+    'finance_po': 'Purchase order', 'finance_payment': 'Bill payment',
     'finance_expense_category': 'Set the default account for an expense category',
     'finance_expense_category_retire': 'Retire an expense category',
     'document_categorize': 'Categorize a file',

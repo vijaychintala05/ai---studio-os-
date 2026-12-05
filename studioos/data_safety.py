@@ -64,6 +64,11 @@ def health(status: dict | None = None, now: dt.datetime | None = None, env: str 
     def add(key, level, title, detail):
         checks.append({'key': key, 'level': level, 'title': title, 'detail': detail})
 
+    raw_env = os.getenv('STUDIOOS_ENV', '').strip().lower()
+    if raw_env and raw_env not in ENVIRONMENTS:
+        add('environment', 'fail', 'Unrecognized STUDIOOS_ENV setting',
+            f"STUDIOOS_ENV='{raw_env}' is not one of {', '.join(ENVIRONMENTS)}. Fix it so production safety rules are not bypassed.")
+
     beat = _parse(status.get('heartbeat'))
     if not status:
         add('service', 'fail', 'Backup service not found',
@@ -118,7 +123,8 @@ def health(status: dict | None = None, now: dt.datetime | None = None, env: str 
     elif not d.get('ok'):
         add('drill', 'fail', 'Restore test failed', d.get('error') or 'The restored data did not match the backup.')
     elif now - dt_ > dt.timedelta(hours=2 * drill_every + 1):
-        add('drill', 'warn', 'Restore test is overdue', f'Last successful test {_ago(dt_, now)}.')
+        overdue_level = 'fail' if env == 'production' and now - dt_ > dt.timedelta(hours=4 * drill_every + 1) else 'warn'
+        add('drill', overdue_level, 'Restore test is overdue', f'Last successful test {_ago(dt_, now)}.')
     else:
         add('drill', 'ok', 'Restore test passed', f"{_ago(dt_, now)} · {d.get('tables_checked', 0)} tables and {d.get('rows_checked', 0)} rows matched")
 

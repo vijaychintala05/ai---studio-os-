@@ -92,7 +92,7 @@ function ppRenderProjectPanel() {
         </div>
         ${d.client_id === '__new__' ? `<div class="field">
           <label for="ppClientNew">New client name</label>
-          <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Mr Sharma" value="${esc(d.client_new)}" data-pp-f="client_new">
+          <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Mr Sharma" value="${esc(d.client_new)}" data-pp-f="client_new"><small class="muted">Not in your contacts yet: the client is drafted first, with the project.</small>
         </div>` : `<div class="field">
           <label for="ppLocation">Site location</label>
           <input class="form-input" id="ppLocation" type="text" maxlength="200" placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">

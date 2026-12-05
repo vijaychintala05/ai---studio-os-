@@ -54,6 +54,7 @@ async function bfInit() {
     if (!state.bf.bankId && bfBanks().length) state.bf.bankId = bfBanks()[0].id;
     await bfLoadTab();
   } catch (err) {
+    state.bf.home = {companies: [], loadError: err.message};
     notify(err.message, true);
   } finally {
     state.bf.loading = false;
@@ -78,7 +79,11 @@ async function bfLoadTab() {
   if (gen !== state.bf.gen) return;
   state.bf[tab] = result;
   // The matched list needs to know which matches were later un-matched; that comes with the feed.
-  if (tab === 'matched' && !state.bf.feed) state.bf.feed = await api(`/api/books/bank-feed/${Number(bankId)}`);
+  if (tab === 'matched' && !state.bf.feed) {
+    const feedRes = await api(`/api/books/bank-feed/${Number(bankId)}`);
+    if (gen !== state.bf.gen) return;
+    state.bf.feed = feedRes;
+  }
 }
 
 function bfReset() {
@@ -312,7 +317,7 @@ async function bfDraftRule(form) {
 async function bfUnmatch(id) {
   const reason = await askText('Why should this match be undone? (at least 5 characters, kept in the history)', '', 'Draft un-match');
   if (reason === null || reason === undefined) return;
-  if (String(reason).trim().length < 5) { notify('Please give a reason of at least 5 characters.', true); return; }
+  if (String(reason).trim().length < 5) { notify('Give a reason of at least 5 characters.', true); return; }
   const r = await api('/api/books/bank-unreconcile', {method: 'POST',
     body: JSON.stringify({reconciliation_id: Number(id), reason: String(reason).trim(), request_key: bfKey()})});
   notify(`Un-match drafted as change request #${r.ticket_id}. The match stays until it is approved.`);

@@ -158,7 +158,7 @@ def check_case(case,client,prior):
         if before!=after:errors.append('AI changed business table without ticket approval')
     caseid=case['id']
     if caseid==31:
-        evidence=items[0]['field_evidence'] if items else {}
+        evidence=next((i['field_evidence'] for i in items if i['item_type']=='create_project'),{})
         for key in ('client','client_phone'):
             if evidence.get(key,{}).get('marker')!='sourced':errors.append('preview source not verified: '+key)
         for key in ('name','location'):
@@ -197,8 +197,15 @@ def check_case(case,client,prior):
     if caseid in (1,31,39):
         reviewed = items[0] if items else None
         if caseid==31 and items:
-            updated=dict(items[0]['after']);updated.update({'name':'Prasad Test Project','location':'Hyderabad'})
-            ed=write(client,'patch',f"/api/tickets/items/{items[0]['id']}",{'after':updated,'note':'Test fixture: resolve missing project name and location'})
+            # The client drafted first is approved too; the project is the item that needs completing.
+            for first in (i for i in items if i['item_type']=='create_client'):
+                ok=write(client,'post',f"/api/tickets/items/{first['id']}/approve",
+                         {'note':'benchmark fixture confirmed','review_fingerprint':first['review_fingerprint']})
+                if ok.status_code!=200:errors.append('fixture client approval failed: '+ok.text[:160])
+            reviewed=next((i for i in items if i['item_type']=='create_project'),None)
+        if caseid==31 and reviewed:
+            updated=dict(reviewed['after']);updated.update({'name':'Prasad Test Project','location':'Hyderabad'})
+            ed=write(client,'patch',f"/api/tickets/items/{reviewed['id']}",{'after':updated,'note':'Test fixture: resolve missing project name and location'})
             if ed.status_code!=200:errors.append('fixture project completion failed: '+ed.text[:100])
             else:reviewed=next(i for i in ed.json()['items'] if i['id']==reviewed['id'])
         if reviewed:

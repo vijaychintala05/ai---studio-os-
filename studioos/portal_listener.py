@@ -6,8 +6,8 @@ portal page ('/') or starts with /portal-api/. Everything else (the staff app, /
 scheduler run only on the main listener, never here."""
 from __future__ import annotations
 
-from .client_portal_routes import is_portal_host
-from .main import app as studioos_app
+from .main import app as studioos_app   # first: the app must load before the portal routes (a known circular import otherwise)
+from .client_portal_routes import is_portal_host  # noqa: E402
 
 _NOT_FOUND = [(b'content-type', b'text/plain; charset=utf-8'), (b'cache-control', b'no-store'),
               (b'x-content-type-options', b'nosniff')]
@@ -26,6 +26,8 @@ async def app(scope, receive, send):
         while True:
             message = await receive()
             if message['type'] == 'lifespan.startup':
+                from .db import init_db
+                init_db()
                 await send({'type': 'lifespan.startup.complete'})
             elif message['type'] == 'lifespan.shutdown':
                 await send({'type': 'lifespan.shutdown.complete'})

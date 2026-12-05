@@ -6,8 +6,8 @@
    Every change opens an approval ticket; nothing here writes business data directly.
    Loaded after app.js, chat.js, waiting.js, connectors.js, universal.js, chart.js. */
 
-Object.assign(state, {g: {tab: 'records', catalog: null, type: null, list: null, q: '', record: null, form: null,
-  options: {}, report: null, reportKey: null, reportSeq: 0, searchSeq: 0, notices: null, pack: null}});
+Object.assign(state, {g: {tab: 'records', catalog: null, type: null, list: null, q: '', projectFilter: '', record: null, form: null,
+  options: {}, report: null, reportKey: null, reportSeq: 0, searchSeq: 0, notices: null, pack: null, customType: null}});
 
 const gApi = (path, body) => api(path, body ? {method: 'POST', body: JSON.stringify(body)} : undefined);
 const gType = key => (state.g.catalog?.types || []).find(t => t.key === key);
@@ -32,7 +32,11 @@ async function gPropose(kind, data, evidence) {
 // ------------------------------------------------------------------ views
 
 function gTabs() {
-  const tabs = [['records', 'Records'], ['reports', 'Reports'], ['notices', 'Notices']].concat(isAdmin() ? [['packs', 'Business packs']] : []);
+  const canWf = ['admin', 'manager'].includes(state.user?.role);
+  const tabs = [['records', 'Records']]
+    .concat(canWf ? [['workflows', 'Workflows']] : [])
+    .concat([['viewsdash', 'Views & Dashboards'], ['notices', 'Notices']])
+    .concat(isAdmin() ? [['packs', 'Business packs']] : []);
   return `<div class="g-tabs" role="tablist">${tabs.map(([k, l]) => `<button class="g-tab ${state.g.tab === k ? 'active' : ''}" data-g="tab" data-key="${k}" role="tab" aria-selected="${state.g.tab === k}">${esc(l)}</button>`).join('')}</div>`;
 }
 
@@ -53,15 +57,29 @@ function gRecordsTableHtml(t, l) {
 
 function gRecordsView() {
   const c = state.g.catalog;
-  if (!c.types.length) return `<div class="empty"><div class="empty-big">▦</div>No record types yet.${isAdmin() ? ' Install a business pack, or make a type on the Universal Types screen.' : ' Ask the Admin to install a business pack.'}</div>`;
-  const t = gType(state.g.type);
-  if (state.g.form) return gChips() + gFormView();
+  if (!c.types.length) {
+    return `<section class="panel"><div class="panel-body"><div class="empty"><div class="empty-big">▦</div><h3>No record trackers set up yet</h3>
+      <p class="muted">${isAdmin() ? 'Install a ready-made Business Pack (like Work management or People) or create a custom record type to start tracking work.' : 'Ask your Owner / Admin to install a Business Pack to start logging records here.'}</p>
+      ${isAdmin() ? '<div class="row-actions wh-center-actions"><button type="button" class="btn btn-primary btn-sm" data-g="tab" data-key="packs">Open business packs</button><button type="button" class="btn btn-secondary btn-sm" data-g="new-custom-type">+ New custom record type</button></div>' : ''}
+      </div></div></section>`;
+  }
+  const t = gType(state.g.type) || c.types[0];
+  if (state.g.type !== t.key) state.g.type = t.key;
   if (state.g.record) return gChips() + gRecordView();
   const l = state.g.list;
-  const countText = l ? `${Number(l.total)} record${l.total === 1 ? '' : 's'}` : '';
-  return gChips() + `<section class="panel"><div class="panel-head"><div><div class="panel-title">${esc(t.title)}</div><div class="panel-sub">${esc(t.description || '')} <span id="gRecordsCount">${esc(countText)}</span></div></div>${state.user?.role !== 'viewer' ? `<button class="btn btn-primary btn-sm" data-g="new">+ New</button>` : ''}</div>
-    <div class="g-search"><input class="form-input" id="gSearch" placeholder="Search ${esc(t.title.toLowerCase())}…" value="${esc(state.g.q)}" aria-label="Search"></div><div id="gRecordsBody">${gRecordsTableHtml(t, l)}</div>
-    <p class="muted g-pad">Approved by: ${esc(t.approver_roles.join(', '))}. Or type it in the chat, for example “${esc(gExample(t))}”.</p></section>`;
+  const filteredList = (l && state.g.projectFilter)
+    ? { ...l, records: l.records.filter(r => String(r.project_id || '') === String(state.g.projectFilter)), total: l.records.filter(r => String(r.project_id || '') === String(state.g.projectFilter)).length }
+    : l;
+  const countText = filteredList ? `${Number(filteredList.total)} record${filteredList.total === 1 ? '' : 's'}` : '';
+  const canWrite = state.user?.role !== 'viewer';
+  const projOpts = `<option value="">All projects</option>` + (state.projects || []).map(p =>
+    `<option value="${Number(p.id)}"${String(p.id) === String(state.g.projectFilter) ? ' selected' : ''}>${esc(p.name)}</option>`
+  ).join('');
+  return gChips() + `<section class="panel"><div class="panel-head"><div><div class="panel-title">${esc(t.title)}</div><div class="panel-sub">${esc(t.description || '')} <span id="gRecordsCount">${esc(countText)}</span></div></div>
+    <div class="row-actions">${canWrite ? `<button class="btn btn-primary btn-sm" data-g="new">+ New ${esc(t.title.toLowerCase())}</button>` : pill('Read-only')}</div></div>
+    <div class="g-search wh-filter-bar"><input class="form-input" id="gSearch" placeholder="Search ${esc(t.title.toLowerCase())}…" value="${esc(state.g.q)}" aria-label="Search"><select class="form-input wh-proj-select" id="gProjFilter" aria-label="Filter by project">${projOpts}</select></div>
+    <div id="gRecordsBody">${gRecordsTableHtml(t, filteredList)}</div>
+    <p class="muted g-pad">Reviewed by: ${esc(t.approver_roles.join(', '))}. Tip: you can also log one in Ask StudioOS, e.g. “${esc(gExample(t))}”.</p></section>`;
 }
 function gChips() { return `<div class="g-chips">${gTypeChips()}</div>`; }
 function gExample(t) {
@@ -128,14 +146,34 @@ function gInput(f, value) {
   return `<label class="g-field"><span>${label}</span>${input}</label>`;
 }
 
-function gFormView() {
+function gFormBodyHtml() {
   const f = state.g.form, t = gType(f.type);
   const projects = (state.projects || []).map(p => `<option value="${Number(p.id)}" ${Number(p.id) === f.project_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  return `<form class="g-form" id="gForm"><label class="g-field"><span>Project</span><select class="form-input" name="g-project" ${f.record ? 'disabled' : ''}><option value="">Not project-related (company-wide)</option>${projects}</select></label>
+    ${t.fields.map(x => gInput(x, f.values[x.name])).join('')}
+    <div class="g-actions row-actions"><button class="btn btn-primary" type="submit">${f.record ? 'Propose changes' : 'Propose ' + esc(t.title.toLowerCase())}</button><button class="btn btn-secondary" type="button" data-g="cancel">Cancel</button></div></form>`;
+}
+
+function gOpenFormDrawer() {
+  const f = state.g.form, t = f ? gType(f.type) : null;
+  if (!f || !t) return;
+  if (typeof openSenseDrawer === 'function') {
+    openSenseDrawer(
+      `${f.record ? 'Edit' : 'New'} ${t.title.toLowerCase()}`,
+      `${f.link ? 'Linked to ' + f.link.label + ' · ' : ''}Opens a change request; saved after approval.`,
+      gFormBodyHtml()
+    );
+    gFillPickers();
+  } else {
+    render();
+  }
+}
+
+function gFormView() {
+  const f = state.g.form, t = gType(f.type);
   return `<section class="panel"><div class="panel-head"><div><button class="cx-link" data-g="cancel">← Cancel</button><div class="panel-title">${f.record ? 'Edit' : 'New'} ${esc(t.title.toLowerCase())}</div>
       <div class="panel-sub">${f.link ? 'Will be linked to ' + esc(f.link.label) + '. ' : ''}Opens a ticket; saved after approval.</div></div></div>
-    <form class="panel-body g-form" id="gForm"><label class="g-field"><span>Project</span><select class="form-input" name="g-project" ${f.record ? 'disabled' : ''}><option value="">Not project-related (company-wide)</option>${projects}</select></label>
-    ${t.fields.map(x => gInput(x, f.values[x.name])).join('')}
-    <div class="g-actions"><button class="btn btn-primary" type="submit">${f.record ? 'Propose changes' : 'Propose'}</button></div></form></section>`;
+    <div class="panel-body">${gFormBodyHtml()}</div></section>`;
 }
 
 function gReportsView() {
@@ -163,19 +201,107 @@ function gNoticesView() {
 
 function gPacksView() {
   const c = state.g.catalog;
-  const packs = c.packs.map(p => `<article class="w-card g-pack"><div class="w-head"><strong>${esc(p.title)}</strong> ${p.installed_version ? pill('Installed v' + p.installed_version, 'good') : pill('Not installed')}</div>
-    <p class="muted">${esc(p.description)}</p><p class="muted">${esc(p.type_titles.join(', '))} · ${Number(p.contents.relations)} links · ${Number(p.contents.reports)} reports · ${Number(p.contents.workflows)} rules</p>
-    ${p.installed_version ? '' : `<button class="btn btn-primary btn-sm" data-g="install" data-key="${esc(p.key)}" data-version="${Number(p.version)}" data-sha="${esc(p.sha256)}">Propose install</button>`}</article>`).join('');
-  const legacy = c.legacy_types.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Types made in the chat</div><div class="panel-sub">Bring them into the same engine, so they can be linked and reported on. Stored records are not changed.</div></div></div><div class="panel-body">${c.legacy_types.map(t =>
+  const guide = `<div class="wh-role-banner">
+    <div><strong>Business Packs &amp; Custom Trackers</strong> <span class="wh-role-pill">Owner / Admin setup</span>
+    <div class="muted">1. Install a ready-made pack (or create a custom record type) → 2. Team logs daily records → 3. Add approval workflows &amp; dashboards.</div></div>
+    <button type="button" class="btn btn-primary btn-sm" data-g="new-custom-type">+ New custom record type</button>
+  </div>`;
+  const packs = c.packs.map(p => {
+    const firstType = (c.types || []).find(t => t.pack === p.key);
+    const pills = (p.type_titles || []).map(title => `<span class="wh-content-pill">${esc(title)}</span>`).join('');
+    return `<article class="w-card g-pack">
+      <div class="w-head">
+        <div><strong>${esc(p.title)}</strong> ${p.installed_version ? pill('Installed v' + p.installed_version, 'good') : pill('Available')}</div>
+        <div class="row-actions">
+          ${p.installed_version && firstType ? `<button type="button" class="btn btn-secondary btn-sm" data-g="open-pack-records" data-type="${esc(firstType.key)}">Open records</button>` : ''}
+          ${p.installed_version ? '' : p.pending_ticket_id
+    ? `<button type="button" class="btn btn-secondary btn-sm" data-g="review-pack" data-ticket="${Number(p.pending_ticket_id)}">Pending approval (#${Number(p.pending_ticket_id)})</button>`
+    : `<button type="button" class="btn btn-primary btn-sm" data-g="install" data-key="${esc(p.key)}" data-version="${Number(p.version)}" data-sha="${esc(p.sha256)}">Propose install</button>`}
+        </div>
+      </div>
+      <p class="muted">${esc(p.description)}</p>
+      <div class="wh-pill-row">${pills}</div>
+      <details class="wh-pack-preview">
+        <summary>Preview what’s included (${Number(p.type_titles.length)} record types · ${Number(p.contents.relations)} links · ${Number(p.contents.reports)} reports · ${Number(p.contents.workflows)} automatic alerts)</summary>
+        <p class="muted">Installing opens one Admin change request. Nothing is added until approved, and zero database tables are created.</p>
+      </details>
+    </article>`;
+  }).join('');
+  const legacy = c.legacy_types.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Types made in chat</div><div class="panel-sub">Bring them into the same Work screen so they can be linked and reported on. Stored records are not changed.</div></div></div><div class="panel-body">${c.legacy_types.map(t =>
     `<div class="ck-row"><span>${esc(t.title)}</span><button class="btn btn-secondary btn-sm" data-g="adopt" data-key="${esc(t.key)}">Propose</button></div>`).join('')}</div></section>` : '';
-  return `<section class="panel"><div class="panel-head"><div><div class="panel-title">Business packs</div><div class="panel-sub">Ready-made types, links, reports and rules, installed as data by one Admin ticket. No code or tables are added.</div></div></div><div class="panel-body w-list">${packs}</div></section>${legacy}`;
+  return guide + `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made business packs</div><div class="panel-sub">Turn on complete studio modules with one approved change request.</div></div></div><div class="panel-body w-list">${packs}</div></section>${legacy}`;
+}
+
+function gOpenCustomTypeDrawer() {
+  if (!isAdmin()) { notify('Only the Owner / Admin can create custom record types.', true); return; }
+  state.g.customType = {
+    title: '',
+    description: '',
+    approver_roles: ['manager'],
+    fields: [
+      { label: 'Title', type: 'text', required: true, options: '' },
+      { label: 'Stage', type: 'enum', required: true, options: 'Open, In review, Approved, Closed' },
+    ],
+    error: '',
+    busy: false,
+  };
+  gRenderCustomTypeDrawer();
+}
+
+function gRenderCustomTypeDrawer() {
+  const ct = state.g.customType;
+  if (!ct || typeof openSenseDrawer !== 'function') return;
+  const typeOpts = [
+    ['text', 'Text'],
+    ['date', 'Date'],
+    ['integer', 'Whole number'],
+    ['decimal', 'Decimal'],
+    ['money', 'Money (₹)'],
+    ['enum', 'Dropdown'],
+    ['boolean', 'Yes / No'],
+    ['reference', 'Staff member'],
+  ];
+  const rows = ct.fields.map((f, idx) => `
+    <div class="wf-trans-card">
+      <div class="wf-row">
+        <input class="form-input" data-gct-f="label" data-i="${idx}" value="${esc(f.label)}" placeholder="Field name (e.g. Sample code)" aria-label="Field name">
+        <select class="form-input" data-gct-f="type" data-i="${idx}" aria-label="Field type">${typeOpts.map(([k, l]) => `<option value="${k}"${k === f.type ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <label class="wf-check"><input type="checkbox" data-gct-f="req" data-i="${idx}" ${f.required ? 'checked' : ''}> Required</label>
+        ${ct.fields.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-g="ct-del" data-i="${idx}" aria-label="Remove field">×</button>` : ''}
+      </div>
+      ${f.type === 'enum' ? `<input class="form-input" data-gct-f="options" data-i="${idx}" value="${esc(f.options || '')}" placeholder="Dropdown choices, comma-separated (e.g. Pending, Approved, Rejected)" aria-label="Dropdown choices">` : ''}
+    </div>`).join('');
+
+  const html = `<div class="wf-builder">
+    <div class="wf-section">
+      <div class="wf-section-title">Step 1 · Tracker name</div>
+      <label class="g-field"><span>Name *</span><input class="form-input" data-gct-f="title" value="${esc(ct.title)}" maxlength="80" placeholder="e.g. Material Sample"></label>
+      <label class="g-field"><span>Short description</span><input class="form-input" data-gct-f="desc" value="${esc(ct.description)}" maxlength="200" placeholder="What does your team track here?"></label>
+    </div>
+    <div class="wf-section">
+      <div class="wf-section-head"><div class="wf-section-title">Step 2 · Fields</div><button type="button" class="btn btn-secondary btn-sm" data-g="ct-add">+ Add field</button></div>
+      <div class="wf-trans-list">${rows}</div>
+    </div>
+    ${ct.error ? `<div class="wf-err-box" role="alert">${esc(ct.error)}</div>` : ''}
+    <div class="wf-section">
+      <div class="wf-section-title">Step 3 · Propose custom tracker</div>
+      <p class="muted">Saved as metadata in StudioOS once approved — no database migration needed.</p>
+      <button type="button" class="btn btn-primary" data-g="ct-propose" ${ct.busy ? 'disabled' : ''}>Propose record type</button>
+    </div>
+  </div>`;
+  openSenseDrawer('New custom record type', 'Owner / Admin · saved as metadata via approval ticket', html);
 }
 
 function workView() {
-  const intro = 'Every kind of record, its links and reports, from approved definitions.';
+  const intro = 'Track studio records, run approval workflows, build custom views & dashboards, and manage business packs.';
   if (!state.g.catalog) { gLoad().then(() => gRefresh()).catch(err => notify(err.message, true)); return head('Work', intro) + '<div class="loading">Loading…</div>'; }
   const tab = state.g.tab;
-  const body = tab === 'reports' ? gReportsView() : tab === 'notices' ? gNoticesView() : tab === 'packs' ? gPacksView() : gRecordsView();
+  const body = tab === 'workflows' && typeof wfTabView === 'function' ? wfTabView()
+    : tab === 'viewsdash' && typeof cvdTabView === 'function' ? cvdTabView()
+    : tab === 'reports' ? gReportsView()
+    : tab === 'notices' ? gNoticesView()
+    : tab === 'packs' && isAdmin() ? gPacksView()
+    : gRecordsView();
   return head('Work', intro) + gTabs() + body;
 }
 
@@ -268,6 +394,16 @@ function gKeepForm() {
 }
 
 document.addEventListener('input', e => {
+  const gct = e.target.closest?.('[data-gct-f]');
+  if (gct && state.g.customType) {
+    const f = gct.dataset.gctF, i = Number(gct.dataset.i);
+    if (f === 'title') state.g.customType.title = gct.value;
+    else if (f === 'desc') state.g.customType.description = gct.value;
+    else if (f === 'label' && state.g.customType.fields[i]) state.g.customType.fields[i].label = gct.value;
+    else if (f === 'options' && state.g.customType.fields[i]) state.g.customType.fields[i].options = gct.value;
+    state.g.customType.error = '';
+    return;
+  }
   if(e.target.closest('#gForm')){gKeepForm();return;}
   if (e.target.id !== 'gSearch') return;
   state.g.q = e.target.value;
@@ -295,12 +431,20 @@ document.addEventListener('input', e => {
   }, 300);
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'gProjFilter') { state.g.projectFilter = e.target.value; render(); return; }
+  const gct = e.target.closest?.('[data-gct-f]');
+  if (gct && state.g.customType) {
+    const f = gct.dataset.gctF, i = Number(gct.dataset.i);
+    if (f === 'type' && state.g.customType.fields[i]) { state.g.customType.fields[i].type = gct.value; gRenderCustomTypeDrawer(); }
+    else if (f === 'req' && state.g.customType.fields[i]) state.g.customType.fields[i].required = Boolean(gct.checked);
+    return;
+  }
   if(e.target.closest('#gForm'))gKeepForm();
   if (e.target.name === 'g-project' && e.target.closest('#gForm')) gFillPickers();
 });
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-view="work"]')) { state.g.catalog = null; state.g.record = null; state.g.form = null; state.g.list = null; return; }
+  if (e.target.closest('[data-view="work"]')) { state.g.catalog = null; state.g.record = null; state.g.form = null; state.g.list = null; state.wf && (state.wf.list = null); state.cvd && (state.cvd.loaded = false); return; }
   const b = e.target.closest('[data-g]');
   if (!b) return;
   e.preventDefault();
@@ -308,19 +452,59 @@ document.addEventListener('click', async e => {
   try {
     if (a === 'tab') { g.tab = b.dataset.key; g.record = null; g.form = null; await gRefresh(); return; }
     if (a === 'type') { g.type = b.dataset.key; g.record = null; g.form = null; g.q = ''; g.list = null; render(); await gRefresh(); return; }
+    if (a === 'open-pack-records') { g.tab = 'records'; g.type = b.dataset.type; g.record = null; g.form = null; g.list = null; await gRefresh(); return; }
     if (a === 'open') { await gOpen(b.dataset.id); return; }
     if (a === 'back') { g.record = null; g.list = null; render(); await gRefresh(); return; }
-    if (a === 'cancel') { g.form = null; render(); if (!g.record) await gRefresh(); return; }
-    if (a === 'new') { g.form = {type: g.type, values: {}, project_id: null}; render(); return; }
+    if (a === 'cancel') { g.form = null; if (typeof closeSenseDrawer === 'function') closeSenseDrawer(); render(); if (!g.record) await gRefresh(); return; }
+    if (a === 'new') { g.form = {type: g.type, values: {}, project_id: g.projectFilter ? Number(g.projectFilter) : null}; gOpenFormDrawer(); return; }
     if (a === 'edit') {
       const r = g.record;
       g.form = {type: r.type_key, record: r, project_id: r.project_id, values: Object.fromEntries(r.values.filter(v => v.raw !== null && v.raw !== undefined).map(v => [v.name, v.raw]))};
-      render(); return;
+      gOpenFormDrawer(); return;
     }
     if (a === 'new-linked') {
       const r = g.record;
       g.form = {type: b.dataset.type, values: {}, project_id: r.project_id, link: {relation: b.dataset.rel, target_id: r.id, label: r.label}};
-      render(); return;
+      gOpenFormDrawer(); return;
+    }
+    if (a === 'new-custom-type') { gOpenCustomTypeDrawer(); return; }
+    if (a === 'ct-add' && g.customType) { g.customType.fields.push({label: '', type: 'text', required: false, options: ''}); gRenderCustomTypeDrawer(); return; }
+    if (a === 'ct-del' && g.customType) { g.customType.fields.splice(Number(b.dataset.i), 1); gRenderCustomTypeDrawer(); return; }
+    if (a === 'ct-propose' && g.customType) {
+      const ct = g.customType;
+      const title = String(ct.title || '').trim();
+      if (title.length < 2) { ct.error = 'Give your custom record type a short name.'; gRenderCustomTypeDrawer(); return; }
+      const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
+      const key = /^[a-z]/.test(slug(title)) && slug(title).length > 1 ? slug(title) : 'custom_' + (slug(title) || Date.now().toString(36).slice(-4));
+      const fields = [];
+      for (let i = 0; i < ct.fields.length; i++) {
+        const f = ct.fields[i], lbl = String(f.label || '').trim();
+        if (!lbl) { ct.error = `Field #${i + 1} needs a name.`; gRenderCustomTypeDrawer(); return; }
+        const fname = /^[a-z]/.test(slug(lbl)) ? slug(lbl) : 'field_' + (i + 1);
+        const def = { name: fname, type: f.type, required: Boolean(f.required), meaning: lbl };
+        if (f.type === 'reference') def.target = 'system.user';
+        if (f.type === 'enum') {
+          const opts = String(f.options || '').split(',').map(x => x.trim()).filter(Boolean);
+          if (opts.length < 2) { ct.error = `Dropdown field "${lbl}" needs at least 2 comma-separated choices.`; gRenderCustomTypeDrawer(); return; }
+          def.options = opts;
+        }
+        fields.push(def);
+      }
+      ct.busy = true; ct.error = ''; gRenderCustomTypeDrawer();
+      try {
+        await gPropose('metadata_type', {
+          key,
+          title,
+          description: String(ct.description || '').trim() || `Custom tracker for ${title}`,
+          fields,
+          approver_roles: ct.approver_roles,
+          label_field: fields[0].name,
+        }, `Create custom record type: ${title}`);
+        ct.busy = false;
+      } catch (err) {
+        ct.busy = false; ct.error = err.message || 'Could not propose record type.'; gRenderCustomTypeDrawer();
+      }
+      return;
     }
     if (a === 'link-add') {
       const box = document.getElementById('gPick-' + b.dataset.rel);
@@ -370,11 +554,12 @@ document.addEventListener('click', async e => {
     if (a === 'install') {
       b.disabled = true;
       b.textContent = 'Proposing…';
-      const r = await gPropose('metadata_pack_install', {pack: b.dataset.key, version: Number(b.dataset.version), sha256: b.dataset.sha},
+      await gPropose('metadata_pack_install', {pack: b.dataset.key, version: Number(b.dataset.version), sha256: b.dataset.sha},
         'Install the business pack ' + b.dataset.key);
-      if (r && r.ticket_id) b.textContent = `Pending approval (#${r.ticket_id})`;
+      await gLoad(); render();   // the card now comes from the server as waiting for approval
       return;
     }
+    if (a === 'review-pack') { await senseOfferImmediateReview(Number(b.dataset.ticket), 'Business pack waiting for approval'); return; }
     if (a === 'adopt') {
       await gPropose('metadata_type_adopt', {type_key: b.dataset.key}, 'Bring the chat-built type ' + b.dataset.key + ' into the universal engine');
       return;

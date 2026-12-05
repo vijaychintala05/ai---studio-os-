@@ -177,6 +177,10 @@
   "GET /api/period/holds",
   "GET /api/period/tax-profiles",
   "POST /api/period/propose",
+  "GET /api/notifications/mine",
+  "POST /api/notifications/{event_id}/read",
+  "GET /api/notifications/quiet-hours",
+  "PUT /api/notifications/quiet-hours",
   "GET /api/budgets/project/{project_id}",
   "GET /api/budgets/project/{project_id}/money",
   "POST /api/budgets/propose",
@@ -273,6 +277,9 @@
   "GET /api/snag-photos/{photo_id}/file",
   "GET /api/search",
   "GET /api/home",
+  "GET /api/my-work",
+  "GET /api/my-work/brief",
+  "GET /api/my-work/item/{kind}/{item_id}",
   "POST /api/auth/login",
   "GET /api/auth/setup",
   "POST /api/auth/setup",
@@ -302,6 +309,7 @@
   "GET /",
   "GET /sw.js",
   "GET /health",
+  "GET /health/ready",
   "GET /api/system/data-safety",
   "GET /api/projects",
   "GET /api/projects/form-options",
@@ -378,6 +386,7 @@
   "GET /api/system/integrity",
   "GET /api/chat/sessions",
   "POST /api/chat/answer",
+  "POST /api/tickets/batch-approve-and-save",
   "POST /api/tickets/{ticket_id}/approve-and-save",
   "POST /api/tickets/proposals",
   "GET /api/tickets",
@@ -486,6 +495,7 @@
   "GET /api/intake/whatsapp",
   "GET /api/settings",
   "GET /health",
+  "GET /health/ready",
   "GET /portal-api/chat",
   "GET /portal-api/conversations",
   "GET /portal-api/conversations/actions/{action_id}/file",
@@ -517,7 +527,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 454,
+ "route_count": 463,
  "routes": [
   {
    "dependencies": [],
@@ -2783,6 +2793,45 @@
   },
   {
    "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "get_my_work",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/my-work",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "get_my_work_brief",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/my-work/brief",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "get_my_work_item",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/my-work/item/{kind}/{item_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
     "_db",
     "current_user"
    ],
@@ -3028,6 +3077,54 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "mine",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/mine",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "get_quiet",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/quiet-hours",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "put_quiet",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/notifications/quiet-hours",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "read",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/{event_id}/read",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
    "handler": "get_payments",
@@ -3178,7 +3275,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin',)]"
+    "permit.<locals>.authorize[('admin', 'manager')]"
    ],
    "handler": "staff_portal_status",
    "methods": [
@@ -3269,7 +3366,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin',)]"
+    "permit.<locals>.authorize[('admin', 'manager')]"
    ],
    "handler": "staff_make_link",
    "methods": [
@@ -4594,6 +4691,18 @@
     "current_user",
     "get_db"
    ],
+   "handler": "batch_approve_and_save",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tickets/batch-approve-and-save",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "edit_ticket_item",
    "methods": [
     "PATCH"
@@ -5858,6 +5967,15 @@
     "GET"
    ],
    "path": "/health",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "health_ready",
+   "methods": [
+    "GET"
+   ],
+   "path": "/health/ready",
    "status_code": null
   },
   {

@@ -12,7 +12,12 @@ function homeDate(iso) {   // 2026-11-25 -> Wednesday, 25 November 2026
   return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
 }
 
-async function homeLoad() { state.home.data = await api('/api/home'); }
+async function homeLoad() {
+  state.home.data = await api('/api/home');
+  if (state.user && ['architect', 'site_engineer', 'accounts'].includes(state.user.role)) {
+    try { state.myworkBrief = await api('/api/my-work/brief'); } catch (_) {}
+  }
+}
 
 function homeWidget(w) {
   const open = w.screen ? ` <button type="button" class="cx-link" data-home="open" data-screen="${esc(w.screen)}">Open</button>` : '';
@@ -63,11 +68,14 @@ function homeView() {
   }
   const d = state.home.data;
   const sub = d.role === 'viewer' ? `${esc(homeDate(d.date))} · Your project workspace.` : `${esc(homeDate(d.date))} · What needs you today.`;
+  const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d.role) && state.myworkBrief
+    ? mwBriefCard(state.myworkBrief, {compact: true}) : '';
   return head('Home', sub) +
+    homeBrief +
     siteQuickActions() +
     senseHomeQuickStrip() +
     (d.owed_to_you_paise ? `<p class="muted">Owed to you <strong>${esc(homeRs(d.owed_to_you_paise))}</strong></p>` : '') +
-    (d.widgets.length ? `<div class="home-grid">${d.widgets.map(homeWidget).join('')}</div>` : empty('⌂', 'Nothing to show', 'Nothing is waiting for you.'));
+    (d.widgets.length ? `<div class="home-grid">${d.widgets.map(homeWidget).join('')}</div>` : empty('⌂', "You're all caught up", 'Nothing is waiting for you.'));
 }
 
 const _homeRender = render;

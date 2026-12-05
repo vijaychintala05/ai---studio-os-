@@ -76,8 +76,8 @@ function ppSection(key, d) {
       `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoices?.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.invoices?.collected_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net Project Profit</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.profit?.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.profit?.gross_profit_paise))}</div></div>` +
       `</div>`;
-    const poRows = (acc.purchase_orders?.items || []).map(po =>
-      `<tr><td><span class="code-mono">${esc(po.po_number)}</span></td><td>${esc(po.status)}</td><td class="num">${esc(ppRs(po.committed_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
+    const poRows = (acc.purchase_orders || []).map(po =>
+      `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
     ).join('');
     const billRows = (acc.bills?.items || []).map(b =>
       `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span></td><td>${esc(b.bill_date || '—')}</td><td class="num">${esc(ppRs(b.amount_paise))}</td><td class="num">${esc(ppRs(b.owed_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">Bill PDF</a></td></tr>`
@@ -149,7 +149,7 @@ function ppOverviewPanel(d, hl, tone, blocker) {
 }
 
 function ppView() {
-  if (!state.pp.id) return head('Project', 'Choose a project from Projects.') + empty('▤', 'No project chosen', 'Open one from the Projects screen.');
+  if (!state.pp.id) return head('Project', 'Choose a project from Projects.') + empty('▤', 'No project chosen', 'Open one from the Projects screen.', {label: 'Open projects', view: 'projects'});
   if (!state.pp.data || state.pp.data.project.id !== state.pp.id) {
     const id = state.pp.id;
     ppLoad(id).then(render).catch(err => { notify(err.message, true); state.pp.id = null; state.pp.data = null; state.view = 'projects'; render(); });

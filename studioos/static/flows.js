@@ -19,6 +19,26 @@ function flowChooseStart(saved, now, validViews, home) {
   if (saved && typeof saved.view === 'string' && Number.isFinite(saved.ts) && now - saved.ts >= 0 && now - saved.ts <= FLOW_AWAY_MS && validViews.includes(saved.view)) return saved.view;
   return home;
 }
+const FLOW_BLOCKING_FLAGS = ['possible_duplicate', 'near_match_existing', 'unusually_high_amount', 'amount_from_file'];
+function flowTicketIsClean(t) {
+  const pending = (t.items || []).filter(i => i.status === 'pending');
+  if (!pending.length) return false;
+  for (const item of pending) {
+    if (item.item_type === 'propose_data_type') return false;
+    if (item.last_edited_by != null) return false;
+    const text = (item.flags || []).map(f => String(f).toLowerCase()).join(' ');
+    if (FLOW_BLOCKING_FLAGS.some(flag => text.includes(flag))) return false;
+  }
+  return true;
+}
+function flowTicketIsHighRisk(t) {
+  const pending = (t.items || []).filter(i => i.status === 'pending');
+  if (!flowTicketIsClean(t)) return true;
+  return pending.some(i => {
+    const k = String(i.item_type || '');
+    return k.startsWith('finance_') || k === 'reverse_saved_ticket' || k === 'legacy_money_action' || k.startsWith('period_');
+  });
+}
 function flowInboxSplit(rows) {
   const done = t => ['committed', 'reversed', 'rejected'].includes(t.review_status || t.status);
   return {needs: rows.filter(t => !done(t)), updates: rows.filter(done)};
@@ -74,7 +94,7 @@ render = function () {
   flowSave();
 };
 
-// Inbox: Needs you / Sent by me / Updates -----------------------------------------------------------------
+// Inbox: Needs you / Sent by me / Updates + Exceptions & Batch Approve ------------------------------------
 const _flowTickets = tickets;
 tickets = function () {
   const all = state.tickets || [];
@@ -83,14 +103,26 @@ tickets = function () {
   const sent = split.needs.filter(mineOnly);
   const needs = split.needs.filter(t => !mineOnly(t));
   const seg = state.flow.inbox;
-  state.tickets = seg === 'updates' ? split.updates : seg === 'sent' ? sent : needs;
+  const cleanNeeds = needs.filter(flowTicketIsClean);
+  const flaggedNeeds = needs.filter(flowTicketIsHighRisk);
+  const rf = seg === 'needs' ? (state.flow.riskFilter || 'all') : 'all';
+  const filteredNeeds = rf === 'flagged' ? flaggedNeeds : rf === 'clean' ? cleanNeeds : needs;
+  state.tickets = seg === 'updates' ? split.updates : seg === 'sent' ? sent : filteredNeeds;
   state.ticketPageRawCount = all.length;
   state.ticketInboxSeg = seg;
   let html;
   try { html = _flowTickets(); } finally { state.tickets = all; delete state.ticketPageRawCount; delete state.ticketInboxSeg; }
   const tab = (k, label, n) => `<button type="button" class="w-tab${seg === k ? ' on' : ''}" role="tab" aria-selected="${seg === k}" data-flow="inbox" data-seg="${k}">${label} <span class="muted">${n}</span></button>`;
   const sentTab = sent.length || !isApprover() ? tab('sent', 'Sent by me', sent.length) : '';
-  return `<div class="w-tabs" role="tablist" aria-label="Inbox">${tab('needs', 'Needs you', needs.length)}${sentTab}${tab('updates', 'Updates', split.updates.length)}</div>` + html;
+  let batchBar = '';
+  if (seg === 'needs' && isApprover() && needs.length) {
+    const chip = (k, label, n) => `<button type="button" class="btn btn-sm ${rf === k ? 'btn-primary' : 'btn-secondary'}" data-flow="risk-filter" data-risk="${k}">${label} (${n})</button>`;
+    const batchBtn = cleanNeeds.length
+      ? `<button type="button" class="btn btn-accent btn-sm" data-flow="batch-approve-clean" data-ids="${cleanNeeds.map(t => Number(t.id)).join(',')}">Approve ${cleanNeeds.length} clean ${cleanNeeds.length === 1 ? 'request' : 'requests'}</button>`
+      : '';
+    batchBar = `<div class="flow-batch-bar"><div class="flow-batch-chips" role="group" aria-label="Filter queue">${chip('all', 'All waiting', needs.length)}${chip('flagged', 'Exceptions & money', flaggedNeeds.length)}${chip('clean', 'Clean & ready', cleanNeeds.length)}</div><div class="flow-batch-actions">${batchBtn}</div></div>`;
+  }
+  return `<div class="w-tabs" role="tablist" aria-label="Inbox">${tab('needs', 'Needs you', needs.length)}${sentTab}${tab('updates', 'Updates', split.updates.length)}</div>${batchBar}` + html;
 };
 
 // 10 seconds to undo an approval ---------------------------------------------------------------------------
@@ -171,9 +203,29 @@ document.addEventListener('click', e => {
   if (!f) return;
   if (f.dataset.flow === 'undo') { flowClearHold(); notify('Not approved. Nothing was changed.'); }
   if (f.dataset.flow === 'approve-now') flowApproveHeld();
-  if (f.dataset.flow === 'inbox') { state.flow.inbox = f.dataset.seg; render(); }
+  if (f.dataset.flow === 'inbox') { state.flow.inbox = f.dataset.seg; state.flow.riskFilter = 'all'; render(); }
+  if (f.dataset.flow === 'risk-filter') { state.flow.riskFilter = f.dataset.risk; render(); }
+  if (f.dataset.flow === 'batch-approve-clean') {
+    const ids = String(f.dataset.ids || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0);
+    if (!ids.length) return;
+    f.disabled = true;
+    api('/api/tickets/batch-approve-and-save', {method: 'POST', body: JSON.stringify({ticket_ids: ids, note: 'Batch approved clean requests from Inbox'})})
+      .then(async res => {
+        const ok = Number(res.approved_count || 0);
+        const skip = Number(res.skipped_count || 0);
+        const msg = ok && skip
+          ? `Approved ${ok} clean ${ok === 1 ? 'request' : 'requests'}. ${skip} left for individual review.`
+          : ok
+            ? `Approved ${ok} clean ${ok === 1 ? 'request' : 'requests'}.`
+            : `No requests were batch-approved (${skip} need individual review).`;
+        notify(msg, !ok && skip > 0);
+        await refresh();
+      })
+      .catch(err => { notify(err.message || 'Batch approval failed.', true); f.disabled = false; });
+  }
 }, true);
 window.addEventListener('beforeunload', e => { if (flowHold) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && flowHold) flowApproveHeld(); });
 
 // long-press on Capture opens New --------------------------------------------------------------------------
 (function longPress() {

@@ -20,7 +20,10 @@ OPERATIONS = {
         'assign_member': (__name__, 'ProjectMemberChatIn', MEMBERSHIP),
         'remove_member': (__name__, 'ProjectMemberChatIn', MEMBERSHIP),
     },
-    'admin_ops_and_schema': {'create_record_type': (None, None, 'metadata_type')},
+    'admin_ops_and_schema': {
+        'create_record_type': (None, None, 'metadata_type'),
+        'create_dashboard': (__name__, 'DashboardCreateChatIn', 'metadata_dashboard'),
+    },
     'draft_sales_quote': {
         'create': ('sales_routes', 'QuoteIn', 'sales_quote'),
         'accept': ('sales_routes', 'AcceptQuoteIn', 'sales_accept_quote'),
@@ -65,11 +68,14 @@ OPERATIONS = {
         'add_dependency': (None, None, 'work_link'),
         'apply_template': (None, None, 'work_apply_template'),
         'set_budget': (None, None, 'budget_set'),
+        'publish_workflow': (__name__, 'WorkflowPublishChatIn', 'work_workflow_publish'),
+        'retire_workflow': (__name__, 'WorkflowRetireChatIn', 'work_workflow_retire'),
     },
     'viewspecs_and_dashboards': {
-        'create_view': (None, None, 'view_create'),
+        'create_view': (__name__, 'ViewCreateChatIn', 'view_create'),
         'change_view': (None, None, 'view_change'),
         'restore_view': (None, None, 'view_rollback'),
+        'create_report': (None, None, 'metadata_report'),
     },
 }
 ADDITIONAL_ROLES = {'books_ledger_draft': FINANCE_WRITE}
@@ -149,6 +155,12 @@ def prepare(key, fields, source_id):
         payload.pop('expense_ids', None)
     if quote_id is not None:
         payload['quote_id'] = quote_id
+    if kind == 'work_workflow_publish':
+        from .security import ROLES
+        from .work_rules_core import validate_workflow_definition
+        validate_workflow_definition(payload['definition'], ROLES)
+    if kind == 'view_create':
+        payload = _compile_view_create_payload(payload, source_id)
     if kind in IDEMPOTENT:
         payload['idempotency_key'] = f'chat-draft:{source_id}'
     if kind == 'finance_expense':
@@ -199,3 +211,74 @@ def prepare_site_expense(db, user, fields, source_id):
     details = _site_expense_details(db, user, form, f'site-chat:{source_id}')
     posting = _site_expense_posting(db, user, details)
     return 'finance_expense', posting, [], 'Site expense drafted for review.'
+
+
+class WorkflowPublishChatIn(BaseModel):
+    key: str = Field(min_length=2, max_length=60)
+    name: str = Field(min_length=2, max_length=120)
+    applies_to: dict
+    definition: dict
+
+
+class WorkflowRetireChatIn(BaseModel):
+    key: str = Field(min_length=2, max_length=60)
+
+
+class DashboardCreateChatIn(BaseModel):
+    key: str = Field(min_length=2, max_length=60)
+    title: str = Field(min_length=2, max_length=120)
+    roles: list[str] = Field(min_length=1)
+    tiles: list[dict] = Field(min_length=1)
+
+
+class ViewCreateChatIn(BaseModel):
+    scope: str = Field(default='user', min_length=4, max_length=10)
+    spec: dict | None = None
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    record_type: str | None = Field(default=None, min_length=2, max_length=80)
+    fields: list[str] | None = None
+    look: str = Field(default='table', min_length=4, max_length=20)
+    filters: list[dict] | None = None
+    group_field: str | None = None
+    date_field: str | None = None
+
+
+def _compile_view_create_payload(payload, source_id):
+    scope = payload.get('scope') or 'user'
+    if scope not in ('user', 'system'):
+        raise ValueError('View scope must be user (just for me) or system (for everyone).')
+    if payload.get('spec'):
+        return {'spec': payload['spec'], 'scope': scope}
+    name = (payload.get('name') or '').strip()
+    record_type = (payload.get('record_type') or '').strip()
+    fields = [f.strip() for f in (payload.get('fields') or []) if isinstance(f, str) and f.strip()]
+    look = (payload.get('look') or 'table').strip().lower()
+    if not name or not record_type or not fields:
+        raise ValueError('Provide a view name, record_type, and at least one field to show.')
+    if look not in ('table', 'board', 'calendar'):
+        raise ValueError('View look must be table, board, or calendar.')
+    import re as _re
+    slug = _re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')[:28] or 'view'
+    item = {'record_type': record_type, 'fields': [{'field': f} for f in fields]}
+    filters = payload.get('filters') or []
+    if filters:
+        item['filter'] = {'and': filters}
+    spec = {
+        'spec_version': 1,
+        'id': f'chat.{slug}.{str(source_id)[-6:]}',
+        'name': name[:80],
+        'primitive': look,
+        'source': {'items': [item]},
+        'actions': ['open'],
+    }
+    if look == 'board':
+        col = payload.get('group_field') or next((f for f in fields if 'status' in f or 'stage' in f), None)
+        if not col:
+            raise ValueError('A board view needs a status or stage field.')
+        spec['group'] = {'columns': {'field': col}}
+    elif look == 'calendar':
+        col = payload.get('date_field') or next((f for f in fields if 'date' in f or 'due' in f), None)
+        if not col:
+            raise ValueError('A calendar view needs a date field.')
+        spec['layout'] = {'date_field': col}
+    return {'spec': spec, 'scope': scope}

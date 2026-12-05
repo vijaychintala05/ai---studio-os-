@@ -207,7 +207,10 @@ def _prune_calls() -> None:
     if time.monotonic() - _PRUNED['at'] < 3600 and _PRUNED['at']:
         return
     _PRUNED['at'] = time.monotonic()
-    days = max(7, int(os.getenv('STUDIOOS_MCP_KEEP_DAYS', '90')))
+    try:
+        days = max(7, int((os.getenv('STUDIOOS_MCP_KEEP_DAYS') or '90').strip()))
+    except ValueError:
+        days = 90
     from sqlalchemy import delete
     with SessionLocal() as db:
         db.info['write_source'] = 'api:mcp-prune'
@@ -236,7 +239,10 @@ def _authenticate(request: Request, ip: str):
         user = db.get(User, row.user_id)
         if user is None or not user.active or admin_needs_2fa(user):
             return None, _deny(403, 'The person this key belongs to cannot use StudioOS right now', ip, row.id, row.user_id)
-        limit = int(os.getenv('STUDIOOS_MCP_MAX_PER_MINUTE', '60'))
+        try:
+            limit = max(1, int((os.getenv('STUDIOOS_MCP_MAX_PER_MINUTE') or '60').strip()))
+        except ValueError:
+            limit = 60
         recent = db.scalar(select(func.count()).select_from(McpCall).where(
             McpCall.token_id == row.id, McpCall.created_at > now() - dt.timedelta(minutes=1))) or 0
         if recent >= limit:
@@ -479,9 +485,9 @@ def t_search_documents(db, user, args):
 
 
 def t_waiting_approvals(db, user, args):
-    q = select(ApprovalTicket).where(ApprovalTicket.status.notin_(('committed', 'reversed'))).order_by(ApprovalTicket.id.desc())
-    if user.role not in ('admin', 'manager'):
-        q = q.where(ApprovalTicket.submitter_id == user.id)
+    from .tickets import visible_ticket_query
+
+    q = visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed', 'reversed'))).order_by(ApprovalTicket.id.desc())
     rows = []
     for t in db.scalars(q.limit(200)).all():
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id)).all()
@@ -609,7 +615,40 @@ def t_propose_record(db, user, args, token):
 
 
 PROJECT_ARG = {'type': 'string', 'description': 'Project name as used in StudioOS', 'maxLength': 200}
+
+
+def t_app_help(db, user, args):
+    from .chat_app_help import action_location, capabilities, create_location, report_location, vendor_reply
+    from .chat_actions import legacy_for
+    if (args.get('topic') or '').strip().casefold() in ('vendor', 'supplier', 'add vendor', 'add supplier'):
+        answer = vendor_reply(user)
+        return P.tool_result({'help': answer['text'], 'links': answer['links']}, answer['text'])
+    topic = (args.get('topic') or '').strip()
+    location = create_location('where can I ' + topic, user) if topic else None
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    location = report_location('where can I find ' + topic, user) if topic else None
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    location = action_location(topic, user)
+    if location:
+        return P.tool_result({'help': location['text'], 'links': location['links']}, location['text'])
+    rows = capabilities(user)
+    actions = legacy_for(user)
+    text = 'You can ask about: ' + (', '.join(row['label'].lower() for row in actions) if actions else 'the records available to your role') + '.'
+    if rows:
+        chat_rows = [row['report'].replace('_', ' ') for row in rows if row['status'] == 'chat']
+        page_rows = [row['report'].replace('_', ' ') for row in rows if row['status'] == 'page']
+        if chat_rows:
+            text += ' Finance reports available in chat: ' + ', '.join(chat_rows) + '.'
+        if page_rows:
+            text += ' Reports available on a page: ' + ', '.join(page_rows) + '.'
+    return P.tool_result({'capabilities': rows, 'actions': actions}, text)
+
+
 TOOLS = {t.name: t for t in [
+    P.Tool('app_help', 'StudioOS help', 'Role-filtered help about known StudioOS chat capabilities and supported page locations.',
+           {'topic': {'type': 'string', 'maxLength': 100}}, handler=t_app_help),
     P.Tool('list_projects', 'List projects', 'Projects the person can see, with stage, client, open task count and (for finance roles) budget.',
            handler=t_list_projects),
     P.Tool('get_project_status', 'Project status', 'One project: open and overdue tasks with progress, latest site reports and, for finance roles, budget versus known costs.',

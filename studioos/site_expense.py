@@ -6,16 +6,13 @@ from .db import (
     AccountingEntity, AccountingPolicy, Document, FinanceExpense, FinancePettyCashAccount,
     FinancePurchaseOrder, GLAccount, IntakeItem, Party, Project,
 )
+from .money_rules import books_configured
 from .paid_through import expense_source
 from .party_access import visible_party_ids
 from .ticket_intelligence import SPLIT_LIMIT_PAISE
 
 from .roles import SITE_EXPENSE_ROLES as SITE_ROLES
 SITE_DRAFT_EVIDENCE = 'Site expense drafted from site'
-
-
-def books_configured(db):
-    return db.scalar(select(AccountingPolicy.id).limit(1)) is not None
 
 
 def project_for(db, user, project_id):

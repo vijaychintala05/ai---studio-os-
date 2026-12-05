@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from studioos import intake_core, intake_wiring
 from studioos.ai_usage import last_call
+from studioos.db import SessionLocal, SiteReport
 
 from .conftest import approved_form, write
 from .test_chat_conversation_mode import ai, make_records, tickets  # noqa: F401  (fixture)
@@ -37,6 +38,35 @@ REPORT_EXPORTS = {
     'tds': 'tds-register', 'bva': 'budget-vs-actual',
 }
 FORM_FAILURES: set[str] = set()
+
+
+def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypatch):
+    from .test_v098_universal_accounting import propose, save
+
+    monkeypatch.delenv('STUDIOOS_CHAT_CARDS', raising=False)
+    _, entity_id = books(admin)
+    save(admin, propose(admin, 'finance_setup', {
+        'entity_name': 'Fictional Other Studio', 'expense_code': '5000', 'ap_code': '2100',
+        'bank_code': '1000', 'bank_name': 'Fictional Other Bank', 'bank_masked': '****1234',
+    }))
+    companies = admin.get('/api/finance-ledger/entities').json()
+    company = next(row['name'] for row in companies if row['id'] == entity_id)
+    account = admin.get(f'/api/finance-ledger/chart/{entity_id}').json()['accounts'][0]['name']
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.locator('#chatInput').fill('show chart of accounts')
+        page.locator('#chatSend').click()
+        expect(page.get_by_text('Which company?', exact=False)).to_be_visible()
+        page.locator('#chatInput').fill(company)
+        page.locator('#chatSend').click()
+        expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
+        page.get_by_role('button', name='Past conversations').click()
+        page.locator('[data-action="cx-open-session"]').first.click()
+        expect(page.locator('.cx-msg.ai').last.get_by_text(account, exact=False)).to_be_visible()
+        page.locator('.cx-msg.ai').last.get_by_role('button', name='Open Chart of accounts').click()
+        expect(page.locator('#mainContent').get_by_text('Chart of accounts', exact=False).first).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
 
 
 @pytest.fixture(scope='module')
@@ -797,6 +827,33 @@ def test_search_quick_look_opens_the_task_and_supplier_statement(admin, browser)
         context.close()
 
 
+def test_quick_look_opens_a_site_report_outside_the_timeline_page(admin, browser):
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Archive Site'}).json()
+    title = 'Fictional archival tiling report'
+    with SessionLocal() as db:
+        oldest = SiteReport(project_id=project['id'], note=title)
+        db.add(oldest)
+        db.flush()
+        record_id = oldest.id
+        db.add_all(SiteReport(project_id=project['id'], note=f'Fictional timeline report {index}') for index in range(50))
+        db.commit()
+    assert record_id not in [row['id'] for row in admin.get('/api/site-reports').json()]
+    context = browser.new_context(service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.keyboard.press('Control+k')
+        page.locator('#ovQuery').fill(title)
+        page.locator('[data-ov="peek"]').filter(has_text=title).click()
+        page.get_by_role('button', name='Open', exact=True).click()
+        row = page.locator(f'[data-record-type="site_report"][data-record-id="{record_id}"]')
+        expect(row).to_contain_text(title)
+        expect(row).to_be_focused()
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()
+
+
 def test_print_preview_uses_report_filters_and_shows_feedback(admin, browser):
     install(admin, 'work')
     target = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Print Site'}).json()['id']
@@ -818,6 +875,10 @@ def test_print_preview_uses_report_filters_and_shows_feedback(admin, browser):
         expect(preview).to_contain_text('Fictional High issue')
         expect(preview).not_to_contain_text('Fictional Low issue')
         expect(preview).not_to_contain_text('Fictional Medium issue')
+        page.emulate_media(media='print')
+        expect(page.get_by_role('heading', name='Ask and dashboards')).not_to_be_visible()
+        expect(preview).to_be_visible()
+        page.emulate_media(media='screen')
         page.get_by_role('button', name='Print', exact=True).click()
         assert page.evaluate('window.printRequested') is True
         expect(page.get_by_text('Print options requested. Choose a printer or Save as PDF.', exact=True)).to_be_visible()
@@ -915,6 +976,39 @@ def test_bank_csv_remembers_column_mapping_for_the_selected_bank(admin, browser,
         context.close()
 
 
+def test_add_person_form_shows_custom_details_after_approval(admin, browser):
+    rule = write(admin, 'post', '/api/chat', {'message': 'Add a required field Studio desk to people'}).json()
+    assert write(admin, 'post', f'/api/tickets/{rule["ticket_id"]}/approve-and-save').status_code == 200
+    context = browser.new_context(service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('team')
+        page.locator('[data-action="user"]').click()
+        custom = page.get_by_label('Studio desk')
+        expect(custom).to_have_attribute('required', '')
+        page.locator('#f-username').fill('fictional.desk.person')
+        page.locator('#f-display_name').fill('Fictional Desk Person')
+        page.locator('#f-password').fill('Fixture-Strong-Moss7!Keystone')
+        custom.fill('FICTIONAL-DESK-12')
+        with page.expect_response(lambda response: response.url.endswith('/api/users') and response.request.method == 'POST') as created:
+            page.locator('#saveEntry').click()
+        assert created.value.ok
+        ticket = created.value.json()['ticket_id']
+        expect(page.get_by_text('Staff account created. Extra details were sent for approval.', exact=True)).to_be_visible()
+        assert 'FICTIONAL-DESK-12' not in admin.get('/api/users').text
+        assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').status_code == 200
+        page.reload()
+        screen.open_view('team')
+        row = page.get_by_role('row').filter(has_text='Fictional Desk Person')
+        row.get_by_text('Extra details', exact=True).click()
+        expect(row).to_contain_text('FICTIONAL-DESK-12')
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()
+
+
+
 def test_firm_task_card_is_literal_and_can_draft_at_phone_width(admin, browser, monkeypatch):
     monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional card site'}).json()
@@ -991,4 +1085,330 @@ def test_a_task_card_follows_the_task_after_it_is_approved_from_the_chat(admin, 
         expect(second.get_by_role('button', name='Mark done')).to_be_visible()
         expect(page.get_by_text('Updated to match your current records.', exact=True)).to_be_visible()
         assert {row['title']: row['status'] for row in admin.get('/api/tasks').json()}['Fictional first refresh task'] == 'done'
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_a_missing_client_can_be_added_from_the_form_picker(admin, browser):
+    context = browser.new_context(service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        page = screen.page
+        # any form with a client picker gets the option; a plain one keeps this test independent of one screen
+        page.evaluate("""() => document.body.insertAdjacentHTML('beforeend',
+            '<form id="qaProbe"><label for="qaSel">Client</label><select id="qaSel" name="client_id"><option value="">None</option></select></form>')""")
+        picker = page.locator('#qaSel')
+        expect(picker.locator('option', has_text='+ Add new client')).to_have_count(1)
+        picker.select_option(label='+ Add new client…')
+        box = page.locator('dialog[open]')
+        box.get_by_label('Name').fill('Fictional Picker Client')
+        box.get_by_role('button', name='Create draft').click()
+        box.get_by_role('button', name='Approve and use').click()
+        expect(picker.locator('option:checked')).to_have_text('Fictional Picker Client')
+        assert not screen.errors, sorted(screen.errors)
+    finally:
+        context.close()
+
+
+def test_a_manager_sees_only_the_sign_in_link_buttons_on_the_portal_screen(admin, browser, monkeypatch):
+    from .test_client_passkeys import DOMAIN, make_portal
+
+    monkeypatch.setenv('STUDIOOS_PORTAL_DOMAIN', DOMAIN)
+    pid, _cid = make_portal(admin, 'Fictional link villa', 'link-villa')
+    add_user(admin, 'fictional.link.pm', 'manager')
+    with client_for('fictional.link.pm') as manager:
+        with browser.new_context(service_workers='block', viewport={'width': 430, 'height': 900}) as context:
+            screen = Screen(context, manager)
+            page = screen.page
+            page.evaluate('(id) => openProject(id)', pid)
+            page.get_by_text('Files & Portal', exact=True).click()
+            page.get_by_text('Sign-in links', exact=True).click()
+            expect(page.get_by_role('button', name='Sign-in link', exact=True)).to_be_visible()
+            expect(page.get_by_role('button', name='Lost device')).to_be_visible()
+            for hidden in ('Switch off', 'Add person', 'Save'):
+                expect(page.get_by_role('button', name=hidden, exact=True)).to_have_count(0)
+            expect(page.get_by_label('Address name (letters, numbers, hyphens)')).to_have_count(0)
+            page.get_by_role('button', name='Sign-in link', exact=True).click()
+            page.get_by_role('button', name='Create link').click()
+            expect(page.get_by_text('Sign-in link for Asha Fictional', exact=True)).to_be_visible()
+            expect(page.get_by_role('textbox', name='Sign-in link')).to_have_value(re.compile(r'^https://link-villa\.portal\.example\.test/portal-api/ui/enrol\.html#.+'))
+            assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [360, 390, 1280])
+def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
+    from studioos.mywork_routes import local_clock
+
+    username = 'fictional.handoff.architect'
+    architect_id = add_user(admin, username, 'architect')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Handoff Studio'})
+    pid = project.json()['id']
+    assert write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [architect_id]}).status_code == 200
+    titles = ['Draw the fictional entrance', 'Review the fictional courtyard']
+    due = local_clock()[0].isoformat()
+    first_id, selected_id = [
+        approved_form(admin, 'post', '/api/tasks', {
+            'project_id': pid, 'title': title, 'assignee': username, 'due_date': due,
+        }).json()['id']
+        for title in titles
+    ]
+    install(admin, 'work')
+    _issue(admin, pid, architect_id)
+
+    phone = width < 768
+
+    def activate(locator):
+        if phone:
+            locator.tap()
+        else:
+            locator.click()
+
+    with client_for(username) as architect, browser.new_context(
+        viewport={'width': width, 'height': 800}, is_mobile=phone, has_touch=phone, service_workers='block',
+    ) as context:
+        screen = Screen(context, architect)
+        page = screen.page
+        if phone:
+            activate(page.locator('[data-shell-tab="home"]'))
+        else:
+            activate(page.locator('.nav-link[data-section="home"]'))
+        activate(page.get_by_role('button', name='Open My work', exact=True))
+
+        first = page.get_by_role('button', name=re.compile(titles[0]))
+        selected = page.get_by_role('button', name=re.compile(titles[1]))
+        expect(first).to_contain_text(f'Due {due}')
+        expect(selected).to_contain_text(f'Due {due}')
+        drawer = page.locator('#senseDrawer')
+        title = drawer.locator('#senseDrawerTitle')
+        open_record = drawer.get_by_role('button', name='Open record', exact=True)
+        close = drawer.get_by_role('button', name='Close panel')
+        status = drawer.locator('.tp-drawer-hero .tp-status-pill')
+        action = drawer.get_by_role('button', name='3. In review', exact=True)
+
+        activate(selected)
+        expect(title).to_have_text(titles[1])
+        activate(open_record)
+        expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
+        expect(status).to_have_text('Open')
+        for control in (status, action):
+            expect(control).to_be_in_viewport(ratio=1)
+            box = control.bounding_box()
+            assert box and 0 <= box['x'] and box['x'] + box['width'] <= width
+
+        drawer.get_by_placeholder('Paste evidence link', exact=False).fill('https://example.test/fictional-drawing')
+        with page.expect_response(re.compile(r'/api/tasks/\d+/transition$')) as transition:
+            activate(action)
+        response = transition.value
+        assert response.url.endswith(f'/api/tasks/{selected_id}/transition')
+        assert response.ok
+        result = response.json()
+        assert result['applied'] is False
+        assert architect.get(f'/api/tasks/{selected_id}').json()['status'] == 'open'
+        approved = write(admin, 'post', f'/api/tickets/{result["ticket_id"]}/approve-and-save')
+        assert approved.status_code == 200, approved.text
+        assert architect.get(f'/api/tasks/{first_id}').json()['status'] == 'open'
+
+        expect(action).to_be_enabled()
+        activate(close)
+        expect(drawer).to_be_hidden()
+        activate(selected)
+        activate(open_record)
+        expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
+        expect(status).to_have_text('In review')
+        activate(close)
+        expect(drawer).to_be_hidden()
+
+        activate(page.get_by_role('button', name=re.compile('Assigned to me')))
+        activate(page.get_by_role('button', name=re.compile('Fictional High issue')))
+        activate(open_record)
+        expect(page.get_by_role('heading', name='Fictional Handoff Studio', exact=True)).to_be_visible()
+        expect(drawer).to_be_hidden()
+        assert not screen.errors, sorted(screen.errors)
+
+
+from .test_v025_site_expense_flow import site  # noqa: E402,F401  (fixture)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+@pytest.mark.parametrize('reattach', [True, False], ids=['reattach', 'acknowledge'])
+def test_reopened_site_expense_requires_confirming_lost_receipt(
+    admin, browser, site, tmp_path, monkeypatch, width, reattach,
+):
+    from studioos.db import Document, FinanceExpense
+    from .test_v098_universal_accounting import save
+
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'intake'))
+    project, _, engineer, _, _ = site
+    company = finance_setup(admin)
+    context = browser.new_context(viewport={'width': width, 'height': 780}, has_touch=True,
+                                  is_mobile=True, service_workers='block')
+    try:
+        page = Screen(context, engineer).page
+        requests = []
+        page.on('request', lambda req: requests.append(urlsplit(req.url).path) if req.method == 'POST' else None)
+
+        def open_expense():
+            page.locator('#senseQuickNewBtn').tap()
+            page.get_by_role('menuitem', name='Record site expense', exact=False).tap()
+            form = page.get_by_role('dialog', name='Site expense')
+            expect(form.locator('#se-photo')).to_be_visible()
+            return form
+
+        def choose_receipt(form):
+            form.locator('#se-photo').set_input_files({
+                'name': 'fictional-receipt.png', 'mimeType': 'image/png', 'buffer': png(),
+            })
+            expect(form.get_by_role('button', name='Remove photo')).to_be_visible()
+
+        form = open_expense()
+        form.get_by_label('What was it for?').fill('Fictional telephone site supplies')
+        form.get_by_label('Amount (₹, up to 5,000)').fill('123.45')
+        form.locator('#se-vendor_id').select_option(label='No vendor')
+        form.locator('#se-unregistered-payee').fill('Fictional paper seller')
+        choose_receipt(form)
+        form.get_by_role('button', name='Close', exact=True).tap()
+        expect(form).not_to_be_visible()
+
+        form = open_expense()
+        expect(form.get_by_text('Draft restored from earlier.')).to_be_visible()
+        expect(form.get_by_label('Amount (₹, up to 5,000)')).to_have_value('123.45')
+        expect(form.locator('#se-unregistered-payee')).to_have_value('Fictional paper seller')
+        expect(form.get_by_text('Your receipt photo was not saved with this draft.', exact=False)).to_be_visible()
+        acknowledgement = form.get_by_role('checkbox', name='Send without the receipt')
+        expect(acknowledgement).to_be_visible()
+        submit = form.get_by_role('button', name='Send for approval')
+        submit.tap()
+        expect(form).to_be_visible()
+        assert '/api/site-expenses' not in requests
+        assert '/api/intake/upload' not in requests
+
+        if reattach:
+            choose_receipt(form)
+            expect(acknowledgement).not_to_be_visible()
+        else:
+            acknowledgement.check()
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/site-expenses'
+                                  and response.request.method == 'POST') as submitted:
+            submit.tap()
+        assert submitted.value.ok, submitted.value.text()
+        assert 'pending_receipt_photo' not in submitted.value.request.post_data_json
+        ticket = submitted.value.json()
+        item = admin.get(f'/api/tickets/{ticket["ticket_id"]}').json()['items'][0]
+        assert bool(item['after'].get('receipt_intake_id')) == reattach
+        assert admin.get(f'/api/finance-ledger/journals/{company}').json() == []
+        posted = save(admin, ticket)  # Existing owner approval; the mobile submission uses the actual UI.
+        with SessionLocal() as db:
+            expense = db.get(FinanceExpense, posted['id'])
+            assert bool(expense.receipt_id) == reattach
+            if reattach:
+                assert db.get(Document, expense.receipt_id).project_id == project
+        totals = admin.get(f'/api/finance-ledger/trial-balance/{company}').json()
+        assert totals['total_debit_paise'] == totals['total_credit_paise'] == 12345
+        assert len(admin.get(f'/api/finance-ledger/journals/{company}').json()) == 1
+        assert requests.count('/api/site-expenses') == 1
+        assert requests.count('/api/intake/upload') == int(reattach)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, width):
+    from .test_personal_tasks_and_panel import _make_logged_in_user
+
+    one_id, two_id = 'fictional_design_one', 'fictional_design_two'
+    name = 'Fictional Architect'
+    one = _make_logged_in_user(admin, one_id, 'architect', name)
+    two = _make_logged_in_user(admin, two_id, 'architect', name)
+    users = [person.get('/api/auth/me').json()['user']['id'] for person in (one, two)]
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Owner Project'}).json()['id']
+    assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': users}).is_success
+    context = browser.new_context(viewport={'width': width, 'height': 800}, has_touch=True,
+                                  is_mobile=True, service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        screen.open_view('tasks')
+        page = screen.page
+        page.get_by_role('button', name='New task', exact=False).first.tap()
+        form = page.get_by_role('dialog', name='Create task')
+        expect(form).to_be_visible()
+        owner = form.locator('#tpAssignee')
+        options = form.locator('#tpPeopleList option').evaluate_all(
+            "(choices) => choices.map(option => ({value: option.value, label: option.label}))")
+        for username in (one_id, two_id):
+            assert {'value': username, 'label': f'{name} ({username})'} in options
+        title = 'Fictional issue drawing'
+        form.locator('#f-title').fill(title)
+        owner.fill(name)
+        assert owner.evaluate('(element, width) => element.getBoundingClientRect().width <= width', width)
+        submit = form.locator('#saveEntry')
+        requests = []
+        page.on('request', lambda request: requests.append(request.url) if request.method == 'POST'
+                and urlsplit(request.url).path == '/api/tasks' else None)
+        submit.tap()
+        expect(form).to_be_visible()
+        assert not requests
+        owner.fill(two_id)
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/tasks'
+                                  and response.request.method == 'POST') as sent:
+            submit.tap()
+        assert sent.value.ok, sent.value.text()
+        assert sent.value.request.post_data_json['assignee'] == two_id
+        saved = sent.value.json()
+        assert saved['direct_saved'] is True and saved['state'] == 'committed', saved
+        expect(form).to_be_hidden()
+        expect(page.get_by_text('Task saved.', exact=True)).to_be_visible()
+        created = [row for row in admin.get('/api/tasks').json() if row['title'] == title]
+        assert len(created) == 1, 'Saving must create exactly one task for the selected owner'
+        task = created[0]
+        for viewer, assigned in ((one, False), (two, True)):
+            result = viewer.get('/api/my-work?section=assigned&period=all')
+            assert result.is_success
+            assert (f'task:{task["id"]}' in {item['id'] for item in result.json()['items']}) == assigned
+    finally:
+        context.close()
+        one.close()
+        two.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_save_labels_match_clean_owner_outcomes(admin, browser, width):
+    from playwright.sync_api import expect
+
+    with browser.new_context(viewport={'width': width, 'height': 800}, has_touch=True,
+                             is_mobile=True, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('tasks')
+        page.get_by_role('button', name='New task', exact=False).first.tap()
+        dialog = page.get_by_role('dialog', name='Create task')
+        dialog.get_by_role("button", name="Personal task (no project)").tap()
+        initial = 'Fictional field sketch for unit B'
+        final = 'Fictional field sketch revised for unit B'
+        dialog.locator('#f-title').fill(initial)
+        create = dialog.get_by_role('button', name='Save task', exact=True)
+        expect(create).to_be_visible(timeout=3000)
+        with page.expect_response(lambda ans: urlsplit(ans.url).path == '/api/tasks'
+                                  and ans.request.method == 'POST') as created:
+            create.tap()
+        assert created.value.ok
+        assert created.value.json()['direct_saved'] is True
+        expect(page.get_by_text('Task saved.', exact=True)).to_be_visible()
+        record = next(row for row in admin.get('/api/tasks').json() if row['title'] == initial)
+        row = page.get_by_role('row').filter(has_text=initial)
+        expect(row).to_be_visible()
+        row.tap()
+        page.get_by_role('button', name='Edit task', exact=True).tap()
+        edit_dialog = page.get_by_role('dialog', name=re.compile('Edit task'))
+        expect(edit_dialog.locator('#f-title')).to_have_value(initial)
+        edit_dialog.locator('#f-title').fill(final)
+        edit = edit_dialog.get_by_role('button', name='Save changes', exact=True)
+        expect(edit).to_be_visible(timeout=3000)
+        with page.expect_response(lambda ans: urlsplit(ans.url).path == f"/api/tasks/{record['id']}"
+                                  and ans.request.method == 'PATCH') as updated:
+            edit.tap()
+        assert updated.value.ok and updated.value.json()['direct_saved'] is True
+        expect(page.get_by_text('Task updated.', exact=True)).to_be_visible()
+        expect(page.get_by_role('row').filter(has_text=final)).to_be_visible()
+        assert admin.get(f"/api/tasks/{record['id']}").json()['title'] == final
+        records = admin.get('/api/tasks').json()
+        assert sum(row['title'] in (initial, final) for row in records) == 1
         assert not screen.errors, sorted(screen.errors)

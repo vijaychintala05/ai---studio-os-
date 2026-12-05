@@ -18,7 +18,7 @@ function plainChangeCopy(value) {
     .replace(/\bknown costs\b/gi, 'expenses and orders');
 }
 
-function requestDialog(message, {initial, action = 'Continue'} = {}) {
+function requestDialog(message, {initial, action = 'Continue', maxLength} = {}) {
   const dialog = document.getElementById('actionDialog');
   if (dialog.open) return Promise.resolve(null);
   const title = document.getElementById('actionDialogTitle');
@@ -31,6 +31,7 @@ function requestDialog(message, {initial, action = 'Continue'} = {}) {
     field = document.createElement(/^[\[{]|\n/.test(initial) ? 'textarea' : 'input');
     field.className = 'form-input';
     field.setAttribute('aria-labelledby', title.id);
+    if (maxLength !== undefined) field.maxLength = maxLength;
     field.value = initial;
     holder.appendChild(field);
   }
@@ -71,9 +72,9 @@ function plainRequestError(status, detail) {
 }
 
 const ROLE_MENU = {
-  site_engineer: ['home', 'assistant', 'projects', 'inbox', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'account'],
-  architect: ['home', 'assistant', 'projects', 'inbox', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'savedviews', 'account'],
-  accounts: ['home', 'assistant', 'projects', 'inbox', 'tickets', 'chart', 'ledger', 'books', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'account'],
+  site_engineer: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'account'],
+  architect: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'savedviews', 'account'],
+  accounts: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'chart', 'ledger', 'books', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'account'],
   viewer: ['home', 'assistant', 'projects', 'tasks', 'documents', 'account'],
 };
 

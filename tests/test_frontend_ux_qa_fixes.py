@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from studioos.main import _fmt_inr
+from studioos.money_format import inr
 
 STATIC = Path(__file__).resolve().parent.parent / 'studioos' / 'static'
 
@@ -13,6 +14,12 @@ def test_fmt_inr_uses_indian_lakh_and_crore_grouping():
     assert _fmt_inr(2497500) == '₹24,97,500.00'
     assert _fmt_inr(12345678.5) == '₹1,23,45,678.50'
     assert _fmt_inr(-150000) == '-₹1,50,000.00'
+
+
+def test_formatter_keeps_integer_paise_and_whole_rupee_display():
+    assert inr(250000000) == '₹25,00,000'
+    assert inr(123456789, always_decimals=True) == '₹12,34,567.89'
+    assert inr(-15000000) == '-₹1,50,000'
 
 
 def test_overlays_removes_role_preview_for_non_admin_and_hides_new_for_viewer():
@@ -31,6 +38,7 @@ def test_app_fixes_timestamps_tasks_permissions_and_raw_values():
     assert "if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();" in js
     assert "if(!b.dataset.flowGo&&!await askConfirm(allRejected?'Record this review?':'Save all approved changes?'))return;" in js
     assert "esc(t.reason||'An authorized reviewer needs to review this change.')" in js
+    assert "active&&t.can_approve!==true&&pending.length>0" in js and "esc(t.reason||" in js
 
 
 def test_chat_filters_samples_by_role_and_refreshes_asks():

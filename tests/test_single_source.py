@@ -106,6 +106,15 @@ def test_every_role_list_is_the_one_in_roles_py(admin):
             assert getattr(loaded, name) is getattr(roles, concept), f'{module}.{name} is a second copy of roles.{concept}'
 
 
+def test_chat_help_and_fallbacks_use_canonical_page_roles():
+    from studioos import chat_app_help, chat_screens
+
+    assert chat_app_help.BOOKS_ROLES is roles.BOOKS_ROLES
+    assert chat_screens._SCREENS['books'][1] is roles.BOOKS_ROLES
+    assert chat_screens._SCREENS['tasks'][1] is roles.TASK_SCREEN_ROLES
+    assert chat_screens._SCREENS['ledger'][1] is roles.MONEY_READ_ROLES
+
+
 def test_no_module_defines_its_own_copy_of_a_role_list():
     canonical = {frozenset(value) for name, value in vars(roles).items()
                  if name.isupper() and isinstance(value, tuple) and all(isinstance(r, str) for r in value)}
@@ -183,10 +192,13 @@ def test_the_ai_provider_list_is_defined_once(admin):
 
 
 def test_rupees_are_formatted_by_one_function():
-    from studioos import chart_of_accounts, chat_ux, main
+    from studioos import chart_of_accounts, chat_actions, chat_actions_finance, chat_actions_ops, chat_ux, main
 
     assert chat_ux.inr is money_format.inr and chart_of_accounts.inr is money_format.inr
     assert main._fmt_inr is money_format.inr_from_rupees
+    assert chat_actions._rs is money_format.inr_with_paise
+    assert chat_actions_finance._rs is money_format.inr_with_paise
+    assert chat_actions_ops._rs is money_format.inr_with_paise
     for path in MODULES:
         if path.name != 'money_format.py':
             assert not re.search(r'^def (?:_?fmt_inr|inr)\(', code_of(path), re.M), f'{path.name} formats rupees on its own'

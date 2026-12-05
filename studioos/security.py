@@ -121,6 +121,7 @@ def setup_code() -> str:
     return code if len(code)>=MIN_SETUP_CODE_LENGTH else ''
 
 def ensure_admin():
+    from sqlalchemy.exc import IntegrityError
     with SessionLocal() as db:
         if db.scalar(select(User.id).limit(1)) is not None: return
         name=os.getenv('STUDIOOS_ADMIN_USERNAME','admin').strip()
@@ -129,11 +130,18 @@ def ensure_admin():
         if passwordless() and not password:
             # No password exists. The owner gets a first passkey link with: python -m studioos.passkey_recover --user NAME
             db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash='!no-password-passkey-only'))
-            db.commit();return
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+            return
         if len(password)<12 or len(name)<3 or password.startswith('CHANGE_TO_') or password.startswith('replace-'):
             raise RuntimeError('Set STUDIOOS_ADMIN_PASSWORD (12+ characters) and optional STUDIOOS_ADMIN_USERNAME in .env before starting, or leave the password empty and set STUDIOOS_SETUP_CODE (12+ characters) to create the account on screen. No default credentials are provided.')
         db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash=hash_password(password)))
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
 
 def _new_session(db: Session, user: User) -> tuple[str,str]:
     raw=secrets.token_urlsafe(48)
@@ -166,18 +174,18 @@ def session_from_request(request: Request, db: Session) -> tuple[User,LoginSessi
         raise HTTPException(status_code=401,detail='Session expired. Sign in again.')
     last=_naive(session.last_seen_at or session.created_at)
     if last is not None and current-last>timedelta(minutes=idle_minutes()):
-        # Idle timeout: remove the session in its own short transaction.
-        with SessionLocal() as other:
-            other.execute(delete(LoginSession).where(LoginSession.token_hash==token_hash));other.commit()
+        # Idle timeout: remove the session on the current connection (never open a nested SessionLocal).
+        db.execute(delete(LoginSession).where(LoginSession.token_hash==token_hash))
+        db.commit()
         raise HTTPException(status_code=401,detail=f'Signed out after {idle_minutes()} minutes of inactivity. Sign in again.')
     user=db.get(User,session.user_id)
     if not user or not user.active: raise HTTPException(status_code=401,detail='Account disabled')
     if admin_needs_2fa(user) and not request.url.path.startswith(TWO_FACTOR_SETUP_PATHS):
         raise HTTPException(status_code=403,detail='Set up two-factor login (My account) before using StudioOS.')
     if last is None or current-last>timedelta(seconds=60):
-        # Record activity at most once a minute, outside the caller's transaction.
-        with SessionLocal() as other:
-            other.execute(update(LoginSession).where(LoginSession.token_hash==token_hash).values(last_seen_at=now()));other.commit()
+        # Record activity at most once a minute on the current connection (avoids nested pool self-deadlock).
+        db.execute(update(LoginSession).where(LoginSession.token_hash==token_hash).values(last_seen_at=now()))
+        db.commit()
     if request.method not in ('GET','HEAD','OPTIONS'):
         csrf=request.headers.get('X-CSRF-Token','')
         if not csrf or not secrets.compare_digest(hashlib.sha256(csrf.encode()).hexdigest(),session.csrf_hash):

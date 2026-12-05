@@ -17,6 +17,91 @@ BUDGET = ROOT / 'tests' / 'fixtures' / 'chat_coverage_budget.json'
 ALL_ROLES = ('admin', 'manager', 'accounts', 'architect', 'site_engineer', 'viewer')
 
 
+def test_report_capabilities_define_input_examples_and_real_routes():
+    from studioos.chat_capabilities import CAPABILITIES, parse_report_request
+    surface = {(method, path) for method, path, _ in surface_routes()}
+    nav = (ROOT / 'studioos' / 'static' / 'nav.js').read_text(encoding='utf-8')
+    for (action, report), capability in CAPABILITIES.items():
+        assert capability['status'] in {'chat', 'page', 'unsupported'}
+        assert capability['roles']
+        assert capability['fields'] and all('name' in field and 'required' in field for field in capability['fields'])
+        assert len(capability['examples']) >= 2
+        assert f"view: '{capability['view']}'" in nav
+        if capability['route']:
+            assert ('GET', capability['route']) in surface
+        for example in capability['examples']:
+            assert parse_report_request(example) == (action, {'report': report})
+
+
+def test_model_fields_are_derived_from_per_report_requirements():
+    from studioos.chat_actions import actions_for
+    actions = {entry['key']: entry for entry in actions_for(SimpleNamespace(role='admin'))}
+    ledger = {field['name']: field for field in actions['ledger_reports']['fields']}
+    books = {field['name']: field for field in actions['books_ledger_query']['fields']}
+    assert ledger['account']['required_for'] == ['general_ledger']
+    assert ledger['project']['required_for'] == ['project_costs']
+    assert books['bank']['required_for'] == ['bank_book']
+    assert books['party']['required_for'] == ['parties']
+
+
+def test_books_report_aliases_resolve_to_registered_capabilities():
+    from studioos.chat_capabilities import CAPABILITIES, normalize_books_report
+    for spelling, expected in [('p&l', 'pnl'), ('trial balance', 'trial_balance'),
+                               ('balance sheet', 'balance_sheet'), ('gstr-1', 'gstr1'),
+                               ('gst', 'gst_summary'), ('tds', 'tds_register')]:
+        report = normalize_books_report(spelling)
+        assert report == expected and ('books_reports', report) in CAPABILITIES
+
+
+def test_model_prompt_includes_report_examples_and_missing_input_rules():
+    from studioos.chat_actions import actions_for
+    from studioos.providers import ontology_prompt
+    prompt = ontology_prompt({'chat_actions': actions_for(SimpleNamespace(role='admin'))}, lambda value: value)
+    assert 'list bank book' in prompt
+    assert 'show general ledger' in prompt
+    assert 'required_for' in prompt
+    assert 'ask' in prompt.lower()
+
+
+def test_report_route_coverage_tracks_the_capability_registry():
+    # These routes previously had no readers. They now have tested handlers,
+    # so their route coverage must come from the report registry instead.
+    from studioos.chat_capabilities import CAPABILITIES
+    for (action, report), capability in CAPABILITIES.items():
+        if not capability['route']:
+            continue
+        assert C.capability_for_route('GET', capability['route']) == (action, report)
+        expected = (C.READY, action) if capability['status'] == 'chat' else (C.LINK, capability['view'])
+        assert C.classify('GET', capability['route']) == expected
+    assert C.capability_for_route('GET', '/api/finance-ledger/bank-reconciliations/{bank_id}') is None
+
+
+def test_unsupported_report_cannot_fall_back_to_old_ready_rule(monkeypatch):
+    from studioos.chat_capabilities import CAPABILITIES
+    capability = CAPABILITIES[('books_ledger_query', 'chart')]
+    monkeypatch.setitem(capability, 'status', 'unsupported')
+    assert C.classify('GET', capability['route'])[0] == C.UNSUPPORTED
+
+
+def test_broad_action_names_do_not_claim_unimplemented_operations():
+    # The existing action handlers only answer narrow reads, not every route
+    # that historically shared their action key.
+    for method, path in (
+        ('POST', '/api/tickets/{ticket_id}/commit'),
+        ('POST', '/api/portal/{project_id}/chat'),
+        ('POST', '/api/new-types/{inbox_id}/reject'),
+        ('GET', '/api/books/banks/{bank_id}/brs'),
+        ('POST', '/api/sales/credit-notes'),
+    ):
+        assert C.classify(method, path)[0] != C.READY, (method, path)
+
+
+def test_screen_only_financial_reports_are_not_claimed_as_chat_answers():
+    for path in ('/api/books/reports/cash-flow', '/api/books/reports/balance-sheet',
+                 '/api/books/reports/gstr1', '/api/period/holds'):
+        assert C.classify('GET', path)[0] == C.LINK
+
+
 def surface_routes():
     """[(method, path, dependencies)] for every route and method."""
     return [(m, r['path'], r['dependencies']) for r in S.current_surface()['routes'] for m in r['methods']]

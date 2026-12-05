@@ -30,7 +30,7 @@ DIRECT_BILL_FIELDS = {
     },
     'finance_reverse_direct_bill': {'bill_id', 'reason'},
     'finance_direct_bill_payment': {
-        'bill_id', 'paid_through_id', 'amount_paise', 'payment_reference', 'payment_date', 'idempotency_key',
+        'bill_id', 'paid_through_id', 'amount_paise', 'payment_reference', 'payment_date', 'idempotency_key', 'receipt_ids',
     },
     'finance_reverse_direct_bill_payment': {'payment_id', 'reason'},
     'finance_allocate_direct_bill': {
@@ -217,12 +217,15 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         required_text(data.get('reason'), 'Reversal reason', 400)
         return bill
     if kind == 'finance_reverse_direct_bill_payment':
+        from .accounting_kernel import _reconciled
         if set(data) != {'payment_id', 'reason'}:
             raise ValueError('Choose a posted payment and give a reason to reverse it.')
         pid = data.get('payment_id')
         pay = db.get(FinanceDirectBillPayment, pid) if type(pid) is int else None
         if pay is None or not pay.journal_id or _is_reversed(db, pay.journal_id):
             raise ValueError('Posted bill payment required.')
+        if _reconciled(db, pay.journal_id):
+            raise ValueError('Un-match this payment in Bank feed before reversing it.')
         required_text(data.get('reason'), 'Reversal reason', 400)
         return pay
     if kind == 'finance_direct_bill_payment':

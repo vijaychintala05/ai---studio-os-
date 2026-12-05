@@ -130,7 +130,7 @@ def test_one_save_makes_one_request_per_draft_not_one_per_field():
 
 def test_plain_words_and_no_inline_code():
     assert "'Missing: ' + s.replace(" in JS and '_paise' in JS.split('function humanFlag')[1].split('}')[0]
-    assert 'The AI was not sure about this one' in JS
+    assert 'The AI is not sure about this one' in JS
     assert not re.search(r'\sstyle\s*=', JS) and 'eval(' not in JS and not re.search(r'\son[a-z]+\s*=\s*["\']', JS)
 
 

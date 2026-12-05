@@ -347,6 +347,10 @@ document.addEventListener('click', async e => {
       state.bk.journalOpts = null;
       state.home.data = null;
       if (state.g) { state.g.catalog = null; state.g.list = null; }
+      if (state.wf) { state.wf.list = null; }
+      if (state.cvd) { state.cvd.loaded = false; }
+      if (state.nw) { state.nw.recycle = null; state.nw.views = null; }
+      if (state.v) { state.v.home = null; }
       await refresh();
     } catch (err) {
       notify(err.message, true);

@@ -23,6 +23,7 @@ function tpResetDraft(opts = {}) {
   const hasProjects = Array.isArray(state.projects) && state.projects.length > 0;
   const startPersonal = Boolean(opts.personal) || pre.task_type === 'personal' || !canProject || (!hasProjects && !opts.projectId && !pre.project_id);
   const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || (state.projects[0]?.id || ''));
+  tpState.originalAssignee = tpState.editTaskId ? pre.assignee : null;
   const baseTags = Array.isArray(pre.tags) ? [...pre.tags] : [];
   if (startPersonal && !baseTags.some(t => String(t).toLowerCase() === 'personal')) baseTags.unshift('personal');
   tpState.previewOpen = false;
@@ -83,6 +84,19 @@ function tpPeopleList() {
   const ctx = tpState.options?.project_context;
   if (tpState.draft?.mode === 'project' && ctx?.members?.length) return ctx.members;
   return tpState.options?.people || [];
+}
+
+function tpAmbiguousOwnerNames() {
+  const seen = new Set();
+  const ambiguous = new Set();
+  for (const p of tpState.options?.people || []) {
+    const aliases = [p.display_name, p.username].map(name => name.trim().toLowerCase());
+    for (const alias of new Set(aliases)) {
+      if (seen.has(alias)) ambiguous.add(alias);
+      seen.add(alias);
+    }
+  }
+  return ambiguous;
 }
 
 function tpRenderDynamicTypeFields(d) {
@@ -177,6 +191,18 @@ function tpRenderPanel() {
   const canProject = opts.can_create_project_task !== false;
   const ctx = opts.project_context;
   const people = tpPeopleList();
+  const ambiguousOwners = tpAmbiguousOwnerNames();
+  const ownerOptions = [];
+  const ownerConflicts = [];
+  for (const p of people) {
+    if (!ambiguousOwners.has(p.display_name.trim().toLowerCase())) {
+      ownerOptions.push(`<option value="${esc(p.display_name)}"></option>`);
+    } else if (!ambiguousOwners.has(p.username.trim().toLowerCase())) {
+      ownerOptions.push(`<option value="${esc(p.username)}" label="${esc(p.display_name)} (${esc(p.username)})"></option>`);
+    } else {
+      ownerConflicts.push(`<small>Cannot select ${esc(p.display_name)} (${esc(p.username)}). Both the name and username match other people.</small>`);
+    }
+  }
   const milestones = d.mode === 'project' ? (ctx?.milestones || []) : [];
   const openTasks = d.mode === 'project' ? (ctx?.tasks || []) : [];
   const projectDocs = d.mode === 'project' ? (ctx?.documents || []) : [];
@@ -239,7 +265,8 @@ function tpRenderPanel() {
         <div class="field">
           <label for="tpAssignee">Assignee (Primary owner) <span class="req-star">*</span></label>
           <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
-          <datalist id="tpPeopleList">${people.map(p => `<option value="${esc(p.display_name)}">`).join('')}</datalist>
+          <datalist id="tpPeopleList">${ownerOptions.join('')}</datalist>
+          ${ownerConflicts.join('')}
         </div>
         <div class="field">
           <label for="tpCollabPick">Collaborators</label>
@@ -460,13 +487,13 @@ async function openTaskPanel(opts = {}) {
     tpState.editTaskId = Number(opts.editTask.id);
     d.dataset.editTaskId = String(opts.editTask.id);
     $('modalTitle').textContent = `Edit task · ${opts.editTask.task_code || ('#' + opts.editTask.id)}`;
-    $('saveEntry').textContent = 'Save changes via approval';
+    $('saveEntry').textContent = 'Save changes';
     tpResetDraft({prefill: opts.editTask, projectId: opts.editTask.project_id, personal: opts.editTask.is_personal});
   } else {
     tpState.editTaskId = null;
     delete d.dataset.editTaskId;
     $('modalTitle').textContent = 'Create task';
-    $('saveEntry').textContent = 'Send for approval';
+    $('saveEntry').textContent = 'Save task';
     tpResetDraft(opts);
   }
   try {
@@ -487,6 +514,9 @@ function tpBuildPayload() {
   if (d.start_date && d.due_date && d.due_date < d.start_date) throw new Error('Due date cannot be before start date.');
   if ((d.review_requirement === 'internal' || d.review_requirement === 'internal_and_client') && !d.reviewer) {
     throw new Error('Select an internal reviewer when internal review is enabled.');
+  }
+  if (d.assignee !== tpState.originalAssignee && tpAmbiguousOwnerNames().has(d.assignee.trim().toLowerCase())) {
+    throw new Error('More than one person matches this owner. Choose a listed name or username that identifies one person.');
   }
   const estHrs = parseFloat(d.estimated_hours);
   const estMins = Number.isFinite(estHrs) && estHrs > 0 ? Math.round(estHrs * 60) : null;
@@ -526,6 +556,18 @@ function tpBuildPayload() {
   return payload;
 }
 
+function tpReviewEvidence() {
+  const url = ($('tpRevEvidenceUrl')?.value || '').trim();
+  const evidence = url ? {links: [{label: 'Review evidence', url}]} : {};
+  const option = $('tpExistingEvidence')?.selectedOptions[0];
+  if (option?.value) {
+    const kind = option.dataset.kind;
+    const item = tpState.detailTask[kind][Number(option.value)];
+    evidence[kind] = [...(evidence[kind] || []), item];
+  }
+  return evidence;
+}
+
 async function openTaskDetailDrawer(taskId) {
   try {
     const t = await api(`/api/tasks/${Number(taskId)}`);
@@ -548,7 +590,12 @@ async function openTaskDetailDrawer(taskId) {
       <div class="tp-comment-head"><strong>${esc(c.author_name || 'Team member')}</strong><span>${esc(String(c.created_at || '').slice(0, 16).replace('T', ' '))}</span></div>
       <div class="tp-comment-body">${esc(c.body)}</div>
     </div>`).join('');
-    const revRows = (t.review_history || []).map(r => `<div class="tp-list-row"><span><strong>${esc(r.action)}</strong> (${esc(r.stage || '')}) by ${esc(r.actor || '')}${r.note ? ' — ' + esc(r.note) : ''}</span><small class="muted">${esc(String(r.at || '').slice(0, 16))}</small></div>`).join('');
+    const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
+    const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
+      <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
+      <small class="muted">${esc((r.stage || '').replaceAll('_', ' '))} · ${esc(r.actor || '')} · ${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</small>
+      ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
+    </div>`).join('');
     const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
     const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
@@ -598,6 +645,8 @@ async function openTaskDetailDrawer(taskId) {
         <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${Number(t.time_spent_minutes || 0)} min${t.estimated_minutes ? ' / ' + Number(t.estimated_minutes) + ' est' : ''}</strong></div>
       </div>
 
+      ${revRows ? `<div class="tp-section"><div class="tp-section-title">Review history</div>
+        <div class="tp-list-items">${revRows}</div></div>` : ''}
       ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
       ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
       ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
@@ -614,6 +663,12 @@ async function openTaskDetailDrawer(taskId) {
             <input class="form-input" id="tpRevEvidenceUrl" type="url" placeholder="Paste evidence link (https://…) or upload a file below">
             <button type="button" class="btn btn-primary btn-sm" data-tp-action="submit-review" data-id="${Number(t.id)}">Submit for review</button>
           </div>
+          ${(t.links?.length || t.attachments?.length) ? `<label>Use existing evidence
+            <select class="form-input" id="tpExistingEvidence">
+              <option value="">Choose a file or link for this submission</option>
+              ${(t.links || []).map((link, i) => `<option data-kind="links" value="${i}">${esc(link.url || link)}</option>`).join('')}
+              ${(t.attachments || []).map((file, i) => `<option data-kind="attachments" value="${i}">${esc(file.name || file.url || file)}</option>`).join('')}
+            </select></label>` : ''}
           <div class="tp-evidence-row">
             <label class="tp-file-label" for="tpEvidenceFile">📎 Choose photo / PDF / drawing</label>
             <input class="tp-file-hidden" type="file" id="tpEvidenceFile" accept=".png,.jpg,.jpeg,.webp,.pdf,.dwg,.dxf" aria-label="Upload review evidence file">
@@ -622,6 +677,7 @@ async function openTaskDetailDrawer(taskId) {
           </div>
         </div>
       </div>` : ''}
+      ${canDecideReview ? submissionEvidence((t.review_history || []).findLast(entry => entry.action === 'submitted')) : ''}
       ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(t.review_stage || 'pending')})</div>
         <div class="row-actions">
           <button type="button" class="btn btn-primary btn-sm" data-tp-action="review-approve" data-id="${Number(t.id)}">Approve review</button>
@@ -648,7 +704,6 @@ async function openTaskDetailDrawer(taskId) {
           <div class="tp-prop-row"><span class="tp-prop-k">Created</span><strong class="tp-prop-v">${esc(createdFmt)}</strong></div>
           <div class="tp-prop-row"><span class="tp-prop-k">Completed</span><strong class="tp-prop-v">${esc(completedFmt)}</strong></div>
         </div>
-        ${revRows ? `<div class="tp-list-items">${revRows}</div>` : ''}
       </details>
     </div>`;
     const drawerTitle = `${t.task_code} · ${t.title}`;
@@ -720,9 +775,7 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const act = b.dataset.tpAction;
   if (act === 'submit-review') {
-    const url = ($('tpRevEvidenceUrl')?.value || '').trim();
-    const body = {note: 'Submitted for review'};
-    if (url) body.links = [{label: 'Review evidence', url}];
+    const body = {note: 'Submitted for review', ...tpReviewEvidence()};
     try {
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
       notify(`Review submission #${res.ticket_id} opened in Change requests.`);
@@ -733,7 +786,13 @@ document.addEventListener('click', async e => {
   if (act === 'review-approve' || act === 'review-changes') {
     try {
       const decision = act === 'review-approve' ? 'approve' : 'request_changes';
-      const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify({decision})});
+      const body = {decision};
+      if (decision === 'request_changes') {
+        const note = await requestDialog('What needs fixing? (optional)', {initial: '', action: 'Request changes', maxLength: 300});
+        if (note === null) return;
+        body.note = note.trim();
+      }
+      const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
       notify(`Review decision #${res.ticket_id} opened in Change requests.`);
       await refresh();
     } catch (err) { notify(err.message, true); }
@@ -1426,12 +1485,12 @@ document.addEventListener('click', async e => {
   if (!stepBtn) return;
   const id = Number(stepBtn.dataset.id);
   const nextStatus = stepBtn.dataset.tpTransition;
-  const evidenceUrl = ($('tpRevEvidenceUrl')?.value || '').trim() || null;
+  const evidence = nextStatus === 'in_review' ? tpReviewEvidence() : {};
   stepBtn.disabled = true;
   try {
     const res = await api(`/api/tasks/${id}/transition`, {
       method: 'POST',
-      body: JSON.stringify({status: nextStatus, evidence_url: evidenceUrl}),
+      body: JSON.stringify({status: nextStatus, ...evidence}),
     });
     if (res.applied) {
       notify(`Task moved to ${statusWords(nextStatus)}.`);
@@ -1528,8 +1587,8 @@ document.addEventListener('click', async e => {
     const id = Number(timeBtn.dataset.id);
     timeBtn.disabled = true;
     try {
-      const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins})});
-      notify(`Logged ${mins} min (change request #${res.ticket_id}). Approve to save.`);
+      const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins, direct_save: true})});
+      notify(res.direct_saved ? `Logged ${mins} min.` : `Logged ${mins} min (change request #${res.ticket_id}). Approve to save.`);
       await refresh();
     } catch (err) {
       notify(err.message || 'Could not log time.', true);
@@ -1592,10 +1651,10 @@ document.addEventListener('change', async e => {
   });
   chk.disabled = true;
   try {
-    const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList})});
+    const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList, direct_save: true})});
     tpState.detailTask.checklist = nextList;
     chk.closest('.tp-check-item')?.classList.toggle('done', chk.checked);
-    notify(`Checklist update request #${res.ticket_id} opened.`);
+    notify(res.direct_saved ? 'Checklist updated.' : `Checklist update request #${res.ticket_id} opened.`);
   } catch (err) {
     chk.checked = !chk.checked;
     notify(err.message || 'Could not update checklist.', true);

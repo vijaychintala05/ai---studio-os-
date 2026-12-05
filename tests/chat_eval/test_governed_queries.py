@@ -26,6 +26,7 @@ def test_exact_chart_counts_are_computed_from_records(admin, model_rounds, monke
         'type': 'system.task', 'group_by': 'status', 'aggregate': 'count',
     }))
     result = ask(admin, 'Chart the distribution of fictional work by each state.')
+    assert 'record_cards' in result, result
     chart = next(node for node in result['record_cards'][0]['component']['children'] if node['type'] == 'Chart')
     assert chart['series'][0]['count'] == 2
     assert len(calls) == 1

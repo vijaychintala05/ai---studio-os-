@@ -94,7 +94,7 @@ function vCalendar(s) {
     cells.push(`<div class="v-day${e ? ' v-day-has' : ''}"><div class="v-day-n">${d}</div>${e ? `<div class="v-day-count">${Number(e.count)}</div>${e.items.slice(0, 2).map(x => x.id ? `<button type="button" class="v-day-item cx-link" data-v="open" data-id="${Number(x.id)}">${esc(x.label)}</button>` : `<div class="v-day-item">${esc(x.label)}</div>`).join('')}` : ''}</div>`);
   }
   const other = (s.days || []).filter(d => !d.date.startsWith(activeMonth)).length;
-  return `<div class="v-cal-head row-actions"><button type="button" class="btn btn-secondary btn-sm" data-v="cal-prev" data-month="${esc(activeMonth)}" aria-label="Previous month">← Prev</button><span>${esc(first.toLocaleString('en-IN', {month: 'long', year: 'numeric', timeZone: 'UTC'}))}</span><button type="button" class="btn btn-secondary btn-sm" data-v="cal-next" data-month="${esc(activeMonth)}" aria-label="Next month">Next →</button></div><div class="v-cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<div class="v-dow">${d}</div>`).join('')}${cells.join('')}</div>` +
+  return `<div class="v-cal-head row-actions"><button type="button" class="btn btn-secondary btn-sm" data-v="cal-prev" data-month="${esc(activeMonth)}" aria-label="Previous month">Previous</button><span>${esc(first.toLocaleString('en-IN', {month: 'long', year: 'numeric', timeZone: 'UTC'}))}</span><button type="button" class="btn btn-secondary btn-sm" data-v="cal-next" data-month="${esc(activeMonth)}" aria-label="Next month">Next</button></div><div class="v-cal">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<div class="v-dow">${d}</div>`).join('')}${cells.join('')}</div>` +
     (other ? `<p class="muted">${other} more day${other === 1 ? '' : 's'} with records outside this month.</p>` : '');
 }
 
@@ -143,8 +143,8 @@ function vAnswerPanel() {
 function vHomePanel() {
   const h = state.v.home;
   if (!h) return '<div class="loading">Loading your dashboard…</div>';
-  if (!h.dashboard) return `<section class="panel v-pad"><p class="muted">No dashboard for your role yet.${isAdmin() ? ' Ask a question below, save it as a report, then “Add to my dashboard”.' : ' The Admin can make one.'}</p></section>`;
-  return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2></div><div class="v-dash">${h.tiles.map(t =>
+  if (!h.dashboard) return `<section class="panel v-pad"><p class="muted">No dashboard for your role yet.${isAdmin() ? ' Build one visually with the button below, or ask a question and save it as a report.' : ' Ask the Owner / Admin to set up a dashboard for your role.'}</p>${isAdmin() ? '<div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-dash">+ New dashboard</button></div>' : ''}</section>`;
+  return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2>${isAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</div><div class="v-dash">${h.tiles.map(t =>
     `<section class="panel v-dash-tile"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
 }
 
@@ -263,7 +263,7 @@ sendChat = async function (content, retryFiles = null, replaceIndex = -1, revisi
   // Classification is part of this send, so another conversation cannot replace
   // its context before the reader starts.
   state.thinking = true; render();
-  try { kind = (await vApi('/api/views/classify', {message: text})).kind; } catch (e) { kind = 'entry'; }
+  try { kind = (await vApi('/api/views/classify', {message: text, session_id: state.sessionId || null})).kind; } catch (e) { kind = 'entry'; }
   finally { state.thinking = false; }
   if (kind !== 'entry' && typeof cxLooksLikeEdit === 'function' && cxLooksLikeEdit(text)) kind = 'entry';   // an edit of the open draft
   if (kind === 'entry') return _vSend(content);

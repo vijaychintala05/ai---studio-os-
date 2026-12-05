@@ -119,14 +119,60 @@ function cxOpenDraft() {
 }
 function cxCanSend() { return !state.thinking && !state.voiceStatus && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
 
+/* Pure rule for whether to show the morning brief card in chat (tested with node). */
+function briefShouldShow(seenDate, today, hour, pref, role) {
+  if (!today || role === 'viewer') return false;
+  if (Number(hour) >= 12) return false;
+  if (seenDate && String(seenDate) === String(today)) return false;
+  if (pref && (pref.enabled === false || pref.snoozed === true)) return false;
+  return true;
+}
+
+function cxBriefSeenKey(today) {
+  return `studioos-brief-seen:${state.user?.username || 'user'}:${today}`;
+}
+
+function cxBriefSeenDate(today) {
+  try { return localStorage.getItem(cxBriefSeenKey(today)) || ''; } catch (_) { return ''; }
+}
+
+function cxMarkBriefSeen(today) {
+  if (!today) return;
+  try { localStorage.setItem(cxBriefSeenKey(today), String(today)); } catch (_) {}
+}
+
+function cxBrief() {
+  const b = state.myworkBrief;
+  if (!b || !state.user) return '';
+  const pref = (state.chatAlerts?.preferences || []).find(p => p.key === 'morning') || null;
+  if (!briefShouldShow(cxBriefSeenDate(b.date), b.date, b.hour, pref, state.user.role)) return '';
+  const lines = (b.lines || []).map(l => `<li>• ${esc(l.text)}</li>`).join('');
+  return `<section class="cx-brief-card" aria-label="Morning brief">
+    <div class="cx-brief-head">
+      <div>
+        <h2 class="mw-brief-title">${esc(b.greeting || '')}</h2>
+        <p class="mw-brief-headline">${esc(b.headline || '')}</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="cx-brief-close" data-date="${esc(b.date)}" aria-label="Dismiss morning brief" title="Dismiss morning brief">✕</button>
+    </div>
+    ${lines ? `<ul class="mw-brief-lines">${lines}</ul>` : ''}
+    ${b.written_by === 'ai' ? '<div class="mw-brief-ai-note">Written by AI from your work list</div>' : ''}
+    <div class="cx-brief-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-action="cx-brief-open-mywork" data-date="${esc(b.date)}">Open My work</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cx-brief-close" data-date="${esc(b.date)}">Got it</button>
+    </div>
+  </section>`;
+}
+
 /* ------------------------------------------------------------------ view */
 function assistant() {
   const msgs = state.messages;
   const lastCardIndex = {};
   msgs.forEach((m, i) => { if (m.card?.id) lastCardIndex[m.card.id] = i; });
+  const morningCard = cxBrief();
   const body = msgs.length
-    ? msgs.map((m, i) => (m.afterSaving && !msgs[i - 1]?.afterSaving ? '<div class="cx-divider"><span>After saving</span></div>' : '') + cxMessage(m, i, lastCardIndex)).join('') + (state.thinking ? cxThinking() : '')
-    : cxWelcome();
+    ? morningCard + msgs.map((m, i) => (m.afterSaving && !msgs[i - 1]?.afterSaving ? '<div class="cx-divider"><span>After saving</span></div>' : '') + cxMessage(m, i, lastCardIndex)).join('') + (state.thinking ? cxThinking() : '')
+    : (morningCard ? morningCard + cxWelcome(true) : cxWelcome(false));
   const scopeBar = state.scope?.project_id
     ? `<div class="cx-scope-bar"${state.historyOpen ? ' inert' : ''}><span>Project context: <strong>${esc(state.scope.name)}</strong></span><button type="button" class="cx-link" data-action="cx-clear-scope">Clear</button></div>`
     : '';
@@ -170,10 +216,9 @@ function cxAlerts() {
   </aside>`;
 }
 
-function cxWelcome() {
+function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
-  return `<div class="cx-welcome"><div class="cx-mark">✦</div>
-    <h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">✦</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
     <p>${isViewer ? 'Ask about the projects and tasks you can see. Your role has read-only access.' : "Tell me what happened, ask about a project, or attach a bill or photo. I'll draft it; nothing is saved until it's approved."}</p>
     ${cxReminders()}
     <div class="cx-chips">${cxSamplesForRole().map(s => `<button class="cx-chip" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}">${esc(s.label)}</button>`).join('')}</div></div>`;
@@ -387,7 +432,9 @@ function cxAsks(allAsks, card) {
   if (!asks.length) return '';
   return `<div class="cx-asks">${asks.map(a => `<div class="cx-ask"><div class="cx-ask-q">${esc(a.text)}</div>${
     a.choices?.length ? `<div class="cx-ask-choices">${a.choices.map((c, j) => `<button class="cx-choice" ${editable || !a.field ? '' : 'disabled'} data-action="cx-answer" data-ask="${esc(a.id)}" data-j="${j}">${esc(c.label)}</button>`).join('')}</div>`
-    : `<button class="cx-link" data-action="cx-reply-hint">Type your answer below</button>`}</div>`).join('')}</div>`;
+    : /^Set up the company/i.test(a.text)   // Section B, defect 64: a set-up question gets a button, not a reply prompt
+      ? `<button class="btn btn-secondary btn-sm" type="button" data-action="cx-setup-company">Set up company</button>`
+      : `<button class="cx-link" data-action="cx-reply-hint">Type your answer below</button>`}</div>`).join('')}</div>`;
 }
 
 function cxBuildRequest(r) {
@@ -577,8 +624,8 @@ function humanFlag(f) {
   if (/unusually_high_amount/i.test(s)) return 'This amount is unusually high for this kind of entry.';
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
-  if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Please check the interpreted date above.';
-  if (/low[_ ]confidence/i.test(s)) return 'The AI was not sure about this one. Please check the values.';
+  if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Check the date above.';
+  if (/low[_ ]confidence/i.test(s)) return 'The AI is not sure about this one. Check the values.';
   return s.replace(/_/g, ' ');
 }
 function cxFieldInput(item, f, id) {
@@ -843,13 +890,17 @@ async function cxStreamChat(body, controller, session) {
     while (true) {
       const {value, done} = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, {stream: true});
+      buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
       let next;
       while ((next = buffer.indexOf('\n\n')) >= 0) {
-        const [event, data] = buffer.slice(0, next).split('\n');
+        const lines = buffer.slice(0, next).split('\n').filter(l => l && !l.startsWith(':'));
         buffer = buffer.slice(next + 2);
-        if (!event.startsWith('event: ') || !data?.startsWith('data: ')) continue;
-        const payload = JSON.parse(data.slice(6));
+        const evLine = lines.find(l => l.startsWith('event: '));
+        const dataLines = lines.filter(l => l.startsWith('data: ')).map(l => l.slice(6));
+        if (!evLine || !dataLines.length) continue;
+        let payload;
+        try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { continue; }
+        const event = evLine.trim();
         if (event === 'event: record_cards') cards = payload;
         if (event === 'event: result') return cards ? {...payload, record_cards: cards} : payload;
         if (event === 'event: error') throw new Error(plainRequestError(payload.status, payload.detail));
@@ -1473,13 +1524,15 @@ refresh = async function () {
   await _refresh();
   if (state.user && !state.mustSetup2fa) {
     const session = state.session;
-    const [waiting, recordTypes, alerts] = await Promise.allSettled([
+    const [waiting, recordTypes, alerts, brief] = await Promise.allSettled([
       api('/api/waiting'), api('/api/record-types'), api('/api/chat/alerts'),
+      state.user.role === 'viewer' ? Promise.resolve(null) : api('/api/my-work/brief'),
     ]);
     if (state.session !== session) return;
     if (waiting.status === 'fulfilled') state.waiting = waiting.value;
     if (recordTypes.status === 'fulfilled') state.recordTypes = recordTypes.value;
     if (alerts.status === 'fulfilled') state.chatAlerts = alerts.value;
+    if (brief.status === 'fulfilled' && brief.value) state.myworkBrief = brief.value;
     if (state.view !== 'assistant' || !state.messages.length) render();
   }
   await restoreConversation();
@@ -1487,6 +1540,18 @@ refresh = async function () {
 
 document.addEventListener('click', e => {
   if (e.target.closest('#navLogout')) signOut();
+  const briefClose = e.target.closest('[data-action="cx-brief-close"]');
+  if (briefClose) {
+    cxMarkBriefSeen(briefClose.dataset.date);
+    render();
+    return;
+  }
+  const briefOpen = e.target.closest('[data-action="cx-brief-open-mywork"]');
+  if (briefOpen) {
+    cxMarkBriefSeen(briefOpen.dataset.date);
+    state.mywork.data = null;
+    switchView('mywork');
+  }
 });
 
 document.addEventListener('keydown', event => {

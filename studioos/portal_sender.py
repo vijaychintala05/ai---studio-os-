@@ -43,13 +43,20 @@ def _send_smtp(to: str, code: str) -> bool:
         msg = EmailMessage()
         msg['From'], msg['To'], msg['Subject'] = sender, to, 'Your sign-in code'
         msg.set_content(_text(code))
-        with smtplib.SMTP(host, port, timeout=TIMEOUT) as smtp:
-            if port != 25:
-                smtp.starttls(context=ssl.create_default_context())
-            user = os.getenv('STUDIOOS_PORTAL_SMTP_USER', '')
-            if user:
-                smtp.login(user, os.getenv('STUDIOOS_PORTAL_SMTP_PASSWORD', ''))
-            smtp.send_message(msg)
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=ssl.create_default_context()) as smtp:
+                user = os.getenv('STUDIOOS_PORTAL_SMTP_USER', '')
+                if user:
+                    smtp.login(user, os.getenv('STUDIOOS_PORTAL_SMTP_PASSWORD', ''))
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=TIMEOUT) as smtp:
+                if port != 25:
+                    smtp.starttls(context=ssl.create_default_context())
+                user = os.getenv('STUDIOOS_PORTAL_SMTP_USER', '')
+                if user:
+                    smtp.login(user, os.getenv('STUDIOOS_PORTAL_SMTP_PASSWORD', ''))
+                smtp.send_message(msg)
         return True
     except (OSError, smtplib.SMTPException, ValueError):
         return False
