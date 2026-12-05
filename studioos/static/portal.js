@@ -248,7 +248,9 @@
 
   /* ---------- messages ---------- */
   function addBubble(m) {
+    if (m.id != null && $('thread').querySelector('[data-msg-id="' + String(m.id) + '"]')) return;
     var li = el('li', 'bubble ' + (m.from === 'client' ? 'client' : 'staff'));
+    if (m.id != null) li.setAttribute('data-msg-id', String(m.id));
     li.appendChild(el('span', 'meta', (m.from === 'client' ? 'You' : m.author) + ' · ' + when(m.at)));
     li.appendChild(document.createTextNode(m.body));
     $('thread').appendChild(li);
