@@ -830,11 +830,17 @@ function cxHistorySelectsHtml() {
     + select('has', 'Has', [['', 'With or without files'], ['photo_or_file', 'Photo or file'], ['amount', 'Amount']])
     + select('sort', 'Sort', [['', 'Newest first'], ['oldest', 'Oldest first'], ['largest', 'Largest amount']]);
 }
+// The words searched for, marked in a result's snippet. Each piece is escaped before it is joined.
+function cxMarked(text, query) {
+  const words = String(query || '').split(/\s+/).filter(w => w.length > 1).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return esc(text);
+  return String(text || '').split(new RegExp(`(${words.join('|')})`, 'ig')).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+}
 function cxHistoryRow(s) {
   const strip = [...new Set((s.kinds || []).map(k => CX_HISTORY_KINDS[k]).filter(Boolean))][0] || 'none';
   const who = [...(s.projects || []), ...(s.parties || [])].slice(0, 2);
   return `<div class="cx-hitem cx-kind-${strip}"><button class="cx-hrow${s.id === state.sessionId ? ' current' : ''}" data-action="cx-open-session" data-id="${esc(s.id)}">
-      <span class="cx-htitle">${esc(s.title)}</span><span class="cx-hmeta">${who.map(w => `<span>${esc(w)}</span>`).join('')}<span>${esc(time(s.updated_at))}</span>${s.amount_paise ? `<span>${esc(inr(s.amount_paise / 100))}</span>` : ''}${s.status && s.status !== 'Question only' ? `<span class="cx-hpill">${esc(s.status)}</span>` : cxHistoryStatusPill(s.status ? null : s.ticket_status)}</span>${s.snippet ? `<span class="cx-hsnippet">${esc(s.snippet)}</span>` : ''}</button>
+      <span class="cx-htitle">${esc(s.title)}</span><span class="cx-hmeta">${who.map(w => `<span>${esc(w)}</span>`).join('')}<span>${esc(time(s.updated_at))}</span>${s.amount_paise ? `<span>${esc(inr(s.amount_paise / 100))}</span>` : ''}${s.status && s.status !== 'Question only' ? `<span class="cx-hpill">${esc(s.status)}</span>` : cxHistoryStatusPill(s.status ? null : s.ticket_status)}</span>${s.snippet ? `<span class="cx-hsnippet">${cxMarked(s.snippet, state.historyQuery)}</span>` : ''}</button>
     <span class="cx-hactions"><button type="button" class="cx-link" data-action="cx-hrename" data-id="${esc(s.id)}">Rename</button><button type="button" class="cx-link" data-action="cx-hhide" data-id="${esc(s.id)}">Hide from list</button></span></div>`;
 }
 function cxHistoryListHtml() {
@@ -844,7 +850,7 @@ function cxHistoryListHtml() {
   const filtering = state.historyQuery || state.historyFilter !== 'all' || Object.values(state.historyExtra || {}).some(Boolean);
   if (!all.length) {
     return `${reads}<p class="muted cx-hempty">${filtering ? 'No chats match these words or filters.' : 'No conversations yet.'}</p>${filtering
-      ? '<div class="cx-chips"><button type="button" class="cx-chip" data-action="cx-hclear">Clear filters</button></div>' : ''}`;
+      ? `<div class="cx-chips">${state.historyExtra?.when ? '<button type="button" class="cx-chip" data-action="cx-hdates">Search all dates</button>' : ''}<button type="button" class="cx-chip" data-action="cx-hclear">Clear filters</button></div>` : ''}`;
   }
   // one-line chats with nothing drafted are grouped at the end, unless the person is searching
   const isShort = s => !filtering && !s.ticket_id && s.messages <= 2;
@@ -1091,6 +1097,19 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
   if ((!v && !files.length) || state.thinking || state.voiceStatus) return;
+  if (navigator.onLine === false) {
+    // J2: nothing leaves the box; it is sent when the connection returns, if this chat is still open.
+    if (!state.queued) {
+      state.queued = {session: state.session};
+      window.addEventListener('online', () => {
+        const queued = state.queued; state.queued = null;
+        if (queued && queued.session === state.session && cxIsActive()) sendChat($('chatInput')?.value ?? state.draftText);
+      }, {once: true});
+    }
+    state.draftText = v;
+    notify('You’re offline. Will send when you’re back online.');
+    return;
+  }
   // a photo or PDF on its own: ask what it is for instead of guessing
   if (!v && !fileAs && files.length === 1 && ['image/jpeg', 'image/png', 'application/pdf'].includes(files[0].type)) {
     state.messages.push({role: 'user', reply: 'Attached files', files: [files[0].name], createdAt: new Date().toISOString()},
@@ -1479,6 +1498,7 @@ document.addEventListener('click', async e => {
     if (a === 'cx-hfilter') { state.historyFilter = b.dataset.filter || 'all'; render(); await cxLoadHistory(); return; }
     if (a === 'cx-open-session') { await openSession(b.dataset.id); return; }
     if (a === 'cx-hmore') { await cxLoadHistory(true); return; }
+    if (a === 'cx-hdates') { state.historyExtra = {...state.historyExtra, when: ''}; render(); await cxLoadHistory(); return; }
     if (a === 'cx-hclear') { state.historyFilter = 'all'; state.historyQuery = ''; state.historyExtra = {}; render(); await cxLoadHistory(); return; }
     if (a === 'cx-hrename' || a === 'cx-hhide') {
       let body = {hidden: true};
@@ -1814,6 +1834,24 @@ document.addEventListener('keydown', event => {
       (event.shiftKey ? last : first)?.focus();
     }
   }
+});
+
+// J14: desktop shortcuts. Alt+N new chat, Alt+H past chats, Alt+Enter approves the draft that has focus.
+function cxShortcut(e, typing, inDraft) {
+  if (!e.altKey || e.ctrlKey || e.metaKey || typing) return null;   // Ctrl+Alt is AltGr: it types characters
+  if (e.code === 'KeyN') return 'new';
+  if (e.code === 'KeyH') return 'history';
+  return e.code === 'Enter' && inDraft ? 'approve' : null;
+}
+document.addEventListener('keydown', e => {
+  if (!cxIsActive() || state.ov) return;
+  const at = document.activeElement;
+  const card = at?.closest?.('.cx-card.is-draft');
+  const what = cxShortcut(e, /^(INPUT|TEXTAREA|SELECT)$/.test(at?.tagName || ''), Boolean(card));
+  if (!what) return;
+  e.preventDefault();
+  if (what === 'approve') card.querySelector('[data-action="cx-approve"]')?.click();
+  else document.querySelector(what === 'new' ? '[data-action="new-conversation"]' : '[data-action="cx-history"]')?.click();
 });
 
 // Section B, defect 89: Escape cancels an open field edit and returns focus to that field.
