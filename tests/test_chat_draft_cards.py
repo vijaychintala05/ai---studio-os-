@@ -19,3 +19,9 @@ def test_an_unknown_project_name_is_not_replaced_by_a_similar_one(client, admin)
         wrong = [i for i in db.query(ApprovalTicketItem).filter(ApprovalTicketItem.item_type == 'create_task').all()
                  if (i.after_data or {}).get('project') == 'Fictional Alpha Site']
         assert not wrong, 'the task was silently given a different project'
+
+
+def test_a_personal_task_does_not_ask_for_a_project(client, admin):
+    r = write(client, 'post', '/api/chat', {'message': 'Add personal task: renew my driving licence'})
+    assert r.status_code == 200, r.text
+    assert 'project' not in (r.json().get('questions') or []), r.json()

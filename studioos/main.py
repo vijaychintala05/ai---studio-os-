@@ -1456,7 +1456,9 @@ def ask_missing(intent,data,db):
     if intent=='create_project':
         if not str(data.get('name') or '').strip(): return ('name','What should the project be called?')
     elif intent=='create_task':
-        if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this task for?'))
+        # Section B, defect 25: a personal task belongs to the person, not a project, so it does not ask for one.
+        if not resolve_project(db,data.get('project')) and data.get('task_type')!='personal':
+            return ('project',_project_question(data,'Which existing project is this task for?'))
         if not data.get('title'): return ('title','What is the task?')
     elif intent=='record_cost':
         if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this for?'))
