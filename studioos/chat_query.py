@@ -308,10 +308,15 @@ def reply(result):
         return '\n'.join(f"{row['group'][0]}: {row['values'][0]}" for row in result['rows'])
     if result['mode'] == 'figure':
         return '\n'.join(f"{figure_label(language, figure['label'])}: {figure['value']}" for figure in result['figures'])
-    lines = [summary(result)]
+    # Defect 42: the answer first, the definition of the search last under "How this was counted".
+    count = label(language, 'Showing {shown} of {total} matching records.', shown=len(result['rows']), total=result['matched'])
+    lines = [count]
     labels = result['column_labels']
     for row in result['rows']:
         lines.append(' · '.join(f'{label(language, name)}: {value[:400]}' for name, value in zip(labels, row['cells'])))
+    filters = result.get('filter_summary')
+    if filters:
+        lines.append('How this was counted: ' + label(language, filters) + '.')
     return '\n'.join(lines)
 
 

@@ -71,12 +71,17 @@ function cxFormatReply(text) {
     }
     list = null;
     if (tableRow.test(line) && separator.test(lines[i + 1]?.trim() || '')) {
+      const head = cells(line);
+      const rows = [];
+      i++;
+      while (tableRow.test(lines[i + 1]?.trim() || '')) rows.push(cells(lines[++i].trim()));
+      // Defect 41: an empty result shows a plain sentence, not a table with headings and no rows.
+      if (!rows.length) { make('p', content).textContent = 'Nothing to show for this.'; continue; }
       const wrap = make('div', content, 'cx-table-wrap');
       const table = make('table', wrap, 'cx-table');
-      addRow(make('thead', table), 'th', cells(line));
+      addRow(make('thead', table), 'th', head);
       const body = make('tbody', table);
-      i++;
-      while (tableRow.test(lines[i + 1]?.trim() || '')) addRow(body, 'td', cells(lines[++i].trim()));
+      rows.forEach(r => addRow(body, 'td', r));
       continue;
     }
     const heading = /^#{1,3}\s+(.+)$/.exec(line);
