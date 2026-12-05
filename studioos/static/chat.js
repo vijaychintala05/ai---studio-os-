@@ -1191,6 +1191,8 @@ document.addEventListener('click', async e => {
   const a = b.dataset.action;
   if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
   if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
+  // Section B, defect 19: the task and project panels handle these two buttons; the chat must not swallow them.
+  if (a === 'cx-open-task-panel' || a === 'cx-open-project-panel') return;
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
