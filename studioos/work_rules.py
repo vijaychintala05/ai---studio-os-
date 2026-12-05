@@ -81,12 +81,15 @@ def _live_project(db, project_id):
 
 
 def active_links(db, task_ids=None):
+    from sqlalchemy import or_
     q = select(TaskLink).where(TaskLink.retired_at.is_(None))
-    rows = db.scalars(q).all()
-    out = [{'id': r.id, 'predecessor_id': r.predecessor_id, 'successor_id': r.successor_id, 'kind': r.kind} for r in rows]
     if task_ids is not None:
-        out = [l for l in out if l['predecessor_id'] in task_ids or l['successor_id'] in task_ids]
-    return out
+        ids = list(task_ids)
+        if not ids:
+            return []
+        q = q.where(or_(TaskLink.predecessor_id.in_(ids), TaskLink.successor_id.in_(ids)))
+    rows = db.scalars(q).all()
+    return [{'id': r.id, 'predecessor_id': r.predecessor_id, 'successor_id': r.successor_id, 'kind': r.kind} for r in rows]
 
 
 def _status_due_maps(db, ids):

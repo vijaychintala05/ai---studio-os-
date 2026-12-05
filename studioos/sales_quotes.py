@@ -123,7 +123,15 @@ def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
 
-    clean = validate(db, typ, item.after_data, finance_submitter(db, item))
+    sub = finance_submitter(db, item)
+    clean = validate(db, typ, item.after_data, sub)
+    ent_id = clean.get('entity_id')
+    if ent_id is None and clean.get('quote_id'):
+        q_ref = db.get(SalesQuote, clean['quote_id'])
+        ent_id = q_ref.entity_id if q_ref else None
+    if ent_id is not None:
+        db.scalar(select(AccountingEntity.id).where(AccountingEntity.id == ent_id).with_for_update())
+        clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_quote':
         max_ver = int(db.scalar(select(func.coalesce(func.max(SalesQuote.version), 0)).where(
             SalesQuote.entity_id == clean['entity_id'],

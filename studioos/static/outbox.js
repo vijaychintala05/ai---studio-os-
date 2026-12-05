@@ -53,6 +53,7 @@ function outboxTx(mode, fn) {
     const req = fn(store);
     tx.oncomplete = () => resolve(req && req.result !== undefined ? req.result : undefined);
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Outbox storage transaction aborted'));
   }));
 }
 const outboxAll = () => outboxTx('readonly', s => s.getAll());
@@ -61,6 +62,17 @@ const outboxPut = item => outboxTx('readwrite', s => s.put(item));
 const outboxDelete = id => outboxTx('readwrite', s => s.delete(id));
 
 // ------------------------------------------------------------------ keeping a draft when the network fails
+function outboxEnsureRequestKey(rawBody) {
+  if (!rawBody || typeof rawBody !== 'string') return rawBody || '';
+  try {
+    const obj = JSON.parse(rawBody);
+    if (obj && typeof obj === 'object' && !Array.isArray(obj) && !obj.request_key) {
+      obj.request_key = 'outbox-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2, 10));
+      return JSON.stringify(obj);
+    }
+  } catch (e) { /* leave non-JSON untouched */ }
+  return rawBody;
+}
 const _outboxApi = api;
 api = async function (path, opts = {}) {
   const method = (opts.method || 'GET').toUpperCase();
@@ -69,7 +81,8 @@ api = async function (path, opts = {}) {
   catch (err) {
     if (err instanceof TypeError && owner != null && session === state.session && outboxQueueable(method, path)) {
       try {
-        await outboxAdd({path, method, body: opts.body || '', label: outboxLabel(path, opts.body || ''), at: Date.now(), user: owner});
+        const bodyWithKey = outboxEnsureRequestKey(opts.body || '');
+        await outboxAdd({path, method, body: bodyWithKey, label: outboxLabel(path, bodyWithKey), at: Date.now(), user: owner});
         if (session === state.session) {
           notify('Saved on your phone. It will be sent when you are back online.');
           outboxPaint();
@@ -100,7 +113,7 @@ async function outboxFlush() {
         await outboxDelete(it.id);
         if (session === state.session) state.outboxLast = Date.now();
       } catch (err) {
-        if (session !== state.session || err instanceof TypeError) break; // retry on the next connection or sign-in
+        if (session !== state.session || err instanceof TypeError || [401, 429, 502, 503, 504].includes(err?.status)) break; // retry transient failures later
         await outboxPut({...it, failed: true, reason: String(err.message || 'Refused').slice(0, 200)});   // the server said no: show it, do not retry
       }
     }

@@ -166,6 +166,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Posted sales invoice not found.')
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
             raise ValueError('This sales invoice has already been reversed.')
+        from .sales_receipts import invoice_outstanding
+        if invoice_outstanding(db, inv.id) < inv.total_paise:
+            raise ValueError('Reverse all receipts, advance allocations, and credit notes on this invoice before reversing it.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')
@@ -186,9 +189,17 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
+    from . import period_rules
 
-    clean = validate(db, typ, item.after_data, finance_submitter(db, item))
+    sub = finance_submitter(db, item)
+    clean = validate(db, typ, item.after_data, sub)
+    ent_id = clean.get('entity_id')
+    if ent_id is not None:
+        db.scalar(select(AccountingEntity.id).where(AccountingEntity.id == ent_id).with_for_update())
+        db.info.pop('_period_locks', None)
+        clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_invoice':
+        period_rules.check_document_date(db, clean['entity_id'], 'books', clean['invoice_date'])
         inv = SalesInvoice(
             entity_id=clean['entity_id'], client_id=clean['client_id'],
             project_id=clean['project_id'], quote_id=clean['quote_id'],

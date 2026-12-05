@@ -44,7 +44,7 @@ fi
 
 dc() { docker compose -p "$PROJECT" --env-file "$ENVFILE" "${FILES[@]}" "$@"; }
 
-env_value() { grep -E "^$1=" "$ENVFILE" | tail -1 | cut -d= -f2- ; }
+env_value() { (grep -E "^$1=" "$ENVFILE" || true) | tail -1 | cut -d= -f2- ; }
 
 say() { printf '\n== %s\n' "$*"; }
 
@@ -72,7 +72,7 @@ safekeeping() {
       cat "$scratch/out"; cat "$scratch/err" >&2
       rm "$scratch/out" "$scratch/err"; rmdir "$scratch"; return 0
     else rc=$?; fi
-    if [[ ! -s "$scratch/out" && "$(cat "$scratch/err")" == 'ERROR: Another backup, restore test or restore is already running' && $SECONDS -lt $deadline ]]; then
+    if [[ ! -s "$scratch/out" ]] && grep -Fq 'ERROR: Another backup, restore test or restore is already running' "$scratch/err" && [[ $SECONDS -lt $deadline ]]; then
       if [[ "$waiting" == no ]]; then
         cat "$scratch/err" >&2
         echo 'Waiting for the running backup or restore to finish (up to 5 minutes).' >&2
@@ -94,13 +94,17 @@ prepare_attachment_backup() {
   files_dir=$(env_value FILES_PATH)
   [[ -n "$files_dir" ]] || fail "Set FILES_PATH before backing up attached files"
   mkdir -p "$files_dir/intake" "$files_dir/new_type_uploads" || fail "Cannot prepare persistent attachment folders"
-  for target_name in new_type_uploads intake; do
-    source_dir="/app/data/$target_name"
-    present=$(dc exec -T app python -c 'import pathlib,sys; print("present" if pathlib.Path(sys.argv[1]).is_dir() else "absent")' "$source_dir") || fail "Cannot inspect legacy attachments; start the app before taking this upgrade backup"
-    if [[ "$present" == present ]]; then
-      dc cp "app:$source_dir/." "$files_dir/$target_name/" || fail "Could not preserve legacy $target_name files; nothing was replaced"
-    fi
-  done
+  if dc ps --status running --services 2>/dev/null | grep -qx app; then
+    for target_name in new_type_uploads intake; do
+      source_dir="/app/data/$target_name"
+      present=$(dc exec -T app python -c 'import pathlib,sys; print("present" if pathlib.Path(sys.argv[1]).is_dir() else "absent")' "$source_dir") || fail "Cannot inspect legacy attachments; start the app before taking this upgrade backup"
+      if [[ "$present" == present ]]; then
+        dc cp "app:$source_dir/." "$files_dir/$target_name/" || fail "Could not preserve legacy $target_name files; nothing was replaced"
+      fi
+    done
+  else
+    echo "Notice: app container is not running; skipping legacy in-container attachment copy and backing up FILES_PATH directly." >&2
+  fi
   dc up -d --no-deps backup || fail "Could not prepare the attachment backup service"
 }
 
@@ -109,9 +113,9 @@ prepare_attachment_backup() {
 # during replacement. Named volumes and mounted files are never removed.
 start_version() {
   dc up -d db || return
+  dc run --rm --no-deps migrate || return
   dc stop app backup || return
   dc rm -f app backup migrate || return
-  dc run --rm --no-deps migrate || return
   dc up -d --no-deps app backup || return
 }
 

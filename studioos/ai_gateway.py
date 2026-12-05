@@ -178,12 +178,23 @@ class HttpTransport:
             raise GatewayRefused('error', 'Unknown provider')
         req = request.Request(url, data=json.dumps(body).encode(), method='POST',
                               headers={'Content-Type': 'application/json', **headers})
+        import time
+        last_err = None
+        for attempt in range(3):
+            try:
+                with request.urlopen(req, timeout=self.timeout) as resp:
+                    result = json.loads(resp.read(4_000_000).decode())
+                break
+            except error.HTTPError as e:
+                last_err = e
+                if e.code == 429 and attempt < 2:
+                    time.sleep(0.4 * (2 ** attempt))
+                    continue
+                raise RuntimeError(f'AI provider answered HTTP {e.code}') from None   # body not logged
         try:
-            with request.urlopen(req, timeout=self.timeout) as resp:
-                result = json.loads(resp.read().decode())
-        except error.HTTPError as e:
-            raise RuntimeError(f'AI provider answered HTTP {e.code}') from None   # body not logged
-        text, ins, outs = read(result)
+            text, ins, outs = read(result)
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError('AI provider returned an unexpected response shape') from exc
         return {'text': text, 'input_tokens': ins, 'output_tokens': outs}
 
 
