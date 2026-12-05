@@ -1339,7 +1339,7 @@ def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, wi
         form.locator('#f-title').fill(title)
         owner.fill(name)
         assert owner.evaluate('(element, width) => element.getBoundingClientRect().width <= width', width)
-        submit = form.get_by_role('button', name='Send for approval')
+        submit = form.locator('#saveEntry')
         requests = []
         page.on('request', lambda request: requests.append(request.url) if request.method == 'POST'
                 and urlsplit(request.url).path == '/api/tasks' else None)
@@ -1352,10 +1352,12 @@ def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, wi
             submit.tap()
         assert sent.value.ok, sent.value.text()
         assert sent.value.request.post_data_json['assignee'] == two_id
-        ticket = sent.value.json()['ticket_id']
-        assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').is_success
+        saved = sent.value.json()
+        assert saved['direct_saved'] is True and saved['state'] == 'committed', saved
+        expect(form).to_be_hidden()
+        expect(page.get_by_text('Task saved.', exact=True)).to_be_visible()
         created = [row for row in admin.get('/api/tasks').json() if row['title'] == title]
-        assert len(created) == 1, 'Approval must create exactly one task for the selected owner'
+        assert len(created) == 1, 'Saving must create exactly one task for the selected owner'
         task = created[0]
         for viewer, assigned in ((one, False), (two, True)):
             result = viewer.get('/api/my-work?section=assigned&period=all')
