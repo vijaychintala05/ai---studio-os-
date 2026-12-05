@@ -65,6 +65,8 @@ const node=document.createElement('div');node.className='toast'+(error?' error':
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';if(!chat&&!hasValues)return null;return {user:username,chat,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
 function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'');if(kept)sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}catch(e){}}   // so a sign-out or timeout does not lose what was typed
+// J2: a reload or a closed tab keeps unsent words (this tab only).
+window.addEventListener('pagehide',()=>keepTyping());
 async function restoreTyping(){
  try{
   const raw=sessionStorage.getItem(TYPING_KEY);
@@ -566,6 +568,7 @@ async function signOut(){
   if(!await askConfirm('Sign out of StudioOS?', 'Sign out')||state.session!==session)return;
   await api('/api/auth/logout',{method:'POST'});
   showLogin();
+  sessionStorage.removeItem(TYPING_KEY);   // nothing is kept after sign-out
  }catch(error){if(state.session===session)notify(error.message,true);}
  finally{button.disabled=false;}
 }

@@ -1486,6 +1486,8 @@ document.addEventListener('click', async e => {
             if (Number(b.dataset.cardId) === message.approvalReview?.card_id) message.approvalReview = null;
           }
         } else await reloadCard();
+        // J13: a short tap on phones that support it, unless the person prefers less motion
+        if (navigator.vibrate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) navigator.vibrate(30);
         await cxRefreshCards();
         render(); refresh();
       } catch (err) {
