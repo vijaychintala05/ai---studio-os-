@@ -18,7 +18,7 @@ function plainChangeCopy(value) {
     .replace(/\bknown costs\b/gi, 'expenses and orders');
 }
 
-function requestDialog(message, {initial, action = 'Continue'} = {}) {
+function requestDialog(message, {initial, action = 'Continue', maxLength} = {}) {
   const dialog = document.getElementById('actionDialog');
   if (dialog.open) return Promise.resolve(null);
   const title = document.getElementById('actionDialogTitle');
@@ -31,6 +31,7 @@ function requestDialog(message, {initial, action = 'Continue'} = {}) {
     field = document.createElement(/^[\[{]|\n/.test(initial) ? 'textarea' : 'input');
     field.className = 'form-input';
     field.setAttribute('aria-labelledby', title.id);
+    if (maxLength !== undefined) field.maxLength = maxLength;
     field.value = initial;
     holder.appendChild(field);
   }
