@@ -1367,3 +1367,48 @@ def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, wi
         context.close()
         one.close()
         two.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_save_labels_match_clean_owner_outcomes(admin, browser, width):
+    from playwright.sync_api import expect
+
+    with browser.new_context(viewport={'width': width, 'height': 800}, has_touch=True,
+                             is_mobile=True, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('tasks')
+        page.get_by_role('button', name='New task', exact=False).first.tap()
+        dialog = page.get_by_role('dialog', name='Create task')
+        dialog.get_by_role("button", name="Personal task (no project)").tap()
+        initial = 'Fictional field sketch for unit B'
+        final = 'Fictional field sketch revised for unit B'
+        dialog.locator('#f-title').fill(initial)
+        create = dialog.get_by_role('button', name='Save task', exact=True)
+        expect(create).to_be_visible(timeout=3000)
+        with page.expect_response(lambda ans: urlsplit(ans.url).path == '/api/tasks'
+                                  and ans.request.method == 'POST') as created:
+            create.tap()
+        assert created.value.ok
+        assert created.value.json()['direct_saved'] is True
+        expect(page.get_by_text('Task saved.', exact=True)).to_be_visible()
+        record = next(row for row in admin.get('/api/tasks').json() if row['title'] == initial)
+        row = page.get_by_role('row').filter(has_text=initial)
+        expect(row).to_be_visible()
+        row.tap()
+        page.get_by_role('button', name='Edit task', exact=True).tap()
+        edit_dialog = page.get_by_role('dialog', name=re.compile('Edit task'))
+        expect(edit_dialog.locator('#f-title')).to_have_value(initial)
+        edit_dialog.locator('#f-title').fill(final)
+        edit = edit_dialog.get_by_role('button', name='Save changes', exact=True)
+        expect(edit).to_be_visible(timeout=3000)
+        with page.expect_response(lambda ans: urlsplit(ans.url).path == f"/api/tasks/{record['id']}"
+                                  and ans.request.method == 'PATCH') as updated:
+            edit.tap()
+        assert updated.value.ok and updated.value.json()['direct_saved'] is True
+        expect(page.get_by_text('Task updated.', exact=True)).to_be_visible()
+        expect(page.get_by_role('row').filter(has_text=final)).to_be_visible()
+        assert admin.get(f"/api/tasks/{record['id']}").json()['title'] == final
+        records = admin.get('/api/tasks').json()
+        assert sum(row['title'] in (initial, final) for row in records) == 1
+        assert not screen.errors, sorted(screen.errors)
