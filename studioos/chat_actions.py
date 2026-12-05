@@ -234,7 +234,7 @@ WITHOUT_PAYMENTS = re.compile(r'\bwithout\s+(?:the\s+)?(?:payments?|payment hist
 HISTORY_Q = re.compile(r'^\s*(?:please\s+)?(?:how|what|show|list|tell|any|which)\b.*\b(?:payments?|paid|owed|owe|balance|history|outstanding|left)\b.*'
                        r'\b(?P<kind>bill|invoice)\s+' + NUMBER + REF, re.I)
 WORK_Q = re.compile(
-    r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give|how many)\b.*?(?P<what>\bdrawings?\b.*\brevision\b|\brevision\b.*\bdrawings?\b|\btasks?\b.*\bdue\b.*\b(?:week|7 days|seven days)\b|\bdue (?:this|next) week\b|\bopen (?:rfis?|submittals?)\b|\brfis?\b|\bsubmittals?\b|\bleave (?:requests?\b.*)?\b(?:waiting|pending)\b|\bpending leave\b)',
+    r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give|how many)\b.*?(?P<what>\bdrawings?\b.*\brevision\b|\brevision\b.*\bdrawings?\b|\btasks?\b.*\bdue\b.*\b(?:week|7 days|seven days)\b|\bdue (?:this|next) week\b|\btasks?\b.*\bdue today\b|\bdue today\b|\bopen (?:rfis?|submittals?)\b|\brfis?\b|\bsubmittals?\b|\bleave (?:requests?\b.*)?\b(?:waiting|pending)\b|\bpending leave\b)',
     re.I)
 OVERDUE = re.compile(r'\boverdue\b.*\binvoices?\b|\binvoices?\b.*\boverdue\b|\bwho (?:owes|has(?:n\'t| not) paid)\b|\bunpaid invoices\b', re.I)
 REMIND = re.compile(r'^\s*(?:please\s+)?(?:remind|send (?:a )?reminder (?:for|about|to)|chase)\b.*\binvoice\s+' + NUMBER + REF, re.I)
@@ -533,6 +533,13 @@ def _work_hub(db, user, message: str) -> dict:
             return _reply('No leave request is waiting for review.', [link])
         lines = [f"- {r['user_name']}: {r['kind']} {r['from_date']} to {r['to_date']}" for r in rows[:10]]
         return _reply('Leave waiting for review (approve or reject on the Work hub):\n' + '\n'.join(lines), [link])
+    if 'due today' in low:
+        # Section A, defect 39: 'due today' lists tasks due today or already overdue, with the same access as the screen.
+        rows = W.list_filtered_tasks(0, user, db)['tasks']
+        if not rows:
+            return _reply('Nothing is due today or overdue.', [link])
+        lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]
+        return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due today or overdue:\n' + '\n'.join(lines), [link])
     rows = W.list_filtered_tasks(7, user, db)['tasks']
     if not rows:
         return _reply('No task is due in the next 7 days.', [link])
