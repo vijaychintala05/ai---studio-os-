@@ -314,11 +314,21 @@ def _save_attachments(files, db=None):
         digest=hashlib.sha256(data).hexdigest()
         dest=root/digest
         if not dest.exists():
+            import tempfile
+            fd, tmp = tempfile.mkstemp(dir=str(root))
             try:
-                with dest.open('xb') as fd:fd.write(data)
-                os.chmod(dest,0o600)
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, str(dest))
                 if db is not None:db.info.setdefault('_new_type_files_created',set()).add(str(dest))
-            except FileExistsError:pass
+            except BaseException:
+                if os.path.exists(tmp):
+                    try: os.unlink(tmp)
+                    except OSError: pass
+                raise
         manifest.append({'filename':file['filename'], 'size_bytes':len(data),
                          'sha256':digest,'media_type':kind,
                          'immutable_path':str(dest),'caption':file.get('caption','')})

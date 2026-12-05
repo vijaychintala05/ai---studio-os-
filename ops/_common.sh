@@ -44,7 +44,7 @@ fi
 
 dc() { docker compose -p "$PROJECT" --env-file "$ENVFILE" "${FILES[@]}" "$@"; }
 
-env_value() { grep -E "^$1=" "$ENVFILE" | tail -1 | cut -d= -f2- ; }
+env_value() { (grep -E "^$1=" "$ENVFILE" || true) | tail -1 | cut -d= -f2- ; }
 
 say() { printf '\n== %s\n' "$*"; }
 
@@ -72,7 +72,7 @@ safekeeping() {
       cat "$scratch/out"; cat "$scratch/err" >&2
       rm "$scratch/out" "$scratch/err"; rmdir "$scratch"; return 0
     else rc=$?; fi
-    if [[ ! -s "$scratch/out" && "$(cat "$scratch/err")" == 'ERROR: Another backup, restore test or restore is already running' && $SECONDS -lt $deadline ]]; then
+    if [[ ! -s "$scratch/out" ]] && grep -Fq 'ERROR: Another backup, restore test or restore is already running' "$scratch/err" && [[ $SECONDS -lt $deadline ]]; then
       if [[ "$waiting" == no ]]; then
         cat "$scratch/err" >&2
         echo 'Waiting for the running backup or restore to finish (up to 5 minutes).' >&2

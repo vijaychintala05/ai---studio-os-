@@ -9,14 +9,23 @@ function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.
 function hasFinance(){return ['admin','manager','accounts'].includes(state.user?.role);}
 function isApprover(){return ['admin','manager'].includes(state.user?.role);}
 function isAdmin(){return state.user?.role==='admin';}
+function localTodayIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function localMonthIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;}
 async function api(path,opts={}){
  const session=state.session;
  const method=(opts.method||'GET').toUpperCase();
  const headers={'Content-Type':'application/json',...(opts.headers||{})};
  if(!['GET','HEAD'].includes(method))headers['X-CSRF-Token']=csrf();
+ const timeoutMs=Number(opts.timeoutMs||25000);
+ const ctrl=typeof AbortController==='function'&&!opts.signal?new AbortController():null;
+ const timer=ctrl?setTimeout(()=>ctrl.abort(),timeoutMs):null;
  let r;
- try{r=await fetch(path,{credentials:'same-origin',...opts,headers});}
- catch(error){if(!(error instanceof TypeError))throw error;throw new TypeError('Check your connection and try again.',{cause:error});}
+ try{r=await fetch(path,{credentials:'same-origin',...opts,headers,...(ctrl?{signal:ctrl.signal}:{})});}
+ catch(error){
+  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError('The server took too long to respond. Check your connection and try again.',{cause:error});
+  if(!(error instanceof TypeError))throw error;
+  throw new TypeError('Check your connection and try again.',{cause:error});
+ }finally{if(timer)clearTimeout(timer);}
  const data=await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}
@@ -24,15 +33,16 @@ async function api(path,opts={}){
  return data;
 }
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
-function ticketPageKey(){return `tickets?limit=100&offset=${state.ticketPageOffset||0}${state.ticketFilter==='pending'?'&waiting=true':''}`;}
+function ticketPageKey(){const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=100&offset=${state.ticketPageOffset||0}${q}`;}
 function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','projects',...(['admin','manager'].includes(state.user?.role)?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
+let _refreshSeq=0;
 async function refresh(){
  if(!state.user)return;
- const gen=state.session;
+ const gen=state.session, seq=++_refreshSeq;
  const keys=refreshKeys();
  if(state.home)state.home.data=null;
  const results=await Promise.allSettled(keys.map(k=>api('/api/'+k)));
- if(gen!==state.session)return;
+ if(gen!==state.session||seq!==_refreshSeq)return;
  state.refreshFailed=failedKeys(results,keys);
  const aliases={'documents':'docs','projects/form-options':'projectFormOptions','site-reports':'site','schema-suggestions':'suggestions','new-types/inbox':'newTypes','work-queue':'workQueue','auth/2fa':'twoFactor','system/data-safety':'safety','documents/categories':'docCategories'};
  results.forEach((result,index)=>{
@@ -573,7 +583,7 @@ $('logoutBtn').addEventListener('click',signOut);
 window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
-function render(){updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Chat',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting Ledger',projects:'Projects',tasks:'Tasks',budget:'Budgets & Costs',site:'Site Reports',documents:'NAS Documents',activity:'Activity Log',settings:'AI Providers',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}
+function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Chat',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting Ledger',projects:'Projects',tasks:'Tasks',budget:'Budgets & Costs',site:'Site Reports',documents:'NAS Documents',activity:'Activity Log',settings:'AI Providers',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
 function switchView(v){state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)refresh();}
 function optionsHtml(){return state.projects.length?state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''):'<option disabled>No projects — create one first</option>';}
 function amountEcho(text){const t=String(text||'').trim().replace(/^(?:₹|rs\.?|inr)\s*/i,'');if(!/^[0-9][0-9,]*(\.[0-9]{1,2})?$/.test(t))return '';const whole=t.split('.')[0];if(whole.includes(',')&&!/^(?:[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(whole))return 'Check the commas, e.g. 1,25,000';const n=Number(t.replace(/,/g,''));if(!isFinite(n)||n<=0)return '';const words=n>=1e7?' ('+(n/1e7).toLocaleString('en-IN',{maximumFractionDigits:2})+' crore)':n>=1e5?' ('+(n/1e5).toLocaleString('en-IN',{maximumFractionDigits:2})+' lakh)':'';return inr(n)+words;}   // says the amount back as you type
@@ -831,12 +841,13 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
+  payload.direct_save=true;
   const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
   const editId=d.dataset.editTaskId?Number(d.dataset.editTaskId):null;
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
   if(editId){delete payload.project_id;}
-  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
   return;
  }
@@ -871,7 +882,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;if(type==='site'||type==='task')values.direct_save=true;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.direct_saved?(type==='site'?'Site report saved.':'Task saved.'):saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);

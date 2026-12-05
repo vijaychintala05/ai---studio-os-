@@ -250,3 +250,4 @@
 /api/tasks/{task_id}/evidence/{filename}
 /api/notifications/mine
 /api/notifications/quiet-hours
+/health/ready

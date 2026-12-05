@@ -62,7 +62,10 @@ def run(body, tools, access, masker, ask, decode):
     sources = {}
     for number in range(rounds):
         access.check()
-        message = ask({**request, 'messages': messages})
+        req = {**request, 'messages': messages}
+        if number == rounds - 1:
+            req['tool_choice'] = 'none'
+        message = ask(req)
         access.check()
         if not isinstance(message, dict):
             raise ValueError('The AI sent an invalid chat reply.')

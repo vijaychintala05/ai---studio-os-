@@ -418,7 +418,14 @@ def _bank_movement(db:Session,bank_id:int,journal_id:int):
 
 
 def _reconciled(db:Session,journal_id:int):
-    return bool(db.scalar(select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.journal_id==journal_id)))
+    from .db import FinanceBankUnreconcile
+    unmatched = select(FinanceBankUnreconcile.id).where(
+        FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
+    ).exists()
+    return bool(db.scalar(select(FinanceBankReconciliation.id).where(
+        FinanceBankReconciliation.journal_id == journal_id,
+        ~unmatched,
+    )))
 
 
 def _statement_evidence_hash(doc:Document):
@@ -968,7 +975,7 @@ def _reverse_posted(db:Session,original_id:int,reason:str,ticket_id:int):
     original=db.scalar(select(GLJournal).where(GLJournal.id==original_id).with_for_update())
     if not original or original.status!='posted' or _is_reversed(db,original.id):
         raise ValueError('Original journal missing or already reversed')
-    _check_open(db,original.entity_id)
+    _check_open(db,original.entity_id,document_date=original.entry_date)
     lines=db.scalars(select(GLLine).where(GLLine.journal_id==original.id).order_by(GLLine.id)).all()
     if len(lines)<2 or sum(l.amount_paise for l in lines if l.side=='debit')!=sum(l.amount_paise for l in lines if l.side=='credit'):
         raise ValueError('Original journal does not meet balancing invariant')
@@ -1414,7 +1421,7 @@ def apply_item(db:Session,item,actor):
         j=_post(db,entity_id=po.entity_id,event_kind=event_kind,event_key=f'bill:{obj.id}',
               source_id=obj.id,debit_account=debit.id,credit_account=ap.id,amount=obj.amount_paise,
               project_id=po.project_id,supplier_id=po.supplier_id,ticket_id=item.ticket_id,
-              policy_version=policy.policy_version)
+              policy_version=policy.policy_version,entry_date=obj.bill_date)
         obj.journal_id=j.id;rid=obj.id;kind='supplier_bill'
     elif typ=='finance_payment':
         # Same entity lock serializes bank references shared with the supplier advances subsystem.
@@ -1441,7 +1448,8 @@ def apply_item(db:Session,item,actor):
         j=_post(db,entity_id=bill.entity_id,event_kind=event,
                 event_key=f'{prefix}:{obj.id}',source_id=obj.id,debit_account=ap.id,
                 credit_account=source.id,amount=obj.amount_paise,project_id=po.project_id,
-                supplier_id=bill.supplier_id,ticket_id=item.ticket_id,policy_version=policy.policy_version)
+                supplier_id=bill.supplier_id,ticket_id=item.ticket_id,policy_version=policy.policy_version,
+                entry_date=obj.payment_date)
         obj.journal_id=j.id;rid=obj.id
     else:raise ValueError('Unsupported financial event')
     add_audit(db,'finance_'+typ,kind,rid,f'Approved ticket #{item.ticket_id}; {typ}; journal via deterministic engine',actor=actor)

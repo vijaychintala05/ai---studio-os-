@@ -49,6 +49,13 @@ def before_schema_migration(engine: Engine, reason: str):
         raise RuntimeError('No verified pre-migration backup handler for this database type')
     _record_hook_event('before_schema_migration',{'reason':reason,'backup':str(target),
                         'sha256':result.get('sha256'),'result':'verified'})
+    try:
+        keep = max(3, int(os.getenv('STUDIOOS_SNAPSHOTS_KEEP', '20') or '20'))
+    except ValueError:
+        keep = 20
+    existing = sorted(snapshots.glob('before_schema_*'), key=lambda p: p.name)
+    for stale in existing[:-keep]:
+        stale.unlink(missing_ok=True)
     return result
 
 

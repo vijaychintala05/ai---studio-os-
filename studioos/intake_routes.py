@@ -176,9 +176,14 @@ def whatsapp_verify(request: Request):
 
 @router.post('/whatsapp')
 async def whatsapp(request: Request):
-    body = await request.body()
-    if len(body) > 1_000_000 or not I.verify_signature(os.getenv('STUDIOOS_WHATSAPP_APP_SECRET', ''), body,
-                                                        request.headers.get('X-Hub-Signature-256')):
+    buf = bytearray()
+    async for chunk in request.stream():
+        if len(buf) + len(chunk) > 1_000_000:
+            raise HTTPException(413, 'Payload too large')
+        buf.extend(chunk)
+    body = bytes(buf)
+    if not I.verify_signature(os.getenv('STUDIOOS_WHATSAPP_APP_SECRET', ''), body,
+                              request.headers.get('X-Hub-Signature-256')):
         raise HTTPException(403, 'Refused')
     try:
         payload = json.loads(body)
@@ -198,9 +203,11 @@ def email_poll(user: User = Depends(permit('admin')), db: Session = Depends(_db)
         raise HTTPException(422, 'The mailbox is not set up (STUDIOOS_IMAP_HOST, _USER, _PASSWORD on the server)')
     try:
         made = W.email_poll(db, box)
+        db.commit()
     except Exception:
+        db.rollback()
         raise HTTPException(502, 'The mailbox could not be read')
-    db.commit()
+    box.mark_seen()
     return {'received': len(made)}
 
 

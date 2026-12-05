@@ -1557,8 +1557,8 @@ document.addEventListener('click', async e => {
     const id = Number(timeBtn.dataset.id);
     timeBtn.disabled = true;
     try {
-      const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins})});
-      notify(`Logged ${mins} min (change request #${res.ticket_id}). Approve to save.`);
+      const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins, direct_save: true})});
+      notify(res.direct_saved ? `Logged ${mins} min.` : `Logged ${mins} min (change request #${res.ticket_id}). Approve to save.`);
       await refresh();
     } catch (err) {
       notify(err.message || 'Could not log time.', true);
@@ -1621,10 +1621,10 @@ document.addEventListener('change', async e => {
   });
   chk.disabled = true;
   try {
-    const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList})});
+    const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList, direct_save: true})});
     tpState.detailTask.checklist = nextList;
     chk.closest('.tp-check-item')?.classList.toggle('done', chk.checked);
-    notify(`Checklist update request #${res.ticket_id} opened.`);
+    notify(res.direct_saved ? 'Checklist updated.' : `Checklist update request #${res.ticket_id} opened.`);
   } catch (err) {
     chk.checked = !chk.checked;
     notify(err.message || 'Could not update checklist.', true);
