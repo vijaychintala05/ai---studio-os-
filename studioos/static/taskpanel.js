@@ -23,6 +23,7 @@ function tpResetDraft(opts = {}) {
   const hasProjects = Array.isArray(state.projects) && state.projects.length > 0;
   const startPersonal = Boolean(opts.personal) || pre.task_type === 'personal' || !canProject || (!hasProjects && !opts.projectId && !pre.project_id);
   const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || (state.projects[0]?.id || ''));
+  tpState.originalAssignee = tpState.editTaskId ? pre.assignee : null;
   const baseTags = Array.isArray(pre.tags) ? [...pre.tags] : [];
   if (startPersonal && !baseTags.some(t => String(t).toLowerCase() === 'personal')) baseTags.unshift('personal');
   tpState.previewOpen = false;
@@ -83,6 +84,19 @@ function tpPeopleList() {
   const ctx = tpState.options?.project_context;
   if (tpState.draft?.mode === 'project' && ctx?.members?.length) return ctx.members;
   return tpState.options?.people || [];
+}
+
+function tpAmbiguousOwnerNames() {
+  const seen = new Set();
+  const ambiguous = new Set();
+  for (const p of tpState.options?.people || []) {
+    const aliases = [p.display_name, p.username].map(name => name.trim().toLowerCase());
+    for (const alias of new Set(aliases)) {
+      if (seen.has(alias)) ambiguous.add(alias);
+      seen.add(alias);
+    }
+  }
+  return ambiguous;
 }
 
 function tpRenderDynamicTypeFields(d) {
@@ -177,6 +191,18 @@ function tpRenderPanel() {
   const canProject = opts.can_create_project_task !== false;
   const ctx = opts.project_context;
   const people = tpPeopleList();
+  const ambiguousOwners = tpAmbiguousOwnerNames();
+  const ownerOptions = [];
+  const ownerConflicts = [];
+  for (const p of people) {
+    if (!ambiguousOwners.has(p.display_name.trim().toLowerCase())) {
+      ownerOptions.push(`<option value="${esc(p.display_name)}"></option>`);
+    } else if (!ambiguousOwners.has(p.username.trim().toLowerCase())) {
+      ownerOptions.push(`<option value="${esc(p.username)}" label="${esc(p.display_name)} (${esc(p.username)})"></option>`);
+    } else {
+      ownerConflicts.push(`<small>Cannot select ${esc(p.display_name)} (${esc(p.username)}). Both the name and username match other people.</small>`);
+    }
+  }
   const milestones = d.mode === 'project' ? (ctx?.milestones || []) : [];
   const openTasks = d.mode === 'project' ? (ctx?.tasks || []) : [];
   const projectDocs = d.mode === 'project' ? (ctx?.documents || []) : [];
@@ -239,7 +265,8 @@ function tpRenderPanel() {
         <div class="field">
           <label for="tpAssignee">Assignee (Primary owner) <span class="req-star">*</span></label>
           <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
-          <datalist id="tpPeopleList">${people.map(p => `<option value="${esc(p.display_name)}">`).join('')}</datalist>
+          <datalist id="tpPeopleList">${ownerOptions.join('')}</datalist>
+          ${ownerConflicts.join('')}
         </div>
         <div class="field">
           <label for="tpCollabPick">Collaborators</label>
@@ -487,6 +514,9 @@ function tpBuildPayload() {
   if (d.start_date && d.due_date && d.due_date < d.start_date) throw new Error('Due date cannot be before start date.');
   if ((d.review_requirement === 'internal' || d.review_requirement === 'internal_and_client') && !d.reviewer) {
     throw new Error('Select an internal reviewer when internal review is enabled.');
+  }
+  if (d.assignee !== tpState.originalAssignee && tpAmbiguousOwnerNames().has(d.assignee.trim().toLowerCase())) {
+    throw new Error('More than one person matches this owner. Choose a listed name or username that identifies one person.');
   }
   const estHrs = parseFloat(d.estimated_hours);
   const estMins = Number.isFinite(estHrs) && estHrs > 0 ? Math.round(estHrs * 60) : null;
