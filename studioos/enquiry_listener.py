@@ -120,21 +120,29 @@ async def enquiry(request: Request):
     data = _parse(kind, raw)
     if data is None:
         return _fail(form, 400, 'We could not read that form.', headers)
+    from starlette.concurrency import run_in_threadpool
     ip = client_ip(request)
     secret = os.getenv('STUDIOOS_ENQUIRY_TURNSTILE_SECRET', '').strip()
-    if secret and not verify_turnstile(secret, str(data.get('cf-turnstile-response') or ''), ip):
+    if secret and not await run_in_threadpool(verify_turnstile, secret, str(data.get('cf-turnstile-response') or ''), ip):
         return _fail(form, 400, 'Please complete the robot check and try again.', headers)
-    with SessionLocal() as db:
-        db.info['write_source'] = 'webhook:website'
-        try:
-            W.accept(db, data, ip)
-            db.commit()
-        except W.EnquiryError as error:
-            db.rollback()
-            return _fail(form, 422, str(error), headers)
-        except W.Refused as error:
-            db.rollback()
-            return _fail(form, error.status, str(error), headers)
+
+    def _save_enquiry():
+        with SessionLocal() as db:
+            db.info['write_source'] = 'webhook:website'
+            try:
+                W.accept(db, data, ip)
+                db.commit()
+                return None
+            except W.EnquiryError as error:
+                db.rollback()
+                return (422, str(error))
+            except W.Refused as error:
+                db.rollback()
+                return (error.status, str(error))
+
+    err = await run_in_threadpool(_save_enquiry)
+    if err is not None:
+        return _fail(form, err[0], err[1], headers)
     if form:
         thanks = os.getenv('STUDIOOS_ENQUIRY_THANKS_URL', '').strip()
         if thanks.startswith('https://'):

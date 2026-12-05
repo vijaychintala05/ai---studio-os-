@@ -23,13 +23,24 @@ def now():
 DB_URL = os.getenv("DATABASE_URL", "sqlite:///./data/studioos.db")
 if DB_URL.startswith("sqlite:///./"):
     Path(DB_URL.removeprefix("sqlite:///./")).parent.mkdir(parents=True, exist_ok=True)
-engine = create_engine(DB_URL, connect_args={"check_same_thread": False} if DB_URL.startswith("sqlite") else {}, pool_pre_ping=True)
+if DB_URL.startswith("sqlite"):
+    engine = create_engine(DB_URL, connect_args={"check_same_thread": False}, pool_pre_ping=True)
+else:
+    engine = create_engine(
+        DB_URL,
+        connect_args={"options": "-c statement_timeout=30000"},
+        pool_pre_ping=True,
+        pool_size=int(os.getenv("STUDIOOS_DB_POOL_SIZE", "10") or "10"),
+        max_overflow=int(os.getenv("STUDIOOS_DB_MAX_OVERFLOW", "20") or "20"),
+        pool_recycle=1800,
+    )
 if DB_URL.startswith("sqlite"):
     @event.listens_for(engine, "connect")
     def _sqlite_fk(dbapi_connection, _):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=15000")
         cursor.close()
 
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
