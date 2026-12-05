@@ -746,3 +746,4 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .topbar .ov-buttons .icon-btn{width:auto;padding:0 10px;gap:6px}
 .ov-word{font-size:13px}
 @media (max-width:900px){.ov-word{display:none}}
+.rq-dialog{max-width:520px;width:calc(100% - 24px)}.rq-body{padding:16px;display:grid;gap:12px}

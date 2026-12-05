@@ -242,7 +242,9 @@ function cxTodayHtml() {
   if (state.user?.role === 'viewer') return '';
   if (state.cxTodayFor !== state.user?.id) { state.cxTodayFor = state.user?.id; state.cxToday = []; cxLoadToday(); }
   if (!state.cxToday?.length) return '';
-  return `<ul class="cx-today">${state.cxToday.map(item => `<li class="cx-kind-${cxKindOf(item.work_type === 'money_approval' ? 'cost' : item.work_type)}"><button type="button" data-view="mywork"><span>${esc(item.title)}</span><small>${esc([item.overdue ? 'Overdue' : '', item.project_name].filter(Boolean).join(', '))}</small></button></li>`).join('')}</ul>`;
+  const review = isApprover() && state.cxToday.some(item => ['approval', 'money_approval'].includes(item.work_type))
+    ? '<button type="button" class="btn btn-secondary btn-sm" data-action="rq-start">Review money requests one by one</button>' : '';
+  return review + `<ul class="cx-today">${state.cxToday.map(item => `<li class="cx-kind-${cxKindOf(item.work_type === 'money_approval' ? 'cost' : item.work_type)}"><button type="button" data-view="mywork"><span>${esc(item.title)}</span><small>${esc([item.overdue ? 'Overdue' : '', item.project_name].filter(Boolean).join(', '))}</small></button></li>`).join('')}</ul>`;
 }
 async function cxLoadToday() {
   const session = state.session;
@@ -254,6 +256,74 @@ async function cxLoadToday() {
     if (state.cxToday.length && !state.messages.length && !state.thinking) render();
   } catch (e) { state.cxToday = []; }
 }
+
+// J8: review money requests waiting for this person, one at a time. Each is read and approved on its own
+// through the same route and rules as the Inbox; there is deliberately no way to approve them together.
+function rqEligible(tickets) {
+  return tickets.filter(t => {
+    const pending = (t.items || []).filter(i => i.status === 'pending');
+    return t.can_approve === true && pending.length && pending.every(i => /^(finance_|sales_)/.test(i.item_type));
+  });
+}
+function rqConfirmations(t) {
+  const flags = (t.items || []).flatMap(i => i.flags || []).join(' ').toLowerCase();
+  return [['duplicate', /possible_duplicate|near_match_existing/], ['amount', /unusually_high_amount/]]
+    .filter(([, pattern]) => pattern.test(flags)).map(([name]) => name);
+}
+const rqPaise = t => (t.items || []).reduce((sum, i) => sum + (i.status === 'pending' ? i.after?.amount_paise || 0 : 0), 0);
+function rqCard(t, at, total) {
+  const ticks = rqConfirmations(t).map(c => `<label class="cx-confirm"><input type="checkbox" data-rq-tick="${c}"> ${c === 'duplicate' ? "I checked this isn't already entered" : 'I checked this amount is correct'}</label>`).join('');
+  return `<p class="muted">${at + 1} of ${total}, change request #${Number(t.id)}</p><dl class="sense-review-rows">${senseReviewRows(t.items.filter(i => i.status === 'pending'))}</dl>${ticks}` +
+    `<div class="row-actions"><button type="button" class="btn btn-primary" data-rq="ok"${ticks ? ' disabled' : ''}>Approve and next</button><button type="button" class="btn btn-secondary" data-rq="skip">Skip for now</button><button type="button" class="btn btn-secondary" data-rq="stop">Stop</button></div>`;
+}
+let RQ = null;
+function rqDraw(error = '') {
+  const box = RQ?.dialog.querySelector('.rq-body');
+  if (!box) return;
+  const t = RQ.tickets[RQ.at];
+  const done = `<p><strong>Approved ${RQ.saved}${RQ.paise ? ', ' + esc(inr(RQ.paise / 100)) : ''}. Left waiting: ${RQ.tickets.length - RQ.saved}.</strong></p><button type="button" class="btn btn-primary" data-rq="close">Close</button>`;
+  box.innerHTML = (error ? `<p role="alert" class="cx-flag">${esc(error)}</p>` : '') + (t ? rqCard(t, RQ.at, RQ.tickets.length) : done);
+}
+async function rqStart() {
+  const session = state.session;
+  const list = await api('/api/tickets?waiting=true&limit=30');
+  if (session !== state.session) return;
+  const tickets = rqEligible(list);
+  if (!tickets.length) { notify('No money request is waiting for your approval.'); return; }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal rq-dialog';
+  dialog.setAttribute('aria-label', 'Review one by one');
+  dialog.innerHTML = '<div class="modal-head"><h3>Review one by one</h3></div><div class="rq-body" aria-live="polite"></div>';
+  RQ = {dialog, tickets, at: 0, saved: 0, paise: 0};
+  dialog.addEventListener('close', () => { dialog.remove(); RQ = null; state.cxTodayFor = null; refresh(); render(); });
+  dialog.addEventListener('change', () => {
+    const ok = dialog.querySelector('[data-rq="ok"]');
+    if (ok) ok.disabled = [...dialog.querySelectorAll('[data-rq-tick]')].some(c => !c.checked);
+  });
+  dialog.addEventListener('click', async e => {
+    const b = e.target.closest('[data-rq]');
+    if (!b || !RQ) return;
+    const what = b.dataset.rq;
+    if (what === 'close') { dialog.close(); return; }
+    if (what === 'skip') { RQ.at++; rqDraw(); return; }
+    if (what === 'stop') { RQ.at = RQ.tickets.length; rqDraw(); return; }
+    const t = RQ.tickets[RQ.at];
+    b.disabled = true;
+    try {
+      await api(`/api/tickets/${Number(t.id)}/approve-and-save`, {method: 'POST', body: JSON.stringify({
+        confirmed: rqConfirmations(t), review_fingerprints: Object.fromEntries(t.items.map(i => [i.id, i.review_fingerprint]))})});
+      RQ.saved++; RQ.paise += rqPaise(t); RQ.at++;
+      rqDraw();
+    } catch (err) { b.disabled = false; rqDraw(err.message); }
+  });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  rqDraw();
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-action="rq-start"]')) rqStart().catch(err => notify(err.message, true));
+});
+// end J8
 
 function cxReminders() {
   const w = state.waiting; if (!w || !isApprover()) return '';
