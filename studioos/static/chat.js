@@ -587,7 +587,7 @@ function cxCard(card, asks, review = null) {
       return `<button class="cx-field m-${esc(mark)}" ${saved || reversed || decided || f.locked || review ? 'disabled' : ''} data-action="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}" title="${esc(f.source ? 'Source: ' + f.source : MARK_LABEL[mark] || '')}">
         <span class="cx-f-label">${esc(f.label)}${f.required && mark === 'missing' ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</span><span class="cx-f-value">${esc(f.display)}</span><span class="cx-f-mark" aria-label="${esc(MARK_LABEL[mark] || mark)}">${MARK_SYMBOL[mark] || '?'}</span></button>`;
     }).join('');
-    const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item)).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
+    const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !/date[_ ]interpretation[_ ]shown/i.test(fl) && !cxRedundantMissing(fl, item)).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
     const confirm = !saved && !reversed && item.status === 'pending' ? (item.needs_confirmation || []).map(c => `<label class="cx-confirm"><input type="checkbox" name="cx-confirm" value="${esc(c)}" data-ticket="${Number(card.id)}"> ${c === 'duplicate' ? "I checked this isn't already entered" : 'I checked this amount is correct'}</label>`).join('') : '';
     const status = item.status === 'approved' && !saved ? '<span class="tag good">Approved</span>' : '';
     if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div><div class="cx-done-line">${esc(String(item.line || '').split(' · ').slice(1).join(' · '))}</div></div>`;
@@ -626,7 +626,6 @@ function humanFlag(f) {
   if (/unusually_high_amount/i.test(s)) return 'This amount is unusually high for this kind of entry.';
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
-  if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Please check the interpreted date above.';
   if (/low[_ ]confidence/i.test(s)) return 'The AI was not sure about this one. Please check the values.';
   return s.replace(/_/g, ' ');
 }
