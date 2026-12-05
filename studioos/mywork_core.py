@@ -396,7 +396,8 @@ def daily_brief(
 ) -> dict[str, Any]:
     """Build the personal daily greeting and fact-grounded brief (shared by My Work, Chat, and Rhythm)."""
     greeting = greeting_for_hour(person_name, hour)
-    today_items = sorted([i for i in items if 'today' in i.get('sections', ())], key=sort_key)
+    # approvals are counted on their own line, never as the person's own due work
+    today_items = sorted([i for i in items if 'today' in i.get('sections', ()) and 'approvals' not in i.get('sections', ())], key=sort_key)
     upcoming_items = sorted([i for i in items if 'upcoming' in i.get('sections', ())], key=sort_key)
     approvals = [i for i in items if 'approvals' in i.get('sections', ())]
     blocked = [i for i in items if i['status'] != 'done' and i['dependency']['blocked_by']]
@@ -413,7 +414,7 @@ def daily_brief(
             nxt = upcoming_items[0]
             headline = f"Nothing is due today. Next up: {nxt['title']} on {nxt['due_date']}."
         else:
-            headline = 'Your list is clear.'
+            headline = 'No tasks are due today.' if approvals else 'Your list is clear.'
     else:
         word = 'thing' if total_today == 1 else 'things'
         qualifier = 'left today' if hour >= 12 else 'today'
@@ -445,7 +446,11 @@ def daily_brief(
         base = f"{n_app} approval{'s' if n_app != 1 else ''} waiting for your decision"
         if role in ('accounts', 'admin') and money_paise > 0:
             base += f" ({format_inr_paise(money_paise)} total)"
-        lines.append({'text': base + '.', 'item_id': approvals[0]['id']})
+        first = approvals[0]
+        what = first['title'].removeprefix('Cost approval: ')
+        if first.get('amount_paise'):
+            what += f" of {format_inr_paise(int(first['amount_paise']))}"
+        lines.append({'text': f'{base}. First: approve {what}.', 'item_id': first['id']})
 
     # 3. Blocked
     if blocked and len(lines) < 4:

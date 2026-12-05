@@ -710,7 +710,10 @@ def secret_reply(user, message: str) -> dict | None:
     return {'text': text + f'Use the {label} screen instead.', 'links': [{'label': f'Open {label}', 'view': view, 'kind': 'screen'}]}
 
 
-def _capabilities(db, user) -> dict:
+SHOW_ALL = re.compile(r'^\s*(?:please\s+)?show (?:me )?all (?:your |the )?actions\b', re.I)
+
+
+def _capabilities(db, user, full=False) -> dict:
     mine = actions_for(user)
     groups = {'read': 'Look things up or open them', 'draft': 'Draft for approval (nothing is saved until it is approved)',
               'screen': 'Open a screen for you'}
@@ -720,8 +723,8 @@ def _capabilities(db, user) -> dict:
         if rows:
             lines.append(f'\n{title}:')
             # Defect 46: two short examples per group; the rest are named on request, not listed as a wall of text.
-            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in rows[:2]]
-            if len(rows) > 2:
+            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in (rows if full else rows[:2])]
+            if len(rows) > 2 and not full:
                 lines.append(f'- and {len(rows) - 2} more; ask for one by name.')
     older = legacy_for(user)
     if older:
@@ -969,7 +972,7 @@ def is_action_message(message: str) -> bool:
     """True when the message has the shape of one of the actions above (no database, no access check).
     The chat screen uses it so these messages go straight to chat and are not first treated as report questions."""
     msg = message.strip()
-    if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
+    if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or SHOW_ALL.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
             or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)
             or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)
             or MY_PROJECTS_Q.match(msg) or MY_TASKS_Q.match(msg) or WAITING_APPROVALS_Q.match(msg) or RECORD_TYPES_Q.match(msg)):
@@ -985,8 +988,8 @@ def is_action_message(message: str) -> bool:
 def chat_action_reply(db, user, message: str, source_id: int):
     """None when the message is not one of these actions. Otherwise a reply dict {'text', 'links'} or a draft tuple."""
     msg = message.strip()
-    if WHAT_CAN.match(msg):
-        return _capabilities(db, user)
+    if WHAT_CAN.match(msg) or SHOW_ALL.match(msg):
+        return _capabilities(db, user, full=bool(SHOW_ALL.match(msg)))
     m = OPEN_PDF.match(msg)
     if m:
         return _open_pdf(db, user, m, msg)

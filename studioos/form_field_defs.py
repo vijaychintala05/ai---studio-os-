@@ -3,6 +3,9 @@
 Pure data with no imports, so the forms, the screens and the chat's data catalog all read the same definitions.
 """
 
+# Names used by both the chat card and the approvals Inbox.
+SHARED_LABELS = {'title': 'Title'}
+
 PROJECT_FIELDS = {
     'start_date': ('Start date', 'date', 30),
     'end_date': ('Target end date', 'date', 30),

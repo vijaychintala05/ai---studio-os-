@@ -72,6 +72,8 @@ def next_questions(user, reply, asked=''):
     if not reply.get('reply') or reply['reply'].startswith('AI provider error:'):
         return []
     said = ' '.join(re.findall(r'[a-z0-9]+', (asked or '').lower()))
+    if re.match(r'what (?:can|do) (?:you|i)\b', said):
+        return ['Show all actions']
     questions = next((q for words, q in NEXT_BY_TOPIC if re.search(words, said)),
                      (NEXT_TASKS, NEXT_PROJECTS, NEXT_APPROVALS))
     allowed = {NEXT_TASKS, NEXT_PROJECTS}
