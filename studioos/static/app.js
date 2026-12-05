@@ -740,6 +740,11 @@ async function loadSiteExpenseOptions(initial=false){
     <div class="field" hidden><label for="se-suggested-vendor">Vendor name for review</label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
     <div class="field" hidden><label for="se-unregistered-payee">Who was paid?</label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>
     <div class="field"><label for="se-photo">Take or choose a receipt photo</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png" capture="environment">
+    <input type="hidden" name="pending_receipt_photo">
+    <div id="se-missing-photo" class="notice" hidden>
+     <p id="se-missing-reason">Your receipt photo was not saved with this draft. Choose the photo again, select a filed receipt, or confirm below.</p>
+     <label><input id="se-without-photo" type="checkbox" aria-describedby="se-missing-reason"> Send without the receipt</label>
+    </div>
     <input type="hidden" name="receipt_intake_id"><small id="se-photo-status" aria-live="polite"></small>
     <button type="button" class="btn btn-secondary btn-sm" id="se-remove-photo" hidden>Remove photo</button></div>
     ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}`;
@@ -756,6 +761,11 @@ function showSitePhotoState(form){
  const photo=$('se-photo');
  if(!photo)return;
  const uploaded=Boolean(form.elements.receipt_intake_id.value);
+ const missing=form.elements.pending_receipt_photo.value==='yes'&&!uploaded&&!photo.files.length&&!form.elements.receipt_id.value;
+ const acknowledgement=$('se-without-photo');
+ $('se-missing-photo').hidden=!missing;
+ acknowledgement.required=missing;
+ if(!missing)acknowledgement.checked=false;
  $('se-photo-status').textContent=uploaded?'Receipt photo uploaded.':'';
  $('se-remove-photo').hidden=!uploaded&&!photo.files.length;
 }
@@ -772,6 +782,7 @@ async function prepareSitePhoto(form, values){
   if(!field.isConnected||!$('entryDialog').open||photo.files[0]!==selected)
    throw new Error('The receipt choice changed. Review the form and send it again.');
   field.value=String(result.id);
+  form.elements.pending_receipt_photo.value='';
   rememberEntryDraft({target:field});
   if(field.isConnected)showSitePhotoState(form);
  }
@@ -833,6 +844,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   Object.assign(values,links);
  }
  if(type==='siteexpense'&&values.ledger==='true'){
+  delete values.pending_receipt_photo;
   values.ledger=true;values.no_vendor=values.vendor_id==='none';
   if(values.vendor_id!=='suggest')delete values.suggested_vendor_name;
   if(!values.no_vendor)delete values.no_vendor_name;
@@ -1200,11 +1212,15 @@ document.addEventListener('change',async e=>{
  if(!form||$('entryDialog').dataset.type!=='siteexpense')return;
  if(e.target.id==='se-photo'){
   form.elements.receipt_intake_id.value='';
-  if(e.target.files.length)form.elements.receipt_id.value='';
+  if(e.target.files.length){
+   form.elements.pending_receipt_photo.value='yes';
+   form.elements.receipt_id.value='';
+  }
   showSitePhotoState(form);
   rememberEntryDraft(e);
  }
  if(e.target.name==='receipt_id'&&e.target.value){
+  form.elements.pending_receipt_photo.value='';
   form.elements.receipt_intake_id.value='';
   $('se-photo').value='';
   showSitePhotoState(form);
@@ -1214,6 +1230,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('click',e=>{
  if(e.target.id!=='se-remove-photo')return;
  const form=e.target.closest('#entryForm');
+ form.elements.pending_receipt_photo.value='';
  form.elements.receipt_intake_id.value='';
  $('se-photo').value='';
  showSitePhotoState(form);
