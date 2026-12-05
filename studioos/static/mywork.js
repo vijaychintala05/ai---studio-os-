@@ -327,7 +327,9 @@ async function mwOpenDetail(itemId) {
 
     const footBtns = [];
     if (it.source?.screen) {
-      footBtns.push(`<button type="button" class="btn btn-primary btn-sm" data-mw-source-screen="${esc(it.source.screen)}" data-mw-source-project="${it.project_id ? Number(it.project_id) : ''}" data-mw-source-tab="${esc(it.source.tab || '')}">Open record</button>`);
+      const taskId = it.source.entity_type === 'task' ? Number(it.source.entity_id) : 0;
+      const taskAttr = taskId ? ` data-mw-source-task="${taskId}"` : '';
+      footBtns.push(`<button type="button" class="btn btn-primary btn-sm" data-mw-source-screen="${esc(it.source.screen)}" data-mw-source-project="${it.project_id ? Number(it.project_id) : ''}" data-mw-source-tab="${esc(it.source.tab || '')}"${taskAttr}>Open record</button>`);
     }
     if (it.work_type === 'task' && it.status !== 'done' && it.source?.entity_id) {
       footBtns.push(`<button type="button" class="btn btn-secondary btn-sm" data-mw-timer="${Number(it.source.entity_id)}">Start timer</button>`);
@@ -435,7 +437,9 @@ document.addEventListener('click', async e => {
     const screen = srcBtn.dataset.mwSourceScreen;
     const pid = Number(srcBtn.dataset.mwSourceProject);
     const tab = srcBtn.dataset.mwSourceTab || '';
-    if (screen === 'projects' && pid) {
+    if (srcBtn.dataset.mwSourceTask) {
+      await openTaskDetailDrawer(srcBtn.dataset.mwSourceTask);
+    } else if (screen === 'projects' && pid) {
       openProject(pid, tab || undefined);
     } else {
       switchView(screen);
