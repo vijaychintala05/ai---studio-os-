@@ -325,6 +325,16 @@ def _may(user, key: str) -> bool:
     return action['roles'] is None or user.role in action['roles']
 
 
+def _task_links(rows) -> list[dict]:
+    """Defect 44: each task in a list opens its own record (the chat 'Source' button)."""
+    out = []
+    for t in rows[:10]:
+        if t.get('id') and t.get('project_id'):
+            out.append({'kind': 'source', 'record_kind': 'task', 'id': t['id'], 'project_id': t['project_id'],
+                        'label': (t.get('title') or 'Task')[:40]})
+    return out
+
+
 def _reply(text: str, links: list[dict] | None = None, questions: list[str] | None = None) -> dict:
     res = {'text': text, 'links': links or []}
     if questions:
@@ -539,12 +549,12 @@ def _work_hub(db, user, message: str) -> dict:
         if not rows:
             return _reply('Nothing is due today or overdue.', [link])
         lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]
-        return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due today or overdue:\n' + '\n'.join(lines), [link])
+        return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due today or overdue:\n' + '\n'.join(lines), _task_links(rows) or [link])
     rows = W.list_filtered_tasks(7, user, db)['tasks']
     if not rows:
         return _reply('No task is due in the next 7 days.', [link])
     lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]
-    return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due in the next 7 days:\n' + '\n'.join(lines), [link])
+    return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due in the next 7 days:\n' + '\n'.join(lines), _task_links(rows) or [link])
 
 
 def _remind(db, user, match) -> dict:
