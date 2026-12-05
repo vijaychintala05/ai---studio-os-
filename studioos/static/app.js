@@ -58,7 +58,8 @@ async function refresh(){
  render();
  await restoreTyping();
 }
-function notify(message,error=false){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
+function notify(message,error=false){if(!message||!state.user)return;if([...document.querySelectorAll('.toast span')].some(s=>s.textContent===plainChangeCopy(message)))return;   // screen fix 13: never show the same message twice
+const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
  $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
 const TYPING_KEY='studioos-kept-typing';

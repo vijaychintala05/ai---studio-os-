@@ -663,3 +663,5 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .cx-hreads{font-size:13px;margin:4px 0 10px;color:var(--muted,#555)}
 /* Section E, defect 54: 40px touch targets for copy and feedback */
 .cx-copy-btn{min-height:40px;min-width:40px}
+/* Screen fix 12: links that are easy to tap */
+.cx-link{min-height:40px;display:inline-flex;align-items:center}
