@@ -2360,6 +2360,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 return _preview_reply(db,session,graph_card.summary(db,user,item),item=item)
             return _draft_record(db,session,user,original,built)
     # v0.9.2 (audit N-03): "Tiling at Mehta Villa is 60% done" updates the actual task.
+    due=DUE_CHANGE.match(msg)
+    if due:return _task_due_change(db,session,user,original,due)
     if not (session.pending or _open_draft(db,session)):
         progressed=_task_progress(db,session,user,original,msg)
         if progressed:return progressed
@@ -2690,6 +2692,28 @@ def _mark_task_done(db,session,user,original,name):
     item.flags=[f for f in (item.flags or []) if 'Offline interpreter' not in f]
     item.field_evidence={**(item.field_evidence or {}),'status':{'marker':'sourced','source_words':'done'},
                          'title':{'marker':'sourced','source_words':name[:200]}}
+    db.commit()
+    return _preview_reply(db,session,'Draft preview ready. No business record was saved.',item=item)
+
+DUE_CHANGE=re.compile(r'^\s*(?:please\s+)?change the due date of task\s*#(?P<id>\d{1,18})\s+to\s+(?P<when>.+?)\s*[.!]?\s*$',re.I)
+
+def _task_due_change(db,session,user,original,match):
+    """J9: the words the 'Change date' button puts in the box. Drafts the new date; nothing is saved."""
+    from .chart_of_accounts import local_today
+    from .chat_forms import parse_date
+    t=db.get(Task,int(match.group('id')))
+    if (user.role=='viewer' or not t or t.deleted_at or t.status in CLOSED_TASK_STATUSES or not t.project_id
+            or not can_access_task(db,user,t)):
+        return _preview_reply(db,session,'That open task is not available to you. Nothing changed.')
+    when=parse_date(match.group('when'),local_today())
+    if not when:return _preview_reply(db,session,'I could not read that date. Try 20 December 2027. Nothing changed.')
+    details={'id':t.id,'title':t.title,'project':db.get(Project,t.project_id).name,'due_date':when}
+    try:
+        check_proposal_access(db,user,'update_task',details)
+        ticket,item=add_proposal(db,session,'update_task',details,original.id,provider='rules')
+    except ValueError as error:
+        db.rollback();raise HTTPException(422,str(error))
+    item.flags=[f for f in (item.flags or []) if 'Offline interpreter' not in f]
     db.commit()
     return _preview_reply(db,session,'Draft preview ready. No business record was saved.',item=item)
 

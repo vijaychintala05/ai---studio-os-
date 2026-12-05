@@ -14,7 +14,7 @@ Money is whole paise.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -23,6 +23,7 @@ from .access import can_access_project, visible_project_ids
 from .bookkeeping_share import _rs, compose_message, share_block
 from .chart_of_accounts import local_today
 from .db import (
+    ApprovalTicket, ApprovalTicketItem,
     AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder,
     FinanceReversal, GLAccount, Party, SalesCreditNote, SalesInvoice, SalesQuote, SalesReceipt,
 )
@@ -335,6 +336,41 @@ def _task_links(rows) -> list[dict]:
     return out
 
 
+def _date_buttons(user, rows) -> list[dict]:
+    """J9: each puts the sentence in the message box for the person to finish; sending it drafts the change."""
+    if user.role == 'viewer':
+        return []
+    return [{'kind': 'say', 'text': f"Change the due date of task #{t['id']} to ", 'label': f"Change date: {(t.get('title') or 'Task')[:30]}"}
+            for t in rows[:5] if t.get('id') and t.get('project_id')]
+
+
+RECAP = re.compile(r'^\s*(?:please\s+)?(?:(?:give|show)(?: me)?\s+)?(?:(?:a|an|the|my)\s+)?(?:(?:end[- ]of[- ]day|daily)\s+)?(?:recap|wrap[- ]?up)(?:\s+(?:of\s+)?(?:my\s+day|today))?\s*[.?!]?\s*$', re.I)
+
+
+def _recap(db, user) -> dict:
+    """J10: this person's own requests only: what was saved today and what is still waiting."""
+    from .chat_ux import ITEM_TITLES
+    rows = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id,
+                                                    ApprovalTicket.status.notin_(('rejected', 'reversed'))).order_by(ApprovalTicket.id)).all()
+    today, saved, waiting = local_today(), [], []
+    for ticket in rows:
+        items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket.id)
+                           .order_by(ApprovalTicketItem.id)).all()
+        names = [f"{ITEM_TITLES.get(i.item_type, 'Change')}: {d.get('name') or d.get('title') or d.get('note') or ticket.summary}"[:80]
+                 for i in items if i.status != 'rejected' for d in [i.after_data or {}]]
+        if ticket.status == 'committed':
+            done = ticket.committed_at
+            if done and done.replace(tzinfo=done.tzinfo or timezone.utc).astimezone().date() == today:
+                saved += names[:1]
+        elif any(i.status in ('pending', 'approved', 'returned') for i in items):
+            waiting += names[:1]
+    lines = [f'Saved today: {len(saved)}' if saved else 'Nothing was saved today.']
+    lines += [f'- {name}' for name in saved[:10]]
+    lines.append(f'Still waiting: {len(waiting)}' if waiting else 'Nothing of yours is waiting.')
+    lines += [f'- {name}' for name in waiting[:10]]
+    return _reply('\n'.join(lines))
+
+
 def _reply(text: str, links: list[dict] | None = None, questions: list[str] | None = None) -> dict:
     res = {'text': text, 'links': links or []}
     if questions:
@@ -498,7 +534,7 @@ def _overdue(db, user) -> dict:
     from .sales_receipts import invoice_outstanding
     today = local_today().isoformat()
     gone = set(db.scalars(select(FinanceReversal.original_journal_id)))
-    lines, total = [], 0
+    lines, total, buttons = [], 0, []
     for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.due_date < today).order_by(SalesInvoice.due_date)):
         if inv.journal_id in gone:
             continue
@@ -508,12 +544,14 @@ def _overdue(db, user) -> dict:
         client = db.get(Party, inv.client_id)
         late = (date.fromisoformat(today) - date.fromisoformat(inv.due_date)).days
         total += owed
+        if len(buttons) < 5:
+            buttons.append({'kind': 'say', 'text': f'remind invoice {inv.invoice_number}', 'label': f'Remind: {inv.invoice_number}', 'send': True})
         if len(lines) < 10:
             lines.append(f'- {inv.invoice_number} ({client.name if client else "client"}): {_rs(owed)} owed, {late} day{"" if late == 1 else "s"} late')
     if not lines:
         return _reply('No client invoice is overdue.')
     return _reply('Overdue invoices:\n' + '\n'.join(lines) + f'\nTotal still owed on overdue invoices: {_rs(total)}. '
-                  'Say "remind invoice <number>" for a ready message.')
+                  'Say "remind invoice <number>" for a ready message.', buttons)
 
 
 def _work_hub(db, user, message: str) -> dict:
@@ -549,7 +587,7 @@ def _work_hub(db, user, message: str) -> dict:
         if not rows:
             return _reply('Nothing is due today or overdue.', [link])
         lines = [f"- {t['title']} ({t['project_name']}) - {t['assignee'] or 'unassigned'}, due {t['due_date']}" for t in rows[:10]]
-        return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due today or overdue:\n' + '\n'.join(lines), _task_links(rows) or [link])
+        return _reply(f'{len(rows)} task{"" if len(rows) == 1 else "s"} due today or overdue:\n' + '\n'.join(lines), (_task_links(rows) + _date_buttons(user, rows)) or [link])
     rows = W.list_filtered_tasks(7, user, db)['tasks']
     if not rows:
         return _reply('No task is due in the next 7 days.', [link])
@@ -1019,6 +1057,8 @@ def chat_action_reply(db, user, message: str, source_id: int):
     m = FIND_AMOUNT.match(msg)
     if m:
         return _find_amount(db, user, m)
+    if RECAP.match(msg):
+        return _recap(db, user)
     if WORK_Q.match(msg):
         return _work_hub(db, user, msg)
     if OVERDUE.search(msg) and re.match(r'^\s*(?:please\s+)?(?:show|list|which|what|who|any|are there|give)\b', msg, re.I):

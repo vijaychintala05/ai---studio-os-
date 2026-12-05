@@ -447,6 +447,7 @@ function cxLinks(links) {
         && Number.isSafeInteger(l.id) && l.id > 0 && Number.isSafeInteger(l.project_id) && l.project_id > 0) {
       return `<button type="button" class="btn btn-secondary btn-sm" data-action="cx-source" data-kind="${l.record_kind}" data-id="${l.id}" data-project="${l.project_id}">Source: ${label}</button>`;
     }
+    if (l.kind === 'say' && typeof l.text === 'string') return `<button type="button" class="btn btn-secondary btn-sm" data-action="cx-say" data-text="${esc(l.text)}"${l.send === true ? ' data-send="1"' : ''}>${label}</button>`;
     if (l.kind === 'screen' && /^[a-z]+$/.test(l.view || '')) return `<button type="button" class="btn btn-secondary btn-sm" data-view="${esc(l.view)}">${label}</button>`;
     if (l.kind === 'copy' && ['bill', 'invoice'].includes(l.what) && Number.isInteger(l.id)) return `<button type="button" class="btn btn-secondary btn-sm" data-dp-chat-copy="${esc(l.what)}" data-dp-id="${Number(l.id)}">${label}</button>`;
     if (l.kind === 'pdf' && /^\/api\/[A-Za-z0-9\/._?=&-]+$/.test(l.href || '')) return `<a class="btn btn-secondary btn-sm" href="${esc(l.href)}" target="_blank" rel="noopener">${label}</a>`;
@@ -1558,6 +1559,12 @@ document.addEventListener('click', async e => {
         render(); refresh();
         notify('Draft restored.');
       } catch (err) { b.disabled = false; notify(err.message, true); }
+      return;
+    }
+    if (a === 'cx-say') {
+      if (b.dataset.send) { sendChat(b.dataset.text); return; }
+      const box = $('chatInput');
+      if (box) { box.value = state.draftText = b.dataset.text; box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
       return;
     }
     if (a === 'cx-answer') {
