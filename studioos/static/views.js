@@ -266,10 +266,11 @@ sendChat = async function (content, retryFiles = null, replaceIndex = -1, revisi
   try { kind = (await vApi('/api/views/classify', {message: text})).kind; } catch (e) { kind = 'entry'; }
   finally { state.thinking = false; }
   if (kind !== 'entry' && typeof cxLooksLikeEdit === 'function' && cxLooksLikeEdit(text)) kind = 'entry';   // an edit of the open draft
-  if (kind === 'entry') return _vSend(content);
+  // Section A: an unclear message goes to the chat, which answers it plainly and saves it. The old "Is this a question…"
+  // card is gone, so greetings, thanks and short answers no longer get a stock question.
+  if (kind !== 'question') return _vSend(content);
   state.draftText = '';
   state.messages.push({role: 'user', reply: text});
-  if (kind === 'unsure') { state.messages.push({role: 'assistant', whichKind: text}); render(); return; }
   state.thinking = true; render();
   let answered = false;
   try { answered = await vChatQuestion(text); } catch (e) { answered = false; }

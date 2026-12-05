@@ -190,7 +190,8 @@ def run():
         c['chat: an entry goes to the usual drafts'] = any(u == '/api/chat' for m, u, d in SENT)
         page.evaluate("()=>sendChat('issues')")
         page.wait_for_timeout(400)
-        c['chat: unsure -> asks question or entry'] = page.get_by_text('Is this a question about your records').count() == 1
+        # Section A: the stock "Is this a question…" card is gone; an unclear message goes to the chat instead.
+        c['chat: unsure -> no stock question card'] = page.get_by_text('Is this a question about your records').count() == 0
         page.locator('[data-v-chat="question"]').click()
         page.wait_for_timeout(500)
         c['chat: chosen as a question -> answered'] = page.locator('.v-chat-answer').count() == 2
