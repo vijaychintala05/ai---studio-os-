@@ -166,6 +166,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Posted sales invoice not found.')
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
             raise ValueError('This sales invoice has already been reversed.')
+        from .sales_receipts import invoice_outstanding
+        if invoice_outstanding(db, inv) < inv.total_paise:
+            raise ValueError('Reverse all receipts, advance allocations, and credit notes on this invoice before reversing it.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')

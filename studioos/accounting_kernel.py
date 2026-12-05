@@ -418,7 +418,14 @@ def _bank_movement(db:Session,bank_id:int,journal_id:int):
 
 
 def _reconciled(db:Session,journal_id:int):
-    return bool(db.scalar(select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.journal_id==journal_id)))
+    from .db import FinanceBankUnreconcile
+    unmatched = select(FinanceBankUnreconcile.id).where(
+        FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
+    ).exists()
+    return bool(db.scalar(select(FinanceBankReconciliation.id).where(
+        FinanceBankReconciliation.journal_id == journal_id,
+        ~unmatched,
+    )))
 
 
 def _statement_evidence_hash(doc:Document):
@@ -968,7 +975,7 @@ def _reverse_posted(db:Session,original_id:int,reason:str,ticket_id:int):
     original=db.scalar(select(GLJournal).where(GLJournal.id==original_id).with_for_update())
     if not original or original.status!='posted' or _is_reversed(db,original.id):
         raise ValueError('Original journal missing or already reversed')
-    _check_open(db,original.entity_id)
+    _check_open(db,original.entity_id,document_date=original.entry_date)
     lines=db.scalars(select(GLLine).where(GLLine.journal_id==original.id).order_by(GLLine.id)).all()
     if len(lines)<2 or sum(l.amount_paise for l in lines if l.side=='debit')!=sum(l.amount_paise for l in lines if l.side=='credit'):
         raise ValueError('Original journal does not meet balancing invariant')
