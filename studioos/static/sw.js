@@ -13,6 +13,15 @@ self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('studioos-shell-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
+self.addEventListener('message', event => {
+  if (event.data && event.data.type === 'SW_KILL') {
+    event.waitUntil(
+      caches.keys().then(keys => Promise.all(keys.map(k => caches.delete(k))))
+        .then(() => self.registration.unregister())
+    );
+  }
+});
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);

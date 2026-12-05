@@ -75,6 +75,7 @@ def staff_inbox(project_id: int, limit: int = 30, user=Depends(permit(*PROPOSERS
 
 @router.post('/api/portal/{project_id}/inbox/seen')
 def staff_inbox_seen(project_id: int, user=Depends(permit(*PROPOSERS)), db=Depends(get_db)):
+    from sqlalchemy.exc import IntegrityError
     from .db import now
     _project(db, user, project_id)
     top = db.scalar(select(func.max(PortalActivity.id)).where(PortalActivity.project_id == project_id)) or 0
@@ -83,7 +84,14 @@ def staff_inbox_seen(project_id: int, user=Depends(permit(*PROPOSERS)), db=Depen
         db.add(PortalActivityRead(user_id=user.id, project_id=project_id, last_seen_id=top))
     elif top > row.last_seen_id:
         row.last_seen_id, row.updated_at = top, now()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        row = db.get(PortalActivityRead, (user.id, project_id))
+        if row and top > row.last_seen_id:
+            row.last_seen_id, row.updated_at = top, now()
+            db.commit()
     return {'ok': True, 'last_seen_id': top}
 
 

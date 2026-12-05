@@ -203,9 +203,11 @@ def email_poll(user: User = Depends(permit('admin')), db: Session = Depends(_db)
         raise HTTPException(422, 'The mailbox is not set up (STUDIOOS_IMAP_HOST, _USER, _PASSWORD on the server)')
     try:
         made = W.email_poll(db, box)
+        db.commit()
     except Exception:
+        db.rollback()
         raise HTTPException(502, 'The mailbox could not be read')
-    db.commit()
+    box.mark_seen()
     return {'received': len(made)}
 
 

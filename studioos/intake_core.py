@@ -567,13 +567,32 @@ class ImapMailbox:
             raise IntakeError('The mailbox is not set up')
         import ssl
 
+        self._pending_uids = []
         with imaplib.IMAP4_SSL(self.host, ssl_context=ssl.create_default_context(), timeout=30) as m:
             m.login(self.user, self.password)
             m.select(self.folder)
-            _, ids = m.search(None, 'UNSEEN')
+            _, ids = m.uid('SEARCH', None, 'UNSEEN')
             out = []
-            for i in (ids[0].split() if ids and ids[0] else [])[:limit]:
-                _, parts = m.fetch(i, '(BODY.PEEK[])')
+            for uid in (ids[0].split() if ids and ids[0] else [])[:limit]:
+                _, parts = m.uid('FETCH', uid, '(BODY.PEEK[])')
                 if parts and isinstance(parts[0], tuple):
                     out.append(parts[0][1])
+                    self._pending_uids.append(uid)
             return out
+
+    def mark_seen(self, uids=None) -> None:
+        """Mark fetched messages \\Seen ONLY after the database commit succeeds."""
+        import imaplib
+        import ssl
+        targets = list(self._pending_uids if uids is None else uids)
+        if not targets or not self.configured():
+            return
+        try:
+            with imaplib.IMAP4_SSL(self.host, ssl_context=ssl.create_default_context(), timeout=30) as m:
+                m.login(self.user, self.password)
+                m.select(self.folder)
+                for uid in targets:
+                    m.uid('STORE', uid, '+FLAGS', '\\Seen')
+            self._pending_uids = []
+        except Exception:
+            pass

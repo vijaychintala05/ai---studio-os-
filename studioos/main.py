@@ -398,7 +398,12 @@ async def secure_api(request:Request, call_next):
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
     if response is None:
-        response=await call_next(request)
+        try:
+            response=await call_next(request)
+        except Exception:
+            import logging
+            logging.getLogger('studioos').exception('Unhandled error on %s %s', request.method, request.url.path)
+            response=JSONResponse(status_code=500,content={'detail':'Internal server error'})
     if request.url.path.startswith(('/api/','/portal-api/')):
         response.headers['Cache-Control']='no-store'
     response.headers['X-Content-Type-Options']='nosniff'

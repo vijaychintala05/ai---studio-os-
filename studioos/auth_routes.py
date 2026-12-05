@@ -131,17 +131,20 @@ def login(v:LoginIn, request:Request, response:Response):
     if passwordless():raise HTTPException(403,PASSWORDS_OFF)
     key=v.username.casefold()[:120];ip=client_ip(request)
     with SessionLocal() as db:
-        db.execute(delete(LoginAttempt).where(LoginAttempt.created_at<now()-timedelta(days=1)));db.commit()
         if (_recent_failures(db,'user',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6) or
             _recent_failures(db,'ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30)):
             raise HTTPException(429,f'Too many failed sign-ins. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
-        user=db.scalar(select(User).where(User.username==v.username,User.active.is_(True)).with_for_update())
-        # Always run a full password hash, including for unknown or disabled users,
-        # so response time does not reveal which usernames exist.
+        db.execute(delete(LoginAttempt).where(LoginAttempt.created_at<now()-timedelta(days=1)));db.commit()
+        user=db.scalar(select(User).where(User.username==v.username,User.active.is_(True)))
+        # Always run a full password hash BEFORE taking a row lock, including for unknown/disabled users,
+        # so response time does not reveal usernames and PBKDF2 CPU does not hold a DB row lock.
         if not user:
             _main().dummy_password_check(v.password)
         if not user or not password_ok(v.password,user.password_hash):
             _record_failure(db,key,ip)
+            raise HTTPException(401,'Invalid username or password')
+        user=db.scalar(select(User).where(User.id==user.id,User.active.is_(True)).with_for_update())
+        if not user:
             raise HTTPException(401,'Invalid username or password')
         if user.totp_enabled:
             if not v.otp.strip():
