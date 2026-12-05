@@ -2115,6 +2115,8 @@ def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user),
 
 
 def _complete_chat_turn(v, user, db, *, stream=None):
+    if stream is not None:
+        stream.step('Reading the attached file' if v.attachment_ids else 'Reading your message')
     reply=enrich_chat_reply(db,user,_chat_turn(v,user,db,stream=stream))
     if isinstance(reply,dict) and not reply.get('preview') and not reply.get('ask') and not reply.get('holding_item') and not reply.get('build_request'):
         from .projectchat import team_chat_offer   # only an offer: the person decides whether anything is posted
@@ -2577,6 +2579,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if extracted.get('flags'):response['flags']=extracted['flags']
         return response
     definitions=extracted.get('items') or [{'intent':intent,'data':data}]
+    if stream is not None:
+        stream.step('Preparing the draft')
     # Section B, defect 23: a task with no name is not drafted at all; the chat asks for it first.
     untitled = next((p for p in definitions if p.get('intent', intent) == 'create_task'
                      and not str((p.get('data') or {}).get('title') or '').strip()), None)
@@ -2983,6 +2987,8 @@ def chat_card(db,user,ticket):
     deciders={item.get('decided_by') for item in card['items'] if item.get('decided_by')}
     card['saved_at']=ticket.committed_at.isoformat() if ticket.committed_at else None
     card['saved_by_you']=user.id in deciders
+    approver=db.get(User,next(iter(deciders))) if deciders else None
+    card['saved_by']=(approver.display_name or approver.username) if approver else None
     for item in card['items']:
         if item['item_type'] in coa.NEW_ITEM_TYPES:
             item['ticket_id']=ticket.id

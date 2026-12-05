@@ -11,7 +11,8 @@ def _read(*parts):
 def test_saved_card_shows_one_line_with_who_and_when():
     js = _read('static', 'chat.js')
     assert 'cx-saved-line' in js
-    assert "card.saved_by_you ? 'by you' : 'by a teammate'" in js
+    # Polish P4: the line names who approved it, not only "a teammate"
+    assert "Approved by ${card.saved_by_you ? 'you' : esc(card.saved_by || 'a teammate')}" in js
 
 
 def test_server_sends_saved_time_and_whether_you_saved_it():

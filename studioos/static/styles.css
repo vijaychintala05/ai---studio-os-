@@ -686,3 +686,51 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .cx-hgroup{text-transform:none;letter-spacing:0}
 
 @media (max-width:740px){.sidebar:not(.open){box-shadow:none}}
+
+/* Section I: chat polish. The draft card is a voucher; everything around it stays quiet. */
+.cx-scroll>*,.cx-composer>*{max-width:680px;margin-left:auto;margin-right:auto;width:100%}
+.cx-card{border-radius:8px;border-left:4px solid var(--kind-material);box-shadow:none}
+.cx-card.is-draft{box-shadow:0 10px 28px rgba(0,0,0,.14)}
+.cx-card.cx-kind-money{border-left-color:var(--kind-money)}
+.cx-card.cx-kind-task{border-left-color:var(--kind-task)}
+.cx-card.cx-kind-site{border-left-color:var(--kind-site)}
+.cx-card.cx-kind-design{border-left-color:var(--kind-design)}
+.cx-lead{font-size:20px;font-weight:600;line-height:1.25;margin:0 0 6px;overflow-wrap:anywhere}
+.cx-lead.money{font-size:32px;font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.cx-card .cx-fields{gap:0}
+.cx-card .cx-field{background:transparent;border:0;border-bottom:1px dashed var(--line);border-radius:0;padding-left:0;padding-right:0}
+.cx-card .cx-field.m-missing{background:var(--warn-bg);border-bottom:1px solid var(--warn-edge);padding:8px;border-radius:4px}
+.cx-card .cx-f-value{text-align:right;font-variant-numeric:tabular-nums}
+.cx-card input,.cx-card select,.cx-card textarea{border-radius:4px}
+.cx-saved-line{background:var(--ok-bg);color:var(--ok);border-radius:8px;padding:8px 12px;font-weight:600;font-size:14px;margin-bottom:8px;transition:opacity .2s}
+.cx-figures dd,.cx-card td.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--font-mono)}
+.cx-meta .cx-time{opacity:.75}
+@media (hover:hover){.cx-msg.ai .cx-copy-btn{opacity:0}.cx-msg.ai:hover .cx-copy-btn,.cx-msg.ai:focus-within .cx-copy-btn,.cx-msg.ai .cx-copy-btn[aria-pressed="true"]{opacity:1}}
+.cx-msg.me+.cx-msg.ai .cx-meta .cx-time{display:none}
+.cx-five{display:inline-flex;gap:2px}
+.cx-five i{width:4px;height:4px;border-radius:50%;background:var(--kind-design)}
+.cx-five i:nth-child(2){background:var(--kind-material)}.cx-five i:nth-child(3){background:var(--kind-money)}
+.cx-five i:nth-child(4){background:var(--kind-site)}.cx-five i:nth-child(5){background:var(--kind-task)}
+.cx-msg.thinking .cx-five i{animation:cx-turn 1.2s infinite}
+.cx-msg.thinking .cx-five i:nth-child(2){animation-delay:.15s}.cx-msg.thinking .cx-five i:nth-child(3){animation-delay:.3s}
+.cx-msg.thinking .cx-five i:nth-child(4){animation-delay:.45s}.cx-msg.thinking .cx-five i:nth-child(5){animation-delay:.6s}
+@keyframes cx-turn{0%,60%,100%{opacity:.35}30%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.cx-msg.thinking .cx-five i{animation:none}.cx-saved-line{transition:none}}
+.cx-today{list-style:none;margin:12px 0;padding:0;width:100%;text-align:left}
+.cx-today li{border-left:3px solid var(--kind-task);border-bottom:1px solid var(--line)}
+.cx-today li.cx-kind-money{border-left-color:var(--kind-money)}.cx-today li.cx-kind-site{border-left-color:var(--kind-site)}
+.cx-today button{display:grid;width:100%;min-height:44px;text-align:left;background:transparent;border:0;padding:8px 12px;font:inherit;color:var(--ink);cursor:pointer}
+.cx-today small{color:var(--muted)}
+.cx-three .cx-chip{display:inline-flex;align-items:center;gap:6px}
+.cx-att-name small{display:block;color:var(--muted)}
+.cx-mentions:empty{display:none}
+.cx-photo-view{border:0;border-radius:8px;padding:12px;max-width:100vw;max-height:100vh;background:var(--card)}
+.cx-photo-view img{display:block;max-width:92vw;max-height:82vh;margin-top:8px}
+.cx-card .approval-files img{max-width:100%;max-height:220px;border-radius:8px}
+@media (max-width:599px){
+  .cx-bar-away .cx-bar{display:none}
+  .cx-card.is-draft>.cx-actions{position:sticky;bottom:0;background:var(--card);padding:8px 0;z-index:2}
+}
+
+/* P10: chat uses the one font that ships with the app, so every device shows the same */
+.cx-scroll,.cx-composer{font-family:Mukta,system-ui,sans-serif}

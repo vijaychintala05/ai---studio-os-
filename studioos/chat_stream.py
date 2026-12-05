@@ -27,6 +27,11 @@ class ChatStream:
         if self.stopped.is_set():
             raise ChatStopped('Chat reply stopped before it finished')
 
+    def step(self, text):
+        """Tell the screen which real step has started (one event shape: {'text': ...})."""
+        self.check()
+        anyio.from_thread.run(self.send.send, ('step', {'text': text}))
+
     def stop(self):
         self.stopped.set()
         if self.provider_scope is not None:

@@ -8,13 +8,13 @@
 Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false});
 
 const CX_SAMPLES = [
-  {label: 'Log an expense', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
-  {label: 'Add a task', fill: 'Add task: ', roles: ['admin', 'manager', 'architect']},
-  {label: 'Personal task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
-  {label: 'Site update', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
-  {label: 'Show all projects', send: 'Show all projects', roles: ['viewer']},
-  {label: "What's pending?", send: 'Show pending tasks'},
-  {label: 'Budget summary', send: 'Show the budget summary', roles: ['admin', 'manager', 'accounts']},
+  {label: 'Log an expense', icon: 'payment', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
+  {label: 'Add a task', icon: 'task', fill: 'Add task: ', roles: ['admin', 'manager', 'architect']},
+  {label: 'Personal task', icon: 'task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
+  {label: 'Site update', icon: 'visit', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
+  {label: 'Show all projects', icon: 'projects', send: 'Show all projects', roles: ['viewer']},
+  {label: "What's pending?", icon: 'overdue', send: 'Show pending tasks'},
+  {label: 'Budget summary', icon: 'books', send: 'Show the budget summary', roles: ['admin', 'manager', 'accounts']},
 ];
 function cxSamplesForRole() {
   const role = state.user?.role;
@@ -222,16 +222,37 @@ function cxAlerts() {
   </aside>`;
 }
 
+const CX_MARK = '<span class="cx-five" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
+
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">✦</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
     <p>${isViewer ? 'Ask about the projects and tasks you can see. Your role has read-only access.' : "Tell me what happened, ask about a project, or attach a bill or photo. I'll draft it; nothing is saved until it's approved."}</p>
     ${cxReminders()}
-    <div class="cx-chips">${cxSamplesForRole().map(s => `<button class="cx-chip" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}">${esc(s.label)}</button>`).join('')}</div></div>`;
+    ${cxTodayHtml()}
+    <div class="cx-chips cx-three">${cxSamplesForRole().slice(0, 3).map(s => `<button class="cx-chip" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}">${typeof icon === 'function' ? icon(s.icon, 20) : ''}<span>${esc(s.label)}</span></button>`).join('')}</div></div>`;
 }
 function cxThinking() {
   const label = state.thinkingText || 'Thinking…';
-  return `<div class="cx-msg ai"><div class="cx-avatar">✦</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div><div class="cx-text" id="cxStreamText" aria-live="off" hidden></div></div></div>`;
+  return `<div class="cx-msg ai thinking"><div class="cx-avatar">${CX_MARK}</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div><div class="cx-text" id="cxStreamText" aria-live="off" hidden></div></div></div>`;
+}
+
+// P13: what needs attention today, from the same reader the My work screen uses (it only returns what this person may see)
+function cxTodayHtml() {
+  if (state.user?.role === 'viewer') return '';
+  if (state.cxTodayFor !== state.user?.id) { state.cxTodayFor = state.user?.id; state.cxToday = []; cxLoadToday(); }
+  if (!state.cxToday?.length) return '';
+  return `<ul class="cx-today">${state.cxToday.map(item => `<li class="cx-kind-${cxKindOf(item.work_type === 'money_approval' ? 'cost' : item.work_type)}"><button type="button" data-view="mywork"><span>${esc(item.title)}</span><small>${esc([item.overdue ? 'Overdue' : '', item.project_name].filter(Boolean).join(', '))}</small></button></li>`).join('')}</ul>`;
+}
+async function cxLoadToday() {
+  const session = state.session;
+  try {
+    const [approvals, today] = await Promise.all(['approvals', 'today'].map(section => api('/api/mywork?section=' + section)));
+    if (session !== state.session) return;
+    const seen = new Set();
+    state.cxToday = [...(approvals.items || []), ...(today.items || [])].filter(item => !seen.has(item.id) && seen.add(item.id)).slice(0, 3);
+    if (state.cxToday.length && !state.messages.length && !state.thinking) render();
+  } catch (e) { state.cxToday = []; }
 }
 
 function cxReminders() {
@@ -278,7 +299,7 @@ function cxMessage(m, i, lastCardIndex) {
     ? `<div class="cx-chips cx-follow-ups" aria-label="Suggested questions">${m.suggestions.map((question, index) =>
       `<button type="button" class="cx-chip" data-action="cx-follow-up" data-i="${i}" data-j="${index}">${esc(question)}</button>`
     ).join('')}</div>` : '';
-  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"${i === state.messages.length - 1 ? ' aria-live="polite"' : ''}><div class="cx-avatar">✦</div><div class="cx-body">
+  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"${i === state.messages.length - 1 ? ' aria-live="polite"' : ''}><div class="cx-avatar">${CX_MARK}</div><div class="cx-body">
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
     <div class="cx-after" data-i="${i}">${choice}${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
 }
@@ -579,6 +600,22 @@ function cxMissingForm(card, asks) {
 
 const MARK_LABEL = {sourced: 'from your words', answered: 'you answered', edited: 'edited', guessed: 'AI guess, please check', missing: 'missing', invalid: 'check this'};
 const MARK_SYMBOL = {sourced: '✓', answered: '✓', edited: '✓', guessed: '?', missing: '!', invalid: '!'};
+// P3: the kind of record picks the colour on the card edge; the kind is also written in the card title
+function cxKindOf(type) {
+  const t = String(type || '');
+  if (/cost|payment|expense|bill|finance|sales|petty/.test(t)) return 'money';
+  if (/site|snag/.test(t)) return 'site';
+  if (/task/.test(t)) return 'task';
+  if (/project/.test(t)) return 'design';
+  return 'material';
+}
+// P1: the amount, or the name of the thing, in large type
+function cxLead(item) {
+  const fields = item.fields || [];
+  const field = ['amount_paise', 'title', 'name'].map(key => fields.find(f => f.key === key && f.marker !== 'missing')).find(Boolean);
+  return field ? `<p class="cx-lead${field.key === 'amount_paise' ? ' money' : ''}">${esc(field.display)}</p>` : '';
+}
+
 function cxCard(card, asks, review = null) {
   const reviewStatus = card.review_status || card.status;
   const saved = reviewStatus === 'committed', reversed = reviewStatus === 'reversed', rejected = reviewStatus === 'rejected';
@@ -601,10 +638,10 @@ function cxCard(card, asks, review = null) {
     const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !/date[_ ]interpretation[_ ]shown/i.test(fl) && !cxRedundantMissing(fl, item)).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
     const confirm = !saved && !reversed && item.status === 'pending' ? (item.needs_confirmation || []).map(c => `<label class="cx-confirm"><input type="checkbox" name="cx-confirm" value="${esc(c)}" data-ticket="${Number(card.id)}"> ${c === 'duplicate' ? "I checked this isn't already entered" : 'I checked this amount is correct'}</label>`).join('') : '';
     const status = item.status === 'approved' && !saved ? '<span class="tag good">Approved</span>' : '';
-    if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div><div class="cx-done-line">${esc(String(item.line || '').split(' · ').slice(1).join(' · '))}</div></div>`;
+    if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div>${cxLead(item)}<div class="cx-done-line">${esc(String(item.line || '').split(' · ').slice(1).join(' · '))}</div></div>`;
     const pendingCount = card.items.filter(x => x.status === 'pending').length;
     const notNow = !review && item.can_reject === true && item.status === 'pending' && pendingCount > 1 ? `<button class="cx-link cx-notnow" data-action="cx-reject-item" data-id="${Number(item.id)}">Reject</button>` : '';
-    return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${item.attachments?.length ? approvalFiles(item) : ''}${flags}${confirm}</div>`;
+    return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${cxLead(item)}${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${item.attachments?.length ? approvalFiles(item) : ''}${flags}${confirm}</div>`;
   }).join('');
   let actions;
   if (saved) actions = `<div class="cx-actions">${isAdmin() ? (card.undo_ticket_id ? `<span class="cx-state draft">Undo requested, waiting for approval · <a href="#" data-action="open-ticket" data-id="${Number(card.undo_ticket_id)}">Change request #${Number(card.undo_ticket_id)}</a></span>` : `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>`) : ''}<button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
@@ -618,7 +655,8 @@ function cxCard(card, asks, review = null) {
     const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
     actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>${card.items.every(item => item.item_type === 'reverse_saved_ticket') ? 'Approve undo' : 'Approve and save'}</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard draft</button>` : ''}<button class="btn btn-secondary" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
-  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Change request #${Number(card.id)}</span></div>${saved && card.saved_at ? `<div class="cx-saved-line muted">Saved ${card.saved_by_you ? 'by you' : 'by a teammate'}, ${new Date(card.saved_at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</div>` : ''}${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
+  const tone = saved ? ' saved' : (rejected || reversed ? ' closed' : ' is-draft');
+  return `<section class="cx-card${tone} cx-kind-${cxKindOf(card.items?.[0]?.item_type)}" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Change request #${Number(card.id)}</span></div>${saved && card.saved_at ? `<div class="cx-saved-line">Approved by ${card.saved_by_you ? 'you' : esc(card.saved_by || 'a teammate')}, ${esc(time(card.saved_at))}</div>` : ''}${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
 // v0.10.0: what a structured draft adds to the card: the double-entry lines, the steps
 // of a procedure, why each account was chosen, and anything still stopping it being saved.
@@ -684,6 +722,22 @@ function cxCountText(text) {
   return used >= 5000 ? 'Limit reached: 5,000 characters' : used >= 4500 ? `${5000 - used} characters left` : '';
 }
 
+function cxFileSize(bytes) {
+  if (!Number(bytes)) return '';
+  return bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+// P18: "@" offers the projects (and, where this role may list them, the people) this person already sees
+function cxMentionNames(text) {
+  const match = /(?:^|\s)@([^@\n]{0,30})$/.exec(String(text || ''));
+  if (!match) return [];
+  const typed = match[1].toLowerCase();
+  const names = [...(state.projects || []).map(p => p.name), ...(state.users || []).map(u => u.display_name)];
+  return [...new Set(names.filter(name => name && name.toLowerCase().includes(typed)))].slice(0, 6);
+}
+function cxMentionHtml(text) {
+  return cxMentionNames(text).map(name => `<button type="button" class="cx-chip" data-action="cx-mention" data-name="${esc(name)}">${esc(name)}</button>`).join('');
+}
+
 function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
@@ -692,20 +746,21 @@ function cxComposer() {
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
-        return `<span class="cx-att">${preview}<span class="cx-att-name">${esc(f.name)}</span><button type="button" data-action="cx-unattach" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`;
+        return `<span class="cx-att">${preview}<span class="cx-att-name">${esc(f.name)}<small>${cxFileSize((f.file || f).size)}</small></span><button type="button" data-action="cx-unattach" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`;
       }).join('')}<div class="cx-fine">We'll keep the file as it is.</div></div>`
     : '';
   return `<div class="cx-composer"${state.historyOpen ? ' inert' : ''}>
     ${attached}
     ${state.chatRevision ? '<div class="cx-scope-bar"><strong>Editing your last message</strong><button type="button" class="cx-link" data-action="cx-cancel-message-edit">Cancel</button></div>' : ''}
+    <div class="cx-chips cx-mentions" id="cxMentions" aria-label="Projects and people">${cxMentionHtml(state.draftText)}</div>
     <form class="cx-form" id="chatForm">
-      ${state.user?.role === 'viewer' || state.chatRevision ? '' : '<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">＋<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>'}
+      ${state.user?.role === 'viewer' || state.chatRevision ? '' : `<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">${typeof icon === 'function' ? icon('attach', 22) : '＋'}<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>`}
       <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" maxlength="5000">${esc(state.draftText || '')}</textarea>
       <span class="cx-count" id="cxCount" role="status">${cxCountText(state.draftText)}</span>
-      ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">🎤</button>` : ''}
+      ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">${typeof icon === 'function' ? icon('mic', 22) : '🎤'}</button>` : ''}
       ${state.chatController
         ? '<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">Stop</button>'
-        : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>↑</button>`}
+        : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>${typeof icon === 'function' ? icon('send', 20) : '↑'}</button>`}
     </form>
     ${serverVoice || speech ? `<div class="cx-voice">
       <label for="cxVoiceLanguage">Voice language hint</label>
@@ -1011,6 +1066,10 @@ async function cxStreamChat(body, controller, session) {
         let payload;
         try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { continue; }
         const event = evLine.trim();
+        if (event === 'event: step' && session === state.session) {
+          state.thinkingText = payload.text;
+          const label = document.querySelector('.cx-thinking-label'); if (label) label.textContent = payload.text;
+        }
         if (event === 'event: record_cards') cards = payload;
         if (event === 'event: result') return cards ? {...payload, record_cards: cards} : payload;
         if (event === 'event: error') throw new Error(plainRequestError(payload.status, payload.detail));
@@ -1383,6 +1442,14 @@ document.addEventListener('click', async e => {
       state.messages.splice(i - 1, 2);
       return sendChat(site ? 'Site photo' : '', [file], -1, null, b.dataset.use);
     }
+    if (a === 'cx-mention') {
+      const box = $('chatInput');
+      if (!box) return;
+      box.value = box.value.replace(/@[^@\n]{0,30}$/, b.dataset.name + ' ');
+      box.dispatchEvent(new Event('input', {bubbles: true}));
+      box.focus();
+      return;
+    }
     if (a === 'cx-follow-up') {
       const question = state.messages[Number(b.dataset.i)]?.suggestions?.[Number(b.dataset.j)];
       if (question) sendChat(question);
@@ -1617,6 +1684,7 @@ document.addEventListener('input', e => {
   } else if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
     const count = $('cxCount'); if (count) count.textContent = cxCountText(state.draftText);
+    const mentions = $('cxMentions'); if (mentions) mentions.innerHTML = cxMentionHtml(state.draftText);
     sizeInput();
     const sendBtn = $('chatSend');
     if (sendBtn) sendBtn.disabled = !cxCanSend();
@@ -1764,4 +1832,32 @@ document.addEventListener('click', e => {
   if (typeof isAdmin === 'function' && !isAdmin()) { notify('Ask the owner to set up the company first.', true); return; }
   switchView('ledger');
   document.querySelector('[data-u="setup-finance"]')?.click();
+}, true);
+
+// P21: tap a photo to see it full screen
+document.addEventListener('click', e => {
+  const link = e.target.closest('.cx-card .approval-files a');
+  const image = link?.querySelector('img');
+  if (!image) return;
+  e.preventDefault();
+  const view = document.createElement('dialog');
+  view.className = 'cx-photo-view';
+  const large = document.createElement('img');
+  large.src = link.getAttribute('href'); large.alt = image.alt;
+  const close = document.createElement('button');
+  close.type = 'button'; close.className = 'btn btn-secondary'; close.textContent = 'Close';
+  close.addEventListener('click', () => view.close());
+  view.addEventListener('close', () => view.remove());
+  view.append(close, large);
+  document.body.appendChild(view);
+  view.showModal();
+});
+// P22: scrolling down hides the chat's top bar on phones; scrolling up brings it back
+let cxLastScroll = 0;
+document.addEventListener('scroll', e => {
+  if (e.target?.id !== 'chatMessages') return;
+  const at = e.target.scrollTop;
+  if (Math.abs(at - cxLastScroll) < 12) return;
+  document.body.classList.toggle('cx-bar-away', at > cxLastScroll && at > 80);
+  cxLastScroll = at;
 }, true);
