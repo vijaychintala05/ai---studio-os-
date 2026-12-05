@@ -44,7 +44,8 @@ from .hooks import status as hook_status
 from .context_manager import maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
-                      log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
+                      log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint,
+                      can_direct_save_operational, has_blocking_flags)
 from . import record_types as rtypes
 from . import chart_of_accounts as coa
 from . import chain
@@ -230,6 +231,7 @@ class TaskIn(BaseModel):
     branch: str = ""
     custom: dict[str, str] = Field(default_factory=dict)
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
+    direct_save: bool = False
 
 
 class TaskUpdateIn(BaseModel):
@@ -260,6 +262,7 @@ class TaskUpdateIn(BaseModel):
     subtasks: list | None = None
     add_time_minutes: int | None = None
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
+    direct_save: bool = False
 
 
 class TaskControlsIn(BaseModel):
@@ -337,6 +340,7 @@ class SiteIn(BaseModel):
     project_id: int
     note: str = Field(min_length=2,max_length=10000)
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
+    direct_save: bool = False
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1,max_length=5000)
@@ -597,6 +601,38 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         if rem:
             res['budget_reminder'] = rem
     return res
+
+
+def _maybe_direct_save(db: Session, user: User, kind: str, drafted: dict, *, direct_save: bool, note: str) -> dict:
+    """When a human submits routine operational work from the UI with direct_save=True,
+    auto-approve and commit the ticket in the same request so it never clogs the Inbox.
+    Still flows through ApprovalTicket + _approve_and_save (full validation, DB guards, and audit chain)."""
+    if not direct_save or drafted.get('state') != 'pending':
+        return drafted
+    ticket_id = drafted.get('ticket_id')
+    item_id = drafted.get('item_id')
+    item = db.get(ApprovalTicketItem, item_id) if item_id else None
+    if not item or not can_direct_save_operational(db, user, kind, item):
+        return {**drafted, 'direct_saved': False}
+    db.info['direct_save_operational'] = True
+    try:
+        from .intake_documents import evidence_operation
+        with evidence_operation(db):
+            saved = _approve_and_save(ticket_id, ApproveSaveIn(note=note[:300]), user, db)
+        if not isinstance(saved, dict):
+            return {**drafted, 'direct_saved': False}
+        return {
+            **drafted,
+            'state': 'committed',
+            'changed': True,
+            'applied': True,
+            'direct_saved': True,
+            'committed_records': saved.get('committed_records', []),
+        }
+    except HTTPException:
+        return {**drafted, 'direct_saved': False}
+    finally:
+        db.info.pop('direct_save_operational', None)
 
 
 @app.get('/api/projects/form-options')
@@ -989,7 +1025,8 @@ def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect','s
         data.update(form_fields.details(v.model_dump(), form_fields.TASK_FIELDS))
         if v.custom:
             data['custom'] = v.custom
-        return _manual_draft(db, user, 'create_task', data, request_key=v.request_key)
+        drafted = _manual_draft(db, user, 'create_task', data, request_key=v.request_key)
+        return _maybe_direct_save(db, user, 'create_task', drafted, direct_save=v.direct_save, note='Saved directly from Tasks screen')
     except HTTPException:
         raise
     except ValueError as e: raise HTTPException(400,str(e))
@@ -1001,12 +1038,13 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
         raise HTTPException(404, 'Task not found')
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to edit this project task.')
-    patch = v.model_dump(exclude_unset=True, exclude={'request_key'})
+    patch = v.model_dump(exclude_unset=True, exclude={'request_key', 'direct_save'})
     if not patch:
         raise HTTPException(400, 'No changes provided')
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, **patch}
     try:
-        return _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
+        drafted = _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
+        return _maybe_direct_save(db, user, 'update_task', drafted, direct_save=v.direct_save, note='Updated directly from Tasks screen')
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -1244,7 +1282,8 @@ def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Se
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
     if not resolve_project(db,v.project_id): raise HTTPException(400,'Project not found')
     require_project_access(db,user,v.project_id)
-    return _manual_draft(db,user,'site_update',{'project':v.project_id,'note':v.note},request_key=v.request_key)
+    drafted = _manual_draft(db,user,'site_update',{'project':v.project_id,'note':v.note},request_key=v.request_key)
+    return _maybe_direct_save(db, user, 'site_update', drafted, direct_save=v.direct_save, note='Saved directly from Site reports screen')
 
 def _portfolio_snapshot(db):
     from .operating_totals import portfolio_totals,amounts
@@ -2134,6 +2173,13 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     # actually proposes something (add_proposal) or parks new information
     # (new_types.intake). Plain questions no longer fill the inbox with empty drafts.
     db.commit()
+    # Section A (CHAT_FIX_AND_HISTORY_PLAN.md): a greeting, thanks or a short answer gets a plain reply, saved with the
+    # message. It is never read as a record, and never answers a question the chat is waiting on.
+    from .chat_small_talk import reply_for as small_talk_reply
+    plain = small_talk_reply(v.message) if (not v.attachment_ids and not session.pending and regenerated is None
+                                              and v.project_id is None and v.active_task_id is None) else None
+    if plain is not None:
+        return _preview_reply(db, session, plain)
     if v.attachment_ids:
         db.info['chat_receipts'] = (original.id, v.attachment_ids)
     rule = form_fields.parse_rule_request(v.message)
@@ -3012,6 +3058,84 @@ class ApproveSaveIn(BaseModel):
     note: str = Field(default='',max_length=1000)
     confirmed: list[str] = Field(default_factory=list,max_length=5)
     review_fingerprints: dict[int, str] | None = None
+
+
+class BatchApproveIn(BaseModel):
+    ticket_ids: list[int] = Field(min_length=1, max_length=50)
+    note: str = Field(default='', max_length=500)
+
+
+@app.post('/api/tickets/batch-approve-and-save')
+def batch_approve_and_save(v: BatchApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Approve and save multiple clean, unflagged tickets in one action.
+    Any ticket with warning flags, post-draft edits, schema changes, two-person conflicts,
+    or limit/permission blocks is safely skipped and reported with a plain-English reason."""
+    from fastapi.responses import JSONResponse
+    from .intake_documents import evidence_operation
+
+    seen: set[int] = set()
+    ordered_ids: list[int] = []
+    for tid in v.ticket_ids:
+        if tid not in seen:
+            seen.add(tid)
+            ordered_ids.append(tid)
+
+    approved: list[dict] = []
+    skipped: list[dict] = []
+    note = v.note.strip() or 'Batch approved clean request'
+
+    for tid in ordered_ids:
+        ticket = db.get(ApprovalTicket, tid)
+        if not ticket:
+            skipped.append({'ticket_id': tid, 'reason': 'Request not found'})
+            continue
+        if ticket.status in ('committed', 'reversed', 'rejected'):
+            skipped.append({'ticket_id': tid, 'reason': 'Already decided'})
+            continue
+        items = db.scalars(
+            select(ApprovalTicketItem)
+            .where(ApprovalTicketItem.ticket_id == ticket.id)
+            .order_by(ApprovalTicketItem.id)
+        ).all()
+        pending = [i for i in items if i.status == 'pending']
+        if not pending:
+            skipped.append({'ticket_id': tid, 'reason': 'No pending items to approve'})
+            continue
+        if any(i.item_type == 'propose_data_type' for i in pending):
+            skipped.append({'ticket_id': tid, 'reason': 'New record type designs require individual review'})
+            continue
+        if any(has_blocking_flags(i) for i in pending):
+            skipped.append({'ticket_id': tid, 'reason': 'Flagged for individual review (check duplicate or amount)'})
+            continue
+        if any(i.last_edited_by is not None for i in pending):
+            skipped.append({'ticket_id': tid, 'reason': 'Edited after drafting — review individually'})
+            continue
+        try:
+            with evidence_operation(db):
+                res = _approve_and_save(tid, ApproveSaveIn(confirmed=[], note=note), user, db)
+            if isinstance(res, JSONResponse):
+                db.rollback()
+                try:
+                    detail = json.loads(res.body.decode('utf-8')).get('detail') or 'Needs individual confirmation'
+                except Exception:
+                    detail = 'Needs individual confirmation'
+                skipped.append({'ticket_id': tid, 'reason': detail})
+                continue
+            approved.append({
+                'ticket_id': tid,
+                'committed_records': res.get('committed_records', []) if isinstance(res, dict) else [],
+            })
+        except HTTPException as ex:
+            db.rollback()
+            skipped.append({'ticket_id': tid, 'reason': str(ex.detail)})
+
+    return {
+        'approved': approved,
+        'skipped': skipped,
+        'approved_count': len(approved),
+        'skipped_count': len(skipped),
+    }
+
 
 @app.post('/api/tickets/{ticket_id}/approve-and-save')
 def approve_and_save(ticket_id:int,v:ApproveSaveIn,user:User=Depends(current_user),db:Session=Depends(get_db)):

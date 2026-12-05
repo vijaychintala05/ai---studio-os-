@@ -32,6 +32,7 @@ from .project_links import client_record, company_options, matching_clients, pro
 from . import project_membership, project_parties
 from . import form_fields
 from . import project_budget
+from . import roles
 from . import task_panel
 from . import task_controls
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -268,6 +269,42 @@ def visible_ticket_query(user):
     return query.where(~private)
 
 
+DIRECT_SAVE_OPERATIONAL_TYPES = frozenset({'create_task', 'update_task', 'site_update'})
+BATCH_BLOCKING_FLAGS = ('possible_duplicate', 'near_match_existing', 'unusually_high_amount', 'amount_from_file')
+
+
+def has_blocking_flags(item) -> bool:
+    """True when an item carries a warning flag that requires individual human review."""
+    raw = item.get('flags') if isinstance(item, dict) else getattr(item, 'flags', None)
+    text = ' '.join(str(f).casefold() for f in (raw or []))
+    return any(flag in text for flag in BATCH_BLOCKING_FLAGS)
+
+
+def can_direct_save_operational(db: Session, user, item_type: str, item) -> bool:
+    """Routine human-entered operational work (tasks and site updates) may save in one step
+    through an auto-approved ticket when the user is authorized for that action and the item
+    carries no warning flags. Money, AI chat proposals, schema, and roles never use this lane."""
+    if user is None or item is None or item_type not in DIRECT_SAVE_OPERATIONAL_TYPES:
+        return False
+    if has_blocking_flags(item):
+        return False
+    data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
+    if not isinstance(data, dict):
+        return False
+    if item_type == 'create_task':
+        if task_panel.is_personal_task_data(data):
+            return task_controls.personal_task_can_self_approve(db, user.role)
+        return user.role in roles.TASK_CREATE_ROLES
+    if item_type == 'update_task':
+        existing = db.get(Task, data['id']) if type(data.get('id')) is int else None
+        if existing and existing.project_id is None:
+            return existing.created_by_id == user.id and task_controls.personal_task_can_self_approve(db, user.role)
+        return user.role in roles.TASK_UPDATE_ROLES
+    if item_type == 'site_update':
+        return user.role in roles.SITE_UPDATE_ROLES
+    return False
+
+
 def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     # Every supported policy already includes the owner. Avoid rebuilding the
     # complete stored-policy map for each item; other roles still read it.
@@ -275,6 +312,8 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
     if db.info.get('auto_approve_view') and item_type in VIEW_TYPES and item is not None:   # a server-side automatic approval of a person's own personal view
         from .viewspec_rules import auto_eligible_item
         return auto_eligible_item(db,item)
+    if db.info.get('direct_save_operational') and item_type in DIRECT_SAVE_OPERATIONAL_TYPES and item is not None:
+        return True
     if item_type in ('create_task', 'update_task') and item is not None and user_id is not None:
         data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
         if task_panel.is_personal_task_data(data):
