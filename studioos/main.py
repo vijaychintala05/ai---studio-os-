@@ -2514,6 +2514,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if extracted.get('flags'):response['flags']=extracted['flags']
         return response
     definitions=extracted.get('items') or [{'intent':intent,'data':data}]
+    # Section B, defect 23: a task with no name is not drafted at all; the chat asks for it first.
+    if any((p.get('intent', intent) == 'create_task') and not str((p.get('data') or {}).get('title') or '').strip()
+           for p in definitions):
+        return _preview_reply(db, session, 'What is the task?')
     created=[]
     new_clients=[]
     try:
