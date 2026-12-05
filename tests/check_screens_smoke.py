@@ -1354,7 +1354,9 @@ def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, wi
         assert sent.value.request.post_data_json['assignee'] == two_id
         ticket = sent.value.json()['ticket_id']
         assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').is_success
-        task = next(row for row in admin.get('/api/tasks').json() if row['title'] == title)
+        created = [row for row in admin.get('/api/tasks').json() if row['title'] == title]
+        assert len(created) == 1, 'Approval must create exactly one task for the selected owner'
+        task = created[0]
         for viewer, assigned in ((one, False), (two, True)):
             result = viewer.get('/api/my-work?section=assigned&period=all')
             assert result.is_success
