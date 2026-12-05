@@ -632,7 +632,7 @@ document.addEventListener('click', async e => {
   if (chip) { senseSendAiDrawerMessage(chip.dataset.senseAiChip); return; }
   const rev = e.target.closest('[data-sense-review-ticket]');
   if (rev) { senseOfferImmediateReview(Number(rev.dataset.senseReviewTicket), 'AI Draft ready'); return; }
-  if (e.target.closest('[data-sense-full-chat]')) { closeSenseDrawer(); switchView('assistant'); }
+  if (e.target.closest('[data-sense-full-chat]')) { closeSenseDrawer(); document.querySelectorAll('#senseDrawer #chatInput').forEach(n => n.remove()); switchView('assistant'); }
 });
 
 document.addEventListener('input', e => {

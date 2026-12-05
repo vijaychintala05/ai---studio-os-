@@ -679,7 +679,7 @@ function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
     && window.AudioContext && window.OfflineAudioContext;
-  const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : 'Message StudioOS';
+  const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : ((window.matchMedia && window.matchMedia('(max-width: 600px)').matches) ? 'Reply or tap a field' : 'Message StudioOS');
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
@@ -691,7 +691,7 @@ function cxComposer() {
     ${state.chatRevision ? '<div class="cx-scope-bar"><strong>Editing your last message</strong><button type="button" class="cx-link" data-action="cx-cancel-message-edit">Cancel</button></div>' : ''}
     <form class="cx-form" id="chatForm">
       ${state.user?.role === 'viewer' || state.chatRevision ? '' : '<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">＋<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>'}
-      <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" ${state.thinking ? 'disabled' : ''}>${esc(state.draftText || '')}</textarea>
+      <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" maxlength="5000">${esc(state.draftText || '')}</textarea>
       ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">🎤</button>` : ''}
       ${state.chatController
         ? '<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">Stop</button>'
@@ -859,6 +859,10 @@ function cxAddFiles(fileList) {
   if (!fileList || !fileList.length || state.user?.role === 'viewer') return;
   for (const f of fileList) {
     if (f.size > 8 * 1024 * 1024) { notify(`${f.name} is larger than 8 MB`, true); continue; }
+    // 53: only photos, PDF, TXT and CSV, checked here as well as by the picker and the server.
+    const named = String(f.name || '').toLowerCase();
+    const okType = /^image\/(jpeg|png|webp)$/.test(f.type || '') || f.type === 'application/pdf' || f.type === 'text/plain' || f.type === 'text/csv' || /\.(jpe?g|png|webp|pdf|txt|csv)$/.test(named);
+    if (!okType) { notify('StudioOS accepts photos, PDF, TXT and CSV.', true); continue; }
     const attachment = {file: f, name: f.name || 'image.png', type: f.type || '', previewUrl: ''};
     state.attachments.push(attachment);
     if (cxIsRasterImage(f)) cxRasterDataUrl(f).then(url => {
@@ -1509,7 +1513,7 @@ document.addEventListener('submit', async e => {
     } catch (err) { notify(err.message, true); }
     return;
   }
-  if (form.id === 'chatForm') { e.preventDefault(); e.stopImmediatePropagation(); sendChat($('chatInput').value, null, -1, state.chatRevision); }
+  if (form.id === 'chatForm') { e.preventDefault(); e.stopImmediatePropagation(); sendChat($('chatInput').value, null, -1, state.chatRevision); setTimeout(() => $('chatInput')?.focus(), 0); }
 }, true);
 
 document.addEventListener('input', e => {
