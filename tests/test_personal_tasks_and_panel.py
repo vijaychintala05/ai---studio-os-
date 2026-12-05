@@ -324,3 +324,61 @@ console.log('OK');
 """
         res = subprocess.run(['node', '-e', script, str(js_path)], capture_output=True, text=True, check=True)
         assert 'OK' in res.stdout
+
+
+def test_architect_selects_evidence_for_each_review(admin, tmp_path, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_UPLOAD_DIR', str(tmp_path))
+    architect = _make_logged_in_user(admin, 'fern_arch', 'architect', 'Fern Architect')
+    pid = _create_project(admin, 'Fictional Fern Pavilion')
+    uid = architect.get('/api/auth/me').json()['user']['id']
+    members = write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [uid]})
+    assert members.status_code == 200, members.text
+    created = write(admin, 'post', '/api/tasks', {
+        'project_id': pid, 'title': 'Fictional pavilion plan', 'task_type': 'working_drawing',
+        'assignee': 'Fern Architect', 'review_requirement': 'internal', 'reviewer': 'Studio Admin',
+        'status': 'in_progress',
+    })
+    assert created.status_code == 200, created.text
+    saved = _approve_and_commit(admin, created.json()['ticket_id'])
+    path = f"/api/tasks/{saved['committed_records'][0]['id']}"
+    note = {'note': 'Submitted for review'}
+    r1 = {'label': 'Review evidence', 'url': 'https://example.org/fern-r1.pdf'}
+
+    def commit_action(actor, endpoint, payload):
+        response = write(actor, 'post', path + endpoint, payload)
+        assert response.status_code == 200, response.text
+        _approve_and_commit(admin, response.json()['ticket_id'])
+
+    assert write(architect, 'post', path + '/submit-review', note).status_code == 400
+    commit_action(architect, '/submit-review', {**note, 'links': [r1]})
+    for selection in ('same link', 'upload', 'existing file'):
+        commit_action(admin, '/review-decision', {'decision': 'request_changes', 'note': 'Check dimensions'})
+        detail = architect.get(path).json()
+        assert detail['review_stage'] == 'changes_requested'
+        missing = write(architect, 'post', path + '/submit-review', note)
+        assert missing.status_code == 400, missing.text
+        assert 'evidence' in missing.text.lower()
+        assert write(architect, 'post', path + '/transition', {'status': 'in_review'}).status_code == 400
+        if selection == 'upload':
+            uploaded = write(architect, 'post', path + '/evidence-upload', {
+                'filename': 'fern.pdf', 'base64': 'JVBERi0xLjQK',
+            })
+            assert uploaded.status_code == 200, uploaded.text
+            file_link = {'label': 'Review evidence', 'url': 'http://testserver' + uploaded.json()['url']}
+        chosen = r1 if selection == 'same link' else file_link
+        commit_action(architect, '/submit-review', {**note, 'links': [chosen]})
+        reviewed = architect.get(path).json()
+        assert reviewed['review_stage'] == 'internal_pending'
+        assert len(reviewed['review_history']) == len(detail['review_history']) + 1
+        assert reviewed['review_history'][-1]['evidence'] == {'links': [chosen], 'attachments': []}
+        assert reviewed['links'] == ([r1] if selection == 'same link' else [r1, file_link])
+
+    controls = write(admin, 'post', '/api/tasks/controls', {
+        'evidence_required_for_review': False, 'evidence_required_types': [],
+    })
+    _approve_and_commit(admin, controls.json()['ticket_id'])
+    commit_action(admin, '/review-decision', {'decision': 'request_changes'})
+    commit_action(architect, '/submit-review', note)
+    optional = architect.get(path).json()
+    assert optional['review_history'][-1]['evidence'] == {'links': [], 'attachments': []}
+    assert optional['links'] == [r1, file_link]
