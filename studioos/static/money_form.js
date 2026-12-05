@@ -274,7 +274,7 @@ document.addEventListener('submit',async e=>{
       kind:direct?'finance_expense':'finance_text_entry',data,evidence:'Money form completed by a person',
     })});
     const another=Boolean(e.submitter?.dataset.next);
-    state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Ticket #'+draft.ticket_id+' opened. Review it before posting.');
+    state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Change request #'+draft.ticket_id+' opened. Review it before posting.');
     if(another)await openBooksExpense();
   }catch(err){if(button)button.disabled=false;notify(err.message,true);}
 });

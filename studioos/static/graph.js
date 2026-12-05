@@ -21,7 +21,7 @@ async function gLoad() {
 
 async function gPropose(kind, data, evidence) {
   const r = await gApi('/api/universal/proposals', {kind, data, evidence});
-  notify(`Ticket #${r.ticket_id} opened. Nothing is saved until it is approved.`);
+  notify(`Change request #${r.ticket_id} opened. Nothing is saved until it is approved.`);
   if (typeof refresh === 'function') await refresh();
   if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
     senseOfferImmediateReview(r.ticket_id, evidence || 'Review change request');

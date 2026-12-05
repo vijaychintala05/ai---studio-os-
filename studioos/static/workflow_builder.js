@@ -431,7 +431,7 @@ document.addEventListener('click', async e => {
     if (act === 'retire') {
       const key = b.dataset.key;
       const r = await api('/api/work/propose', { method: 'POST', body: JSON.stringify({ kind: 'work_workflow_retire', data: { key } }) });
-      notify(`Ticket #${r.ticket_id} opened to retire workflow "${key}".`);
+      notify(`Change request #${r.ticket_id} opened to retire workflow "${key}".`);
       if (typeof refresh === 'function') await refresh();
       if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
         senseOfferImmediateReview(r.ticket_id, `Retire workflow: ${key}`);
@@ -495,7 +495,7 @@ document.addEventListener('click', async e => {
         const payload = { key, name, applies_to: wfParseAppliesTo(d.applies_to_value), definition };
         const r = await api('/api/work/propose', { method: 'POST', body: JSON.stringify({ kind: 'work_workflow_publish', data: payload }) });
         state.wf.busy = false;
-        notify(`Ticket #${r.ticket_id} opened for workflow "${name}".`);
+        notify(`Change request #${r.ticket_id} opened for workflow "${name}".`);
         if (typeof refresh === 'function') await refresh();
         if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
           senseOfferImmediateReview(r.ticket_id, `Publish workflow: ${name}`);

@@ -105,7 +105,7 @@ def run():
         page.screenshot(path=str(SHOTS / 'v0150-selfcheck.png'), full_page=True)
         page.locator('[data-im="accept"]').first.click()
         page.wait_for_timeout(300)
-        c['accept opens a ticket'] = any(u.endswith('/accept') for u, _ in SENT) and page.locator('.toast').filter(has_text='Ticket #78').count() == 1
+        c['accept opens a ticket'] = any(u.endswith('/accept') for u, _ in SENT) and page.locator('.toast').filter(has_text='Change request #78').count() == 1
         page.locator('[data-im="dismiss"]').first.click()
         page.wait_for_timeout(300)
         c['dismiss is remembered (sent)'] = any(u.endswith('/dismiss') for u, _ in SENT)

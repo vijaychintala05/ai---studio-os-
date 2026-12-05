@@ -291,7 +291,7 @@ document.addEventListener('click', async e => {
       b.disabled = true;
       const t = await api(`/api/tasks/${Number(b.dataset.id)}/complete`, {method: 'PATCH', body: '{}'});
       fb.moved[Number(b.dataset.id)] = t.ticket_id;
-      notify(`Ticket #${t.ticket_id} opened. The task moves to done once it is approved.`);
+      notify(`Change request #${t.ticket_id} opened. The task moves to done once it is approved.`);
       render();
     } else if (kind === 'switch') {
       const s = await api('/api/viewspecs/builder/switch', {method: 'POST', body: JSON.stringify({on: b.dataset.on === 'true'})});
@@ -310,7 +310,7 @@ document.addEventListener('click', async e => {
         bd.preview = await api('/api/viewspecs/preview', {method: 'POST', body: JSON.stringify({spec})});
       } else {
         const d = await api('/api/viewspecs/propose', {method: 'POST', body: JSON.stringify({kind: 'view_create', data: {spec, scope: b.dataset.scope}})});
-        notify(d.auto_approved ? 'Saved. Your view is ready.' : `Ticket #${d.ticket_id} opened. The view appears once it is approved.`);
+        notify(d.auto_approved ? 'Saved. Your view is ready.' : `Change request #${d.ticket_id} opened. The view appears once it is approved.`);
         Object.assign(bd, {open: false, name: '', type: '', fields: [], look: 'table', conds: [], preview: null});
         state.nw.views = null;
       }

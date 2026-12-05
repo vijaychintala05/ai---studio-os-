@@ -106,16 +106,16 @@ document.addEventListener('click', async e => {
     b.disabled = true;
     if (b.dataset.rs === 'propose') {
       const r = await rsApi('/api/universal/proposals', {kind: 'metadata_type_change', data: rs.draft.change, evidence: 'Asked: ' + rs.text});
-      notify(`Ticket #${r.ticket_id} opened. Nothing changes until the Admin approves it.`); rs.draft = null;
+      notify(`Change request #${r.ticket_id} opened. Nothing changes until the Admin approves it.`); rs.draft = null;
     } else if (b.dataset.rs === 'undo') {
       const r = await rsApi('/api/universal/proposals', {kind: 'metadata_type_change_undo', data: {change_id: Number(b.dataset.id)}, evidence: 'Undo change #' + b.dataset.id});
-      notify(`Ticket #${r.ticket_id} opened to undo change #${b.dataset.id}.`);
+      notify(`Change request #${r.ticket_id} opened to undo change #${b.dataset.id}.`);
     } else if (b.dataset.rs === 'upgrade') {
       rs.upgrade = await rsApi('/api/restructure/pack-upgrade/' + encodeURIComponent(b.dataset.key));
     } else if (b.dataset.rs === 'propose-upgrade') {
       const u = rs.upgrade;
       const r = await rsApi('/api/universal/proposals', {kind: 'metadata_pack_upgrade', data: {pack: u.pack, version: u.version, sha256: u.sha256}, evidence: `Upgrade ${u.pack} to version ${u.version}`});
-      notify(`Ticket #${r.ticket_id} opened for the pack upgrade.`); rs.upgrade = null;
+      notify(`Change request #${r.ticket_id} opened for the pack upgrade.`); rs.upgrade = null;
     }
     render();
   } catch (err) { b.disabled = false; notify(err.message, true); }

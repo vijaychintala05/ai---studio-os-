@@ -162,7 +162,7 @@ def run():
         page.screenshot(path=str(SHOTS / 'v0140-inbox-photo.png'), full_page=True)
         page.locator('[data-ib="draft"]').click()
         page.wait_for_timeout(500)
-        c['make a draft opens a ticket'] = page.locator('.toast').filter(has_text='Ticket #90').count() == 1 and \
+        c['make a draft opens a ticket'] = page.locator('.toast').filter(has_text='Change request #90').count() == 1 and \
             'waiting for approval' in page.locator('.ib-open').inner_text()
         page.set_input_files('#ibFile', str(tmp / 'evil.jpg'))
         page.wait_for_timeout(500)
@@ -180,7 +180,7 @@ def run():
         page.screenshot(path=str(SHOTS / 'v0140-inbox-import.png'), full_page=True)
         page.locator('[data-ib="import"]').click()
         page.wait_for_timeout(500)
-        c['one import ticket'] = page.locator('.toast').filter(has_text='Ticket #91').count() == 1
+        c['one import ticket'] = page.locator('.toast').filter(has_text='Change request #91').count() == 1
         page.select_option('#ibTableType', 'timesheet_entry')
         page.locator('[data-ib="table"]').click()
         page.wait_for_timeout(500)

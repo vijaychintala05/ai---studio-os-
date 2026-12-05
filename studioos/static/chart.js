@@ -158,7 +158,7 @@ document.addEventListener('submit', async e => {
       is_group: f.is_group.value === 'true',
     };
     const r = await api('/api/books/accounts', {method: 'POST', body: JSON.stringify(body)});
-    notify(`Ticket #${r.ticket_id} opened. Approve it to add this account.`);
+    notify(`Change request #${r.ticket_id} opened. Approve it to add this account.`);
     state.coaFormOpen = false;
     state.coa = null;
     render();
@@ -179,7 +179,7 @@ document.addEventListener('click', async e => {
       b.disabled = true;
       const r = await api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_install_chart',
         data: {entity_id: state.coaEntity, standard: b.dataset.key}, evidence: 'Install the chart of accounts standard ' + b.dataset.key})});
-      notify(`Ticket #${r.ticket_id} opened. Approve it to install the chart.`);
+      notify(`Change request #${r.ticket_id} opened. Approve it to install the chart.`);
       state.coa = null; render();
       return;
     }

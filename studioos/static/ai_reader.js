@@ -109,7 +109,7 @@ document.addEventListener('click', async e => {
     if (b.dataset.ai === 'propose') {
       const r = await aiApi('/api/universal/proposals', 'POST', {kind: 'metadata_alias', data: x.data,
         evidence: `Corrected ${x.times} times in drafts`});
-      notify(`Ticket #${r.ticket_id} opened. The other name is used once the ticket is approved.`);
+      notify(`Change request #${r.ticket_id} opened. The other name is used once the ticket is approved.`);
     } else {
       await aiApi('/api/ai/alias-suggestions/dismiss', 'POST', {data: x.data});
       notify('StudioOS will not suggest this again.');

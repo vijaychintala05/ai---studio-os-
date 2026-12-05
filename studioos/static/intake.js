@@ -60,7 +60,7 @@ function ibOpenPanel() {
       <button class="btn btn-primary btn-sm" data-ib="draft">Make a draft</button></div>` : ''}
     ${it.status === 'table' ? ibTablePanel(it) : ''}
     ${it.has_file && !['quarantined','rejected'].includes(it.status) ? ibFileTools(it) : ''}
-    ${it.ticket_id ? `<p class="muted">Ticket #${Number(it.ticket_id)} is waiting for approval.</p>` : ''}</div></section>`;
+    ${it.ticket_id ? `<p class="muted">Change request #${Number(it.ticket_id)} is waiting for approval.</p>` : ''}</div></section>`;
 }
 
 function ibListHtml() {
@@ -151,17 +151,17 @@ document.addEventListener('click', async e => {
     b.disabled = true;
     if(a==='keep-file'){
       const draft=await ibApi('/api/universal/proposals',{kind:'intake_file_accept',data:{intake_id:it.id,name:$('ibKeepName').value,project_id:Number($('ibKeepProject').value)||null},evidence:'Keep the original uploaded file as a project document'});
-      notify('Ticket #'+draft.ticket_id+' opened. Approve it to keep the document.');ib.items=null;
+      notify('Change request #'+draft.ticket_id+' opened. Approve it to keep the document.');ib.items=null;
     }else if(a==='finance-preview'){
       const request=ibFinancialRequest();const preview=await ibApi(`/api/intake/items/${it.id}/finance/preview`,request);ib.financePreview={...preview,intake_id:it.id,request};
     }else if(a==='finance-draft'){
       const preview=ib.financePreview,request=ibFinancialRequest();
       if(!preview||preview.intake_id!==it.id||JSON.stringify(request)!==JSON.stringify(preview.request))throw new Error('Check this financial file again before proposing it.');
       const draft=await ibApi(`/api/intake/items/${it.id}/finance/draft`,request);
-      notify(draft.ticket_id?'Ticket #'+draft.ticket_id+' opened. Review all amounts before posting.':'Already imported. No records added.');ib.financePreview=null;ib.open=await ibApi('/api/intake/items/'+it.id);ib.items=null;
+      notify(draft.ticket_id?'Change request #'+draft.ticket_id+' opened. Review all amounts before posting.':'Already imported. No records added.');ib.financePreview=null;ib.open=await ibApi('/api/intake/items/'+it.id);ib.items=null;
     }else if (a === 'draft') {
       const r = await ibApi(`/api/intake/items/${it.id}/draft`, {type_key: $('ibType').value});
-      notify(`Ticket #${r.ticket_id} opened.${r.low_confidence.length ? ' Check the highlighted details.' : ''}`);
+      notify(`Change request #${r.ticket_id} opened.${r.low_confidence.length ? ' Check the highlighted details.' : ''}`);
       ib.open = await ibApi('/api/intake/items/' + it.id); ib.items = null;
     } else if (a === 'table') {
       const tk = $('ibTableType').value || null;
@@ -173,10 +173,10 @@ document.addEventListener('click', async e => {
       ib.table = await ibApi(`/api/intake/items/${it.id}/table`, {type_key: tk, mapping: ibMapping(), project_id:projectId}); ib.table.type_key = tk; ib.table.project_id=projectId;
     } else if (a === 'import') {
       const r = await ibApi(`/api/intake/items/${it.id}/import`, {type_key: ib.table.type_key, mapping: ibMapping(), project_id:ib.table.project_id});
-      notify(`Ticket #${r.ticket_id} opened for the import.`); ib.open = await ibApi('/api/intake/items/' + it.id); ib.table = null; ib.items = null;
+      notify(`Change request #${r.ticket_id} opened for the import.`); ib.open = await ibApi('/api/intake/items/' + it.id); ib.table = null; ib.items = null;
     } else if (a === 'import-new') {
       const r = await ibApi(`/api/intake/items/${it.id}/import`, {new_type: ib.table.new_type});
-      notify(`Ticket #${r.ticket_id} opened: the new kind of record and the import.`); ib.table = null; ib.items = null;
+      notify(`Change request #${r.ticket_id} opened: the new kind of record and the import.`); ib.table = null; ib.items = null;
     } else if (a === 'release' || a === 'reject') {
       ib.open = await ibApi(`/api/intake/items/${it.id}/${a}`, {}); ib.items = null;
     }

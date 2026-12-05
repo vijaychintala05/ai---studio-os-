@@ -227,7 +227,7 @@ document.addEventListener('click', async e => {
           : {key: 'admin_home', title: 'Admin dashboard', roles: ['admin'], tiles: [{report: def.key}]};
         await vApi('/api/universal/proposals', {kind: 'metadata_dashboard', data: board, evidence: 'Add a tile: ' + a.report.title});
         notify(`Tickets opened: the report (#${r.ticket_id}) and the dashboard tile. Approve the report first.`);
-      } else notify(`Ticket #${r.ticket_id} opened. The report is saved once it is approved.`);
+      } else notify(`Change request #${r.ticket_id} opened. The report is saved once it is approved.`);
       return;
     }
   } catch (err) { b.disabled = false; notify(err.message, true); }

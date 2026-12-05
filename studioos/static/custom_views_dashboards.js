@@ -465,7 +465,7 @@ document.addEventListener('click', async e => {
         state.cvd.loaded = false; state.nw.views = null;
         await cvdLoadAll(true);
       } else {
-        notify(`Ticket #${r.ticket_id} opened for this view.`);
+        notify(`Change request #${r.ticket_id} opened for this view.`);
         if (typeof refresh === 'function') await refresh();
         if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
           senseOfferImmediateReview(r.ticket_id, `Add view: ${b.dataset.key}`);
@@ -510,7 +510,7 @@ document.addEventListener('click', async e => {
           if (state.view === 'work') await cvdLoadAll(true);
           else if (typeof nwLoadViews === 'function') { await nwLoadViews(); render(); }
         } else {
-          notify(`Ticket #${r.ticket_id} opened for view "${spec.name}".`);
+          notify(`Change request #${r.ticket_id} opened for view "${spec.name}".`);
           if (typeof refresh === 'function') await refresh();
           if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
             senseOfferImmediateReview(r.ticket_id, `Create view: ${spec.name}`);
@@ -555,7 +555,7 @@ document.addEventListener('click', async e => {
           body: JSON.stringify({ kind: 'metadata_dashboard', data, evidence: `Dashboard: ${title}` }),
         });
         state.cvd.busy = false;
-        notify(`Ticket #${r.ticket_id} opened for dashboard "${title}".`);
+        notify(`Change request #${r.ticket_id} opened for dashboard "${title}".`);
         if (typeof refresh === 'function') await refresh();
         if (typeof senseOfferImmediateReview === 'function' && r.ticket_id) {
           senseOfferImmediateReview(r.ticket_id, `Dashboard: ${title}`);

@@ -245,7 +245,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     SENSE_DRAWER.kind === 'review' && SENSE_DRAWER.ticketId === Number(ticketId);
   openSenseDrawer(
     heading,
-    `Ticket #${Number(ticketId)} is ready for review.`,
+    `Change request #${Number(ticketId)} is ready for review.`,
     '<div class="loading">Loading approval preview…</div>',
     '',
     'review'
@@ -260,7 +260,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
       ? `<button type="button" class="btn btn-accent" data-sense-approve="${Number(ticketId)}">Approve &amp; Post</button>`
       : '';
     const body = `<div class="sense-review-box">` +
-      `<div class="sense-review-kicker">Approval Ticket #${Number(ticketId)} · ${esc(statusWords(ticket.review_status || ticket.status || 'pending'))}</div>` +
+      `<div class="sense-review-kicker">Approval Change request #${Number(ticketId)} · ${esc(statusWords(ticket.review_status || ticket.status || 'pending'))}</div>` +
       `<p>${esc(heading)}</p>` +
       (summaryRows ? `<dl class="sense-review-rows">${summaryRows}</dl>` : '') +
       `<p class="muted">${canDirectApprove ? 'You can approve and post this now, or leave it in the Inbox.' : 'Sent to the Inbox for review.'}</p>` +
@@ -274,7 +274,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     }
   } catch (err) {
     if (isCurrent()) {
-      $('senseDrawerBody').innerHTML = `<div class="sense-review-box"><p>Ticket #${Number(ticketId)} was created and sent to your Inbox.</p></div>`;
+      $('senseDrawerBody').innerHTML = `<div class="sense-review-box"><p>Change request #${Number(ticketId)} was created and sent to your Inbox.</p></div>`;
       const footEl = $('senseDrawerFoot');
       if (footEl) {
         footEl.innerHTML = `<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button><button type="button" class="btn btn-primary" data-sense-close="1">Done</button>`;
@@ -340,7 +340,7 @@ document.addEventListener('click', async e => {
     approveBtn.disabled = true;
     try {
       await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
-      notify(`Ticket #${tid} approved and posted.`);
+      notify(`Change request #${tid} approved and posted.`);
       closeSenseDrawer();
       state.bk.home = null;
       state.bk.billOpts = null;

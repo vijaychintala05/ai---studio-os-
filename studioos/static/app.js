@@ -1,3 +1,5 @@
+// Section F, defect 80: the offline reader's flag is for admins only, and reads as 'Read without AI'.
+function flagForRole(f){return /offline interpreter/i.test(String(f))?'Read without AI':f}
 'use strict';
 const state={user:null,approvals:{costs:[],payments:[]},agents:{agents:[],hooks:[],write_events:0,chat_messages:0,context_summaries:0},users:[],view:'overview', tickets:[], ticketDetail:null, newTypes:[], newTypeDetail:null, newTypeDashboard:null, newTypeWorkflowResult:null, projects:[],summary:null,budgets:[],tasks:[],costs:[],activity:[],settings:null,docs:[],site:[],suggestions:[],messages:[],sessionId:sessionStorage.getItem('studioos-chat-id')||''};
 const $=id=>document.getElementById(id);
@@ -217,7 +219,7 @@ function evidenceGrid(i){
 function previewCard(preview){if(!preview?.items?.length)return '';
  return `<section class="ticket-preview" aria-label="Proposed changes"><div class="preview-title">Change request #${Number(preview.id)} · Review before saving <span class="tag warn">DRAFT</span></div>
  ${preview.items.map(i=>`<div class="preview-item"><strong>${esc(plainChangeCopy(i.title || 'Proposed change'))}</strong> · ${esc(statusWords(i.status))}${evidenceGrid(i)}
- ${(i.flags||[]).map(f=>`<div class="preview-flag">⚑ ${esc(plainChangeCopy(f))}</div>`).join('')}</div>`).join('')}
+ ${(i.flags||[]).filter(f=>isAdmin()||!/offline interpreter/i.test(f)).map(flagForRole).map(f=>`<div class="preview-flag">⚑ ${esc(plainChangeCopy(f))}</div>`).join('')}</div>`).join('')}
  <button class="btn btn-primary preview-open" data-action="open-ticket" data-id="${Number(preview.id)}">Open full review</button></section>`;}
 function chatBubble(m){
  const link=m.ticket_id?`<div class="chat-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(m.ticket_id)}">Review change #${Number(m.ticket_id)}</button></div>`:'';
@@ -412,7 +414,7 @@ function ticketDetail(t){
  <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${pill(statusWords(i.status),i.status==='approved'?'good':'gray')}
  ${i.status==='rejected'&&i.note?`<p>Rejected: ${esc(i.note)}</p>`:''}
  ${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Advanced</summary><h4>Before</h4>${proposedValues(i,i.before)}<h4>After and source details</h4>${evidenceGrid(i)}</details>
- ${(i.flags||[]).map(f=>`<p class="preview-flag">${esc(plainChangeCopy(f.replaceAll('_',' ')))}</p>`).join('')}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
+ ${(i.flags||[]).filter(f=>isAdmin()||!/offline interpreter/i.test(f)).map(flagForRole).map(f=>`<p class="preview-flag">${esc(plainChangeCopy(f.replaceAll('_',' ')))}</p>`).join('')}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}" ${reviewStatus==='rejected'?'data-record-review="true"':''}>${reviewStatus==='rejected'?'Save review':'Save approved changes'}</button>`:''}
