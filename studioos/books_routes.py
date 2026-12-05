@@ -61,8 +61,13 @@ def _reversed(journal_id):
 
 
 def _matched(journal_id=FinanceSupplierPayment.journal_id):
+    from .db import FinanceBankUnreconcile
+    unmatched = select(FinanceBankUnreconcile.id).where(
+        FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
+    ).exists()
     return select(FinanceBankReconciliation.id).where(
-        FinanceBankReconciliation.journal_id == journal_id
+        FinanceBankReconciliation.journal_id == journal_id,
+        ~unmatched,
     ).exists()
 
 
