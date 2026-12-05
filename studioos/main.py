@@ -3044,8 +3044,14 @@ def enrich_chat_reply(db,user,reply):
     return reply
 
 @app.get('/api/chat/sessions')
-def chat_sessions(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    """Your conversations, newest first, for the history list."""
+def chat_sessions(request: Request, user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Your conversations, newest first, for the history list.
+
+    With any search or filter parameter (section G) it returns {items, facets, total, next_cursor, reads} instead.
+    """
+    if request.query_params:
+        from . import chat_history
+        return chat_history.search(db, user, dict(request.query_params))
     msg=ChatMessage
     counts=(select(msg.session_id.label('session_id'),func.count().label('messages'),
                    func.coalesce(func.min(case((msg.speaker=='user',msg.id))),func.min(msg.id)).label('first_id'),

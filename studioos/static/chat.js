@@ -710,11 +710,33 @@ function cxHistoryStatusPill(status) {
   const [label, cls] = map[status] || [status, ''];
   return `<span class="cx-hpill${cls ? ' ' + cls : ''}">${esc(label)}</span>`;
 }
+// Section G: the server does the search and the filters; this only draws the answer.
+async function cxLoadHistory() {
+  const params = new URLSearchParams();
+  const q = String(state.historyQuery || '').trim();
+  if (q) params.set('q', q);
+  const status = {open: 'Open draft', saved: 'Saved'}[state.historyFilter];
+  if (status) params.set('status', status);
+  params.set('sort', 'newest');
+  state.sessionsLoading = true;
+  const list = $('cxHistoryList');
+  if (list) list.innerHTML = cxHistoryListHtml();
+  try {
+    const r = await api('/api/chat/sessions?' + params.toString());
+    state.sessions = r.items || [];
+    state.historyReads = r.reads || '';
+  } finally {
+    state.sessionsLoading = false;
+    const again = $('cxHistoryList');
+    if (again) again.innerHTML = cxHistoryListHtml();
+  }
+}
 function cxHistoryListHtml() {
   if (state.sessionsLoading) return '<p class="muted cx-hempty">Loading conversations…</p>';
-  const filtered = cxFilterSessions(state.sessions, state.historyQuery, state.historyFilter);
-  if (!filtered.length) return `<p class="muted cx-hempty">${state.sessions.length ? 'No matching conversations.' : 'No conversations yet.'}</p>`;
-  return cxGroupSessions(filtered).map(g => `<div class="cx-hgroup">${esc(g.label)}</div>` + g.items.map(s => `<button class="cx-hrow${s.id === state.sessionId ? ' current' : ''}" data-action="cx-open-session" data-id="${esc(s.id)}">
+  const filtered = state.sessions || [];
+  const reads = state.historyReads ? `<p class="cx-hreads">${esc(state.historyReads)}</p>` : '';
+  if (!filtered.length) return `${reads}<p class="muted cx-hempty">${(state.historyQuery || state.historyFilter !== 'all') ? 'No chats match these words or filters.' : 'No conversations yet.'}</p>`;
+  return reads + cxGroupSessions(filtered).map(g => `<div class="cx-hgroup">${esc(g.label)}</div>` + g.items.map(s => `<button class="cx-hrow${s.id === state.sessionId ? ' current' : ''}" data-action="cx-open-session" data-id="${esc(s.id)}">
       <span class="cx-htitle">${esc(s.title)}</span><span class="cx-hmeta"><span>${esc(time(s.updated_at))}</span>${cxHistoryStatusPill(s.ticket_status)}</span></button>`).join('')).join('');
 }
 function cxHistory() {
@@ -1295,7 +1317,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cx-feedback-close') { state.feedbackFor = null; state.keepScroll = true; render(); return; }
     if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else { state.draftText = s.fill; render(); const t = $('chatInput'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
-    if (a === 'cx-history') { state.historyOpen = true; state.sessionsLoading = true; render(); try { state.sessions = await api('/api/chat/sessions'); } finally { state.sessionsLoading = false; if (state.historyOpen) render(); } return; }
+    if (a === 'cx-history') { state.historyOpen = true; state.historyFilter = 'all'; state.historyQuery = ''; render(); await cxLoadHistory(); return; }
     if (a === 'cx-history-close') { state.historyOpen = false; render(); document.querySelector('[data-action="cx-history"]')?.focus(); return; }
     if (a === 'cx-forget-memory') {
       const chatId = state.sessionId;
@@ -1304,7 +1326,7 @@ document.addEventListener('click', async e => {
       if (state.sessionId === chatId) { state.memoryForgotten = true; render(); }
       return;
     }
-    if (a === 'cx-hfilter') { state.historyFilter = b.dataset.filter || 'all'; render(); return; }
+    if (a === 'cx-hfilter') { state.historyFilter = b.dataset.filter || 'all'; render(); await cxLoadHistory(); return; }
     if (a === 'cx-open-session') { await openSession(b.dataset.id); return; }
     if (a === 'cx-clear-scope') { ovSetScope(null); render(); return; }
     if (a === 'cx-jump-bottom') { const sc = $('chatMessages'); if (sc) sc.scrollTop = sc.scrollHeight; cxUpdateJump(); return; }
@@ -1495,8 +1517,8 @@ document.addEventListener('input', e => {
     if (sendBtn) sendBtn.disabled = !cxCanSend();
   } else if (e.target.id === 'cxHistorySearch') {
     state.historyQuery = e.target.value;
-    const list = $('cxHistoryList');
-    if (list) list.innerHTML = cxHistoryListHtml();
+    clearTimeout(state.historyTimer);
+    state.historyTimer = setTimeout(() => cxLoadHistory(), 220);
   }
 });
 document.addEventListener('change', e => {
