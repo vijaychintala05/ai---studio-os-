@@ -2451,8 +2451,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         from .sorting_core import site_status_note
 
         note = site_status_note(original.content)
+        if not note and v.attachment_ids and re.search(r'\bsite\s+(?:photo|report|note|update)s?\b', original.content, re.I):
+            note = original.content.strip()   # a photo with site words is a site report, not a bill
         if note:
-            named = [project['name'] for project in projects if project['name'].casefold() in msg.casefold()]
+            named = [project['name'] for project in projects
+                     if project['name'].casefold() in msg.casefold() or project['id'] == v.project_id]
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
             ontology = build_ai_context(db, user, allowed)

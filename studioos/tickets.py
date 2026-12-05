@@ -82,7 +82,7 @@ ALLOWED_FIELDS={
  'reverse_saved_ticket':{'original_ticket_id','reason','expected_digest'},
  'legacy_money_action':{'record_type','record_id','action','reason','new_amount_paise','expected'},
  'record_payment':{'cost_id','amount_paise','payment_mode','date','idempotency_key'},
- 'site_update':{'project','note','date'},
+ 'site_update':{'project','note','date','receipt_ids'},
  'generic_record':{'record_type','project','data'},'suggest_schema':{'idea'},
  'propose_data_type':{'inbox_id','design'},
  'metadata_type':{'key','title','fields','description','aliases','approver_roles','company_read_roles','company_propose_roles','label_field','self_read'},
@@ -375,7 +375,7 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
     if staged_receipts and staged_receipts[0] == source_message_id:
         from .expense_images import BOOKS_ITEM_KINDS
 
-        if intent in BOOKS_ITEM_KINDS:
+        if intent in BOOKS_ITEM_KINDS or intent == 'site_update':
             data = {**data, 'receipt_ids': staged_receipts[1]}
     if set(data)-ALLOWED_FIELDS[intent]:
         raise ValueError('AI returned unsupported fields for this item')
@@ -465,7 +465,7 @@ def payment_request_key(item):
 def validate_item(db:Session,item):
     from .expense_images import ADDITIONAL_RECEIPT_KINDS, validate_receipts
 
-    if item.item_type in ADDITIONAL_RECEIPT_KINDS and 'receipt_ids' in item.after_data:
+    if item.item_type in ADDITIONAL_RECEIPT_KINDS | {'site_update'} and 'receipt_ids' in item.after_data:
         from .expense_entry import submitter
 
         validate_receipts(db, item.after_data['receipt_ids'], submitter(db, item))
@@ -1030,6 +1030,11 @@ def apply_item(db:Session,item,actor):
         db.add(obj)
     elif typ=='site_update':
         p=_find_project(db,d['project']);obj=SiteReport(project_id=p.id,note=d['note'],report_date=d.get('date') or '');db.add(obj)
+        if d.get('receipt_ids'):
+            from .expense_images import link_receipts, validate_receipts
+            from .expense_entry import submitter as submitted_by
+            db.flush()
+            link_receipts(db, item, obj.id, validate_receipts(db, d['receipt_ids'], submitted_by(db, item)), record_kind='site_report')
     elif typ=='generic_record':
         p=_find_project(db,d.get('project'))
         obj=FlexibleRecord(project_id=p.id if p else None,record_type=d['record_type'],data=d['data']);db.add(obj)

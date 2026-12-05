@@ -271,13 +271,15 @@ function cxMessage(m, i, lastCardIndex) {
     <div class="row-actions"><button type="submit" class="btn btn-secondary btn-sm">Send</button>
     <button type="button" class="cx-icon-btn" data-action="cx-feedback-close" aria-label="Close feedback">×</button></div>
   </form>` : '';
+  const choice = m.fileChoice && !state.thinking && i === state.messages.length - 1
+    ? `<div class="cx-chips" aria-label="Use this file"><button type="button" class="cx-chip" data-action="cx-file-use" data-i="${i}" data-use="expense">Make an expense</button><button type="button" class="cx-chip" data-action="cx-file-use" data-i="${i}" data-use="site">Add to site report</button></div>` : '';
   const suggestions = !state.thinking && i === state.messages.length - 1 && m.suggestions?.length
     ? `<div class="cx-chips cx-follow-ups" aria-label="Suggested questions">${m.suggestions.map((question, index) =>
       `<button type="button" class="cx-chip" data-action="cx-follow-up" data-i="${i}" data-j="${index}">${esc(question)}</button>`
     ).join('')}</div>` : '';
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
-    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
+    <div class="cx-after" data-i="${i}">${choice}${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
 }
 
 function cxRenderCard(card) {
@@ -979,11 +981,18 @@ async function cxStreamChat(body, controller, session) {
   throw new Error('The reply was interrupted. Try again.');
 }
 
-async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null) {
+async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null, fileAs = '') {
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
   if ((!v && !files.length) || state.thinking || state.voiceStatus) return;
+  // a photo or PDF on its own: ask what it is for instead of guessing
+  if (!v && !fileAs && files.length === 1 && ['image/jpeg', 'image/png', 'application/pdf'].includes(files[0].type)) {
+    state.messages.push({role: 'user', reply: 'Attached files', files: [files[0].name], createdAt: new Date().toISOString()},
+      {role: 'assistant', reply: 'What should I do with this file?', fileChoice: files[0]});
+    state.draftText = ''; cxClearAttachments(); render();
+    return;
+  }
   const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), createdAt: new Date().toISOString()};
   const session = state.session;
   const controller = files.length ? null : new AbortController();
@@ -1318,6 +1327,14 @@ document.addEventListener('click', async e => {
       render();
       $('chatInput')?.focus();
       return;
+    }
+    if (a === 'cx-file-use') {
+      const i = Number(b.dataset.i);
+      const file = state.messages[i]?.fileChoice;
+      if (!file || state.thinking) return;
+      const site = b.dataset.use === 'site';
+      state.messages.splice(i - 1, 2);
+      return sendChat(site ? 'Site photo' : '', [file], -1, null, b.dataset.use);
     }
     if (a === 'cx-follow-up') {
       const question = state.messages[Number(b.dataset.i)]?.suggestions?.[Number(b.dataset.j)];

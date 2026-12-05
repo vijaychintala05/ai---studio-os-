@@ -24,6 +24,9 @@ BOOKS_ITEM_KINDS = {
     'finance_payment': 'supplier_payment', 'finance_direct_bill_payment': 'direct_bill_payment',
 }
 
+# Drafts that may carry a staged photo or PDF.
+PHOTO_ITEM_KINDS = frozenset(BOOKS_ITEM_KINDS) | {'site_update'}
+
 
 class ReceiptUpload(BaseModel):
     filename: str = Field(min_length=1, max_length=200)
@@ -84,7 +87,7 @@ def for_records(db, keys):
 
 def for_ticket_item(db, ticket, item):
     ids = (item.after_data or {}).get('receipt_ids')
-    if item.item_type not in BOOKS_ITEM_KINDS or not isinstance(ids, list) or not ids:
+    if item.item_type not in PHOTO_ITEM_KINDS or not isinstance(ids, list) or not ids:
         return {}
     rows = db.scalars(select(IntakeItem).where(
         IntakeItem.id.in_(ids), IntakeItem.uploaded_by == ticket.submitter_id,
@@ -107,7 +110,7 @@ def _can_download(db, user, receipt, ticket_id):
             items.extend(db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket_id)))
     for item in items:
         data = item.after_data or {}
-        if item.item_type not in BOOKS_ITEM_KINDS or receipt.id not in (data.get('receipt_ids') or []):
+        if item.item_type not in PHOTO_ITEM_KINDS or receipt.id not in (data.get('receipt_ids') or []):
             continue
         try:
             check_proposal_access(db, user, item.item_type, data)
