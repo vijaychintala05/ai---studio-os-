@@ -563,7 +563,7 @@ function cxMissingForm(card, asks) {
     : '<strong>All the required details are in</strong><span class="muted">You can add more below, or tell me in the chat.</span>';
   return `<form class="cx-missing" data-ticket="${Number(card.id)}"><div class="cx-missing-head">${head}</div>${need.map(one).join('')}` +
     (more.length ? `<details class="cx-more"${need.length ? '' : ' open'}><summary>More details (optional)</summary>${more.map(one).join('')}</details>` : '') +
-    `<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">Save details</button></div></form>`;
+    `<div class="cx-edit-actions"><button class="btn btn-secondary btn-sm" type="submit">Save details</button></div></form>`;   // Section B, defect 87: one main button per card
 }
 
 const MARK_LABEL = {sourced: 'from your words', answered: 'you answered', edited: 'edited', guessed: 'AI guess, please check', missing: 'missing', invalid: 'check this'};
@@ -584,7 +584,7 @@ function cxCard(card, asks, review = null) {
       const editing = state.editing && state.editing.item === item.id && state.editing.field === f.key;
       if (editing) return cxEditForm(item, f);
       const mark = f.marker || 'guessed';
-      return `<button class="cx-field m-${esc(mark)}" ${saved || reversed || decided || f.locked || review ? 'disabled' : ''} data-action="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}" title="${esc(f.source ? 'Source: ' + f.source : MARK_LABEL[mark] || '')}">
+      return `<button class="cx-field m-${esc(mark)}" ${saved || reversed || decided || f.locked || review ? 'disabled' : ''} data-action="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}" aria-label="${esc('Change ' + String(f.label).toLowerCase() + ', now ' + f.display)}" title="${esc(f.source ? 'Source: ' + f.source : MARK_LABEL[mark] || '')}">
         <span class="cx-f-label">${esc(f.label)}${f.required && mark === 'missing' ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</span><span class="cx-f-value">${esc(f.display)}</span><span class="cx-f-mark" aria-label="${esc(MARK_LABEL[mark] || mark)}">${MARK_SYMBOL[mark] || '?'}</span></button>`;
     }).join('');
     const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !/date[_ ]interpretation[_ ]shown/i.test(fl) && !cxRedundantMissing(fl, item)).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
@@ -605,7 +605,7 @@ function cxCard(card, asks, review = null) {
     const projItem = card.items.find(x => x.item_type === 'create_project' && x.status === 'pending');
     const fullTaskBtn = taskItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-task-panel" data-prefill="${esc(JSON.stringify(taskItem.after || {}))}">Open full task form</button>` : '';
     const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
-    actions = `<div class="cx-legend"><span class="ok">✓</span> from you <span class="guess">?</span> AI guess, check <span class="miss">!</span> missing · tap a value to change it</div><div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
+    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>Approve and save</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
@@ -630,6 +630,10 @@ function humanFlag(f) {
   return s.replace(/_/g, ' ');
 }
 function cxFieldInput(item, f, id) {
+  // Section B, defects 63 and 64: without a company these fields have nothing to choose from; say so once, with a button.
+  if (!f.choices?.length && ['vendor', 'paid_through_id', 'expense_account_id'].includes(f.key) && item.after && item.after.entity_id == null) {
+    return '<div class="cx-hint muted">Set up your company to choose these. <button type="button" class="btn btn-secondary btn-sm" data-action="cx-setup-company">Set up company</button></div>';
+  }
   let input;
   if (f.choices?.length) input = `<select class="form-input" id="${id}" name="value">${f.raw == null ? '<option value="">Choose…</option>' : ''}${f.choices.map(c => `<option value="${esc(c.value)}" ${String(f.raw) === String(c.value) ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
   else if (f.type === 'money' && item.graph) input = `<input class="form-input" id="${id}" name="value" inputmode="decimal" value="${f.raw?.amount == null ? '' : esc(String(f.raw.amount))}" placeholder="Amount in ₹">`;
@@ -1568,3 +1572,36 @@ document.addEventListener('keydown', event => {
     }
   }
 });
+
+// Section B, defect 89: Escape cancels an open field edit and returns focus to that field.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !state.editing) return;
+  const { item, field } = state.editing;
+  state.editing = null;
+  render();
+  document.querySelector(`[data-action="cx-edit"][data-item="${Number(item)}"][data-field="${CSS.escape(String(field))}"]`)?.focus();
+});
+
+// Section B, defect 28: a date in the past is flagged on its field, and can still be saved.
+document.addEventListener('change', e => {
+  const input = e.target;
+  if (!input || input.type !== 'date' || !input.closest('.cx-missing, .cx-edit')) return;
+  input.parentElement?.querySelector('.cx-past-warning')?.remove();
+  if (input.value && input.value < new Date().toISOString().slice(0, 10)) {
+    const note = document.createElement('span');
+    note.className = 'cx-past-warning muted';
+    note.textContent = 'That date is in the past. You can still save it.';
+    input.insertAdjacentElement('afterend', note);
+  }
+});
+
+// Section B, defects 63 and 64: company set-up is reached from the chat with one button, not by typing a reply.
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-action="cx-setup-company"]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (typeof isAdmin === 'function' && !isAdmin()) { notify('Ask the owner to set up the company first.', true); return; }
+  switchView('ledger');
+  document.querySelector('[data-u="setup-finance"]')?.click();
+}, true);
