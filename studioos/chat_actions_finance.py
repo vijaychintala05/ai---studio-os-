@@ -384,6 +384,8 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         period = f"{data.get('start_date') or 'beginning'} to {data.get('end_date') or 'latest'}"
         lines = [f"General ledger for {data['account_code']} {data['account_name']} ({period}; {min(len(entries), 50)} entries shown):"]
         lines.extend(f"- {row['posted_date_utc']} journal #{row['journal_id']}: {row['side']} {_rs(int(row['amount_paise']))}" for row in entries[:50])
+        if not entries:
+            lines.append('No entries found for this account in the selected period.')
         lines.append(f"Opening (debit positive): {_rs(int(data['opening_signed_debit_paise']))}; debits {_rs(int(data['debit_paise']))}; credits {_rs(int(data['credit_paise']))}; closing (debit positive): {_rs(int(data['closing_signed_debit_paise']))}.")
         lines.append(f"Basis: {data['basis']}")
         if len(entries) > 50:

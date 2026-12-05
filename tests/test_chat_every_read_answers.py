@@ -416,6 +416,22 @@ def test_general_ledger_requires_account_and_uses_reader(monkeypatch):
     assert 'Posted GL lines only' in result['text']
 
 
+def test_general_ledger_empty_entries_are_explained_through_chat(admin, monkeypatch):
+    from tests.conftest import write
+    monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Fictional Studio'}])
+    monkeypatch.setattr(universal_routes, 'chart_of_accounts_report', lambda **kw: {
+        'accounts': [{'id': 7, 'code': '100', 'name': 'Fictional cash'}]})
+    monkeypatch.setattr(universal_routes, 'general_ledger_report', lambda **kw: {
+        'account_code': '100', 'account_name': 'Fictional cash', 'opening_signed_debit_paise': 0,
+        'debit_paise': 0, 'credit_paise': 0, 'closing_signed_debit_paise': 0,
+        'entries': [], 'basis': 'Posted GL lines only'})
+    first = write(admin, 'post', '/api/chat', {'message': 'show general ledger'}).json()
+    answer = write(admin, 'post', '/api/chat', {
+        'session_id': first['session_id'], 'message': '100'}).json()
+    assert 'no entries' in answer['reply'].lower()
+    assert any(link.get('view') == 'ledger' for link in answer['links'])
+
+
 def test_general_ledger_account_followup(admin, monkeypatch):
     from tests.conftest import write
     monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Example Studio'}])
