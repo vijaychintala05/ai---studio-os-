@@ -14,10 +14,10 @@ Money is whole paise.
 from __future__ import annotations
 
 import re
-from datetime import date, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from .access import can_access_project, visible_project_ids
 from .bookkeeping_share import _rs, compose_message, share_block
@@ -350,12 +350,22 @@ RECAP = re.compile(r'^\s*(?:please\s+)?(?:(?:give|show)(?: me)?\s+)?(?:(?:a|an|t
 def _recap(db, user) -> dict:
     """J10: this person's own requests only: what was saved today and what is still waiting."""
     from .chat_ux import ITEM_TITLES
-    rows = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id,
-                                                    ApprovalTicket.status.notin_(('rejected', 'reversed'))).order_by(ApprovalTicket.id)).all()
+    from .main import proposal_project_ids
     today, saved, waiting = local_today(), [], []
+    allowed = visible_project_ids(db, user)
+    # Only what is still open, or was saved in the last two days (wide enough for any time zone).
+    since = datetime.now(timezone.utc) - timedelta(days=2)
+    rows = db.scalars(select(ApprovalTicket).where(
+        ApprovalTicket.submitter_id == user.id, ApprovalTicket.status.notin_(('rejected', 'reversed')),
+        or_(ApprovalTicket.status != 'committed', ApprovalTicket.committed_at >= since),
+    ).order_by(ApprovalTicket.id)).all()
     for ticket in rows:
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket.id)
                            .order_by(ApprovalTicketItem.id)).all()
+        # A project this person can no longer see is not named back to them.
+        if allowed is not None:
+            items = [i for i in items
+                     if all(pid in allowed for pid in proposal_project_ids(db, i.item_type, i.after_data or {}))]
         names = [f"{ITEM_TITLES.get(i.item_type, 'Change')}: {d.get('name') or d.get('title') or d.get('note') or ticket.summary}"[:80]
                  for i in items if i.status != 'rejected' for d in [i.after_data or {}]]
         if ticket.status == 'committed':

@@ -24,3 +24,17 @@ def test_a_task_due_date_can_be_changed_by_the_words_the_button_fills_in(admin):
     reply = chat(admin, buttons[0]['text'] + '20 December 2027')
     items = (reply.get('preview') or {}).get('items') or []
     assert items and items[0]['item_type'] == 'update_task' and items[0]['after'].get('due_date') == '2027-12-20', reply['reply']
+
+
+def test_recap_leaves_out_projects_the_person_can_no_longer_see(admin, monkeypatch):
+    from studioos import chat_actions
+    from studioos.db import SessionLocal, User
+
+    assert approve(admin, chat(admin, 'Create a project called Fictional Hidden House')).status_code == 200
+    made = chat(admin, 'Create task: Order fictional bricks in Fictional Hidden House due today')
+    assert made.get('preview'), made['reply']
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.username == 'admin').one()
+        assert 'fictional bricks' in chat_actions._recap(db, user)['text']
+        monkeypatch.setattr(chat_actions, 'visible_project_ids', lambda db, user: set())
+        assert 'fictional bricks' not in chat_actions._recap(db, user)['text']

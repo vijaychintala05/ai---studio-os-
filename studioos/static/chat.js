@@ -262,7 +262,9 @@ async function cxLoadToday() {
 function rqEligible(tickets) {
   return tickets.filter(t => {
     const pending = (t.items || []).filter(i => i.status === 'pending');
-    return t.can_approve === true && pending.length && pending.every(i => /^(finance_|sales_)/.test(i.item_type));
+    // A money request carries an amount or money lines; setup changes (accounts, companies) stay in the Inbox.
+    return t.can_approve === true && pending.length && pending.every(i => /^(finance_|sales_)/.test(i.item_type)
+      && (typeof i.after?.amount_paise === 'number' || Boolean(i.after?.lines?.length)));
   });
 }
 function rqConfirmations(t) {
@@ -273,7 +275,11 @@ function rqConfirmations(t) {
 const rqPaise = t => (t.items || []).reduce((sum, i) => sum + (i.status === 'pending' ? i.after?.amount_paise || 0 : 0), 0);
 function rqCard(t, at, total) {
   const ticks = rqConfirmations(t).map(c => `<label class="cx-confirm"><input type="checkbox" data-rq-tick="${c}"> ${c === 'duplicate' ? "I checked this isn't already entered" : 'I checked this amount is correct'}</label>`).join('');
-  return `<p class="muted">${at + 1} of ${total}, change request #${Number(t.id)}</p><dl class="sense-review-rows">${senseReviewRows(t.items.filter(i => i.status === 'pending'))}</dl>${ticks}` +
+  const pending = t.items.filter(i => i.status === 'pending');
+  // The same warnings and attached files the Inbox shows, so nothing is approved unseen.
+  const seen = pending.map(i => (i.flags || []).map(flagForRole)
+    .map(f => `<p class="cx-flag">${esc(plainChangeCopy(f.replaceAll('_', ' ')))}</p>`).join('') + approvalFiles(i)).join('');
+  return `<p class="muted">${at + 1} of ${total}, change request #${Number(t.id)}</p><dl class="sense-review-rows">${senseReviewRows(pending)}</dl>${seen}${ticks}` +
     `<div class="row-actions"><button type="button" class="btn btn-primary" data-rq="ok"${ticks ? ' disabled' : ''}>Approve and next</button><button type="button" class="btn btn-secondary" data-rq="skip">Skip for now</button><button type="button" class="btn btn-secondary" data-rq="stop">Stop</button></div>`;
 }
 let RQ = null;
@@ -281,7 +287,7 @@ function rqDraw(error = '') {
   const box = RQ?.dialog.querySelector('.rq-body');
   if (!box) return;
   const t = RQ.tickets[RQ.at];
-  const done = `<p><strong>Approved ${RQ.saved}${RQ.paise ? ', ' + esc(inr(RQ.paise / 100)) : ''}. Left waiting: ${RQ.tickets.length - RQ.saved}.</strong></p><button type="button" class="btn btn-primary" data-rq="close">Close</button>`;
+  const done = `<p><strong>Approved ${RQ.saved}${RQ.paise && !RQ.unsummed ? ', ' + esc(inr(RQ.paise / 100)) : ''}. Left waiting: ${RQ.tickets.length - RQ.saved}.</strong></p><button type="button" class="btn btn-primary" data-rq="close">Close</button>`;
   box.innerHTML = (error ? `<p role="alert" class="cx-flag">${esc(error)}</p>` : '') + (t ? rqCard(t, RQ.at, RQ.tickets.length) : done);
 }
 async function rqStart() {
@@ -313,6 +319,8 @@ async function rqStart() {
       await api(`/api/tickets/${Number(t.id)}/approve-and-save`, {method: 'POST', body: JSON.stringify({
         confirmed: rqConfirmations(t), review_fingerprints: Object.fromEntries(t.items.map(i => [i.id, i.review_fingerprint]))})});
       RQ.saved++; RQ.paise += rqPaise(t); RQ.at++;
+      // No total at all is better than one that leaves out a request priced by its lines.
+      RQ.unsummed ||= t.items.some(i => i.status === 'pending' && typeof i.after?.amount_paise !== 'number');
       rqDraw();
     } catch (err) { b.disabled = false; rqDraw(err.message); }
   });
