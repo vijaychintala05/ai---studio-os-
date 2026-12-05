@@ -31,3 +31,9 @@ def test_escape_cancels_an_edit_and_a_past_date_is_flagged_and_company_set_up_ha
 def test_chat_script_still_parses():
     result = subprocess.run(['node', '--check', str(STATIC / 'chat.js')], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_a_company_set_up_question_gets_a_button_not_a_reply_prompt():
+    chat = (STATIC / 'chat.js').read_text(encoding='utf-8')
+    assert "/^Set up the company/i.test(a.text)" in chat      # defect 64
+    assert 'Set up company</button>' in chat
