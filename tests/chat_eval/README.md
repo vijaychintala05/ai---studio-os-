@@ -13,17 +13,18 @@ expectations where relevant. Offline scores measure application behavior under
 the recorded replies. They do not measure a model's ability to understand Hindi,
 Hinglish, or any other language.
 
-Vijay can run `python -m tests.chat_eval.live` separately to score Groq on the
-same cases. Set `GROQ_API_KEY`, optionally `GROQ_MODEL`, and set
+Vijay can run `python -m tests.chat_eval.live` separately to score Claude Haiku on the
+same cases. Configure the Claude key and, if needed, the Claude model, then set
 `STUDIOOS_RATE_MODEL`, `STUDIOOS_INPUT_USD_PER_1M`,
 `STUDIOOS_OUTPUT_USD_PER_1M`, and `STUDIOOS_DAILY_USD_CAP` for that model.
 Use the operator's configured rate per million tokens and the amount to spend
-on this run. The live run sends fictional prompts to Groq, uses StudioOS's
+on this run. The live run sends fictional prompts to the selected provider, uses StudioOS's
 normal spending checks in a temporary database, and prints only outcome scores
 and failed case IDs. A mismatch returns a nonzero exit code. Keep credentials
 and live results out of the repository.
 
-`python -m tests.chat_eval.live --lookup-smoke` runs one fictional records
+To evaluate Groq instead, pass `--provider groq` and configure its key and model.
+`python -m tests.chat_eval.live --provider groq --lookup-smoke` runs one fictional records
 question and requires a real model lookup and answer. The lookup path is
 enabled with conversation mode for Groq's `openai/gpt-oss-120b`. Set
 `STUDIOOS_CHAT_TOOLS=false` in StudioOS to use the single-call fallback.

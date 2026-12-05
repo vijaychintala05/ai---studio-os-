@@ -37,7 +37,7 @@ def _require_ok(response):
 
 
 @contextmanager
-def fictional_app():
+def fictional_app(provider='groq'):
     init_db()
     with ExitStack() as stack:
         admin = stack.enter_context(TestClient(app))
@@ -59,7 +59,7 @@ def fictional_app():
             name = 'visible' if project == VISIBLE else 'hidden'
             ids[f'{name}_project'] = row['id']
             ids[f'{name}_task'] = task_row['id']
-        _require_ok(write(admin, 'post', '/api/settings/provider', {'provider': 'groq'}))
+        _require_ok(write(admin, 'post', '/api/settings/provider', {'provider': provider}))
         people = {'admin': admin}
         for role in ('viewer', 'architect', 'manager', 'accounts', 'site_engineer'):
             username = f'fictional_{role}'
@@ -130,6 +130,11 @@ def _check_prompt(request, role, message):
     # Inspect only the body. Never inspect or print credentials or provider responses.
     payload = json.loads(request.data)
     prompt = '\n'.join(part['content'] for part in payload['messages'] if isinstance(part.get('content'), str))
+    system = payload.get('system', '')
+    if isinstance(system, str):
+        prompt += '\n' + system
+    elif isinstance(system, list):
+        prompt += '\n' + '\n'.join(part.get('text', '') for part in system if isinstance(part, dict))
     if any(name in prompt for name in CLIENTS):
         raise AssertionError('a fictional client name reached the provider')
     if '7,50,000' in prompt or '750000' in prompt:
