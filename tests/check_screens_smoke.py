@@ -1412,3 +1412,35 @@ def test_task_save_labels_match_clean_owner_outcomes(admin, browser, width):
         records = admin.get('/api/tasks').json()
         assert sum(row['title'] in (initial, final) for row in records) == 1
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_site_engineer_saves_daily_report_once_at_phone_width(browser, site, width):
+    project, _, engineer, _, _ = site
+    note = 'Fictional site team installed the sample cabinet'
+    with browser.new_context(viewport={'width': width, 'height': 820}, has_touch=True,
+                             is_mobile=True, service_workers='block') as context:
+        screen = Screen(context, engineer)
+        screen.open_view('site')
+        page = screen.page
+        page.get_by_role('button', name='New site report', exact=False).tap()
+        form = page.get_by_role('dialog', name='New site report')
+        form.locator('[name=project_id]').select_option(str(project))
+        form.get_by_label('Work done today', exact=False).fill(note)
+        submit = form.get_by_role('button', name='Save site report', exact=True)
+        expect(submit).to_be_visible()
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/site-reports'
+                                  and res.request.method == 'POST') as posted:
+            submit.tap()
+        assert posted.value.ok and posted.value.json()['state'] == 'committed'
+        expect(page.get_by_text('Site report saved.', exact=True)).to_be_visible()
+        expect(form).to_be_hidden()
+        submitted = posted.value.request.post_data_json
+        assert submitted['direct_save'] is True and submitted['request_key']
+        replay = write(engineer, 'post', '/api/site-reports', submitted)
+        assert replay.is_success
+        assert replay.json()['ticket_id'] == posted.value.json()['ticket_id']
+        matching = [entry for entry in engineer.get('/api/site-reports').json()
+                    if note in entry['note']]
+        assert len(matching) == 1
+        assert not screen.errors, sorted(screen.errors)
