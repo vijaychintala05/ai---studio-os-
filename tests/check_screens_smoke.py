@@ -1223,3 +1223,88 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         expect(page.get_by_role('heading', name='Fictional Handoff Studio', exact=True)).to_be_visible()
         expect(drawer).to_be_hidden()
         assert not screen.errors, sorted(screen.errors)
+
+
+from .test_v025_site_expense_flow import site  # noqa: E402,F401  (fixture)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+@pytest.mark.parametrize('reattach', [True, False], ids=['reattach', 'acknowledge'])
+def test_reopened_site_expense_requires_confirming_lost_receipt(
+    admin, browser, site, tmp_path, monkeypatch, width, reattach,
+):
+    from studioos.db import Document, FinanceExpense
+    from .test_v098_universal_accounting import save
+
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'intake'))
+    project, _, engineer, _, _ = site
+    company = finance_setup(admin)
+    context = browser.new_context(viewport={'width': width, 'height': 780}, has_touch=True,
+                                  is_mobile=True, service_workers='block')
+    try:
+        page = Screen(context, engineer).page
+        requests = []
+        page.on('request', lambda req: requests.append(urlsplit(req.url).path) if req.method == 'POST' else None)
+
+        def open_expense():
+            page.locator('#senseQuickNewBtn').tap()
+            page.get_by_role('menuitem', name='Record site expense', exact=False).tap()
+            form = page.get_by_role('dialog', name='Site expense')
+            expect(form.locator('#se-photo')).to_be_visible()
+            return form
+
+        def choose_receipt(form):
+            form.locator('#se-photo').set_input_files({
+                'name': 'fictional-receipt.png', 'mimeType': 'image/png', 'buffer': png(),
+            })
+            expect(form.get_by_role('button', name='Remove photo')).to_be_visible()
+
+        form = open_expense()
+        form.get_by_label('What was it for?').fill('Fictional telephone site supplies')
+        form.get_by_label('Amount (₹, up to 5,000)').fill('123.45')
+        form.locator('#se-vendor_id').select_option(label='No vendor')
+        form.locator('#se-unregistered-payee').fill('Fictional paper seller')
+        choose_receipt(form)
+        form.get_by_role('button', name='Close', exact=True).tap()
+        expect(form).not_to_be_visible()
+
+        form = open_expense()
+        expect(form.get_by_text('Draft restored from earlier.')).to_be_visible()
+        expect(form.get_by_label('Amount (₹, up to 5,000)')).to_have_value('123.45')
+        expect(form.locator('#se-unregistered-payee')).to_have_value('Fictional paper seller')
+        expect(form.get_by_text('Your receipt photo was not saved with this draft.', exact=False)).to_be_visible()
+        acknowledgement = form.get_by_role('checkbox', name='Send without the receipt')
+        expect(acknowledgement).to_be_visible()
+        submit = form.get_by_role('button', name='Send for approval')
+        submit.tap()
+        expect(form).to_be_visible()
+        assert '/api/site-expenses' not in requests
+        assert '/api/intake/upload' not in requests
+
+        if reattach:
+            choose_receipt(form)
+            expect(acknowledgement).not_to_be_visible()
+        else:
+            acknowledgement.check()
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/site-expenses'
+                                  and response.request.method == 'POST') as submitted:
+            submit.tap()
+        assert submitted.value.ok, submitted.value.text()
+        assert 'pending_receipt_photo' not in submitted.value.request.post_data_json
+        ticket = submitted.value.json()
+        item = admin.get(f'/api/tickets/{ticket["ticket_id"]}').json()['items'][0]
+        assert bool(item['after'].get('receipt_intake_id')) == reattach
+        assert admin.get(f'/api/finance-ledger/journals/{company}').json() == []
+        posted = save(admin, ticket)  # Existing owner approval; the mobile submission uses the actual UI.
+        with SessionLocal() as db:
+            expense = db.get(FinanceExpense, posted['id'])
+            assert bool(expense.receipt_id) == reattach
+            if reattach:
+                assert db.get(Document, expense.receipt_id).project_id == project
+        totals = admin.get(f'/api/finance-ledger/trial-balance/{company}').json()
+        assert totals['total_debit_paise'] == totals['total_credit_paise'] == 12345
+        assert len(admin.get(f'/api/finance-ledger/journals/{company}').json()) == 1
+        assert requests.count('/api/site-expenses') == 1
+        assert requests.count('/api/intake/upload') == int(reattach)
+    finally:
+        context.close()
