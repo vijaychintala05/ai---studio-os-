@@ -309,6 +309,7 @@
   "GET /",
   "GET /sw.js",
   "GET /health",
+  "GET /health/ready",
   "GET /api/system/data-safety",
   "GET /api/projects",
   "GET /api/projects/form-options",
@@ -385,6 +386,7 @@
   "GET /api/system/integrity",
   "GET /api/chat/sessions",
   "POST /api/chat/answer",
+  "POST /api/tickets/batch-approve-and-save",
   "POST /api/tickets/{ticket_id}/approve-and-save",
   "POST /api/tickets/proposals",
   "GET /api/tickets",
@@ -493,6 +495,7 @@
   "GET /api/intake/whatsapp",
   "GET /api/settings",
   "GET /health",
+  "GET /health/ready",
   "GET /portal-api/chat",
   "GET /portal-api/conversations",
   "GET /portal-api/conversations/actions/{action_id}/file",
@@ -524,7 +527,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 461,
+ "route_count": 463,
  "routes": [
   {
    "dependencies": [],
@@ -4688,6 +4691,18 @@
     "current_user",
     "get_db"
    ],
+   "handler": "batch_approve_and_save",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tickets/batch-approve-and-save",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "edit_ticket_item",
    "methods": [
     "PATCH"
@@ -5952,6 +5967,15 @@
     "GET"
    ],
    "path": "/health",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "health_ready",
+   "methods": [
+    "GET"
+   ],
+   "path": "/health/ready",
    "status_code": null
   },
   {

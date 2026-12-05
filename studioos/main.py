@@ -3517,7 +3517,11 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=N
         if st == 'approved':
             stmt = stmt.where(ApprovalTicket.status == 'committed')
         elif st == 'rejected':
-            stmt = stmt.where(ApprovalTicket.status.in_(('rejected', 'reversed')))
+            has_rejected_item = select(ApprovalTicketItem.id).where(
+                ApprovalTicketItem.ticket_id == ApprovalTicket.id,
+                ApprovalTicketItem.status == 'rejected',
+            ).exists()
+            stmt = stmt.where(ApprovalTicket.status.in_(('rejected', 'reversed')) | has_rejected_item)
         elif st == 'pending':
             stmt = stmt.where(_waiting_ticket_filter())
     tickets=db.scalars(stmt.limit(limit).offset(offset)).all()

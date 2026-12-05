@@ -7,7 +7,7 @@
    - Long-press on the Capture tab opens New.
    Loaded after shell.js and overlays.js. No inline styles (strict CSP). */
 
-Object.assign(state, {flow: {inbox: 'needs', riskFilter: 'all', started: false, pop: false, ovPop: false}});
+Object.assign(state, {flow: {inbox: 'needs', started: false, pop: false, ovPop: false}});
 
 const FLOW_LAST = 'studioos-last';
 const FLOW_AWAY_MS = 30 * 60 * 1000;

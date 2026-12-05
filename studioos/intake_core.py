@@ -567,32 +567,32 @@ class ImapMailbox:
             raise IntakeError('The mailbox is not set up')
         import ssl
 
-        self._pending_uids = []
+        self._pending_ids = []
         with imaplib.IMAP4_SSL(self.host, ssl_context=ssl.create_default_context(), timeout=30) as m:
             m.login(self.user, self.password)
             m.select(self.folder)
-            _, ids = m.uid('SEARCH', None, 'UNSEEN')
+            _, ids = m.search(None, 'UNSEEN')
             out = []
-            for uid in (ids[0].split() if ids and ids[0] else [])[:limit]:
-                _, parts = m.uid('FETCH', uid, '(BODY.PEEK[])')
+            for msg_id in (ids[0].split() if ids and ids[0] else [])[:limit]:
+                _, parts = m.fetch(msg_id, '(BODY.PEEK[])')
                 if parts and isinstance(parts[0], tuple):
                     out.append(parts[0][1])
-                    self._pending_uids.append(uid)
+                    self._pending_ids.append(msg_id)
             return out
 
-    def mark_seen(self, uids=None) -> None:
+    def mark_seen(self, msg_ids=None) -> None:
         """Mark fetched messages \\Seen ONLY after the database commit succeeds."""
         import imaplib
         import ssl
-        targets = list(self._pending_uids if uids is None else uids)
+        targets = list(self._pending_ids if msg_ids is None else msg_ids)
         if not targets or not self.configured():
             return
         try:
             with imaplib.IMAP4_SSL(self.host, ssl_context=ssl.create_default_context(), timeout=30) as m:
                 m.login(self.user, self.password)
                 m.select(self.folder)
-                for uid in targets:
-                    m.uid('STORE', uid, '+FLAGS', '\\Seen')
-            self._pending_uids = []
+                for msg_id in targets:
+                    m.store(msg_id, '+FLAGS', '\\Seen')
+            self._pending_ids = []
         except Exception:
             pass
