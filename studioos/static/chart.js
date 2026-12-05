@@ -25,13 +25,23 @@ async function coaLoad() {
   }
 }
 
+// [id, label] for every account, each under its parent and indented by its depth.
+function coaOptions(accounts, suffix) {
+  const known = new Set(accounts.map(a => a.id));
+  const kids = {};
+  accounts.forEach(a => { const p = known.has(a.parent) ? a.parent : 'root'; (kids[p] = kids[p] || []).push(a); });
+  const walk = (parent, depth) => (kids[parent] || []).sort((x, y) => x.name.localeCompare(y.name))
+    .flatMap(a => [[a.id, '\u00a0\u00a0'.repeat(depth) + a.name + (suffix ? suffix(a) : '')], ...walk(a.id, depth + 1)]);
+  return walk('root', 0);
+}
+
 function coaTree(chart) {
   const filter = (state.coaFilter || '').trim().toLowerCase();
   const kids = {};
   chart.accounts.forEach(a => { (kids[a.parent ?? 'root'] = kids[a.parent ?? 'root'] || []).push(a); });
   const unplaced = chart.accounts.filter(a => a.parent == null && !a.is_group);
   const q = String(state.coaSearch || state.coaFilter || '').trim().toLowerCase();
-  const showUnused = Boolean(state.coaShowAll);
+  const showUnused = state.coaShowAll !== false;
   const matches = a => !q || String(a.name || '').toLowerCase().includes(q) || String(a.code || '').toLowerCase().includes(q) || String(a.account_type_label || '').toLowerCase().includes(q);
   const walk = (parent, depth) => (kids[parent] || []).filter(a => parent !== 'root' || a.is_group).sort((x, y) => x.name.localeCompare(y.name)).map(a => {
     const childHtml = walk(a.id, depth + 1);
@@ -42,12 +52,15 @@ function coaTree(chart) {
     const codePrefix = a.code ? `<span class="muted">${esc(a.code)}</span> · ` : '';
     const name = a.is_group ? `${codePrefix}${esc(a.name)}` : `${codePrefix}<button class="cx-link" data-action="coa-ledger" data-id="${Number(a.id)}">${esc(a.name)}</button>`;
     const typeLbl = esc(a.account_type_label || '');
-    return `<tr class="${a.is_group ? 'b-group' : ''} d${Math.min(depth, 4)}"><td>${name}${inactiveTag}</td><td><span class="muted">${typeLbl}</span></td><td class="b-num">${a.debit_paise ? coaMoney(a.debit_paise) : ''}</td><td class="b-num">${a.credit_paise ? coaMoney(a.credit_paise) : ''}</td><td class="b-num">${amount}</td></tr>${childHtml}`;
+    return `<tr class="${a.is_group ? 'b-group' : ''} d${Math.min(depth, 6)}"><td>${name}${inactiveTag}</td><td><span class="muted">${typeLbl}</span></td><td class="b-num">${a.debit_paise ? coaMoney(a.debit_paise) : ''}</td><td class="b-num">${a.credit_paise ? coaMoney(a.credit_paise) : ''}</td><td class="b-num">${amount}</td></tr>${childHtml}`;
   }).join('');
-  const loose = unplaced.filter(a => (showUnused || a.debit_paise || a.credit_paise) && matches(a)).map(a => {
+  const loose = unplaced.map(a => {
+    const childHtml = walk(a.id, 1);
+    if (!showUnused && !a.debit_paise && !a.credit_paise && !childHtml) return '';
+    if (q && !matches(a) && !childHtml) return '';
     const codePrefix = a.code ? `<span class="muted">${esc(a.code)}</span> · ` : '';
     const amount = a.balance_paise ? `${coaMoney(a.balance_paise)} ${esc(a.side)}` : '—';
-    return `<tr class="d0"><td>${codePrefix}<button class="cx-link" data-action="coa-ledger" data-id="${Number(a.id)}">${esc(a.name)}</button> <span class="tag warn">top level</span></td><td><span class="muted">${esc(a.account_type_label || '')}</span></td><td class="b-num">${a.debit_paise ? coaMoney(a.debit_paise) : ''}</td><td class="b-num">${a.credit_paise ? coaMoney(a.credit_paise) : ''}</td><td class="b-num">${amount}</td></tr>`;
+    return `<tr class="d0"><td>${codePrefix}<button class="cx-link" data-action="coa-ledger" data-id="${Number(a.id)}">${esc(a.name)}</button> <span class="tag warn">top level</span></td><td><span class="muted">${esc(a.account_type_label || '')}</span></td><td class="b-num">${a.debit_paise ? coaMoney(a.debit_paise) : ''}</td><td class="b-num">${a.credit_paise ? coaMoney(a.credit_paise) : ''}</td><td class="b-num">${amount}</td></tr>${childHtml}`;
   }).join('');
   return walk('root', 0) + loose;
 }
@@ -55,8 +68,8 @@ function coaTree(chart) {
 function coaNewAccountForm(ch) {
   const types = (ch.account_types || []).map(t => `<option value="${esc(t.key)}">${esc(t.label)} (${esc(t.nature)})</option>`).join('');
   const parents = '<option value="">None (place under default group)</option>' +
-    (ch.accounts || []).filter(a => a.active !== false).sort((a, b) => a.name.localeCompare(b.name))
-      .map(a => `<option value="${Number(a.id)}">${esc(a.name)} [${esc(a.account_type_label || a.nature)}]</option>`).join('');
+    coaOptions((ch.accounts || []).filter(a => a.active !== false), a => ` [${a.account_type_label || a.nature}]`)
+      .map(([id, label]) => `<option value="${Number(id)}">${esc(label)}</option>`).join('');
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New account or sub-account</div><div class="panel-sub">Opens an approval ticket. Choose a parent account to nest as a sub-account, or pick Bank / Credit Card / COGS.</div></div></div><div class="panel-body">` +
     `<form id="coaNewAccountForm"><div class="g-form">` +
     `<label class="g-field"><span>Account name</span><input name="name" class="form-input" required maxlength="180" placeholder="e.g. HDFC Current Account or Lighting Materials"></label>` +
@@ -93,7 +106,7 @@ function chartView() {
   const ideas = c.ideas.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Could be better</div><div class="panel-sub">Found by checking the books. Suggestions only; nothing changes by itself.</div></div></div><div class="panel-body"><ul class="cx-notes">${c.ideas.map(i => `<li>${esc(i.text)}</li>`).join('')}</ul></div></section>` : '';
   const toolbar = `<div class="section-gap row-actions">` +
     (hasFinance() ? `<button type="button" class="btn btn-primary btn-sm" data-action="coa-toggle-form">${state.coaFormOpen ? 'Close new account' : '+ New account / sub-account'}</button> ` : '') +
-    `<label class="checkbox-row"><input type="checkbox" id="coaShowUnused"${state.coaShowAll ? ' checked' : ''}> <span>Show unused accounts</span></label> ` +
+    `<label class="checkbox-row"><input type="checkbox" id="coaShowUnused"${state.coaShowAll !== false ? ' checked' : ''}> <span>Show unused accounts</span></label> ` +
     `<input type="search" id="coaSearch" class="form-input" placeholder="Search by account name, code, or type…" aria-label="Search accounts" value="${esc(state.coaSearch || state.coaFilter || '')}"></div>`;
   const rowsHtml = coaTree(ch) || '<tr><td colspan="5">No matching accounts.</td></tr>';
   return head('Chart of accounts',intro,hasFinance()?'New money entry':'','coa-new-entry') + picker
@@ -174,7 +187,7 @@ document.addEventListener('click', async e => {
   try {
     if (a === 'coa-retry') { state.coa = null; state.coaError = null; render(); return; }
     if (a === 'coa-toggle-form') { state.coaFormOpen = !state.coaFormOpen; render(); return; }
-    if (a === 'coa-toggle-zero') { state.coaShowAll = !state.coaShowAll; state.coaShowUnused = state.coaShowAll; render(); return; }
+    if (a === 'coa-toggle-zero') { state.coaShowAll = state.coaShowAll === false; state.coaShowUnused = state.coaShowAll; render(); return; }
     if (a === 'coa-install') {
       b.disabled = true;
       const r = await api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_install_chart',

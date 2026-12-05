@@ -837,7 +837,8 @@ def text_entry_form_options(entity_id:int,user:User=Depends(current_user),db:Ses
              'items':C.candidates_for(db,entity_id,r.definition,'item'),'parties':C.candidates_for(db,entity_id,r.definition,'party'),
              'banks':C.candidates_for(db,entity_id,r.definition,'bank')}
             for r in C.recipes(db,entity_id) if r.key != 'expense']
-        expenses = sorted(({'id': a['id'], 'name': a['name']} for a in C.chart_rows(db, entity_id).values()
+        chart = C.chart_rows(db, entity_id)
+        expenses = sorted(({'id': a['id'], 'name': C.path_name(chart, a)} for a in chart.values()
                            if a['kind'] == 'expense' and a['postable']), key=lambda a: a['name'].casefold())
         vendors = [{'id': ident, 'name': name} for ident, name in db.execute(
             select(Party.id, Party.name).where(Party.kind == 'vendor', Party.deleted_at.is_(None))

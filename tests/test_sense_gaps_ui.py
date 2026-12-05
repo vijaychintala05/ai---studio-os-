@@ -43,7 +43,7 @@ replies['/api/x'] = {ticket_id: 12};
 
 @needs_node
 def test_account_change_drafts_with_the_server_fields():
-    got = run(['accountedit.js'], r"""
+    got = run(['chart.js', 'accountedit.js'], r"""
 state.coa = {entity: {id: 2}, chart: {tree: [{id: 5, code: '6100', name: 'Fictional costs', children: [{id: 6, code: '6110', name: 'Fictional child'}]}]}};
 replies['/api/books/accounts/update'] = {ticket_id: 3};
 (async () => {

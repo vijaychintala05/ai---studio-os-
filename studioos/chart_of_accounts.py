@@ -672,6 +672,14 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                     raise ValueError('Cannot move an account under one of its own sub-accounts')
                 seen.add(cur)
                 cur = rows.get(cur, {}).get('parent')
+
+            def height(account_id, above):
+                kids = [r['id'] for r in rows.values() if r['parent'] == account_id and r['id'] not in above]
+                return 1 + max((height(k, above | {k}) for k in kids), default=0)
+
+            # The same limit as opening a sub-account, counting everything that moves with this one.
+            if len(seen) + height(row['id'], {row['id']}) - 1 >= 6:
+                raise ValueError('Sub-accounts can be nested up to 5 levels deep')
         if 'account_type' in d and d['account_type']:
             at = str(d['account_type']).strip().lower()
             if at not in ZOHO_ACCOUNT_TYPES:
@@ -1002,6 +1010,16 @@ def _nature(std: dict, code: str) -> str:
 
 
 # ------------------------------------------------------------------ reading back
+
+def path_name(rows: dict, row: dict) -> str:
+    """The account's name after every account it is a sub-account of (groups are left out)."""
+    names, seen, parent = [row['name']], {row['id']}, rows.get(row.get('parent'))
+    while parent is not None and not parent['is_group'] and parent['id'] not in seen:
+        seen.add(parent['id'])
+        names.insert(0, parent['name'])
+        parent = rows.get(parent.get('parent'))
+    return ' › '.join(names)
+
 
 def chart_report(db: Session, entity_id: int) -> dict:
     """Every account in its group with posted totals rolled up, plus income, expenses

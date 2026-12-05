@@ -1,5 +1,5 @@
 'use strict';
-/* Chart of accounts: change an account's description or archive it, as a change request (POST /api/books/accounts/update).
+/* Chart of accounts: change an account's description, move it under another account or archive it, as a change request (POST /api/books/accounts/update).
    Loaded after chart.js and gapkit.js. */
 
 function aeRows(nodes, out = []) {
@@ -13,7 +13,8 @@ function aePanel() {
   const list = aeRows(c.chart?.tree || c.chart?.accounts || []).filter(a => a.id);
   if (!list.length) return '';
   return gkPanel('Change an account', 'The change waits for approval; past entries are not rewritten.',
-    gkForm('account', gkSelect('Account', 'account_id', list.map(a => [a.id, `${a.code || ''} ${a.name}`.trim()]), list[0].id) +
+    gkForm('account', gkSelect('Account', 'account_id', coaOptions(list), list[0].id) +
+      gkSelect('Move under', 'parent_id', [['', 'Keep where it is'], ...coaOptions(list.filter(a => a.active !== false))], '') +
       gkInput('New description (leave empty to keep)', 'description', 'maxlength="300"') +
       gkSelect('State', 'is_active', [['', 'Keep as it is'], ['false', 'Archive'], ['true', 'Make active again']], '') +
       gkInput('Why', 'why', 'required maxlength="400"'), 'Draft account change'));
@@ -22,8 +23,9 @@ function aePanel() {
 Object.assign(GK_SCREENS._any.submit, {
   account: async form => {
     const v = gkValues(form);
-    if (!v.description && !v.is_active) throw new Error('Change the description or the state.');
+    if (!v.parent_id && !v.description && !v.is_active) throw new Error('Change where it sits, the description or the state.');
     await gkDraft('/api/books/accounts/update', {entity_id: state.coa.entity.id, account_id: Number(v.account_id),
+      ...(v.parent_id ? {parent_id: Number(v.parent_id)} : {}),
       ...(v.description ? {description: v.description} : {}), ...(v.is_active ? {is_active: v.is_active === 'true'} : {}),
       why: v.why, request_key: gkKey()}, 'Account change drafted');
   },
