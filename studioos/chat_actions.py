@@ -709,7 +709,10 @@ def _capabilities(db, user) -> dict:
         rows = [a for a in mine if a['kind'] == kind and a['key'] != 'capabilities']
         if rows:
             lines.append(f'\n{title}:')
-            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in rows]
+            # Defect 46: two short examples per group; the rest are named on request, not listed as a wall of text.
+            lines += [f'- {a["label"]}' + (f' (for example: "{a["example"]}")' if a['example'] else '') for a in rows[:2]]
+            if len(rows) > 2:
+                lines.append(f'- and {len(rows) - 2} more; ask for one by name.')
     older = legacy_for(user)
     if older:
         lines.append('\nAlso, in plain sentences: ' + ', '.join(x['label'].lower() for x in older) + '.')

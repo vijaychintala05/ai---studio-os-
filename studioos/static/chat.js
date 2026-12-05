@@ -679,7 +679,7 @@ function cxComposer() {
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
         return `<span class="cx-att">${preview}<span class="cx-att-name">${esc(f.name)}</span><button type="button" data-action="cx-unattach" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`;
-      }).join('')}<div class="cx-fine">Attachments are kept unchanged for review.</div></div>`
+      }).join('')}<div class="cx-fine">We'll keep the file as it is.</div></div>`
     : '';
   return `<div class="cx-composer"${state.historyOpen ? ' inert' : ''}>
     ${attached}

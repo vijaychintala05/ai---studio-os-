@@ -171,8 +171,7 @@ def no_budget_reminder(db: Session, project_id: int | None) -> str | None:
     if effective_budget_paise(proj) is not None:
         return None
     return (
-        f'Reminder: No approved budget is set for {proj.name} yet. '
-        f'This cost will be tracked and included automatically once a budget is derived from an approved invoice.'
+        f'{proj.name} has no approved budget yet, so this cost is tracked but not checked against one.'
     )
 
 
