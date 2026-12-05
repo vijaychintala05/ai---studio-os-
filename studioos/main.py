@@ -3368,7 +3368,7 @@ def _waiting_ticket_filter():
 
 
 @app.get('/api/tickets')
-def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     from .tickets import visible_ticket_query
 
     if not 1<=limit<=200 or offset<0:raise HTTPException(422,'Invalid ticket page')
@@ -3378,6 +3378,14 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,user:User=Depends
     has_items=select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id==ApprovalTicket.id).exists()
     has_inbox=select(NewTypeInbox.id).where(NewTypeInbox.ticket_id==ApprovalTicket.id).exists()
     stmt=stmt.where(_waiting_ticket_filter() if waiting else has_items | has_inbox)
+    if status:
+        st = status.strip().lower()
+        if st == 'approved':
+            stmt = stmt.where(ApprovalTicket.status == 'committed')
+        elif st == 'rejected':
+            stmt = stmt.where(ApprovalTicket.status.in_(('rejected', 'reversed')))
+        elif st == 'pending':
+            stmt = stmt.where(_waiting_ticket_filter())
     tickets=db.scalars(stmt.limit(limit).offset(offset)).all()
     ids=[t.id for t in tickets];by_ticket={i:[]for i in ids}
     if ids:
