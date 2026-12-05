@@ -121,6 +121,7 @@ def setup_code() -> str:
     return code if len(code)>=MIN_SETUP_CODE_LENGTH else ''
 
 def ensure_admin():
+    from sqlalchemy.exc import IntegrityError
     with SessionLocal() as db:
         if db.scalar(select(User.id).limit(1)) is not None: return
         name=os.getenv('STUDIOOS_ADMIN_USERNAME','admin').strip()
@@ -129,11 +130,18 @@ def ensure_admin():
         if passwordless() and not password:
             # No password exists. The owner gets a first passkey link with: python -m studioos.passkey_recover --user NAME
             db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash='!no-password-passkey-only'))
-            db.commit();return
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+            return
         if len(password)<12 or len(name)<3 or password.startswith('CHANGE_TO_') or password.startswith('replace-'):
             raise RuntimeError('Set STUDIOOS_ADMIN_PASSWORD (12+ characters) and optional STUDIOOS_ADMIN_USERNAME in .env before starting, or leave the password empty and set STUDIOOS_SETUP_CODE (12+ characters) to create the account on screen. No default credentials are provided.')
         db.add(User(username=name,display_name='StudioOS Administrator',role='admin',password_hash=hash_password(password)))
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
 
 def _new_session(db: Session, user: User) -> tuple[str,str]:
     raw=secrets.token_urlsafe(48)
