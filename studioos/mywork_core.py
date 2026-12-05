@@ -368,13 +368,17 @@ def _first_name(person_name: str) -> str:
     return raw.split()[0]
 
 
-def greeting_for_hour(person_name: str, hour: int) -> str:
+def salutation_for_hour(hour: int) -> str:
+    """Defect 83: one helper for the time-of-day greeting, shared by the brief and My work."""
     if hour < 12:
-        salutation = 'Good morning'
-    elif hour < 17:
-        salutation = 'Good afternoon'
-    else:
-        salutation = 'Good evening'
+        return 'Good morning'
+    if hour < 17:
+        return 'Good afternoon'
+    return 'Good evening'
+
+
+def greeting_for_hour(person_name: str, hour: int) -> str:
+    salutation = salutation_for_hour(hour)
     first = _first_name(person_name)
     return f'{salutation}, {first}.' if first else f'{salutation}.'
 

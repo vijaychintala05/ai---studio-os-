@@ -106,9 +106,12 @@ def snag_items(records, user_id, today):
 
 
 def morning_text(name, items, today):
+    from datetime import datetime
+    from .mywork_core import salutation_for_hour
+    hello = salutation_for_hour(datetime.now().astimezone().hour)   # defect 83: by the time it is opened
     if not items:
-        return f'Good morning {name}. Nothing is due today or waiting to start ({today.isoformat()}).'
-    lines = [f'Good morning {name}. Your tasks for {today.isoformat()}:']
+        return f'{hello} {name}. Nothing is due today or waiting to start ({today.isoformat()}).'
+    lines = [f'{hello} {name}. Your tasks for {today.isoformat()}:']
     for i in items:
         extra = f" (waiting for {', '.join('#' + str(b) for b in i['blocked_by'])})" if i['blocked_by'] else ''
         label = f"snag #{i['snag_id']}" if i['reason'] == 'snag' else f"#{i['task_id']}"
