@@ -2571,10 +2571,44 @@ def _stem(w):
         if len(w)>len(suffix)+3 and w.endswith(suffix):return w[:-len(suffix)]
     return w
 
+MARK_DONE=re.compile(r'^\s*(?:please\s+)?(?:mark|set|close)\s+(?P<name>.+?)\s+as\s+(?:done|complete|completed|finished)\s*[.!]?\s*$',re.I)
+
+def _mark_task_done(db,session,user,original,name):
+    """Section A, defect 39: 'mark Buy hinges as done' drafts a done update for the one open task with that name.
+    Access follows the screen: only open tasks in projects the person may see. Several matches: ask which. None: no answer here."""
+    if user.role not in ('admin','manager','architect','site_engineer'):return None
+    allowed=visible_project_ids(db,user)
+    stmt=select(Task).where(Task.deleted_at.is_(None),Task.status.notin_(CLOSED_TASK_STATUSES))
+    if allowed is not None:stmt=stmt.where(Task.project_id.in_(allowed or {-1}))
+    wanted={_stem(w) for w in re.findall(r'[a-z]+',name.casefold()) if w not in _TASK_STOP and len(w)>2}
+    if not wanted:return None
+    matches=[t for t in db.scalars(stmt) if wanted<= {_stem(w) for w in re.findall(r'[a-z]+',t.title.casefold()) if len(w)>2}]
+    if not matches:return None
+    if len(matches)>1:
+        reply=_preview_reply(db,session,'Which task is done?')
+        reply['fixed_asks']=[{'id':'task','text':'Which task is done?','field':None,'item_id':None,'free_text':False,
+                              'choices':[{'label':t.title,'value':f'Task #{t.id} is done'} for t in matches[:6]]}]
+        return reply
+    t=matches[0]
+    project=db.get(Project,t.project_id)
+    details={'id':t.id,'title':t.title,'project':project.name if project else '','progress':100,'status':'done'}
+    try:
+        check_proposal_access(db,user,'update_task',details)
+        ticket,item=add_proposal(db,session,'update_task',details,original.id,provider='rules')
+    except ValueError as error:
+        db.rollback();raise HTTPException(422,str(error))
+    item.flags=[f for f in (item.flags or []) if 'Offline interpreter' not in f]
+    item.field_evidence={**(item.field_evidence or {}),'status':{'marker':'sourced','source_words':'done'},
+                         'title':{'marker':'sourced','source_words':name[:200]}}
+    db.commit()
+    return _preview_reply(db,session,'Draft preview ready. No business record was saved.',item=item)
+
 def _task_progress(db,session,user,original,msg):
     """Progress on existing work -> a before/after update of the matching task (a ticket).
     One match: drafted. Several: asks which. None: returns None and the message is kept
     as a progress note instead, clearly labelled as not changing the task list."""
+    mark=MARK_DONE.match(msg)
+    if mark:return _mark_task_done(db,session,user,original,mark.group("name"))
     pct_m=PROGRESS_PERCENT.search(msg)
     if pct_m:pct=int(pct_m.group(1))
     elif PROGRESS_DONE.search(msg):pct=100
