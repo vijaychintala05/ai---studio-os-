@@ -220,8 +220,12 @@ async function openProjectPanel(opts = {}) {
   }
   const companies = ppFormState.options?.companies || [];
   if (!companies.length) {
-    notify(isAdmin() ? 'Set up your company first.' : 'Ask the owner to set up the company first.', true);
-    if (isAdmin()) { switchView('ledger'); document.querySelector('[data-u="setup-finance"]')?.click(); }
+    // Screen fix 1: stay on Projects, explain, and only open the set-up screen if the person asks for it.
+    if (!isAdmin()) { notify('Ask the owner to set up the company first.', true); return; }
+    if (await askConfirm('A project needs a company. Set up your company first?', 'Set up company')) {
+      switchView('ledger');
+      document.querySelector('[data-u="setup-finance"]')?.click();
+    }
     return;
   }
   const dlg = $('entryDialog');

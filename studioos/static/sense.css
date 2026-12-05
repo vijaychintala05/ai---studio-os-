@@ -46,7 +46,7 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 .btn:active{transform:scale(0.98)}
 .btn-primary{background:var(--action);color:var(--action-ink);border:var(--line-width) solid var(--action)}
 .btn-primary:hover{opacity:0.92}
-.btn-accent{background:var(--sense-amber);color:#FFFFFF;border:var(--line-width) solid var(--sense-amber);font-weight:600}
+.btn-accent{background:var(--sense-amber);color:#1B1C1E;border:var(--line-width) solid var(--sense-amber);font-weight:600}
 .btn-accent:hover{background:#C27F2C;border-color:#C27F2C}
 .btn-secondary{background:var(--card);color:var(--ink);border:var(--line-width) solid var(--edge)}
 .btn-secondary:hover{background:var(--subtle);border-color:var(--ink)}
