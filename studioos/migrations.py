@@ -530,11 +530,12 @@ def _apply_migrations(engine, connection=None):
         add_column('task_comments', 'body', 'TEXT')
         add_column('task_comments', 'mentions', _json_t)
         add_column('task_comments', 'chain_hash', 'VARCHAR(64)')
+    if engine.dialect.name == 'sqlite':
+        _sqlite_make_tasks_project_nullable(engine)
+    with engine.begin() as conn:
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 82, 'Per-task discussion comments metadata and reusable stage task templates', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=82)"))
-    if engine.dialect.name == 'sqlite':
-        _sqlite_make_tasks_project_nullable(engine)
 
 
 def _apply_v72_tasks(conn, dialect: str, add_column) -> None:

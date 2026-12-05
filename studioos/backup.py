@@ -21,15 +21,24 @@ def sqlite_path():
     if not url.drivername.startswith('sqlite'): return None
     return Path(url.database).resolve()
 
+def _stream_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def backup_sqlite(source:Path,target:Path):
     if not source.is_file(): raise FileNotFoundError(f'Database not found: {source}')
     target.parent.mkdir(parents=True,exist_ok=True)
     if target.exists(): raise FileExistsError('Backup already exists; choose a unique destination')
-    with sqlite3.connect(str(source)) as src,sqlite3.connect(str(target)) as dest:
+    from contextlib import closing
+    with closing(sqlite3.connect(str(source))) as src, closing(sqlite3.connect(str(target))) as dest:
         src.backup(dest)
         check=dest.execute('PRAGMA integrity_check').fetchone()[0]
         if check!='ok':raise RuntimeError('Backup integrity check failed: '+check)
-    return {'backup':str(target),'bytes':target.stat().st_size,'sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'integrity':'ok'}
+    return {'backup':str(target),'bytes':target.stat().st_size,'sha256':_stream_sha256(target),'integrity':'ok'}
 
 def restore_sqlite(source:Path,target:Path):
     if not source.is_file():raise FileNotFoundError('Backup not found')
@@ -51,9 +60,9 @@ def _major(text):
 def check_pg_dump_version(env):
     """pg_dump must be the same major version as the server or newer, or the
     backup can fail or be incomplete. Refuse early instead (v0.7.0)."""
-    out=subprocess.run(['pg_dump','--version'],capture_output=True,text=True,env=env)
+    out=subprocess.run(['pg_dump','--version'],capture_output=True,text=True,env=env,timeout=30)
     tool=_major(out.stdout)
-    srv=subprocess.run(['psql','-X','-At','-c','SHOW server_version_num'],capture_output=True,text=True,env=env)
+    srv=subprocess.run(['psql','-X','-At','-c','SHOW server_version_num'],capture_output=True,text=True,env=env,timeout=30)
     if srv.returncode!=0:raise RuntimeError('Cannot reach PostgreSQL to check its version: '+srv.stderr.strip()[-200:])
     server=int(srv.stdout.strip())//10000
     if tool is None or tool<server:
@@ -71,8 +80,8 @@ def backup_postgres(target:Path):
     target.parent.mkdir(parents=True,exist_ok=True)
     partial=target.with_name(target.name+'.partial')
     try:
-        subprocess.run(['pg_dump','--format=custom','--no-owner','--no-privileges','--file='+str(partial)],check=True,env=env)
-        subprocess.run(['pg_restore','--list',str(partial)],check=True,env=env,capture_output=True)
+        subprocess.run(['pg_dump','--format=custom','--no-owner','--no-privileges','--file='+str(partial)],check=True,env=env,timeout=1800)
+        subprocess.run(['pg_restore','--list',str(partial)],check=True,env=env,capture_output=True,timeout=600)
         os.replace(partial,target)
     except BaseException:
         partial.unlink(missing_ok=True)
