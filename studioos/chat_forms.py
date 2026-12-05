@@ -266,6 +266,47 @@ def _value(spec: dict, text: str, today=None):
     return (text[:400], None) if text else (None, None)
 
 
+def is_new_request(text: str) -> bool:
+    """True when the message starts a new record ('Add task: ...', 'Create project ...'), not an answer to a question."""
+    return bool(_NEW_THING.match(text or ''))
+
+
+_TASK_DUE = re.compile(r"\bdue\s+(?:on\s+|by\s+)?([a-z0-9][a-z0-9 ,/.\-]*?)\s*[.!]?\s*$", re.I)
+_TASK_ASSIGN = re.compile(r"\bassign\s+(?:it\s+|this\s+|that\s+)?to\s+([a-z][a-z .'\-]*?)\s*[.!]?\s*$", re.I)
+_TASK_POINTER = re.compile(r"\b(?:it|this|that|the task)\b", re.I)
+
+
+def task_patch_from_text(item, message: str, user, today=None):
+    """Field edits to an open task draft: "make it due friday", "assign it to me". None when the message is not one.
+
+    A message that starts a new task, or names no part of the draft ("it", "this", "that", "the task"), is never an edit.
+    "me" is the signed-in person, stored the way the task form stores an assignee (display name, else username).
+    """
+    if item.item_type != 'create_task' or _NEW_THING.match(message) or not _TASK_POINTER.search(message):
+        return None
+    after = dict(item.after_data or {})
+    changes, errors = {}, []
+    due = _TASK_DUE.search(message)
+    if due:
+        found = parse_date(due[1], today)
+        if found:
+            changes['due_date'] = (after.get('due_date', ''), found)
+            after['due_date'] = found
+        else:
+            errors.append(f'I could not read "{due[1]}" as a date. Try "friday" or "6 dec".')
+    assign = _TASK_ASSIGN.search(message)
+    if assign:
+        name = assign[1].strip()
+        if name.casefold() in ('me', 'myself'):
+            name = (getattr(user, 'display_name', '') or user.username or '').strip()
+        if name:
+            changes['assignee'] = (after.get('assignee', ''), name)
+            after['assignee'] = name
+    if not changes and not errors:
+        return None
+    return {'changes': changes, 'after': after, 'errors': errors, 'labels': {'due_date': 'Due date', 'assignee': 'Assignee'}}
+
+
 def patch_from_text(db, user, item, message: str, project_rows=(), today=None):
     """Apply natural-language field updates to a pending PO or bill payment draft."""
     if item.item_type not in CHAT_PO_PAYMENT_TYPES or _NEW_THING.match(message):

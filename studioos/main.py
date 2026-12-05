@@ -1907,6 +1907,22 @@ def _update_preview_from_chat(db, session, user, msg, original):
     from . import chat_forms
     rows=filter_projects(project_data(db),visible_project_ids(db,user))
     for item in items:
+        # Section A, defects 35 and 36: "make it due friday" / "assign it to me" edit an open task draft.
+        if item.item_type=='create_task' and item.status=='pending':
+            task_patch=chat_forms.task_patch_from_text(item,msg,user)
+            if task_patch:
+                _lock_chat_draft(db,item)
+                item.after_data=task_patch['after'];item.status='pending';item.decided_by=None;item.last_edited_by=user.id
+                evidence=dict(item.field_evidence or {})
+                for key in task_patch['changes']:evidence[key]={'marker':'sourced','source_words':msg[:200]}
+                item.field_evidence=evidence
+                item.flags=review_flags(db,item.item_type,item.after_data,exclude_id=item.id)
+                add_audit(db,'ticket_item_edited','ticket',ticket.id,f'Edited task draft fields via chat: {", ".join(task_patch["changes"])}',actor=user.username)
+                db.commit()
+                parts=[]
+                if task_patch['changes']:parts.append('Updated '+', '.join(task_patch['labels'][k] for k in task_patch['changes'])+' on the draft.')
+                if task_patch['errors']:parts.append(' '.join(task_patch['errors']))
+                return _preview_reply(db, session, ' '.join(parts) or 'Draft checked.', item=item)
         if item.status!='pending' or item.item_type not in chat_forms.CHAT_PO_PAYMENT_TYPES:continue
         patch=chat_forms.patch_from_text(db,user,item,msg,rows)
         if not patch:continue
@@ -2291,6 +2307,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     edited=_update_preview_from_chat(db,session,user,msg,original)
     if edited:return edited
     pending=session.pending
+    # Section A, defects 40 and 57: a clear new request is not the answer to an open question. The question is dropped,
+    # the draft it was asking about stays as it is, and the request is handled as new.
+    from . import chat_forms as _chat_forms
+    if pending and _chat_forms.is_new_request(msg):
+        session.pending=None;db.commit();pending=None
     if pending:
         if pending.get('intent') in RETIRED_TRACKER_KINDS:
             session.pending = None

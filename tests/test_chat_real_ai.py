@@ -77,7 +77,7 @@ def test_details_in_the_message_are_not_hijacked(admin, ai):
 def test_rule_wording_in_an_answer_is_replaced_with_a_helpful_nudge(admin, ai, leak):
     make_records(admin)
     ai['answer'] = {'intent': 'answer', 'reply': leak}
-    reply = ask(admin, 'hello there')['reply']
+    reply = ask(admin, 'how are things?')['reply']  # not small talk: a greeting now gets the plain reply first
     assert 'untrusted' not in reply.casefold() and 'classify' not in reply.casefold() and 'instructions' not in reply.casefold()
     assert 'tell me what you would like to do' in reply.casefold()
 
