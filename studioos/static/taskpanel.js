@@ -487,13 +487,13 @@ async function openTaskPanel(opts = {}) {
     tpState.editTaskId = Number(opts.editTask.id);
     d.dataset.editTaskId = String(opts.editTask.id);
     $('modalTitle').textContent = `Edit task · ${opts.editTask.task_code || ('#' + opts.editTask.id)}`;
-    $('saveEntry').textContent = 'Save changes via approval';
+    $('saveEntry').textContent = 'Save changes';
     tpResetDraft({prefill: opts.editTask, projectId: opts.editTask.project_id, personal: opts.editTask.is_personal});
   } else {
     tpState.editTaskId = null;
     delete d.dataset.editTaskId;
     $('modalTitle').textContent = 'Create task';
-    $('saveEntry').textContent = 'Send for approval';
+    $('saveEntry').textContent = 'Save task';
     tpResetDraft(opts);
   }
   try {
