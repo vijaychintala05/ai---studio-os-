@@ -41,3 +41,12 @@ def test_approve_is_off_while_a_required_detail_is_still_missing(client, admin):
     assert r.status_code == 200, r.text
     preview = r.json().get('preview') or {}
     assert preview.get('can_approve') is False, preview.get('can_approve')
+
+
+def test_a_follow_up_answer_does_not_repeat_the_drafted_opening(client, admin):
+    from tests.conftest import approved_form
+    approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Repeat Site', 'budget': '10000'})
+    first = write(client, 'post', '/api/chat', {'message': 'Add task: Fix gate'}).json()
+    sid = first['session_id']
+    second = write(client, 'post', '/api/chat', {'message': 'Fictional Repeat Site', 'session_id': sid}).json()
+    assert "I've drafted this" not in second.get('reply', ''), second.get('reply')

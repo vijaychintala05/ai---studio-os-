@@ -2380,6 +2380,12 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             db.commit()
             return _preview_reply(db,session,missing[1],item=item,pending=True,question=missing[0])
         session.pending=None;db.commit()
+        # Section B, defect 66: after the first draft, a reply says only what changed; the card shows the rest.
+        changed=[k for k in data if data.get(k)!=pending['data'].get(k)]
+        if changed:
+            key=changed[0]
+            label=form_fields.card_label(pending['intent'],key) or chat_ux.FIELD_LABELS.get(key,key.replace('_',' ').capitalize())
+            return _preview_reply(db,session,f'{label} set to {chat_ux.format_value(key,data[key])}.',item=item)
         return _preview_reply(db,session,'Draft updated. No business record changed. Review the ticket preview.',item=item)
     # Older free-text turns cannot be rescoped when staff lose project or money access.
     finance = user.role in FINANCE_READ
