@@ -17,3 +17,8 @@ def test_discard_button_says_discard_draft():
     text = _chat_js()
     assert 'data-action="cx-discard-draft"' in text
     assert '>Discard draft</button>' in text
+
+
+def test_undo_request_card_says_approve_undo():
+    text = _chat_js()
+    assert "item.item_type === 'reverse_saved_ticket') ? 'Approve undo' : 'Approve and save'" in text
