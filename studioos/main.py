@@ -489,14 +489,27 @@ def service_worker():
 
 @app.get('/health')
 def health():
+    from fastapi.responses import JSONResponse
     from .data_safety import environment
     from .build_identity import runtime_identity
     from .db import engine
     identity=runtime_identity()
     if identity['version']!=APP_VERSION:
-        raise RuntimeError('Build version does not match the shipped source')
+        return JSONResponse(status_code=503,content={"ok":False,"detail":"Build version does not match the shipped source"})
     return {"ok":True,"app":"StudioOS","version":APP_VERSION,"environment":environment(),
             "build":identity,"database_backend":engine.dialect.name}
+
+
+@app.get('/health/ready')
+def health_ready():
+    from fastapi.responses import JSONResponse
+    from .db import engine
+    try:
+        with SessionLocal() as db:
+            db.execute(text('SELECT 1')).scalar()
+        return {"ok":True,"database":"ok","database_backend":engine.dialect.name}
+    except Exception:
+        return JSONResponse(status_code=503,content={"ok":False,"database":"unavailable"})
 
 @app.get('/api/system/data-safety')
 def data_safety_status(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -2178,13 +2191,6 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     # actually proposes something (add_proposal) or parks new information
     # (new_types.intake). Plain questions no longer fill the inbox with empty drafts.
     db.commit()
-    # Section A (CHAT_FIX_AND_HISTORY_PLAN.md): a greeting, thanks or a short answer gets a plain reply, saved with the
-    # message. It is never read as a record, and never answers a question the chat is waiting on.
-    from .chat_small_talk import reply_for as small_talk_reply
-    plain = small_talk_reply(v.message) if (not v.attachment_ids and not session.pending and regenerated is None
-                                              and v.project_id is None and v.active_task_id is None) else None
-    if plain is not None:
-        return _preview_reply(db, session, plain)
     if v.attachment_ids:
         db.info['chat_receipts'] = (original.id, v.attachment_ids)
     rule = form_fields.parse_rule_request(v.message)
