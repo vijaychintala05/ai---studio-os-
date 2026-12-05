@@ -526,6 +526,18 @@ function tpBuildPayload() {
   return payload;
 }
 
+function tpReviewEvidence() {
+  const url = ($('tpRevEvidenceUrl')?.value || '').trim();
+  const evidence = url ? {links: [{label: 'Review evidence', url}]} : {};
+  const option = $('tpExistingEvidence')?.selectedOptions[0];
+  if (option?.value) {
+    const kind = option.dataset.kind;
+    const item = tpState.detailTask[kind][Number(option.value)];
+    evidence[kind] = [...(evidence[kind] || []), item];
+  }
+  return evidence;
+}
+
 async function openTaskDetailDrawer(taskId) {
   try {
     const t = await api(`/api/tasks/${Number(taskId)}`);
@@ -621,6 +633,12 @@ async function openTaskDetailDrawer(taskId) {
             <input class="form-input" id="tpRevEvidenceUrl" type="url" placeholder="Paste evidence link (https://…) or upload a file below">
             <button type="button" class="btn btn-primary btn-sm" data-tp-action="submit-review" data-id="${Number(t.id)}">Submit for review</button>
           </div>
+          ${(t.links?.length || t.attachments?.length) ? `<label>Use existing evidence
+            <select class="form-input" id="tpExistingEvidence">
+              <option value="">Choose a file or link for this submission</option>
+              ${(t.links || []).map((link, i) => `<option data-kind="links" value="${i}">${esc(link.url || link)}</option>`).join('')}
+              ${(t.attachments || []).map((file, i) => `<option data-kind="attachments" value="${i}">${esc(file.name || file.url || file)}</option>`).join('')}
+            </select></label>` : ''}
           <div class="tp-evidence-row">
             <label class="tp-file-label" for="tpEvidenceFile">📎 Choose photo / PDF / drawing</label>
             <input class="tp-file-hidden" type="file" id="tpEvidenceFile" accept=".png,.jpg,.jpeg,.webp,.pdf,.dwg,.dxf" aria-label="Upload review evidence file">
@@ -629,6 +647,7 @@ async function openTaskDetailDrawer(taskId) {
           </div>
         </div>
       </div>` : ''}
+      ${canDecideReview ? submissionEvidence((t.review_history || []).findLast(entry => entry.action === 'submitted')) : ''}
       ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(t.review_stage || 'pending')})</div>
         <div class="row-actions">
           <button type="button" class="btn btn-primary btn-sm" data-tp-action="review-approve" data-id="${Number(t.id)}">Approve review</button>
@@ -726,9 +745,7 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const act = b.dataset.tpAction;
   if (act === 'submit-review') {
-    const url = ($('tpRevEvidenceUrl')?.value || '').trim();
-    const body = {note: 'Submitted for review'};
-    if (url) body.links = [{label: 'Review evidence', url}];
+    const body = {note: 'Submitted for review', ...tpReviewEvidence()};
     try {
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
       notify(`Review submission #${res.ticket_id} opened in Change requests.`);
@@ -1438,12 +1455,12 @@ document.addEventListener('click', async e => {
   if (!stepBtn) return;
   const id = Number(stepBtn.dataset.id);
   const nextStatus = stepBtn.dataset.tpTransition;
-  const evidenceUrl = ($('tpRevEvidenceUrl')?.value || '').trim() || null;
+  const evidence = nextStatus === 'in_review' ? tpReviewEvidence() : {};
   stepBtn.disabled = true;
   try {
     const res = await api(`/api/tasks/${id}/transition`, {
       method: 'POST',
-      body: JSON.stringify({status: nextStatus, evidence_url: evidenceUrl}),
+      body: JSON.stringify({status: nextStatus, ...evidence}),
     });
     if (res.applied) {
       notify(`Task moved to ${statusWords(nextStatus)}.`);

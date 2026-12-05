@@ -302,16 +302,15 @@ class TaskEvidenceUploadIn(BaseModel):
     base64: str = Field(min_length=1)
 
 
-class TaskTransitionIn(BaseModel):
-    status: str = Field(pattern='^(open|in_progress|in_review|blocked|done)$')
-    note: str = ''
-    evidence_url: str | None = None
-
-
 class TaskReviewSubmitIn(BaseModel):
     note: str = ""
     links: list | None = None
     attachments: list | None = None
+
+
+class TaskTransitionIn(TaskReviewSubmitIn):
+    status: str = Field(pattern='^(open|in_progress|in_review|blocked|done)$')
+    evidence_url: str | None = None
 
 
 class TaskReviewDecisionIn(BaseModel):
@@ -1013,26 +1012,40 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
     except ValueError as e:
         raise HTTPException(400, str(e))
 
+def _review_evidence(db, task, links, attachments):
+    from . import task_controls
+    controls = task_controls.get_controls(db)
+    required = (controls.get('evidence_required_for_review', True)
+                or (task.task_type or 'general') in (controls.get('evidence_required_types') or []))
+    try:
+        links = task_panel._clean_links(links)
+        attachments = task_panel._clean_attachments(attachments)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if required and not (links or attachments):
+        raise HTTPException(400, 'Choose evidence for this submission. Paste a link, upload a file, or select an existing file or link.')
+    # Keep earlier versions on the task when a submission selects a different artifact.
+    saved_links = list(task.links or [])
+    saved_files = list(task.attachments or [])
+    for link in links:
+        if not any(item.get('url') == link['url'] for item in saved_links if isinstance(item, dict)):
+            saved_links.append(link)
+    for attachment in attachments:
+        if attachment not in saved_files:
+            saved_files.append(attachment)
+    return saved_links, saved_files, {'links': links, 'attachments': attachments}
+
+
 @app.post('/api/tasks/{task_id}/submit-review')
 def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
-    links = v.links if v.links is not None else list(t.links or [])
-    attachments = v.attachments if v.attachments is not None else list(t.attachments or [])
-    tf = dict(t.type_fields or {})
-    from . import task_controls
-    t_ctl = task_controls.get_controls(db)
-    needs_evidence = bool(t_ctl.get('evidence_required_for_review', True))
-    req_types = set(t_ctl.get('evidence_required_types') or [])
-    if req_types and (t.task_type or 'general') not in req_types and not needs_evidence:
-        needs_evidence = False
-    if (needs_evidence or (t.task_type or 'general') in req_types) and not (links or attachments or tf.get('evidence')):
-        raise HTTPException(400, 'Attach a file or add a link as evidence before submitting this task for review.')
+    links, attachments, evidence = _review_evidence(db, t, v.links, v.attachments)
     req = t.review_requirement or 'none'
     next_stage = 'client_pending' if req == 'client' else ('internal_pending' if req in ('internal', 'internal_and_client') else 'internal_pending')
     history = list(t.review_history or []) + [{
-        'action': 'submitted',
+        'action': 'submitted', 'evidence': evidence,
         'stage': next_stage,
         'actor': user.display_name or user.username,
         'note': (v.note or '').strip()[:300],
@@ -1100,7 +1113,6 @@ def complete_task(task_id:int,user:User=Depends(permit('admin','manager','archit
 @app.post('/api/tasks/{task_id}/transition')
 def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer', 'accounts')), db: Session = Depends(get_db)):
     """Move a task cleanly across Open -> In progress -> In review -> Done (or Blocked) via an approval ticket."""
-    from . import task_controls
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
@@ -1110,19 +1122,14 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
     progress_map = {'open': 0, 'in_progress': max(t.progress or 0, 25), 'in_review': max(t.progress or 0, 85), 'blocked': t.progress or 0, 'done': 100}
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, 'status': target, 'progress': progress_map[target]}
     if target == 'in_review':
-        links = list(t.links or [])
+        selected_links = list(v.links or [])
         if v.evidence_url and v.evidence_url.strip():
-            links.append({'label': 'Review evidence', 'url': v.evidence_url.strip()})
-        attachments = list(t.attachments or [])
-        tf = dict(t.type_fields or {})
-        t_ctl = task_controls.get_controls(db)
-        needs_ev = bool(t_ctl.get('evidence_required_for_review', True)) or (t.task_type or 'general') in set(t_ctl.get('evidence_required_types') or [])
-        if needs_ev and not (links or attachments or tf.get('evidence')):
-            raise HTTPException(400, 'Attach a photo/file or paste a link as evidence before moving this task to In review.')
+            selected_links.append({'label': 'Review evidence', 'url': v.evidence_url.strip()})
+        links, attachments, evidence = _review_evidence(db, t, selected_links, v.attachments)
         req = t.review_requirement or 'none'
         next_stage = 'client_pending' if req == 'client' else 'internal_pending'
         history = list(t.review_history or []) + [{
-            'action': 'submitted', 'stage': next_stage,
+            'action': 'submitted', 'evidence': evidence, 'stage': next_stage,
             'actor': user.display_name or user.username,
             'note': (v.note or '').strip()[:300], 'at': now().isoformat(),
         }]
