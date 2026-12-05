@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from studioos.chat_actions import run_ai_action
+from studioos.chat_capabilities import CAPABILITIES
 from studioos import universal_routes
 
 
@@ -88,6 +89,44 @@ def test_trial_balance_uses_account_totals(monkeypatch):
     assert '123.45' in reply['text']
     assert 'Example cash' in reply['text']
     assert 'posted GL only' in reply['text']
+
+
+def test_unimplemented_registered_ledger_report_never_falls_through_to_trial_balance(monkeypatch):
+    from studioos.chat_capabilities import CAPABILITIES
+    monkeypatch.setitem(CAPABILITIES, ('ledger_reports', 'fictional_report'), {
+        **CAPABILITIES[('ledger_reports', 'trial_balance')], 'phrase': 'fictional report'})
+    monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Fictional Studio'}])
+    def forbidden_reader(**kwargs):
+        raise AssertionError('A different report must not use the trial-balance reader')
+    monkeypatch.setattr(universal_routes, 'trial_balance', forbidden_reader)
+    result = run_ai_action(None, SimpleNamespace(role='admin'), 'ledger_reports', {'report': 'fictional_report'}, 1)
+    assert result['gap']['reason'] == 'unsupported'
+    assert 'cannot' in result['text'].lower()
+
+
+def test_unimplemented_registered_books_report_never_falls_through_to_profit(monkeypatch):
+    from studioos import chat_capabilities, financial_statements
+    monkeypatch.setitem(chat_capabilities.CAPABILITIES, ('books_reports', 'fictional_report'), {
+        **chat_capabilities.CAPABILITIES[('books_reports', 'pnl')], 'phrase': 'fictional report'})
+    monkeypatch.setattr(chat_capabilities, 'normalize_books_report', lambda value: 'fictional_report')
+    monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Fictional Studio'}])
+    def forbidden_reader(*args, **kwargs):
+        raise AssertionError('A different report must not use the profit-and-loss reader')
+    monkeypatch.setattr(financial_statements, 'profit_and_loss', forbidden_reader)
+    result = run_ai_action(None, SimpleNamespace(role='admin'), 'books_reports', {'report': 'fictional_report'}, 1)
+    assert result['gap']['reason'] == 'unsupported'
+    assert 'cannot' in result['text'].lower()
+
+
+def test_unsupported_books_report_does_not_run_the_reader(monkeypatch):
+    from studioos import chat_capabilities, financial_statements
+    monkeypatch.setitem(chat_capabilities.CAPABILITIES[('books_reports', 'pnl')], 'status', 'unsupported')
+    monkeypatch.setattr(universal_routes, 'companies', lambda **kw: [{'id': 1, 'name': 'Fictional Studio'}])
+    def forbidden_reader(*args, **kwargs):
+        raise AssertionError('An unsupported report must not invoke its reader')
+    monkeypatch.setattr(financial_statements, 'profit_and_loss', forbidden_reader)
+    result = run_ai_action(None, SimpleNamespace(role='admin'), 'books_reports', {'report': 'pnl'}, 1)
+    assert result['gap']['reason'] == 'unsupported'
 
 
 def test_chart_direct_phrase_routes_before_model(monkeypatch):
@@ -527,3 +566,32 @@ def test_bank_book_preserves_negative_balance_and_uses_canonical_rupees(monkeypa
     result = run_ai_action(None, SimpleNamespace(role='admin'), 'books_ledger_query',
                            {'report': 'bank_book', 'bank': 'Fictional Bank'}, 1)
     assert '-₹12,34,567.89' in result['text']
+
+
+@pytest.mark.parametrize('capability', [key for key, data in CAPABILITIES.items() if data['status'] == 'chat'])
+def test_every_chat_report_has_a_behavioral_regression(capability, request, monkeypatch):
+    """A new chat claim must have a passing fictional-data handler check."""
+    checks = {
+        ('books_ledger_query', 'chart'): (test_chart_uses_screen_reader, False),
+        ('ledger_reports', 'trial_balance'): (test_trial_balance_uses_account_totals, False),
+        ('ledger_reports', 'payables'): (test_payables_uses_visible_screen_reader, False),
+        ('books_ledger_query', 'banks'): (test_banks_show_only_masked_identifiers, False),
+        ('ledger_reports', 'closed_periods'): (test_closed_periods_use_screen_reader, False),
+        ('ledger_reports', 'journals'): (test_journal_register_answers_without_inventing_totals, False),
+        ('books_ledger_query', 'advances'): (test_advances_only_show_reader_rows, False),
+        ('ledger_reports', 'integrity'): (test_integrity_reports_findings_without_claiming_a_pass, False),
+        ('books_ledger_query', 'bank_book'): (test_bank_book_asks_for_bank_and_uses_selected_company, False),
+        ('ledger_reports', 'general_ledger'): (test_general_ledger_requires_account_and_uses_reader, False),
+        ('ledger_reports', 'project_costs'): (test_project_costs_followup_uses_visible_project, True),
+        ('books_ledger_query', 'staff_claims'): (test_staff_claims_use_finance_reader, False),
+        ('books_ledger_query', 'reversals'): (test_reversals_use_finance_reader, False),
+        ('books_ledger_query', 'parties'): (test_party_lookup_uses_contact_reader_and_hides_missing_names, False),
+        ('books_reports', 'pnl'): (test_profit_report_respects_named_company, True),
+        ('books_reports', 'trial_balance'): (test_books_trial_balance_company_followup, True),
+    }
+    assert capability in checks, f'Add a behavioral handler check for {capability}'
+    check, needs_admin = checks[capability]
+    if needs_admin:
+        check(request.getfixturevalue('admin'), monkeypatch)
+    else:
+        check(monkeypatch)

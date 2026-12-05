@@ -169,6 +169,11 @@ def handle_books_report(db, user, report_kind: str = 'pnl', company=None) -> dic
                         [{'label': 'Open Reports & tax', 'view': 'reports', 'kind': 'screen'}])
         result['gap'] = {'reason': 'page_only', 'action': 'books_reports', 'report': report}
         return result
+    if CAPABILITIES[('books_reports', report)]['status'] != 'chat':
+        result = _reply('The chat cannot show this report yet. Open Reports & tax to continue.',
+                        [{'label': 'Open Reports & tax', 'view': 'reports', 'kind': 'screen'}])
+        result['gap'] = {'reason': 'unsupported', 'action': 'books_reports', 'report': report}
+        return result
     from .universal_routes import companies
     entities = companies(user=user, db=db)
     if not entities:
@@ -195,6 +200,11 @@ def handle_books_report(db, user, report_kind: str = 'pnl', company=None) -> dic
             f'Trial balance for {ent.name}: Total Debits {_rs(dr)}, Total Credits {_rs(cr)} ({len(accounts)} accounts).',
             [{'label': 'Open Reports', 'view': 'reports', 'kind': 'screen'}],
         )
+    if report != 'pnl':
+        result = _reply('The chat cannot show this report yet. Open Reports & tax to continue.',
+                        [{'label': 'Open Reports & tax', 'view': 'reports', 'kind': 'screen'}])
+        result['gap'] = {'reason': 'unsupported', 'action': 'books_reports', 'report': report}
+        return result
     from .financial_statements import profit_and_loss
     pnl = profit_and_loss(db, ent.id, date_from=fy_start, date_to=today)
     return _reply(
@@ -489,6 +499,11 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
             if len(findings) > 20 or data.get('truncated'):
                 lines.append('The findings shown are incomplete; open Ledger & setup for details.')
         return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+    if report != 'trial_balance':
+        result = _reply('The chat cannot show this report yet. Open Ledger & setup to continue.',
+                        [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        result['gap'] = {'reason': 'unsupported', 'action': action_key, 'report': report}
+        return result
     data = routes.trial_balance(entity_id=entity['id'], user=user, db=db)
     rows = data.get('accounts') or []
     debit = sum(int(r.get('debit_paise') or 0) for r in rows)
