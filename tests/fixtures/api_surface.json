@@ -382,6 +382,7 @@
   "GET /api/chat/sessions",
   "POST /api/chat/sessions/{session_id}/preferences",
   "POST /api/chat/answer",
+  "POST /api/tickets/{ticket_id}/restore-draft",
   "POST /api/tickets/{ticket_id}/approve-and-save",
   "POST /api/tickets/proposals",
   "GET /api/tickets",
@@ -4690,6 +4691,18 @@
     "POST"
    ],
    "path": "/api/tickets/items/{item_id}/resubmit",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "restore_discarded_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/tickets/{ticket_id}/restore-draft",
    "status_code": null
   },
   {

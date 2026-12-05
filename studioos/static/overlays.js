@@ -23,6 +23,18 @@ function ovSetScope(project) {
   ovSaveScope();
 }
 
+// Chat opened from a project's page is about that project; the scope strip above it offers Clear.
+function ovScopeFromPage() {
+  if (state.view !== 'project' || !state.pp?.id) return;
+  const project = state.projects.find(p => p.id === Number(state.pp.id));
+  if (project) ovSetScope(project);
+}
+const _ovSwitchView = switchView;
+switchView = function (view) {
+  if (view === 'assistant') ovScopeFromPage();
+  return _ovSwitchView.apply(this, arguments);
+};
+
 const OV_TITLES = {search: 'Search', scope: 'Where are you working?', filter: 'Filter and sort', newform: 'New', peek: 'Quick look', role: 'Preview as role'};
 const OV_ROLES = ['admin', 'manager', 'architect', 'site_engineer', 'accounts'];
 const OV_NEW = [

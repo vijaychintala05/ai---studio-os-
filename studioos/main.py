@@ -3735,6 +3735,27 @@ def reject_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_
     log_decision(db,ticket,user,f'rejected the {item_title(db,item)}'+(f': {v.note.strip()}' if v.note.strip() else ''))
     db.commit();return ticket_view(db,user,ticket)
 
+@app.post('/api/tickets/{ticket_id}/restore-draft')
+def restore_discarded_draft(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Bring back what this person discarded from their own chat, as new waiting rows. The discard stays on record."""
+    _lock_ticket_changes(db)
+    ticket=db.get(ApprovalTicket,ticket_id,with_for_update=True,populate_existing=True)
+    if not ticket or ticket.submitter_id!=user.id:raise HTTPException(404,'Draft not found')
+    if ticket.status in ('committed','reversed'):raise HTTPException(409,'Ticket already finalized')
+    items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id).order_by(ApprovalTicketItem.id)).all()
+    gone=[i for i in items if i.status=='rejected' and i.review_note=='Discarded from the chat' and i.decided_by==user.id]
+    if not gone or any(i.status!='rejected' for i in items):raise HTTPException(409,'There is no discarded draft to restore')
+    latest={}
+    for old in gone:   # one copy of each, even after discarding and restoring more than once
+        latest[(old.item_type,json.dumps(old.after_data,sort_keys=True,default=str))]=old
+    for old in latest.values():
+        db.add(ApprovalTicketItem(ticket_id=ticket.id,item_type=old.item_type,before_data=old.before_data,after_data=old.after_data,
+            flags=old.flags,field_evidence=old.field_evidence,source_message_id=old.source_message_id,status='pending'))
+    ticket.status='in_review'
+    add_audit(db,'restore_discarded_draft','ticket',ticket.id,f'Ticket #{ticket.id}: restored the discarded draft',actor=user.username)
+    log_decision(db,ticket,user,'restored the discarded draft')
+    db.commit();return ticket_view(db,user,ticket)
+
 @app.post('/api/tickets/items/{item_id}/return')
 def return_ticket_item(item_id:int,v:TicketDecisionIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """A reviewer sends an item back for correction, with a reason. The submitter fixes it and sends it again."""

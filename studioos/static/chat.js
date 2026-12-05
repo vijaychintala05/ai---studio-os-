@@ -645,7 +645,7 @@ function cxCard(card, asks, review = null) {
   }).join('');
   let actions;
   if (saved) actions = `<div class="cx-actions">${isAdmin() ? (card.undo_ticket_id ? `<span class="cx-state draft">Undo requested, waiting for approval · <a href="#" data-action="open-ticket" data-id="${Number(card.undo_ticket_id)}">Change request #${Number(card.undo_ticket_id)}</a></span>` : `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>`) : ''}<button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
-  else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
+  else if (rejected) actions = `<div class="cx-actions">${state.restorable === Number(card.id) ? `<button class="btn btn-primary btn-sm" data-action="cx-restore-draft" data-id="${Number(card.id)}">Restore draft</button>` : ''}<button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
@@ -1514,14 +1514,29 @@ document.addEventListener('click', async e => {
       const card = [...state.messages].reverse().find(m => m.card && Number(m.card.id) === Number(b.dataset.id))?.card;
       const pending = (card?.items || []).filter(x => x.status === 'pending');
       if (!pending.length) return;
-      if (!await askConfirm('Discard this draft? Nothing was saved.')) return;
       b.disabled = true;
       try {
         for (const it of pending) await api(`/api/tickets/items/${Number(it.id)}/reject`, {method: 'POST', body: JSON.stringify({note: 'Discarded from the chat'})});
         await reloadCard();
         state.keepScroll = true;
         render(); refresh();
+        state.restorable = Number(b.dataset.id);
+        setTimeout(() => { if (state.restorable === Number(b.dataset.id)) { state.restorable = null; state.keepScroll = true; render(); } }, 15000);
+        state.keepScroll = true;
+        render();
         notify('Draft discarded.');
+      } catch (err) { b.disabled = false; notify(err.message, true); }
+      return;
+    }
+    if (a === 'cx-restore-draft') {
+      b.disabled = true;
+      try {
+        await api(`/api/tickets/${Number(b.dataset.id)}/restore-draft`, {method: 'POST', body: '{}'});
+        state.restorable = null;
+        await reloadCard();
+        state.keepScroll = true;
+        render(); refresh();
+        notify('Draft restored.');
       } catch (err) { b.disabled = false; notify(err.message, true); }
       return;
     }

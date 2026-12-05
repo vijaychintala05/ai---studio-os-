@@ -516,6 +516,7 @@ function senseAiDrawerBodyHtml() {
 
 function senseOpenAskDrawer() {
   // Renders the unified full-view Chat component (which posts to /api/chat) inside the side drawer.
+  if (typeof ovScopeFromPage === 'function') ovScopeFromPage();
   const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>`;
   openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
   const drawer = $('senseDrawer');
