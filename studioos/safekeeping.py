@@ -190,14 +190,16 @@ def exclusive_lock(folder: Path):
     folder.mkdir(parents=True, exist_ok=True)
     handle = (folder / '.safekeeping.lock').open('w')
     try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
         raise SafekeepingBusy('Another backup, restore test or restore is already running') from None
     try:
         yield
     finally:
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_UN)
         handle.close()
 
 
@@ -214,7 +216,8 @@ def write_status(cfg: Config, **changes) -> dict:
     cfg.status_dir.mkdir(parents=True, exist_ok=True)
     # Heartbeats and on-demand runs may write status from different processes.
     with (cfg.status_dir / '.status.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         status = read_status(cfg)
         status.update(changes)
         status['updated_at'] = iso(now())

@@ -284,7 +284,10 @@ def _run_job(db: Session, job: str, today: dt.date) -> str:
         box = ImapMailbox()
         if not box.configured():
             return 'mailbox not set up'
-        return f'{len(email_poll(db, box))} item(s)'
+        made = email_poll(db, box)
+        db.commit()
+        box.mark_seen()
+        return f'{len(made)} item(s)'
     if job in ('summaries_daily', 'summaries_weekly'):
         return f'{send_summaries(db, "day" if job == "summaries_daily" else "week", today)} summary(ies)'
     if job == 'suggestions':
