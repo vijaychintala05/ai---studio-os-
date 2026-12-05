@@ -3383,7 +3383,13 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,user:User=Depends
     if ids:
         for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id.in_(ids)).order_by(ApprovalTicketItem.id)):
             by_ticket[item.ticket_id].append(item)
-    return [ticket_view(db,user,t,items=by_ticket[t.id]) for t in tickets]
+    # Section B, defect 24: a draft left untouched for more than 24 hours, with nothing decided, is marked stale.
+    cutoff=now()-timedelta(hours=24)
+    def stale(t):
+        decided=any(i.status!='pending' for i in by_ticket[t.id])
+        created=t.created_at if t.created_at is None or t.created_at.tzinfo else t.created_at.replace(tzinfo=timezone.utc)
+        return bool(t.status=='draft' and created and created<cutoff and not decided)
+    return [{**ticket_view(db,user,t,items=by_ticket[t.id]),'stale':stale(t)} for t in tickets]
 
 @app.get('/api/work-queue')
 def work_queue(user:User=Depends(current_user),db:Session=Depends(get_db)):
