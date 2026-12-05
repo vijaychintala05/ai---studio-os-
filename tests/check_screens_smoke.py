@@ -1308,3 +1308,58 @@ def test_reopened_site_expense_requires_confirming_lost_receipt(
         assert requests.count('/api/intake/upload') == int(reattach)
     finally:
         context.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, width):
+    from .test_personal_tasks_and_panel import _make_logged_in_user
+
+    one_id, two_id = 'fictional_design_one', 'fictional_design_two'
+    name = 'Fictional Architect'
+    one = _make_logged_in_user(admin, one_id, 'architect', name)
+    two = _make_logged_in_user(admin, two_id, 'architect', name)
+    users = [person.get('/api/auth/me').json()['user']['id'] for person in (one, two)]
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Owner Project'}).json()['id']
+    assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': users}).is_success
+    context = browser.new_context(viewport={'width': width, 'height': 800}, has_touch=True,
+                                  is_mobile=True, service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        screen.open_view('tasks')
+        page = screen.page
+        page.get_by_role('button', name='New task', exact=False).first.tap()
+        form = page.get_by_role('dialog', name='Create task')
+        expect(form).to_be_visible()
+        owner = form.locator('#tpAssignee')
+        options = form.locator('#tpPeopleList option').evaluate_all(
+            "(choices) => choices.map(option => ({value: option.value, label: option.label}))")
+        for username in (one_id, two_id):
+            assert {'value': username, 'label': f'{name} ({username})'} in options
+        title = 'Fictional issue drawing'
+        form.locator('#f-title').fill(title)
+        owner.fill(name)
+        assert owner.evaluate('(element, width) => element.getBoundingClientRect().width <= width', width)
+        submit = form.get_by_role('button', name='Send for approval')
+        requests = []
+        page.on('request', lambda request: requests.append(request.url) if request.method == 'POST'
+                and urlsplit(request.url).path == '/api/tasks' else None)
+        submit.tap()
+        expect(form).to_be_visible()
+        assert not requests
+        owner.fill(two_id)
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/tasks'
+                                  and response.request.method == 'POST') as sent:
+            submit.tap()
+        assert sent.value.ok, sent.value.text()
+        assert sent.value.request.post_data_json['assignee'] == two_id
+        ticket = sent.value.json()['ticket_id']
+        assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').is_success
+        task = next(row for row in admin.get('/api/tasks').json() if row['title'] == title)
+        for viewer, assigned in ((one, False), (two, True)):
+            result = viewer.get('/api/my-work?section=assigned&period=all')
+            assert result.is_success
+            assert (f'task:{task["id"]}' in {item['id'] for item in result.json()['items']}) == assigned
+    finally:
+        context.close()
+        one.close()
+        two.close()
