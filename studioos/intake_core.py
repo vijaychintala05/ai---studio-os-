@@ -111,10 +111,26 @@ def store(data: bytes, root: str) -> str:
     path = os.path.join(root, digest)
     if not os.path.exists(path):
         fd, tmp = tempfile.mkstemp(dir=root)
-        with os.fdopen(fd, 'wb') as f:
-            f.write(data)
-        os.chmod(tmp, 0o400)
-        os.replace(tmp, path)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, 0o400)
+            try:
+                os.replace(tmp, path)
+            except PermissionError:
+                if not os.path.exists(path):
+                    raise
+                os.unlink(tmp)
+        except BaseException:
+            if os.path.exists(tmp):
+                try:
+                    os.chmod(tmp, 0o600)
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            raise
     return path
 
 
@@ -127,7 +143,10 @@ class Scanner:
     def scan(self, path: str) -> str:
         if not self.command:
             return 'not_scanned'
-        p = subprocess.run([self.command, '--no-summary', path], capture_output=True, text=True, timeout=120)
+        try:
+            p = subprocess.run([self.command, '--no-summary', path], capture_output=True, text=True, timeout=120)
+        except (subprocess.TimeoutExpired, OSError):
+            return 'scan_error'
         return 'clean' if p.returncode == 0 else ('infected' if p.returncode == 1 else 'scan_error')
 
 
@@ -155,7 +174,10 @@ class TesseractOcr:
     def read(self, path: str) -> dict:
         if not self.command:
             raise IntakeError('No OCR engine is installed')
-        p = subprocess.run([self.command, path, 'stdout', '--psm', '6', 'tsv'], capture_output=True, text=True, timeout=120)
+        try:
+            p = subprocess.run([self.command, path, 'stdout', '--psm', '6', 'tsv'], capture_output=True, text=True, timeout=120)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise IntakeError('The photo took too long to read') from exc
         if p.returncode != 0:
             raise IntakeError('The photo could not be read')
         words, lines, last = [], [], None
@@ -545,13 +567,13 @@ class ImapMailbox:
             raise IntakeError('The mailbox is not set up')
         import ssl
 
-        with imaplib.IMAP4_SSL(self.host, ssl_context=ssl.create_default_context()) as m:
+        with imaplib.IMAP4_SSL(self.host, ssl_context=ssl.create_default_context(), timeout=30) as m:
             m.login(self.user, self.password)
             m.select(self.folder)
             _, ids = m.search(None, 'UNSEEN')
             out = []
             for i in (ids[0].split() if ids and ids[0] else [])[:limit]:
-                _, parts = m.fetch(i, '(RFC822)')
+                _, parts = m.fetch(i, '(BODY.PEEK[])')
                 if parts and isinstance(parts[0], tuple):
                     out.append(parts[0][1])
             return out
