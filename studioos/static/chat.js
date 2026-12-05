@@ -432,7 +432,9 @@ function cxAsks(allAsks, card) {
   if (!asks.length) return '';
   return `<div class="cx-asks">${asks.map(a => `<div class="cx-ask"><div class="cx-ask-q">${esc(a.text)}</div>${
     a.choices?.length ? `<div class="cx-ask-choices">${a.choices.map((c, j) => `<button class="cx-choice" ${editable || !a.field ? '' : 'disabled'} data-action="cx-answer" data-ask="${esc(a.id)}" data-j="${j}">${esc(c.label)}</button>`).join('')}</div>`
-    : `<button class="cx-link" data-action="cx-reply-hint">Type your answer below</button>`}</div>`).join('')}</div>`;
+    : /^Set up the company/i.test(a.text)   // Section B, defect 64: a set-up question gets a button, not a reply prompt
+      ? `<button class="btn btn-secondary btn-sm" type="button" data-action="cx-setup-company">Set up company</button>`
+      : `<button class="cx-link" data-action="cx-reply-hint">Type your answer below</button>`}</div>`).join('')}</div>`;
 }
 
 function cxBuildRequest(r) {
@@ -895,13 +897,17 @@ async function cxStreamChat(body, controller, session) {
     while (true) {
       const {value, done} = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, {stream: true});
+      buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
       let next;
       while ((next = buffer.indexOf('\n\n')) >= 0) {
-        const [event, data] = buffer.slice(0, next).split('\n');
+        const lines = buffer.slice(0, next).split('\n').filter(l => l && !l.startsWith(':'));
         buffer = buffer.slice(next + 2);
-        if (!event.startsWith('event: ') || !data?.startsWith('data: ')) continue;
-        const payload = JSON.parse(data.slice(6));
+        const evLine = lines.find(l => l.startsWith('event: '));
+        const dataLines = lines.filter(l => l.startsWith('data: ')).map(l => l.slice(6));
+        if (!evLine || !dataLines.length) continue;
+        let payload;
+        try { payload = JSON.parse(dataLines.join('\n')); } catch (e) { continue; }
+        const event = evLine.trim();
         if (event === 'event: record_cards') cards = payload;
         if (event === 'event: result') return cards ? {...payload, record_cards: cards} : payload;
         if (event === 'event: error') throw new Error(plainRequestError(payload.status, payload.detail));

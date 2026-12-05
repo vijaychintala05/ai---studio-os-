@@ -5,6 +5,7 @@ const CACHE = 'studioos-shell-version';
 const ASSETS = ['/'];
 
 self.addEventListener('install', event => {
+  self.skipWaiting();
   event.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
 });
 
@@ -18,10 +19,24 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/mcp' || url.pathname === '/sw.js') return;     // never keep private answers
   if (req.mode === 'navigate' && url.pathname === '/') {
-    event.respondWith(fetch(req).catch(() => caches.open(CACHE).then(c => c.match('/'))));
+    event.respondWith(
+      fetch(req).then(res => {
+        if (res && res.ok) caches.open(CACHE).then(c => c.put('/', res.clone())).catch(() => {});
+        return res;
+      }).catch(() => caches.open(CACHE).then(c => c.match('/')).then(hit => hit || new Response('Offline — reconnect and reload StudioOS.', {status: 503, headers: {'Content-Type': 'text/plain'}})))
+    );
     return;
   }
   if (ASSETS.includes(url.pathname + url.search)) {
-    event.respondWith(caches.open(CACHE).then(c => c.match(req)).then(hit => hit || fetch(req)));
+    // Stale-while-revalidate so deploys propagate without HTML/JS version skew.
+    event.respondWith(
+      caches.open(CACHE).then(cache => cache.match(req).then(hit => {
+        const fresh = fetch(req).then(res => {
+          if (res && res.ok) cache.put(req, res.clone());
+          return res;
+        }).catch(() => hit);
+        return hit || fresh;
+      }))
+    );
   }
 });

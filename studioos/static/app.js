@@ -9,14 +9,23 @@ function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.
 function hasFinance(){return ['admin','manager','accounts'].includes(state.user?.role);}
 function isApprover(){return ['admin','manager'].includes(state.user?.role);}
 function isAdmin(){return state.user?.role==='admin';}
+function localTodayIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function localMonthIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;}
 async function api(path,opts={}){
  const session=state.session;
  const method=(opts.method||'GET').toUpperCase();
  const headers={'Content-Type':'application/json',...(opts.headers||{})};
  if(!['GET','HEAD'].includes(method))headers['X-CSRF-Token']=csrf();
+ const timeoutMs=Number(opts.timeoutMs||25000);
+ const ctrl=typeof AbortController==='function'&&!opts.signal?new AbortController():null;
+ const timer=ctrl?setTimeout(()=>ctrl.abort(),timeoutMs):null;
  let r;
- try{r=await fetch(path,{credentials:'same-origin',...opts,headers});}
- catch(error){if(!(error instanceof TypeError))throw error;throw new TypeError('Check your connection and try again.',{cause:error});}
+ try{r=await fetch(path,{credentials:'same-origin',...opts,headers,...(ctrl?{signal:ctrl.signal}:{})});}
+ catch(error){
+  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError('The server took too long to respond. Check your connection and try again.',{cause:error});
+  if(!(error instanceof TypeError))throw error;
+  throw new TypeError('Check your connection and try again.',{cause:error});
+ }finally{if(timer)clearTimeout(timer);}
  const data=await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}
@@ -24,15 +33,16 @@ async function api(path,opts={}){
  return data;
 }
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
-function ticketPageKey(){return `tickets?limit=100&offset=${state.ticketPageOffset||0}${state.ticketFilter==='pending'?'&waiting=true':''}`;}
+function ticketPageKey(){const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=100&offset=${state.ticketPageOffset||0}${q}`;}
 function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','projects',...(['admin','manager'].includes(state.user?.role)?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
+let _refreshSeq=0;
 async function refresh(){
  if(!state.user)return;
- const gen=state.session;
+ const gen=state.session, seq=++_refreshSeq;
  const keys=refreshKeys();
  if(state.home)state.home.data=null;
  const results=await Promise.allSettled(keys.map(k=>api('/api/'+k)));
- if(gen!==state.session)return;
+ if(gen!==state.session||seq!==_refreshSeq)return;
  state.refreshFailed=failedKeys(results,keys);
  const aliases={'documents':'docs','projects/form-options':'projectFormOptions','site-reports':'site','schema-suggestions':'suggestions','new-types/inbox':'newTypes','work-queue':'workQueue','auth/2fa':'twoFactor','system/data-safety':'safety','documents/categories':'docCategories'};
  results.forEach((result,index)=>{

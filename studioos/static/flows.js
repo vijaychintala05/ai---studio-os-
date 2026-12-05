@@ -225,6 +225,7 @@ document.addEventListener('click', e => {
   }
 }, true);
 window.addEventListener('beforeunload', e => { if (flowHold) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && flowHold) flowApproveHeld(); });
 
 // long-press on Capture opens New --------------------------------------------------------------------------
 (function longPress() {
