@@ -186,9 +186,17 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
+    from . import period_rules
 
-    clean = validate(db, typ, item.after_data, finance_submitter(db, item))
+    sub = finance_submitter(db, item)
+    clean = validate(db, typ, item.after_data, sub)
+    ent_id = clean.get('entity_id')
+    if ent_id is not None:
+        db.scalar(select(AccountingEntity.id).where(AccountingEntity.id == ent_id).with_for_update())
+        db.info.pop('_period_locks', None)
+        clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_invoice':
+        period_rules.check_document_date(db, clean['entity_id'], 'books', clean['invoice_date'])
         inv = SalesInvoice(
             entity_id=clean['entity_id'], client_id=clean['client_id'],
             project_id=clean['project_id'], quote_id=clean['quote_id'],
