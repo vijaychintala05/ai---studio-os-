@@ -1872,7 +1872,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     suggestions = []
     if latest is not None and latest.speaker == 'assistant' and latest.id not in hidden:
         suggestions = next_questions(user, {'message_id': latest.id, 'reply': latest.content,
-                                            'preview': card, 'build_request': request, 'holding_item': held})
+                                            'preview': card, 'build_request': request, 'holding_item': held},
+                                     next((e.content for e in reversed(entries) if e.speaker == 'user'), ''))
     return {'messages':[{'id':m.id,'speaker':m.speaker,
                          'content':rendered[m.id][0], 'links':rendered[m.id][1],
                          'created_at':m.created_at.isoformat(),
@@ -2118,7 +2119,7 @@ def _complete_chat_turn(v, user, db, *, stream=None):
         from .projectchat import team_chat_offer   # only an offer: the person decides whether anything is posted
         offer=team_chat_offer(db,user,v.message)
         if offer:reply['team_chat_offer']=offer
-    suggestions = next_questions(user, reply)
+    suggestions = next_questions(user, reply, v.message)
     if suggestions:
         reply['suggestions'] = suggestions
     if v.card_protocol == 'a2ui-v0.9.1' and reply.get('record_cards'):

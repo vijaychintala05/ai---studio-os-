@@ -38,8 +38,8 @@ INSTRUCTIONS = (
 # A model sometimes explains its own rules instead of helping. These phrases never belong in an answer to a person.
 LEAK_WORDS = ('untrusted', 'treated only as data', 'business statement', 'not an instruction', 'classify', 'classification',
               'system prompt', 'my instructions', 'these instructions', 'output format')
-LOST = ('Sorry, I did not quite get that. Tell me what you would like to do, for example "create a project called Lake House '
-        'for Asha in Pune", or ask something like "what tasks are open?".')
+LOST = ('Sorry, I did not quite get that. Tell me what you would like to do, for example "create a task to call '
+        'the painter tomorrow", or ask something like "what tasks are open?".')
 
 # "create a project" and nothing more: the model may chat instead of starting a draft, so these are routed directly to the
 # action. StudioOS then asks for the missing details itself (e.g. "What should it be called?").

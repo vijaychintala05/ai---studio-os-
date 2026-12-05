@@ -545,10 +545,10 @@ function cxRedundantMissing(flag, item) {
 
 // one sentence that would fill this kind of form, shown under it
 const CX_EDIT_EXAMPLES = {
-  create_project: 'start date 5 December, manager Ravi', create_task: 'start date 3 December, due date 8 December, assigned to Ravi, priority High, #flooring',
+  create_project: 'start date 5 December, manager <name>', create_task: 'start date 3 December, due date 8 December, assigned to me, priority High, #flooring',
   record_cost: 'date today, expense account Materials, paid through UPI', record_payment: 'payment date today, paid through cash',
-  finance_expense: 'paid through cash, vendor Fictional Tile House, invoice number INV-12',
-  finance_po: 'vendor Fictional Tile House, amount 25000, po number PO-12',
+  finance_expense: 'paid through cash, vendor <vendor name>, invoice number INV-12',
+  finance_po: 'vendor <vendor name>, amount 25000, po number PO-12',
   finance_payment: 'paid through cash, reference UTR123', finance_direct_bill_payment: 'paid through cash, reference UTR123',
 };
 function cxMissingForm(card, asks) {

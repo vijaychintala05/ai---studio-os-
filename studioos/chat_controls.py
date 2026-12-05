@@ -1,4 +1,5 @@
 """Feedback and next questions for a person's own chat."""
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,7 +12,7 @@ from .chat_actions import secret_reply
 from .db import ApprovalTicket, ChatFeedback, ChatMessage, ChatRevision, ChatSession, NewTypeInbox, User
 from .db import lock_history_chain, now
 from .deps import get_db
-from .security import current_user
+from .security import current_user, FINANCE_READ
 
 router = APIRouter()
 
@@ -54,15 +55,31 @@ def save_feedback(value: FeedbackIn, user: User = Depends(current_user), db=Depe
     return {'rating': value.rating, 'reason': reason}
 
 
-def next_questions(user, reply):
+# Phrases StudioOS is known to answer. Money ones only for people who may read money.
+NEXT_TASKS, NEXT_PROJECTS = 'Show my open tasks', 'Show my projects'
+NEXT_APPROVALS, NEXT_PAYMENTS, NEXT_BILLS = 'Show pending approvals', 'Show recent payments', 'Show bills due'
+NEXT_BY_TOPIC = (
+    (r'bill|invoice|payment|expense|spend|budget|paid|supplier', (NEXT_PAYMENTS, NEXT_BILLS, NEXT_PROJECTS)),
+    (r'approv|change request', (NEXT_APPROVALS, NEXT_TASKS, NEXT_PROJECTS)),
+    (r'project|site|client', (NEXT_TASKS, NEXT_PROJECTS, NEXT_APPROVALS)),
+    (r'task|to.?do|due', (NEXT_PROJECTS, NEXT_TASKS, NEXT_APPROVALS)),
+)
+
+
+def next_questions(user, reply, asked=''):
     if not reply.get('message_id') or any(reply.get(key) for key in ('preview', 'ask', 'holding_item', 'build_request')):
         return []
     if not reply.get('reply') or reply['reply'].startswith('AI provider error:'):
         return []
-    questions = ['Show my open tasks', 'Show my projects']
+    said = ' '.join(re.findall(r'[a-z0-9]+', (asked or '').lower()))
+    questions = next((q for words, q in NEXT_BY_TOPIC if re.search(words, said)),
+                     (NEXT_TASKS, NEXT_PROJECTS, NEXT_APPROVALS))
+    allowed = {NEXT_TASKS, NEXT_PROJECTS}
     if user.role in ('admin', 'manager'):
-        questions.append('Show pending approvals')
-    return questions
+        allowed.add(NEXT_APPROVALS)
+    if user.role in FINANCE_READ:
+        allowed.update({NEXT_PAYMENTS, NEXT_BILLS})
+    return [q for q in questions if q in allowed and q.lower() != said]
 
 
 def superseded_ids(db, session_id):
