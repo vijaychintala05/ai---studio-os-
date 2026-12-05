@@ -2943,6 +2943,7 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
 
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
+    card['undo_ticket_id']=open_undo_ticket_id(db,ticket.id)   # defects 59 and 60
     for item in card['items']:
         if item['item_type'] in coa.NEW_ITEM_TYPES:
             item['ticket_id']=ticket.id
@@ -3874,16 +3875,35 @@ def _commit_ticket(ticket_id,user,db):
         for key in ('ticket_commit','ticket_id','ticket_item_id','source_message_id','ai_origin','finance_created'):
             db.info.pop(key,None)
 
+def open_undo_ticket_id(db,original_ticket_id):
+    """Defect 60: the change request that is already asking to undo this save, if one is still open."""
+    rows=db.execute(select(ApprovalTicketItem.ticket_id,ApprovalTicketItem.after_data)
+        .join(ApprovalTicket,ApprovalTicket.id==ApprovalTicketItem.ticket_id)
+        .where(ApprovalTicketItem.item_type=='reverse_saved_ticket',
+               ApprovalTicket.status.not_in(['committed','reversed','rejected']))).all()
+    for ticket_id,after in rows:
+        if (after or {}).get('original_ticket_id')==original_ticket_id:return ticket_id
+    return None
+
 @app.post('/api/tickets/{ticket_id}/reverse')
 def reverse_ticket(ticket_id:int,v:ReversalIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     """Propose a compensating ticket. The saved creation stays intact until review."""
     from .ticket_reversal import plan
-    if not db.get(ApprovalTicket,ticket_id):raise HTTPException(404,'Ticket not found')
+    original=db.get(ApprovalTicket,ticket_id)
+    if not original:raise HTTPException(404,'Ticket not found')
+    open_id=open_undo_ticket_id(db,ticket_id)
+    if open_id:raise HTTPException(409,f'An undo for this save is already waiting for approval (change request #{open_id}).')
     try:
         _,_,digest=plan(db,ticket_id)
-        return _manual_draft(db,user,'reverse_saved_ticket',{'original_ticket_id':ticket_id,'reason':v.reason,'expected_digest':digest},'Requested undo of saved ticket #'+str(ticket_id)+': '+v.reason)
+        out=_manual_draft(db,user,'reverse_saved_ticket',{'original_ticket_id':ticket_id,'reason':v.reason,'expected_digest':digest},'Requested undo of saved ticket #'+str(ticket_id)+': '+v.reason)
     except ValueError as ex:
         db.rollback();raise HTTPException(409,'Reversal blocked; nothing changed: '+str(ex)[:260])
+    # Defect 61: the undo request is also written into the chat it came from.
+    chat_session=db.get(ChatSession,original.session_id)
+    if chat_session:
+        finish_chat(db,chat_session,{'reply':f"Undo requested: change request #{out['ticket_id']} is waiting for approval."})
+        db.commit()
+    return out
 
 @app.get('/api/export')
 def export_data(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):

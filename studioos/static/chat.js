@@ -598,7 +598,7 @@ function cxCard(card, asks, review = null) {
     return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${item.attachments?.length ? approvalFiles(item) : ''}${flags}${confirm}</div>`;
   }).join('');
   let actions;
-  if (saved) actions = `<div class="cx-actions">${isAdmin() ? `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>` : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
+  if (saved) actions = `<div class="cx-actions">${isAdmin() ? (card.undo_ticket_id ? `<span class="cx-state draft">Undo requested, waiting for approval · <a href="#" data-action="open-ticket" data-id="${Number(card.undo_ticket_id)}">Change request #${Number(card.undo_ticket_id)}</a></span>` : `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>`) : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
   else if (card.can_approve === true) {
@@ -1392,9 +1392,8 @@ document.addEventListener('click', async e => {
     if (a === 'cx-undo') {
       if (!await askConfirm('Undo this save? The history will keep a record of the change.')) return;
       const undo=await api(`/api/tickets/${Number(b.dataset.id)}/reverse`, {method: 'POST', body: JSON.stringify({reason: 'Undone from the chat after saving'})});
-      notify('Ticket #'+undo.ticket_id+' opened. Review it to undo this save.');
+      notify('Change request #'+undo.ticket_id+' opened. Review it to undo this save.');
       await reloadCard();
-      state.messages.push({role: 'assistant', reply: 'I opened an undo request. Review and approve it to undo the saved change.', reveal: !REDUCED_MOTION});
       render(); refresh();
     }
   } catch (err) { notify(err.message, true); }
