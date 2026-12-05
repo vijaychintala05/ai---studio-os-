@@ -414,11 +414,9 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
     ticket=get_ticket(db,session.id,session.user_id)
     if ticket and ticket.status in ('committed','reversed'):
         raise ValueError('Conversation already finalized; start a new conversation')
-    if not ticket:
-        ticket=ApprovalTicket(session_id=session.id,submitter_id=session.user_id,status='draft')
-        db.add(ticket);db.flush()
+    # Defect 58: build everything that can fail BEFORE creating the ticket, so a failure
+    # never leaves an empty change request behind.
     first=db.get(ChatMessage,source_message_id)
-    if not ticket.summary:ticket.summary=(first.content if first else 'Conversation proposal')[:500]
     before=snapshot_for_edit(db,intent,data)
     flags=review_flags(db,intent,data) if intent not in CHART_TYPES else []
     if intent in ('finance_expense', 'finance_po', 'finance_bill', 'finance_direct_bill', 'record_cost'):
@@ -437,6 +435,10 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
         # v0.9.2 (audit N-03): say plainly that a progress NOTE does not move any task.
         flags.append('Progress note only: no matching open task was found, so no task is changed')
     evidence=source_evidence(db,session.id,data,intent) if intent not in CHART_TYPES else {}
+    if not ticket:
+        ticket=ApprovalTicket(session_id=session.id,submitter_id=session.user_id,status='draft')
+        db.add(ticket);db.flush()
+    if not ticket.summary:ticket.summary=(first.content if first else 'Conversation proposal')[:500]
     item=ApprovalTicketItem(ticket_id=ticket.id,item_type=intent,before_data=before,
        after_data=dict(data),flags=list(dict.fromkeys(flags)),field_evidence=evidence,
        status='pending',source_message_id=source_message_id)
