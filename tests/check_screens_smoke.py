@@ -1427,7 +1427,7 @@ def test_site_engineer_saves_daily_report_once_at_phone_width(browser, site, wid
         form = page.get_by_role('dialog', name='New site report')
         form.locator('[name=project_id]').select_option(str(project))
         form.get_by_label('Work done today', exact=False).fill(note)
-        headcount = form.get_by_label('People on site (number)', exact=True)
+        headcount = form.locator('input[name="people_on_site"]')
         headcount.fill('2')
         expect(headcount).to_have_value('2')
         submit = form.get_by_role('button', name='Save site report', exact=True)
