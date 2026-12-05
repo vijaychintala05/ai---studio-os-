@@ -185,7 +185,7 @@ function assistant() {
     <div class="cx-bar"${state.historyOpen ? ' inert' : ''}>
       <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">☰</button>
       <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations"><span>Chats</span></button>
-      <div class="cx-bar-title">StudioOS${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
+      <div class="cx-bar-title">${esc(cxConversationTitle())}${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
       <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>✎ <span>New</span></button>
     </div>
     ${scopeBar}
@@ -709,6 +709,13 @@ function cxComposer() {
   </div>`;
 }
 
+// Defect 88: the header names the open conversation (its first message), else the app name.
+function cxConversationTitle() {
+  if (!state.sessionId) return 'StudioOS';
+  const first = (state.messages || []).find(m => m.role === 'user' && m.reply);
+  const line = String(first?.reply || '').trim().split('\n')[0].slice(0, 60);
+  return line || 'StudioOS';
+}
 function cxHistoryStatusPill(status) {
   if (!status) return '';
   const map = {committed: ['Saved', 'ok'], reversed: ['Undone', ''], rejected: ['Rejected', 'bad'], draft: ['Open draft', 'draft'], in_review: ['In review', 'draft']};
