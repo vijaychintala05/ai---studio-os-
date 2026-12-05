@@ -13,6 +13,7 @@
   "POST /api/payments": "Retired old money tracker: new payments are recorded in Books.",
   "POST /api/payments/{payment_id}/approve": "Retired old money tracker: payments are approved through Books change requests.",
   "POST /api/payments/{payment_id}/reject": "Retired old money tracker: payments are reviewed through Books change requests.",
-  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books."
+  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books.",
+  "POST /api/views/classify": "The chat screen no longer calls it: the server decides report questions inside the chat turn. Kept for older open pages."
  }
 }

@@ -380,6 +380,7 @@
   "GET /api/record-types/{key}/records",
   "GET /api/system/integrity",
   "GET /api/chat/sessions",
+  "POST /api/chat/sessions/{session_id}/preferences",
   "POST /api/chat/answer",
   "POST /api/tickets/{ticket_id}/approve-and-save",
   "POST /api/tickets/proposals",
@@ -520,7 +521,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 457,
+ "route_count": 458,
  "routes": [
   {
    "dependencies": [],
@@ -1760,6 +1761,18 @@
     "GET"
    ],
    "path": "/api/chat/sessions",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "chat_session_preferences",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/chat/sessions/{session_id}/preferences",
    "status_code": null
   },
   {
