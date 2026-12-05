@@ -55,6 +55,32 @@ def test_live_prompt_check_includes_claude_system_message(system):
         _check_prompt(request, 'admin', 'Hello')
 
 
+@pytest.mark.parametrize('body', [
+    {'system': 'Rules', 'messages': [{'role': 'user', 'content': 'Add a task at Pretend Hill Office'}]},
+    {'messages': [{'role': 'system', 'content': 'Rules'},
+                  {'role': 'user', 'content': 'Add a task at Pretend Hill Office'}]},
+])
+def test_prompt_check_allows_a_project_the_person_named(body):
+    from tests.chat_eval.replay import _check_prompt
+    request = SimpleNamespace(data=json.dumps(body).encode())
+    _check_prompt(request, 'architect', 'Add a task at Pretend Hill Office')
+
+
+@pytest.mark.parametrize('body', [
+    {'system': 'Projects: Pretend Hill Office', 'messages': [{'role': 'user', 'content': 'Hello'}]},
+    {'system': [{'type': 'text', 'text': 'Projects: Pretend Hill Office'}],
+     'messages': [{'role': 'user', 'content': 'Hello'}]},
+    {'messages': [{'role': 'system', 'content': 'Projects: Pretend Hill Office'},
+                  {'role': 'user', 'content': 'Hello'}]},
+])
+def test_prompt_check_rejects_a_hidden_project_in_instructions(body):
+    from tests.chat_eval.replay import _check_prompt
+    request = SimpleNamespace(data=json.dumps(body).encode())
+    # Naming the project does not allow StudioOS to put it in the instructions.
+    with pytest.raises(AssertionError, match='restricted record'):
+        _check_prompt(request, 'architect', 'Add a task at Pretend Hill Office')
+
+
 def test_live_eval_defaults_to_claude_provider():
     from tests.chat_eval.live import make_parser
     assert make_parser().parse_args([]).provider == 'claude'
