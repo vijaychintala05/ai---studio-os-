@@ -9,14 +9,15 @@ const SHELL_HOME = {site_engineer: 'home', architect: 'home', manager: 'home', a
 function shellTabs(role) {
   const home = SHELL_HOME[role] || 'overview';
   const tabs = [
-    {key: 'home', label: 'Home', icon: 'home', top: home, views: ['home', 'today', 'overview', 'insights']},
+    {key: 'home', label: 'Home', icon: 'home', top: home, views: ['home', 'today', 'overview', 'insights', 'mywork']},
     {key: 'inbox', label: 'Inbox', icon: 'inbox', top: 'tickets', views: ['tickets', 'approvals', 'inbox', 'newtypes']},
     {key: 'capture', label: 'Capture', icon: 'capture', top: 'assistant', views: ['assistant']},
   ];
   if (role === 'accounts') {
     tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'ledger', 'chart', 'budget', 'activity']});
   } else {
-    tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews']});
+    tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews',
+      'books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'ledger', 'chart', 'budget', 'activity']});
   }
   tabs.push({key: 'me', label: 'Me', icon: 'me', top: 'me', views: ['me', 'account', 'mytime', 'settings', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']});
   return tabs;

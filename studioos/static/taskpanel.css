@@ -924,8 +924,8 @@ tr[data-record-type="task"]:hover {
 .tp-select:focus,
 .tp-filter-select:focus,
 .tp-move-select:focus {
-  outline: none;
-  box-shadow: 0 0 0 2px rgba(46, 93, 75, 0.2);
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 /* Colour-coded tones for status, priority, task type, review & visibility dropdowns */
@@ -1692,3 +1692,6 @@ tr[data-record-type="task"]:focus-visible,
 .tp-step-blocked {
   flex: 0 0 auto;
 }
+
+.tp-comment-composer textarea:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.tp-panel .form-input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}

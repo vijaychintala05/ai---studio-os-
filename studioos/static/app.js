@@ -1135,6 +1135,12 @@ $('closeModal').addEventListener('click',()=>$('entryDialog').close());
 $('cancelModal').addEventListener('click',()=>{const d=$('entryDialog'),t=d?.dataset.type;clearEntryDraft(t);if(t==='site')clearSiteDraft(window.localStorage,state.user?.username);d.close();});
 $('refreshBtn').addEventListener('click',()=>withBusyButton($('refreshBtn'),null,()=>refresh().then(()=>notify('Dashboard refreshed.'))));
 $('menuBtn').addEventListener('click',()=>$('sidebar').classList.toggle('open'));
+// Screen fix 4: on a phone the closed side menu is off screen, so it must not take keyboard focus either.
+const phoneMenu=window.matchMedia('(max-width:740px)');
+function sidebarInert(){$('sidebar').inert=phoneMenu.matches&&!$('sidebar').classList.contains('open');}
+new MutationObserver(sidebarInert).observe($('sidebar'),{attributes:true,attributeFilter:['class']});
+phoneMenu.addEventListener('change',sidebarInert);
+sidebarInert();
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&$('sidebar').classList.contains('open')){
   $('sidebar').classList.remove('open');$('menuBtn').focus();

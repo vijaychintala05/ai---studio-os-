@@ -684,3 +684,5 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .cx-hactions{display:flex;gap:12px;padding:0 10px 4px}
 .cx-hactions .cx-link{font-size:13px;min-height:32px}
 .cx-hgroup{text-transform:none;letter-spacing:0}
+
+@media (max-width:740px){.sidebar:not(.open){box-shadow:none}}

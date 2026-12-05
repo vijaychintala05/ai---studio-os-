@@ -11,6 +11,7 @@ const IM_LEVEL = {ok: 'OK', warn: 'Look at this', fail: 'Needs action'};
 const IM_JOBS = {
   daily_rules: 'Daily rule checks',
   email_poll: 'Check incoming e-mail',
+  rhythm_morning: 'Morning to-do lists', rhythm_status: 'Evening status question', rhythm_owner: 'Owner summary', rhythm_evening: 'Evening summary',
   summaries_daily: 'Daily summaries',
   suggestions: 'Weekly suggestions',
 };
