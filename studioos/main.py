@@ -433,6 +433,7 @@ async def secure_api(request:Request, call_next):
 # position of its first route, so the route registration order is unchanged.
 from .auth_routes import router as auth_router, client_ip   # client_ip stays importable from main (mcp_routes)
 app.include_router(auth_router)
+from . import chat_history as history_store   # also registers the summary writer
 from .chat_controls import router as chat_controls_router, next_questions, revision_target, superseded_ids
 app.include_router(chat_controls_router)
 from .chat_voice import router as chat_voice_router, enabled as chat_voice_enabled
@@ -3084,8 +3085,7 @@ def chat_sessions(request: Request, user:User=Depends(current_user),db:Session=D
     With any search or filter parameter (section G) it returns {items, facets, total, next_cursor, reads} instead.
     """
     if request.query_params:
-        from . import chat_history
-        return chat_history.search(db, user, dict(request.query_params))
+        return history_store.search(db, user, dict(request.query_params))
     msg=ChatMessage
     counts=(select(msg.session_id.label('session_id'),func.count().label('messages'),
                    func.coalesce(func.min(case((msg.speaker=='user',msg.id))),func.min(msg.id)).label('first_id'),
@@ -3107,6 +3107,17 @@ def chat_sessions(request: Request, user:User=Depends(current_user),db:Session=D
     return [{'id':sid,'title':((title or '').strip().splitlines() or ['Conversation'])[0][:80],
              'updated_at':updated.isoformat(),'messages':count,'ticket_id':tid,'ticket_status':status}
             for sid,count,title,updated,tid,status in rows]
+
+class ChatPreferenceIn(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    hidden: bool | None = None
+
+@app.post('/api/chat/sessions/{session_id}/preferences')
+def chat_session_preferences(session_id: str, v: ChatPreferenceIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Rename your own chat or hide it from your list. The messages themselves are never changed."""
+    if not history_store.set_preferences(db, user, session_id, v.title, v.hidden):
+        raise HTTPException(404, 'Conversation not found')
+    return {'ok': True}
 
 class AnswerIn(BaseModel):
     session_id: str = Field(min_length=1,max_length=70)

@@ -1,8 +1,7 @@
 """Past conversations: search and filters (plan section G).
 
-Each chat is summarised from its chat rows and its change request on every read.
-The plan's stored summary table is not built yet, so a chat is never out of date,
-but search cost grows with the number of chats. Only the person's own chats are read.
+Each chat has a stored summary, written in the same transaction as the message or draft
+change it describes. It can always be rebuilt from those rows. Only the person's own chats are read.
 Projects the person cannot see hide the whole chat. Amounts stay integer paise.
 """
 from __future__ import annotations
@@ -11,11 +10,14 @@ import json
 import re
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 from .access import visible_project_ids
 from .chart_of_accounts import local_today
-from .db import ApprovalTicket, ApprovalTicketItem, ChatMessage, ChatSession, Project
+from .db import ApprovalTicket, ApprovalTicketItem, ChatMessage, ChatSession, ChatSessionPreference, ChatSessionSummary
+from .db import ChatSummaryProject, Project, now
+from .roles import MONEY_READ_ROLES
 
 PAGE = 30
 KIND_RULES = [
@@ -76,61 +78,151 @@ def _when_range(phrase: str):
     return None, None
 
 
-def _build(db, user) -> list[dict]:
-    sessions = db.scalars(select(ChatSession).where(ChatSession.user_id == user.id)).all()
-    if not sessions:
-        return []
-    ids = [s.id for s in sessions]
-    messages = db.scalars(select(ChatMessage).where(ChatMessage.session_id.in_(ids)).order_by(ChatMessage.id)).all()
-    by_session: dict[str, list] = {}
-    for m in messages:
-        by_session.setdefault(m.session_id, []).append(m)
-    tickets = db.scalars(select(ApprovalTicket).where(ApprovalTicket.session_id.in_(ids))).all()
-    ticket_by_session = {t.session_id: t for t in tickets}
-    items_by_ticket: dict[int, list] = {}
+def _summary(db, session_id: str):
+    """One chat's facts, read from its messages and change request. None for a chat with no messages."""
+    session = db.get(ChatSession, session_id)
+    ms = db.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id)).all()
+    if session is None or not ms:
+        return None
+    user_msgs = [m for m in ms if m.speaker == 'user']
+    files = [m.content[len('Attached '):].strip() for m in user_msgs if m.content.startswith('Attached ')]
+    first_text = next((m.content.strip() for m in user_msgs if not m.content.startswith('Attached ')), '')
+    ticket = db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id == session_id))
+    items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket.id)
+                       .order_by(ApprovalTicketItem.id)).all() if ticket else []
+    after = [i.after_data if isinstance(i.after_data, dict) else {} for i in items]
+    title = (first_text.splitlines()[0][:80] if first_text else (f'File: {files[0]}'[:80] if files else 'Conversation'))
+    raw = '\n'.join(m.content for m in ms) + '\n' + json.dumps(after, ensure_ascii=False, default=str)
+    return {
+        'row': {
+            'session_id': session_id, 'user_id': session.user_id, 'title': title or 'Conversation',
+            'kinds': sorted({kind_of(i.item_type) for i in items}) or ['Question only'],
+            'parties': sorted({str(a[k]) for a in after for k in PARTY_KEYS if a.get(k)}),
+            'amount_paise': int(sum(a['amount_paise'] for a in after if isinstance(a.get('amount_paise'), int))),
+            'status': status_of(ticket, items), 'ticket_id': ticket.id if ticket else None,
+            'ticket_status': ticket.status if ticket else None, 'has_file': bool(files), 'messages': len(ms),
+            'started_at': ms[0].created_at.replace(tzinfo=None).isoformat(),
+            'updated_at': ms[-1].created_at.replace(tzinfo=None).isoformat(), 'search_text': raw,
+        },
+        'projects': sorted({a['project_id'] for a in after if isinstance(a.get('project_id'), int)}),
+    }
+
+
+def rebuild(db, session_ids) -> None:
+    """Write the summary of each chat again. ORM writes only, so the chat write guards still apply."""
+    for sid in sorted(set(session_ids)):
+        made = _summary(db, sid)
+        if made is None:
+            continue
+        stored = db.get(ChatSessionSummary, sid)
+        if stored is None:
+            db.add(ChatSessionSummary(**made['row']))
+        else:
+            for key, value in made['row'].items():
+                if getattr(stored, key) != value:
+                    setattr(stored, key, value)
+        links = {row.project_id: row for row in db.scalars(select(ChatSummaryProject).where(ChatSummaryProject.session_id == sid))}
+        for pid in made['projects']:
+            if pid not in links:
+                db.add(ChatSummaryProject(session_id=sid, project_id=pid))
+        for pid, row in links.items():
+            if pid not in made['projects']:
+                db.delete(row)
+    db.flush()
+
+
+def snapshot(db, session_id: str) -> dict:
+    """The stored summary as plain data (used to check it against a rebuild)."""
+    row = db.get(ChatSessionSummary, session_id)
+    columns = {c.name: getattr(row, c.name) for c in ChatSessionSummary.__table__.columns} if row else {}
+    pids = db.scalars(select(ChatSummaryProject.project_id).where(ChatSummaryProject.session_id == session_id)
+                      .order_by(ChatSummaryProject.project_id)).all()
+    return columns | {'projects': list(pids)}
+
+
+@event.listens_for(Session, 'after_flush')
+def _note_changed_chats(session, flush_context):
+    changed = session.info.setdefault('chat_summary_dirty', set())
+    for obj in (*session.new, *session.dirty):
+        if isinstance(obj, (ChatMessage, ApprovalTicket)) and obj.session_id:
+            changed.add(obj.session_id)
+        elif isinstance(obj, ApprovalTicketItem):
+            session.info.setdefault('chat_summary_tickets', set()).add(obj.ticket_id)
+
+
+@event.listens_for(Session, 'before_commit')
+def _write_summaries(session):
+    """The summary is written in the same transaction as the change it describes."""
+    session.flush()
+    changed = session.info.pop('chat_summary_dirty', set())
+    tickets = session.info.pop('chat_summary_tickets', set())
     if tickets:
-        for it in db.scalars(select(ApprovalTicketItem).where(
-                ApprovalTicketItem.ticket_id.in_([t.id for t in tickets])).order_by(ApprovalTicketItem.id)).all():
-            items_by_ticket.setdefault(it.ticket_id, []).append(it)
-    project_names = {p.id: p.name for p in db.scalars(select(Project)).all()}
+        changed |= set(session.scalars(select(ApprovalTicket.session_id).where(ApprovalTicket.id.in_(tickets))))
+    changed.discard(None)
+    if changed:
+        rebuild(session, changed)
+
+
+@event.listens_for(Session, 'after_rollback')
+def _forget_changed_chats(session):
+    session.info.pop('chat_summary_dirty', None)
+    session.info.pop('chat_summary_tickets', None)
+
+
+def _build(db, user) -> list[dict]:
+    mine = db.scalars(select(ChatSession.id).where(ChatSession.user_id == user.id)).all()
+    if not mine:
+        return []
+    have = set(db.scalars(select(ChatSessionSummary.session_id).where(ChatSessionSummary.user_id == user.id)))
+    missing = [sid for sid in mine if sid not in have]
+    if missing:   # one-time backfill of chats written before summaries existed
+        rebuild(db, missing)
+        db.commit()
+    stored = db.scalars(select(ChatSessionSummary).where(ChatSessionSummary.user_id == user.id)).all()
+    prefs = {p.session_id: p for p in db.scalars(select(ChatSessionPreference).where(ChatSessionPreference.session_id.in_(mine)))}
+    links: dict[str, set] = {}
+    for link in db.scalars(select(ChatSummaryProject).where(ChatSummaryProject.session_id.in_(mine))):
+        links.setdefault(link.session_id, set()).add(link.project_id)
+    project_names = dict(db.execute(select(Project.id, Project.name)).all())
     visible = visible_project_ids(db, user)
+    money = user.role in MONEY_READ_ROLES
 
     rows = []
-    for s in sessions:
-        ms = by_session.get(s.id, [])
-        if not ms:
+    for s in stored:
+        pids = links.get(s.session_id, set())
+        pref = prefs.get(s.session_id)
+        if pref is not None and pref.hidden_at is not None:
             continue
-        user_msgs = [m for m in ms if m.speaker == 'user']
-        files = [m.content[len('Attached '):].strip() for m in user_msgs if m.content.startswith('Attached ')]
-        first_text = next((m.content.strip() for m in user_msgs if not m.content.startswith('Attached ')), '')
-        ticket = ticket_by_session.get(s.id)
-        items = items_by_ticket.get(ticket.id, []) if ticket else []
-        after = [i.after_data if isinstance(i.after_data, dict) else {} for i in items]
-        pids = {a.get('project_id') for a in after if isinstance(a.get('project_id'), int)}
         if visible is not None and any(p not in visible for p in pids):
             continue   # a chat about a project this person cannot see does not appear at all
-        parties = sorted({str(a[k]) for a in after for k in PARTY_KEYS if a.get(k)})
-        amount = sum(a['amount_paise'] for a in after if isinstance(a.get('amount_paise'), int))
-        title = first_text[:80] if first_text else (f'File: {files[0]}' if files else 'Conversation')
-        raw = '\n'.join(m.content for m in ms) + '\n' + json.dumps(after, ensure_ascii=False, default=str)
         rows.append({
-            'id': s.id,
-            'title': title.splitlines()[0] if title else 'Conversation',
-            'started_at': ms[0].created_at.isoformat(),
-            'updated_at': ms[-1].created_at.isoformat(),
-            'kinds': sorted({kind_of(i.item_type) for i in items}) or ['Question only'],
+            'id': s.session_id,
+            'title': (pref.custom_title if pref and pref.custom_title else s.title),
+            'started_at': s.started_at, 'updated_at': s.updated_at, 'kinds': s.kinds,
             'projects': sorted(project_names[p] for p in pids if p in project_names),
-            'project_ids': sorted(p for p in pids if isinstance(p, int)),
-            'parties': parties,
-            'amount_paise': int(amount),
-            'status': status_of(ticket, items),
-            'ticket_status': ticket.status if ticket else None,
-            'ticket_id': ticket.id if ticket else None,
-            'has_file': bool(files),
-            'messages': len(ms),
-            '_raw': raw,
+            'project_ids': sorted(pids), 'parties': s.parties,
+            'amount_paise': s.amount_paise if money else None,
+            'status': s.status, 'ticket_status': s.ticket_status, 'ticket_id': s.ticket_id,
+            'has_file': s.has_file, 'messages': s.messages,
+            '_raw': s.search_text,
         })
     return rows
+
+
+def set_preferences(db, user, session_id: str, title: str | None, hidden: bool | None) -> bool:
+    session = db.get(ChatSession, session_id)
+    if session is None or session.user_id != user.id:
+        return False
+    pref = db.get(ChatSessionPreference, session_id)
+    if pref is None:
+        pref = ChatSessionPreference(session_id=session_id)
+        db.add(pref)
+    if title is not None:
+        pref.custom_title = title.strip() or None
+    if hidden is not None:
+        pref.hidden_at = now() if hidden else None
+    db.commit()
+    return True
 
 
 def _parse_q(q: str, projects: list[dict]):
@@ -177,6 +269,9 @@ def search(db, user, params: dict) -> dict:
     has = params.get('has') or ''
     min_p = _int(params.get('min_paise'))
     max_p = _int(params.get('max_paise'))
+    if user.role not in MONEY_READ_ROLES:   # no probing: amount filters and sorting do nothing without money access
+        min_p = max_p = None
+        has = '' if has == 'amount' else has
 
     def base_ok(r):
         day = _date(r['updated_at'][:10])
@@ -212,6 +307,8 @@ def search(db, user, params: dict) -> dict:
         selected = [r for r in selected if r['amount_paise'] > 0]
 
     sort = params.get('sort') or 'newest'
+    if sort == 'largest' and user.role not in MONEY_READ_ROLES:
+        sort = 'newest'
     if sort == 'oldest':
         selected.sort(key=lambda r: r['updated_at'])
     elif sort == 'largest':

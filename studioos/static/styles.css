@@ -669,3 +669,18 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .cx-jump{position:static;align-self:flex-end;margin:4px 12px}
 .cx-count{font-size:12px;color:var(--muted);align-self:center}
 .cx-count:empty{display:none}
+
+.cx-drawer{width:min(420px,100%)}
+.cx-hlist{overflow-y:auto;min-height:0}
+.cx-hselects{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.cx-hselects .form-input{min-height:40px;font-size:13px}
+.cx-hitem{border-left:3px solid transparent;display:grid}
+.cx-kind-site{border-left-color:var(--kind-site)}
+.cx-kind-task{border-left-color:var(--kind-task)}
+.cx-kind-material{border-left-color:var(--kind-material)}
+.cx-kind-design{border-left-color:var(--kind-design)}
+.cx-kind-money{border-left-color:var(--kind-money)}
+.cx-hsnippet{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cx-hactions{display:flex;gap:12px;padding:0 10px 4px}
+.cx-hactions .cx-link{font-size:13px;min-height:32px}
+.cx-hgroup{text-transform:none;letter-spacing:0}

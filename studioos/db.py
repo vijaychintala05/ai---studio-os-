@@ -492,6 +492,36 @@ class ChatFigureSnapshot(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
     payload: Mapped[list[dict]] = mapped_column(JSON)
 
+class ChatSessionSummary(Base):
+    """A rebuildable reading aid for chat history. Chat messages and change requests stay the source of truth."""
+    __tablename__ = 'chat_session_summaries'
+    session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(120))
+    kinds: Mapped[list] = mapped_column(JSON)
+    parties: Mapped[list] = mapped_column(JSON)
+    amount_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    status: Mapped[str] = mapped_column(String(30))
+    ticket_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ticket_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    has_file: Mapped[bool] = mapped_column(Boolean, default=False)
+    messages: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[str] = mapped_column(String(40))
+    updated_at: Mapped[str] = mapped_column(String(40), index=True)
+    search_text: Mapped[str] = mapped_column(Text)
+
+class ChatSummaryProject(Base):
+    __tablename__ = 'chat_summary_projects'
+    session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), primary_key=True)
+    project_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+class ChatSessionPreference(Base):
+    """The owner's own name for a chat and whether it is hidden from the list. Never rebuilt."""
+    __tablename__ = 'chat_session_preferences'
+    session_id: Mapped[str] = mapped_column(ForeignKey('chat_sessions.id'), primary_key=True)
+    custom_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
 class ChatAlertPreference(Base):
     """One person's opt-out and temporary snooze for a chat alert."""
     __tablename__ = 'chat_alert_preferences'

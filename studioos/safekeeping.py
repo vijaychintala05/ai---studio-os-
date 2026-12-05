@@ -750,6 +750,8 @@ UPDATE context_summaries SET summary = '[masked summary ' || id || ']';
 DO $feedback$ BEGIN
   IF to_regclass('public.chat_feedback') IS NOT NULL THEN UPDATE chat_feedback SET reason = ''; END IF;
   IF to_regclass('public.chat_figure_snapshots') IS NOT NULL THEN DELETE FROM chat_figure_snapshots; END IF;
+  IF to_regclass('public.chat_session_summaries') IS NOT NULL THEN DELETE FROM chat_session_summaries; END IF;
+  IF to_regclass('public.chat_session_preferences') IS NOT NULL THEN UPDATE chat_session_preferences SET custom_title = NULL; END IF;
 END $feedback$;
 UPDATE new_type_inbox SET raw_payload = jsonb_build_object('text', '[masked source ' || id || ']');
 -- 3. Accounts: only the Admin can sign in, with the TEST password; no sessions; no two-factor.
