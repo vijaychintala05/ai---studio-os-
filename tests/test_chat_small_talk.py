@@ -59,3 +59,18 @@ def test_small_talk_does_not_answer_a_pending_question(client, admin):
         db.commit()
     reply = say(client, 'yes', session_id=sid)
     assert reply['reply'] != chat_small_talk.YES
+
+
+def test_approve_cancel_and_undo_point_to_the_button_and_never_act():
+    # Section A, defect 37: approval stays a button press. Chat says where the button is and changes nothing.
+    assert chat_small_talk.reply_for('approve it') == chat_small_talk.APPROVE
+    assert chat_small_talk.reply_for('Yes, approve it.') == chat_small_talk.APPROVE
+    assert chat_small_talk.reply_for('cancel that') == chat_small_talk.CANCEL
+    assert chat_small_talk.reply_for('undo') == chat_small_talk.UNDO
+    assert 'Approve and save' in chat_small_talk.APPROVE
+    assert 'Discard' in chat_small_talk.CANCEL
+    assert 'Undo' in chat_small_talk.UNDO
+
+
+def test_approve_with_a_detail_is_not_small_talk():
+    assert chat_small_talk.reply_for('approve the Villa A expense') is None

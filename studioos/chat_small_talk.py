@@ -13,12 +13,18 @@ GREETING = 'Hello. What would you like to record, or check, today?'
 THANKS = "You're welcome. Anything else?"
 ACKNOWLEDGE = "Alright. What's next?"
 YES = 'Yes to what? To save a draft, tap Approve and save on its card. Nothing is saved until you do.'
+APPROVE = 'To save this, tap Approve and save on its card. I can only point to it; nothing is saved until you tap.'
+CANCEL = 'To drop this draft, tap Discard draft on its card. Nothing is saved.'
+UNDO = 'To undo a saved change, use the Undo button on its card. That opens a change request for approval.'
 
 _REPLIES = {
     'greeting': GREETING,
     'thanks': THANKS,
     'acknowledge': ACKNOWLEDGE,
     'yes': YES,
+    'approve': APPROVE,
+    'cancel': CANCEL,
+    'undo': UNDO,
 }
 
 _PHRASES = {
@@ -28,6 +34,8 @@ _PHRASES = {
     'thx': 'thanks', 'dhanyavad': 'thanks',
     'ok': 'acknowledge', 'okay': 'acknowledge', 'alright': 'acknowledge', 'got it': 'acknowledge', 'sure': 'acknowledge',
     'yes': 'yes', 'yeah': 'yes', 'yep': 'yes', 'yes please': 'yes',
+    'approve it': 'approve', 'approve that': 'approve', 'yes approve it': 'approve', 'yes approve': 'approve',
+    'cancel that': 'cancel', 'cancel it': 'cancel', 'undo': 'undo', 'undo that': 'undo',
 }
 
 
