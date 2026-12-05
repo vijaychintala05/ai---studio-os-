@@ -665,3 +665,7 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .cx-copy-btn{min-height:40px;min-width:40px}
 /* Screen fix 12: links that are easy to tap */
 .cx-link{min-height:40px;display:inline-flex;align-items:center}
+
+.cx-jump{position:static;align-self:flex-end;margin:4px 12px}
+.cx-count{font-size:12px;color:var(--muted);align-self:center}
+.cx-count:empty{display:none}

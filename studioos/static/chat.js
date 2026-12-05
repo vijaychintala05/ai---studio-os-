@@ -190,7 +190,7 @@ function assistant() {
     </div>
     ${scopeBar}
     ${cxAlerts()}
-    <div class="cx-scroll" id="chatMessages" aria-live="polite"${state.historyOpen ? ' inert' : ''}>${body}</div>
+    <div class="cx-scroll" id="chatMessages"${state.historyOpen ? ' inert' : ''}>${body}</div>
     <button type="button" class="cx-jump" id="cxJump" data-action="cx-jump-bottom" aria-label="Jump to latest" hidden>↓ Latest</button>
     <div class="cx-drop-overlay" aria-hidden="true"><span>Drop photos or PDFs to attach</span></div>
     ${cxComposer()}
@@ -261,9 +261,10 @@ function cxMessage(m, i, lastCardIndex) {
     `<button type="button" class="cx-copy-btn" data-action="cx-rate" data-i="${i}" data-rating="${rating}" aria-label="${rating === 'up' ? 'Helpful' : 'Not helpful'}" aria-pressed="${m.feedback?.rating === rating}">${rating === 'up' ? '👍' : '👎'}</button>`
   ).join('') : '';
   const previous = state.messages[i - 1];
-  const revised = !state.thinking && m.id && previous?.id && previous.role === 'user'
-    && i === state.messages.length - 1 && !state.messages.some(entry => entry.card || entry.holding_item || entry.build_request);
-  const revisions = revised ? `<button type="button" class="cx-copy-btn" data-action="cx-regenerate" data-i="${i}">Regenerate</button><button type="button" class="cx-copy-btn" data-action="cx-edit-message" data-i="${i}">Edit my last message</button>` : '';
+  const lastExchange = !state.thinking && m.id && previous?.id && previous.role === 'user' && i === state.messages.length - 1;
+  const drafted = state.messages.some(entry => entry.card);
+  const revised = lastExchange && !state.messages.some(entry => entry.holding_item || entry.build_request);
+  const revisions = revised ? `${drafted ? '' : `<button type="button" class="cx-copy-btn" data-action="cx-regenerate" data-i="${i}">Regenerate</button>`}<button type="button" class="cx-copy-btn" data-action="cx-edit-message" data-i="${i}">Edit my last message</button>` : '';
   const meta = (stamp || copyBtn || feedback || revisions) ? `<div class="cx-meta">${stamp}${copyBtn}${feedback}${revisions}</div>` : '';
   const reason = m.id && state.feedbackFor === m.id ? `<form class="cx-feedback-form" data-i="${i}">
     <label for="cx-feedback-reason">Tell us why (optional)</label>
@@ -277,7 +278,7 @@ function cxMessage(m, i, lastCardIndex) {
     ? `<div class="cx-chips cx-follow-ups" aria-label="Suggested questions">${m.suggestions.map((question, index) =>
       `<button type="button" class="cx-chip" data-action="cx-follow-up" data-i="${i}" data-j="${index}">${esc(question)}</button>`
     ).join('')}</div>` : '';
-  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
+  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"${i === state.messages.length - 1 ? ' aria-live="polite"' : ''}><div class="cx-avatar">✦</div><div class="cx-body">
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
     <div class="cx-after" data-i="${i}">${choice}${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
 }
@@ -678,6 +679,11 @@ function cxEditForm(item, f) {
   return `<form class="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}"><label for="${id}">${esc(f.label)}</label>${input}<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">Update</button><button class="btn btn-secondary btn-sm" type="button" data-action="cx-edit-cancel">Cancel</button></div></form>`;
 }
 
+function cxCountText(text) {
+  const used = String(text || '').length;
+  return used >= 5000 ? 'Limit reached: 5,000 characters' : used >= 4500 ? `${5000 - used} characters left` : '';
+}
+
 function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
@@ -695,18 +701,19 @@ function cxComposer() {
     <form class="cx-form" id="chatForm">
       ${state.user?.role === 'viewer' || state.chatRevision ? '' : '<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">＋<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>'}
       <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" maxlength="5000">${esc(state.draftText || '')}</textarea>
+      <span class="cx-count" id="cxCount" role="status">${cxCountText(state.draftText)}</span>
       ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">🎤</button>` : ''}
       ${state.chatController
         ? '<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">Stop</button>'
         : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>↑</button>`}
     </form>
-    ${serverVoice ? `<div class="cx-voice">
+    ${serverVoice || speech ? `<div class="cx-voice">
       <label for="cxVoiceLanguage">Voice language hint</label>
       <select class="form-input" id="cxVoiceLanguage" ${state.voiceStatus ? 'disabled' : ''}>
-        ${[['', 'Auto'], ['en', 'English'], ['hi', 'Hindi'], ['te', 'Telugu']].map(([value, label]) =>
+        ${[['', 'Auto'], ['en', 'English'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['te', 'Telugu']].map(([value, label]) =>
           `<option value="${value}" ${(state.voiceLanguage || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
       </select>
-      <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice" ${state.voiceStatus === 'Recording' || (!state.voiceStatus && !state.thinking && !state.listening) ? '' : 'disabled'}>${state.voiceStatus === 'Recording' ? 'Finish recording' : 'Record for transcription'}</button>
+      ${serverVoice ? `<button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice" ${state.voiceStatus === 'Recording' || (!state.voiceStatus && !state.thinking && !state.listening) ? '' : 'disabled'}>${state.voiceStatus === 'Recording' ? 'Finish recording' : 'Record for transcription'}</button>` : ''}
       ${state.voiceStatus ? `<span role="status">${esc(state.voiceStatus)}</span>` : ''}
     </div>` : ''}
   </div>`;
@@ -1245,7 +1252,7 @@ async function toggleMic() {
     try { localStorage.setItem('studioos-voice-notice', '1'); } catch (e) {}
   }
   recognition = new Speech();
-  recognition.lang = 'en-IN'; recognition.interimResults = true; recognition.continuous = false;
+  recognition.lang = {hi: 'hi-IN', ta: 'ta-IN', te: 'te-IN'}[state.voiceLanguage] || 'en-IN'; recognition.interimResults = true; recognition.continuous = false;
   const start = $('chatInput')?.value || '';
   recognition.onresult = e => { const said = Array.from(e.results).map(r => r[0].transcript).join(''); const t = $('chatInput'); if (t) { t.value = (start ? start + ' ' : '') + said; state.draftText = t.value; sizeInput(); } };
   recognition.onend = () => { state.listening = false; render(); };
@@ -1312,7 +1319,8 @@ document.addEventListener('click', async e => {
       if (a === 'cx-regenerate') {
         await sendChat(previous.reply, null, -1, {mode: 'regenerate', replyId: reply.id});
       } else {
-        state.chatRevision = {mode: 'edit', replyId: reply.id, draft: state.draftText};
+        // after a draft the history stays as it is: the corrected words are sent as a change to that draft
+        if (!state.messages.some(entry => entry.card)) state.chatRevision = {mode: 'edit', replyId: reply.id, draft: state.draftText};
         state.draftText = previous.reply;
         state.keepScroll = true;
         render();
@@ -1548,6 +1556,7 @@ document.addEventListener('input', e => {
     state.voiceLanguage = e.target.value;
   } else if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
+    const count = $('cxCount'); if (count) count.textContent = cxCountText(state.draftText);
     sizeInput();
     const sendBtn = $('chatSend');
     if (sendBtn) sendBtn.disabled = !cxCanSend();

@@ -521,6 +521,7 @@ function senseOpenAskDrawer() {
   const drawer = $('senseDrawer');
   if (drawer) drawer.classList.add('sense-drawer-ask');
   if (typeof afterChatRender === 'function') afterChatRender();
+  setTimeout(() => $('chatInput')?.focus(), 0);
 }
 
 async function senseSendAiDrawerMessage(text) {

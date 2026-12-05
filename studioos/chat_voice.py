@@ -19,7 +19,7 @@ URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 SAMPLE_RATE = 16_000
 MAX_SECONDS = 30
 MAX_BYTES = SAMPLE_RATE * MAX_SECONDS * 2 + 4096
-LANGUAGES = frozenset({'', 'en', 'hi', 'te'})
+LANGUAGES = frozenset({'', 'en', 'hi', 'ta', 'te'})
 
 
 def enabled():
