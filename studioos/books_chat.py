@@ -132,6 +132,14 @@ def purchase_draft(db, user, data, message, source_id, position):
     return 'finance_expense', draft, questions
 
 
+def last_time_first(choices, last_id):
+    """J4: put last time's supplier first and say so. It is only offered; the person still picks it."""
+    found = [c for c in choices if c['value'] == last_id]
+    if not found:
+        return choices
+    return [{**found[0], 'label': found[0]['label'] + ' (from last time)'}] + [c for c in choices if c['value'] != last_id]
+
+
 def expense_card_fields(db, user, data):
     projects = select(Project).where(Project.deleted_at.is_(None), Project.company_id.is_not(None))
     allowed = visible_project_ids(db, user)
@@ -140,12 +148,20 @@ def expense_card_fields(db, user, data):
     rows = db.scalars(projects.order_by(Project.name, Project.id)).all()
     companies = {project.company_id for project in rows if data.get('project_id') in (None, project.id)}
     sources = [source for company in sorted(companies) for source in list_accounts(db, company, user, for_expense=True)]
-    return {
+    from .db import FinanceExpense
+
+    # Only this person's own entries on this project; the list below is already limited to vendors they may see.
+    last = db.scalar(select(FinanceExpense.vendor_id).where(
+        FinanceExpense.submitted_by_id == user.id, FinanceExpense.project_id == data.get('project_id'),
+        FinanceExpense.vendor_id.is_not(None)).order_by(FinanceExpense.id.desc()).limit(1)) if data.get('project_id') else None
+    found = {
         'project_id': [{'label': row.name, 'value': row.id} for row in rows if row.company_id in companies],
         'vendor_id': [{'label': row.name, 'value': row.id}
                       for row in sorted(_visible_vendors(db, user), key=lambda row: (row.name.casefold(), row.id))],
         'paid_through_id': [{'label': row['name'], 'value': row['id']} for row in sources],
     }
+    found['vendor_id'] = last_time_first(found['vendor_id'], last)
+    return found
 
 
 def is_ask_expense(data):
