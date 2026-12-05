@@ -247,7 +247,7 @@ function cxTodayHtml() {
 async function cxLoadToday() {
   const session = state.session;
   try {
-    const [approvals, today] = await Promise.all(['approvals', 'today'].map(section => api('/api/mywork?section=' + section)));
+    const [approvals, today] = await Promise.all(['approvals', 'today'].map(section => api('/api/my-work?section=' + section)));
     if (session !== state.session) return;
     const seen = new Set();
     state.cxToday = [...(approvals.items || []), ...(today.items || [])].filter(item => !seen.has(item.id) && seen.add(item.id)).slice(0, 3);

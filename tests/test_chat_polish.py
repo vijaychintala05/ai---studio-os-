@@ -16,3 +16,12 @@ def test_the_stream_reports_the_steps_that_really_happen(admin):
     r = write(admin, 'post', '/api/chat/stream', {'message': 'Create a project called Fictional Lake House'})
     assert r.status_code == 200, r.text
     assert r.text.index('Reading your message') < r.text.index('Preparing the draft') < r.text.index('event: result')
+
+
+def test_the_opening_screen_reads_the_my_work_address(admin):
+    from pathlib import Path
+
+    assert "api('/api/my-work?section=' + section)" in Path('studioos/static/chat.js').read_text(encoding='utf-8')
+    for section in ('approvals', 'today'):
+        r = admin.get('/api/my-work', params={'section': section})
+        assert r.status_code == 200 and isinstance(r.json()['items'], list)

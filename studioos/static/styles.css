@@ -734,3 +734,8 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 
 /* P10: chat uses the one font that ships with the app, so every device shows the same */
 .cx-scroll,.cx-composer{font-family:Mukta,system-ui,sans-serif}
+
+.cx .cx-card .cx-field{background:transparent}
+.cx .cx-card .cx-field.m-missing{background:var(--warn-bg)}
+
+@media (max-width:599px){.cx-card.is-draft>.cx-actions{flex-wrap:nowrap;overflow-x:auto}.cx-card.is-draft>.cx-actions>.btn{flex:none;white-space:nowrap}}
