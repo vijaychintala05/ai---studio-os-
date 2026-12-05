@@ -728,6 +728,19 @@ function cxHistory() {
     <div class="cx-hlist" id="cxHistoryList">${cxHistoryListHtml()}</div></aside>`;
 }
 
+/* Defect 65: a new conversation does not silently drop an open draft. */
+async function cxStartNewConversation() {
+  const openDraft = document.querySelector('[data-action="cx-discard-draft"]');
+  // askConfirm is true only when the user picks 'Discard draft'; Cancel keeps the draft.
+  if (openDraft && await askConfirm('Keep this draft for later? Cancel keeps it in your change requests.', 'Discard draft')) {
+    openDraft.click();
+  }
+  state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null;
+  try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {}
+  if (!cxIsActive()) state.view = 'assistant';
+  render();
+}
+
 /* ------------------------------------------------------------------ behaviour */
 function cxUpdateJump() {
   const scroll = $('chatMessages'), btn = $('cxJump');
@@ -1199,7 +1212,7 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.action;
   if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxStartNewConversation(); return; }
   // Section B, defect 19: the task and project panels handle these two buttons; the chat must not swallow them.
   if (a === 'cx-open-task-panel' || a === 'cx-open-project-panel') return;
   e.stopImmediatePropagation();
