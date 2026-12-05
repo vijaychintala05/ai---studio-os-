@@ -2546,6 +2546,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 item.flags=list(dict.fromkeys((item.flags or [])+list(extracted['flags'])))
             created.append(item)
     except ValueError as error:db.rollback();raise HTTPException(422,str(error))
+    # Section B, defect 27: a company set-up problem blocks the draft, so it is the only question asked for now.
+    blocking=[q for q in questions if q.startswith('Set up the company')]
+    if blocking:questions=blocking
     # For an incomplete item, keep an item visible; follow-ups edit its DRAFT fields.
     missing=ask_missing(created[0].item_type,created[0].after_data,db) if len(created)==1 else None
     if missing and not questions:questions=[missing[0]]

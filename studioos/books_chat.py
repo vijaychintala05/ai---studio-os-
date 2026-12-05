@@ -68,6 +68,16 @@ def _paying_account(db, user, entity_id, mode, message, *, for_expense=False):
     return sources[0]['id'] if len(sources) == 1 else None
 
 
+def _expense_note(text, project_name=''):
+    """Section B, defect 75: the note keeps the description only, not the verb, the amount or the project."""
+    original = str(text or '').strip()
+    note = re.sub(r'^\s*(?:paid|spent|bought|purchased|pay)\s+', '', original, flags=re.I)
+    note = re.sub(r'^\s*(?:₹|rs\.?|inr)?\s*[\d,]+(?:\.\d+)?\s*(?:for\s+)?', '', note, flags=re.I)
+    if project_name:
+        note = re.sub(r'\s+(?:at|for|to|in)\s+' + re.escape(project_name) + r'\s*$', '', note, flags=re.I)
+    return note.strip(' .,') or original
+
+
 def purchase_draft(db, user, data, message, source_id, position):
     """Convert parsed language into a new Books draft, leaving unknown values unset."""
     project = resolve_project(db, data.get('project'))
@@ -114,7 +124,7 @@ def purchase_draft(db, user, data, message, source_id, position):
         'project_id': project_id, 'vendor_id': vendor_id, 'amount_paise': amount,
         'paid_through_id': paid_through, 'expense_account_id': expense_account_id,
         'date': data.get('date') or local_today().isoformat(),
-        'note': (data.get('title') if category_id is not None and data.get('title') else (data.get('category') or data.get('title') or ''))[:400],
+        'note': _expense_note(data.get('title') if category_id is not None and data.get('title') else (data.get('category') or data.get('title') or ''), project.name if project else '')[:400],
         'request_key': f'{ASK_EXPENSE_REQUEST_PREFIX}{source_id}:{position}',
     }
     if category_id is not None:
