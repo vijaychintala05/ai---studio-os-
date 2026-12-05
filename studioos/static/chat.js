@@ -609,7 +609,7 @@ function cxCard(card, asks, review = null) {
     const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
     actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>${card.items.every(item => item.item_type === 'reverse_saved_ticket') ? 'Approve undo' : 'Approve and save'}</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard draft</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
   } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
-  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
+  return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${saved && card.saved_at ? `<div class="cx-saved-line muted">Saved ${card.saved_by_you ? 'by you' : 'by a teammate'}, ${new Date(card.saved_at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</div>` : ''}${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
 // v0.10.0: what a structured draft adds to the card: the double-entry lines, the steps
 // of a procedure, why each account was chosen, and anything still stopping it being saved.
@@ -1352,8 +1352,6 @@ document.addEventListener('click', async e => {
           }
         } else await reloadCard();
         await cxRefreshCards();
-        const n = (r.committed_records || []).length;
-        state.messages.push({role: 'assistant', reply: `Saved. ${n === 1 ? 'The record is' : n + ' records are'} now in StudioOS${isAdmin() ? ', and you can undo it from the card' : ''}.`, reveal: !REDUCED_MOTION});
         render(); refresh();
       } catch (err) {
         b.disabled = false;

@@ -2944,6 +2944,10 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
     card['undo_ticket_id']=open_undo_ticket_id(db,ticket.id)   # defects 59 and 60
+    # Defect 67: one line on the saved card, "Saved by you, 7:31 pm".
+    deciders={item.get('decided_by') for item in card['items'] if item.get('decided_by')}
+    card['saved_at']=ticket.committed_at.isoformat() if ticket.committed_at else None
+    card['saved_by_you']=user.id in deciders
     for item in card['items']:
         if item['item_type'] in coa.NEW_ITEM_TYPES:
             item['ticket_id']=ticket.id
