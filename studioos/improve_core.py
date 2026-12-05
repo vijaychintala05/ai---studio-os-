@@ -205,7 +205,11 @@ class SmtpSender:
     def __init__(self, environ=None):
         import os
         env = os.environ if environ is None else environ
-        self.host, self.port = env.get('STUDIOOS_SMTP_HOST', ''), int(env.get('STUDIOOS_SMTP_PORT', '587') or 587)
+        self.host = env.get('STUDIOOS_SMTP_HOST', '')
+        try:
+            self.port = int((env.get('STUDIOOS_SMTP_PORT') or '587').strip())
+        except ValueError:
+            self.port = 587
         self.user, self.password, self.sender = env.get('STUDIOOS_SMTP_USER', ''), env.get('STUDIOOS_SMTP_PASSWORD', ''), env.get('STUDIOOS_SMTP_FROM', '')
 
     def configured(self):
