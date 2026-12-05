@@ -241,61 +241,12 @@ cxMessage = function (m, i, lastCardIndex) {
     const a = m.answer;
     return `<div class="cx-msg ai"><div class="cx-avatar">✦</div><div class="cx-body v-chat-answer"><div class="cx-text"><strong>${esc(a.report.title)}</strong><br><span class="muted">${esc(a.words)}</span></div>${vTable(a.result)}<div class="chat-actions"><button class="btn btn-secondary btn-sm" data-v-chat="open" data-q="${esc(m.q)}">Show as chart or save</button></div></div></div>`;
   }
-  if (m.whichKind) {
-    return `<div class="cx-msg ai"><div class="cx-avatar">✦</div><div class="cx-body"><div class="cx-text">Is this a question about your records, or something to record?</div><div class="chat-actions"><button class="btn btn-secondary btn-sm" data-v-chat="question" data-q="${esc(m.whichKind)}">A question</button> <button class="btn btn-secondary btn-sm" data-v-chat="entry" data-q="${esc(m.whichKind)}">Something to record</button></div></div></div>`;
-  }
   return _vMessage(m, i, lastCardIndex);
 };
 
-async function vChatQuestion(text) {
-  const r = await vApi('/api/views/ask', {question: text, session_id: state.sessionId || null});
-  if (r.status === 'ok') {
-    // Section A: the answer is saved in the conversation on the server; keep the same conversation id here.
-    if (r.session_id) { state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', r.session_id); } catch (e) {} }
-    state.messages.push({role: 'assistant', answer: r, q: text}); return true;
-  }
-  return false;
-}
-
-const _vSend = sendChat;
-sendChat = async function (content, retryFiles = null, replaceIndex = -1, revision = null) {
-  const text = String(content ?? '').trim();
-  if (revision || retryFiles || !text || state.attachments.length || state.thinking) {
-    return _vSend(content, retryFiles, replaceIndex, revision);
-  }
-  let kind = 'entry';
-  // Classification is part of this send, so another conversation cannot replace
-  // its context before the reader starts.
-  state.thinking = true; render();
-  try { kind = (await vApi('/api/views/classify', {message: text})).kind; } catch (e) { kind = 'entry'; }
-  finally { state.thinking = false; }
-  if (kind !== 'entry' && typeof cxLooksLikeEdit === 'function' && cxLooksLikeEdit(text)) kind = 'entry';   // an edit of the open draft
-  // Section A: an unclear message goes to the chat, which answers it plainly and saves it. The old "Is this a question…"
-  // card is gone, so greetings, thanks and short answers no longer get a stock question.
-  if (kind !== 'question') return _vSend(content);
-  state.draftText = '';
-  state.messages.push({role: 'user', reply: text});
-  state.thinking = true; render();
-  let answered = false;
-  try { answered = await vChatQuestion(text); } catch (e) { answered = false; }
-  state.thinking = false;
-  if (!answered) { state.messages.pop(); return _vSend(content); }   // older questions (projects, budgets) still go to the chat
-  render();
-};
-
 document.addEventListener('click', async e => {
-  const b = e.target.closest('[data-v-chat]');
+  const b = e.target.closest('[data-v-chat="open"]');
   if (!b) return;
   e.preventDefault();
-  const q = b.dataset.q;
-  if (b.dataset.vChat === 'open') { switchView('insights'); await vAsk(q); return; }
-  const i = state.messages.findIndex(m => m.whichKind === q);
-  if (i >= 0) state.messages.splice(i - 1, 2);
-  if (b.dataset.vChat === 'entry') { await _vSend(q); return; }
-  state.messages.push({role: 'user', reply: q}); state.thinking = true; render();
-  let ok = false;
-  try { ok = await vChatQuestion(q); } catch (err) { ok = false; }
-  state.thinking = false;
-  if (!ok) state.messages.push({role: 'assistant', reply: 'I could not turn that into a report. Try “how many open issues by owner”.'});
-  render();
+  switchView('insights'); await vAsk(b.dataset.q);
 });

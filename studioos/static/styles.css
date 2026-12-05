@@ -657,10 +657,10 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 }
 /* Section C, defects 67 and 76: saved-by line and the Details side sheet */
 .cx-saved-line{font-size:12px;margin:-4px 0 8px}
-.cx-sheet{position:absolute;top:0;right:0;bottom:0;width:min(520px,100%);overflow:auto;background:var(--surface,#fff);box-shadow:-8px 0 24px rgba(0,0,0,.12);padding:16px;z-index:20}
+.cx-sheet{position:absolute;top:0;right:0;bottom:0;width:min(520px,100%);overflow:auto;background:var(--card);box-shadow:-8px 0 24px rgba(0,0,0,.12);padding:16px;z-index:20}
 .cx-sheet-head{margin-bottom:12px}
 /* Section G: the plain sentence above past-chat results */
-.cx-hreads{font-size:13px;margin:4px 0 10px;color:var(--muted,#555)}
+.cx-hreads{font-size:13px;margin:4px 0 10px;color:var(--muted)}
 /* Section E, defect 54: 40px touch targets for copy and feedback */
 .cx-copy-btn{min-height:40px;min-width:40px}
 /* Screen fix 12: links that are easy to tap */

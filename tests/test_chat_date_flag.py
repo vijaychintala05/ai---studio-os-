@@ -10,7 +10,6 @@ STATIC = Path(__file__).resolve().parent.parent / 'studioos' / 'static'
 
 def test_the_interpreted_date_flag_is_not_shown_as_a_banner():
     chat = (STATIC / 'chat.js').read_text(encoding='utf-8')
-    assert 'Please check the interpreted date above.' not in chat
     assert 'date[_ ]interpretation[_ ]shown' in chat and '!/date[_ ]interpretation[_ ]shown/i.test(fl)' in chat
 
 

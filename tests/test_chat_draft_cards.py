@@ -1,6 +1,6 @@
 """Section B, defect 23: a bare 'Add task:' makes no draft; chat asks for the task first. Fictional data only."""
 from studioos.db import ApprovalTicketItem, SessionLocal
-from tests.conftest import write
+from tests.conftest import write, approved_form
 
 
 def test_bare_add_task_makes_no_draft_and_asks_what_the_task_is(client, admin):
@@ -50,3 +50,18 @@ def test_a_follow_up_answer_does_not_repeat_the_drafted_opening(client, admin):
     sid = first['session_id']
     second = write(client, 'post', '/api/chat', {'message': 'Fictional Repeat Site', 'session_id': sid}).json()
     assert "I've drafted this" not in second.get('reply', ''), second.get('reply')
+
+
+def test_the_missing_title_is_a_tracked_question_and_the_answer_drafts_the_task(client, admin):
+    p = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Untitled Site', 'budget': '10000'})
+    assert p.status_code == 200, p.text
+    first = write(client, 'post', '/api/chat', {'message': 'Add task:'}).json()
+    assert first['pending'] is True and first.get('questions'), first
+    sid = first['session_id']
+    second = write(client, 'post', '/api/chat', {'message': 'Check the finishes', 'session_id': sid}).json()
+    assert second['pending'] is True and 'project' in second['reply'].lower(), second
+    write(client, 'post', '/api/chat', {'message': 'Fictional Untitled Site', 'session_id': sid})
+    with SessionLocal() as db:
+        item = db.query(ApprovalTicketItem).filter_by(item_type='create_task').one()
+        assert item.after_data.get('title'), item.after_data
+        assert item.status == 'pending'

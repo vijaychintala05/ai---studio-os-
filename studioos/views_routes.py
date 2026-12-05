@@ -37,13 +37,9 @@ class ShowIn(BaseModel):
 
 @router.post('/classify')
 def classify(v: MessageIn, user: User = Depends(current_user), db: Session = Depends(_db)):
-    from .chat_actions import is_action_message
-    from . import chat_query
+    from .chat_views import kind_of_message
 
-    if chat_query.enabled() or is_action_message(v.message):
-        return {'kind': 'entry'}          # a bookkeeping chat action: it goes to chat, which checks the person's role
-    words = [w for rt in gq.universal_types(db).values() for w in [rt.title] + list((rt.design or {}).get('aliases') or [])]
-    return V.classify(v.message, words)
+    return kind_of_message(db, user, v.message)
 
 
 @router.post('/ask')

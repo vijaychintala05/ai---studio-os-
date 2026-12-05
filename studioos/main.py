@@ -351,6 +351,7 @@ class ChatIn(BaseModel):
     revision: Literal['edit', 'regenerate'] | None = None
     revise_reply_id: int | None = Field(default=None, gt=0)
     card_protocol: Literal['studioos', 'a2ui-v0.9.1'] = 'studioos'
+    report_view: bool = False   # the client can draw a report answer, so a report question may be answered with one
 
 class ProviderIn(BaseModel):
     provider: str
@@ -2148,6 +2149,16 @@ def _chat_query_reply(db, user, session, lookup):
     return _preview_reply(db, session, response.pop('reply'), **response)
 
 
+def _report_reply(db, session, out, question):
+    """A report answer: saved in the conversation as words, returned with the figures for the browser to draw."""
+    from .chat_views import VIEW_MARK, answer_text, strip_marker
+
+    saved = answer_text(out, question) + VIEW_MARK + json.dumps({'question': question}, ensure_ascii=False)
+    reply = _preview_reply(db, session, saved)
+    reply.update(reply=strip_marker(reply['reply']), view_answer=out, view_question=question)
+    return reply
+
+
 def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if v.attachment_ids:
         from .expense_images import validate_receipts
@@ -2226,14 +2237,20 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     if plain is not None:
         return _preview_reply(db, session, plain)
     # Section A, defect 38: 'and for Villa B only' after a report answer keeps the question and changes its place.
-    from .chat_views import follow_up_question, answer_text, VIEW_MARK
+    from .chat_views import follow_up_question, report_for
     followed = follow_up_question(db, session, v.message) if (not v.attachment_ids and not session.pending and regenerated is None
                                                               and v.project_id is None and v.active_task_id is None) else None
     if followed is not None:
         from . import views_wiring
         out = views_wiring.ask(db, user, followed)
         if out.get('status') == 'ok':
-            return _preview_reply(db, session, answer_text(out, followed) + VIEW_MARK + json.dumps({'question': followed}, ensure_ascii=False))
+            return _report_reply(db, session, out, followed)
+    # Section A: the server, not the browser, decides whether this is a report question.
+    if (v.report_view and not v.attachment_ids and not session.pending and regenerated is None and not v.revision
+            and v.project_id is None and v.active_task_id is None):
+        report = report_for(db, user, session, v.message)
+        if report is not None:
+            return _report_reply(db, session, report, v.message.strip())
     if v.attachment_ids:
         db.info['chat_receipts'] = (original.id, v.attachment_ids)
     rule = form_fields.parse_rule_request(v.message)
@@ -2380,6 +2397,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             db.commit()
             return _preview_reply(db,session,missing[1],item=item,pending=True,question=missing[0])
         session.pending=None;db.commit()
+        if item is None and pending.get('new'):
+            try:
+                _,item=add_proposal(db,session,pending['intent'],data,original.id,provider='rules')
+            except ValueError as error:
+                db.rollback()
+                return _preview_reply(db,session,str(error))
+            db.commit()
+            return _preview_reply(db,session,'Drafted the task. Check it and approve it.',item=item)
         # Section B, defect 66: after the first draft, a reply says only what changed; the card shows the rest.
         changed=[k for k in data if data.get(k)!=pending['data'].get(k)]
         if changed:
@@ -2548,9 +2573,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         return response
     definitions=extracted.get('items') or [{'intent':intent,'data':data}]
     # Section B, defect 23: a task with no name is not drafted at all; the chat asks for it first.
-    if any((p.get('intent', intent) == 'create_task') and not str((p.get('data') or {}).get('title') or '').strip()
-           for p in definitions):
-        return _preview_reply(db, session, 'What is the task?')
+    untitled = next((p for p in definitions if p.get('intent', intent) == 'create_task'
+                     and not str((p.get('data') or {}).get('title') or '').strip()), None)
+    if untitled is not None:
+        # A tracked question: the answer fills the title, and the task is drafted once nothing is missing.
+        session.pending = {'intent': 'create_task', 'data': dict(untitled.get('data') or {}), 'missing': 'title',
+                           'item_id': None, 'new': True}
+        db.commit()
+        return _preview_reply(db, session, 'What is the task?', question='What is the task?', pending=True)
     created=[]
     new_clients=[]
     try:

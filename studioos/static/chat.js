@@ -634,6 +634,7 @@ function humanFlag(f) {
   if (/unusually_high_amount/i.test(s)) return 'This amount is unusually high for this kind of entry.';
   if (/invalid_phone/i.test(s)) return 'The phone number does not look like a 10-digit mobile number.';
   if (/^MISSING:/i.test(s)) return 'Missing: ' + s.replace(/^MISSING:\s*/i, '').replace(/_paise\b/g, '').replace(/_/g, ' ');
+  if (/date[_ ]interpretation[_ ]shown/i.test(s)) return 'Please check the interpreted date above.';
   if (/low[_ ]confidence/i.test(s)) return 'The AI was not sure about this one. Please check the values.';
   return s.replace(/_/g, ' ');
 }
@@ -906,6 +907,8 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
+  // The server answered with a report (Section A): draw it with the report view.
+  if (r.view_answer) { state.messages.push({role: 'assistant', id: r.message_id, answer: r.view_answer, q: r.view_question, ...extra}); if (r.session_id) state.sessionId = r.session_id; return; }
   state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
@@ -1016,7 +1019,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       }
       state.thinkingText = 'Drafting your entry…'; render();
       const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
-      r = await api('/api/chat', {method: 'POST', body: JSON.stringify({message: v, session_id: state.sessionId, attachment_ids: ids, ...(state.scope && state.scope.project_id ? {project_id: state.scope.project_id} : {}), ...(activeTaskId ? {active_task_id: activeTaskId} : {})})});
+      r = await api('/api/chat', {method: 'POST', body: JSON.stringify({message: v, report_view: true, session_id: state.sessionId, attachment_ids: ids, ...(state.scope && state.scope.project_id ? {project_id: state.scope.project_id} : {}), ...(activeTaskId ? {active_task_id: activeTaskId} : {})})});
       const attached = new Set((r.preview?.items || []).flatMap(item => item.after?.receipt_ids || []));
       if (ids.some(id => !attached.has(id))) {
         r.reply += '\n\nThe file uploaded, but it was not linked to this change.';
@@ -1029,7 +1032,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
     } else {
       const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
       r = await cxStreamChat({
-        message: v, session_id: state.sessionId,
+        message: v, report_view: true, session_id: state.sessionId,
         ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
         ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),

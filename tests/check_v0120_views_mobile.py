@@ -5,7 +5,7 @@ fictional firm in tests/views_world.py (so shapes, numbers and words are what th
 Checks: dashboard tiles render (bar chart and figures); a question shows its words and first rows;
 the same answer as bar chart, figure tiles, board, calendar, timeline and print; SVG charts carry the
 exact numbers; save as report and add to dashboard open tickets; the chat sends a question to the
-answer card, an entry to the usual chat, and asks when unsure; no inline styles (strict CSP), no
+answer card, an entry to the usual chat, and never asks a stock question; no inline styles (strict CSP), no
 overflow, injected HTML shown as text, no JavaScript errors.
 
 Run: python3 tests/check_v0120_views_mobile.py   (writes test-evidence-v0120/views_mobile.json and screenshots)
@@ -81,6 +81,11 @@ def backend(method, path, body):
     if path == '/api/universal/proposals':
         return {'ticket_id': 70 + len(SENT), 'item_id': 1, 'state': 'pending'}
     if path == '/api/chat':
+        # The server decides whether a chat message is a report question (Section A).
+        if data.get('report_view') and V.classify(data['message'], TYPE_WORDS)['kind'] == 'question':
+            out = backend('POST', '/api/views/ask', json.dumps({'question': data['message']}))
+            if out['status'] == 'ok':
+                return {'session_id': 's1', 'reply': 'Report answer.', 'view_answer': out, 'view_question': data['message']}
         return {'session_id': 's1', 'reply': 'Draft timesheet entry ready (stand-in chat).'}
     return []
 
@@ -183,8 +188,8 @@ def run():
         page.wait_for_timeout(200)
         page.evaluate("()=>sendChat('How many open issues?')")
         page.wait_for_timeout(500)
-        c['chat: a question gets an answer card'] = page.locator('.v-chat-answer').count() == 1 and \
-            not any(u == '/api/chat' for m, u, d in SENT)
+        # Section A: the question goes to /api/chat and the server decides it is a report.
+        c['chat: a question gets an answer card'] = page.locator('.v-chat-answer').count() == 1 and             any(u == '/api/chat' for m, u, d in SENT) and not any(u == '/api/views/classify' for m, u, d in SENT)
         page.evaluate("()=>sendChat('Timesheet: Ravi Kumar 6 hours on drawings yesterday')")
         page.wait_for_timeout(500)
         c['chat: an entry goes to the usual drafts'] = any(u == '/api/chat' for m, u, d in SENT)
@@ -192,9 +197,6 @@ def run():
         page.wait_for_timeout(400)
         # Section A: the stock "Is this a question…" card is gone; an unclear message goes to the chat instead.
         c['chat: unsure -> no stock question card'] = page.get_by_text('Is this a question about your records').count() == 0
-        page.locator('[data-v-chat="question"]').click()
-        page.wait_for_timeout(500)
-        c['chat: chosen as a question -> answered'] = page.locator('.v-chat-answer').count() == 2
         page.screenshot(path=str(SHOTS / 'v0120-chat-answer.png'), full_page=True)
         c['no JavaScript errors'] = not errors
         b.close()
