@@ -1399,7 +1399,7 @@ document.addEventListener('click', async e => {
       return;
     }
     if (a === 'cx-feedback-close') { state.feedbackFor = null; state.keepScroll = true; render(); return; }
-    if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else { state.draftText = s.fill; render(); const t = $('chatInput'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
+    if (a === 'cx-sample') { const s = CX_SAMPLES[Number(b.dataset.i)]; if (s.send) sendChat(s.send); else { state.draftText = s.fill; render(); const t = $('chatInput'); if (t) { t.value = s.fill; t.dispatchEvent(new Event('input', {bubbles: true})); } t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); } return; }
     if (a === 'cx-history') { state.historyOpen = true; state.historyFilter = 'all'; state.historyQuery = ''; state.historyExtra = {}; state.historyCursor = null; render(); await cxLoadHistory(); return; }
     if (a === 'cx-history-close') { state.historyOpen = false; render(); document.querySelector('[data-action="cx-history"]')?.focus(); return; }
     if (a === 'cx-forget-memory') {
