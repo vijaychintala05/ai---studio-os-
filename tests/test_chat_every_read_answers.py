@@ -326,6 +326,22 @@ def test_party_lookup_uses_contact_reader_and_hides_missing_names(monkeypatch):
     assert 'could not find' in missing['text'].lower() and 'Hidden Supplier' not in missing['text']
 
 
+def test_party_balance_through_chat_matches_the_contact_screen(admin):
+    from tests.conftest import write
+    response = write(admin, 'post', '/api/books/vendors', {'name': 'Fictional Sand Supplier'})
+    assert response.status_code == 200
+    saved = write(admin, 'post', f"/api/tickets/{response.json()['ticket_id']}/approve-and-save", {})
+    assert saved.status_code == 200
+    party_id = saved.json()['committed_records'][0]['id']
+    screen = admin.get(f'/api/books/parties/{party_id}')
+    assert screen.status_code == 200
+    reply = write(admin, 'post', '/api/chat', {'message': 'show party balance for Fictional Sand Supplier'})
+    assert reply.status_code == 200
+    from studioos.money_format import inr_with_paise
+    assert screen.json()['party']['name'] in reply.json()['reply']
+    assert inr_with_paise(screen.json()['owed_paise']) in reply.json()['reply']
+
+
 def test_party_clarification_lists_only_visible_choices(monkeypatch):
     from studioos import chat_actions_finance, party_access
     class FakeDB:
@@ -585,7 +601,7 @@ def test_every_chat_report_has_a_behavioral_regression(capability, request, monk
         ('ledger_reports', 'project_costs'): (test_project_costs_followup_uses_visible_project, True),
         ('books_ledger_query', 'staff_claims'): (test_staff_claims_use_finance_reader, False),
         ('books_ledger_query', 'reversals'): (test_reversals_use_finance_reader, False),
-        ('books_ledger_query', 'parties'): (test_party_lookup_uses_contact_reader_and_hides_missing_names, False),
+        ('books_ledger_query', 'parties'): (lambda admin, _: test_party_balance_through_chat_matches_the_contact_screen(admin), True),
         ('books_reports', 'pnl'): (test_profit_report_respects_named_company, True),
         ('books_reports', 'trial_balance'): (test_books_trial_balance_company_followup, True),
     }
