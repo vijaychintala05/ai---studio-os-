@@ -27,6 +27,7 @@ class MessageIn(BaseModel):
 
 class QuestionIn(BaseModel):
     question: str = Field(min_length=1, max_length=300)
+    session_id: str | None = Field(default=None, max_length=70)
 
 
 class ShowIn(BaseModel):
@@ -47,7 +48,11 @@ def classify(v: MessageIn, user: User = Depends(current_user), db: Session = Dep
 
 @router.post('/ask')
 def ask(v: QuestionIn, user: User = Depends(current_user), db: Session = Depends(_db)):
-    return W.ask(db, user, v.question)
+    out = W.ask(db, user, v.question)
+    if out.get('status') == 'ok':
+        from .chat_views import save_answer     # Section A: the answer is kept in the conversation, so a reload shows it
+        out['session_id'] = save_answer(db, user, v.session_id, v.question, out)
+    return out
 
 
 @router.post('/show')

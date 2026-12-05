@@ -7,7 +7,11 @@ let chatOffer = null;
 const _offerApi = api;
 api = async function (path, opts) {
   const r = await _offerApi(path, opts);
-  if (String(path).split('?')[0] === '/api/chat' && r && r.team_chat_offer) chatOffer = r.team_chat_offer;
+  // Section A, defect 71: an offer belongs to the reply that made it. Every new reply replaces it, so an old one never stays.
+  if (String(path).split('?')[0] === '/api/chat' && r) {
+    chatOffer = r.team_chat_offer || null;
+    if (!chatOffer) document.getElementById('teamOffer')?.remove();
+  }
   return r;
 };
 

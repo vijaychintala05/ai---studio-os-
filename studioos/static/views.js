@@ -248,8 +248,12 @@ cxMessage = function (m, i, lastCardIndex) {
 };
 
 async function vChatQuestion(text) {
-  const r = await vApi('/api/views/ask', {question: text});
-  if (r.status === 'ok') { state.messages.push({role: 'assistant', answer: r, q: text}); return true; }
+  const r = await vApi('/api/views/ask', {question: text, session_id: state.sessionId || null});
+  if (r.status === 'ok') {
+    // Section A: the answer is saved in the conversation on the server; keep the same conversation id here.
+    if (r.session_id) { state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', r.session_id); } catch (e) {} }
+    state.messages.push({role: 'assistant', answer: r, q: text}); return true;
+  }
   return false;
 }
 

@@ -1773,7 +1773,9 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         ask+=chart_card.asks(db,card['items'])
         ask+=graph_card.asks(db,card['items'],user)
     def split_links(content):
+        from .chat_views import strip_marker
         text,_,tail=content.partition(LINKS_MARK)
+        text=strip_marker(text)
         try:
             links = json.loads(tail) if tail else []
         except ValueError:
@@ -2196,6 +2198,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                                               and v.project_id is None and v.active_task_id is None) else None
     if plain is not None:
         return _preview_reply(db, session, plain)
+    # Section A, defect 38: 'and for Villa B only' after a report answer keeps the question and changes its place.
+    from .chat_views import follow_up_question, answer_text, VIEW_MARK
+    followed = follow_up_question(db, session, v.message) if (not v.attachment_ids and not session.pending and regenerated is None
+                                                              and v.project_id is None and v.active_task_id is None) else None
+    if followed is not None:
+        from . import views_wiring
+        out = views_wiring.ask(db, user, followed)
+        if out.get('status') == 'ok':
+            return _preview_reply(db, session, answer_text(out, followed) + VIEW_MARK + json.dumps({'question': followed}, ensure_ascii=False))
     if v.attachment_ids:
         db.info['chat_receipts'] = (original.id, v.attachment_ids)
     rule = form_fields.parse_rule_request(v.message)
