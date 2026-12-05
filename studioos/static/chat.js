@@ -190,6 +190,7 @@ function assistant() {
     <div class="cx-drop-overlay" aria-hidden="true"><span>Drop photos or PDFs to attach</span></div>
     ${cxComposer()}
     ${state.historyOpen ? cxHistory() : ''}
+    ${state.cxSheet ? `<aside class="cx-sheet" role="dialog" aria-label="Change request details"><div class="cx-sheet-head"><button type="button" class="btn btn-secondary btn-sm" data-action="cx-sheet-close">Back to chat</button></div>${ticketDetail(state.cxSheet)}</aside>` : ''}
   </div>`;
 }
 
@@ -598,8 +599,8 @@ function cxCard(card, asks, review = null) {
     return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}${notNow}</div>${fields ? `<div class="cx-fields">${fields}</div>` : ''}${cxStructured(item)}${item.attachments?.length ? approvalFiles(item) : ''}${flags}${confirm}</div>`;
   }).join('');
   let actions;
-  if (saved) actions = `<div class="cx-actions">${isAdmin() ? (card.undo_ticket_id ? `<span class="cx-state draft">Undo requested, waiting for approval · <a href="#" data-action="open-ticket" data-id="${Number(card.undo_ticket_id)}">Change request #${Number(card.undo_ticket_id)}</a></span>` : `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>`) : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
-  else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
+  if (saved) actions = `<div class="cx-actions">${isAdmin() ? (card.undo_ticket_id ? `<span class="cx-state draft">Undo requested, waiting for approval · <a href="#" data-action="open-ticket" data-id="${Number(card.undo_ticket_id)}">Change request #${Number(card.undo_ticket_id)}</a></span>` : `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>`) : ''}<button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
+  else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
@@ -607,8 +608,8 @@ function cxCard(card, asks, review = null) {
     const projItem = card.items.find(x => x.item_type === 'create_project' && x.status === 'pending');
     const fullTaskBtn = taskItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-task-panel" data-prefill="${esc(JSON.stringify(taskItem.after || {}))}">Open full task form</button>` : '';
     const fullProjBtn = projItem ? `<button type="button" class="btn btn-secondary" data-action="cx-open-project-panel" data-prefill="${esc(JSON.stringify(projItem.after || {}))}">Open full project form</button>` : '';
-    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>${card.items.every(item => item.item_type === 'reverse_saved_ticket') ? 'Approve undo' : 'Approve and save'}</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard draft</button>` : ''}<button class="btn btn-secondary" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
-  } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
+    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="cx-approve" data-id="${Number(card.id)}" data-review="${esc(JSON.stringify(Object.fromEntries(card.items.map(item => [item.id, item.review_fingerprint]))))}" ${review ? `data-card-token="${esc(review.token)}" data-card-id="${Number(review.card_id)}"` : ''}>${card.items.every(item => item.item_type === 'reverse_saved_ticket') ? 'Approve undo' : 'Approve and save'}</button>${fullTaskBtn}${fullProjBtn}${hasPending && !review ? `<button class="btn btn-secondary" data-action="cx-discard-draft" data-id="${Number(card.id)}">Discard draft</button>` : ''}<button class="btn btn-secondary" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div><div class="cx-fine">Saving records your approval.</div>`;
+  } else actions = `<div class="cx-waiting">${esc(card.reason || 'Waiting for approval.')}</div><div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="cx-details" data-id="${Number(card.id)}">Details</button></div>`;
   return `<section class="cx-card" aria-label="Draft to review"><div class="cx-card-head">${head}<span class="muted">Ticket #${Number(card.id)}</span></div>${saved && card.saved_at ? `<div class="cx-saved-line muted">Saved ${card.saved_by_you ? 'by you' : 'by a teammate'}, ${new Date(card.saved_at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</div>` : ''}${items}${review ? '' : cxMissingForm(card, asks)}${actions}</section>`;
 }
 // v0.10.0: what a structured draft adds to the card: the double-entry lines, the steps
@@ -1400,6 +1401,8 @@ document.addEventListener('click', async e => {
       return;
     }
     if (a === 'cx-open-drafts') { await openSession(b.dataset.id); return; }
+    if (a === 'cx-details') { state.cxSheet = await api('/api/tickets/' + Number(b.dataset.id)); render(); return; }
+    if (a === 'cx-sheet-close') { state.cxSheet = null; render(); return; }
     if (a === 'cx-undo') {
       if (!await askConfirm('Undo this save? The history will keep a record of the change.')) return;
       const undo=await api(`/api/tickets/${Number(b.dataset.id)}/reverse`, {method: 'POST', body: JSON.stringify({reason: 'Undone from the chat after saving'})});
