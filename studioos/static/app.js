@@ -380,6 +380,19 @@ function changeSaveReview(id){
    ?Object.fromEntries(ticket.items.map(item=>[item.id,item.review_fingerprint])):undefined;
  return {confirmed:checks.map(check=>check.value),review_fingerprints:fingerprints};
 }
+function submissionEvidence(entry) {
+ const evidence = entry?.evidence;
+ if (entry?.action !== 'submitted' || !evidence) return '';
+ const items = [...(evidence.links || []), ...(evidence.attachments || [])].map(file => {
+  const url = file.url || '';
+  const label = file.name || url;
+  const artifact = /^https?:\/\//i.test(url)
+   ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+  return `<li>${artifact}</li>`;
+ });
+ return `<section aria-label="Evidence for this submission"><h4>Evidence for this submission</h4>${items.length ? `<ul>${items.join('')}</ul>` : '<p>No evidence selected.</p>'}</section>`;
+}
+
 function ticketDetail(t){
  const active=!['committed','reversed'].includes(t.status);
  const reviewStatus=t.review_status||t.status;
@@ -400,6 +413,7 @@ function ticketDetail(t){
  <p class="panel-sub">${esc(changeRequestSummary(t.summary))}</p></div><button class="btn btn-secondary" data-action="close-ticket">Close</button></div>
  <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${pill(statusWords(i.status),i.status==='approved'?'good':'gray')}
  ${i.status==='rejected'&&i.note?`<p>Rejected: ${esc(i.note)}</p>`:''}
+ ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
  ${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Advanced</summary><h4>Before</h4>${proposedValues(i,i.before)}<h4>After and source details</h4>${evidenceGrid(i)}</details>
  ${(i.flags||[]).map(f=>`<p class="preview-flag">${esc(plainChangeCopy(f.replaceAll('_',' ')))}</p>`).join('')}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
