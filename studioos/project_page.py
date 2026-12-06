@@ -129,6 +129,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or r.created_at.date().isoformat()} for r in reports]}
     if 'money' in allowed:
         from .operating_totals import portfolio_totals, amounts, project_expense
+        from .money_rules import books_configured
         actual, basis = project_expense(db, p.id)
         by_p, _ = portfolio_totals(db, p.id)
         totals = by_p.get(p.id, amounts(0, 0))
@@ -141,6 +142,8 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'approved_budget_paise': approved_budget,
             'budget_status': p.budget_status or ('approved' if approved_budget is not None else 'not_decided'),
             'budget_undecided': approved_budget is None,
+            'company_ready': p.company_id is not None,
+            'books_ready': books_configured(db),
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
             'cost_to_date_paise': actual,

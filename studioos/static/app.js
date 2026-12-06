@@ -760,6 +760,7 @@ async function loadSiteExpenseOptions(initial=false){
   fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Paid by '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
     ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):''}
     <div class="field"><label for="se-date">Expense date</label><input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required></div>
+    ${options.vendors?.length?'':'<p class="muted">No vendors on this project yet. Choose "Suggest a new vendor" and type the vendor’s name.</p>'}
     ${select('vendor_id','Vendor',[['','Choose a project vendor'],...options.vendors.map(v=>[v.id,v.name]),['suggest','Suggest a new vendor'],['none','No vendor']],'required')}
     <div class="field" hidden><label for="se-suggested-vendor">Vendor name for review</label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
     <div class="field" hidden><label for="se-unregistered-payee">Who was paid?</label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>

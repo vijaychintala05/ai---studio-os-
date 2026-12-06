@@ -364,6 +364,19 @@ document.addEventListener('change', e => {
   }
 });
 
+/* F5 (phone audit): from a project with no company, take the owner to the Books company setup form. */
+function openBooksCompanySetup(tries = 0) {
+  switchView('ledger');
+  const setup = document.querySelector('[data-u="setup-finance"]');
+  if (!setup) {
+    if (tries < 20) setTimeout(() => openBooksCompanySetup(tries + 1), 100);
+    return;
+  }
+  const details = setup.closest('details');
+  if (details) details.open = true;
+  setup.click();
+}
+
 document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-pp-form]');
   if (b && ppFormState.draft) {
@@ -371,6 +384,7 @@ document.addEventListener('click', e => {
     if (act === 'toggle-preview') { ppFormState.previewOpen = !ppFormState.previewOpen; ppSyncProjectPanel(); return; }
     if (act === 'contract') { ppFormState.draft.contract_status = b.dataset.val; ppSyncProjectPanel(); return; }
   }
+  if (e.target.closest && e.target.closest('[data-pp-books-setup]')) { openBooksCompanySetup(); return; }
   const db = e.target.closest && e.target.closest('[data-pp-derive-budget]');
   if (db) { openDeriveBudgetDrawer(Number(db.dataset.ppDeriveBudget)); return; }
   const openProjFromChat = e.target.closest && e.target.closest('[data-action="cx-open-project-panel"]');

@@ -28,19 +28,21 @@ def project_for(db, user, project_id):
     return project
 
 
-def _project_company(db, project_id):
+def _project_company(db, project_id, user=None):
     company = db.scalar(select(Project.company_id).where(
         Project.id == project_id, Project.deleted_at.is_(None),
     ))
     if company is None:
         if not books_configured(db):
+            if user is not None and user.role != 'admin':
+                raise ValueError('The owner needs to set up the company in Books before site expenses can be sent. Ask them, then try again.')
             raise ValueError('Set up the company in Books first.')
         raise ValueError('Choose a company on this project before recording money.')
     return company
 
 
 def site_claim_account(db, user, project_id):
-    company = _project_company(db, project_id)
+    company = _project_company(db, project_id, user)
     policy = select(AccountingPolicy).where(AccountingPolicy.entity_id == company)
     candidates = db.scalars(policy.limit(2)).all()
     if len(candidates) != 1:
@@ -49,7 +51,7 @@ def site_claim_account(db, user, project_id):
 
 
 def site_accounts(db, user, project_id):
-    company = _project_company(db, project_id)
+    company = _project_company(db, project_id, user)
     assignments = select(FinancePettyCashAccount).where(
         FinancePettyCashAccount.user_id == user.id, FinancePettyCashAccount.entity_id == company,
     )

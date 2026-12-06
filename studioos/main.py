@@ -1092,6 +1092,40 @@ def _review_evidence(db, task, links, attachments):
     return saved_links, saved_files, {'links': links, 'attachments': attachments}
 
 
+def _close_replaced_task_submissions(db, task, user):
+    """F6 (phone audit): a task sent for review again replaces its earlier submissions that are still open.
+
+    The earlier request is closed as rejected with a plain note, so the owner approves only the newest one.
+    Only open task submissions for this same task are touched; approved or saved changes are never changed.
+    """
+    open_items = db.scalars(select(ApprovalTicketItem).where(
+        ApprovalTicketItem.item_type == 'update_task',
+        ApprovalTicketItem.status.in_(('pending', 'returned')),
+    )).all()
+    touched = []
+    for item in open_items:
+        data = item.after_data or {}
+        history = data.get('review_history') or []
+        if data.get('id') != task.id or not history or history[-1].get('action') != 'submitted':
+            continue
+        ticket = db.get(ApprovalTicket, item.ticket_id)
+        if ticket is None or ticket.status in ('committed', 'reversed'):
+            continue
+        item.status = 'rejected'
+        item.decided_by = user.id
+        item.decided_at = now()
+        item.review_note = 'Replaced by a newer submission for review.'
+        add_audit(db, 'replace_ticket_item', 'ticket_item', item.id,
+                  f'Ticket #{ticket.id}: replaced by a newer submission of the same task', actor=user.username)
+        touched.append(ticket)
+    for ticket in {t.id: t for t in touched}.values():
+        still_open = db.scalar(select(ApprovalTicketItem.id).where(
+            ApprovalTicketItem.ticket_id == ticket.id,
+            ApprovalTicketItem.status.in_(('pending', 'returned')),
+        ).limit(1))
+        if still_open is None:
+            ticket.status = 'rejected'
+
 @app.post('/api/tasks/{task_id}/submit-review')
 def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
     t = db.get(Task, task_id)
@@ -1112,9 +1146,11 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
         'status': 'in_review', 'review_stage': next_stage, 'review_history': history,
         'links': links, 'attachments': attachments,
     }
+    _close_replaced_task_submissions(db, t, user)
     try:
         return _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
+        db.rollback()
         raise HTTPException(400, str(e))
 
 @app.post('/api/tasks/{task_id}/review-decision')
@@ -1248,6 +1284,8 @@ def _site_expense_details(db, user, v, key):
     if financial_review(db, project.id, amount, 'expense')['decision'] == 'blocked':
         raise ValueError('Financial validation failed')
     if project.company_id is None:
+        if user.role != 'admin':
+            raise ValueError('The owner needs to set up the company in Books before site expenses can be sent. Ask them, then try again.')
         raise ValueError('Set up the company in Books first.')
     if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
         raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
@@ -3017,6 +3055,8 @@ def history_integrity(user:User=Depends(permit('admin')),db:Session=Depends(get_
 # ---- v0.8.0 conversational chat ---------------------------------------------
 def _review_block_reason(db, user, item):
     if user is None or not can_review(db, user.role, item.item_type, item, user_id=user.id):
+        if user is not None and user.role != 'admin':
+            return 'Your role cannot approve this change. The owner decides who can approve each kind of change under Approval rules.'
         return 'An authorized reviewer needs to review this change.'
     try:
         _reviewer_may_see(db, user, item)
