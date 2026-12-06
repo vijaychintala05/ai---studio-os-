@@ -107,8 +107,12 @@ def turn_on_two_factor(client):
     setup = write(client, 'post', '/api/auth/2fa/setup', {'password': password})
     assert setup.status_code == 200, setup.text
     secret = setup.json()['secret']
-    step = totp.current_step()
-    done = write(client, 'post', '/api/auth/2fa/enable', {'code': totp.code_at(secret, step - 1)})
+    # The previous step is used so the current one stays free. If the 30-second step rolls over between reading the
+    # clock and the request, that code is two steps old and is refused, so read the clock again and retry once.
+    for _attempt in range(2):
+        done = write(client, 'post', '/api/auth/2fa/enable', {'code': totp.code_at(secret, totp.current_step() - 1)})
+        if done.status_code == 200:
+            break
     assert done.status_code == 200, done.text
     return secret, done.json()['recovery_codes']
 
