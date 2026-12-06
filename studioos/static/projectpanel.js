@@ -365,16 +365,28 @@ document.addEventListener('change', e => {
 });
 
 /* F5 (phone audit): from a project with no company, take the owner to the Books company setup form. */
-function openBooksCompanySetup(tries = 0) {
-  switchView('ledger');
-  const setup = document.querySelector('[data-u="setup-finance"]');
-  if (!setup) {
-    if (tries < 20) setTimeout(() => openBooksCompanySetup(tries + 1), 100);
-    return;
+async function openBooksCompanySetup() {
+  // switchView reloads the ledger, and the page can redraw a little after that. Click only once the
+  // page has been quiet for half a second, so the form is not thrown away by a late redraw.
+  await switchView('ledger');
+  const quietFor = 500, deadline = Date.now() + 8000;
+  let quietSince = Date.now();
+  const observer = new MutationObserver(() => { quietSince = Date.now(); });
+  observer.observe(document.body, {childList: true, subtree: true});
+  try {
+    while (Date.now() < deadline) {
+      const setup = document.querySelector('[data-u="setup-finance"]');
+      if (setup && Date.now() - quietSince >= quietFor) {
+        const details = setup.closest('details');
+        if (details) details.open = true;
+        setup.click();
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } finally {
+    observer.disconnect();
   }
-  const details = setup.closest('details');
-  if (details) details.open = true;
-  setup.click();
 }
 
 document.addEventListener('click', e => {
