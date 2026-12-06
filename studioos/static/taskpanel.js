@@ -597,7 +597,12 @@ async function openTaskDetailDrawer(taskId) {
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
     const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
-    const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
+    // F9: the person who sent the work for review does not get the decision buttons.
+    const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
+    const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
+      ? Number(lastSubmission.actor_id) === Number(state.user?.id)
+      : lastSubmission.actor === (state.user?.display_name || state.user?.username));
+    const canDecideReview = t.status === 'in_review' && !submittedByMe && ['admin', 'manager', 'architect'].includes(state.user?.role);
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
     const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
 

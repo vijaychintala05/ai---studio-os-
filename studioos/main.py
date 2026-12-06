@@ -1137,6 +1137,7 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
     history = list(t.review_history or []) + [{
         'action': 'submitted', 'evidence': evidence,
         'stage': next_stage,
+        'actor_id': user.id,
         'actor': user.display_name or user.username,
         'note': (v.note or '').strip()[:300],
         'at': now().isoformat(),
@@ -1222,6 +1223,7 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         next_stage = 'client_pending' if req == 'client' else 'internal_pending'
         history = list(t.review_history or []) + [{
             'action': 'submitted', 'evidence': evidence, 'stage': next_stage,
+            'actor_id': user.id,
             'actor': user.display_name or user.username,
             'note': (v.note or '').strip()[:300], 'at': now().isoformat(),
         }]
