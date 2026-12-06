@@ -785,7 +785,7 @@ document.addEventListener('click', async e => {
     const body = {note: 'Submitted for review', ...tpReviewEvidence()};
     try {
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
-      notify(`Review submission #${res.ticket_id} opened in Change requests.`);
+      notify(`Sent for review. Track it in Inbox under Change requests (#${res.ticket_id}).`);
       await refresh();
     } catch (err) { notify(err.message, true); }
     return;
@@ -800,7 +800,7 @@ document.addEventListener('click', async e => {
         body.note = note.trim();
       }
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
-      notify(`Review decision #${res.ticket_id} opened in Change requests.`);
+      notify(`Decision sent for approval. Track it in Inbox under Change requests (#${res.ticket_id}).`);
       await refresh();
     } catch (err) { notify(err.message, true); }
     return;

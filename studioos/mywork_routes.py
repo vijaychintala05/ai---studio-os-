@@ -128,6 +128,8 @@ def collect_work_items(
     names_ci = _user_names_ci(user)
     user_label = user.display_name or user.username
     users_by_id = {u.id: (u.display_name or u.username) for u in db.scalars(select(User)).all()}
+    # F12: show the person's name, not their username, under Responsible.
+    users_by_username = {u.username: (u.display_name or u.username) for u in db.scalars(select(User)).all()}
     projects_by_id = {
         p.id: p.name
         for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()
@@ -232,7 +234,7 @@ def collect_work_items(
             expected_outcome='Approve review stage' if reviewer_only else 'Mark the task done',
             project_id=t.project_id,
             project_name=proj_name,
-            responsible_person=t.assignee or user_label,
+            responsible_person=users_by_username.get(t.assignee, t.assignee) or user_label,
             assigned_by=users_by_id.get(t.created_by_id, '') if t.created_by_id else '',
             priority=t.priority or 'Medium',
             due_date=t.due_date or '',
