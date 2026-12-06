@@ -195,10 +195,12 @@ function tpRenderPanel() {
   const ownerOptions = [];
   const ownerConflicts = [];
   for (const p of people) {
+    // F11: each suggestion shows the name and role; the username is secondary text.
+    const role = roleDisplayLabel(p.role);
     if (!ambiguousOwners.has(p.display_name.trim().toLowerCase())) {
-      ownerOptions.push(`<option value="${esc(p.display_name)}"></option>`);
+      ownerOptions.push(`<option value="${esc(p.display_name)}" label="${esc(role)} · ${esc(p.username)}"></option>`);
     } else if (!ambiguousOwners.has(p.username.trim().toLowerCase())) {
-      ownerOptions.push(`<option value="${esc(p.username)}" label="${esc(p.display_name)} (${esc(p.username)})"></option>`);
+      ownerOptions.push(`<option value="${esc(p.username)}" label="${esc(p.display_name)} · ${esc(role)} · ${esc(p.username)}"></option>`);
     } else {
       ownerConflicts.push(`<small>Cannot select ${esc(p.display_name)} (${esc(p.username)}). Both the name and username match other people.</small>`);
     }
