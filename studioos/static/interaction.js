@@ -55,6 +55,8 @@ async function askConfirm(message, action = 'Continue') {
 }
 
 function plainRequestError(status, detail) {
+  // F18: a gateway timeout can come after the server already saved the change, so say so before a retry.
+  if (status === 502 || status === 503 || status === 504) return 'The connection timed out. The change may already be saved, so refresh before you try again.';
   if (status >= 500) return 'StudioOS could not finish the request. Try again in a moment.';
   if (Array.isArray(detail)) {
     const fields = [...new Set(detail.map(issue => issue?.loc?.at(-1)).filter(name => typeof name === 'string')

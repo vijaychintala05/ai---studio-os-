@@ -224,14 +224,14 @@ def test_task_panel_dynamic_types_subtasks_dates_and_reviews(admin):
     # Internal approval -> client_pending, then client approval -> approved & done!
     int_ok = write(admin, 'post', f'/api/tasks/{parent["id"]}/review-decision', {'decision': 'approve', 'stage': 'internal'})
     assert int_ok.status_code == 200, int_ok.text
-    _approve_and_commit(admin, int_ok.json()['ticket_id'])
+    assert int_ok.json()['applied'] is True  # F6: the owner's approval is the approval; no second request
     d2 = admin.get(f'/api/tasks/{parent["id"]}').json()
     assert d2['review_stage'] == 'client_pending'
     assert d2['status'] == 'in_review'
 
     cli_ok = write(admin, 'post', f'/api/tasks/{parent["id"]}/review-decision', {'decision': 'approve', 'stage': 'client'})
     assert cli_ok.status_code == 200, cli_ok.text
-    _approve_and_commit(admin, cli_ok.json()['ticket_id'])
+    assert cli_ok.json()['applied'] is True
     d3 = admin.get(f'/api/tasks/{parent["id"]}').json()
     assert d3['review_stage'] == 'approved'
     assert d3['status'] == 'done'

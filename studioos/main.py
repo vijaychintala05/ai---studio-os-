@@ -1092,6 +1092,42 @@ def _review_evidence(db, task, links, attachments):
     return saved_links, saved_files, {'links': links, 'attachments': attachments}
 
 
+SUPERSEDED_REVIEW_NOTE = 'Replaced by a newer submission for review.'
+
+def _close_replaced_task_submissions(db, task, user):
+    """F6 (phone audit): a task sent for review again replaces its earlier submissions that are still open.
+
+    The earlier request is closed as rejected with a plain note, so the owner approves only the newest one.
+    Only open task submissions for this same task are touched; approved or saved changes are never changed.
+    """
+    open_items = db.scalars(select(ApprovalTicketItem).where(
+        ApprovalTicketItem.item_type == 'update_task',
+        ApprovalTicketItem.status.in_(('pending', 'returned')),
+    )).all()
+    touched = []
+    for item in open_items:
+        data = item.after_data or {}
+        history = data.get('review_history') or []
+        if data.get('id') != task.id or not history or history[-1].get('action') != 'submitted':
+            continue
+        ticket = db.get(ApprovalTicket, item.ticket_id)
+        if ticket is None or ticket.status in ('committed', 'reversed'):
+            continue
+        item.status = 'rejected'
+        item.decided_by = user.id
+        item.decided_at = now()
+        item.review_note = SUPERSEDED_REVIEW_NOTE
+        add_audit(db, 'replace_ticket_item', 'ticket_item', item.id,
+                  f'Ticket #{ticket.id}: replaced by a newer submission of the same task', actor=user.username)
+        touched.append(ticket)
+    for ticket in {t.id: t for t in touched}.values():
+        still_open = db.scalar(select(ApprovalTicketItem.id).where(
+            ApprovalTicketItem.ticket_id == ticket.id,
+            ApprovalTicketItem.status.in_(('pending', 'returned')),
+        ).limit(1))
+        if still_open is None:
+            ticket.status = 'rejected'
+
 @app.post('/api/tasks/{task_id}/submit-review')
 def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
     t = db.get(Task, task_id)
@@ -1103,6 +1139,7 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
     history = list(t.review_history or []) + [{
         'action': 'submitted', 'evidence': evidence,
         'stage': next_stage,
+        'actor_id': user.id,
         'actor': user.display_name or user.username,
         'note': (v.note or '').strip()[:300],
         'at': now().isoformat(),
@@ -1112,9 +1149,14 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
         'status': 'in_review', 'review_stage': next_stage, 'review_history': history,
         'links': links, 'attachments': attachments,
     }
+    _close_replaced_task_submissions(db, t, user)
+    # F8: name the task and its files in the review request, not a generic "Submitted from a form".
+    names = [a.get('name') for a in (attachments or []) if isinstance(a, dict) and a.get('name')]
+    label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
     try:
-        return _manual_draft(db, user, 'update_task', data)
+        return _manual_draft(db, user, 'update_task', data, evidence=label)
     except ValueError as e:
+        db.rollback()
         raise HTTPException(400, str(e))
 
 @app.post('/api/tasks/{task_id}/review-decision')
@@ -1149,9 +1191,19 @@ def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depen
         'progress': 100 if next_status == 'done' else t.progress,
     }
     try:
-        return _manual_draft(db, user, 'update_task', data)
+        drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    # F6: an approval of the review is the approval. If this person may approve the request, it is saved now
+    # instead of waiting for a second approval.
+    item = db.get(ApprovalTicketItem, drafted.get('item_id')) if drafted.get('item_id') else None
+    if v.decision == 'approve' and item and can_review(db, user.role, 'update_task', item, user_id=user.id):
+        try:
+            _approve_and_save(drafted['ticket_id'], ApproveSaveIn(note=(v.note or 'Review approved').strip()[:300]), user, db)
+            return {**drafted, 'applied': True}
+        except HTTPException:
+            return {**drafted, 'applied': False}
+    return {**drafted, 'applied': False}
 
 @app.patch('/api/tasks/{task_id}/complete')
 def complete_task(task_id:int,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
@@ -1186,12 +1238,19 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         next_stage = 'client_pending' if req == 'client' else 'internal_pending'
         history = list(t.review_history or []) + [{
             'action': 'submitted', 'evidence': evidence, 'stage': next_stage,
+            'actor_id': user.id,
             'actor': user.display_name or user.username,
             'note': (v.note or '').strip()[:300], 'at': now().isoformat(),
         }]
         data.update({'review_stage': next_stage, 'review_history': history, 'links': links, 'attachments': attachments})
     try:
-        drafted = _manual_draft(db, user, 'update_task', data)
+        if target == 'in_review':
+            # F8: name the task and its files in the review request, not a generic "Submitted from a form".
+            names = [a.get('name') for a in (data.get('attachments') or []) if isinstance(a, dict) and a.get('name')]
+            label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+            drafted = _manual_draft(db, user, 'update_task', data, evidence=label)
+        else:
+            drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
     ticket_id = drafted.get('ticket_id')
@@ -1248,6 +1307,8 @@ def _site_expense_details(db, user, v, key):
     if financial_review(db, project.id, amount, 'expense')['decision'] == 'blocked':
         raise ValueError('Financial validation failed')
     if project.company_id is None:
+        if user.role != 'admin':
+            raise ValueError('The owner needs to set up the company in Books before site expenses can be sent. Ask them, then try again.')
         raise ValueError('Set up the company in Books first.')
     if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
         raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
@@ -3017,6 +3078,8 @@ def history_integrity(user:User=Depends(permit('admin')),db:Session=Depends(get_
 # ---- v0.8.0 conversational chat ---------------------------------------------
 def _review_block_reason(db, user, item):
     if user is None or not can_review(db, user.role, item.item_type, item, user_id=user.id):
+        if user is not None and user.role != 'admin':
+            return 'Your role cannot approve this change. The owner decides who can approve each kind of change under Approval rules.'
         return 'An authorized reviewer needs to review this change.'
     try:
         _reviewer_may_see(db, user, item)
@@ -3032,8 +3095,11 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
             ApprovalTicketItem.ticket_id == ticket.id,
         ).order_by(ApprovalTicketItem.id)).all()
     result = public_ticket(db, ticket, items=items, include_conversation=include_conversation)
+    superseded = bool(items) and all(item.status == 'rejected' and (item.review_note or '') == SUPERSEDED_REVIEW_NOTE for item in items)
+    # F7: a request replaced by a newer submission reads "Replaced", not "Rejected", on every screen.
     result['review_status'] = (
-        'rejected' if ticket.status != 'reversed' and items and all(item.status == 'rejected' for item in items)
+        'replaced' if superseded and ticket.status != 'reversed'
+        else 'rejected' if ticket.status != 'reversed' and items and all(item.status == 'rejected' for item in items)
         else ticket.status
     )
     finalized = ticket.status in ('committed', 'reversed')

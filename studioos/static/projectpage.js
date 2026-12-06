@@ -59,7 +59,8 @@ function ppSection(key, d) {
     const revs = (d.budget_revisions || []).length
       ? `<div class="section-gap"><div class="w-sub">Approved budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
       : '';
-    const base = reminder + `<div class="pp-fin-grid">` +
+    const companyNotice = d.company_ready === false ? (d.books_ready === false ? `<div class="pp-reminder-banner"><strong>Books has no company yet.</strong> Site expenses can’t be sent until the company is set up in Books.${state.user?.role === 'admin' ? ' <div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-books-setup="1">Set up the company in Books</button></div>' : ' Ask the owner to set it up.'}</div>` : `<div class="pp-reminder-banner"><strong>No company is chosen for this project.</strong> Choose one on the project before recording money.</div>`) : '';
+    const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
       `<div class="pp-fin-tile"><small>Contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Approved budget</small><strong>${esc(budgetLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +

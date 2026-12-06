@@ -80,6 +80,11 @@ function tpTypeMeta(typeKey) {
   return list.find(t => t.key === typeKey) || {key: 'general', label: 'General', requires_project: true, due_date_hint: '', fields: []};
 }
 
+// F11: role names for the Assignee suggestions. Defined here so this file does not depend on app.js.
+const TP_ROLE_LABELS = {admin: 'Owner', manager: 'Manager', architect: 'Architect', accounts: 'Accounts', site_engineer: 'Site engineer', viewer: 'Viewer'};
+function tpRoleLabel(role) {
+  return TP_ROLE_LABELS[role] || (role ? String(role).replaceAll('_', ' ') : 'Team member');
+}
 function tpPeopleList() {
   const ctx = tpState.options?.project_context;
   if (tpState.draft?.mode === 'project' && ctx?.members?.length) return ctx.members;
@@ -195,10 +200,12 @@ function tpRenderPanel() {
   const ownerOptions = [];
   const ownerConflicts = [];
   for (const p of people) {
+    // F11: each suggestion shows the name and role; the username is secondary text.
+    const role = tpRoleLabel(p.role);
     if (!ambiguousOwners.has(p.display_name.trim().toLowerCase())) {
-      ownerOptions.push(`<option value="${esc(p.display_name)}"></option>`);
+      ownerOptions.push(`<option value="${esc(p.display_name)}" label="${esc(role)} · ${esc(p.username)}"></option>`);
     } else if (!ambiguousOwners.has(p.username.trim().toLowerCase())) {
-      ownerOptions.push(`<option value="${esc(p.username)}" label="${esc(p.display_name)} (${esc(p.username)})"></option>`);
+      ownerOptions.push(`<option value="${esc(p.username)}" label="${esc(p.display_name)} · ${esc(role)} · ${esc(p.username)}"></option>`);
     } else {
       ownerConflicts.push(`<small>Cannot select ${esc(p.display_name)} (${esc(p.username)}). Both the name and username match other people.</small>`);
     }
@@ -597,7 +604,12 @@ async function openTaskDetailDrawer(taskId) {
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
     const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
-    const canDecideReview = t.status === 'in_review' && ['admin', 'manager', 'architect'].includes(state.user?.role);
+    // F9: the person who sent the work for review does not get the decision buttons.
+    const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
+    const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
+      ? Number(lastSubmission.actor_id) === Number(state.user?.id)
+      : lastSubmission.actor === (state.user?.display_name || state.user?.username));
+    const canDecideReview = t.status === 'in_review' && !submittedByMe && ['admin', 'manager', 'architect'].includes(state.user?.role);
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
     const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
 
@@ -778,7 +790,7 @@ document.addEventListener('click', async e => {
     const body = {note: 'Submitted for review', ...tpReviewEvidence()};
     try {
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
-      notify(`Review submission #${res.ticket_id} opened in Change requests.`);
+      notify(`Sent for review. Track it in Inbox under Change requests (#${res.ticket_id}).`);
       await refresh();
     } catch (err) { notify(err.message, true); }
     return;
@@ -793,7 +805,7 @@ document.addEventListener('click', async e => {
         body.note = note.trim();
       }
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
-      notify(`Review decision #${res.ticket_id} opened in Change requests.`);
+      notify(res.applied ? 'Review approved. The task is updated.' : `Decision sent for approval. Track it in Inbox under Change requests (#${res.ticket_id}).`);
       await refresh();
     } catch (err) { notify(err.message, true); }
     return;
@@ -1521,6 +1533,22 @@ document.addEventListener('keydown', e => {
   openTaskDetailDrawer(Number(target.dataset.recordId));
 });
 
+/* F1 (phone audit): Enter in the owner box picks a suggestion but must not submit the task form.
+   The browser submits the form on Enter, so the keydown marks the press and the submit it causes
+   is stopped. The suggestion still gets picked, and Save task still works. */
+let tpOwnerEnterPending = false;
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target || e.target.id !== 'tpAssignee') return;
+  tpOwnerEnterPending = true;
+  setTimeout(() => { tpOwnerEnterPending = false; }, 0);
+}, true);
+document.addEventListener('submit', e => {
+  if (!tpOwnerEnterPending) return;
+  tpOwnerEnterPending = false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+
 /* Phase 1-3 interactive drawer actions: Edit, Checklist toggle, Time log, Comment, Evidence upload, Ask AI, Load stage templates */
 document.addEventListener('click', async e => {
   const actEl = e.target.closest && e.target.closest('[data-tp-action]');
@@ -1571,7 +1599,7 @@ document.addEventListener('click', async e => {
         });
         const urlInp = $('tpRevEvidenceUrl');
         if (urlInp) urlInp.value = window.location.origin + data.url;
-        notify(`Uploaded "${data.name}". Click "Submit for review" to attach it.`);
+        notify(`Uploaded "${data.name}". Press Submit for review when you are ready to send it.`);
       } catch (err) {
         notify(err.message || 'Could not upload evidence file.', true);
       } finally {

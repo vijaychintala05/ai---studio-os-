@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const people = [
-  {display_name: 'Aster Vale', username: 'aster.one'},
-  {display_name: 'Aster Vale', username: 'aster.two'},
-  {display_name: 'Mica Fern', username: 'mica'},
+  {display_name: 'Aster Vale', username: 'aster.one', role: 'architect'},
+  {display_name: 'Aster Vale', username: 'aster.two', role: 'architect'},
+  {display_name: 'Mica Fern', username: 'mica', role: 'manager'},
 ];
 const ctx = vm.createContext({
   people, assert, esc: String, $: () => null, document: {addEventListener() {}},
@@ -17,7 +17,7 @@ vm.runInContext(`
   tpResetDraft({prefill: {title: 'Fictional drawing'}});
   const html = tpRenderPanel();
   for (const p of people.slice(0, 2)) {
-    assert.ok(html.includes('value="' + p.username + '" label="' + p.display_name + ' (' + p.username + ')"'));
+    assert.ok(html.includes('value="' + p.username + '" label="' + p.display_name + ' · Architect · ' + p.username + '"'));
     tpState.draft.assignee = p.username;
     assert.equal(tpBuildPayload().assignee, p.username);
   }

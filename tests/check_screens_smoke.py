@@ -1334,7 +1334,8 @@ def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, wi
         options = form.locator('#tpPeopleList option').evaluate_all(
             "(choices) => choices.map(option => ({value: option.value, label: option.label}))")
         for username in (one_id, two_id):
-            assert {'value': username, 'label': f'{name} ({username})'} in options
+            # F11: the suggestion shows the name, the role and the username (role is Architect here).
+            assert {'value': username, 'label': f'{name} · Architect · {username}'} in options
         title = 'Fictional issue drawing'
         form.locator('#f-title').fill(title)
         owner.fill(name)
