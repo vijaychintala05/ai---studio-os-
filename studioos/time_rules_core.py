@@ -92,12 +92,13 @@ def check_review(*, entry_status, entry_user_id, reviewer_id, reviewer_role, act
             raise ValueError('A rejection needs a reason of at least 5 characters')
         return 'approved' if action == 'approve' else 'rejected'
     if action == 'send_back':
-        if entry_status != 'approved':
-            raise ValueError('Only approved time can be sent back')
+        # F15: a manager can send a submitted entry back for correction, not only reopen approved time.
+        if entry_status not in ('submitted', 'approved'):
+            raise ValueError('Only submitted or approved time can be sent back')
         if reviewer_role not in ('admin', 'manager'):
-            raise ValueError('Only an owner or a manager can send approved time back')
+            raise ValueError('Only an owner or a manager can send time back')
         if reviewer_id == entry_user_id and reviewer_role != 'admin':
-            raise ValueError('Approved time cannot be sent back by the person who logged it')
+            raise ValueError('Time cannot be sent back by the person who logged it')
         if len(str(reason).strip()) < 5:
             raise ValueError('Sending time back needs a reason of at least 5 characters')
         return 'draft'

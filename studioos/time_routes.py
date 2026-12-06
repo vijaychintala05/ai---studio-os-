@@ -104,11 +104,15 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
     """Draft a ticket for one time or calendar change. A person approves it before anything is written."""
     if v.kind not in TIME_TYPES:
         raise HTTPException(400, 'Unknown kind of time change')
-    from .main import _manual_draft
+    from .main import _manual_draft, _maybe_direct_save
+    from .tickets import TIME_DECISION_TYPES, TIME_OWN_TYPES
     try:
-        return _manual_draft(db, user, v.kind, v.data)
+        drafted = _manual_draft(db, user, v.kind, v.data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    # F15: your own time, and a manager's decision on it, save in one step; the time rules still decide who may.
+    direct = v.kind in TIME_OWN_TYPES or v.kind in TIME_DECISION_TYPES
+    return _maybe_direct_save(db, user, v.kind, drafted, direct_save=direct, note='Saved in one step')
 
 
 class TimerStart(BaseModel):

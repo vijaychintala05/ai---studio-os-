@@ -13,4 +13,5 @@ def test_status_words_are_plain_english():
 
 
 def test_change_request_items_use_the_plain_words():
-    assert 'statusWords(i.status)' in JS[JS.index('function ticketDetail'):]
+    # F21: an item of a saved request reads 'Saved' (not 'Approved'), still through the shared plain-words helper.
+    assert "statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status)" in JS[JS.index('function ticketDetail'):]
