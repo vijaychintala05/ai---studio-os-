@@ -1092,7 +1092,7 @@ def _review_evidence(db, task, links, attachments):
     return saved_links, saved_files, {'links': links, 'attachments': attachments}
 
 
-SUPERSEDED_REVIEW_NOTE = 'Replaced by a newer submission for review.'
+from .tickets import SUPERSEDED_REVIEW_NOTE, ticket_outcome  # noqa: E402  (F7: one shared status)
 
 def _close_replaced_task_submissions(db, task, user):
     """F6 (phone audit): a task sent for review again replaces its earlier submissions that are still open.
@@ -3095,13 +3095,8 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
             ApprovalTicketItem.ticket_id == ticket.id,
         ).order_by(ApprovalTicketItem.id)).all()
     result = public_ticket(db, ticket, items=items, include_conversation=include_conversation)
-    superseded = bool(items) and all(item.status == 'rejected' and (item.review_note or '') == SUPERSEDED_REVIEW_NOTE for item in items)
-    # F7: a request replaced by a newer submission reads "Replaced", not "Rejected", on every screen.
-    result['review_status'] = (
-        'replaced' if superseded and ticket.status != 'reversed'
-        else 'rejected' if ticket.status != 'reversed' and items and all(item.status == 'rejected' for item in items)
-        else ticket.status
-    )
+    # F7: one shared status on every screen (see ticket_outcome).
+    result['review_status'] = ticket_outcome(ticket, items)
     finalized = ticket.status in ('committed', 'reversed')
     pending = [item for item in items if item.status == 'pending']
     approval_blocks = []

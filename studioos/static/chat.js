@@ -698,7 +698,7 @@ function cxComposer() {
 
 function cxHistoryStatusPill(status) {
   if (!status) return '';
-  const map = {committed: ['Saved', 'ok'], reversed: ['Undone', ''], rejected: ['Rejected', 'bad'], draft: ['Open draft', 'draft'], in_review: ['In review', 'draft']};
+  const map = {committed: ['Saved', 'ok'], reversed: ['Undone', ''], rejected: ['Rejected', 'bad'], draft: ['Waiting for approval', 'draft'], in_review: ['Waiting for approval', 'draft']};
   const [label, cls] = map[status] || [status, ''];
   return `<span class="cx-hpill${cls ? ' ' + cls : ''}">${esc(label)}</span>`;
 }

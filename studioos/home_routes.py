@@ -19,17 +19,17 @@ from .books_routes import BOOKS_ROLES, bank_balance_rows, bill_rows, unmatched_p
 from .db import (ApprovalTicket, ApprovalTicketItem, FlexibleRecord, Project, SiteReport, Task, User)
 from .deps import get_db
 from .security import MONEY_ITEM_TYPES, current_user
-from .tickets import RETIRED_TRACKER_KINDS
+from .tickets import RETIRED_TRACKER_KINDS, ticket_outcome
 
 router = APIRouter(prefix='/api/home', tags=['Home'])
 
 SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}
 WIDGETS = {
     'admin': ('client_activity', 'approvals', 'project_health', 'snags_urgent', 'money_waiting', 'cash_bank', 'meetings_today'),
-    'manager': ('client_activity', 'approvals', 'projects_at_risk', 'tasks_overdue', 'site_today'),
-    'architect': ('client_activity', 'my_tasks', 'tasks_week', 'snags_mine'),
-    'site_engineer': ('my_tasks', 'snags_mine', 'site_report_today'),
-    'accounts': ('money_waiting', 'vendor_balances', 'cash_bank', 'unmatched_payments'),
+    'manager': ('client_activity', 'approvals', 'my_requests', 'projects_at_risk', 'tasks_overdue', 'site_today'),
+    'architect': ('client_activity', 'my_requests', 'my_tasks', 'tasks_week', 'snags_mine'),
+    'site_engineer': ('my_requests', 'my_tasks', 'snags_mine', 'site_report_today'),
+    'accounts': ('money_waiting', 'my_requests', 'vendor_balances', 'cash_bank', 'unmatched_payments'),
     'viewer': ('project_health',),
 }
 
@@ -55,6 +55,26 @@ def _approvals(db):
     ids = db.scalars(select(ApprovalTicketItem.ticket_id).where(ApprovalTicketItem.status == 'pending').distinct()).all()
     rows = db.scalars(select(ApprovalTicket).where(ApprovalTicket.id.in_(ids or [-1]), ApprovalTicket.status.notin_(['committed', 'reversed'])).order_by(ApprovalTicket.id)).all()
     return [{'label': f"Ticket #{t.id}: {(t.summary or 'waiting for a decision')[:70]}"} for t in rows]
+
+
+# F7: the words and colour a request outcome has on every screen (same as the front end's ticketStatusWords / ticketTone).
+OUTCOME_WORDS = {'committed': 'Saved', 'rejected': 'Rejected', 'replaced': 'Replaced by a newer submission', 'returned': 'Returned for correction',
+                 'reversed': 'Undone'}
+OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray', 'replaced': 'gray'}
+
+
+def _my_requests(db, user):
+    """The person's own recent change requests with the outcome each one reached, newest first."""
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=14)
+    tickets = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id, ApprovalTicket.created_at >= cutoff)
+                         .order_by(ApprovalTicket.id.desc()).limit(30)).all()
+    rows = []
+    for t in tickets:
+        items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id).order_by(ApprovalTicketItem.id)).all()
+        outcome = ticket_outcome(t, items)
+        rows.append({'label': f"#{t.id} {(t.summary or 'Change request')[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
+                     'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
+    return rows
 
 
 def _cash(db):
@@ -83,6 +103,7 @@ def build(db, user, today):
         health = [h for h in health if h['project_id'] in allowed]
     out = {}
     out['approvals'] = lambda: (lambda rows: metric('approvals', 'Approvals waiting', len(rows), '; '.join(r['label'] for r in rows[:2]), 'warn' if rows else 'good', 'tickets'))(_approvals(db))
+    out['my_requests'] = lambda: listing('my_requests', 'Your requests', _my_requests(db, user), 'No recent requests.', 'tickets')
     out['project_health'] = lambda: listing('project_health', 'Projects', [{'label': f"{h['project']}: {h['status'].replace('_', ' ')}", 'tone': {'delayed': 'critical', 'at_risk': 'warn'}.get(h['status'], 'good')} for h in health], 'No projects yet.', 'projects')
     out['projects_at_risk'] = lambda: listing('projects_at_risk', 'Projects at risk', [{'label': f"{h['project']}: {h['status'].replace('_', ' ')}", 'tone': 'critical' if h['status'] == 'delayed' else 'warn'} for h in health if h['status'] != 'on_track'], 'Every project is on track.', 'projects')
     pnames, overdue = {}, []
