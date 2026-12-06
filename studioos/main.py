@@ -1191,9 +1191,19 @@ def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depen
         'progress': 100 if next_status == 'done' else t.progress,
     }
     try:
-        return _manual_draft(db, user, 'update_task', data)
+        drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    # F6: an approval of the review is the approval. If this person may approve the request, it is saved now
+    # instead of waiting for a second approval.
+    item = db.get(ApprovalTicketItem, drafted.get('item_id')) if drafted.get('item_id') else None
+    if v.decision == 'approve' and item and can_review(db, user.role, 'update_task', item, user_id=user.id):
+        try:
+            _approve_and_save(drafted['ticket_id'], ApproveSaveIn(note=(v.note or 'Review approved').strip()[:300]), user, db)
+            return {**drafted, 'applied': True}
+        except HTTPException:
+            return {**drafted, 'applied': False}
+    return {**drafted, 'applied': False}
 
 @app.patch('/api/tasks/{task_id}/complete')
 def complete_task(task_id:int,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
