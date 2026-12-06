@@ -1521,6 +1521,22 @@ document.addEventListener('keydown', e => {
   openTaskDetailDrawer(Number(target.dataset.recordId));
 });
 
+/* F1 (phone audit): Enter in the owner box picks a suggestion but must not submit the task form.
+   The browser submits the form on Enter, so the keydown marks the press and the submit it causes
+   is stopped. The suggestion still gets picked, and Save task still works. */
+let tpOwnerEnterPending = false;
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target || e.target.id !== 'tpAssignee') return;
+  tpOwnerEnterPending = true;
+  setTimeout(() => { tpOwnerEnterPending = false; }, 0);
+}, true);
+document.addEventListener('submit', e => {
+  if (!tpOwnerEnterPending) return;
+  tpOwnerEnterPending = false;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+
 /* Phase 1-3 interactive drawer actions: Edit, Checklist toggle, Time log, Comment, Evidence upload, Ask AI, Load stage templates */
 document.addEventListener('click', async e => {
   const actEl = e.target.closest && e.target.closest('[data-tp-action]');
