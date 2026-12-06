@@ -645,7 +645,8 @@ def collect_work_items(
 
     own_rejected_ts = db.scalars(
         select(TimeEntry)
-        .where(TimeEntry.user_id == user.id, TimeEntry.status == 'rejected')
+        .where(TimeEntry.user_id == user.id,
+               (TimeEntry.status == 'rejected') | ((TimeEntry.status == 'draft') & (TimeEntry.decision_reason != '')))
         .order_by(TimeEntry.work_date, TimeEntry.id)
     ).all()
     for te in own_rejected_ts:
@@ -656,7 +657,8 @@ def collect_work_items(
             proj_name = projects_by_id.get(proj_id, '') if proj_id is not None else 'Personal'
         items.append(core.make_work_item(
             item_id=f'timesheet:{te.id}',
-            title=f"Fix rejected timesheet ({te.work_date})",
+            title=(f"Fix rejected timesheet ({te.work_date})" if te.status == 'rejected'
+                   else f"Fix timesheet sent back ({te.work_date})"),   # F15: a sent-back entry is a draft with a reason
             work_type='task',
             expected_outcome='Update and resubmit timesheet entry',
             project_id=proj_id,

@@ -269,7 +269,11 @@ def visible_ticket_query(user):
     return query.where(~private)
 
 
-DIRECT_SAVE_OPERATIONAL_TYPES = frozenset({'create_task', 'update_task', 'site_update'})
+# F15: a person's own time (log, edit, submit) and a manager's or owner's decision on it (approve, send back, reject)
+# save in one step. The time rules still check who may do what; nothing here widens them.
+TIME_OWN_TYPES = frozenset({'time_log', 'time_edit', 'time_submit'})
+TIME_DECISION_TYPES = frozenset({'time_approve', 'time_reject', 'time_send_back'})
+DIRECT_SAVE_OPERATIONAL_TYPES = frozenset({'create_task', 'update_task', 'site_update'}) | TIME_OWN_TYPES | TIME_DECISION_TYPES
 BATCH_BLOCKING_FLAGS = ('possible_duplicate', 'near_match_existing', 'unusually_high_amount', 'amount_from_file')
 
 
@@ -302,6 +306,10 @@ def can_direct_save_operational(db: Session, user, item_type: str, item) -> bool
         return user.role in roles.TASK_UPDATE_ROLES
     if item_type == 'site_update':
         return user.role in roles.SITE_UPDATE_ROLES
+    if item_type in TIME_OWN_TYPES:
+        return user.role in ('admin', 'manager', 'architect', 'site_engineer')
+    if item_type in TIME_DECISION_TYPES:
+        return user.role in roles.MANAGE_ROLES
     return False
 
 

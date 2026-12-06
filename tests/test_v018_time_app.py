@@ -30,6 +30,8 @@ def save(owner, client, kind, data):
     """client proposes, the owner approves the ticket."""
     r = propose(client, kind, data)
     assert r.status_code == 200, r.text
+    if r.json().get('direct_saved'):   # F15: a person's own time and a manager's decision on it save in one step
+        return r.json()
     s = write(owner, 'post', f"/api/tickets/{r.json()['ticket_id']}/approve-and-save", {'confirmed': [], 'note': 'fictional test'})
     assert s.status_code == 200, s.text
     return s.json()
