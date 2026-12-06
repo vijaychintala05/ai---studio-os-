@@ -1261,3 +1261,23 @@ def _locked_cost(db: Session, cost_id):
     if type(cost_id) is not int:
         return None
     return db.scalar(select(Cost).where(Cost.id == cost_id).with_for_update())
+
+
+SUPERSEDED_REVIEW_NOTE = 'Replaced by a newer submission for review.'
+
+
+def ticket_outcome(ticket, items):
+    """F7: the one status a request shows on every screen (Home, Inbox, project and owner views).
+
+    Replaced and rejected requests are closed. A request with an item sent back and nothing still waiting reads
+    "returned"; otherwise it is the ticket's own status (draft and in_review both read as waiting for approval).
+    """
+    if ticket.status != 'reversed' and items:
+        if all(item.status == 'rejected' and (item.review_note or '') == SUPERSEDED_REVIEW_NOTE for item in items):
+            return 'replaced'
+        if all(item.status == 'rejected' for item in items):
+            return 'rejected'
+        if ticket.status not in ('committed',) and any(item.status == 'returned' for item in items) \
+                and not any(item.status == 'pending' for item in items):
+            return 'returned'
+    return ticket.status
