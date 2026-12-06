@@ -1594,7 +1594,7 @@ document.addEventListener('click', async e => {
         });
         const urlInp = $('tpRevEvidenceUrl');
         if (urlInp) urlInp.value = window.location.origin + data.url;
-        notify(`Uploaded "${data.name}". Click "Submit for review" to attach it.`);
+        notify(`Uploaded "${data.name}". Press Submit for review when you are ready to send it.`);
       } catch (err) {
         notify(err.message || 'Could not upload evidence file.', true);
       } finally {

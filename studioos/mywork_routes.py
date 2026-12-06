@@ -220,7 +220,7 @@ def collect_work_items(
         elif t_status == 'in_progress':
             next_action = 'Continue and mark done'
         else:
-            next_action = 'Start'
+            next_action = 'Open the task and mark it In progress'  # F10: say where to start
 
         impact = ''
         if blocking_ids:
