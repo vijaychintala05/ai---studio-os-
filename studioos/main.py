@@ -1148,8 +1148,11 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
         'links': links, 'attachments': attachments,
     }
     _close_replaced_task_submissions(db, t, user)
+    # F8: name the task and its files in the review request, not a generic "Submitted from a form".
+    names = [a.get('name') for a in (attachments or []) if isinstance(a, dict) and a.get('name')]
+    label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
     try:
-        return _manual_draft(db, user, 'update_task', data)
+        return _manual_draft(db, user, 'update_task', data, evidence=label)
     except ValueError as e:
         db.rollback()
         raise HTTPException(400, str(e))
@@ -1229,7 +1232,13 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
         }]
         data.update({'review_stage': next_stage, 'review_history': history, 'links': links, 'attachments': attachments})
     try:
-        drafted = _manual_draft(db, user, 'update_task', data)
+        if target == 'in_review':
+            # F8: name the task and its files in the review request, not a generic "Submitted from a form".
+            names = [a.get('name') for a in (data.get('attachments') or []) if isinstance(a, dict) and a.get('name')]
+            label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+            drafted = _manual_draft(db, user, 'update_task', data, evidence=label)
+        else:
+            drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
     ticket_id = drafted.get('ticket_id')
