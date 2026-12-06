@@ -80,6 +80,11 @@ function tpTypeMeta(typeKey) {
   return list.find(t => t.key === typeKey) || {key: 'general', label: 'General', requires_project: true, due_date_hint: '', fields: []};
 }
 
+// F11: role names for the Assignee suggestions. Defined here so this file does not depend on app.js.
+const TP_ROLE_LABELS = {admin: 'Owner', manager: 'Manager', architect: 'Architect', accounts: 'Accounts', site_engineer: 'Site engineer', viewer: 'Viewer'};
+function tpRoleLabel(role) {
+  return TP_ROLE_LABELS[role] || (role ? String(role).replaceAll('_', ' ') : 'Team member');
+}
 function tpPeopleList() {
   const ctx = tpState.options?.project_context;
   if (tpState.draft?.mode === 'project' && ctx?.members?.length) return ctx.members;
@@ -196,7 +201,7 @@ function tpRenderPanel() {
   const ownerConflicts = [];
   for (const p of people) {
     // F11: each suggestion shows the name and role; the username is secondary text.
-    const role = roleDisplayLabel(p.role);
+    const role = tpRoleLabel(p.role);
     if (!ambiguousOwners.has(p.display_name.trim().toLowerCase())) {
       ownerOptions.push(`<option value="${esc(p.display_name)}" label="${esc(role)} · ${esc(p.username)}"></option>`);
     } else if (!ambiguousOwners.has(p.username.trim().toLowerCase())) {
