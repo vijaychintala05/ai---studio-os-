@@ -843,13 +843,13 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
   payload.direct_save=true;
-  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');
   const editId=d.dataset.editTaskId?Number(d.dataset.editTaskId):null;
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
   if(editId){delete payload.project_id;}
   try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
-  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }
  if(type==='project'&&typeof ppBuildProjectPayload==='function'){
@@ -857,9 +857,9 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   try{payload=ppBuildProjectPayload();}catch(err){notify(err.message,true);return;}
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
-  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');
   try{const saved=await api('/api/projects',{method:'POST',body:JSON.stringify(payload)});d.close();d.classList.remove('pp-dialog');notify(saved.ticket_id?(draftSentMessage()+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
-  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }
  const values=Object.fromEntries(new FormData(form).entries());
@@ -883,7 +883,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;if(type==='site'||type==='task')values.direct_save=true;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.direct_saved?(type==='site'?'Site report saved.':'Task saved.'):saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;if(type==='site'||type==='task')values.direct_save=true;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.direct_saved?(type==='site'?'Site report saved.':'Task saved.'):saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);
