@@ -187,7 +187,7 @@ document.addEventListener('click', e => {
     const label = flowApprovalLabel(b);
     const bar = flowBar();
     bar.hidden = false;
-    bar.innerHTML = `<span role="status">Approval pending: ${esc(label)}.</span><span aria-hidden="true"></span><button type="button" class="btn btn-secondary btn-sm" data-flow="undo">Undo</button><button type="button" class="btn btn-primary btn-sm" data-flow="approve-now">Approve now</button>`;
+    bar.innerHTML = `<span role="status">Approval pending: ${esc(label)}.</span><span aria-hidden="true" style="white-space:nowrap"></span><button type="button" class="btn btn-secondary btn-sm" data-flow="undo">Undo</button><button type="button" class="btn btn-primary btn-sm" data-flow="approve-now">Approve now</button>`;
     const countdown = bar.querySelector('[aria-hidden]');
     const paint = () => { countdown.textContent = `${held.left} s`; };
     paint();
