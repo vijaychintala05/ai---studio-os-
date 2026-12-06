@@ -1,6 +1,6 @@
 # Putting StudioOS on the web: what was done, in order (record for agents and for Vijay)
 
-Written 3 Dec 2026 from the real set-up session. It covers: the NAS Compose file, the Cloudflare tunnel, the address
+Written 3 Dec 2026 (AI price notes added 6 Dec) from the real set-up session. It covers: the NAS Compose file, the Cloudflare tunnel, the address
 `app.sensestudios.in`, the link from the website, and every mistake made on the way, so nobody repeats them.
 
 **Rules for any agent reading this** (they come from AGENTS.md and still apply):
@@ -137,6 +137,18 @@ The service that Cloudflare points at must be called exactly `app` (the route is
   (for example `"false''`) or the indentation differs. The "line N" in the error message often points far away from the real mistake.
 - `services.app.environment must be a mapping` = one line in the app's settings is not `NAME: "value"` (usually an unquoted password with
   symbols, a placeholder left in, or two lines joined). Quote every typed value.
+
+**The AI and its price check**
+- StudioOS refuses to call any model whose price it does not know (it protects the daily cost limit). The chat then says
+  "The price for this AI model is not set". Fix: `STUDIOOS_RATE_MODEL` plus the two `STUDIOOS_*_USD_PER_1M` lines must match the exact
+  model name, **or** list every model once in `STUDIOOS_MODEL_RATES`, one single-quoted JSON line, for example
+  `'{"claude:claude-haiku-5-5":{"input":"0.10","output":"0.50"}}'` (US dollars per million tokens; check the provider's price page).
+  There is no catch-all price today. A model that is not listed is refused on purpose.
+- Anthropic and Groq keys are Compose settings (`ANTHROPIC_API_KEY`, `GROQ_API_KEY`). `STUDIOOS_PROVIDER`, `ANTHROPIC_MODEL` and the model
+  name in `STUDIOOS_MODEL_RATES` must all spell the model the same way. Do not leave two copies of `STUDIOOS_PROVIDER` in the file.
+- "I could not turn that into a report" is the report builder's fallback when the AI did not answer (AI refused or off). It is not an AI answer.
+- The NAS runs the version of the image that was imported. Chat fixes merged after `v0.30.0` (for example the chart of accounts and trial
+  balance answers, with "Open page" buttons) reach the NAS only after a new release is imported (RUNBOOK "Updating on the MinisCloud NAS").
 
 **Cloudflare**
 - `Provided Tunnel token is not valid` in the tunnel container log = the token is wrong: the word `--token` or the whole command was pasted,
