@@ -128,6 +128,8 @@ def collect_work_items(
     names_ci = _user_names_ci(user)
     user_label = user.display_name or user.username
     users_by_id = {u.id: (u.display_name or u.username) for u in db.scalars(select(User)).all()}
+    # F12: show the person's name, not their username, under Responsible.
+    users_by_username = {u.username: (u.display_name or u.username) for u in db.scalars(select(User)).all()}
     projects_by_id = {
         p.id: p.name
         for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()
@@ -218,7 +220,7 @@ def collect_work_items(
         elif t_status == 'in_progress':
             next_action = 'Continue and mark done'
         else:
-            next_action = 'Start'
+            next_action = 'Open the task and mark it In progress'  # F10: say where to start
 
         impact = ''
         if blocking_ids:
@@ -232,7 +234,7 @@ def collect_work_items(
             expected_outcome='Approve review stage' if reviewer_only else 'Mark the task done',
             project_id=t.project_id,
             project_name=proj_name,
-            responsible_person=t.assignee or user_label,
+            responsible_person=users_by_username.get(t.assignee, t.assignee) or user_label,
             assigned_by=users_by_id.get(t.created_by_id, '') if t.created_by_id else '',
             priority=t.priority or 'Medium',
             due_date=t.due_date or '',
@@ -643,7 +645,8 @@ def collect_work_items(
 
     own_rejected_ts = db.scalars(
         select(TimeEntry)
-        .where(TimeEntry.user_id == user.id, TimeEntry.status == 'rejected')
+        .where(TimeEntry.user_id == user.id,
+               (TimeEntry.status == 'rejected') | ((TimeEntry.status == 'draft') & (TimeEntry.decision_reason != '')))
         .order_by(TimeEntry.work_date, TimeEntry.id)
     ).all()
     for te in own_rejected_ts:
@@ -654,7 +657,8 @@ def collect_work_items(
             proj_name = projects_by_id.get(proj_id, '') if proj_id is not None else 'Personal'
         items.append(core.make_work_item(
             item_id=f'timesheet:{te.id}',
-            title=f"Fix rejected timesheet ({te.work_date})",
+            title=(f"Fix rejected timesheet ({te.work_date})" if te.status == 'rejected'
+                   else f"Fix timesheet sent back ({te.work_date})"),   # F15: a sent-back entry is a draft with a reason
             work_type='task',
             expected_outcome='Update and resubmit timesheet entry',
             project_id=proj_id,

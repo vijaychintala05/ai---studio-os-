@@ -79,6 +79,10 @@ a,.link-btn,.cx-link{color:var(--link)}
 .ticket-pager{display:flex;align-items:center;gap:12px;margin-top:14px}
 .toasts{pointer-events:none}
 .toasts .toast{pointer-events:auto}
+/* F14: show at most three toasts so stacked messages do not cover the page; the newest stay. */
+.toasts .toast:nth-last-child(n+4){display:none}
+.flow-countdown{white-space:nowrap}
+.site-note{display:block;margin-top:4px}.site-note-line{display:block;overflow-wrap:anywhere}
 .modal form{display:flex;flex-direction:column;max-height:88vh}
 #modalFields{overflow-y:auto;max-height:62vh;padding-right:4px}
 .modal-actions{position:sticky;bottom:0;background:var(--card);padding-top:12px;margin-top:16px;border-top:var(--line-width) solid var(--line)}

@@ -26,6 +26,8 @@ async def app(scope, receive, send):
         while True:
             message = await receive()
             if message['type'] == 'lifespan.startup':
+                from .db import init_db
+                init_db()
                 await send({'type': 'lifespan.startup.complete'})
             elif message['type'] == 'lifespan.shutdown':
                 await send({'type': 'lifespan.shutdown.complete'})

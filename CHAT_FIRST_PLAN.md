@@ -57,6 +57,16 @@ A2UI is a declarative format: the AI sends a JSON tree of components from an all
 - Extend `tests/chat_eval` with: per-role question sets, access-denied cases, injection cases, task/card cases, Hindi/Telugu/Hinglish prompts. Run offline fake provider in CI; live Groq run is done by Vijay with his own key, sharing only scores.
 - Add admin switch `STUDIOOS_CHAT_CARDS` (default off until Vijay turns on) and a kill switch that falls back to text-only.
 
+### Phase 6 — Rules layer (fixed rules decide, the AI only understands)
+Owner decision: use fixed, readable rules for every decision; the model only turns a message into a request.
+- **Expense to account rules:** an admin-editable keyword table (for example "plywood" -> Materials – Wood). No match means the chat asks, never guesses. Suggestions come from this table first.
+- **Approval routing rules:** thresholds and roles (for example over a set amount needs admin; small site expenses go to the manager). Stored as settings, changed only through an approval ticket, shown on a rules page that Vijay can read.
+- **Alert rules:** overdue tasks, payments due, projects with no site update in N days, computed from the data with no model call.
+- **Duplicate rules:** same amount, date and supplier within a set window.
+- Every rule decision is recorded with the rule that fired, so a person can see why.
+- Same safety as everything else: rules never write data themselves, they only choose a draft or a question; money in integer paise; additive migration.
+- Tests: each rule has a table of inputs and expected results; changing a rule needs an approval ticket; the model cannot edit rules.
+
 ## 5. Out of scope (for now)
 - Letting the AI write data directly, or run any action without a person's click.
 - Web search tools or any lookup that sends firm data outside (general-knowledge answers use the model only, labelled).

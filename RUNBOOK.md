@@ -260,6 +260,8 @@ Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords st
     one project's address. Needs the portal domain from the "Client portal" section above; the link is a normal `https://` address.
 
 ## Staff address with a Cloudflare Tunnel and your own domain
+The real set-up, in order, with the mistakes made and how to avoid them: `WEB_ADDRESS_SETUP_RECORD.md`.
+
 Gives staff a real `https://` address with no open router port. Use a subdomain such as `app.yourstudio.com`; keep the public
 website on the main name. The staff address must never change once people add passkeys.
 1. **Put the domain's DNS on Cloudflare** (free plan). First copy every existing record (website, email MX and TXT) so nothing breaks

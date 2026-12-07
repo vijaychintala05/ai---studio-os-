@@ -114,8 +114,10 @@ async function mwLoadBrief(refresh = false) {
 
 function mwBriefCard(brief, opts = {}) {
   if (!brief) return '';
+  // F23: each line already gets a dot from the stylesheet, so a leading bullet in the text would show two.
+  const plain = text => String(text ?? '').replace(/^[\s\u2022\u00b7*\-\u2013\u2014]+/, '');
   const lines = (brief.lines || []).map(l =>
-    `<li><span>${esc(l.text)}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
+    `<li><span>${esc(plain(l.text))}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
   ).join('');
   const planActive = state.mywork.view === 'plan';
   const actions = opts.compact

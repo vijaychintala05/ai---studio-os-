@@ -9,14 +9,23 @@ function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.
 function hasFinance(){return ['admin','manager','accounts'].includes(state.user?.role);}
 function isApprover(){return ['admin','manager'].includes(state.user?.role);}
 function isAdmin(){return state.user?.role==='admin';}
+function localTodayIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function localMonthIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;}
 async function api(path,opts={}){
  const session=state.session;
  const method=(opts.method||'GET').toUpperCase();
  const headers={'Content-Type':'application/json',...(opts.headers||{})};
  if(!['GET','HEAD'].includes(method))headers['X-CSRF-Token']=csrf();
+ const timeoutMs=Number(opts.timeoutMs||25000);
+ const ctrl=typeof AbortController==='function'&&!opts.signal?new AbortController():null;
+ const timer=ctrl?setTimeout(()=>ctrl.abort(),timeoutMs):null;
  let r;
- try{r=await fetch(path,{credentials:'same-origin',...opts,headers});}
- catch(error){if(!(error instanceof TypeError))throw error;throw new TypeError('Check your connection and try again.',{cause:error});}
+ try{r=await fetch(path,{credentials:'same-origin',...opts,headers,...(ctrl?{signal:ctrl.signal}:{})});}
+ catch(error){
+  if(error?.name==='AbortError'&&ctrl?.signal?.aborted)throw new TypeError('The server took too long to respond. Check your connection and try again.',{cause:error});
+  if(!(error instanceof TypeError))throw error;
+  throw new TypeError('Check your connection and try again.',{cause:error});
+ }finally{if(timer)clearTimeout(timer);}
  const data=await r.json().catch(()=>({}));
  if(session!==state.session)throw new DOMException('', 'AbortError');
  if(r.status===401&&state.user){showLogin('Your session ended. Sign in again.');throw new DOMException('', 'AbortError');}
@@ -24,15 +33,16 @@ async function api(path,opts={}){
  return data;
 }
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
-function ticketPageKey(){return `tickets?limit=100&offset=${state.ticketPageOffset||0}${state.ticketFilter==='pending'?'&waiting=true':''}`;}
+function ticketPageKey(){const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=100&offset=${state.ticketPageOffset||0}${q}`;}
 function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','projects',...(['admin','manager'].includes(state.user?.role)?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
+let _refreshSeq=0;
 async function refresh(){
  if(!state.user)return;
- const gen=state.session;
+ const gen=state.session, seq=++_refreshSeq;
  const keys=refreshKeys();
  if(state.home)state.home.data=null;
  const results=await Promise.allSettled(keys.map(k=>api('/api/'+k)));
- if(gen!==state.session)return;
+ if(gen!==state.session||seq!==_refreshSeq)return;
  state.refreshFailed=failedKeys(results,keys);
  const aliases={'documents':'docs','projects/form-options':'projectFormOptions','site-reports':'site','schema-suggestions':'suggestions','new-types/inbox':'newTypes','work-queue':'workQueue','auth/2fa':'twoFactor','system/data-safety':'safety','documents/categories':'docCategories'};
  results.forEach((result,index)=>{
@@ -84,7 +94,11 @@ async function restoreTyping(){
  }catch(e){}
 }
 function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!['admin','manager'].includes(state.user?.role))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!['admin','manager','site_engineer'].includes(state.user?.role))buttonLabel='';if(action==='task'&&!['admin','manager','architect','site_engineer','accounts'].includes(state.user?.role))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${buttonLabel?`<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>`:''}</div>`;}
-function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
+function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',replaced:'Replaced by a newer submission',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
+// F21: a request that has not been decided is waiting for approval, whatever its stored draft state is called.
+function ticketStatusWords(status){return statusWords(status==='draft'||status==='in_review'?'pending':status);}
+// F21: one colour meaning everywhere. Green is saved or approved, amber is waiting, red is refused, grey is closed without a result.
+function ticketTone(status){return ({committed:'good',approved:'good',rejected:'critical',reversed:'gray',replaced:'gray'})[status]||'warn';}
 function pill(label,variant=''){return `<span class="tag ${variant}">${esc(label)}</span>`;}
 function empty(icon,title,caption,action){const btn=action&&action.label&&action.view?`<div class="empty-action"><button type="button" class="btn btn-secondary btn-sm" data-view="${esc(action.view)}">${esc(action.label)}</button></div>`:'';return `<div class="empty"><div class="empty-big">${icon}</div><strong>${esc(title)}</strong><br>${esc(caption)}${btn}</div>`;}
 function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known_costs:0},total_budget:0};return `<div class="financial-strip"><div class="financial-tile"><div class="label">Approved project budgets</div><div class="num">${inr(s.total_budget)}</div><small>Across all projects</small></div><div class="financial-tile"><div class="label">Incurred costs</div><div class="num">${inr(s.costs.actual)}</div><small>Expenses only</small></div><div class="financial-tile"><div class="label">Purchase commitments</div><div class="num">${inr(s.costs.commitments)}</div><small>Orders not in expenses</small></div><div class="financial-tile"><div class="label">Expenses and orders</div><div class="num">${inr(s.costs.known_costs)}</div><small>Expenses + commitments</small></div></div>`;}
@@ -137,7 +151,7 @@ function budgets() {
   (report?.truncated||report?.orders_truncated?'<p class="panel-body muted">This list shows only part of the project history. The totals include all posted entries.</p>':'')+'</section>'+
   (['admin','manager'].includes(state.user?.role)&&options?'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose project budget</div><div class="panel-sub">Set or revise a project’s approved budget. Nothing changes until approved.</div></div></div><div class="panel-body"><form id="budgetProposeForm" class="g-form"><label class="g-field"><span>Project</span><select name="project_id" class="form-input" required>'+options+'</select></label><label class="g-field"><span>Approved budget (₹)</span><input name="amount_rupees" class="form-input" inputmode="decimal" required placeholder="e.g. 2500000"></label><div class="g-field"><button class="btn btn-primary" type="submit">Propose budget change</button></div></form></div></section>':'');
 }
-function site(){return head('Site Reports','Store site observations and daily progress against projects.','New site report','site')+(['admin','manager','site_engineer'].includes(state.user?.role)?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+myPettyCashPanel()+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Site update timeline</div><div class="panel-sub">A simple first version; photos and checklists come later.</div></div></div><div class="panel-body">${state.site.length?state.site.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong> — ${esc(s.note)}</div><div class="activity-time">${time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section>`;}
+function site(){return head('Site Reports','Store site observations and daily progress against projects.','New site report','site')+(['admin','manager','site_engineer'].includes(state.user?.role)?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+myPettyCashPanel()+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Site update timeline</div><div class="panel-sub">A simple first version; photos and checklists come later.</div></div></div><div class="panel-body">${state.site.length?state.site.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong>${siteNoteHtml(s.note)}</div><div class="activity-time">${time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section>`;}
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
 function documents(){const viewer=state.user?.role==='viewer';return head(viewer?'Project documents':'NAS Documents',viewer?'Files indexed for your projects.':'Read-only indexing of filenames, types and file paths stored on your NAS.','Scan NAS folder','index-nas')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">The application does not open, change or upload the original files.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${state.docs.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th></tr></thead><tbody>${state.docs.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><strong>${esc(d.name)}</strong></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>${viewer?'':'<div class="info-card section-gap"><div class="tip-icon">ⓘ</div><h3>How NAS indexing works</h3><p>Scan a connected project folder to find files by name and location. Originals stay in the project folder.</p></div>'}`;}
 function activity(){return head('Activity Log','An audit trail of confirmed changes across StudioOS.')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">All recorded changes</div><div class="panel-sub">See who saved each change and when.</div></div></div><div class="panel-body">${activityList(80)}</div></section>`;}
@@ -380,6 +394,19 @@ function changeSaveReview(id){
    ?Object.fromEntries(ticket.items.map(item=>[item.id,item.review_fingerprint])):undefined;
  return {confirmed:checks.map(check=>check.value),review_fingerprints:fingerprints};
 }
+function submissionEvidence(entry) {
+ const evidence = entry?.evidence;
+ if (entry?.action !== 'submitted' || !evidence) return '';
+ const items = [...(evidence.links || []), ...(evidence.attachments || [])].map(file => {
+  const url = file.url || '';
+  const label = file.name || url;
+  const artifact = /^https?:\/\//i.test(url)
+   ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : esc(label);
+  return `<li>${artifact}</li>`;
+ });
+ return `<section aria-label="Evidence for this submission"><h4>Evidence for this submission</h4>${items.length ? `<ul>${items.join('')}</ul>` : '<p>No evidence selected.</p>'}</section>`;
+}
+
 function ticketDetail(t){
  const active=!['committed','reversed'].includes(t.status);
  const reviewStatus=t.review_status||t.status;
@@ -396,10 +423,11 @@ function ticketDetail(t){
  <button class="btn btn-secondary" data-action="edit-ticket-item" data-id="${i.id}">Edit change</button>
  ${i.can_return===true?`<button class="btn btn-secondary" data-action="return-item" data-id="${i.id}">Return for correction</button>`:''}
  ${i.can_reject===true?`<button class="btn btn-danger" data-action="reject-ticket-item" data-id="${i.id}">Reject change</button>`:''}`;
- return `<section class="panel section-gap ticket-review" id="ticketReview"><div class="panel-head"><div><h2 class="panel-title">Change request #${t.id} · ${esc(statusWords(reviewStatus))}</h2>
+ return `<section class="panel section-gap ticket-review" id="ticketReview"><div class="panel-head"><div><h2 class="panel-title">Change request #${t.id} · ${esc(ticketStatusWords(reviewStatus))}</h2>
  <p class="panel-sub">${esc(changeRequestSummary(t.summary))}</p></div><button class="btn btn-secondary" data-action="close-ticket">Close</button></div>
- <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${pill(statusWords(i.status),i.status==='approved'?'good':'gray')}
+ <div class="panel-body">${bank}${t.items.map(i=>`<div class="approval-card"><h3>${esc(plainChangeCopy(i.title||'Proposed change'))}</h3>${pill(statusWords(t.status==='committed'&&i.status==='approved'?'committed':i.status),ticketTone(t.status==='committed'&&i.status==='approved'?'committed':i.status))}
  ${i.status==='rejected'&&i.note?`<p>Rejected: ${esc(i.note)}</p>`:''}
+ ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
  ${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Advanced</summary><h4>Before</h4>${proposedValues(i,i.before)}<h4>After and source details</h4>${evidenceGrid(i)}</details>
  ${(i.flags||[]).map(f=>`<p class="preview-flag">${esc(plainChangeCopy(f.replaceAll('_',' ')))}</p>`).join('')}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
@@ -557,8 +585,8 @@ $('logoutBtn').addEventListener('click',signOut);
 window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
-function render(){updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Chat',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting Ledger',projects:'Projects',tasks:'Tasks',budget:'Budgets & Costs',site:'Site Reports',documents:'NAS Documents',activity:'Activity Log',settings:'AI Providers',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}
-function switchView(v){state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)refresh();}
+function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Chat',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting Ledger',projects:'Projects',tasks:'Tasks',budget:'Budgets & Costs',site:'Site Reports',documents:'NAS Documents',activity:'Activity Log',settings:'AI Providers',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
+function switchView(v){state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();}
 function optionsHtml(){return state.projects.length?state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''):'<option disabled>No projects — create one first</option>';}
 function amountEcho(text){const t=String(text||'').trim().replace(/^(?:₹|rs\.?|inr)\s*/i,'');if(!/^[0-9][0-9,]*(\.[0-9]{1,2})?$/.test(t))return '';const whole=t.split('.')[0];if(whole.includes(',')&&!/^(?:[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(whole))return 'Check the commas, e.g. 1,25,000';const n=Number(t.replace(/,/g,''));if(!isFinite(n)||n<=0)return '';const words=n>=1e7?' ('+(n/1e7).toLocaleString('en-IN',{maximumFractionDigits:2})+' crore)':n>=1e5?' ('+(n/1e5).toLocaleString('en-IN',{maximumFractionDigits:2})+' lakh)':'';return inr(n)+words;}   // says the amount back as you type
 const field=(label,name,type='text',placeholder='',required=true)=>`<div class="field"><label for="f-${name}">${label}</label><${type==='textarea'?'textarea':'input'} class="form-input" id="f-${name}" name="${name}" ${type==='amount'?'type="text" inputmode="decimal" autocomplete="off"':type!=='textarea'?`type="${type}"`:''} ${required?'required':''} placeholder="${esc(placeholder)}" ${type==='number'?'step="0.01" min="0"':''}>${type==='textarea'?'</textarea>':''}${type==='amount'?`<small class="muted amount-echo" data-amount-for="${name}" aria-live="polite"></small>`:''}</div>`;
@@ -605,6 +633,7 @@ async function peopleModal(projectId){const r=await api('/api/projects/'+Number(
 function resetPasswordModal(userId){const u=(state.users||[]).find(x=>x.id===Number(userId));const d=$('entryDialog');d.dataset.type='reset-password';d.dataset.target=String(Number(userId));
  $('modalTitle').textContent='Reset password for '+(u?.display_name||'employee');
  $('modalFields').innerHTML=`<p class="muted">They will be signed out everywhere and must use the new password. Tell them in person or by phone, not in a group chat.</p><div class="form-grid">${accountField('rp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}</div>`;$('saveEntry').textContent='Reset password';d.showModal();}
+function siteNoteHtml(note){return '<span class="site-note">'+String(note||'').split('\n').filter(l=>l.trim()).map(l=>'<span class="site-note-line">'+esc(l)+'</span>').join('')+'</span>';}   // F22: one labelled line per field, not one run-on paragraph
 function composeSiteReport(v){const line=(label,text)=>String(text||'').trim()?label+': '+String(text).trim():'';return [line('Work done today',v.work_done),line('People on site',v.people_on_site),line('Materials received',v.materials),line('Delays or problems',v.issues),line('Plan for tomorrow',v.tomorrow)].filter(Boolean).join('\n');}   // the standard daily site report, saved as one note
 function assigneeField(){const people=(state.users||[]).filter(u=>u.active!==false&&u.role!=='viewer');   // a picker when the team list is available, so names are not typed (and mistyped)
  if(!people.length)return field('Assigned to','assignee','text','e.g. Ravi',false);
@@ -734,10 +763,16 @@ async function loadSiteExpenseOptions(initial=false){
   fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Paid by '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
     ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):''}
     <div class="field"><label for="se-date">Expense date</label><input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required></div>
+    ${options.vendors?.length?'':'<p class="muted">No vendors on this project yet. Choose "Suggest a new vendor" and type the vendor’s name.</p>'}
     ${select('vendor_id','Vendor',[['','Choose a project vendor'],...options.vendors.map(v=>[v.id,v.name]),['suggest','Suggest a new vendor'],['none','No vendor']],'required')}
     <div class="field" hidden><label for="se-suggested-vendor">Vendor name for review</label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
     <div class="field" hidden><label for="se-unregistered-payee">Who was paid?</label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>
     <div class="field"><label for="se-photo">Take or choose a receipt photo</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png" capture="environment">
+    <input type="hidden" name="pending_receipt_photo">
+    <div id="se-missing-photo" class="notice" hidden>
+     <p id="se-missing-reason">Your receipt photo was not saved with this draft. Choose the photo again, select a filed receipt, or confirm below.</p>
+     <label><input id="se-without-photo" type="checkbox" aria-describedby="se-missing-reason"> Send without the receipt</label>
+    </div>
     <input type="hidden" name="receipt_intake_id"><small id="se-photo-status" aria-live="polite"></small>
     <button type="button" class="btn btn-secondary btn-sm" id="se-remove-photo" hidden>Remove photo</button></div>
     ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}`;
@@ -754,6 +789,11 @@ function showSitePhotoState(form){
  const photo=$('se-photo');
  if(!photo)return;
  const uploaded=Boolean(form.elements.receipt_intake_id.value);
+ const missing=form.elements.pending_receipt_photo.value==='yes'&&!uploaded&&!photo.files.length&&!form.elements.receipt_id.value;
+ const acknowledgement=$('se-without-photo');
+ $('se-missing-photo').hidden=!missing;
+ acknowledgement.required=missing;
+ if(!missing)acknowledgement.checked=false;
  $('se-photo-status').textContent=uploaded?'Receipt photo uploaded.':'';
  $('se-remove-photo').hidden=!uploaded&&!photo.files.length;
 }
@@ -770,6 +810,7 @@ async function prepareSitePhoto(form, values){
   if(!field.isConnected||!$('entryDialog').open||photo.files[0]!==selected)
    throw new Error('The receipt choice changed. Review the form and send it again.');
   field.value=String(result.id);
+  form.elements.pending_receipt_photo.value='';
   rememberEntryDraft({target:field});
   if(field.isConnected)showSitePhotoState(form);
  }
@@ -797,20 +838,21 @@ async function modal(type, opts={}){
  }
  if(type==='task'&&typeof openTaskPanel==='function'){await openTaskPanel(opts);return;}
  if(type==='project'&&typeof openProjectPanel==='function'){await openProjectPanel(opts);return;}
- if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){const draft=readSiteDraft(window.localStorage,state.user?.username);if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}if(opts&&opts.projectId){const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId)))sel.value=String(opts.projectId);}}
+ if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){const draft=readSiteDraft(window.localStorage,state.user?.username);if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}if(opts&&opts.projectId){const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId)))sel.value=String(opts.projectId);}}
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
   try{payload=tpBuildPayload();}catch(err){notify(err.message,true);return;}
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
-  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  payload.direct_save=true;
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');
   const editId=d.dataset.editTaskId?Number(d.dataset.editTaskId):null;
   const url=editId?`/api/tasks/${editId}`:'/api/tasks';
   const method=editId?'PATCH':'POST';
   if(editId){delete payload.project_id;}
-  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
-  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  try{const saved=await api(url,{method,body:JSON.stringify(payload)});d.close();d.classList.remove('tp-dialog');delete d.dataset.editTaskId;notify(saved.direct_saved?(editId?'Task updated.':'Task saved.'):saved.ticket_id?(draftSentMessage()+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }
  if(type==='project'&&typeof ppBuildProjectPayload==='function'){
@@ -818,9 +860,9 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   try{payload=ppBuildProjectPayload();}catch(err){notify(err.message,true);return;}
   if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();
   payload.request_key=d.dataset.requestKey;
-  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');
   try{const saved=await api('/api/projects',{method:'POST',body:JSON.stringify(payload)});d.close();d.classList.remove('pp-dialog');notify(saved.ticket_id?(draftSentMessage()+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:'')):'Entry saved successfully.');await refresh();}
-  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }
  const values=Object.fromEntries(new FormData(form).entries());
@@ -831,6 +873,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   Object.assign(values,links);
  }
  if(type==='siteexpense'&&values.ledger==='true'){
+  delete values.pending_receipt_photo;
   values.ledger=true;values.no_vendor=values.vendor_id==='none';
   if(values.vendor_id!=='suggest')delete values.suggested_vendor_name;
   if(!values.no_vendor)delete values.no_vendor_name;
@@ -843,7 +886,7 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;if(type==='site'||type==='task')values.direct_save=true;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.direct_saved?(type==='site'?'Site report saved.':'Task saved.'):saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);
@@ -1198,11 +1241,15 @@ document.addEventListener('change',async e=>{
  if(!form||$('entryDialog').dataset.type!=='siteexpense')return;
  if(e.target.id==='se-photo'){
   form.elements.receipt_intake_id.value='';
-  if(e.target.files.length)form.elements.receipt_id.value='';
+  if(e.target.files.length){
+   form.elements.pending_receipt_photo.value='yes';
+   form.elements.receipt_id.value='';
+  }
   showSitePhotoState(form);
   rememberEntryDraft(e);
  }
  if(e.target.name==='receipt_id'&&e.target.value){
+  form.elements.pending_receipt_photo.value='';
   form.elements.receipt_intake_id.value='';
   $('se-photo').value='';
   showSitePhotoState(form);
@@ -1212,6 +1259,7 @@ document.addEventListener('change',async e=>{
 document.addEventListener('click',e=>{
  if(e.target.id!=='se-remove-photo')return;
  const form=e.target.closest('#entryForm');
+ form.elements.pending_receipt_photo.value='';
  form.elements.receipt_intake_id.value='';
  $('se-photo').value='';
  showSitePhotoState(form);

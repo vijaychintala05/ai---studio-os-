@@ -104,7 +104,11 @@ def run_owner(db, today):
     for h in project_healths(db, today):
         text = core.owner_text(h['project'], h, today)
         for a in admins:
-            made += _deliver(db, f"rhythm_owner_p{h['project_id']}", a.id, today.isoformat(), text)
+            try:
+                with db.begin_nested():
+                    made += _deliver(db, f"rhythm_owner_p{h['project_id']}", a.id, today.isoformat(), text)
+            except Exception:
+                continue
     return made
 
 

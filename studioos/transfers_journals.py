@@ -163,6 +163,12 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             credit_total += amt
         cleaned.append({'account': acc, 'account_id': acc.id, 'side': side, 'amount_paise': amt,
                         'project_id': pid, 'supplier_id': sid})
+    seen_account_sides: set[tuple[int, str]] = set()
+    for ln in cleaned:
+        key_as = (ln['account_id'], ln['side'])
+        if key_as in seen_account_sides:
+            raise ValueError(f"Combine multiple {ln['side']} lines for account '{ln['account'].name}' into one line.")
+        seen_account_sides.add(key_as)
     if debit_total != credit_total:
         diff = abs(debit_total - credit_total)
         raise ValueError(f'Debits and credits are different by ₹{diff / 100:,.2f}. They must match.')

@@ -1223,3 +1223,228 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         expect(page.get_by_role('heading', name='Fictional Handoff Studio', exact=True)).to_be_visible()
         expect(drawer).to_be_hidden()
         assert not screen.errors, sorted(screen.errors)
+
+
+from .test_v025_site_expense_flow import site  # noqa: E402,F401  (fixture)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+@pytest.mark.parametrize('reattach', [True, False], ids=['reattach', 'acknowledge'])
+def test_reopened_site_expense_requires_confirming_lost_receipt(
+    admin, browser, site, tmp_path, monkeypatch, width, reattach,
+):
+    from studioos.db import Document, FinanceExpense
+    from .test_v098_universal_accounting import save
+
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'intake'))
+    project, _, engineer, _, _ = site
+    company = finance_setup(admin)
+    context = browser.new_context(viewport={'width': width, 'height': 780}, has_touch=True,
+                                  is_mobile=True, service_workers='block')
+    try:
+        page = Screen(context, engineer).page
+        requests = []
+        page.on('request', lambda req: requests.append(urlsplit(req.url).path) if req.method == 'POST' else None)
+
+        def open_expense():
+            page.locator('#senseQuickNewBtn').tap()
+            page.get_by_role('menuitem', name='Record site expense', exact=False).tap()
+            form = page.get_by_role('dialog', name='Site expense')
+            expect(form.locator('#se-photo')).to_be_visible()
+            return form
+
+        def choose_receipt(form):
+            form.locator('#se-photo').set_input_files({
+                'name': 'fictional-receipt.png', 'mimeType': 'image/png', 'buffer': png(),
+            })
+            expect(form.get_by_role('button', name='Remove photo')).to_be_visible()
+
+        form = open_expense()
+        form.get_by_label('What was it for?').fill('Fictional telephone site supplies')
+        form.get_by_label('Amount (₹, up to 5,000)').fill('123.45')
+        form.locator('#se-vendor_id').select_option(label='No vendor')
+        form.locator('#se-unregistered-payee').fill('Fictional paper seller')
+        choose_receipt(form)
+        form.get_by_role('button', name='Close', exact=True).tap()
+        expect(form).not_to_be_visible()
+
+        form = open_expense()
+        expect(form.get_by_text('Draft restored from earlier.')).to_be_visible()
+        expect(form.get_by_label('Amount (₹, up to 5,000)')).to_have_value('123.45')
+        expect(form.locator('#se-unregistered-payee')).to_have_value('Fictional paper seller')
+        expect(form.get_by_text('Your receipt photo was not saved with this draft.', exact=False)).to_be_visible()
+        acknowledgement = form.get_by_role('checkbox', name='Send without the receipt')
+        expect(acknowledgement).to_be_visible()
+        submit = form.get_by_role('button', name='Send for approval')
+        submit.tap()
+        expect(form).to_be_visible()
+        assert '/api/site-expenses' not in requests
+        assert '/api/intake/upload' not in requests
+
+        if reattach:
+            choose_receipt(form)
+            expect(acknowledgement).not_to_be_visible()
+        else:
+            acknowledgement.check()
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/site-expenses'
+                                  and response.request.method == 'POST') as submitted:
+            submit.tap()
+        assert submitted.value.ok, submitted.value.text()
+        assert 'pending_receipt_photo' not in submitted.value.request.post_data_json
+        ticket = submitted.value.json()
+        item = admin.get(f'/api/tickets/{ticket["ticket_id"]}').json()['items'][0]
+        assert bool(item['after'].get('receipt_intake_id')) == reattach
+        assert admin.get(f'/api/finance-ledger/journals/{company}').json() == []
+        posted = save(admin, ticket)  # Existing owner approval; the mobile submission uses the actual UI.
+        with SessionLocal() as db:
+            expense = db.get(FinanceExpense, posted['id'])
+            assert bool(expense.receipt_id) == reattach
+            if reattach:
+                assert db.get(Document, expense.receipt_id).project_id == project
+        totals = admin.get(f'/api/finance-ledger/trial-balance/{company}').json()
+        assert totals['total_debit_paise'] == totals['total_credit_paise'] == 12345
+        assert len(admin.get(f'/api/finance-ledger/journals/{company}').json()) == 1
+        assert requests.count('/api/site-expenses') == 1
+        assert requests.count('/api/intake/upload') == int(reattach)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_owner_picker_disambiguates_equal_names_on_phone(admin, browser, width):
+    from .test_personal_tasks_and_panel import _make_logged_in_user
+
+    one_id, two_id = 'fictional_design_one', 'fictional_design_two'
+    name = 'Fictional Architect'
+    one = _make_logged_in_user(admin, one_id, 'architect', name)
+    two = _make_logged_in_user(admin, two_id, 'architect', name)
+    users = [person.get('/api/auth/me').json()['user']['id'] for person in (one, two)]
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Owner Project'}).json()['id']
+    assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': users}).is_success
+    context = browser.new_context(viewport={'width': width, 'height': 800}, has_touch=True,
+                                  is_mobile=True, service_workers='block')
+    try:
+        screen = Screen(context, admin)
+        screen.open_view('tasks')
+        page = screen.page
+        page.get_by_role('button', name='New task', exact=False).first.tap()
+        form = page.get_by_role('dialog', name='Create task')
+        expect(form).to_be_visible()
+        owner = form.locator('#tpAssignee')
+        options = form.locator('#tpPeopleList option').evaluate_all(
+            "(choices) => choices.map(option => ({value: option.value, label: option.label}))")
+        for username in (one_id, two_id):
+            # F11: the suggestion shows the name, the role and the username (role is Architect here).
+            assert {'value': username, 'label': f'{name} · Architect · {username}'} in options
+        title = 'Fictional issue drawing'
+        form.locator('#f-title').fill(title)
+        owner.fill(name)
+        assert owner.evaluate('(element, width) => element.getBoundingClientRect().width <= width', width)
+        submit = form.locator('#saveEntry')
+        requests = []
+        page.on('request', lambda request: requests.append(request.url) if request.method == 'POST'
+                and urlsplit(request.url).path == '/api/tasks' else None)
+        submit.tap()
+        expect(form).to_be_visible()
+        assert not requests
+        owner.fill(two_id)
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/tasks'
+                                  and response.request.method == 'POST') as sent:
+            submit.tap()
+        assert sent.value.ok, sent.value.text()
+        assert sent.value.request.post_data_json['assignee'] == two_id
+        saved = sent.value.json()
+        assert saved['direct_saved'] is True and saved['state'] == 'committed', saved
+        expect(form).to_be_hidden()
+        expect(page.get_by_text('Task saved.', exact=True)).to_be_visible()
+        created = [row for row in admin.get('/api/tasks').json() if row['title'] == title]
+        assert len(created) == 1, 'Saving must create exactly one task for the selected owner'
+        task = created[0]
+        for viewer, assigned in ((one, False), (two, True)):
+            result = viewer.get('/api/my-work?section=assigned&period=all')
+            assert result.is_success
+            assert (f'task:{task["id"]}' in {item['id'] for item in result.json()['items']}) == assigned
+    finally:
+        context.close()
+        one.close()
+        two.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_save_labels_match_clean_owner_outcomes(admin, browser, width):
+    from playwright.sync_api import expect
+
+    with browser.new_context(viewport={'width': width, 'height': 800}, has_touch=True,
+                             is_mobile=True, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('tasks')
+        page.get_by_role('button', name='New task', exact=False).first.tap()
+        dialog = page.get_by_role('dialog', name='Create task')
+        dialog.get_by_role("button", name="Personal task (no project)").tap()
+        initial = 'Fictional field sketch for unit B'
+        final = 'Fictional field sketch revised for unit B'
+        dialog.locator('#f-title').fill(initial)
+        create = dialog.get_by_role('button', name='Save task', exact=True)
+        expect(create).to_be_visible(timeout=3000)
+        with page.expect_response(lambda ans: urlsplit(ans.url).path == '/api/tasks'
+                                  and ans.request.method == 'POST') as created:
+            create.tap()
+        assert created.value.ok
+        assert created.value.json()['direct_saved'] is True
+        expect(page.get_by_text('Task saved.', exact=True)).to_be_visible()
+        record = next(row for row in admin.get('/api/tasks').json() if row['title'] == initial)
+        row = page.get_by_role('row').filter(has_text=initial)
+        expect(row).to_be_visible()
+        row.tap()
+        page.get_by_role('button', name='Edit task', exact=True).tap()
+        edit_dialog = page.get_by_role('dialog', name=re.compile('Edit task'))
+        expect(edit_dialog.locator('#f-title')).to_have_value(initial)
+        edit_dialog.locator('#f-title').fill(final)
+        edit = edit_dialog.get_by_role('button', name='Save changes', exact=True)
+        expect(edit).to_be_visible(timeout=3000)
+        with page.expect_response(lambda ans: urlsplit(ans.url).path == f"/api/tasks/{record['id']}"
+                                  and ans.request.method == 'PATCH') as updated:
+            edit.tap()
+        assert updated.value.ok and updated.value.json()['direct_saved'] is True
+        expect(page.get_by_text('Task updated.', exact=True)).to_be_visible()
+        expect(page.get_by_role('row').filter(has_text=final)).to_be_visible()
+        assert admin.get(f"/api/tasks/{record['id']}").json()['title'] == final
+        records = admin.get('/api/tasks').json()
+        assert sum(row['title'] in (initial, final) for row in records) == 1
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_site_engineer_saves_daily_report_once_at_phone_width(browser, site, width):
+    project, _, engineer, _, _ = site
+    note = 'Fictional site team installed the sample cabinet'
+    with browser.new_context(viewport={'width': width, 'height': 820}, has_touch=True,
+                             is_mobile=True, service_workers='block') as context:
+        screen = Screen(context, engineer)
+        screen.open_view('site')
+        page = screen.page
+        page.get_by_role('button', name='New site report', exact=False).tap()
+        form = page.get_by_role('dialog', name='New site report')
+        form.locator('[name=project_id]').select_option(str(project))
+        form.get_by_label('Work done today', exact=False).fill(note)
+        headcount = form.locator('input[name="people_on_site"]')
+        headcount.fill('2')
+        expect(headcount).to_have_value('2')
+        submit = form.get_by_role('button', name='Save site report', exact=True)
+        expect(submit).to_be_visible()
+        with page.expect_response(lambda res: urlsplit(res.url).path == '/api/site-reports'
+                                  and res.request.method == 'POST') as posted:
+            submit.tap()
+        assert posted.value.ok and posted.value.json()['state'] == 'committed'
+        expect(page.get_by_text('Site report saved.', exact=True)).to_be_visible()
+        expect(form).to_be_hidden()
+        submitted = posted.value.request.post_data_json
+        assert submitted['direct_save'] is True and submitted['request_key']
+        replay = write(engineer, 'post', '/api/site-reports', submitted)
+        assert replay.is_success
+        assert replay.json()['ticket_id'] == posted.value.json()['ticket_id']
+        matching = [entry for entry in engineer.get('/api/site-reports').json()
+                    if note in entry['note']]
+        assert len(matching) == 1
+        assert not screen.errors, sorted(screen.errors)

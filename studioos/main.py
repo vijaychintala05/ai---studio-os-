@@ -45,7 +45,8 @@ from .hooks import status as hook_status
 from .context_manager import ACTION_SCOPE_MARK, maybe_compact, context_for_model, pin_scope, redact_words
 from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags, item_diff
 from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
-                      log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint)
+                      log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint,
+                      can_direct_save_operational, has_blocking_flags)
 from . import record_types as rtypes
 from . import chart_of_accounts as coa
 from . import chain
@@ -90,7 +91,7 @@ async def lifespan(_app):
     finally:
         stop_scheduler()
 
-APP_VERSION="0.30.0"
+APP_VERSION="0.31.0"
 app = FastAPI(title="StudioOS - Provider-neutral Architecture Operations", version=APP_VERSION, lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -233,6 +234,7 @@ class TaskIn(BaseModel):
     branch: str = ""
     custom: dict[str, str] = Field(default_factory=dict)
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
+    direct_save: bool = False
 
 
 class TaskUpdateIn(BaseModel):
@@ -263,6 +265,7 @@ class TaskUpdateIn(BaseModel):
     subtasks: list | None = None
     add_time_minutes: int | None = None
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
+    direct_save: bool = False
 
 
 class TaskControlsIn(BaseModel):
@@ -302,16 +305,15 @@ class TaskEvidenceUploadIn(BaseModel):
     base64: str = Field(min_length=1)
 
 
-class TaskTransitionIn(BaseModel):
-    status: str = Field(pattern='^(open|in_progress|in_review|blocked|done)$')
-    note: str = ''
-    evidence_url: str | None = None
-
-
 class TaskReviewSubmitIn(BaseModel):
     note: str = ""
     links: list | None = None
     attachments: list | None = None
+
+
+class TaskTransitionIn(TaskReviewSubmitIn):
+    status: str = Field(pattern='^(open|in_progress|in_review|blocked|done)$')
+    evidence_url: str | None = None
 
 
 class TaskReviewDecisionIn(BaseModel):
@@ -340,6 +342,7 @@ class SiteIn(BaseModel):
     project_id: int
     note: str = Field(min_length=2,max_length=10000)
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
+    direct_save: bool = False
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1,max_length=5000)
@@ -397,7 +400,12 @@ async def secure_api(request:Request, call_next):
         except HTTPException as error:
             response=JSONResponse(status_code=error.status_code,content={'detail':error.detail})
     if response is None:
-        response=await call_next(request)
+        try:
+            response=await call_next(request)
+        except Exception:
+            import logging
+            logging.getLogger('studioos').exception('Unhandled error on %s %s', request.method, request.url.path)
+            response=JSONResponse(status_code=500,content={'detail':'Internal server error'})
     if request.url.path.startswith(('/api/','/portal-api/')):
         response.headers['Cache-Control']='no-store'
     response.headers['X-Content-Type-Options']='nosniff'
@@ -484,14 +492,27 @@ def service_worker():
 
 @app.get('/health')
 def health():
+    from fastapi.responses import JSONResponse
     from .data_safety import environment
     from .build_identity import runtime_identity
     from .db import engine
     identity=runtime_identity()
     if identity['version']!=APP_VERSION:
-        raise RuntimeError('Build version does not match the shipped source')
+        return JSONResponse(status_code=503,content={"ok":False,"detail":"Build version does not match the shipped source"})
     return {"ok":True,"app":"StudioOS","version":APP_VERSION,"environment":environment(),
             "build":identity,"database_backend":engine.dialect.name}
+
+
+@app.get('/health/ready')
+def health_ready():
+    from fastapi.responses import JSONResponse
+    from .db import engine
+    try:
+        with SessionLocal() as db:
+            db.execute(text('SELECT 1')).scalar()
+        return {"ok":True,"database":"ok","database_backend":engine.dialect.name}
+    except Exception:
+        return JSONResponse(status_code=503,content={"ok":False,"database":"unavailable"})
 
 @app.get('/api/system/data-safety')
 def data_safety_status(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -601,6 +622,38 @@ def _manual_draft(db, user, kind, data, evidence='Typed form reviewed as a draft
         if rem:
             res['budget_reminder'] = rem
     return res
+
+
+def _maybe_direct_save(db: Session, user: User, kind: str, drafted: dict, *, direct_save: bool, note: str) -> dict:
+    """When a human submits routine operational work from the UI with direct_save=True,
+    auto-approve and commit the ticket in the same request so it never clogs the Inbox.
+    Still flows through ApprovalTicket + _approve_and_save (full validation, DB guards, and audit chain)."""
+    if not direct_save or drafted.get('state') != 'pending':
+        return drafted
+    ticket_id = drafted.get('ticket_id')
+    item_id = drafted.get('item_id')
+    item = db.get(ApprovalTicketItem, item_id) if item_id else None
+    if not item or not can_direct_save_operational(db, user, kind, item):
+        return {**drafted, 'direct_saved': False}
+    db.info['direct_save_operational'] = True
+    try:
+        from .intake_documents import evidence_operation
+        with evidence_operation(db):
+            saved = _approve_and_save(ticket_id, ApproveSaveIn(note=note[:300]), user, db)
+        if not isinstance(saved, dict):
+            return {**drafted, 'direct_saved': False}
+        return {
+            **drafted,
+            'state': 'committed',
+            'changed': True,
+            'applied': True,
+            'direct_saved': True,
+            'committed_records': saved.get('committed_records', []),
+        }
+    except HTTPException:
+        return {**drafted, 'direct_saved': False}
+    finally:
+        db.info.pop('direct_save_operational', None)
 
 
 @app.get('/api/projects/form-options')
@@ -993,7 +1046,8 @@ def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect','s
         data.update(form_fields.details(v.model_dump(), form_fields.TASK_FIELDS))
         if v.custom:
             data['custom'] = v.custom
-        return _manual_draft(db, user, 'create_task', data, request_key=v.request_key)
+        drafted = _manual_draft(db, user, 'create_task', data, request_key=v.request_key)
+        return _maybe_direct_save(db, user, 'create_task', drafted, direct_save=v.direct_save, note='Saved directly from Tasks screen')
     except HTTPException:
         raise
     except ValueError as e: raise HTTPException(400,str(e))
@@ -1005,36 +1059,88 @@ def patch_task(task_id: int, v: TaskUpdateIn, user: User = Depends(permit('admin
         raise HTTPException(404, 'Task not found')
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to edit this project task.')
-    patch = v.model_dump(exclude_unset=True, exclude={'request_key'})
+    patch = v.model_dump(exclude_unset=True, exclude={'request_key', 'direct_save'})
     if not patch:
         raise HTTPException(400, 'No changes provided')
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, **patch}
     try:
-        return _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
+        drafted = _manual_draft(db, user, 'update_task', data, request_key=v.request_key)
+        return _maybe_direct_save(db, user, 'update_task', drafted, direct_save=v.direct_save, note='Updated directly from Tasks screen')
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+def _review_evidence(db, task, links, attachments):
+    from . import task_controls
+    controls = task_controls.get_controls(db)
+    required = (controls.get('evidence_required_for_review', True)
+                or (task.task_type or 'general') in (controls.get('evidence_required_types') or []))
+    try:
+        links = task_panel._clean_links(links)
+        attachments = task_panel._clean_attachments(attachments)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if required and not (links or attachments):
+        raise HTTPException(400, 'Choose evidence for this submission. Paste a link, upload a file, or select an existing file or link.')
+    # Keep earlier versions on the task when a submission selects a different artifact.
+    saved_links = list(task.links or [])
+    saved_files = list(task.attachments or [])
+    for link in links:
+        if not any(item.get('url') == link['url'] for item in saved_links if isinstance(item, dict)):
+            saved_links.append(link)
+    for attachment in attachments:
+        if attachment not in saved_files:
+            saved_files.append(attachment)
+    return saved_links, saved_files, {'links': links, 'attachments': attachments}
+
+
+from .tickets import SUPERSEDED_REVIEW_NOTE, ticket_outcome  # noqa: E402  (F7: one shared status)
+
+def _close_replaced_task_submissions(db, task, user):
+    """F6 (phone audit): a task sent for review again replaces its earlier submissions that are still open.
+
+    The earlier request is closed as rejected with a plain note, so the owner approves only the newest one.
+    Only open task submissions for this same task are touched; approved or saved changes are never changed.
+    """
+    open_items = db.scalars(select(ApprovalTicketItem).where(
+        ApprovalTicketItem.item_type == 'update_task',
+        ApprovalTicketItem.status.in_(('pending', 'returned')),
+    )).all()
+    touched = []
+    for item in open_items:
+        data = item.after_data or {}
+        history = data.get('review_history') or []
+        if data.get('id') != task.id or not history or history[-1].get('action') != 'submitted':
+            continue
+        ticket = db.get(ApprovalTicket, item.ticket_id)
+        if ticket is None or ticket.status in ('committed', 'reversed'):
+            continue
+        item.status = 'rejected'
+        item.decided_by = user.id
+        item.decided_at = now()
+        item.review_note = SUPERSEDED_REVIEW_NOTE
+        add_audit(db, 'replace_ticket_item', 'ticket_item', item.id,
+                  f'Ticket #{ticket.id}: replaced by a newer submission of the same task', actor=user.username)
+        touched.append(ticket)
+    for ticket in {t.id: t for t in touched}.values():
+        still_open = db.scalar(select(ApprovalTicketItem.id).where(
+            ApprovalTicketItem.ticket_id == ticket.id,
+            ApprovalTicketItem.status.in_(('pending', 'returned')),
+        ).limit(1))
+        if still_open is None:
+            ticket.status = 'rejected'
 
 @app.post('/api/tasks/{task_id}/submit-review')
 def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
-    links = v.links if v.links is not None else list(t.links or [])
-    attachments = v.attachments if v.attachments is not None else list(t.attachments or [])
-    tf = dict(t.type_fields or {})
-    from . import task_controls
-    t_ctl = task_controls.get_controls(db)
-    needs_evidence = bool(t_ctl.get('evidence_required_for_review', True))
-    req_types = set(t_ctl.get('evidence_required_types') or [])
-    if req_types and (t.task_type or 'general') not in req_types and not needs_evidence:
-        needs_evidence = False
-    if (needs_evidence or (t.task_type or 'general') in req_types) and not (links or attachments or tf.get('evidence')):
-        raise HTTPException(400, 'Attach a file or add a link as evidence before submitting this task for review.')
+    links, attachments, evidence = _review_evidence(db, t, v.links, v.attachments)
     req = t.review_requirement or 'none'
     next_stage = 'client_pending' if req == 'client' else ('internal_pending' if req in ('internal', 'internal_and_client') else 'internal_pending')
     history = list(t.review_history or []) + [{
-        'action': 'submitted',
+        'action': 'submitted', 'evidence': evidence,
         'stage': next_stage,
+        'actor_id': user.id,
         'actor': user.display_name or user.username,
         'note': (v.note or '').strip()[:300],
         'at': now().isoformat(),
@@ -1044,9 +1150,14 @@ def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends
         'status': 'in_review', 'review_stage': next_stage, 'review_history': history,
         'links': links, 'attachments': attachments,
     }
+    _close_replaced_task_submissions(db, t, user)
+    # F8: name the task and its files in the review request, not a generic "Submitted from a form".
+    names = [a.get('name') for a in (attachments or []) if isinstance(a, dict) and a.get('name')]
+    label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
     try:
-        return _manual_draft(db, user, 'update_task', data)
+        return _manual_draft(db, user, 'update_task', data, evidence=label)
     except ValueError as e:
+        db.rollback()
         raise HTTPException(400, str(e))
 
 @app.post('/api/tasks/{task_id}/review-decision')
@@ -1081,9 +1192,19 @@ def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depen
         'progress': 100 if next_status == 'done' else t.progress,
     }
     try:
-        return _manual_draft(db, user, 'update_task', data)
+        drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    # F6: an approval of the review is the approval. If this person may approve the request, it is saved now
+    # instead of waiting for a second approval.
+    item = db.get(ApprovalTicketItem, drafted.get('item_id')) if drafted.get('item_id') else None
+    if v.decision == 'approve' and item and can_review(db, user.role, 'update_task', item, user_id=user.id):
+        try:
+            _approve_and_save(drafted['ticket_id'], ApproveSaveIn(note=(v.note or 'Review approved').strip()[:300]), user, db)
+            return {**drafted, 'applied': True}
+        except HTTPException:
+            return {**drafted, 'applied': False}
+    return {**drafted, 'applied': False}
 
 @app.patch('/api/tasks/{task_id}/complete')
 def complete_task(task_id:int,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
@@ -1101,7 +1222,6 @@ def complete_task(task_id:int,user:User=Depends(permit('admin','manager','archit
 @app.post('/api/tasks/{task_id}/transition')
 def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer', 'accounts')), db: Session = Depends(get_db)):
     """Move a task cleanly across Open -> In progress -> In review -> Done (or Blocked) via an approval ticket."""
-    from . import task_controls
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
@@ -1111,25 +1231,27 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
     progress_map = {'open': 0, 'in_progress': max(t.progress or 0, 25), 'in_review': max(t.progress or 0, 85), 'blocked': t.progress or 0, 'done': 100}
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, 'status': target, 'progress': progress_map[target]}
     if target == 'in_review':
-        links = list(t.links or [])
+        selected_links = list(v.links or [])
         if v.evidence_url and v.evidence_url.strip():
-            links.append({'label': 'Review evidence', 'url': v.evidence_url.strip()})
-        attachments = list(t.attachments or [])
-        tf = dict(t.type_fields or {})
-        t_ctl = task_controls.get_controls(db)
-        needs_ev = bool(t_ctl.get('evidence_required_for_review', True)) or (t.task_type or 'general') in set(t_ctl.get('evidence_required_types') or [])
-        if needs_ev and not (links or attachments or tf.get('evidence')):
-            raise HTTPException(400, 'Attach a photo/file or paste a link as evidence before moving this task to In review.')
+            selected_links.append({'label': 'Review evidence', 'url': v.evidence_url.strip()})
+        links, attachments, evidence = _review_evidence(db, t, selected_links, v.attachments)
         req = t.review_requirement or 'none'
         next_stage = 'client_pending' if req == 'client' else 'internal_pending'
         history = list(t.review_history or []) + [{
-            'action': 'submitted', 'stage': next_stage,
+            'action': 'submitted', 'evidence': evidence, 'stage': next_stage,
+            'actor_id': user.id,
             'actor': user.display_name or user.username,
             'note': (v.note or '').strip()[:300], 'at': now().isoformat(),
         }]
         data.update({'review_stage': next_stage, 'review_history': history, 'links': links, 'attachments': attachments})
     try:
-        drafted = _manual_draft(db, user, 'update_task', data)
+        if target == 'in_review':
+            # F8: name the task and its files in the review request, not a generic "Submitted from a form".
+            names = [a.get('name') for a in (data.get('attachments') or []) if isinstance(a, dict) and a.get('name')]
+            label = f'Review submitted for "{t.title}"' + (f' with {", ".join(names[:3])}' if names else '')
+            drafted = _manual_draft(db, user, 'update_task', data, evidence=label)
+        else:
+            drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
     ticket_id = drafted.get('ticket_id')
@@ -1186,6 +1308,8 @@ def _site_expense_details(db, user, v, key):
     if financial_review(db, project.id, amount, 'expense')['decision'] == 'blocked':
         raise ValueError('Financial validation failed')
     if project.company_id is None:
+        if user.role != 'admin':
+            raise ValueError('The owner needs to set up the company in Books before site expenses can be sent. Ask them, then try again.')
         raise ValueError('Set up the company in Books first.')
     if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
         raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
@@ -1249,7 +1373,8 @@ def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Se
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
     if not resolve_project(db,v.project_id): raise HTTPException(400,'Project not found')
     require_project_access(db,user,v.project_id)
-    return _manual_draft(db,user,'site_update',{'project':v.project_id,'note':v.note},request_key=v.request_key)
+    drafted = _manual_draft(db,user,'site_update',{'project':v.project_id,'note':v.note},request_key=v.request_key)
+    return _maybe_direct_save(db, user, 'site_update', drafted, direct_save=v.direct_save, note='Saved directly from Site reports screen')
 
 def _portfolio_snapshot(db):
     from .operating_totals import portfolio_totals,amounts
@@ -2954,6 +3079,8 @@ def history_integrity(user:User=Depends(permit('admin')),db:Session=Depends(get_
 # ---- v0.8.0 conversational chat ---------------------------------------------
 def _review_block_reason(db, user, item):
     if user is None or not can_review(db, user.role, item.item_type, item, user_id=user.id):
+        if user is not None and user.role != 'admin':
+            return 'Your role cannot approve this change. The owner decides who can approve each kind of change under Approval rules.'
         return 'An authorized reviewer needs to review this change.'
     try:
         _reviewer_may_see(db, user, item)
@@ -2969,10 +3096,8 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
             ApprovalTicketItem.ticket_id == ticket.id,
         ).order_by(ApprovalTicketItem.id)).all()
     result = public_ticket(db, ticket, items=items, include_conversation=include_conversation)
-    result['review_status'] = (
-        'rejected' if ticket.status != 'reversed' and items and all(item.status == 'rejected' for item in items)
-        else ticket.status
-    )
+    # F7: one shared status on every screen (see ticket_outcome).
+    result['review_status'] = ticket_outcome(ticket, items)
     finalized = ticket.status in ('committed', 'reversed')
     pending = [item for item in items if item.status == 'pending']
     approval_blocks = []
@@ -3247,6 +3372,84 @@ class ApproveSaveIn(BaseModel):
     confirmed: list[str] = Field(default_factory=list,max_length=5)
     review_fingerprints: dict[int, str] | None = None
 
+
+class BatchApproveIn(BaseModel):
+    ticket_ids: list[int] = Field(min_length=1, max_length=50)
+    note: str = Field(default='', max_length=500)
+
+
+@app.post('/api/tickets/batch-approve-and-save')
+def batch_approve_and_save(v: BatchApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Approve and save multiple clean, unflagged tickets in one action.
+    Any ticket with warning flags, post-draft edits, schema changes, two-person conflicts,
+    or limit/permission blocks is safely skipped and reported with a plain-English reason."""
+    from fastapi.responses import JSONResponse
+    from .intake_documents import evidence_operation
+
+    seen: set[int] = set()
+    ordered_ids: list[int] = []
+    for tid in v.ticket_ids:
+        if tid not in seen:
+            seen.add(tid)
+            ordered_ids.append(tid)
+
+    approved: list[dict] = []
+    skipped: list[dict] = []
+    note = v.note.strip() or 'Batch approved clean request'
+
+    for tid in ordered_ids:
+        ticket = db.get(ApprovalTicket, tid)
+        if not ticket:
+            skipped.append({'ticket_id': tid, 'reason': 'Request not found'})
+            continue
+        if ticket.status in ('committed', 'reversed', 'rejected'):
+            skipped.append({'ticket_id': tid, 'reason': 'Already decided'})
+            continue
+        items = db.scalars(
+            select(ApprovalTicketItem)
+            .where(ApprovalTicketItem.ticket_id == ticket.id)
+            .order_by(ApprovalTicketItem.id)
+        ).all()
+        pending = [i for i in items if i.status == 'pending']
+        if not pending:
+            skipped.append({'ticket_id': tid, 'reason': 'No pending items to approve'})
+            continue
+        if any(i.item_type == 'propose_data_type' for i in pending):
+            skipped.append({'ticket_id': tid, 'reason': 'New record type designs require individual review'})
+            continue
+        if any(has_blocking_flags(i) for i in pending):
+            skipped.append({'ticket_id': tid, 'reason': 'Flagged for individual review (check duplicate or amount)'})
+            continue
+        if any(i.last_edited_by is not None for i in pending):
+            skipped.append({'ticket_id': tid, 'reason': 'Edited after drafting — review individually'})
+            continue
+        try:
+            with evidence_operation(db):
+                res = _approve_and_save(tid, ApproveSaveIn(confirmed=[], note=note), user, db)
+            if isinstance(res, JSONResponse):
+                db.rollback()
+                try:
+                    detail = json.loads(res.body.decode('utf-8')).get('detail') or 'Needs individual confirmation'
+                except Exception:
+                    detail = 'Needs individual confirmation'
+                skipped.append({'ticket_id': tid, 'reason': detail})
+                continue
+            approved.append({
+                'ticket_id': tid,
+                'committed_records': res.get('committed_records', []) if isinstance(res, dict) else [],
+            })
+        except HTTPException as ex:
+            db.rollback()
+            skipped.append({'ticket_id': tid, 'reason': str(ex.detail)})
+
+    return {
+        'approved': approved,
+        'skipped': skipped,
+        'approved_count': len(approved),
+        'skipped_count': len(skipped),
+    }
+
+
 @app.post('/api/tickets/{ticket_id}/approve-and-save')
 def approve_and_save(ticket_id:int,v:ApproveSaveIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     from .intake_documents import evidence_operation
@@ -3368,7 +3571,7 @@ def _waiting_ticket_filter():
 
 
 @app.get('/api/tickets')
-def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,status:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     from .tickets import visible_ticket_query
 
     if not 1<=limit<=200 or offset<0:raise HTTPException(422,'Invalid ticket page')
@@ -3378,6 +3581,18 @@ def tickets_list(limit:int=100,offset:int=0,waiting:bool=False,user:User=Depends
     has_items=select(ApprovalTicketItem.id).where(ApprovalTicketItem.ticket_id==ApprovalTicket.id).exists()
     has_inbox=select(NewTypeInbox.id).where(NewTypeInbox.ticket_id==ApprovalTicket.id).exists()
     stmt=stmt.where(_waiting_ticket_filter() if waiting else has_items | has_inbox)
+    if status:
+        st = status.strip().lower()
+        if st == 'approved':
+            stmt = stmt.where(ApprovalTicket.status == 'committed')
+        elif st == 'rejected':
+            has_rejected_item = select(ApprovalTicketItem.id).where(
+                ApprovalTicketItem.ticket_id == ApprovalTicket.id,
+                ApprovalTicketItem.status == 'rejected',
+            ).exists()
+            stmt = stmt.where(ApprovalTicket.status.in_(('rejected', 'reversed')) | has_rejected_item)
+        elif st == 'pending':
+            stmt = stmt.where(_waiting_ticket_filter())
     tickets=db.scalars(stmt.limit(limit).offset(offset)).all()
     ids=[t.id for t in tickets];by_ticket={i:[]for i in ids}
     if ids:

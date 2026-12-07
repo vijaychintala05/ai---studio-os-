@@ -72,3 +72,68 @@ def test_request_changes_feedback(admin, browser, width):
         box = feedback.bounding_box()
         assert box and 0 <= box['x'] and box['x'] + box['width'] <= width + 1
         assert not staff.get(f'/api/tasks/{other}').json()['review_history']
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_task_resubmission_shows_only_explicit_current_evidence(admin, browser, width):
+    architect = 'fictional.evidence.architect'
+    user_id = add_user(admin, architect, 'architect')
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Design Studio'}).json()['id']
+    assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': [user_id]}).is_success
+    title = 'Fictional revised drawing'
+    task = approved_form(admin, 'post', '/api/tasks', {
+        'project_id': project, 'title': title, 'assignee': architect,
+        'review_requirement': 'internal', 'reviewer': 'Studio Admin',
+    }).json()['id']
+
+    def approve(response):
+        assert response.ok, response.text()
+        ticket = response.json()['ticket_id']
+        assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').is_success
+        return ticket
+
+    def drawer(screen):
+        screen.open_view('tasks')
+        screen.page.get_by_text(title, exact=True).first.tap()
+        return screen.page.locator('#senseDrawer')
+
+    def send(screen, detail):
+        with screen.page.expect_response(lambda res: res.url.endswith(f'/tasks/{task}/submit-review')) as sent:
+            detail.get_by_role('button', name='Submit for review').tap()
+        return sent.value
+
+    phone = dict(viewport={'width': width, 'height': 800}, has_touch=True, is_mobile=True, service_workers='block')
+    r1 = 'https://example.test/fictional-drawing-r1'
+    r2 = 'https://example.test/fictional-drawing-r2'
+    with client_for(architect) as staff, browser.new_context(**phone) as sc, browser.new_context(**phone) as rc:
+        worker = Screen(sc, staff)
+        details = drawer(worker)
+        details.get_by_placeholder('Paste evidence link', exact=False).fill(r1)
+        approve(send(worker, details))
+        reviewer = Screen(rc, admin)
+        rev = drawer(reviewer)
+        region = rev.get_by_role('region', name='Evidence for this submission')
+        expect(region.get_by_role('link', name=r1)).to_be_visible()
+        rev.get_by_role('button', name='Request changes').tap()
+        dialog = reviewer.page.locator('#actionDialog[open]')
+        dialog.get_by_role('textbox').fill('Fictional: adjust stair width')
+        with reviewer.page.expect_response(lambda res: res.url.endswith(f'/tasks/{task}/review-decision')) as sent:
+            dialog.get_by_role('button', name='Request changes').tap()
+        approve(sent.value)
+
+        worker.page.reload()
+        details = drawer(worker)
+        expect(details.get_by_text('Fictional: adjust stair width', exact=True)).to_be_visible()
+        no_evidence = send(worker, details)
+        assert no_evidence.status == 400 and 'evidence' in no_evidence.text().lower()
+        details.get_by_placeholder('Paste evidence link', exact=False).fill(r2)
+        ticket = approve(send(worker, details))
+        stored = admin.get(f'/api/tickets/{ticket}').json()['items'][0]['after']
+        assert [row['url'] for row in stored['review_history'][-1]['evidence']['links']] == [r2]
+        assert {row['url'] for row in stored['links']} == {r1, r2}
+
+        reviewer.page.reload()
+        rev = drawer(reviewer)
+        region = rev.get_by_role('region', name='Evidence for this submission')
+        expect(region.get_by_role('link', name=r2)).to_be_visible()
+        expect(region.get_by_role('link', name=r1)).to_have_count(0)
