@@ -29,7 +29,7 @@ function twMyPanels() {
     gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"') + gkInput('Note (optional)', 'note', 'maxlength="1000"'), 'Save time entry');
   let list = gkWait(mine);
   if (Array.isArray(mine)) {
-    list = gkTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft').map(e => [esc(e.work_date),
+    list = gkStackTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft').map(e => [esc(e.work_date),
       e.task_id ? `Task ${Number(e.task_id)}` : esc(e.activity), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">Sent back: ${esc(e.decision_reason)}</small>` : ''),
       `${gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`)} ${gkButton('edit', 'Change time', `data-id="${Number(e.id)}"`)}`]),
     'Nothing is waiting to be submitted.');
@@ -38,7 +38,7 @@ function twMyPanels() {
     gkSelect('Kind', 'kind', TW_LEAVE, 'leave') + gkInput('Note (optional)', 'note', 'maxlength="300"'), 'Draft leave');
   let leave = gkWait(cal);
   if (cal && cal.leave) {
-    leave = gkTable(['From', 'To', 'Kind', ''], cal.leave.filter(l => l.user_id === state.user.id).map(l => [esc(l.start_date), esc(l.end_date), esc(l.kind),
+    leave = gkStackTable(['From', 'To', 'Kind', ''], cal.leave.filter(l => l.user_id === state.user.id).map(l => [esc(l.start_date), esc(l.end_date), esc(l.kind),
       gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}"`)]), 'No leave recorded.');
   }
   const estimate = ['admin', 'manager', 'architect'].includes(state.user?.role) && tasks.length
@@ -103,7 +103,7 @@ function twSheetsView() {
   const rows = gkGet('tw:submitted', () => api('/api/time/entries?status=submitted'));
   let list = gkWait(rows);
   if (Array.isArray(rows)) {
-    list = gkTable(['Person', 'Date', 'On', 'Time', 'Note', ''], rows.map(e => [esc(twPerson(e.user_id)), esc(e.work_date),
+    list = gkStackTable(['Person', 'Date', 'On', 'Time', 'Note', ''], rows.map(e => [esc(twPerson(e.user_id)), esc(e.work_date),
       e.task_id ? `Task ${Number(e.task_id)}` : esc(e.activity), esc(twMins(e.minutes)), esc(e.note || ''),
       e.user_id === state.user.id ? '<span class="muted">Your own time</span>'
         : `${gkButton('approve', 'Approve', `data-id="${Number(e.id)}"`, true)} ${gkButton('back', 'Send back', `data-id="${Number(e.id)}"`)} ${gkButton('reject', 'Reject', `data-id="${Number(e.id)}"`)}`]),
@@ -145,14 +145,14 @@ function twSettingsView() {
   }
   let holidays = gkWait(cal);
   if (cal && cal.holidays) {
-    holidays = gkTable(['Date', 'Holiday', ''], cal.holidays.map(h => [esc(h.date), esc(h.name), isAdmin() ? gkButton('unholiday', 'Remove', `data-id="${Number(h.id)}"`) : '']), 'No holidays recorded.') +
+    holidays = gkStackTable(['Date', 'Holiday', ''], cal.holidays.map(h => [esc(h.date), esc(h.name), isAdmin() ? gkButton('unholiday', 'Remove', `data-id="${Number(h.id)}"`) : '']), 'No holidays recorded.') +
       (isAdmin() ? gkForm('holiday', gkInput('Date', 'date', 'required', 'date') + gkInput('Name', 'name', 'required maxlength="120"'), 'Draft holiday') : '');
   }
   const rates = gkGet('tw:rates', () => api('/api/time/rates'));
   const people = (state.users || []).filter(u => u.active !== false);
   let rateList = gkWait(rates);
   if (Array.isArray(rates)) {
-    rateList = gkTable(['Person', 'Per hour', 'From'], rates.map(r => [esc(twPerson(r.user_id)), esc(gkRs(r.rate_paise_per_hour)), esc(r.effective_from)]), 'No cost rate recorded.') +
+    rateList = gkStackTable(['Person', 'Per hour', 'From'], rates.map(r => [esc(twPerson(r.user_id)), esc(gkRs(r.rate_paise_per_hour)), esc(r.effective_from)]), 'No cost rate recorded.') +
       (people.length ? gkForm('rate', gkSelect('Person', 'user_id', people.map(u => [u.id, u.display_name]), people[0].id) +
         gkInput('Cost per hour (₹)', 'rupees', 'required inputmode="decimal"') + gkInput('Applies from', 'effective_from', 'required', 'date'), 'Draft rate') : '');
   }

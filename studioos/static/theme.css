@@ -110,3 +110,16 @@ html{scrollbar-gutter:stable}
 .cx-more{border:var(--line-width) solid var(--line);border-radius:var(--radius-control);padding:var(--space-2) var(--space-3);margin-top:var(--space-2)}
 .cx-more>summary{cursor:pointer;color:var(--link);font-weight:600;min-height:44px;display:flex;align-items:center}
 .cx-f-label .req-star{margin-left:2px}
+
+/* Phone audit F19/F20: below 480 px a stacked time table shows each row as a card, one labelled line per value. */
+@media (max-width:480px){
+  .w-table-stack{display:block}
+  .w-table-stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .w-table-stack tbody,.w-table-stack tr{display:block}
+  .w-table-stack tr{padding:8px 10px;border-bottom:var(--line-width) solid var(--line)}
+  .w-table-stack td{display:flex;gap:10px;justify-content:space-between;align-items:baseline;border:0;padding:3px 0;overflow-wrap:normal;white-space:normal}
+  .w-table-stack td::before{content:attr(data-label);flex:0 0 5.5em;color:var(--muted);font-size:12px}
+  .w-table-stack td:not([data-label])::before{content:none}
+  .w-table-stack td:not([data-label]){justify-content:flex-start;flex-wrap:wrap;padding-top:8px}
+  .w-table-stack td .btn{min-height:40px}
+}
