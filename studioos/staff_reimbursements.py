@@ -72,7 +72,7 @@ def amount_owed(db, user_id):
 
 
 def my_claims_history(db, user_id):
-    """Return pending, rejected, and paid personal-expense claims for one user (read-only)."""
+    """Return pending, returned, rejected, and paid personal-expense claims for one user (read-only)."""
     from .db import ApprovalTicket, ApprovalTicketItem
 
     pending, rejected = [], []
@@ -81,7 +81,7 @@ def my_claims_history(db, user_id):
         .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
         .where(
             ApprovalTicket.submitter_id == user_id,
-            ApprovalTicketItem.status.in_(('pending', 'rejected')),
+            ApprovalTicketItem.status.in_(('pending', 'returned', 'rejected')),
             ApprovalTicketItem.item_type == 'finance_expense',
         )
         .order_by(ApprovalTicket.id.desc())
@@ -100,7 +100,7 @@ def my_claims_history(db, user_id):
         }
         if item.status == 'pending' and len(pending) < 20:
             pending.append(entry)
-        elif item.status == 'rejected' and len(rejected) < 20:
+        elif item.status in ('returned', 'rejected') and len(rejected) < 20:
             entry['reason'] = str(item.review_note or '')
             rejected.append(entry)
 
@@ -121,7 +121,7 @@ def my_claims_history(db, user_id):
             'id': reimb.id,
             'date': exp.date,
             'payment_date': reimb.payment_date,
-            'amount_paise': reimb.amount_paise,
+            'amount_paise': exp.amount_paise,
             'note': exp.note,
             'status': 'paid',
         }
