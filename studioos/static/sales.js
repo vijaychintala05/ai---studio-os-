@@ -34,6 +34,9 @@ function salesFormCompany(book, form) {
 const salesName = (rows, id) => rows.find(row => row.id === id)?.name || '—';
 const salesButton = (action, text, id = null, primary = false) =>
   `<button type="button" class="btn btn-${primary ? 'primary' : 'secondary'}" data-sales-action="${action}"${id === null ? '' : ` data-id="${Number(id)}"`}>${esc(text)}</button>`;
+// A new invoice, quote or credit note can be started from any tab. The button for the open tab is the main one.
+const salesCreateButtons = tab => [['invoice', 'New tax invoice', 'invoices'], ['quote', 'New quote', 'quotes'], ['credit', 'New credit note', 'credits']]
+  .map(([action, text, own]) => salesButton(action, text, null, tab === own)).join('\n    ');
 const salesSelect = (name, label, choices, required = true, disabled = false) =>
   `<div class="field"><label for="sales-field-${name}">${esc(label)}</label>
     <select class="form-input" id="sales-field-${name}" name="${name}"${required ? ' required' : ''}${disabled ? ' disabled' : ''}>${choices}</select></div>`;
@@ -213,8 +216,8 @@ function salesRegister(book) {
     <button type="button" class="btn btn-secondary" data-sales-action="quotes" aria-pressed="${book.tab === 'quotes'}">Quotes</button>
     <button type="button" class="btn btn-secondary" data-sales-action="invoices" aria-pressed="${book.tab === 'invoices'}">Invoices</button>
     <button type="button" class="btn btn-secondary" data-sales-action="credits" aria-pressed="${book.tab === 'credits'}">Credit notes</button>
-    ${salesButton(book.tab === 'quotes' ? 'quote' : book.tab === 'credits' ? 'credit' : 'invoice', book.tab === 'quotes' ? 'New quote' : book.tab === 'credits' ? 'New credit note' : 'New tax invoice', null, true)}
-    ${book.tab !== 'credits' ? salesButton('credit', 'Credit note') : ''}</div>`;
+    ${salesCreateButtons(book.tab)}
+    </div>`;
   const filterChoices = book.tab === 'quotes'
     ? [['all', 'All'], ['draft', 'Draft'], ['accepted', 'Accepted'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
     : book.tab === 'credits'
@@ -261,7 +264,8 @@ function salesView(view) {
   const titleHtml = head(title, '');
   if (book.error) return titleHtml + salesPanel('Could not load', `<p role="alert">${esc(book.error)}</p>` + salesButton('retry', 'Try again'));
   if (!book.loaded) return titleHtml + '<div class="loading" role="status">Loading…</div>';
-  if (!book.companyId) return titleHtml + salesPanel('No company set up', '<p>Set up a company in Books to continue.</p>');
+  if (!book.companyId) return titleHtml + salesPanel('No company set up', '<p>Set up your company in Books before you can create an invoice.</p>' +
+    '<button type="button" class="btn btn-primary" data-sales-action="company-setup">Set up company</button>');
   const companyPicker = salesSelect('sales_company', 'Company', salesOptions(book.options.companies, book.companyId));
   const content = view === 'sales' ? salesRegister(book) :
     `<div class="row-actions section-gap">${salesButton('receipt', 'Record client payment', null, true)}
@@ -770,6 +774,10 @@ document.addEventListener('click', event => {
       form.querySelector('[data-sales-action="add-line"]').focus();
     }
     salesPreview(form, book);
+    return;
+  }
+  if (action === 'company-setup') {
+    if (typeof openBooksCompanySetup === 'function') openBooksCompanySetup();
     return;
   }
   if (action === 'retry') {
