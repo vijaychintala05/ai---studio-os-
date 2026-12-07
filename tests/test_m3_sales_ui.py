@@ -77,3 +77,10 @@ def test_invoice_from_quote_requires_approved_acceptance_and_matching_links(admi
     retried = write(admin, 'post', '/api/sales/invoices', {**invoice, 'request_key': 'fictional-m3-ui-convert'})
     assert retried.status_code == 200 and retried.json()['ticket_id'] == submitted.json()['ticket_id']
     assert admin.get('/api/sales/invoices').json()['invoices'] == []
+
+
+def test_unpaid_invoice_register():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(['node', '--test', Path(__file__).with_name('check_unpaid_invoices.cjs')], check=True)
