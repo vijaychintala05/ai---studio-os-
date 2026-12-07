@@ -202,6 +202,11 @@ function navMeSections(role, menu) {
 const NAV_RAIL_KEY = 'studioos-menu-narrow';
 
 function navRole() { return state.user && state.user.role; }
+// What is waiting for this person across Inbox: change requests plus money approvals. Read by the sidebar, the phone tab and the tabs.
+function navInboxWaiting() {
+  const c = state.inboxCounts || {};
+  return (Number(c.tickets) || 0) + (Number(c.approvals) || 0);
+}
 function navMenu() { return typeof ROLE_MENU !== 'undefined' ? ROLE_MENU[navRole()] : undefined; }
 
 // True when the signed-in person may open this screen (used by other screens for shortcuts).
@@ -224,6 +229,9 @@ function navFillIcons() {
   const collapse = document.querySelector('#navCollapse .nav-icon');
   if (collapse && !collapse.firstChild) collapse.innerHTML = icon('chevron', 24);
   const a = document.querySelector('.ask-icon'); if (a && !a.firstChild) a.innerHTML = icon('capture', 16);
+  // the account menu's theme buttons use the same icon set as the Me page (no Unicode glyphs)
+  const themeIcons = {light: 'sun', dark: 'moon', sunlight: 'contrast'};
+  document.querySelectorAll('#userMenuPanel [data-theme-set]').forEach(b => { if (!b.firstChild) b.innerHTML = icon(themeIcons[b.dataset.themeSet], 20); });
 }
 
 function navRefresh() {
@@ -248,17 +256,25 @@ function navRefresh() {
   const account = document.querySelector('.foot-user');
   if (account) { account.classList.toggle('active', state.view === 'account'); if (state.view === 'account') account.setAttribute('aria-current', 'page'); else account.removeAttribute('aria-current'); }
 
+  // The one count of things waiting for this person: change requests plus money approvals (the badge, the phone tab and the tabs all read it).
+  const requests = state.workQueue?.waiting_tickets || 0;
+  const money = isApprover() ? (state.approvals?.costs?.length || 0) + (state.approvals?.payments?.length || 0) : 0;
+  state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
+  const waiting = navInboxWaiting();
   const badge = document.getElementById('approvalBadge');
-  if (badge) {
-    const requests = state.workQueue?.waiting_tickets || 0;
-    const money = isApprover() ? (state.approvals?.costs?.length || 0) + (state.approvals?.payments?.length || 0) : 0;
-    badge.textContent = String(requests); badge.hidden = !requests;
-    badge.setAttribute('aria-label', requests + ' change requests waiting');
-    state.inboxCounts = {...(state.inboxCounts || {}), tickets: requests, approvals: money, parked: state.workQueue?.parked || 0};
+  if (badge) { badge.textContent = String(waiting); badge.hidden = !waiting; }
+  const inboxBtn = nav.querySelector('[data-section="inbox"]');
+  if (inboxBtn) {
     // Opening Inbox lands where something is waiting: money approvals when no change request needs this person
-    const inboxBtn = nav.querySelector('[data-section="inbox"]');
-    if (inboxBtn) inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';
+    inboxBtn.dataset.view = !requests && money ? 'approvals' : 'tickets';
+    inboxBtn.setAttribute('aria-label', waiting ? `Inbox, ${waiting} waiting` : 'Inbox');
   }
+  // Settings shows a "!" when the System check has failed (admins only). The button's name says so, since a badge span cannot be announced.
+  const needsAttention = isAdmin() && state.safety?.overall === 'fail';
+  const safety = document.getElementById('safetyBadge');
+  if (safety) { safety.hidden = !needsAttention; safety.title = 'Something needs attention. Open Settings, then System check.'; }
+  const settingsBtn = nav.querySelector('[data-section="settings"]');
+  if (settingsBtn) settingsBtn.setAttribute('aria-label', needsAttention ? 'Settings, needs attention' : 'Settings');
 
   // the trail in the top bar: Section › Screen (the screen name is written by each screen's own code)
   const sec = NAV_SECTIONS.find(s => s.id === active);
@@ -318,12 +334,6 @@ function navRefresh() {
   }
 }
 
-const _navRender = render;
-render = function () {
-  _navRender();
-  navRefresh();
-};
-
 /* The Me page (the phone's last tab): who you are, the colour theme, and every screen you may open, by place. */
 function navMeView() {
   const u = state.user || {};
@@ -340,21 +350,14 @@ function navMeView() {
     `<button type="button" class="btn btn-secondary" data-nav="signout">Sign out</button></div></section>` + sections;
 }
 
-const _navRenderBase = render;
-render = function () {
-  if (state.view === 'me' && state.user) {
-    document.body.classList.remove('chat-mode');
-    updateIdentity();
-    $('mainContent').innerHTML = navMeView();
-    $('breadcrumb').textContent = 'Me';
-    navRefresh();
-    if (typeof shellRefresh === 'function') shellRefresh();
-    ovChrome();
-    outboxPaint();
-    return;
-  }
-  _navRenderBase();
-};
+function navPaintMe() {
+  document.body.classList.remove('chat-mode');
+  updateIdentity();
+  $('mainContent').innerHTML = navMeView();
+  $('breadcrumb').textContent = 'Me';
+  ovChrome();
+  outboxPaint();
+}
 
 /* The account menu in the top bar: name, colour theme, My account and Sign out (this replaced three theme buttons and Sign out on the bar). */
 function navUserMenuClose(focusButton) {
@@ -434,12 +437,17 @@ document.addEventListener('click', e => {
   switchView(row.dataset.goView);
 });
 
-const renderScreen = render;
+/* The one render wrapper for the shell. Every screen module has wrapped render before this file loads, so the page
+   is drawn once here, and then the menu, the phone tabs and the trail are refreshed once (they used to run 3 to 4 times). */
+const navRenderPage = render;
 render = function () {
   if (state.mustSetup2fa) state.view = 'account';
-  renderScreen();
+  if (state.view === 'me' && state.user) navPaintMe(); else navRenderPage();
   addTableSearch();
   if (state.user && !$('refreshBanner') && state.refreshFailed?.length && state.view !== 'assistant') {
     $('mainContent').insertAdjacentHTML('afterbegin', refreshBanner());
   }
+  markCurrentNavigation();
+  navRefresh();
+  shellRefresh();
 };

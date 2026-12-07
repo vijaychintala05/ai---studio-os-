@@ -546,7 +546,6 @@ function updateIdentity(){
  $('sampleBadge').hidden=!state.settings?.sample_data;
  const env=state.settings?.environment||'development';
  $('envLabel').dataset.env=env;document.body.dataset.env=env;$('envText').textContent=({production:'LIVE DATA',test:'TEST COPY · NOT LIVE',development:'DEVELOPMENT'})[env]||'DEVELOPMENT';
- $('safetyBadge').hidden=!(isAdmin()&&state.safety&&state.safety.overall==='fail');$('safetyBadge').title='Something needs attention. Open Settings, then System check.';$('safetyBadge').setAttribute('aria-label','Needs attention: open System check');
  const fin=hasFinance(),approver=isApprover(),admin=isAdmin();
  document.querySelectorAll('.finance-only').forEach(x=>x.classList.toggle('allowed',fin));
  document.querySelectorAll('.approver-only').forEach(x=>x.classList.toggle('allowed',approver));
@@ -557,7 +556,6 @@ function updateIdentity(){
  const footAvatar=document.querySelector('.foot-user .avatar');
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
  applyRoleMenu();
- $('approvalBadge').textContent=(state.approvals?.costs?.length||0)+(state.approvals?.payments?.length||0);
 }
 function signedIn(r){state.user=r.user;state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
 async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
