@@ -62,8 +62,10 @@ def offline_parse(message, projects, parties=None, costs=None, budget_lines=None
         return {"intent":"query_budget","data":{"project":project}}
     if re.search(r"(?:what approvals|pending approvals|approvals waiting|waiting for approval)", low):
         return {"intent":"query_approvals","data":{}}
-    if re.search(r"(?:which tasks|show tasks|pending tasks|overdue tasks|list tasks)", low):
-        return {"intent":"query_tasks","data":{"project":project}}
+    if re.search(r"(?:which tasks|show tasks|pending tasks|overdue tasks|list tasks|tasks assigned to)", low):
+        am = re.search(r"\bassigned\s+to\s+([A-Za-z][A-Za-z0-9 ._-]{1,60}?)(?:\s+(?:on|for|in)\b|[?.!,]|$)", s, re.I)
+        assignee = am.group(1).strip() if am else ""
+        return {"intent":"query_tasks","data":{"project":project,"assignee":assignee}}
     if re.search(r"(?:overview|dashboard|status of all|firm status|company status)", low):
         return {"intent":"query_summary","data":{}}
     if re.search(r"(?:suggest a new field|add a field|new database field|track a new field)", low):

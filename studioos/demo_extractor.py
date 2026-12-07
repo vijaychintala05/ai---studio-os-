@@ -29,7 +29,7 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
     vendors=[x['name'] for x in parties if x.get('kind')=='vendor']
     vendor=next((v for v in sorted(vendors,key=len,reverse=True) if v.casefold() in l),None)
     if vendor is None:
-        vendor=next((v for v in vendors if v.casefold().split(' ')[0]+' '+v.casefold().split(' ')[1] in l),None)
+        vendor=next((v for v in vendors if len(v.split(' '))>=2 and v.casefold().split(' ')[0]+' '+v.casefold().split(' ')[1] in l),None)
     def amount():
         explicit=detect_money(s)
         if explicit is not None:return explicit
@@ -58,13 +58,13 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
         return result('unknown',{},flags_=['approval_policy_cannot_be_changed_by_chat'])
     if re.search(r'\b(reverse|undo)\s+(?:the\s+)?ticket\b',l):
         return result('unknown',{},questions=['Reverse tickets through the authenticated Admin action, not chat'])
-    if 'new client' in l and not re.search(r'\bpersonal\s+task\b|\bnon[\s\-]?project\s+task\b', l):
-        namem=re.search(r'new client\s+([^,]+)',s,re.I)
-        return result('create_client',{'name':namem.group(1).strip() if namem else '', 'phone':phone or ''},questions=['correct_phone_number'] if phone and len(phone)!=10 else [])
-    if 'new vendor' in l:
-        namem=re.search(r'new vendor\s*:\s*([^,]+)',s,re.I)
+    if ('new client' in l or re.search(r'\b(?:create|add)\s+(?:a\s+)?client\b', l)) and not re.search(r'\bpersonal\s+task\b|\bnon[\s\-]?project\s+task\b', l):
+        namem=re.search(r'(?:new\s+client|client)\s*(?::|\s+named|\s+called)?\s+(.+?)(?=\s+(?:with\s+phone|with\s+mobile|phone|mobile|email|gstin|state|in\s+state)\b|,|$)',s,re.I)
+        return result('create_client',{'name':namem.group(1).strip(' .') if namem else '', 'phone':phone or ''},questions=['correct_phone_number'] if phone and len(phone)!=10 else [])
+    if 'new vendor' in l or re.search(r'\b(?:create|add)\s+(?:a\s+)?(?:vendor|supplier)\b', l):
+        namem=re.search(r'(?:new\s+vendor|vendor|supplier)\s*(?::|\s+named|\s+called)?\s+(.+?)(?=\s+(?:with\s+phone|with\s+mobile|phone|mobile|email|gstin|for\s+trade|trade)\b|,|$)',s,re.I)
         trade='glass / shower partitions' if 'shower partition' in l else ''
-        return result('create_vendor',{'name':namem.group(1).strip() if namem else '', 'phone':phone or '', 'trade':trade,'gstin':''},flags_=['gstin_missing'] if 'gstin pending' in l else [])
+        return result('create_vendor',{'name':namem.group(1).strip(' .') if namem else '', 'phone':phone or '', 'trade':trade,'gstin':''},flags_=['gstin_missing'] if 'gstin pending' in l else [])
     if 'gstin' in l and ('note' in l or 'set' in l):
         gm=re.search(r'(\d{2}[A-Z0-9]{13})\b',s)
         if vendor and gm:
@@ -72,7 +72,7 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             return result('update_vendor',{'id':vv.get('id'),'name':vendor,'gstin':gm.group(1)})
     if 'new project' in l or re.search(r'^(?:create|start|add)\s+(?:a\s+)?project',l):
         client='';name='';location='';start=''
-        if re.search(r'project\s+for\s+(?:client\s+)?',l):
+        if re.search(r'project\s+for\s+(?:client\s+)?',l) and not re.search(r'project\s+(?:called|named)\s+',l):
             mm=re.search(r'project\s+for\s+(?:client\s+)?([^,]+)',s,re.I)
             client=(mm.group(1).split('phone')[0].strip() if mm else '')
             qs=['project_name','location']
@@ -81,12 +81,12 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             elif any(v.get('kind')=='client' and v.get('name','').casefold().startswith('pras') for v in parties):
                 qs.append('is_this_Prasad_or_a_new_client')
         else:
-            mm=re.search(r'(?:new project\s*:\s*|(?:create|start|add)\s+(?:a\s+)?project\s+(?:called\s+|named\s+)?)(.+?)(?=\s+(?:with|in|for client|starts)\b|,|$)',s,re.I)
-            name=mm.group(1).strip() if mm else ''
-            cm=re.search(r'client\s+is\s+([\w .-]+)',s,re.I)
+            mm=re.search(r'(?:new project\s*:\s*|(?:create|start|add)\s+(?:a\s+)?(?:new\s+)?project\s+(?:called\s+|named\s+)?)(.+?)(?=\s+(?:with|in|for\s+client|for|starts)\b|,|$)',s,re.I)
+            name=mm.group(1).strip(' .') if mm else ''
+            cm=re.search(r'(?:client\s+is|for\s+client|for)\s+([A-Za-z0-9][\w .&-]+?)(?=\s+(?:in|with|starts|budget)\b|,|$)',s,re.I)
             if cm:client=cm.group(1).strip().rstrip('.')
-            locationm=re.search(r'\bin\s+([A-Za-z][\w ]+?)\s*,',s,re.I)
-            if locationm:location=locationm.group(1).strip()
+            locationm=re.search(r'\bin\s+([A-Za-z][\w ]+?)(?:\s*,|\s+with\b|\s+budget\b|$)',s,re.I)
+            if locationm:location=locationm.group(1).strip(' .')
             if '1 december' in l:start=f'{d.year}-12-01'
             qs=['handover_date'] if name and location else []
         out={'name':name,'client':client,'amount_paise':amt or 0,'client_phone':phone or '', 'location':location,'start_date':start}
@@ -184,18 +184,18 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             {'intent':'record_cost','data':{'project':project,'kind':'expense','title':'tiles','amount_paise':a2,'vendor':vendor or ''}},
             {'intent':'create_task','data':{'project':project,'title':'Electrician site visit','assignee':'Ravi Electricals','due_date':(d+timedelta(days=(0-d.weekday())%7 or 7)).isoformat()}}],
             questions=['payment_modes','confirm_electrician_is_ravi'])
-    if re.search(r'\b(?:ask|assign|create\s+(?:personal\s+)?task|add\s+(?:personal\s+)?task|personal\s+task)\b|\btask\s*:',l):
+    if re.search(r'\b(?:ask|assign|create\s+(?:a\s+)?(?:personal\s+)?task|add\s+(?:a\s+)?(?:personal\s+)?task|personal\s+task)\b|\btask\s*:',l):
         is_personal = bool(re.search(r'\bpersonal\s+task\b|\bnon[\s\-]?project\s+task\b', l))
         work=s
         if project and not is_personal:work=re.sub(r'\b(?:at|for|in|on)\s+'+re.escape(project)+r'\b',' ',work,flags=re.I)
-        am=re.search(r'\b(?:assigned\s+to|assignee\s*:)\s*(.+?)(?=[,;]|\s+(?:due|by|start(?:s|ing)?)\b|$)',work,re.I)
+        am=re.search(r'\b(?:assign(?:ed)?\s+(?:it\s+)?to|assignee\s*:)\s*(.+?)(?=[,;]|\s+(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due|by|start(?:s|ing)?)\b|$)',work,re.I)
         assignee=am.group(1).strip()if am else ''
         if am:work=work[:am.start()]+' '+work[am.end():]
         from .graph_core import find_date
-        sm=re.search(r'\bstart(?:s|ing|\s+date)?\s*:?[ ]*(.+?)(?=[,;]|\s+(?:due|by)\b|$)',work,re.I)
+        sm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?start(?:s|ing|\s+date)?\s*(?::|to)?[ ]*(.+?)(?=[,;]|\s+(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due|by)\b|$)',work,re.I)
         start_d=find_date(sm.group(1),d)[0]if sm else None
         if sm and start_d:work=work[:sm.start()]+' '+work[sm.end():]
-        dm=re.search(r'\b(?:due|by)\s*:?[ ]*(.+?)(?=[,;]|$)',work,re.I)
+        dm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due(?:\s+date)?|by)\s*(?::|to)?[ ]*(.+?)(?=[,;]|$)',work,re.I)
         due=find_date(dm.group(1),d)[0]if dm else None
         if dm:work=work[:dm.start()]+' '+work[dm.end():]
         ask=re.match(r'^ask\s+(.+?)\s+to\s+',work,re.I)
@@ -204,7 +204,7 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
             matches=[v for v in vendors if v.casefold()==name.casefold()or v.casefold().startswith(name.casefold()+' ')]
             assignee=assignee or (matches[0]if len(matches)==1 else name)
             work=work[ask.end():]
-        title=re.sub(r'^(?:please\s+)?(?:create\s+(?:personal\s+)?task|add\s+(?:personal\s+)?task|personal\s+task|assign|task\s*:|to do|todo)\s*[:\-]?\s*','',work,flags=re.I)
+        title=re.sub(r'^(?:please\s+)?(?:create\s+(?:a\s+)?(?:personal\s+)?task|add\s+(?:a\s+)?(?:personal\s+)?task|personal\s+task|assign|task\s*:|to do|todo)\s*(?:titled|called|named)?\s*[:\-]?\s*','',work,flags=re.I)
         # Extract optional priority, task_type, and #tags from chat wording
         pm = re.search(r'\bpriority\s*:?\s*(low|medium|high|critical|urgent)\b', title, re.I)
         prio = pm.group(1).capitalize() if pm else ''

@@ -149,8 +149,9 @@ function wmMilestonesTab() {
     </tr>`).join('');
   const cRows = (state.wm.capacity || []).map(c => `
     <tr>
-      <td><strong>${esc(c.name)}</strong> <span class="muted">(${esc(c.role)})</span></td>
+      <td><button type="button" class="link-btn" data-wm-person-tasks="${esc(c.name)}"><strong>${esc(c.name)}</strong></button> <span class="muted">(${esc(c.role)})</span></td>
       <td>${Number(c.open_tasks)}</td>
+      <td>${Number(c.completed_tasks || 0)}</td>
       <td>${Number(c.overdue_tasks)}</td>
       <td>${c.overloaded ? '<span class="badge">Overloaded</span>' : 'Balanced'}</td>
     </tr>`).join('');
@@ -178,9 +179,9 @@ function wmMilestonesTab() {
       </div>
     </section>
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Team Capacity Board</h2></div>
+      <div class="panel-head"><h2>Team Capacity Board</h2><span class="muted">Click a person to see their tasks</span></div>
       <div class="panel-body">
-        <div class="w-table-wrap"><table class="w-table"><thead><tr><th>Person</th><th>Open tasks</th><th>Overdue</th><th>Load</th></tr></thead><tbody>${cRows}</tbody></table></div>
+        <div class="w-table-wrap"><table class="w-table"><thead><tr><th>Person</th><th>Open tasks</th><th>Completed</th><th>Overdue</th><th>Load</th></tr></thead><tbody>${cRows}</tbody></table></div>
       </div>
     </section>`;
 }
@@ -441,4 +442,15 @@ document.addEventListener('submit', async e => {
       wmLoadAll();
     } catch (err) { notify(err.message, true); }
   }
+});
+
+document.addEventListener('click', e => {
+  const personBtn = e.target.closest && e.target.closest('[data-wm-person-tasks]');
+  if (!personBtn) return;
+  const person = personBtn.dataset.wmPersonTasks || '';
+  if (typeof tpViewPrefs !== 'undefined' && tpViewPrefs.filters?.global) {
+    tpViewPrefs.filters.global.assignee = person || 'all';
+    tpViewPrefs.filters.global.mine = false;
+  }
+  switchView('tasks');
 });

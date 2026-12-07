@@ -230,9 +230,23 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
     projects = contact_projects(db, party.id, allowed, amounts=amounts)
     if allowed is not None and not projects:
         raise HTTPException(404, 'Contact not found')
-    out = {'party': {'id': party.id, 'name': party.name, 'kind': party.kind, 'phone': party.phone, 'trade': party.trade, 'gstin': party.gstin},
+    out = {'party': {'id': party.id, 'name': party.name, 'kind': party.kind, 'phone': party.phone, 'trade': party.trade,
+                     'gstin': party.gstin, 'state_code': getattr(party, 'state_code', None), 'email': getattr(party, 'email', None),
+                     'pan': getattr(party, 'pan', None), 'gst_treatment': getattr(party, 'gst_treatment', None),
+                     'payment_terms_days': getattr(party, 'payment_terms_days', None),
+                     'default_tds_section': getattr(party, 'default_tds_section', None),
+                     'billing_address': getattr(party, 'billing_address', None),
+                     'bank_ifsc': getattr(party, 'bank_ifsc', None),
+                     'bank_masked_number': getattr(party, 'bank_masked_number', None)},
            'projects': projects, 'amounts': amounts}
     if user.role in AMOUNT_ROLES:
+        from .project_links import CLIENT_KINDS
+        if party.kind in CLIENT_KINDS:
+            try:
+                from .sales_receipts import customer_statement
+                out['client_statement'] = customer_statement(db, party.id)
+            except ValueError:
+                out['client_statement'] = None
         rows = bill_rows(db, today, supplier_id=party_id, allowed_projects=allowed)
         from .expense_images import for_record, for_records
 

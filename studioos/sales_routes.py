@@ -41,7 +41,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
     clients, vendors = [], []
     for party in db.scalars(select(Party).where(Party.deleted_at.is_(None),
             Party.kind.in_((*CLIENT_KINDS, 'vendor'))).order_by(Party.name, Party.id)):
-        state_code = (party.gstin or '')[:2]
+        state_code = (getattr(party, 'state_code', '') or '').strip() or (party.gstin or '')[:2]
         choice = {**_choice(party),
                   'state_code': state_code if len(state_code) == 2 and state_code.isascii()
                   and state_code.isdecimal() else None}
@@ -63,16 +63,25 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
         accounts = active_accounts.get(entity.id, [])
         ids = {account.id for account in accounts}
         party_accounts = {}
+        ar_fallback_rows = []
         for account in chart_rows(db, entity.id).values():
             if account['postable'] and account['party_id'] and account['kind'] in ('debtor', 'creditor'):
                 party_accounts.setdefault((account['kind'], account['party_id']), []).append(account['id'])
+            if account['postable'] and not account['party_id'] and (
+                account.get('account_type') == 'accounts_receivable' or account.get('kind') == 'debtor'
+            ):
+                ar_fallback_rows.append(account)
         policy = policies.get(entity.id)
         income = [account.id for account in accounts if account.kind == 'income']
         design = _named_account(accounts, ('income',), ('DESIGN_FEES',), ('design fees', 'design consultancy fees'))
         turnkey = _named_account(accounts, ('income',), ('TURNKEY_REVENUE',), ('turnkey revenue', 'turnkey project revenue'))
         tax_kinds = ('output_tax', 'liability')
+        receivable_default = _named_account(accounts, ('asset', 'debtor'), ('ACCOUNTS_RECEIVABLE', 'AR_CONTROL'), ('accounts receivable',))
+        if receivable_default is None and ar_fallback_rows:
+            ar_fallback_rows.sort(key=lambda a: (str(a.get('code') or ''), int(a['id'])))
+            receivable_default = ar_fallback_rows[0]['id']
         defaults = {
-            'receivable': _named_account(accounts, ('asset', 'debtor'), ('ACCOUNTS_RECEIVABLE', 'AR_CONTROL'), ('accounts receivable',)),
+            'receivable': receivable_default,
             'design_income': design,
             'turnkey_income': turnkey,
             'income': income[0] if len(income) == 1 else None,

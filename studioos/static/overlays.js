@@ -349,7 +349,11 @@ document.addEventListener('click', async e => {
     if (x.type === 'project') openProject(x.id);
     else if (x.type === 'party') openParty(x.id);
     else if (x.type === 'invoice' || x.type === 'bill') dpOpen({dataset: {dpKind: x.type, dpId: x.id, dpTitle: String(x.title).replace(/^(Invoice|Bill) /, '')}, focus() {}});
-    else {
+    else if (x.type === 'document' && x.id) {
+      window.open('/api/documents/' + Number(x.id) + '/file', '_blank', 'noopener');
+      state.ovRecord = {view: 'documents', type: 'document', id: x.id};
+      switchView('documents');
+    } else {
       const view = {document: 'documents', task: 'tasks', site_report: 'site', snag: 'project'}[x.type];
       state.ovRecord = view ? {view, type: x.type, id: x.id} : null;
       if (x.type === 'snag') openProject(x.project_id, 'snags');
