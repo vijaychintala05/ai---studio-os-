@@ -81,15 +81,16 @@ async function salesLoad(book, view) {
   }
 }
 
+const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available']);
 function salesTable(headings, rows, emptyText) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
   return `<div class="w-table-wrap"><table class="w-table">
-    <thead><tr>${headings.map(label => `<th scope="col">${esc(label)}</th>`).join('')}</tr></thead>
+    <thead><tr>${headings.map(label => `<th scope="col"${SALES_NUM_COLS.has(label) ? ' class="num"' : ''}>${esc(label)}</th>`).join('')}</tr></thead>
     <tbody>${rows.join('')}</tbody></table></div>`;
 }
 
-function salesPanel(title, content) {
-  return `<section class="panel section-gap"><div class="panel-head"><h2 class="panel-title">${esc(title)}</h2></div><div class="panel-body">${content}</div></section>`;
+function salesPanel(title, content, headExtra = '', extraClass = '') {
+  return `<section class="panel${extraClass ? ' ' + extraClass : ''} section-gap"><div class="panel-head"><h2 class="panel-title">${esc(title)}</h2>${headExtra}</div><div class="panel-body">${content}</div></section>`;
 }
 
 function salesTiles(entries) {
@@ -145,9 +146,9 @@ function salesRegisterTableHtml(book) {
       const st = salesQuoteStatus(quote, group, today);
       const actions = (quote.invoice_id
         ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(quote.invoice_id)}" data-dp-title="${esc(quote.invoice_number || 'Invoice')}">View invoice</button>`
-        : quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
-        ? salesButton('revise', 'Revise', quote.id) + ' ' + salesButton('accept', 'Mark accepted', quote.id) : '') +
-        ' ' + salesButton('clone-quote', 'Clone', quote.id);
+        : quote.accepted ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button>` : st.active
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
+        `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="clone-quote" data-id="${Number(quote.id)}">Clone</button>`;
       const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>`;
       return `<tr><th scope="row">${esc(quote.quote_number)}</th>
         <td>${esc(salesName(book.options.clients, quote.client_id))}</td>
@@ -155,7 +156,7 @@ function salesRegisterTableHtml(book) {
         <td>v${Number(quote.version)}</td><td>${esc(quote.valid_until)}</td>
         <td class="num">${esc(salesMoney(quote.total_paise))}</td>
         <td>${pill(st.label, st.tone)}</td>
-        <td>${quotePdf} ${actions}</td></tr>`;
+        <td><div class="money-row-actions">${quotePdf}${actions}</div></td></tr>`;
     });
     return salesTable(
       ['Quote', 'Client', 'Project', 'Ver.', 'Valid until', 'Total', 'Status', 'Actions'],
@@ -189,10 +190,10 @@ function salesRegisterTableHtml(book) {
       <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
-      <td><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button> <a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="cx-link">Download PDF</a></td></tr>`;
+      <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
   });
   return salesTable(
-    ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'PDF'],
+    ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'Actions'],
     rows, book.invoices.length ? 'No invoices match your search or filter.' : 'No invoices for this company yet.');
 }
 
@@ -212,20 +213,22 @@ function salesRegister(book) {
   const pendingBanner = pendingDrafts.length
     ? `<div class="notice section-gap" role="status"><strong>${pendingDrafts.length} sales draft${pendingDrafts.length === 1 ? '' : 's'} waiting for approval</strong> (${pendingDrafts.slice(0, 4).map(d => esc(d.number)).join(', ')}${pendingDrafts.length > 4 ? '…' : ''}). <button type="button" class="btn btn-secondary btn-sm" data-view="inbox">Open Inbox</button></div>`
     : '';
-  const tabs = `<div class="row-actions section-gap" aria-label="Sales register">
-    <button type="button" class="btn btn-secondary" data-sales-action="quotes" aria-pressed="${book.tab === 'quotes'}">Quotes</button>
-    <button type="button" class="btn btn-secondary" data-sales-action="invoices" aria-pressed="${book.tab === 'invoices'}">Invoices</button>
-    <button type="button" class="btn btn-secondary" data-sales-action="credits" aria-pressed="${book.tab === 'credits'}">Credit notes</button>
-    ${salesCreateButtons(book.tab)}
-    </div>`;
+  const tabs = `<div class="money-toolbar" aria-label="Sales register">
+    <div class="sense-filter-bar" role="tablist" aria-label="Register view">
+      <button type="button" class="sense-filter-pill${book.tab === 'quotes' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'quotes'}" data-sales-action="quotes" aria-pressed="${book.tab === 'quotes'}">Quotes (${book.quotes.length})</button>
+      <button type="button" class="sense-filter-pill${book.tab === 'invoices' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'invoices'}" data-sales-action="invoices" aria-pressed="${book.tab === 'invoices'}">Invoices (${book.invoices.length})</button>
+      <button type="button" class="sense-filter-pill${book.tab === 'credits' ? ' active' : ''}" role="tab" aria-selected="${book.tab === 'credits'}" data-sales-action="credits" aria-pressed="${book.tab === 'credits'}">Credit notes</button>
+    </div>
+    <div class="money-toolbar-group">${salesCreateButtons(book.tab)}</div></div>`;
   const filterChoices = book.tab === 'quotes'
     ? [['all', 'All'], ['draft', 'Draft'], ['accepted', 'Accepted'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
     : book.tab === 'credits'
     ? [['all', 'All'], ['posted', 'Posted'], ['reversed', 'Reversed']]
     : [['all', 'All'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['part_paid', 'Part-paid'], ['paid', 'Paid'], ['reversed', 'Reversed']];
   const filt = book.statusFilter || 'all';
-  const controls = `<div class="row-actions section-gap"><input class="form-input" type="search" name="sales_search" placeholder="Search by number, client, or project…" value="${esc(book.q || '')}" aria-label="Search ${book.tab}">` +
-    filterChoices.map(([k, l]) => `<button type="button" class="btn btn-secondary btn-sm" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join(' ') + `</div>`;
+  const controls = `<div class="money-filter-row"><input class="form-input money-search-input" type="search" name="sales_search" placeholder="Search by number, client, or project…" value="${esc(book.q || '')}" aria-label="Search ${book.tab}">` +
+    `<div class="sense-filter-bar" role="group" aria-label="Filter by status">` +
+    filterChoices.map(([k, l]) => `<button type="button" class="sense-filter-pill${filt === k ? ' active' : ''}" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join('') + `</div></div>`;
   const panelTitle = book.tab === 'quotes' ? 'Quotes' : book.tab === 'credits' ? 'Credit notes' : 'Invoices';
   return stats + pendingBanner + tabs + salesPanel(panelTitle, controls + `<div data-sales-table>${salesRegisterTableHtml(book)}</div>`);
 }
@@ -247,10 +250,10 @@ function salesStatement(book) {
   const advances = filteredAdvances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
     <td>${canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : ''}</td></tr>`);
-  const dateFilter = `<div class="row-actions section-gap"><label class="g-field"><span>From</span><input type="date" class="form-input" name="stmt_from" value="${esc(book.stmtFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" class="form-input" name="stmt_to" value="${esc(book.stmtTo || '')}"></label></div>`;
+  const dateFilter = `<div class="money-inline-filter"><label class="g-field"><span>From</span><input type="date" class="form-input" name="stmt_from" value="${esc(book.stmtFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" class="form-input" name="stmt_to" value="${esc(book.stmtTo || '')}"></label></div>`;
   const hasActivity = statement.invoices.length > 0 || statement.advances.length > 0;
-  const pdfLink = hasActivity ? `<p><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a></p>` : '';
-  return salesPanel('Customer statement', clientPicker + dateFilter + pdfLink + salesTiles([
+  const pdfLink = hasActivity ? `<a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a>` : '';
+  return salesPanel('Customer statement', `<div class="money-inline-filter">${clientPicker}${pdfLink}</div>` + dateFilter + salesTiles([
     ['Open receivable', statement.receivable_paise], ['Unallocated retainers', statement.unallocated_advance_paise],
   ]) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices in this date range.')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers in this date range.'));
@@ -266,10 +269,10 @@ function salesView(view) {
   if (!book.loaded) return titleHtml + '<div class="loading" role="status">Loading…</div>';
   if (!book.companyId) return titleHtml + salesPanel('No company set up', '<p>Set up your company in Books before you can create an invoice.</p>' +
     '<button type="button" class="btn btn-primary" data-sales-action="company-setup">Set up company</button>');
-  const companyPicker = salesSelect('sales_company', 'Company', salesOptions(book.options.companies, book.companyId));
+  const companyPicker = `<div class="money-inline-filter">${salesSelect('sales_company', 'Company', salesOptions(book.options.companies, book.companyId))}</div>`;
   const content = view === 'sales' ? salesRegister(book) :
-    `<div class="row-actions section-gap">${salesButton('receipt', 'Record client payment', null, true)}
-      ${salesButton('advance', 'Record client retainer')}</div>${salesStatement(book)}`;
+    `<div class="money-action-bar">${salesButton('receipt', '+ Record client payment', null, true)}
+      ${salesButton('advance', '+ Record client retainer')}</div>${salesStatement(book)}`;
   return titleHtml + `<div class="sales-screen" data-sales-screen>${companyPicker}${book.form ? salesForm(book) : ''}${content}</div>`;
 }
 
@@ -419,10 +422,11 @@ function salesForm(book) {
   const receiptDisabled = type === 'receipt' && !(statement?.invoices || []).some(row => row.owed_paise > 0);
   return salesPanel(SALES_FORM_TITLES[type], `<form data-sales-form="${type}" data-key="${esc(key)}">
     <p class="muted" aria-live="polite" data-sales-project-company hidden></p>
-    <div class="form-grid">${fields}</div>${items}<p class="muted" aria-live="polite" data-sales-total></p>
+    <div class="form-grid">${fields}</div>${items}<div class="money-total-bar" aria-live="polite" data-sales-total></div>
     <div class="notice fail" role="alert" data-sales-error hidden></div>
-    <div class="row-actions"><button type="submit" class="btn btn-primary"${receiptDisabled ? ' disabled' : ''}>Send for approval</button>
-    ${salesButton('close', 'Cancel')}</div></form>`);
+    <div class="money-form-actions"><button type="submit" class="btn btn-primary"${receiptDisabled ? ' disabled' : ''}>Send for approval</button>
+    ${salesButton('close', 'Cancel')}</div></form>`,
+    `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, 'money-inline-panel');
 }
 
 function salesDocumentTotals(lines, supplyType = '') {
