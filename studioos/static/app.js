@@ -810,9 +810,11 @@ async function prepareSitePhoto(form, values){
  if(photo.files.length&&!field.value){
   const selected=photo.files[0];
   let payload;
-  if(selected.type&&selected.type.startsWith('image/')&&typeof ppShrink==='function'){
-   const shrunk=await ppShrink(selected);
-   payload={filename:selected.name.replace(/\.[^.]+$/,'')+'.jpg',base64:shrunk.base64};
+  if(selected.type&&selected.type.startsWith('image/')&&selected.size>400000&&typeof ppShrink==='function'){
+   try{
+    const shrunk=await ppShrink(selected);
+    payload={filename:selected.name.replace(/\.[^.]+$/,'')+'.jpg',base64:shrunk.base64};
+   }catch(_){payload=await encodeFile(selected);}
   }else{
    payload=await encodeFile(selected);
   }

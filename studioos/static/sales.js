@@ -581,8 +581,9 @@ function salesSyncClientHint(form, book, autoSetState = false) {
   const clientEl = form.elements.client_id;
   if (!clientEl) return;
   const c = (book.options?.clients || []).find(row => Number(row.id) === Number(clientEl.value));
+  const noteEl = form.querySelector('[data-sales-project-company]');
   const hint = form.querySelector('[data-sales-client-hint]');
-  if (hint) {
+  if (hint && hint !== noteEl) {
     if (!c) { hint.hidden = true; hint.textContent = ''; }
     else {
       hint.hidden = false;

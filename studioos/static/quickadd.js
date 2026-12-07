@@ -245,7 +245,7 @@ async function qaOpen(select, kind) {
     <p class="muted" role="status" aria-live="polite">Drafted first — nothing is saved until approved.</p>
     <div class="cx-actions">
       <button type="button" class="btn btn-secondary" data-qa="close">Cancel</button>
-      <button type="submit" class="btn btn-primary" disabled>Send for approval</button>
+      <button type="submit" class="btn btn-primary" disabled>Create draft</button>
     </div></form>`;
   document.body.append(box);
   const form = box.querySelector('form');
@@ -294,7 +294,7 @@ async function qaOpen(select, kind) {
         ticket = res.ticket_id;
         fieldsHost.querySelectorAll('input, select, textarea').forEach(el => { el.disabled = true; });
         if (state.user?.role === 'admin') {
-          submit.textContent = 'Approve and fill into form';
+          submit.textContent = 'Approve and use';
           status.textContent = `Draft #${ticket} is ready. Approve it now to return to your form with ${draftedLabel} selected, or cancel to approve later in Inbox.`;
         } else {
           submit.hidden = true;

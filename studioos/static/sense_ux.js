@@ -229,32 +229,31 @@ async function senseOpenAction(actionId) {
   }
 }
 
-function senseFormatValue(k, v) {
-  if (/_paise$/.test(k) && typeof v === 'number') return inr(v / 100);
-  if (Array.isArray(v)) {
-    return v.map((row, idx) => {
-      if (row && typeof row === 'object') {
-        const desc = row.description || row.note || row.title || row.side || `Line ${idx + 1}`;
-        const amt = typeof row.amount_paise === 'number' ? inr(row.amount_paise / 100)
-          : typeof row.debit_paise === 'number' && row.debit_paise > 0 ? `Dr ${inr(row.debit_paise / 100)}`
-          : typeof row.credit_paise === 'number' && row.credit_paise > 0 ? `Cr ${inr(row.credit_paise / 100)}`
-          : typeof row.rate_paise === 'number' ? `${row.quantity || 1} × ${inr(row.rate_paise / 100)}` : '';
-        return amt ? `${desc} (${amt})` : String(desc);
-      }
-      return String(row);
-    }).join('; ');
-  }
-  return typeof v === 'object' ? JSON.stringify(v) : v;
-}
-
 /* Every value being approved, in words: nobody should approve a change they cannot see. Money is in paise. */
 function senseReviewRows(items) {
+  const formatValue = (k, v) => {
+    if (/_paise$/.test(k) && typeof v === 'number') return inr(v / 100);
+    if (Array.isArray(v)) {
+      return v.map((row, idx) => {
+        if (row && typeof row === 'object') {
+          const desc = row.description || row.note || row.title || row.side || `Line ${idx + 1}`;
+          const amt = typeof row.amount_paise === 'number' ? inr(row.amount_paise / 100)
+            : typeof row.debit_paise === 'number' && row.debit_paise > 0 ? `Dr ${inr(row.debit_paise / 100)}`
+            : typeof row.credit_paise === 'number' && row.credit_paise > 0 ? `Cr ${inr(row.credit_paise / 100)}`
+            : typeof row.rate_paise === 'number' ? `${row.quantity || 1} × ${inr(row.rate_paise / 100)}` : '';
+          return amt ? `${desc} (${amt})` : String(desc);
+        }
+        return String(row);
+      }).join('; ');
+    }
+    return typeof v === 'object' ? JSON.stringify(v) : v;
+  };
   const words = key => String(key).replace(/_paise$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
     const shown = it.display_values || {};
     const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '').map(([k, v]) => {
-      const value = shown[k] !== undefined ? shown[k] : senseFormatValue(k, v);
+      const value = shown[k] !== undefined ? shown[k] : formatValue(k, v);
       return `<dt>${esc(words(k))}</dt><dd>${esc(value)}</dd>`;
     }).join('');
     return `<dt><strong>Change</strong></dt><dd><strong>${esc(words(it.item_type || 'item'))}</strong></dd>${fields}`;
