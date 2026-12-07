@@ -145,14 +145,14 @@ function salesRegisterTableHtml(book) {
         : quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
         ? salesButton('revise', 'Revise', quote.id) + ' ' + salesButton('accept', 'Mark accepted', quote.id) : '') +
         ' ' + salesButton('clone-quote', 'Clone', quote.id);
-      const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a>`;
+      const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>`;
       return `<tr><th scope="row">${esc(quote.quote_number)}</th>
         <td>${esc(salesName(book.options.clients, quote.client_id))}</td>
         <td>${esc(salesName(book.options.projects, quote.project_id))}</td>
         <td>v${Number(quote.version)}</td><td>${esc(quote.valid_until)}</td>
         <td class="num">${esc(salesMoney(quote.total_paise))}</td>
         <td>${pill(st.label, st.tone)}</td>
-        <td>${actions} ${quotePdf}</td></tr>`;
+        <td>${quotePdf} ${actions}</td></tr>`;
     });
     return salesTable(
       ['Quote', 'Client', 'Project', 'Ver.', 'Valid until', 'Total', 'Status', 'Actions'],
@@ -943,6 +943,8 @@ document.addEventListener('submit', async event => {
     notify(`${SALES_MESSAGES[form.dataset.salesForm]} draft #${result.ticket_id} sent for approval.`);
     render();
     refresh();
+    // The person who may approve it can do so right here, so an accepted quote can become an invoice without a trip to the Inbox.
+    if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(result.ticket_id, `${SALES_MESSAGES[form.dataset.salesForm]} ready for approval`);
   } catch (error) {
     if (!active()) return;
     errorBox.textContent = error.message;
