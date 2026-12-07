@@ -275,7 +275,12 @@ def test_chat_stops_a_live_reply_over_plain_http(admin, browser, ai, monkeypatch
                 page.route('**/*', lambda route: (route.continue_() if route.request.url.startswith(origin + '/')
                                                  else route.abort()))
                 page.goto(origin)
+                # Wait for the first render and the page's start-up requests to settle, so a
+                # late re-render cannot wipe the draft or leave Send disabled (CI race).
+                expect(page.locator('#chatInput')).to_be_editable()
+                page.wait_for_load_state('networkidle')
                 page.locator('#chatInput').fill('Could you advise on the plan?')
+                expect(page.locator('#chatSend')).to_be_enabled()
                 page.locator('#chatSend').click()
                 expect(page.locator('#cxStreamText')).to_have_text('Here is the')
                 page.get_by_role('button', name='Stop', exact=True).click()
