@@ -504,11 +504,13 @@ function senseContactsBodyHtml() {
   const rows = all.map(c => {
     const client = c.kind === 'client';
     const label = client ? 'Client' : 'Vendor';
-    const base = client ? '/api/sales/clients' : '/api/books/parties';
+    const statementUrl = client
+      ? `/api/sales/clients/${Number(c.id)}/statement.pdf`
+      : `/api/books/parties/${Number(c.id)}/statement.pdf`;
     return `<tr><td><button type="button" class="cx-link" data-sense-open-party="${Number(c.id)}">${esc(c.name)}</button></td>` +
       `<td>${pill(label, client ? 'good' : 'warn')}</td>` +
       `<td><span class="code-mono">${esc(c.gstin || c.state_code || '—')}</span></td>` +
-      `<td><a class="btn btn-secondary btn-sm" href="${base}/${Number(c.id)}/statement.pdf" target="_blank" rel="noopener">${label} statement PDF</a></td></tr>`;
+      `<td><a class="btn btn-secondary btn-sm" href="${statementUrl}" target="_blank" rel="noopener">${label} statement PDF</a></td></tr>`;
   }).join('');
   return filterBar + (rows
     ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Type</th><th>GSTIN / State</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
