@@ -118,7 +118,7 @@ def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
 
 
 @router.get('/summary')
-def sales_summary(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+def sales_summary(entity_id: int, include_details: bool = False, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     from .db import ApprovalTicket, ApprovalTicketItem
     from .sales_receipts import advance_remaining
 
@@ -138,6 +138,13 @@ def sales_summary(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), d
     advances = db.scalars(select(SalesAdvance).where(SalesAdvance.entity_id == entity_id,
         SalesAdvance.journal_id.is_not(None), ~select(FinanceReversal.id).where(
             FinanceReversal.original_journal_id == SalesAdvance.journal_id).exists())).all()
+
+    base = {
+        'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
+        'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances),
+    }
+    if not include_details:
+        return base
 
     quote_nums = set(db.scalars(select(SalesQuote.quote_number).where(SalesQuote.entity_id == entity_id)).all())
     inv_nums = set(db.scalars(select(SalesInvoice.invoice_number).where(SalesInvoice.entity_id == entity_id)).all())
@@ -177,8 +184,7 @@ def sales_summary(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), d
             })
 
     return {
-        'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-        'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances),
+        **base,
         'next_numbers': {
             'quote': _next_doc_number('QT', fy, quote_nums),
             'invoice': _next_doc_number('INV', fy, inv_nums),

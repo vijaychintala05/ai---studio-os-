@@ -41,8 +41,8 @@ def test_sales_get_routes_allow_finance_read_and_expose_tax_fields(admin: TestCl
     assert mgr.get(f'/api/sales/quotes?entity_id={company}').status_code == 200
     assert mgr.get(f'/api/sales/invoices?entity_id={company}').status_code == 200
 
-    # Phase 2: sales summary returns auto-numbering, credit_notes, and pending_drafts
-    summary = admin.get(f'/api/sales/summary?entity_id={company}').json()
+    # Phase 2: sales summary returns auto-numbering, credit_notes, and pending_drafts when include_details=true
+    summary = admin.get(f'/api/sales/summary?entity_id={company}&include_details=true').json()
     assert summary['next_numbers']['quote'].startswith('QT/')
     assert summary['next_numbers']['invoice'].startswith('INV/')
     assert summary['next_numbers']['credit_note'].startswith('CN/')

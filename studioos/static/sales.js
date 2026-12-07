@@ -59,7 +59,7 @@ async function salesLoad(book, view) {
     if (view === 'sales') {
       const [quotes, invoices, summary] = await Promise.all([
         api('/api/sales/quotes' + entity), api('/api/sales/invoices' + entity),
-        api('/api/sales/summary' + entity),
+        api('/api/sales/summary' + entity + '&include_details=true'),
       ]);
       if (!current()) return;
       Object.assign(book, {quotes: quotes.quotes, invoices: invoices.invoices, summary});

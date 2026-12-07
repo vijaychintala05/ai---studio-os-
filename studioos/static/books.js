@@ -298,7 +298,7 @@ function bkSyncBillCompany(form, options) {
     field.innerHTML = '<option value="">Choose an expense account</option>'+accounts.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.code+' · '+row.name)+'</option>').join('');
     if (accounts.some(row => String(row.id) === selected)) field.value = selected;
   }
-  const poSel = form.elements.po_id;
+  const poSel = form.elements?.po_id;
   if (poSel && options.purchase_orders) {
     const supplierId = Number(form.supplier_id?.value) || null;
     const prevPo = poSel.value;
