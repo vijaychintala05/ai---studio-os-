@@ -66,8 +66,9 @@ def test_site_expense_options_returns_petty_cash_balance(admin: TestClient):
     assert opts.status_code == 200, opts.text
     body = opts.json()
     assert body['project_id'] == proj
+    assert 'petty_cash_balance_paise' in body
     if body['paid_through'] is not None:
-        assert isinstance(body['paid_through']['balance_paise'], int)
+        assert isinstance(body['petty_cash_balance_paise'], int)
 
 
 def test_reimbursements_mine_include_history_returns_pending_rejected_and_paid(admin: TestClient):

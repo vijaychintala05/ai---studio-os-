@@ -108,6 +108,7 @@ def options(db, user, project_id):
     except ValueError:
         source = None
     paid_through_info = None
+    petty_balance = None
     if source is not None:
         from sqlalchemy import case, func
         from .db import GLJournal, GLLine
@@ -116,7 +117,8 @@ def options(db, user, project_id):
             select(func.sum(net)).join(GLJournal, GLJournal.id == GLLine.journal_id)
             .where(GLLine.account_id == source.id, GLJournal.status == 'posted')
         )
-        paid_through_info = {'id': source.id, 'name': 'Your petty cash', 'balance_paise': int(bal or 0)}
+        paid_through_info = {'id': source.id, 'name': 'Your petty cash'}
+        petty_balance = int(bal or 0)
     receipts = db.execute(select(Document.id, Document.name).where(
         Document.project_id == project.id, Document.relative_path.like('intake/%'),
     ).order_by(Document.id.desc()).limit(100))
@@ -125,6 +127,7 @@ def options(db, user, project_id):
         'company_name': db.get(AccountingEntity, project.company_id).name,
         'today': local_today().isoformat(),
         'paid_through': paid_through_info,
+        'petty_cash_balance_paise': petty_balance,
         'vendors': [{'id': ident, 'name': name} for ident, name in scoped_vendors(db, project.id)],
         'categories': categories(db, default.entity_id, site=True) if default else [],
         'receipts': [{'id': ident, 'name': name} for ident, name in receipts],

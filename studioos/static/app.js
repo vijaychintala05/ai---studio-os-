@@ -761,7 +761,8 @@ async function loadSiteExpenseOptions(initial=false){
   if(!current())return;
   const select=(name,label,choices,required='')=>`<div class="field"><label for="se-${name}">${label}</label><select class="form-input" id="se-${name}" name="${name}" ${required}>${choices.map(([id,txt])=>`<option value="${esc(id)}">${esc(txt)}</option>`).join('')}</select></div>`;
   dialog.dataset.siteBooks='true';
-  const pettyLabel=options.paid_through?(options.paid_through.balance_paise!=null?`${options.paid_through.name} (${inr(options.paid_through.balance_paise/100)} available)`:options.paid_through.name):'';
+  const pettyBal=options.petty_cash_balance_paise??options.paid_through?.balance_paise;
+  const pettyLabel=options.paid_through?(pettyBal!=null?`${options.paid_through.name} (${inr(pettyBal/100)} available)`:options.paid_through.name):'';
   const paying=[...(options.paid_through?[['petty',pettyLabel]]:[]),['personal','I paid for this myself']];
   fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Paid by '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
     ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):'<p class="muted">Filed under the default site expense category.</p>'}
