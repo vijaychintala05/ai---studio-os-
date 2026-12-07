@@ -27,6 +27,13 @@ def _named_account(accounts, kinds, codes, names):
     return matches[0] if len(matches) == 1 else None
 
 
+def _sole_account_of_type(chart, account_ids, account_type):
+    """The one postable company-level account of this type (party-linked accounts excluded), or None."""
+    found = [row['id'] for row in chart.values() if row['account_type'] == account_type and row['postable']
+             and not row['party_id'] and row['id'] in account_ids]
+    return found[0] if len(found) == 1 else None
+
+
 def _choice(row):
     return {'id': row.id, 'name': row.name}
 
@@ -63,7 +70,8 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
         accounts = active_accounts.get(entity.id, [])
         ids = {account.id for account in accounts}
         party_accounts = {}
-        for account in chart_rows(db, entity.id).values():
+        chart = chart_rows(db, entity.id)
+        for account in chart.values():
             if account['postable'] and account['party_id'] and account['kind'] in ('debtor', 'creditor'):
                 party_accounts.setdefault((account['kind'], account['party_id']), []).append(account['id'])
         policy = policies.get(entity.id)
@@ -72,7 +80,8 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
         turnkey = _named_account(accounts, ('income',), ('TURNKEY_REVENUE',), ('turnkey revenue', 'turnkey project revenue'))
         tax_kinds = ('output_tax', 'liability')
         defaults = {
-            'receivable': _named_account(accounts, ('asset', 'debtor'), ('ACCOUNTS_RECEIVABLE', 'AR_CONTROL'), ('accounts receivable',)),
+            'receivable': (_named_account(accounts, ('asset', 'debtor'), ('ACCOUNTS_RECEIVABLE', 'AR_CONTROL'), ('accounts receivable',))
+                           or _sole_account_of_type(chart, ids, 'accounts_receivable')),
             'design_income': design,
             'turnkey_income': turnkey,
             'income': income[0] if len(income) == 1 else None,
