@@ -138,3 +138,49 @@ def test_hard_link_blocking_both_ways_and_filters_and_readonly(admin):
         assert item_b['status'] == 'blocked'
 
     assert _counts() == before
+
+
+def test_next_item_timer_and_waiting_completion(admin):
+    pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Focus House'}).json()['id']
+    first = approved_form(admin, 'post', '/api/tasks', {
+        'project_id': pid, 'title': 'Fictional late drawing', 'assignee': 'admin', 'due_date': '2026-01-01'}).json()['id']
+    second = approved_form(admin, 'post', '/api/tasks', {
+        'project_id': pid, 'title': 'Fictional later drawing', 'assignee': 'admin', 'due_date': '2099-01-01'}).json()['id']
+
+    data = admin.get('/api/my-work').json()
+    assert data['next_item']['id'] == f'task:{first}'
+    assert data['next_item']['can_complete'] is True and data['next_item']['can_time'] is True
+    assert data['next_item']['pending_done'] is False
+    assert data['timer'] is None
+
+    assert write(admin, 'post', '/api/time/timer/start', {'task_id': second}).status_code == 200
+    running = admin.get('/api/my-work').json()['timer']
+    assert running['task_id'] == second and running['title'] == 'Fictional later drawing'
+    assert running['item']['id'] == f'task:{second}' and running['started_at']
+
+    # a completion that is waiting for approval is shown as such, and is no longer offered as the next thing to do
+    assert write(admin, 'patch', f'/api/tasks/{first}/complete').status_code == 200
+    data = admin.get('/api/my-work').json()
+    item = next(i for i in data['items'] if i['id'] == f'task:{first}')
+    assert item['pending_done'] is True and item['next_action'] == 'Waiting for approval'
+    assert data['next_item']['id'].startswith('ticket:')   # the admin now has that request to decide, ahead of far-off work
+
+
+def test_accounts_staff_are_not_offered_a_timer_or_completion_on_project_tasks(admin):
+    acc_id = add_user(admin, 'fictional.acc.focus', 'accounts')
+    pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Accounts House'}).json()['id']
+    assert write(admin, 'put', f'/api/projects/{pid}/members', {'user_ids': [acc_id]}).status_code == 200
+    approved_form(admin, 'post', '/api/tasks', {'project_id': pid, 'title': 'Fictional file bills', 'assignee': 'fictional.acc.focus'})
+    with client_for('fictional.acc.focus') as acc:
+        item = acc.get('/api/my-work?section=assigned').json()['items'][0]
+        assert item['can_time'] is False and item['can_complete'] is False
+
+
+def test_change_request_names_never_show_the_raw_form_data(admin):
+    pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Naming House'}).json()['id']
+    tid = approved_form(admin, 'post', '/api/tasks', {'project_id': pid, 'title': 'Fictional drawing', 'assignee': 'admin'}).json()['id']
+    assert write(admin, 'patch', f'/api/tasks/{tid}/complete').status_code == 200
+    data = admin.get('/api/my-work?section=approvals').json()
+    titles = [i['title'] for i in data['items'] if i['id'].startswith('ticket:')]
+    assert titles and all('{' not in t and 'Typed form' not in t for t in titles)
+    assert '{"' not in str(data['brief'])

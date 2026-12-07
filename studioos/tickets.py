@@ -1281,3 +1281,11 @@ def ticket_outcome(ticket, items):
                 and not any(item.status == 'pending' for item in items):
             return 'returned'
     return ticket.status
+
+
+def waiting_task_completions(db) -> dict:
+    """Tasks whose "mark done" is already waiting for approval: task id -> (ticket id, item id)."""
+    rows = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id).where(
+        ApprovalTicketItem.item_type == 'update_task', ApprovalTicketItem.status == 'pending',
+        ApprovalTicket.status.not_in(['committed', 'reversed']))).all()
+    return {(r.after_data or {}).get('id'): (r.ticket_id, r.id) for r in rows if (r.after_data or {}).get('status') == 'done'}
