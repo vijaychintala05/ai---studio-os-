@@ -119,6 +119,8 @@ function salesQuoteStatus(quote, group, today) {
   return {key: 'draft', label: 'Draft', tone: '', active};
 }
 
+const salesInvoiceIsUnpaid = invoice => !invoice.reversed && invoice.owed_paise > 0;
+
 function salesInvoiceStatus(invoice, today) {
   if (invoice.reversed) return {key: 'reversed', label: 'Reversed', tone: ''};
   if (Number(invoice.owed_paise) === 0) return {key: 'paid', label: 'Paid', tone: 'success'};
@@ -179,8 +181,9 @@ function salesRegisterTableHtml(book) {
       rows, notes.length ? 'No credit notes match your search or filter.' : 'No posted credit notes for this company yet.');
   }
   const rows = book.invoices.filter(invoice => {
-    const st = salesInvoiceStatus(invoice, today);
-    if (filt !== 'all' && st.key !== filt) return false;
+    if (filt === 'unpaid') {
+      if (!salesInvoiceIsUnpaid(invoice)) return false;
+    } else if (filt !== 'all' && salesInvoiceStatus(invoice, today).key !== filt) return false;
     if (!q) return true;
     const projectName = salesName(book.options.projects, invoice.project_id).toLowerCase();
     return String(invoice.invoice_number || '').toLowerCase().includes(q) || String(invoice.client_name || '').toLowerCase().includes(q) || projectName.includes(q);
@@ -201,7 +204,7 @@ function salesRegister(book) {
   const groups = salesQuoteGroups(book.quotes);
   const open = [...groups.values()].filter(group => !group.accepted && group.latest.valid_until >= book.options.today)
     .map(group => group.latest);
-  const unpaid = book.invoices.filter(invoice => invoice.owed_paise > 0);
+  const unpaid = book.invoices.filter(salesInvoiceIsUnpaid);
   const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
   const stats = salesTiles([
     ['Open quotes', sum(open, 'total_paise'), open.length],
