@@ -1210,11 +1210,9 @@ def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depen
 def complete_task(task_id:int,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
     t=db.get(Task,task_id)
     if not t or t.deleted_at or not can_access_task(db,user,t): raise HTTPException(404,'Task not found')
-    waiting=db.scalars(select(ApprovalTicketItem).join(ApprovalTicket,ApprovalTicket.id==ApprovalTicketItem.ticket_id).where(
-        ApprovalTicketItem.item_type=='update_task',ApprovalTicketItem.status=='pending',
-        ApprovalTicket.status.not_in(['committed','reversed']))).all()
-    same=next((i for i in waiting if (i.after_data or {}).get('id')==t.id and (i.after_data or {}).get('status')=='done'),None)
-    if same:return {'ticket_id':same.ticket_id,'item_id':same.id,'state':'pending','changed':False,'repeat':True}   # already asked: same waiting ticket
+    from .tickets import waiting_task_completions
+    same=waiting_task_completions(db).get(t.id)
+    if same:return {'ticket_id':same[0],'item_id':same[1],'state':'pending','changed':False,'repeat':True}   # already asked: same waiting ticket
     try: return _manual_draft(db,user,'update_task',{'id':t.id,'project':t.project_id,'title':t.title,'assignee':t.assignee,'due_date':t.due_date,'status':'done','progress':100})
     except ValueError as e: raise HTTPException(400,str(e))   # v0.17: an open earlier task it depends on is a plain refusal, not a server error
 

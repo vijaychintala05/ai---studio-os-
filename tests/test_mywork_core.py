@@ -126,3 +126,12 @@ def test_needs_attention_and_day_plan_groups():
     assert plan['quick_decisions'] == ['ticket:3']
     assert plan['blocked_chase'] == ['task:2']
     assert plan['later'] == ['task:4']
+
+
+def test_day_plan_puts_work_due_today_in_do_first_not_later():
+    overdue = _item(item_id='task:1', due_date='2026-12-01')
+    due_today = _item(item_id='task:2', priority='Urgent', due_date='2026-12-03')
+    next_week = _item(item_id='task:3', due_date='2026-12-12')
+    plan = {g['key']: [i['id'] for i in g['items']] for g in core.build_day_plan([next_week, due_today, overdue])}
+    assert plan['do_first'] == ['task:1', 'task:2']
+    assert plan['later'] == ['task:3']

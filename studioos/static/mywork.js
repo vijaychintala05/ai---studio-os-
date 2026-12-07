@@ -13,6 +13,7 @@ Object.assign(state, {
     view: 'list',
     assignedSub: 'all',
     loading: false,
+    error: '',
   },
   myworkBrief: null,
 });
@@ -27,11 +28,21 @@ const MW_SECTIONS = [
 ];
 
 const MW_PERIODS = [
-  ['today', 'Today'],
+  ['all', 'Any time'],
+  ['today', 'Due today'],
   ['week', 'This week'],
   ['overdue', 'Overdue'],
-  ['all', 'All'],
 ];
+
+// Empty-state copy per section: say what belongs here and what to do next.
+const MW_EMPTY = {
+  today: ['Nothing due today', 'Pick something from Assigned to me, or ask AI what to do next.'],
+  assigned: ['Nothing assigned to you', 'Work that others assign to you shows up here.'],
+  waiting_blocked: ['Nothing is blocked', 'Items waiting on someone else, or held up by a dependency, show up here.'],
+  approvals: ['No reviews waiting', 'Reviews and approvals sent to you show up here.'],
+  upcoming: ['Nothing coming up', 'Work due after this week shows up here.'],
+  done_recently: ['Nothing finished yet', 'Work you finish shows up here for a while.'],
+};
 
 const MW_TYPE_LABELS = {
   task: 'Task',
@@ -57,10 +68,10 @@ const MW_STATUS_LABEL = {
 const MW_ASK_PROMPTS = [
   'What are the five most important things I should do today?',
   'Which of my tasks are holding up other people?',
-  'What can I finish in the next 30 minutes?',
-  'Prepare my end-of-day work summary.',
   'Am I overloaded this week?',
 ];
+
+let mwRequestSeq = 0;
 
 function mwVisitKey() {
   return 'studioos-mywork-seen:' + (state.user?.username || 'user');
@@ -74,8 +85,95 @@ function mwMarkVisited() {
   try { localStorage.setItem(mwVisitKey(), new Date().toISOString()); } catch (_) {}
 }
 
+// '2026-12-07' -> '7 Dec'. Parsed as a local date so the day never shifts.
+function mwShortDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return String(iso || '');
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    .toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
+}
+
+function mwPriorityLabel(p) {
+  const s = String(p || '');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function mwWhen(item) {
+  if (!item.due_date) return 'No due date';
+  const today = state.mywork.data?.date;
+  if (today && item.status !== 'done') {
+    const days = Math.round((Date.parse(today) - Date.parse(item.due_date)) / 86400000);
+    if (item.overdue && days > 0) return days === 1 ? '1 day late' : `${days} days late`;
+    if (days === 0) return 'Due today';
+  }
+  return `Due ${mwShortDate(item.due_date)}`;
+}
+
+function mwElapsed(startedAt) {
+  const mins = Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / 60000));
+  if (mins < 1) return 'less than a minute';
+  return mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)} h ${mins % 60} min`;
+}
+
+// The buttons for one item, most likely next step first. Rows, the top block and the details panel all use this,
+// so a thing is always called the same and does the same. `primary` styles the first button as the main one.
+function mwActions(item, primary = false) {
+  const out = [];
+  const add = (attrs, label) => out.push(`<button type="button" class="btn ${primary && !out.length ? 'btn-primary' : 'btn-secondary'} btn-sm" ${attrs}>${label}</button>`);
+  const src = item.source || {};
+  const id = Number(src.entity_id);
+  if (src.entity_type === 'task' && id) {
+    const timer = state.mywork.data?.timer;
+    if (timer && timer.task_id === id) add('data-mw-stop', 'Stop timer');
+    else if (!timer && item.can_time) add(`data-mw-timer="${id}"`, 'Start timer');
+    if (item.pending_done) out.push('<span class="mw-waiting">Done, waiting for approval</span>');
+    else if (item.can_complete && item.status !== 'in_review') {
+      if (item.needs_review) add(`data-mw-task="${id}"`, 'Submit for review');
+      else add(`data-mw-done="${id}"`, 'Mark done');
+    }
+    add(`data-mw-task="${id}"`, 'Open task');
+  } else if (src.entity_type === 'ticket' && id) {
+    add(`data-mw-ticket="${id}"`, item.can_decide ? 'Review' : 'Open request');
+  } else if (src.screen) {
+    add(`data-mw-source-screen="${esc(src.screen)}" data-mw-source-project="${item.project_id ? Number(item.project_id) : ''}" data-mw-source-tab="${esc(src.tab || '')}"`, 'Open record');
+  }
+  return out.join('');
+}
+
+// The top of the page: the one thing to do now, or the thing you are already timing.
+function mwFocus(d) {
+  const timer = d.timer;
+  const item = timer ? timer.item : d.next_item;
+  const brief = d.brief || {};
+  const title = timer ? timer.title : item?.title;
+  const hello = [brief.greeting, brief.headline].filter(Boolean).join(' ');
+  const facts = timer
+    ? `Timer running for <span data-mw-elapsed="${esc(timer.started_at)}">${esc(mwElapsed(timer.started_at))}</span>`
+    : item ? `${esc(item.project_name || 'Personal')}, <span class="${item.overdue ? 'mw-late' : ''}">${esc(mwWhen(item).replace(/^(Due|No)/, w => w.toLowerCase()))}</span>` : '';
+  const buttons = item ? mwActions(item, true) : (timer ? '<button type="button" class="btn btn-primary btn-sm" data-mw-stop>Stop timer</button>' : '');
+  const more = (brief.lines || []).filter(l => !item || l.item_id !== item.id).map(l =>
+    `<li><span>${esc(String(l.text ?? '').replace(/^[\s\u2022\u00b7*\-\u2013\u2014]+/, ''))}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
+  ).join('');
+  const heading = !title ? 'Nothing waiting for you right now'
+    : item ? `<button type="button" class="mw-focus-open" data-mw-open="${esc(item.id)}">${esc(title)}</button>` : esc(title);
+  return `<section class="mw-focus${timer ? ' mw-focus-running' : ''}" aria-label="${timer ? 'Timer running' : 'Do this next'}">
+    ${hello ? `<p class="mw-focus-hello">${esc(hello)}</p>` : ''}
+    <h2 class="mw-focus-title">${heading}</h2>
+    ${facts ? `<p class="mw-focus-facts">${facts}</p>` : ''}
+    <div class="mw-focus-actions">${buttons}</div>
+    ${more ? `<ul class="mw-focus-more">${more}</ul>` : ''}
+    ${brief.written_by === 'ai' ? '<div class="mw-brief-ai-note">Written by AI from your work list</div>' : ''}
+  </section>`;
+}
+
+function mwHasFilters() {
+  const mw = state.mywork;
+  return mw.period !== 'all' || Boolean(mw.projectId) || Boolean(mw.workType) || mw.assignedSub !== 'all';
+}
+
 async function mwLoad(forceRefresh = false) {
   const mw = state.mywork;
+  const seq = ++mwRequestSeq;
   mw.loading = true;
   const params = new URLSearchParams();
   params.set('section', mw.section);
@@ -87,18 +185,29 @@ async function mwLoad(forceRefresh = false) {
   if (since && !forceRefresh) params.set('since', since);
   try {
     const data = await api('/api/my-work?' + params.toString());
+    if (seq !== mwRequestSeq) return;   // a newer request has already answered; ignore this one
     mw.data = data;
+    mw.error = '';
     if (data && data.brief) state.myworkBrief = data.brief;
     if (data && data.counts) {
       state.inboxCounts = {...(state.inboxCounts || {}), mywork: data.counts.today || 0};
     }
     mwMarkVisited();
   } catch (err) {
-    mw.data = {items: [], counts: {}, needs_attention: [], projects: [], work_types: [], brief: null};
-    notify(err.message, true);
+    if (seq !== mwRequestSeq) return;
+    // Keep what was on screen; say plainly that it failed and offer a retry.
+    mw.error = err.message || 'Could not load your work.';
+    if (!mw.data) mw.data = {items: [], counts: {}, needs_attention: [], projects: [], work_types: [], brief: null};
   } finally {
-    mw.loading = false;
+    if (seq === mwRequestSeq) mw.loading = false;
   }
+}
+
+// Show the in-flight state on the current screen, then fetch and redraw.
+async function mwRefetch(forceRefresh = false) {
+  render();
+  await mwLoad(forceRefresh);
+  render();
 }
 
 async function mwLoadBrief(refresh = false) {
@@ -112,18 +221,15 @@ async function mwLoadBrief(refresh = false) {
   }
 }
 
-function mwBriefCard(brief, opts = {}) {
+// The short version shown on Home. My work itself leads with mwFocus instead.
+function mwBriefCard(brief) {
   if (!brief) return '';
   // F23: each line already gets a dot from the stylesheet, so a leading bullet in the text would show two.
   const plain = text => String(text ?? '').replace(/^[\s\u2022\u00b7*\-\u2013\u2014]+/, '');
   const lines = (brief.lines || []).map(l =>
     `<li><span>${esc(plain(l.text))}</span>${l.item_id ? `<button type="button" class="cx-link" data-mw-open="${esc(l.item_id)}">Open</button>` : ''}</li>`
   ).join('');
-  const planActive = state.mywork.view === 'plan';
-  const actions = opts.compact
-    ? `<button type="button" class="btn btn-primary btn-sm" data-mw-go="mywork">Open My work</button>`
-    : `<button type="button" class="btn ${planActive ? 'btn-primary' : 'btn-secondary'} btn-sm" data-mw="toggle-plan">${planActive ? 'Back to list' : 'Plan my day'}</button>` +
-      `<button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Refresh</button>`;
+  const actions = `<button type="button" class="btn btn-primary btn-sm" data-mw-go="mywork">Open My work</button>`;
   return `<section class="mw-brief" aria-label="Your daily brief">
     <div class="mw-brief-head">
       <div>
@@ -137,6 +243,8 @@ function mwBriefCard(brief, opts = {}) {
   </section>`;
 }
 
+// One row = one item. The main area opens the details drawer; the buttons on the
+// right do the item's most likely next step without a second click.
 function mwRow(item) {
   const typeLabel = MW_TYPE_LABELS[item.work_type] || item.work_type;
   const statusLabel = MW_STATUS_LABEL[item.status] || item.status;
@@ -144,46 +252,50 @@ function mwRow(item) {
     : (item.status === 'blocked' || item.status === 'waiting') ? 'mw-row--blocked' : '';
   const badges = [
     pill(typeLabel, 'gray'),
-    item.priority === 'critical' || item.priority === 'high' ? pill(item.priority, MW_PRIO_TONE[item.priority] || '') : '',
+    item.priority === 'critical' || item.priority === 'high' ? pill(mwPriorityLabel(item.priority), MW_PRIO_TONE[item.priority] || '') : '',
     item.status !== 'open' ? pill(statusLabel, item.status === 'blocked' || item.status === 'waiting' ? 'warn' : item.status === 'done' ? 'good' : '') : '',
   ].filter(Boolean).join(' ');
-  const due = item.due_date ? `Due ${esc(item.due_date)}` : 'No due date';
-  const overdue = item.overdue ? `<span class="mw-row-overdue">Overdue</span>` : '';
+  const due = esc(mwWhen(item));
   const blocking = item.dependency?.blocking?.length
     ? `<span class="mw-row-impact">Blocking ${Number(item.dependency.blocking.length)}</span>` : '';
   const waiting = item.waiting_on ? `<span>Waiting on ${esc(item.waiting_on)}</span>` : '';
-  return `<button type="button" class="mw-row ${edge}" data-mw-open="${esc(item.id)}">
-    <div class="mw-row-top">
-      <span class="mw-row-title">${esc(item.title)}</span>
-      <span class="mw-row-meta">${badges}</span>
-    </div>
-    <div class="mw-row-foot">
-      <span class="mw-row-meta">
-        <span>${esc(item.project_name || 'Personal')}</span>
-        <span>${due}</span>
-        ${overdue}
-        ${item.impact ? `<span class="mw-row-impact">${esc(item.impact)}</span>` : ''}
-        ${blocking}
-        ${waiting}
+  const facts = [
+    `<span>${esc(item.project_name || 'Personal')}</span>`,
+    item.overdue ? `<span class="mw-row-overdue">${due}</span>` : `<span>${due}</span>`,
+    item.impact ? `<span class="mw-row-impact">${esc(item.impact)}</span>` : '',
+    blocking,
+    waiting,
+  ].filter(Boolean).join('');
+
+  const actions = mwActions(item);
+
+  return `<article class="mw-row ${edge}">
+    <button type="button" class="mw-row-main" data-mw-open="${esc(item.id)}">
+      <span class="mw-row-top">
+        <span class="mw-row-title">${esc(item.title)}</span>
+        <span class="mw-row-meta">${badges}</span>
       </span>
-      <span class="mw-row-next">${esc(item.next_action)}</span>
-    </div>
-  </button>`;
+      <span class="mw-row-facts">${facts}</span>
+      <span class="mw-row-next"><span class="mw-row-next-label">Next:</span> ${esc(item.next_action || 'Open to see details')}</span>
+    </button>
+    ${actions ? `<div class="mw-row-actions">${actions}</div>` : ''}
+  </article>`;
 }
 
 function mwPlanView(plan) {
-  if (!plan || !plan.length) {
-    return empty('☑', 'Nothing to plan', 'No open work items match your current filters.');
+  const groups = (plan || []).filter(g => g.items.length);
+  if (!groups.length) {
+    return empty('☑', 'Nothing to plan', 'No open work matches your filters. Clear the filters to see everything.');
   }
-  return plan.map(g => `<section class="panel mw-plan-group">
+  return groups.map(g => `<section class="panel mw-plan-group">
     <div class="panel-head"><div class="mw-plan-head"><div class="panel-title">${esc(g.title)} (${g.items.length})</div><div class="panel-sub">${esc(g.subtitle)}</div></div></div>
-    <div class="panel-body">${g.items.length ? `<div class="mw-list">${g.items.map(mwRow).join('')}</div>` : '<p class="muted">Nothing in this group.</p>'}</div>
+    <div class="panel-body"><div class="mw-list">${g.items.map(mwRow).join('')}</div></div>
   </section>`).join('');
 }
 
 function mwNeedsAttention(list) {
   if (!list || !list.length) {
-    return `<section class="panel"><div class="panel-head"><div class="panel-title">Needs attention</div></div><div class="panel-body"><p class="muted">No active blockers or downstream hold-ups.</p></div></section>`;
+    return `<section class="panel"><div class="panel-head"><div class="panel-title">Needs attention</div></div><div class="panel-body"><p class="muted">Nothing is blocked and no one is waiting on you.</p></div></section>`;
   }
   const rows = list.map(a => `<li class="mw-attn-item">
     <span>${pill(a.kind === 'blocking_others' ? 'Waiting on you' : 'Blocked', a.kind === 'blocking_others' ? 'critical' : 'warn')}</span>
@@ -196,19 +308,25 @@ function mwNeedsAttention(list) {
 function mwAskPanel() {
   const chips = MW_ASK_PROMPTS.map(q => `<button type="button" class="mw-ask-chip" data-mw-ask="${esc(q)}">${esc(q)}</button>`).join('');
   return `<section class="panel">
-    <div class="panel-head"><div class="panel-title">Ask My work</div><div class="panel-sub">Opens Ask StudioOS with your question ready.</div></div>
+    <div class="panel-head"><div class="panel-title">Ask AI about your work</div><div class="panel-sub">Opens Ask StudioOS with your question ready.</div></div>
     <div class="panel-body"><div class="mw-ask-chips">${chips}</div></div>
   </section>`;
 }
 
 function mwCycleLinks() {
   return `<section class="panel">
-    <div class="panel-head"><div class="panel-title">Daily rhythm</div></div>
+    <div class="panel-head"><div class="panel-title">Log your day</div><div class="panel-sub">Time you track and your end-of-day status.</div></div>
     <div class="panel-body"><div class="mw-ask-chips">
-      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="mytime">Open My time &amp; timer</button>
-      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="today">Evening status (Today)</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="mytime">My time &amp; timer</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-mw-nav="today">End-of-day status</button>
     </div></div>
   </section>`;
+}
+
+function mwEmptyState(section, filtered) {
+  const [title, hint] = MW_EMPTY[section] || ['Nothing here', 'No work items match this section.'];
+  const clear = filtered ? `<button type="button" class="btn btn-secondary btn-sm mw-empty-action" data-mw="clear-filters">Clear filters</button>` : '';
+  return `<div class="mw-empty"><strong>${esc(title)}</strong><p class="muted">${esc(hint)}</p>${clear}</div>`;
 }
 
 function myworkView() {
@@ -222,10 +340,15 @@ function myworkView() {
   }
   const d = mw.data;
   const counts = d.counts || {};
+  const inPlan = mw.view === 'plan';
   const sub = `${homeDate(d.date)} · ${d.role_label || d.role} view`;
 
-  const kpis = `<div class="mw-kpis" role="group" aria-label="Work summary">${MW_SECTIONS.map(([key, label]) =>
-    `<button type="button" class="mw-kpi" data-mw-section="${esc(key)}" aria-pressed="${mw.section === key && mw.view === 'list'}">
+  const alert = mw.error
+    ? `<div class="mw-alert" role="alert"><span>Could not refresh your work. Showing the last list that loaded. ${esc(mw.error)}</span><button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Try again</button></div>`
+    : '';
+
+  const kpis = `<div class="mw-kpis" role="group" aria-label="Sections">${MW_SECTIONS.map(([key, label]) =>
+    `<button type="button" class="mw-kpi" data-mw-section="${esc(key)}" aria-pressed="${!inPlan && mw.section === key}">
       <span class="mw-kpi-val">${Number(counts[key] || 0)}</span>
       <span class="mw-kpi-label">${esc(label)}</span>
     </button>`
@@ -235,6 +358,11 @@ function myworkView() {
     `<button type="button" class="mw-pill" data-mw-period="${esc(key)}" aria-pressed="${mw.period === key}">${esc(label)}</button>`
   ).join('');
 
+  const viewSwitch = `<div class="mw-pills" role="group" aria-label="Layout">` +
+    [['list', 'List'], ['plan', 'Day plan']].map(([key, label]) =>
+      `<button type="button" class="mw-pill" data-mw-view="${key}" aria-pressed="${mw.view === key}">${label}</button>`
+    ).join('') + `</div>`;
+
   const projOpts = `<option value="">All projects</option>` + (d.projects || []).map(p =>
     `<option value="${Number(p.id)}"${String(mw.projectId) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`
   ).join('');
@@ -243,12 +371,11 @@ function myworkView() {
   ).join('');
 
   const changedBadge = d.changed_count > 0
-    ? `<span class="tag ai">${Number(d.changed_count)} updated</span>`
+    ? `<span class="tag ai">${Number(d.changed_count)} updated since your last visit</span>`
     : '';
-  const hasFilters = mw.period !== 'all' || Boolean(mw.projectId) || Boolean(mw.workType) || mw.assignedSub !== 'all';
-  const clearBtn = hasFilters ? `<button type="button" class="mw-clear-btn" data-mw="clear-filters">Clear</button>` : '';
+  const clearBtn = mwHasFilters() ? `<button type="button" class="mw-clear-btn" data-mw="clear-filters">Clear filters</button>` : '';
 
-  const assignedSubSelect = mw.view === 'list' && mw.section === 'assigned'
+  const assignedSubSelect = !inPlan && mw.section === 'assigned'
     ? `<select class="mw-select" id="mwSubFilter" aria-label="Filter assigned status">` +
       [['all', 'All statuses'], ['in_progress', 'In progress'], ['in_review', 'In review']].map(([k, l]) =>
         `<option value="${esc(k)}"${mw.assignedSub === k ? ' selected' : ''}>${esc(l)}</option>`
@@ -256,10 +383,13 @@ function myworkView() {
 
   const toolbar = `<section class="mw-toolbar" aria-label="My work controls">
     <div class="mw-toolbar-left">
-      <div class="mw-pills" role="group" aria-label="Time filter">${periodPills}</div>
+      ${inPlan ? '<span class="mw-toolbar-hint">Day plan: all open work, most urgent first</span>' : `
+      <span class="mw-toolbar-label" id="mwDueLabel">Due</span>
+      <div class="mw-pills" role="group" aria-labelledby="mwDueLabel">${periodPills}</div>`}
       ${changedBadge}
     </div>
     <div class="mw-toolbar-right">
+      ${viewSwitch}
       ${assignedSubSelect}
       <select class="mw-select" id="mwProjectFilter" aria-label="Filter by project">${projOpts}</select>
       <select class="mw-select" id="mwTypeFilter" aria-label="Filter by work type">${typeOpts}</select>
@@ -268,21 +398,31 @@ function myworkView() {
   </section>`;
 
   let items = d.items || [];
-  if (mw.view === 'list' && mw.section === 'assigned' && mw.assignedSub !== 'all') {
+  if (!inPlan && mw.section === 'assigned' && mw.assignedSub !== 'all') {
     items = items.filter(i => i.status === mw.assignedSub);
   }
 
-  const mainCol = mw.view === 'plan'
-    ? mwPlanView(d.plan)
-    : (items.length
-        ? `<div class="mw-list">${items.map(mwRow).join('')}</div>`
-        : empty('☑', 'No matching work', 'No work items match this section and filter.'));
+  // On Today, the item in the top block is not listed a second time.
+  const shownId = (d.timer ? d.timer.item : d.next_item)?.id;
+  let aboveNote = '';
+  if (!inPlan && mw.section === 'today' && items.some(i => i.id === shownId)) {
+    items = items.filter(i => i.id !== shownId);
+    aboveNote = `<p class="muted mw-above-note">${items.length ? 'Also due today, after the one above.' : 'The one above is all there is for today.'}</p>`;
+  }
 
+  const mainCol = inPlan
+    ? mwPlanView(d.plan)
+    : items.length
+        ? `${aboveNote}<div class="mw-list">${items.map(mwRow).join('')}</div>`
+        : aboveNote || mwEmptyState(mw.section, mwHasFilters());
+
+  const busy = mw.loading ? ' mw-busy' : '';
   return head('My work', sub) +
-    mwBriefCard(d.brief) +
+    alert +
+    mwFocus(d) +
     kpis +
     toolbar +
-    `<div class="mw-grid"><div class="mw-main">${mainCol}</div><aside class="mw-rail">${mwNeedsAttention(d.needs_attention)}${mwAskPanel()}${mwCycleLinks()}</aside></div>`;
+    `<div class="mw-grid${busy}" aria-busy="${mw.loading ? 'true' : 'false'}"><div class="mw-main">${mainCol}</div><aside class="mw-rail">${mwNeedsAttention(d.needs_attention)}${mwAskPanel()}${mwCycleLinks()}</aside></div>`;
 }
 
 async function mwOpenDetail(itemId) {
@@ -302,9 +442,9 @@ async function mwOpenDetail(itemId) {
     const it = res.item;
     const fields = [
       ['Work type', MW_TYPE_LABELS[it.work_type] || it.work_type],
-      ['Status', (MW_STATUS_LABEL[it.status] || it.status) + (it.overdue ? ' (Overdue)' : '')],
-      ['Priority', it.priority],
-      ['Due date', it.due_date || 'None'],
+      ['Status', (MW_STATUS_LABEL[it.status] || it.status) + (it.overdue ? ' (overdue)' : '')],
+      ['Priority', mwPriorityLabel(it.priority)],
+      ['Due date', it.due_date ? mwShortDate(it.due_date) : 'None'],
       ['Project', it.project_name || 'Personal'],
       ['Responsible', it.responsible_person || '—'],
       ['Assigned by', it.assigned_by || '—'],
@@ -327,19 +467,8 @@ async function mwOpenDetail(itemId) {
           `<li><strong>${esc(h.actor)}</strong>: ${esc(h.description || h.action)}</li>`
         ).join('')}</ul></div>` : '';
 
-    const footBtns = [];
-    if (it.source?.screen) {
-      const taskId = it.source.entity_type === 'task' ? Number(it.source.entity_id) : 0;
-      const taskAttr = taskId ? ` data-mw-source-task="${taskId}"` : '';
-      footBtns.push(`<button type="button" class="btn btn-primary btn-sm" data-mw-source-screen="${esc(it.source.screen)}" data-mw-source-project="${it.project_id ? Number(it.project_id) : ''}" data-mw-source-tab="${esc(it.source.tab || '')}"${taskAttr}>Open record</button>`);
-    }
-    if (it.work_type === 'task' && it.status !== 'done' && it.source?.entity_id) {
-      footBtns.push(`<button type="button" class="btn btn-secondary btn-sm" data-mw-timer="${Number(it.source.entity_id)}">Start timer</button>`);
-    }
-    if (it.work_type === 'approval' && it.can_decide) {
-      footBtns.push(`<button type="button" class="btn btn-accent btn-sm" data-mw-source-screen="tickets">Review</button>`);
-    }
-    footBtns.push(`<button type="button" class="btn btn-secondary btn-sm" data-mw-ask="${esc('Help me with ' + it.title + (it.project_name ? ' (' + it.project_name + ')' : ''))}">Ask about this</button>`);
+    const footBtns = [mwActions(it, true)];
+    footBtns.push(`<button type="button" class="btn btn-secondary btn-sm" data-mw-ask="${esc('Help me with ' + it.title + (it.project_name ? ' (' + it.project_name + ')' : ''))}">Ask AI about this</button>`);
 
     openSenseDrawer(it.title, `${it.source?.label || it.id} · ${it.project_name || 'Personal'}`, grid + deps + hist, footBtns.join(''), 'mywork');
   } catch (err) {
@@ -367,35 +496,26 @@ document.addEventListener('click', async e => {
     state.mywork.section = secBtn.dataset.mwSection;
     state.mywork.view = 'list';
     state.mywork.assignedSub = 'all';
-    await mwLoad();
-    render();
+    await mwRefetch();
+    return;
+  }
+  const viewBtn = e.target.closest('[data-mw-view]');
+  if (viewBtn) {
+    state.mywork.view = viewBtn.dataset.mwView;
+    await mwRefetch();
     return;
   }
   const perBtn = e.target.closest('[data-mw-period]');
   if (perBtn) {
     state.mywork.period = perBtn.dataset.mwPeriod;
-    await mwLoad();
-    render();
-    return;
-  }
-  const subBtn = e.target.closest('[data-mw-sub]');
-  if (subBtn) {
-    state.mywork.assignedSub = subBtn.dataset.mwSub;
-    render();
+    await mwRefetch();
     return;
   }
   const act = e.target.closest('[data-mw]');
   if (act) {
     const what = act.dataset.mw;
-    if (what === 'toggle-plan') {
-      state.mywork.view = state.mywork.view === 'plan' ? 'list' : 'plan';
-      await mwLoad();
-      render();
-      return;
-    }
     if (what === 'refresh') {
-      await mwLoad(true);
-      render();
+      await mwRefetch(true);
       return;
     }
     if (what === 'clear-filters') {
@@ -403,8 +523,7 @@ document.addEventListener('click', async e => {
       state.mywork.projectId = '';
       state.mywork.workType = '';
       state.mywork.assignedSub = 'all';
-      await mwLoad();
-      render();
+      await mwRefetch();
       return;
     }
   }
@@ -439,36 +558,98 @@ document.addEventListener('click', async e => {
     const screen = srcBtn.dataset.mwSourceScreen;
     const pid = Number(srcBtn.dataset.mwSourceProject);
     const tab = srcBtn.dataset.mwSourceTab || '';
-    if (srcBtn.dataset.mwSourceTask) {
-      await openTaskDetailDrawer(srcBtn.dataset.mwSourceTask);
-    } else if (screen === 'projects' && pid) {
+    if (screen === 'projects' && pid) {
       openProject(pid, tab || undefined);
     } else {
       switchView(screen);
     }
     return;
   }
-  const timerBtn = e.target.closest('[data-mw-timer]');
-  if (timerBtn) {
+  const taskBtn = e.target.closest('[data-mw-task]');
+  if (taskBtn) {
+    closeSenseDrawer();
+    await openTaskDetailDrawer(Number(taskBtn.dataset.mwTask));
+    return;
+  }
+  const ticketBtn = e.target.closest('[data-mw-ticket]');
+  if (ticketBtn) {
+    closeSenseDrawer();
     try {
-      await api('/api/time/timer/start', {method: 'POST', body: JSON.stringify({task_id: Number(timerBtn.dataset.mwTimer)})});
-      closeSenseDrawer();
-      notify('Timer started. Stop it on My time when done to draft the entry.');
+      const ticket = await api('/api/tickets/' + Number(ticketBtn.dataset.mwTicket));
+      switchView('tickets');
+      state.ticketDetail = ticket;
+      render();
+      document.getElementById('ticketReview')?.scrollIntoView();
     } catch (err) {
       notify(err.message, true);
     }
+    return;
+  }
+  const doneBtn = e.target.closest('[data-mw-done]');
+  if (doneBtn) {
+    await mwDoOnce(doneBtn, async () => {
+      // Same call as the task's own "Completed" step: saved now if you may approve it, otherwise sent for approval.
+      const res = await api(`/api/tasks/${Number(doneBtn.dataset.mwDone)}/transition`, {method: 'POST', body: JSON.stringify({status: 'done'})});
+      notify(res.applied ? 'Marked done.' : `Done is waiting for approval (request #${res.ticket_id}).`);
+    });
+    return;
+  }
+  const stopBtn = e.target.closest('[data-mw-stop]');
+  if (stopBtn) {
+    await mwDoOnce(stopBtn, async () => {
+      const res = await api('/api/time/timer/stop', {method: 'POST', body: '{}'});
+      notify(`Timer stopped. ${res.minutes} min is waiting for approval (request #${res.ticket_id}).`);
+    });
+    return;
+  }
+  const timerBtn = e.target.closest('[data-mw-timer]');
+  if (timerBtn) {
+    await mwDoOnce(timerBtn, async () => {
+      await api('/api/time/timer/start', {method: 'POST', body: JSON.stringify({task_id: Number(timerBtn.dataset.mwTimer)})});
+      notify('Timer started.');
+    });
   }
 });
+
+// Run one action from a button: no double taps, say what went wrong, then show the new state.
+async function mwDoOnce(button, action) {
+  button.disabled = true;
+  try {
+    await action();
+    closeSenseDrawer();
+    if (state.nw) state.nw.time = null;   // My time reloads with the new timer state
+    await refresh();
+  } catch (err) {
+    button.disabled = false;
+    notify(err.message, true);
+  }
+}
+
+// Anything that refreshes the app (the top button, saving in the task panel) also reloads this page.
+if (typeof refresh === 'function') {
+  const _mwRefresh = refresh;
+  refresh = async function () {
+    await _mwRefresh();
+    if (state.view === 'mywork' && state.mywork.data) {
+      await mwLoad(true);
+      render();
+    }
+  };
+}
+
+if (typeof window !== 'undefined') {
+  window.setInterval(() => {
+    document.querySelectorAll('[data-mw-elapsed]').forEach(el => { el.textContent = mwElapsed(el.dataset.mwElapsed); });
+  }, 30000);
+}
 
 document.addEventListener('change', async e => {
   if (e.target.id === 'mwProjectFilter') {
     state.mywork.projectId = e.target.value;
-    await mwLoad();
-    render();
+    await mwRefetch();
   } else if (e.target.id === 'mwTypeFilter') {
     state.mywork.workType = e.target.value;
-    await mwLoad();
-    render();
+    await mwRefetch();
   } else if (e.target.id === 'mwSubFilter') {
     state.mywork.assignedSub = e.target.value;
     render();

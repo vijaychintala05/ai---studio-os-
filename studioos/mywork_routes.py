@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -38,12 +39,12 @@ from .db import (
     User,
 )
 from .deps import get_db
-from .roles import APPROVER_ROLES, BOOKS_ROLES, PORTAL_STAFF_ROLES, STAFF_WRITE_ROLES
+from .roles import APPROVER_ROLES, BOOKS_ROLES, PORTAL_STAFF_ROLES, STAFF_WRITE_ROLES, WORK_ROLES
 from .runtime_clock import utc_now
 from .security import MONEY_ITEM_TYPES, permit
 from .snag_photos import SnagPhoto
-from .tickets import RETIRED_TRACKER_KINDS
-from .time_models import TimeEntry
+from .tickets import RETIRED_TRACKER_KINDS, waiting_task_completions
+from .time_models import TimeEntry, TimerRun
 from .work_mgmt_models import DrawingRevision
 from .work_rules import active_links
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -118,6 +119,14 @@ def _task_belongs_to_user(task: Task, user: User, names_ci: set[str]) -> tuple[b
     return False, False
 
 
+def _plain_summary(summary: str | None, fallback: str) -> str:
+    """A request's summary without the form data stored with it, worded like the Change requests screen."""
+    text = str(summary or '').strip()
+    if text.startswith('Typed form reviewed as a draft'):
+        return 'Submitted from a form'
+    return re.sub(r'\s*\{"[\s\S]*$', '', text).strip()[:90] or fallback
+
+
 def collect_work_items(
     db: Session,
     user: User,
@@ -167,6 +176,7 @@ def collect_work_items(
         for t in db.scalars(select(Task).where(Task.id.in_(list(referenced_ids)))).all()
     } if referenced_ids else {}
 
+    waiting_done = waiting_task_completions(db) if my_tasks else {}
     for t, reviewer_only in my_tasks:
         t_status = str(t.status or 'open').strip().casefold()
         if t_status in CLOSED_TASK_STATUSES:
@@ -259,6 +269,18 @@ def collect_work_items(
             blocked_by_labels=blocked_by_labels,
             blocking_labels=blocking_labels,
         ))
+        # What the screen may offer on this task. The server decides; the browser only shows it.
+        is_open = t_status not in CLOSED_TASK_STATUSES
+        pending_done = is_open and t.id in waiting_done
+        may_work = user.role in WORK_ROLES
+        items[-1].update(
+            pending_done=pending_done,
+            needs_review=(t.review_requirement or 'none') != 'none',
+            can_time=is_open and not reviewer_only and may_work,
+            can_complete=is_open and not reviewer_only and not pending_done and not blocked_by and (may_work or t.project_id is None),
+        )
+        if pending_done:
+            items[-1]['next_action'] = 'Waiting for approval'
 
     # ------------------------------------------------------------------ 2. Snags (FlexibleRecord work_issue)
     snag_query = (
@@ -342,7 +364,7 @@ def collect_work_items(
             paise = int(ad.get('amount_paise') or ad.get('total_paise') or 0)
             amt_txt = core.format_inr_paise(paise) if paise else ''
             can_decide = (user.role == 'admin') or (tk.submitter_id != user.id)
-            title_part = str(ad.get('note') or ad.get('title') or tk.summary or t_item.item_type).strip()[:90]
+            title_part = str(ad.get('note') or ad.get('title') or _plain_summary(tk.summary, t_item.item_type)).strip()[:90]
             items.append(core.make_work_item(
                 item_id=f'money_ticket:{tk.id}',
                 title=f"Money approval #{tk.id}: {title_part}",
@@ -393,7 +415,7 @@ def collect_work_items(
                 submitter = users_by_id.get(tk.submitter_id, '')
                 items.append(core.make_work_item(
                     item_id=f'ticket:{tk.id}',
-                    title=f"Change request #{tk.id}: {(tk.summary or 'waiting for a decision')[:90]}",
+                    title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'waiting for a decision')}",
                     work_type='approval',
                     expected_outcome='Approve or return the change request',
                     project_id=None,
@@ -442,7 +464,7 @@ def collect_work_items(
         if tk.status == 'committed':
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
-                title=f"Change request #{tk.id}: {(tk.summary or 'Saved change request')[:90]}",
+                title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'Saved change request')}",
                 work_type='approval',
                 expected_outcome='Saved',
                 project_id=None,
@@ -470,7 +492,7 @@ def collect_work_items(
         if 'rejected' in statuses:
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
-                title=f"Change request #{tk.id}: {(tk.summary or 'needs revision')[:90]}",
+                title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'needs revision')}",
                 work_type='approval',
                 expected_outcome='Fix rejected item and resubmit',
                 project_id=None,
@@ -496,7 +518,7 @@ def collect_work_items(
         elif 'pending' in statuses:
             items.append(core.make_work_item(
                 item_id=f'ticket:{tk.id}',
-                title=f"Change request #{tk.id}: {(tk.summary or 'waiting for approval')[:90]}",
+                title=f"Change request #{tk.id}: {_plain_summary(tk.summary, 'waiting for approval')}",
                 work_type='approval',
                 expected_outcome='Approved by an approver',
                 project_id=None,
@@ -923,14 +945,36 @@ def get_my_work(
         'projects': [{'id': pid, 'name': name} for pid, name in sorted(proj_map.items(), key=lambda x: x[1].casefold())],
         'work_types': sorted(wtypes),
     }
+    plan_source = [i for i in all_items if i['status'] != 'done']
+    if project_id is not None:
+        plan_source = [i for i in plan_source if i['project_id'] == project_id]
+    if work_type:
+        plan_source = [i for i in plan_source if i['work_type'] == work_type]
+    plan = core.build_day_plan(plan_source)
+    result['next_item'] = core.pick_next(plan)
+    result['timer'] = _running_timer(db, user, all_items)
     if view == 'plan':
-        plan_source = [i for i in all_items if i['status'] != 'done']
-        if project_id is not None:
-            plan_source = [i for i in plan_source if i['project_id'] == project_id]
-        if work_type:
-            plan_source = [i for i in plan_source if i['work_type'] == work_type]
-        result['plan'] = core.build_day_plan(plan_source)
+        result['plan'] = plan
     return result
+
+
+def _running_timer(db: Session, user: User, items: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The person's own running timer, named only from a task they may see."""
+    run = db.scalar(select(TimerRun).where(TimerRun.user_id == user.id, TimerRun.stopped_at.is_(None), TimerRun.discarded.is_(False)))
+    if run is None:
+        return None
+    title = run.activity
+    if run.task_id:
+        task = db.get(Task, run.task_id)
+        visible = task is not None and task_visible(user, visible_project_ids(db, user), task)
+        title = task.title if visible else 'A task'
+    started = run.started_at if run.started_at.tzinfo else run.started_at.replace(tzinfo=dt.timezone.utc)
+    return {
+        'task_id': run.task_id,
+        'title': title,
+        'started_at': started.isoformat(),
+        'item': next((i for i in items if i['id'] == f'task:{run.task_id}'), None),
+    }
 
 
 @router.get('/brief')

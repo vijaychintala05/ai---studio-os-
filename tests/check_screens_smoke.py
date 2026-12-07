@@ -1173,20 +1173,22 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
             activate(page.locator('.nav-link[data-section="home"]'))
         activate(page.get_by_role('button', name='Open My work', exact=True))
 
-        first = page.get_by_role('button', name=re.compile(titles[0]))
-        selected = page.get_by_role('button', name=re.compile(titles[1]))
-        expect(first).to_contain_text(f'Due {due}')
-        expect(selected).to_contain_text(f'Due {due}')
+        # the first task leads the page; the second is a row in the list under it
+        first = page.locator('.mw-focus')
+        selected = page.locator('.mw-row-main', has_text=titles[1])
+        expect(first).to_contain_text(titles[0])
+        expect(first).to_contain_text('due today')
+        expect(selected).to_contain_text('Due today')
         drawer = page.locator('#senseDrawer')
         title = drawer.locator('#senseDrawerTitle')
-        open_record = drawer.get_by_role('button', name='Open record', exact=True)
+        open_task = drawer.get_by_role('button', name='Open task', exact=True)
         close = drawer.get_by_role('button', name='Close panel')
         status = drawer.locator('.tp-drawer-hero .tp-status-pill')
         action = drawer.get_by_role('button', name='3. In review', exact=True)
 
         activate(selected)
         expect(title).to_have_text(titles[1])
-        activate(open_record)
+        activate(open_task)
         expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
         expect(status).to_have_text('Open')
         for control in (status, action):
@@ -1211,7 +1213,7 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         activate(close)
         expect(drawer).to_be_hidden()
         activate(selected)
-        activate(open_record)
+        activate(open_task)
         expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
         expect(status).to_have_text('In review')
         activate(close)
@@ -1219,7 +1221,8 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
 
         activate(page.get_by_role('button', name=re.compile('Assigned to me')))
         activate(page.get_by_role('button', name=re.compile('Fictional High issue')))
-        activate(open_record)
+        # a snag has no task panel; it still says Open record and goes to its project
+        activate(drawer.get_by_role('button', name='Open record', exact=True))
         expect(page.get_by_role('heading', name='Fictional Handoff Studio', exact=True)).to_be_visible()
         expect(drawer).to_be_hidden()
         assert not screen.errors, sorted(screen.errors)

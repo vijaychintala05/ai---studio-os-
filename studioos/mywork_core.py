@@ -350,15 +350,28 @@ def build_day_plan(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             quick_decisions.append(item)
         elif is_blocked:
             blocked_chase.append(item)
+        elif 'today' in item['sections']:
+            do_first.append(item)
         else:
             later.append(item)
 
     return [
-        {'key': 'do_first', 'title': 'Do first', 'subtitle': 'Overdue or holding up other people.', 'items': do_first},
+        {'key': 'do_first', 'title': 'Do first', 'subtitle': 'Overdue, due today, or holding up other people.', 'items': do_first},
         {'key': 'quick_decisions', 'title': 'Quick decisions', 'subtitle': 'Approvals and reviews waiting for your decision.', 'items': quick_decisions},
         {'key': 'blocked_chase', 'title': 'Blocked: chase', 'subtitle': 'Waiting on another person, task, or approver.', 'items': blocked_chase},
         {'key': 'later', 'title': 'Later', 'subtitle': 'Scheduled or ready when your priority list is clear.', 'items': later},
     ]
+
+
+def pick_next(plan: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one thing to do now: the first item of the day plan that is not blocked or already waiting for approval."""
+    for group in plan:
+        if group['key'] == 'blocked_chase':
+            continue
+        for item in group['items']:
+            if not item.get('pending_done'):
+                return item
+    return None
 
 
 def _first_name(person_name: str) -> str:
