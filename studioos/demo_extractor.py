@@ -192,10 +192,10 @@ def interpret(message, projects, parties=None, *, reference_date=None, costs=Non
         assignee=am.group(1).strip()if am else ''
         if am:work=work[:am.start()]+' '+work[am.end():]
         from .graph_core import find_date
-        sm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?start(?:s|ing|\s+date)?\s*(?::|to)?[ ]*(.+?)(?=[,;]|\s+(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due|by)\b|$)',work,re.I)
+        sm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?start(?:s|ing|\s+date)?\s*(?::|\bto\b)?[ ]*(.+?)(?=[,;]|\s+(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due|by)\b|$)',work,re.I)
         start_d=find_date(sm.group(1),d)[0]if sm else None
         if sm and start_d:work=work[:sm.start()]+' '+work[sm.end():]
-        dm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due(?:\s+date)?|by)\s*(?::|to)?[ ]*(.+?)(?=[,;]|$)',work,re.I)
+        dm=re.search(r'\b(?:and\s+)?(?:set\s+(?:the\s+)?)?(?:due(?:\s+date)?|by)\s*(?::|\bto\b)?[ ]*(.+?)(?=[,;]|$)',work,re.I)
         due=find_date(dm.group(1),d)[0]if dm else None
         if dm:work=work[:dm.start()]+' '+work[dm.end():]
         ask=re.match(r'^ask\s+(.+?)\s+to\s+',work,re.I)
