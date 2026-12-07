@@ -125,28 +125,38 @@ function ppContacts(data) {
     (rows ? `<ul class="w-entries">${rows}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
 }
 
-function ppOverviewPanel(d, hl, tone, blocker) {
-  const money = d.data?.money;
-  const tasks = d.data?.tasks;
-  const snags = d.data?.snags;
-  const acc = state.pp.accounting;
-  const kpis = `<div class="sense-kpi-grid">` +
-    (tasks ? `<div class="sense-kpi"><div class="sense-kpi-label">Tasks</div><div class="sense-kpi-val">${Number(tasks.open)} open</div><div class="sense-kpi-sub">${Number(tasks.overdue)} overdue · ${Number(tasks.done)} done</div></div>` : '') +
-    (snags ? `<div class="sense-kpi"><div class="sense-kpi-label">Open snags</div><div class="sense-kpi-val">${Number(snags.open)}</div><div class="sense-kpi-sub">Active site defects</div></div>` : '') +
-    (money ? `<div class="sense-kpi"><div class="sense-kpi-label">Approved budget</div><div class="sense-kpi-val">${money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))}</div><div class="sense-kpi-sub">Cost ${esc(ppRs(money.cost_to_date_paise))}</div></div>` : '') +
-    (acc ? `<div class="sense-kpi"><div class="sense-kpi-label">Net profit</div><div class="sense-kpi-val ${(acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg'}">${esc(ppRs(acc.profit?.net_profit_paise))}</div><div class="sense-kpi-sub">POs ${esc(ppRs(acc.purchase_orders?.committed_paise))}</div></div>` : '') +
-    `</div>`;
-  const pending = d.project?.pending_setup || [];
-  const canManage = ['admin', 'manager'].includes(state.user?.role);
-  const setupCard = pending.length
-    ? `<div class="pp-setup-card"><div class="pp-step-head"><strong>Pending project setup</strong><span class="tag warn">${pending.length} pending</span></div><div class="pp-setup-list">${pending.map(item =>
-        `<div class="pp-setup-row"><span>${esc(item.label)}</span>${canManage ? (item.action === 'derive-budget'
-          ? `<button type="button" class="btn btn-secondary btn-sm" data-pp-derive-budget="${Number(d.project.id)}">Set from invoice</button>`
-          : `<button type="button" class="btn btn-secondary btn-sm" data-pp="edit-details">Update</button>`) : '<span class="muted">Pending</span>'}</div>`
-      ).join('')}</div></div>`
-    : '';
-  const people = d.data?.people ? `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">People</div></div><div class="panel-body">${ppSection('people', d.data.people)}</div></section>` : '';
-  return `<section class="panel"><div class="panel-head"><div class="panel-title">Overview</div><div>${pill(hl, tone)}</div></div><div class="panel-body">${blocker}${kpis}${setupCard}</div></section>${people}`;
+// What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.
+function ppAttention(d) {
+  const today = d.today, rows = [], canManage = ['admin', 'manager'].includes(state.user?.role);
+  const row = (title, meta, action, late) => `<li><div class="pp-attn-main"><strong>${esc(title)}</strong><span${late ? ' class="pl-late"' : ''}>${esc(meta)}</span></div>${action}</li>`;
+  const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
+  (d.data?.tasks?.items || []).filter(t => t.overdue || (plDays(t.due, today) ?? 99) <= 7).forEach(t =>
+    rows.push(row(t.title, [plDue(t.due, today), t.assignee || 'Unassigned'].join(', '), button('Open task', `data-action="open-task-detail" data-id="${Number(t.id)}"`), t.overdue)));
+  (d.data?.snags?.items || []).forEach(x =>
+    rows.push(row(x.title, ['Snag', x.severity, plDue(x.due, today)].filter(Boolean).join(', '), button('See snag', 'data-pp="tab" data-tab="site"'), (plDays(x.due, today) ?? 0) < 0)));
+  (d.project?.pending_setup || []).forEach(item => rows.push(row(item.label, 'Pending project setup', canManage
+    ? (item.action === 'derive-budget' ? button('Set from invoice', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '', false)));
+  return rows.length ? `<ul class="pp-attn">${rows.join('')}</ul>` : '<p class="muted">Nothing is late or due this week.</p>';
+}
+
+function ppOverviewPanel(d, blocker) {
+  const money = d.data?.money, acc = state.pp.accounting, report = [...(d.data?.site?.items || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))[0];
+  const panel = (title, body, extra = '', gap = false) => `<section class="panel${gap ? ' section-gap' : ''}"><div class="panel-head"><div class="panel-title">${title}</div>${extra}</div><div class="panel-body">${body}</div></section>`;
+  const more = (label, tab) => `<button type="button" class="btn btn-secondary btn-sm" data-pp="tab" data-tab="${tab}">${label}</button>`;
+  const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  const moneyPanel = money ? panel('Money', '<dl class="pp-money">' +
+    line('Approved budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
+    line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
+    line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoices?.invoiced_paise))) + line('Collected', esc(ppRs(acc.invoices?.collected_paise))) : '') +
+    '</dl>', more('Accounting', 'money')) : '';
+  const sitePanel = d.data?.site ? panel('Latest from site', report
+    ? `<p class="muted">${esc(plDate(report.date))}</p><p>${esc(report.note)}</p>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site'), Boolean(moneyPanel)) : '';
+  const people = d.data?.people ? panel('People', ppSection('people', d.data.people), '', true) : '';
+  const left = d.data?.tasks || d.data?.snags ? panel('Needs attention', blocker + ppAttention(d), d.data?.tasks ? more('All tasks', 'tasks') : '') : '';
+  const right = moneyPanel + sitePanel + people;
+  if (!left) return `<div>${right}</div>`;
+  return right ? `<div class="pp-columns"><div>${left}</div><div>${right}</div></div>` : left;
 }
 
 function ppView() {
@@ -157,8 +167,7 @@ function ppView() {
     return head('Project', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const d = state.pp.data, p = d.project, [hl, tone] = PP_HEALTH[d.health.status] || [d.health.status, 'gray'];
-  const strip = `<div class="notice"><span>Showing <strong>${esc(p.name)}</strong></span><button class="btn btn-secondary btn-sm" data-pp="all">All projects</button></div>`;
-  const blocker = d.health.blocking ? `<p class="muted">Blocking: #${Number(d.health.blocking.task_id)} ${esc(d.health.blocking.title)} (${esc(d.health.blocking.reason)})</p>` : '';
+  const blocker = d.health.blocking && d.health.status === 'at_risk' ? `<p class="muted">Blocking: ${esc(d.health.blocking.title)} (${esc(d.health.blocking.reason)})</p>` : '';
   const portalPanel = typeof paProjectPanel === 'function' ? paProjectPanel(p.id) : '';       // "Client portal" (staff roles only; portal_admin.js)
   const chat = state.pp.chat ? `<section class="panel section-gap" id="pp-chat"><div class="panel-head"><div><div class="panel-title">Team chat</div><div class="panel-sub">Everyone on this project reads this. Messages are not edited or deleted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-pp="chat-refresh">Refresh</button></div><div class="panel-body">` +
     (state.pp.chat.messages.length ? `<div class="pp-chat-list">${state.pp.chat.messages.map(m => {
@@ -176,12 +185,13 @@ function ppView() {
   if (state.pp.chat) tabs.push({key: 'chat', label: 'Team chat'});
 
   const activeTab = tabs.some(t => t.key === state.pp.tab) ? state.pp.tab : 'overview';
+  const counts = {tasks: d.data?.tasks?.open, site: d.data?.snags?.open};
   const tabBar = `<div class="sense-tabs" role="tablist" aria-label="Project workspace">` +
-    tabs.map(t => `<button type="button" class="sense-tab" role="tab" aria-selected="${t.key === activeTab}" data-pp="tab" data-tab="${t.key}">${esc(t.label)}</button>`).join('') + `</div>`;
+    tabs.map(t => `<button type="button" class="sense-tab" role="tab" aria-selected="${t.key === activeTab}" data-pp="tab" data-tab="${t.key}">${esc(t.label)}${counts[t.key] ? `<span class="pp-tab-count">${Number(counts[t.key])}</span>` : ''}</button>`).join('') + `</div>`;
 
   let bodyPanel = '';
   if (activeTab === 'overview') {
-    bodyPanel = ppOverviewPanel(d, hl, tone, blocker);
+    bodyPanel = ppOverviewPanel(d, blocker);
   } else if (activeTab === 'tasks') {
     bodyPanel = `<section class="panel" id="pp-tasks"><div class="panel-head"><div class="panel-title">Tasks</div></div><div class="panel-body">${ppSection('tasks', d.data.tasks)}</div></section>`;
   } else if (activeTab === 'site') {
@@ -198,13 +208,18 @@ function ppView() {
   const client = p.client_name ? (p.client_id && ['admin', 'accounts', 'manager', 'architect'].includes(d.as_role || state.user?.role)
     ? '<button type="button" class="cx-link" data-bk="party" data-id="'+Number(p.client_id)+'">'+esc(p.client_name)+'</button>'
     : esc(p.client_name)) : '';
-  const company = p.company_name ? '<span>Company: '+esc(p.company_name)+'</span>' : '';
   const canEdit = !d.as_role && ['admin', 'manager'].includes(state.user?.role) && state.projectFormOptions?.companies.length;
   const canEditDetails = !d.as_role && ['admin', 'manager'].includes(state.user?.role);
-  const links = company || client || canEdit || canEditDetails ? '<div class="row-actions section-gap">'+company+
-    (client?'<span>Client: '+client+'</span>':'')+
-    (canEdit?'<button type="button" class="btn btn-secondary btn-sm" data-pp="links">Change company or client</button>':'')+
-    (canEditDetails?'<button type="button" class="btn btn-secondary btn-sm" data-pp="edit-details">Edit location or contract value</button>':'')+'</div>' : '';
+  const may = roles => !d.as_role && roles.includes(state.user?.role);
+  const actions = (d.sections.includes('tasks') && may(['admin', 'manager', 'architect', 'site_engineer']) ? '<button type="button" class="btn btn-primary" data-pp="add-task">Add task</button>' : '') +
+    (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' : '');
+  const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
+  const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
+    `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
+    `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact('Location', esc(p.location || ''))}${fact('Manager', esc(p.manager || ''))}` +
+    `${fact('Target end', p.end_date ? esc(plDate(p.end_date)) : '')}${fact('Code', esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
+    `<div class="pp-edit">${canEdit ? '<button type="button" class="pp-back" data-pp="links">Change company or client</button>' : ''}` +
+    `${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit location or contract value</button>' : ''}</div></div></div>`;
   const editor = canEdit && state.pp.editLinks ? '<section class="panel section-gap"><form class="panel-body" id="ppLinksForm"><div class="form-grid">'+
     projectOwnerFields(state.projectFormOptions, p)+'</div><div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button>'+
     '<button type="button" class="btn btn-secondary" data-pp="links-cancel">Cancel</button></div></form></section>' : '';
@@ -214,7 +229,7 @@ function ppView() {
     '<label class="g-field"><span>Contract value (₹)</span><input name="budget" class="form-input" inputmode="decimal" value="'+esc(curBudget)+'" placeholder="Leave blank to keep current"></label>'+
     '</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>'+
     '<button type="button" class="btn btn-secondary" data-pp="details-cancel">Cancel</button></div></form></section>' : '';
-  return strip + head(p.name, [p.stage, p.location].filter(Boolean).join(' · ')) + links + editor + detailsEditor + tabBar + bodyPanel;
+  return top + editor + detailsEditor + tabBar + bodyPanel;
 }
 
 const _ppRender = render;
@@ -267,6 +282,8 @@ document.addEventListener('click', e => {
     document.querySelector(focus)?.focus();
   }
   if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview'; render(); return; }
+  if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
+  if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'jump') { e.preventDefault(); document.getElementById('pp-' + b.dataset.key)?.scrollIntoView({block: 'start'}); }
   if (b.dataset.pp === 'chat-refresh' && state.pp.id) {
     const msgs = state.pp.chat?.messages || [];

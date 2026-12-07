@@ -128,6 +128,7 @@
 /api/portal/{project_id}/status
 /api/projects
 /api/projects/form-options
+/api/projects/register
 /api/projects/{project_id}/chat
 /api/projects/{project_id}/members
 /api/projects/{project_id}/page

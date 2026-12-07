@@ -1365,7 +1365,7 @@ def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Se
         # Search "Quick look" can open an older report than the 50 shown; the same access filter applies to it.
         older=db.scalar(stmt.where(SiteReport.id==include))
         if older is not None: rows.append(older)
-    return [{"id":x.id,"project":names.get(x.project_id,''),"note":x.note,"created_at":x.created_at.isoformat()} for x in rows]
+    return [{"id":x.id,"project":names.get(x.project_id,''),"project_id":x.project_id,"report_date":x.report_date or '',"note":x.note,"created_at":x.created_at.isoformat()} for x in rows]
 
 @app.post('/api/site-reports')
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import rhythm_core as core
-from .access import can_access_project
+from .access import can_access_project, visible_project_ids
 from .db import Document, FlexibleRecord, Project, ProjectMember, SiteReport, Task, User
 from .deps import get_db
 from .project_links import project_link_values
@@ -32,9 +32,62 @@ def sections_for(role):
     return [s for s in SECTIONS if s != 'money' or role in MONEY_ROLES]
 
 
+def _open_snags(db, project_ids):
+    """Open issue records of these projects, newest first."""
+    found = db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.project_id.in_(project_ids or [-1]),
+                                                    FlexibleRecord.deleted_at.is_(None)).order_by(FlexibleRecord.id.desc()))
+    return [r for r in found if str((r.data or {}).get('issue_status', '')).casefold() not in SNAG_CLOSED]
+
+
+def _stages():
+    from .project_budget import PROJECT_STAGES
+    return list(PROJECT_STAGES)
+
+
 def _today():
     from . import universal_engine as u
     return u._today()
+
+
+@router.get('/register')
+def project_register(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The Projects list: for each project this person may see, its health, open work and latest site report. Read-only.
+    Health and snags come from the same rules as the project page; roles without those sections get none of them."""
+    from .project_budget import PROJECT_STAGES
+    allowed = sections_for(user.role)
+    ids = visible_project_ids(db, user)
+    query = select(Project.id).where(Project.deleted_at.is_(None))
+    if ids is not None:
+        query = query.where(Project.id.in_(ids or {-1}))
+    ids = list(db.scalars(query))
+    today = _today()
+    rows = {i: {'id': i} for i in ids}
+    if 'tasks' in allowed:
+        tasks = {}
+        for t in db.scalars(select(Task).where(Task.project_id.in_(ids or [-1]), Task.deleted_at.is_(None)).order_by(Task.due_date, Task.id)):
+            tasks.setdefault(t.project_id, []).append({'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status, 'assignee': t.assignee or ''})
+        links = active_links(db, {t['id'] for group in tasks.values() for t in group})
+        for i in ids:
+            mine = tasks.get(i, [])
+            health = core.project_health(mine, links, today)
+            by_id = {t['id']: t for t in mine}
+            blocking = health.get('blocking')
+            upcoming = sorted((t for t in mine if t['status'] not in core.CLOSED), key=lambda t: (not t['due'], t['due'] or '', t['id']))
+            first = by_id.get(blocking['task_id']) if blocking else (upcoming[0] if upcoming else None)
+            rows[i].update(status=health['status'], tasks=len(mine), open=health['open'], overdue=health['overdue'],
+                           next={k: first[k] for k in ('title', 'due', 'assignee')} if first else None)
+    if 'snags' in allowed:
+        for i in ids:
+            rows[i]['snags'] = 0
+        for r in _open_snags(db, ids):
+            rows[r.project_id]['snags'] += 1
+    if 'site' in allowed:
+        for i in ids:
+            rows[i]['last_report'] = ''
+        for r in db.scalars(select(SiteReport).where(SiteReport.project_id.in_(ids or [-1]), SiteReport.deleted_at.is_(None))):
+            day = r.report_date or r.created_at.date().isoformat()
+            rows[r.project_id]['last_report'] = max(day, rows[r.project_id]['last_report'])
+    return {'today': today.isoformat(), 'stages': list(PROJECT_STAGES), 'projects': list(rows.values())}
 
 
 @router.get('/{project_id}/page')
@@ -77,7 +130,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
         })
-    out = {'project': proj_payload,
+    out = {'project': proj_payload, 'today': today.isoformat(), 'stages': _stages(),
            'health': {'status': health['status'], 'blocking': health.get('blocking')}, 'sections': allowed, 'data': {}, 'as_role': as_role}
     if 'tasks' in allowed:
         from .task_panel import TASK_TYPES
@@ -114,9 +167,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'all_items': [_pp_task(r) for r in (ordered_open + closed_tasks)[:LIMIT]],
         }
     if 'snags' in allowed:
-        snags = [r for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.project_id == p.id,
-                                                                    FlexibleRecord.deleted_at.is_(None)).order_by(FlexibleRecord.id.desc()))
-                 if str((r.data or {}).get('issue_status', '')).casefold() not in SNAG_CLOSED]
+        snags = _open_snags(db, [p.id])
         from .snag_photos import SnagPhoto
         shown = snags[:LIMIT]
         photos = {}

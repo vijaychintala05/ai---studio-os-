@@ -269,6 +269,7 @@
   "POST /api/viewspecs/preview",
   "POST /api/viewspecs/validate",
   "POST /api/viewspecs/propose",
+  "GET /api/projects/register",
   "GET /api/projects/{project_id}/page",
   "GET /api/projects/{project_id}/chat",
   "POST /api/projects/{project_id}/chat",
@@ -527,7 +528,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 463,
+ "route_count": 464,
  "routes": [
   {
    "dependencies": [],
@@ -3618,6 +3619,18 @@
     "GET"
    ],
    "path": "/api/projects/progressive-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "project_register",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/projects/register",
    "status_code": null
   },
   {
