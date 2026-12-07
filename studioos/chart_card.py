@@ -188,6 +188,8 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
     if no_vendor and vendors:
         return {'reply_only': 'Choose either the registered vendor or name the unregistered payee.'}
     if (category is None and len(expense_accounts) != 1) or len(paying) != 1 or (len(vendors) != 1 and not no_vendor):
+        if re.search(r'\bbillable\b', message, re.I):
+            return {'reply_only': 'To record a billable expense with client and mark-up, use Money → Expenses → Record expense so you can choose the expense account, client, mark-up %, and paying account.'}
         if explicit:
             return {'reply_only': 'Use Record expense in Books to choose an expense account, vendor and paying account.'}
         return None  # Pre-cutover text entries still use their existing recipe.
@@ -218,9 +220,14 @@ def draft(db: Session, session, data: dict, source_message_id: int, keep=None):
     data = {**data, 'slots': worked['slots'], 'accounts': dict(data.get('accounts') or {})}
     tokens = {}
     rows = coa.chart_rows(db, data['entity_id'])
+    from .db import Party
+    existing_names = {n.casefold() for (n,) in db.execute(select(Party.name).where(Party.deleted_at.is_(None))).all() if n}
+    existing_names |= {n.casefold() for (n,) in db.execute(select(Project.name).where(Project.deleted_at.is_(None))).all() if n}
     for index, sug in enumerate(plan['suggestions']):
         group = coa.group_by_code(rows, sug['parent_code'])
         if group is None:
+            continue
+        if str(sug.get('name') or '').strip().casefold() in existing_names:
             continue
         details = {'entity_id': data['entity_id'], 'name': sug['name'][:180], 'parent_id': group['id'],
                    'aliases': [sug['phrase'][:60]] if sug['phrase'].casefold() != sug['name'].casefold() else [],

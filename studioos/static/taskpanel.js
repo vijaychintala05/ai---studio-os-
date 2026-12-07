@@ -934,8 +934,8 @@ const tpViewPrefs = {
   globalScope: 'all', // 'all' | 'project' | 'personal'
   projectView: (typeof localStorage !== 'undefined' && localStorage.getItem(TP_PP_VIEW_KEY)) || 'list',
   filters: {
-    global: {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
-    project: {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
+    global: {q: '', projectId: 'all', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
+    project: {q: '', projectId: 'all', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: 'due'},
   },
 };
 
@@ -964,6 +964,14 @@ function tpApplyInlineFilters(list, f, context) {
       out = out.filter(t => t.is_personal || t.project_id === null);
     } else {
       out = out.filter(t => String(t.project_id) === String(f.projectId));
+    }
+  }
+  if (f.assignee && f.assignee !== 'all') {
+    if (f.assignee === 'unassigned') {
+      out = out.filter(t => !String(t.assignee || '').trim());
+    } else {
+      const target = String(f.assignee).trim().toLowerCase();
+      out = out.filter(t => String(t.assignee || '').trim().toLowerCase() === target);
     }
   }
   if (f.status && f.status !== 'all') {
@@ -1003,7 +1011,7 @@ function tpApplyInlineFilters(list, f, context) {
 }
 
 function tpHasActiveFilters(f) {
-  return Boolean((f.q && f.q.trim()) || (f.projectId && f.projectId !== 'all') || f.status !== 'all' || f.priority !== 'all' || f.taskType !== 'all' || f.mine || f.overdue || f.waitingReview);
+  return Boolean((f.q && f.q.trim()) || (f.projectId && f.projectId !== 'all') || (f.assignee && f.assignee !== 'all') || f.status !== 'all' || f.priority !== 'all' || f.taskType !== 'all' || f.mine || f.overdue || f.waitingReview);
 }
 
 function tpNormStatus(status) {
@@ -1109,8 +1117,13 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
 
 function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
   const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
-  const f = filter || tpViewPrefs.filters[context] || {q: '', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
-  const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
+  const f = filter || tpViewPrefs.filters[context] || {q: '', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
+  const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), Boolean(f.assignee && f.assignee !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
+  const assigneeNames = [...new Set([
+    ...(state.tasks || []).map(t => String(t.assignee || '').trim()),
+    ...(state.team || []).map(u => String(u.display_name || u.username || '').trim()),
+    ...(f.assignee && !['all', 'unassigned'].includes(f.assignee) ? [String(f.assignee).trim()] : []),
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const typeChoices = [
     ['general', 'General'], ['design', 'Design'], ['working_drawing', 'Working drawing'],
     ['visualization_3d', '3D visualization'], ['site_execution', 'Site execution'], ['site_inspection', 'Site inspection'],
@@ -1150,6 +1163,11 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
             <option value="personal"${f.projectId === 'personal' ? ' selected' : ''}>Personal (no project)</option>
             ${(state.projects || []).map(p => `<option value="${Number(p.id)}"${String(f.projectId) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}
           </select>` : ''}
+          <select class="tp-filter-select${f.assignee && f.assignee !== 'all' ? ' tp-tone-teal' : ''}" aria-label="Filter by assignee" data-tp-flt="assignee" data-tp-ctx="${context}">
+            <option value="all"${!f.assignee || f.assignee === 'all' ? ' selected' : ''}>All assignees</option>
+            <option value="unassigned"${f.assignee === 'unassigned' ? ' selected' : ''}>Unassigned</option>
+            ${assigneeNames.map(n => `<option value="${esc(n)}"${String(f.assignee || '').toLowerCase() === n.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('')}
+          </select>
           <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
             <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
             ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
@@ -1415,7 +1433,7 @@ document.addEventListener('click', e => {
   const clrBtn = e.target.closest && e.target.closest('[data-tp-flt-clear]');
   if (clrBtn) {
     const ctx = clrBtn.dataset.tpFltClear;
-    tpViewPrefs.filters[ctx] = {q: '', projectId: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
+    tpViewPrefs.filters[ctx] = {q: '', projectId: 'all', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, overdue: false, waitingReview: false, sort: tpViewPrefs.filters[ctx].sort || 'due'};
     if (typeof render === 'function') render();
     return;
   }

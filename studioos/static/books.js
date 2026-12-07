@@ -519,13 +519,29 @@ function bkPartyView() {
     p.billing_address ? ['Address', p.billing_address] : null,
     (p.bank_ifsc || p.bank_masked_number) ? ['Bank', [p.bank_ifsc, p.bank_masked_number].filter(Boolean).join(' · ')] : null,
   ].filter(Boolean).map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const isClient = p.kind === 'client' || Boolean(d.client_statement);
+  const cs = d.client_statement;
+  const clientSection = isClient && d.amounts
+    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Client receivables &amp; invoices</div><div class="panel-sub">${esc(bkRs(cs?.receivable_paise || 0))} open receivable${cs?.unallocated_advance_paise ? ` · ${esc(bkRs(cs.unallocated_advance_paise))} unallocated retainers` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">` +
+      `<div class="v-tiles section-gap"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.receivable_paise || 0))}</div><div class="v-tile-label">Open receivable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.unallocated_advance_paise || 0))}</div><div class="v-tile-label">Unallocated retainers</div></div></div>` +
+      (cs?.invoices?.length
+        ? `<div class="w-sub">Invoices</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Due date</th><th class="num">Total</th><th class="num">Still owed</th></tr></thead><tbody>${cs.invoices.map(inv => `<tr><td><span class="code-mono">${esc(inv.invoice_number)}</span></td><td>${esc(inv.invoice_date)}</td><td>${esc(inv.due_date)}</td><td class="num">${esc(bkRs(inv.total_paise))}</td><td class="num">${esc(bkRs(inv.owed_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="muted">No client invoices yet.</p>') +
+      (cs?.advances?.length
+        ? `<div class="w-sub">Retainers</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th class="num">Available</th></tr></thead><tbody>${cs.advances.map(adv => `<tr><td>${esc(adv.reference)}</td><td>${esc(adv.receipt_date)}</td><td class="num">${esc(bkRs(adv.remaining_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        : '') +
+      `</div></section>`
+    : '';
+  const supplierSection = !isClient && d.amounts
+    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
+      (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Age</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
+      '</div></section>' +
+      `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
+    : '';
   return head(p.name, [p.kind, p.trade, p.phone].filter(Boolean).join(' · ')) + backBar +
     `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div></div><div class="panel-body"><dl class="money-meta-grid">${metaItems}</dl></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Projects</div></div><div class="panel-body">${projects ? `<ul>${projects}</ul>` : '<p class="muted">Not on any project you can see.</p>'}</div></section>` +
-    (d.amounts ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
-      (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Age</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
-      '</div></section>' +
-      `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>` : '');
+    clientSection + supplierSection;
 }
 
 const BK_VIEWS = {books: ['Books', bkHomeView], party: ['Contact', bkPartyView]};

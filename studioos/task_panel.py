@@ -640,9 +640,23 @@ def apply_task_extras(db: Session, task: Task, data: dict, clean: dict, actor: s
             row.updated_by = actor
             row.updated_at = now()
 
-    # Create child subtasks if provided on creation.
-    if is_create and clean.get('subtasks'):
+    # Create child subtasks if provided on creation or update (skip existing titles to avoid duplicates).
+    if clean.get('subtasks'):
+        existing_titles = set()
+        if not is_create:
+            existing_ids = db.scalars(
+                select(TaskStructure.task_id).where(TaskStructure.parent_task_id == task.id)
+            ).all()
+            if existing_ids:
+                existing_titles = {
+                    (t.title or '').strip().casefold()
+                    for t in db.scalars(select(Task).where(Task.id.in_(existing_ids), Task.deleted_at.is_(None))).all()
+                }
         for sub in clean['subtasks']:
+            norm_title = (sub['title'] or '').strip().casefold()
+            if not norm_title or norm_title in existing_titles:
+                continue
+            existing_titles.add(norm_title)
             child = Task(
                 project_id=task.project_id,
                 title=sub['title'],

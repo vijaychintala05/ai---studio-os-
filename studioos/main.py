@@ -1715,15 +1715,21 @@ def handle_query(intent,data,db,user=None):
     if intent=='query_tasks':
         tasks=task_rows(db,allowed)
         if data.get('project'): tasks=[t for t in tasks if t['project'].casefold()==str(data['project']).casefold()]
+        if data.get('assignee'):
+            wanted = str(data['assignee']).strip().casefold()
+            tasks = [t for t in tasks if wanted in (t.get('assignee') or '').casefold()]
         tasks=[t for t in tasks if t['status'] not in CLOSED_TASK_STATUSES]
-        return 'No open tasks found.' if not tasks else '\n'.join(f"#{t['id']}: {t['project']} — {t['title']} (assigned: {t['assignee'] or 'unassigned'})" for t in tasks[:20])
+        if not tasks:
+            return f"No open tasks found assigned to {data['assignee']}." if data.get('assignee') else 'No open tasks found.'
+        return '\n'.join(f"#{t['id']}: {t['project']} — {t['title']} (assigned: {t['assignee'] or 'unassigned'})" for t in tasks[:20])
     if intent=='query_activity':
         x=audit_rows(db)[:12]
         return 'No activity recorded yet.' if not x else '\n'.join(f"{a['created_at'][:16]}: {a['description']}" for a in x)
     if intent=='query_summary':
         a=internal_summary(db)
         return f"{a['projects']} projects; {a['open_tasks']} open tasks; {a['budget_alerts']} projects have known costs above approved budgets; total approved budgets {_fmt_inr(a['total_budget'])}; incurred costs {_fmt_inr(a['costs']['actual'])}; purchase commitments {_fmt_inr(a['costs']['commitments'])}."
-    return 'I can help create projects and tasks, record expenses or purchases, and answer budget and activity questions.'
+    return ('I did not recognise that request in offline mode. Try asking to create a project, client, vendor, or task, '
+            'show pending tasks or budgets, or use the Money and Projects screens directly.')
 
 LINKS_MARK='\nCHAT-LINKS: '
 

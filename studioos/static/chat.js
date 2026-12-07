@@ -560,9 +560,14 @@ function cxMissingForm(card, asks) {
     return `<div class="cx-missing-field${field.required ? ' req' : ''}"><label for="${id}">${where}${esc(field.label)}${field.required ? '<span class="req-star" aria-hidden="true">*</span>' : ''}</label>${input}</div>`;
   };
   const need = rows.filter(r => r.field.required), more = rows.filter(r => !r.field.required);
+  const anyRequiredMissing = need.length > 0 || (card.items || []).some(it =>
+    it.status === 'pending' && (it.fields || []).some(f => f.required && (f.marker === 'missing' || f.marker === 'invalid' || !String(f.display ?? '').trim() || f.display === '—' || f.display === 'Not set'))
+  );
   const head = need.length ? `<strong>${need.length === 1 ? '1 required detail to fill in' : need.length + ' required details to fill in'}</strong>` +
     `<span class="muted">Fill them in here, or just tell me in the chat, for example “${CX_EDIT_EXAMPLES[rows[0].item.item_type] || 'start date 5 December'}”.</span>`
-    : '<strong>All the required details are in</strong><span class="muted">You can add more below, or tell me in the chat.</span>';
+    : (anyRequiredMissing
+      ? '<strong>Check the highlighted details above</strong><span class="muted">Click any field to edit it, or add more details below.</span>'
+      : '<strong>All the required details are in</strong><span class="muted">You can add more below, or tell me in the chat.</span>');
   return `<form class="cx-missing" data-ticket="${Number(card.id)}"><div class="cx-missing-head">${head}</div>${need.map(one).join('')}` +
     (more.length ? `<details class="cx-more"${need.length ? '' : ' open'}><summary>More details (optional)</summary>${more.map(one).join('')}</details>` : '') +
     `<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">Save details</button></div></form>`;
@@ -1473,7 +1478,11 @@ document.addEventListener('submit', async e => {
     } catch (err) { notify(err.message, true); }
     return;
   }
-  if (form.id === 'chatForm') { e.preventDefault(); e.stopImmediatePropagation(); sendChat($('chatInput').value, null, -1, state.chatRevision); }
+  if (form.id === 'chatForm') {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const inp = form.querySelector('#chatInput') || $('chatInput');
+    sendChat(inp ? inp.value : '', null, -1, state.chatRevision);
+  }
 }, true);
 
 document.addEventListener('input', e => {
@@ -1482,7 +1491,7 @@ document.addEventListener('input', e => {
   } else if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
     sizeInput();
-    const sendBtn = $('chatSend');
+    const sendBtn = e.target.closest('form')?.querySelector('#chatSend') || $('chatSend');
     if (sendBtn) sendBtn.disabled = !cxCanSend();
   } else if (e.target.id === 'cxHistorySearch') {
     state.historyQuery = e.target.value;

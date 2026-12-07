@@ -203,20 +203,24 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
 @router.get('/capacity')
 def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
     allowed = visible_project_ids(db, user)
-    tq = select(Task).where(Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))
+    tq = select(Task).where(Task.deleted_at.is_(None))
     if allowed is not None:
         tq = tq.where(Task.project_id.in_(allowed or {-1}))
-    tasks = list(db.scalars(tq))
+    all_tasks = list(db.scalars(tq))
+    open_tasks = [t for t in all_tasks if t.status not in CLOSED_TASK_STATUSES]
+    closed_tasks = [t for t in all_tasks if t.status in CLOSED_TASK_STATUSES]
     today_iso = date.today().isoformat()
     people = list(db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username)))  # noqa: E712
     board = []
     for u in people:
         name = u.display_name or u.username
-        mine = [t for t in tasks if (t.assignee or '').strip().casefold() in (name.casefold(), u.username.casefold())]
+        keys = (name.casefold(), u.username.casefold())
+        mine = [t for t in open_tasks if (t.assignee or '').strip().casefold() in keys]
+        done = sum(1 for t in closed_tasks if (t.assignee or '').strip().casefold() in keys)
         overdue = sum(1 for t in mine if t.due_date and str(t.due_date) < today_iso)
         board.append({
             'user_id': u.id, 'name': name, 'role': u.role,
-            'open_tasks': len(mine), 'overdue_tasks': overdue,
+            'open_tasks': len(mine), 'completed_tasks': done, 'overdue_tasks': overdue,
             'overloaded': len(mine) >= 6 or overdue >= 2,
         })
     return {'capacity': board}

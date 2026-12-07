@@ -233,6 +233,9 @@ async function senseOpenAction(actionId) {
 function senseReviewRows(items) {
   const formatValue = (k, v) => {
     if (/_paise$/.test(k) && typeof v === 'number') return inr(v / 100);
+    if (/_bps$/.test(k) && typeof v === 'number') return (v / 100).toFixed(v % 100 === 0 ? 0 : 2) + '%';
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+    if (typeof v === 'string' && /^[a-z]+(?:_[a-z]+)+$/.test(v)) return v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ');
     if (Array.isArray(v)) {
       return v.map((row, idx) => {
         if (row && typeof row === 'object') {
@@ -248,7 +251,7 @@ function senseReviewRows(items) {
     }
     return typeof v === 'object' ? JSON.stringify(v) : v;
   };
-  const words = key => String(key).replace(/_paise$/, '').replace(/_id$/, '').replace(/_/g, ' ');
+  const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
     const shown = it.display_values || {};
@@ -543,6 +546,13 @@ function senseAiDrawerBodyHtml() {
 }
 
 function senseOpenAskDrawer() {
+  // If already on the full-screen Assistant view, focus it instead of rendering a duplicate #chatInput inside the drawer.
+  if (state.view === 'assistant') {
+    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') closeSenseDrawer();
+    const inp = $('chatInput');
+    if (inp) inp.focus();
+    return;
+  }
   // Renders the unified full-view Chat component (which posts to /api/chat) inside the side drawer.
   const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>`;
   openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
@@ -559,7 +569,11 @@ async function senseSendAiDrawerMessage(text) {
 
 if (typeof onAfterRender === 'function') {
   onAfterRender(() => {
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask' && state.view !== 'assistant') {
+    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') {
+      if (state.view === 'assistant') {
+        closeSenseDrawer();
+        return;
+      }
       const body = $('senseDrawerBody');
       if (body) {
         const hadFocus = document.activeElement?.id === 'chatInput';
@@ -567,7 +581,7 @@ if (typeof onAfterRender === 'function') {
         body.innerHTML = senseAiDrawerBodyHtml();
         if (typeof afterChatRender === 'function') afterChatRender();
         if (hadFocus) {
-          const inp = $('chatInput');
+          const inp = body.querySelector('#chatInput') || $('chatInput');
           if (inp) { inp.focus(); try { if (pos !== null) inp.setSelectionRange(pos, pos); } catch (_) {} }
         }
       }
