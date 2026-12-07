@@ -32,7 +32,7 @@ Object.assign(GK_SCREENS._any.submit, {
 const _aeRender = render;
 render = function () {
   _aeRender();
-  if (state.view !== 'chart') return;
+  if (state.view !== 'chart' || state.moneyEntry) return;
   const main = $('mainContent');
   const panel = aePanel();
   if (panel && main?.insertAdjacentHTML) main.insertAdjacentHTML('beforeend', panel);

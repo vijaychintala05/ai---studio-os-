@@ -172,7 +172,7 @@ function moneyEntryView() {
 }
 const _moneyRender=render;
 render=function(){if(state.view==='chart'&&state.moneyEntry){updateIdentity();$('mainContent').innerHTML=moneyEntryView();$('breadcrumb').textContent=state.moneyEntry.values.recipe==='expense'?'New Expense':'New money entry';return;}_moneyRender();};
-async function openMoneyEntry(projectId) {
+async function openMoneyEntry(projectId, prefill = null) {
   const session = state.session;
   try {
     const project = (state.projects || []).find(row => row.id === projectId);
@@ -186,7 +186,7 @@ async function openMoneyEntry(projectId) {
     const projectValue = project?.company_id ? String(project.id) : '';
     state.moneyEntry = {options, originalCompanyId: options.entity_id, idempotencyKey: formRequestKey(), projectId: projectValue,
       values: {recipe: recipe.key, project_id: projectValue, date: options.today, settlement: recipe.default_settlement,
-        gst_rate: '0', gst_mode: 'none', gst_type: 'intra'}};
+        gst_rate: '0', gst_mode: 'none', gst_type: 'intra', ...(prefill || {})}};
     if (state.view !== 'chart') state.moneyReturn = state.view;
     switchView('chart');
   } catch (error) { notify(error.message, true); }

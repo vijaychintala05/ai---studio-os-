@@ -104,13 +104,32 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
                          for project in db.scalars(projects)], 'today': _today().isoformat()}
 
 
+def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
+    stem = f'{prefix}/{fy}/'
+    seq = 1
+    for num in existing:
+        if num.startswith(stem):
+            tail = num[len(stem):]
+            if tail.isdigit():
+                seq = max(seq, int(tail) + 1)
+    while f'{stem}{seq:03d}' in existing:
+        seq += 1
+    return f'{stem}{seq:03d}'
+
+
 @router.get('/summary')
 def sales_summary(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    from .db import ApprovalTicket, ApprovalTicketItem
     from .sales_receipts import advance_remaining
 
     if db.get(AccountingEntity, entity_id) is None:
         raise HTTPException(404, 'Company not found.')
-    month = _today().isoformat()[:7] + '-%'
+    today = _today()
+    month = today.isoformat()[:7] + '-%'
+    fy_start = today.year if today.month >= 4 else today.year - 1
+    fy = f'{fy_start % 100:02d}-{(fy_start + 1) % 100:02d}'
+
+    rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
     receipts = db.scalar(select(func.sum(SalesReceipt.amount_paise))
                          .join(SalesInvoice, SalesInvoice.id == SalesReceipt.invoice_id)
                          .where(SalesInvoice.entity_id == entity_id, SalesReceipt.receipt_date.like(month),
@@ -119,8 +138,55 @@ def sales_summary(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), d
     advances = db.scalars(select(SalesAdvance).where(SalesAdvance.entity_id == entity_id,
         SalesAdvance.journal_id.is_not(None), ~select(FinanceReversal.id).where(
             FinanceReversal.original_journal_id == SalesAdvance.journal_id).exists())).all()
-    return {'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-            'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances)}
+
+    quote_nums = set(db.scalars(select(SalesQuote.quote_number).where(SalesQuote.entity_id == entity_id)).all())
+    inv_nums = set(db.scalars(select(SalesInvoice.invoice_number).where(SalesInvoice.entity_id == entity_id)).all())
+    cn_nums = set(db.scalars(select(SalesCreditNote.note_number).where(SalesCreditNote.entity_id == entity_id)).all())
+
+    cn_rows = db.scalars(
+        select(SalesCreditNote).where(SalesCreditNote.entity_id == entity_id, SalesCreditNote.journal_id.is_not(None))
+        .order_by(SalesCreditNote.id.desc())
+    ).all()
+    client_names = {p.id: p.name for p in db.scalars(select(Party).where(Party.deleted_at.is_(None))).all()}
+    inv_map = {inv.id: inv.invoice_number for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.entity_id == entity_id)).all()}
+    credit_notes = [{
+        'id': cn.id, 'entity_id': cn.entity_id, 'client_id': cn.client_id,
+        'client_name': client_names.get(cn.client_id, ''),
+        'invoice_id': cn.invoice_id, 'invoice_number': inv_map.get(cn.invoice_id, '') if cn.invoice_id else '',
+        'note_number': cn.note_number, 'note_date': cn.note_date,
+        'taxable_paise': cn.taxable_paise, 'tax_paise': cn.tax_paise, 'total_paise': cn.total_paise,
+        'reason': cn.reason, 'reversed': cn.journal_id in rev_ids,
+    } for cn in cn_rows]
+
+    pending_drafts = []
+    for ticket, item in db.execute(
+        select(ApprovalTicket, ApprovalTicketItem)
+        .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
+        .where(
+            ApprovalTicketItem.status == 'pending',
+            ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')),
+        )
+        .order_by(ApprovalTicket.id.desc())
+        .limit(30)
+    ).all():
+        d = item.after_data or {}
+        if d.get('entity_id') == entity_id:
+            pending_drafts.append({
+                'ticket_id': ticket.id, 'kind': item.item_type,
+                'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
+            })
+
+    return {
+        'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
+        'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances),
+        'next_numbers': {
+            'quote': _next_doc_number('QT', fy, quote_nums),
+            'invoice': _next_doc_number('INV', fy, inv_nums),
+            'credit_note': _next_doc_number('CN', fy, cn_nums),
+        },
+        'credit_notes': credit_notes,
+        'pending_drafts': pending_drafts,
+    }
 
 
 class QuoteLineIn(BaseModel):

@@ -24,6 +24,7 @@ function senseQuickItemsForRole(role) {
     groups.push({
       label: 'Books & Purchases',
       items: [
+        {id: 'books-expense', title: 'Record expense', hint: 'Receipt · GST · Billable'},
         {id: 'bill', title: 'Supplier bill', hint: 'GST · TDS · PO'},
         {id: 'due', title: 'Pay bills due', hint: 'Batch payment'},
         {id: 'contacts', title: 'Contacts directory', hint: 'Vendors · Clients'},
@@ -157,6 +158,10 @@ function senseAccountFormHtml(opts) {
 
 async function senseOpenAction(actionId) {
   senseCloseQuickMenu();
+  if (actionId === 'books-expense') {
+    if (typeof openBooksExpense === 'function') await openBooksExpense(state.scope?.project_id);
+    return;
+  }
   if (actionId === 'sales-view') { switchView('sales'); return; }
   const entryType = {'project-new': 'project', 'site-report': 'site', 'expense-new': 'siteexpense'}[actionId];
   if (entryType) {

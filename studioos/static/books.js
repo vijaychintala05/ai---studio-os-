@@ -88,6 +88,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary" data-sense-new="client"${off}>+ New client</button> ` +
     `<button type="button" class="btn btn-secondary" data-sense-new="account"${off}>+ New account</button> ` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due"${off}>Bills due &amp; Pay</button> ` +
+    `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Vendor credit</button> ` +
     `<button type="button" class="btn btn-secondary" data-sense-new="transfer"${off}>Move money</button> ` +
     `<button type="button" class="btn btn-secondary" data-sense-new="journal"${off}>Manual journal</button></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
@@ -149,7 +150,7 @@ function bkBillsDueHtml() {
   const accounts = (d.paying_accounts && d.paying_accounts[String(entId)]) || [];
   const defaultAcc = accounts.find(a => !/\bcash\b/i.test(String(a.name || ''))) || accounts[0];
   const defaultAccId = defaultAcc ? Number(defaultAcc.id) : null;
-  const accOpts = accounts.map(a => `<option value="${Number(a.id)}"${Number(a.id) === defaultAccId ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
+  const accOpts = accounts.map(a => `<option value="${Number(a.id)}"${Number(a.id) === defaultAccId ? ' selected' : ''}>${esc(bkBankBalanceLabel(entId, a))}</option>`).join('');
   const companyPicker = companyIds.length > 1
     ? `<label class="g-field"><span>Company</span><select id="bkDueCompany" class="form-input">${companyIds.map(id => `<option value="${id}"${id === entId ? ' selected' : ''}>${esc(compName(id))}</option>`).join('')}</select></label>`
     : '';
@@ -475,6 +476,7 @@ function bkPartyView() {
   }).join('');
   const backBar = `<div class="row-actions section-gap"><button type="button" class="btn btn-secondary btn-sm" data-bk="back-books">← Back to Books</button>` +
     (d.amounts && p.kind !== 'client' ? ` <button type="button" class="btn btn-primary btn-sm" data-bk="party-add-bill" data-vendor="${Number(p.id)}">Add bill</button>` +
+      ` <button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Vendor credit</button>` +
       (hasOpenBills ? ` <button type="button" class="btn btn-secondary btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills</button>` : '') : '') +
     `</div>`;
   const profileBits = [
@@ -553,6 +555,14 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('[data-bk="back-books"]')) {
     switchView('books');
+    return;
+  }
+  const vcBtn = e.target.closest('[data-bk="open-vendor-credit"]');
+  if (vcBtn && typeof salesBook === 'function') {
+    const sb = salesBook();
+    sb.tab = 'credits';
+    sb.form = {type: 'credit', vendor: true, id: null, key: formRequestKey(), saved: {}};
+    switchView('sales');
     return;
   }
   const partyAddBill = e.target.closest('[data-bk="party-add-bill"]');

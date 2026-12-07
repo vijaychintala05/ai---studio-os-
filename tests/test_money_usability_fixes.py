@@ -41,6 +41,19 @@ def test_sales_get_routes_allow_finance_read_and_expose_tax_fields(admin: TestCl
     assert mgr.get(f'/api/sales/quotes?entity_id={company}').status_code == 200
     assert mgr.get(f'/api/sales/invoices?entity_id={company}').status_code == 200
 
+    # Phase 2: sales summary returns auto-numbering, credit_notes, and pending_drafts
+    summary = admin.get(f'/api/sales/summary?entity_id={company}').json()
+    assert summary['next_numbers']['quote'].startswith('QT/')
+    assert summary['next_numbers']['invoice'].startswith('INV/')
+    assert summary['next_numbers']['credit_note'].startswith('CN/')
+    assert isinstance(summary['credit_notes'], list)
+    assert isinstance(summary['pending_drafts'], list)
+
+    # Phase 3: entry-form includes customers for Billable expenses
+    ef = admin.get(f'/api/finance-ledger/entry-form/{company}').json()
+    exp_recipe = next(r for r in ef['recipes'] if r['key'] == 'expense')
+    assert any(c['name'] == 'Fictional Lotus Estates' for c in exp_recipe['customers'])
+
 
 def test_site_expense_options_returns_petty_cash_balance(admin: TestClient):
     company = finance_setup(admin)

@@ -105,6 +105,10 @@ function bfImportHtml() {
   if (!docs.some(d => d.id === state.bf.evidenceId)) state.bf.evidenceId = docs[0]?.id || null;
   const docOpts = docs.map(d => `<option value="${Number(d.id)}"${d.id === state.bf.evidenceId ? ' selected' : ''}>${esc(d.name)}</option>`).join('');
   const csv = state.bf.csv;
+  const sampleRows = (csv && csv.text) ? csv.text.trim().split(/\r?\n/).slice(1, 4).map(r => r.split(',').slice(0, csv.headers.length)) : [];
+  const sampleHtml = sampleRows.length
+    ? `<div class="w-table-wrap section-gap"><table class="w-table"><thead><tr>${csv.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${sampleRows.map(cols => `<tr>${cols.map(c => `<td>${esc(c.replace(/^"|"$/g, ''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+    : '';
   const preview = csv
     ? `<p class="muted">${esc(csv.name)}: ${Number(csv.rows)} row${csv.rows === 1 ? '' : 's'} after the header. Rows already brought in are skipped.</p>` +
       '<fieldset><legend>Match your statement columns</legend><p class="muted">Choose a date and either one signed amount column or separate money-in and money-out columns. Choices are remembered for this bank in this browser.</p>' +
@@ -112,7 +116,7 @@ function bfImportHtml() {
         `<label class="g-field"><span>${esc(label)}</span><select class="form-input" data-bf-column="${key}"><option value="">${key === 'date' ? 'Choose a column' : 'Not used'}</option>` +
         csv.headers.map(header => `<option value="${esc(header)}"${csv.columns[key] === header ? ' selected' : ''}>${esc(header)}</option>`).join('') +
         '</select></label>'
-      ).join('') + '</div></fieldset>'
+      ).join('') + '</div>' + sampleHtml + '</fieldset>'
     : '';
   return `<section class="panel section-gap"><div class="panel-head"><div><h2>Import a bank statement</h2>` +
     `<p class="muted">Choose the CSV from your bank and the statement file kept in Documents as proof. ` +
@@ -191,7 +195,9 @@ function bfFeedHtml() {
         ? `<ul class="bf-list">${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
       (state.bf.ruleFor === line.id ? bfRuleFormHtml(line)
-        : `<button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>`) +
+        : `<div class="row-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
+          (Number(line.signed_amount_paise) < 0 ? ` <button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>` : '') +
+          `</div>`) +
       `</div></li>`;
   }).join('');
   return `<div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="match"${count ? '' : ' disabled'}>` +
@@ -329,6 +335,19 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-bf]');
   if (!t || state.view !== 'bankfeed') return;
   const action = t.dataset.bf;
+  if (action === 'record-expense') {
+    const line = (state.bf.feed?.uncategorised || []).find(l => Number(l.id) === Number(t.dataset.line));
+    if (line && typeof openMoneyEntry === 'function') {
+      openMoneyEntry(null, {
+        date: line.booking_date || '',
+        amount: (Math.abs(Number(line.signed_amount_paise || 0)) / 100).toFixed(2),
+        reference: String(line.statement_reference || '').slice(0, 80),
+        note: String(line.statement_reference || '').slice(0, 300),
+        expense_account_id: line.rule_suggestion?.suggested_account_id ? String(line.rule_suggestion.suggested_account_id) : '',
+      });
+    }
+    return;
+  }
   if (action === 'tab') { state.bf.tab = t.dataset.tab; bfSwitch(bfLoadTab); return; }
   if (action === 'refresh') { bfReset(); bfSwitch(bfLoadTab); return; }
   if (action === 'toggle-import') {

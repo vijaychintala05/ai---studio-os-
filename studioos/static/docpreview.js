@@ -75,9 +75,11 @@ function dpPaintActions(root, ctx) {
       `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.</p>` +
       `<div><button type="submit" class="btn btn-primary btn-sm">Send for approval</button></div></form></details>`
     : '';
+  const canReverse = !isBill && Number(h.settled_paise || 0) === 0 && ['admin', 'manager', 'accounts'].includes(state.user?.role);
+  const reverseBtn = canReverse ? `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-dp-reverse-invoice>Reverse invoice</button></div>` : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the vendor' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
-      `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay;
+      `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay + reverseBtn;
 }
 
 async function dpSubmitPay(form) {
@@ -163,6 +165,34 @@ async function dpOpen(opener) {
 }
 
 document.addEventListener('click', e => {
+  const revBtn = e.target.closest('[data-dp-reverse-invoice]');
+  const revRoot = revBtn && revBtn.closest('#dpSheet');
+  if (revRoot && revRoot.dpCtx && revRoot.dpCtx.kind === 'invoice') {
+    const invId = revRoot.dpCtx.id;
+    askText('Why reverse this invoice? Reversing drafts an approval request. The original invoice stays in the ledger history.', '', 'Draft reversal')
+      .then(async reason => {
+        if (!reason || !String(reason).trim()) return;
+        revBtn.disabled = true;
+        try {
+          const res = await api('/api/universal/proposals', {
+            method: 'POST',
+            body: JSON.stringify({
+              kind: 'sales_reverse_invoice',
+              evidence: 'Reverse client invoice from invoice details',
+              data: {invoice_id: Number(invId), reason: String(reason).trim()},
+            }),
+          });
+          dpClose();
+          notify(`Invoice reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Invoice reversal ready');
+          refresh();
+        } catch (err) {
+          notify(err.message, true);
+          revBtn.disabled = false;
+        }
+      });
+    return;
+  }
   const copyNew = e.target.closest('[data-dp-copy-new]');
   const copyRoot = copyNew && copyNew.closest('#dpSheet');
   if (copyRoot && copyRoot.dpCtx) { dpCopyAsNew(copyRoot.dpCtx.kind, copyRoot.dpCtx.id).catch(err => notify(err.message, true)); return; }

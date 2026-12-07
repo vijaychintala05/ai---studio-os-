@@ -837,10 +837,17 @@ def text_entry_form_options(entity_id:int,user:User=Depends(current_user),db:Ses
              'items':C.candidates_for(db,entity_id,r.definition,'item'),'parties':C.candidates_for(db,entity_id,r.definition,'party'),
              'banks':C.candidates_for(db,entity_id,r.definition,'bank')}
             for r in C.recipes(db,entity_id) if r.key != 'expense']
-        expenses = sorted(({'id': a['id'], 'name': a['name']} for a in C.chart_rows(db, entity_id).values()
+        from .project_links import CLIENT_KINDS
+        expenses = sorted(({'id': a['id'], 'name': a['name'], 'code': a.get('code', ''),
+                            'account_type_label': a.get('account_type_label', '')}
+                           for a in C.chart_rows(db, entity_id).values()
                            if a['kind'] == 'expense' and a['postable']), key=lambda a: a['name'].casefold())
         vendors = [{'id': ident, 'name': name} for ident, name in db.execute(
             select(Party.id, Party.name).where(Party.kind == 'vendor', Party.deleted_at.is_(None))
+            .order_by(Party.name, Party.id)
+        )]
+        customers = [{'id': ident, 'name': name} for ident, name in db.execute(
+            select(Party.id, Party.name).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None))
             .order_by(Party.name, Party.id)
         )]
         receipts = [{'id': ident, 'name': name, 'project_id': project} for ident, name, project in db.execute(
@@ -848,6 +855,7 @@ def text_entry_form_options(entity_id:int,user:User=Depends(current_user),db:Ses
             .where(Document.relative_path.like('intake/%')).order_by(Document.id.desc()).limit(500)
         )]
         recipes.insert(0, {'key': 'expense', 'title': 'Record expense', 'items': expenses, 'parties': vendors,
+                           'customers': customers,
                            'paid_through': list_accounts(db, entity_id, user, for_expense=True), 'receipts': receipts,
                            'categories': categories(db, entity_id)})
         return {'entity_id':entity_id,'company_name':company.name,'today':C.local_today().isoformat(),'recipes':recipes}

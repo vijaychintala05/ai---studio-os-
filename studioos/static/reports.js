@@ -222,31 +222,36 @@ function rpBodyHtml() {
   if (state.rp.tab !== 'bva' && !rpHasData(state.rp.tab, d)) {
     return '<p class="muted">No data for these dates.</p>';
   }
+  const accLink = x => {
+    const id = Number(x.account_id ?? x.id);
+    const label = esc((x.code ? x.code + ' ' : '') + x.name);
+    return id ? `<button type="button" class="cx-link" data-rp-ledger="${id}">${label}</button>` : label;
+  };
   if (state.rp.tab === 'pnl') {
-    const mk = rows => (rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('');
+    const mk = rows => (rows || []).map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('');
     const incRows = mk(d.income), cogsRows = mk(d.cogs), opexRows = mk(d.operating_expenses);
-    return `<div class="v-tiles">` +
+    return `<p class="muted">${pill('Basis: Accrual', '')}</p><div class="v-tiles">` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_income_paise))}</div><div class="v-tile-label">Total Income</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_cogs_paise || 0))}</div><div class="v-tile-label">Cost of Goods Sold</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.gross_profit_paise != null ? d.gross_profit_paise : d.total_income_paise))}</div><div class="v-tile-label">Gross Profit</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.net_profit_paise))}</div><div class="v-tile-label">Net Profit</div></div></div>` +
-      `<div class="w-sub">Income</div>${incRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${incRows}</tbody></table></div>` : '<p class="muted">No posted income.</p>'}` +
-      `<div class="w-sub">Cost of Goods Sold</div>${cogsRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${cogsRows}</tbody></table></div>` : '<p class="muted">No posted COGS.</p>'}` +
-      `<div class="w-sub">Operating Expenses</div>${opexRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${opexRows}</tbody></table></div>` : '<p class="muted">No posted operating expenses.</p>'}`;
+      `<div class="w-sub">Income</div>${incRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${incRows}</tbody><tfoot><tr><th>Total Income</th><th class="num">${esc(bkRs(d.total_income_paise))}</th></tr></tfoot></table></div>` : '<p class="muted">No posted income.</p>'}` +
+      `<div class="w-sub">Cost of Goods Sold</div>${cogsRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${cogsRows}</tbody><tfoot><tr><th>Total COGS</th><th class="num">${esc(bkRs(d.total_cogs_paise || 0))}</th></tr></tfoot></table></div>` : '<p class="muted">No posted COGS.</p>'}` +
+      `<div class="w-sub">Operating Expenses</div>${opexRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${opexRows}</tbody><tfoot><tr><th>Total Operating Expenses</th><th class="num">${esc(bkRs((d.total_expense_paise || 0) - (d.total_cogs_paise || 0)))}</th></tr></tfoot></table></div>` : '<p class="muted">No posted operating expenses.</p>'}`;
   }
   if (state.rp.tab === 'bs') {
     const secGrouped = (title, groups, fallback) => {
       if (groups && groups.length) {
         return `<div class="w-sub">${esc(title)}</div>` + groups.map(g =>
           `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${esc(g.label)}</th><th class="num">${esc(bkRs(g.total_paise))}</th></tr></thead><tbody>` +
-          g.accounts.map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('') + `</tbody></table></div>`
+          g.accounts.map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('') + `</tbody></table></div>`
         ).join('');
       }
       return `<div class="w-sub">${esc(title)}</div>` +
-        (fallback.length ? `<div class="w-table-wrap"><table class="w-table"><tbody>${fallback.map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
+        (fallback.length ? `<div class="w-table-wrap"><table class="w-table"><tbody>${fallback.map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
     };
     const badge = d.balanced ? pill('Balanced', 'good') : pill('Out of balance', 'critical');
-    return `<p>${badge} Assets ${esc(bkRs(d.total_assets_paise))} · Liabilities ${esc(bkRs(d.total_liabilities_paise))} · Equity + Net Profit ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</p>` +
+    return `<p>${badge} ${pill('Basis: Accrual', '')} Assets ${esc(bkRs(d.total_assets_paise))} · Liabilities ${esc(bkRs(d.total_liabilities_paise))} · Equity + Net Profit ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</p>` +
       secGrouped('Assets', d.assets_grouped, d.assets || []) +
       secGrouped('Liabilities', d.liabilities_grouped, d.liabilities || []) +
       secGrouped('Equity', d.equity_grouped, d.equity || []);
@@ -258,22 +263,31 @@ function rpBodyHtml() {
       ['closing_debit_paise', 'Close Dr'], ['closing_credit_paise', 'Close Cr'],
     ];
     const cells = row => columns.map(([key]) => `<td class="num">${esc(bkRs(row[key]))}</td>`).join('');
-    const rows = d.rows.map(row => `<tr><th scope="row">${esc(row.code + ' ' + row.name)}</th>${cells(row)}</tr>`).join('');
+    const rows = d.rows.map(row => `<tr><th scope="row">${accLink(row)}</th>${cells(row)}</tr>`).join('');
     const headings = columns.map(([, label]) => `<th scope="col" class="num">${label}</th>`).join('');
     const totals = d.totals ? `<tfoot><tr><th scope="row">Totals</th>${cells(d.totals)}</tr></tfoot>` : '';
     const badge = d.balanced ? pill('Balanced', 'good') : pill('Out of balance', 'critical');
-    return `<p>${badge}</p><div class="w-table-wrap"><table class="w-table">
+    return `<p>${badge} ${pill('Basis: Accrual', '')}</p><div class="w-table-wrap"><table class="w-table">
       <thead><tr><th scope="col">Account</th>${headings}</tr></thead><tbody>${rows}</tbody>${totals}</table></div>`;
   }
   if (state.rp.tab === 'proj') {
-    const rows = (d.rows || []).map(x => `<tr><td>${esc(x.project_name)}</td><td class="num">${esc(bkRs(x.income_paise))}</td><td class="num">${esc(bkRs(x.cogs_paise))}</td><td class="num">${esc(bkRs(x.gross_profit_paise))}</td><td class="num">${esc(bkRs(x.operating_expense_paise))}</td><td class="num">${esc(bkRs(x.net_profit_paise))}</td></tr>`).join('');
-    return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th>Income</th><th>COGS</th><th>Gross Profit</th><th>OpEx</th><th>Net Profit</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No project entries.</p>';
+    const list = d.rows || [];
+    const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
+    const rows = list.map(x => `<tr><td>${esc(x.project_name)}</td><td class="num">${esc(bkRs(x.income_paise))}</td><td class="num">${esc(bkRs(x.cogs_paise))}</td><td class="num">${esc(bkRs(x.gross_profit_paise))}</td><td class="num">${esc(bkRs(x.operating_expense_paise))}</td><td class="num">${esc(bkRs(x.net_profit_paise))}</td></tr>`).join('');
+    const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('income_paise')))}</th><th class="num">${esc(bkRs(sum('cogs_paise')))}</th><th class="num">${esc(bkRs(sum('gross_profit_paise')))}</th><th class="num">${esc(bkRs(sum('operating_expense_paise')))}</th><th class="num">${esc(bkRs(sum('net_profit_paise')))}</th></tr></tfoot>`;
+    return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th>Income</th><th>COGS</th><th>Gross Profit</th><th>OpEx</th><th>Net Profit</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No project entries.</p>';
   }
   if (state.rp.tab === 'ar') {
     const a = d.ageing || {};
-    const rows = (d.by_client || []).map(x => `<tr><td>${esc(x.client_name)}</td><td class="num">${esc(bkRs(x.current))}</td><td class="num">${esc(bkRs(x.days_31_60))}</td><td class="num">${esc(bkRs(x.days_61_90))}</td><td class="num">${esc(bkRs(x.over_90))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('');
+    const list = d.by_client || [];
+    const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
+    const rows = list.map(x => {
+      const cLabel = x.client_id ? `<button type="button" class="cx-link" data-rp-client="${Number(x.client_id)}">${esc(x.client_name)}</button>` : esc(x.client_name);
+      return `<tr><td>${cLabel}</td><td class="num">${esc(bkRs(x.current))}</td><td class="num">${esc(bkRs(x.days_31_60))}</td><td class="num">${esc(bkRs(x.days_61_90))}</td><td class="num">${esc(bkRs(x.over_90))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`;
+    }).join('');
+    const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('current')))}</th><th class="num">${esc(bkRs(sum('days_31_60')))}</th><th class="num">${esc(bkRs(sum('days_61_90')))}</th><th class="num">${esc(bkRs(sum('over_90')))}</th><th class="num">${esc(bkRs(sum('total_paise')))}</th></tr></tfoot>`;
     return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_receivable_paise || 0))}</div><div class="v-tile-label">Total Receivable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.current || 0))}</div><div class="v-tile-label">0-30 days</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.over_90 || 0))}</div><div class="v-tile-label">90+ days</div></div></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th>0-30d</th><th>31-60d</th><th>61-90d</th><th>90+d</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No open client invoices.</p>');
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th>0-30d</th><th>31-60d</th><th>61-90d</th><th>90+d</th><th>Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No open client invoices.</p>');
   }
   if (state.rp.tab === 'gstr1') {
     const t = d.totals || {};
@@ -456,6 +470,28 @@ render = function () {
 };
 
 document.addEventListener('click', async e => {
+  const ledgerBtn = e.target.closest('[data-rp-ledger]');
+  if (ledgerBtn && state.rp.entityId) {
+    const accId = Number(ledgerBtn.dataset.rpLedger);
+    try {
+      const r = await api(`/api/finance-ledger/general-ledger/${Number(state.rp.entityId)}/${accId}`);
+      state.coaEntity = Number(state.rp.entityId);
+      state.coaLedger = r;
+      state.coaLedgerFrom = state.rp.dateFrom || '';
+      state.coaLedgerTo = state.rp.dateTo || '';
+      switchView('chart');
+    } catch (err) { notify(err.message, true); }
+    return;
+  }
+  const clientBtn = e.target.closest('[data-rp-client]');
+  if (clientBtn && typeof salesBook === 'function') {
+    const sb = salesBook();
+    sb.companyId = Number(state.rp.entityId) || sb.companyId;
+    sb.clientId = Number(clientBtn.dataset.rpClient);
+    sb.statement = null;
+    switchView('receipts');
+    return;
+  }
   const presetBtn = e.target.closest('[data-rp-preset]');
   if (presetBtn) {
     const [from, to] = rpDateRangePreset(presetBtn.dataset.rpPreset, state.rp.opts?.today);

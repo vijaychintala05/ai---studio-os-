@@ -429,9 +429,12 @@ document.addEventListener('keydown', e => {
 document.addEventListener('click', e => {
   const row = e.target.closest('[data-nav-go]');
   if (!row) return;
+  const targetView = row.dataset.goView;
+  const targetTab = row.dataset.goTab;
+  e.stopPropagation();
   if (typeof ovClose === 'function') ovClose();
-  if (row.dataset.goTab) state.ntTab = row.dataset.goTab;
-  switchView(row.dataset.goView);
+  if (targetTab) state.ntTab = targetTab;
+  if (targetView) switchView(targetView);
 });
 
 const renderScreen = render;
