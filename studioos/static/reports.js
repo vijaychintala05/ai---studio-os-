@@ -251,7 +251,7 @@ function rpBodyHtml() {
         (fallback.length ? `<div class="w-table-wrap"><table class="w-table"><tbody>${fallback.map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
     };
     const badge = d.balanced ? pill('Balanced', 'good') : pill('Out of balance', 'critical');
-    return `<p>${badge} ${pill('Basis: Accrual', '')} Assets ${esc(bkRs(d.total_assets_paise))} · Liabilities ${esc(bkRs(d.total_liabilities_paise))} · Equity + Net Profit ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</p>` +
+    return `<div class="money-summary-bar"><span>${badge} ${pill('Basis: Accrual', '')} <strong>Assets</strong> ${esc(bkRs(d.total_assets_paise))} · <strong>Liabilities</strong> ${esc(bkRs(d.total_liabilities_paise))} · <strong>Equity + Net Profit</strong> ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</span></div>` +
       secGrouped('Assets', d.assets_grouped, d.assets || []) +
       secGrouped('Liabilities', d.liabilities_grouped, d.liabilities || []) +
       secGrouped('Equity', d.equity_grouped, d.equity || []);
@@ -275,7 +275,7 @@ function rpBodyHtml() {
     const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
     const rows = list.map(x => `<tr><td>${esc(x.project_name)}</td><td class="num">${esc(bkRs(x.income_paise))}</td><td class="num">${esc(bkRs(x.cogs_paise))}</td><td class="num">${esc(bkRs(x.gross_profit_paise))}</td><td class="num">${esc(bkRs(x.operating_expense_paise))}</td><td class="num">${esc(bkRs(x.net_profit_paise))}</td></tr>`).join('');
     const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('income_paise')))}</th><th class="num">${esc(bkRs(sum('cogs_paise')))}</th><th class="num">${esc(bkRs(sum('gross_profit_paise')))}</th><th class="num">${esc(bkRs(sum('operating_expense_paise')))}</th><th class="num">${esc(bkRs(sum('net_profit_paise')))}</th></tr></tfoot>`;
-    return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th>Income</th><th>COGS</th><th>Gross Profit</th><th>OpEx</th><th>Net Profit</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No project entries.</p>';
+    return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th class="num">Income</th><th class="num">COGS</th><th class="num">Gross Profit</th><th class="num">OpEx</th><th class="num">Net Profit</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No project entries.</p>';
   }
   if (state.rp.tab === 'ar') {
     const a = d.ageing || {};
@@ -286,16 +286,16 @@ function rpBodyHtml() {
       return `<tr><td>${cLabel}</td><td class="num">${esc(bkRs(x.current))}</td><td class="num">${esc(bkRs(x.days_31_60))}</td><td class="num">${esc(bkRs(x.days_61_90))}</td><td class="num">${esc(bkRs(x.over_90))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`;
     }).join('');
     const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('current')))}</th><th class="num">${esc(bkRs(sum('days_31_60')))}</th><th class="num">${esc(bkRs(sum('days_61_90')))}</th><th class="num">${esc(bkRs(sum('over_90')))}</th><th class="num">${esc(bkRs(sum('total_paise')))}</th></tr></tfoot>`;
-    return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_receivable_paise || 0))}</div><div class="v-tile-label">Total Receivable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.current || 0))}</div><div class="v-tile-label">0-30 days</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.over_90 || 0))}</div><div class="v-tile-label">90+ days</div></div></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th>0-30d</th><th>31-60d</th><th>61-90d</th><th>90+d</th><th>Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No open client invoices.</p>');
+    return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_receivable_paise || 0))}</div><div class="v-tile-label">Total Receivable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.current || 0))}</div><div class="v-tile-label">0-30 days</div></div><div class="v-tile${Number(a.over_90 || 0) > 0 ? ' is-alert' : ''}"><div class="v-tile-value">${esc(bkRs(a.over_90 || 0))}</div><div class="v-tile-label">90+ days</div></div></div>` +
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th class="num">0-30d</th><th class="num">31-60d</th><th class="num">61-90d</th><th class="num">90+d</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No open client invoices.</p>');
   }
   if (state.rp.tab === 'gstr1') {
     const t = d.totals || {};
     const table = (title, list, number, date) => `<div class="w-sub">${esc(title)}</div>` + ((list || []).length
-      ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Number</th><th>Date</th><th>Client</th><th>GSTIN</th><th>Taxable</th><th>Total</th></tr></thead><tbody>${list.map(x =>
+      ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Number</th><th>Date</th><th>Client</th><th>GSTIN</th><th class="num">Taxable</th><th class="num">Total</th></tr></thead><tbody>${list.map(x =>
         `<tr><td>${esc(x[number])}</td><td>${esc(x[date])}</td><td>${esc(x.client_name)}</td><td>${esc(x.gstin || '—')}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None in these dates.</p>');
-    return `<p>Taxable <strong>${esc(bkRs(t.taxable_paise || 0))}</strong> · GST <strong>${esc(bkRs(t.total_tax_paise || 0))}</strong> (CGST ${esc(bkRs(t.cgst_paise || 0))}, SGST ${esc(bkRs(t.sgst_paise || 0))}, IGST ${esc(bkRs(t.igst_paise || 0))})</p>` +
+    return `<div class="money-summary-bar"><span>Taxable <strong>${esc(bkRs(t.taxable_paise || 0))}</strong> · GST <strong>${esc(bkRs(t.total_tax_paise || 0))}</strong> <span class="muted">(CGST ${esc(bkRs(t.cgst_paise || 0))}, SGST ${esc(bkRs(t.sgst_paise || 0))}, IGST ${esc(bkRs(t.igst_paise || 0))})</span></span></div>` +
       table('To registered clients (B2B)', d.b2b, 'invoice_number', 'invoice_date') +
       table('To unregistered clients (B2C)', d.b2c, 'invoice_number', 'invoice_date') +
       table('Credit notes', d.credit_notes, 'note_number', 'note_date');
@@ -306,8 +306,8 @@ function rpBodyHtml() {
   }
   if (state.rp.tab === 'tds') {
     const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
-    return `<p>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></p>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Vendor</th><th>Section</th><th>Taxable</th><th>TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
+    return `<div class="money-summary-bar"><span>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></span></div>` +
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Vendor</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
   }
   if (state.rp.tab === 'cf') {
     const rows = (d.by_event || []).map(x => `<tr><td>${esc(rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
@@ -315,12 +315,12 @@ function rpBodyHtml() {
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.inflow_paise))}</div><div class="v-tile-label">Money In</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.outflow_paise))}</div><div class="v-tile-label">Money Out</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.net_cash_change_paise))}</div><div class="v-tile-label">Net Cash Change</div></div></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th>Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th class="num">Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
   }
   const rows = (d.rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.budget_paise))}</td><td class="num">${esc(bkRs(x.actual_paise))}</td>` +
     `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td></tr>`).join('');
   return rows
-    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th>Budget</th><th>Actual</th><th>Variance</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Variance</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">No monthly account budgets set for this month.</p>';
 }
 
@@ -336,7 +336,7 @@ function rpReportsView() {
   const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
   const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'AR Ageing'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
-    .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="btn ${tab === k ? 'btn-primary' : 'btn-secondary'} btn-sm" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join(' ');
+    .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
   const csvAction = rpExportLink(tab);
   const needsFrom = !['bs', 'ar', 'bva'].includes(tab);
   const needsTo = tab !== 'bva';
@@ -353,9 +353,9 @@ function rpReportsView() {
 
   return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, AR Ageing, and Tax Registers.') +
     `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${presets}` +
-    `<div class="row-actions section-gap" role="tablist" aria-label="Report type">${tabs} ` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button> ${csvAction} ` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-rp="print"${state.rp.entityId ? '' : ' disabled'}>Print</button></div></div></section>` +
+    `<div class="money-toolbar section-gap"><div class="sense-filter-bar" role="tablist" aria-label="Report type">${tabs}</div>` +
+    `<div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button>${csvAction}` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-rp="print"${state.rp.entityId ? '' : ' disabled'}>Print</button></div></div></div></section>` +
     `<section class="panel section-gap"><div class="panel-body" id="rpReportBody" aria-live="polite" aria-busy="${Boolean(state.rp.reportLoading)}">${rpBodyHtml()}</div></section>`;
 }
 
@@ -374,11 +374,11 @@ function rpTaxToolsView() {
 
   const tp = state.rp.taxPreview;
   const tpHtml = tp
-    ? `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.invoice_total_paise))}</div><div class="v-tile-label">Invoice Total (rounded)</div></div>` +
+    ? `<div class="money-result-box"><div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.invoice_total_paise))}</div><div class="v-tile-label">Invoice Total (rounded)</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.gst.total_tax_paise))}</div><div class="v-tile-label">${tp.place_of_supply.supply_type === 'intra' ? 'CGST + SGST' : 'IGST'}</div></div>` +
       (tp.tds ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.tds.tds_paise))}</div><div class="v-tile-label">TDS (${esc(tp.tds.section)})</div></div>` : '') +
       (tp.net_cash_settlement_paise != null ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(tp.net_cash_settlement_paise))}</div><div class="v-tile-label">Net Cash Settlement</div></div>` : '') +
-      `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p>`
+      `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p></div>`
     : '';
 
   const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(r.next_run_date)}</td>` +
@@ -404,7 +404,7 @@ function rpTaxToolsView() {
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send settings for approval</button></div></form></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Recurring templates (draft-only, never auto-posts)</div></div><div class="panel-body">` +
     (recRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Title</th><th>Type</th><th>Cadence</th><th>Next run</th><th>Action</th></tr></thead><tbody>${recRows}</tbody></table></div>` : '<p class="muted">No recurring templates saved yet.</p>') +
-    `<form id="rpRecurringForm" class="section-gap" data-request-key="${esc(formRequestKey())}"><div class="w-sub">New recurring template</div><div class="g-form">` +
+    `<form id="rpRecurringForm" class="money-form-divider" data-request-key="${esc(formRequestKey())}"><div class="w-sub">New recurring template</div><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>Title</span><input name="title" class="form-input" required minlength="2" maxlength="120" placeholder="e.g. Monthly office rent"></label>` +
     `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +

@@ -39,12 +39,16 @@ function atView() {
   let list = gkWait(journals);
   if (Array.isArray(journals)) {
     const q = String(ui.atSearch || '').trim().toLowerCase();
+    const pick = state.gk.ui.atPick;
     let rows = atEntries(journals);
     if (q) rows = rows.filter(e => `${e.label} #${e.id} journal ${e.journal}`.toLowerCase().includes(q));
     if (ui.atMissingOnly) rows = rows.filter(e => !e.has_attachment);
-    list = gkTable(['Entry', 'Amount', ''], rows.map(e => [
-      `${esc(e.label)} #${Number(e.id)} <span class="muted">journal ${Number(e.journal)}</span>`, `<span class="num">${esc(gkRs(e.amount))}</span>`,
-      gkButton('open', 'Attachments', `data-kind="${esc(e.kind)}" data-id="${Number(e.id)}"`)]), rows.length ? '' : (ui.atMissingOnly ? 'All listed money entries have proof attached.' : 'No money entries have been posted for this company yet.'));
+    list = gkTable(['Entry', 'Amount', 'Action'], rows.map(e => {
+      const selected = pick && pick.kind === e.kind && pick.id === e.id;
+      return [
+        `${esc(e.label)} #${Number(e.id)} <span class="muted">journal ${Number(e.journal)}</span>`, `<span class="num">${esc(gkRs(e.amount))}</span>`,
+        gkButton('open', selected ? 'Viewing' : 'Attachments', `data-kind="${esc(e.kind)}" data-id="${Number(e.id)}" aria-pressed="${Boolean(selected)}"`, Boolean(selected))];
+    }), rows.length ? '' : (ui.atMissingOnly ? 'All listed money entries have proof attached.' : 'No money entries have been posted for this company yet.'));
   }
   return head(title, sub) + gkPanel('Money entries', 'Newest first.', picker + list) + atDetail();
 }
@@ -67,7 +71,7 @@ function atDetail() {
         gkInput('Note (optional)', 'note', 'maxlength="250"'), 'Attach for approval')
       : '<p class="muted">No documents yet. Add a file in Documents or Files to sort first.</p>';
   }
-  return gkPanel(`Attachments for ${pick.kind.replaceAll('_', ' ')} #${pick.id}`, '', body + form);
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div class="panel-title">Attachments for ${esc(pick.kind.replaceAll('_', ' '))} #${Number(pick.id)}</div>${gkButton('close', 'Close')}</div><div class="panel-body">${body}<div class="money-form-divider">${form}</div></div></section>`;
 }
 
 async function atAttach(form) {
@@ -84,6 +88,6 @@ async function atAttach(form) {
 gkScreen('moneyfiles', {
   title: 'Attachments', roles: ['admin', 'accounts'], view: atView,
   change: {company: el => { state.gk.ui.atEntity = Number(el.value); state.gk.ui.atPick = null; }, search: el => { state.gk.ui.atSearch = el.value; }},
-  click: {open: el => { state.gk.ui.atPick = {kind: el.dataset.kind, id: Number(el.dataset.id)}; }, 'toggle-missing': () => { state.gk.ui.atMissingOnly = !state.gk.ui.atMissingOnly; }},
+  click: {open: el => { state.gk.ui.atPick = {kind: el.dataset.kind, id: Number(el.dataset.id)}; }, close: () => { state.gk.ui.atPick = null; }, 'toggle-missing': () => { state.gk.ui.atMissingOnly = !state.gk.ui.atMissingOnly; }},
   submit: {attach: atAttach},
 });
