@@ -454,3 +454,8 @@ select.form-input{padding-top:6px;padding-bottom:6px;line-height:1.35}
   .section-subtab,.sense-filter-pill,.w-tab,.tp-filter-toggle,.fb-check{min-height:44px}
   .tp-filter-select{height:44px;line-height:42px}
 }
+
+/* Unified inline creation dialog (one source of truth for new client/vendor/project/account) */
+.qa-dialog { max-width: 680px; width: min(92vw, 680px); max-height: 90vh; overflow-y: auto; }
+.qa-head { margin-bottom: 12px; }
+.qa-head h3 { margin: 0 0 4px; }
