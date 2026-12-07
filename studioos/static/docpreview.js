@@ -68,22 +68,26 @@ function dpPaintActions(root, ctx) {
   const pay = Number(h.owed_paise) > 0
     ? `<details class="dp-pay"><summary>Record a payment</summary>` +
       `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
+      (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
       `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
       `<label class="g-field"><span>${isBill ? 'Reference (UTR or cheque no.)' : 'Reference'}</span><input class="form-input" name="reference" maxlength="120" required></label>` +
-      `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.${isBill ? '' : ' To record client TDS, use Receipts.'}</p>` +
+      `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.</p>` +
       `<div><button type="submit" class="btn btn-primary btn-sm">Send for approval</button></div></form></details>`
     : '';
+  const canReverse = !isBill && Number(h.settled_paise || 0) === 0 && ['admin', 'manager', 'accounts'].includes(state.user?.role);
+  const reverseBtn = canReverse ? `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-dp-reverse-invoice>Reverse invoice</button></div>` : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the vendor' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
-      `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay;
+      `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay + reverseBtn;
 }
 
 async function dpSubmitPay(form) {
   const root = form.closest('#dpSheet');
   const ctx = root.dpCtx;
   const amount = gkPaise(form.elements.amount.value);
-  if (!amount || amount > Number(ctx.history.owed_paise)) throw new Error(`Enter an amount up to ${dpRs(ctx.history.owed_paise)}.`);
+  const tds = form.elements.tds && form.elements.tds.value.trim() ? gkPaise(form.elements.tds.value) : 0;
+  if (!amount || (amount + tds) > Number(ctx.history.owed_paise)) throw new Error(`Enter an amount${tds ? ' + TDS' : ''} up to ${dpRs(ctx.history.owed_paise)}.`);
   const date = form.elements.date.value;
   const account = Number(form.elements.account.value);
   const reference = form.elements.reference.value.trim();
@@ -92,7 +96,7 @@ async function dpSubmitPay(form) {
     ? await api('/api/books/pay-selected', {method: 'POST', body: JSON.stringify({entity_id: ctx.history.entity_id, paid_through_id: account,
         payment_date: date, payment_reference: reference, items: [{kind: 'direct_bill', bill_id: ctx.id, amount_paise: amount}], request_key: key})})
     : await api('/api/sales/receipts', {method: 'POST', body: JSON.stringify({invoice_id: ctx.id, deposit_account_id: account,
-        amount_paise: amount, tds_paise: 0, receipt_date: date, reference, request_key: key})});
+        amount_paise: amount, tds_paise: tds, receipt_date: date, reference, request_key: key})});
   dpClose();
   const ticket = res.ticket_id;
   notify(`Payment sent for approval (change request #${ticket}).`);
@@ -114,11 +118,16 @@ async function dpCopyAsNew(kind, id) {
     render();
     return;
   }
+  if (typeof salesLoad === 'function') await salesLoad(state.sales?.companyId || null);
   const book = salesBook();
   book.tab = 'invoices';
   book.form = {type: 'invoice', id: null, copyId: Number(id), key: formRequestKey()};
   switchView('sales');
   render();
+  const f = document.getElementById('salesForm');
+  if (f && typeof syncSalesProject === 'function') syncSalesProject(f, book);
+  if (f && typeof salesPreview === 'function') salesPreview(f, book);
+  if (f && typeof salesLoadBillable === 'function') salesLoadBillable(f, book);
 }
 
 function dpClose() {
@@ -156,6 +165,34 @@ async function dpOpen(opener) {
 }
 
 document.addEventListener('click', e => {
+  const revBtn = e.target.closest('[data-dp-reverse-invoice]');
+  const revRoot = revBtn && revBtn.closest('#dpSheet');
+  if (revRoot && revRoot.dpCtx && revRoot.dpCtx.kind === 'invoice') {
+    const invId = revRoot.dpCtx.id;
+    askText('Why reverse this invoice? Reversing drafts an approval request. The original invoice stays in the ledger history.', '', 'Draft reversal')
+      .then(async reason => {
+        if (!reason || !String(reason).trim()) return;
+        revBtn.disabled = true;
+        try {
+          const res = await api('/api/universal/proposals', {
+            method: 'POST',
+            body: JSON.stringify({
+              kind: 'sales_reverse_invoice',
+              evidence: 'Reverse client invoice from invoice details',
+              data: {invoice_id: Number(invId), reason: String(reason).trim()},
+            }),
+          });
+          dpClose();
+          notify(`Invoice reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Invoice reversal ready');
+          refresh();
+        } catch (err) {
+          notify(err.message, true);
+          revBtn.disabled = false;
+        }
+      });
+    return;
+  }
   const copyNew = e.target.closest('[data-dp-copy-new]');
   const copyRoot = copyNew && copyNew.closest('#dpSheet');
   if (copyRoot && copyRoot.dpCtx) { dpCopyAsNew(copyRoot.dpCtx.kind, copyRoot.dpCtx.id).catch(err => notify(err.message, true)); return; }

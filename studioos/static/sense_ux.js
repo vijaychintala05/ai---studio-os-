@@ -24,6 +24,7 @@ function senseQuickItemsForRole(role) {
     groups.push({
       label: 'Books & Purchases',
       items: [
+        {id: 'books-expense', title: 'Record expense', hint: 'Receipt · GST · Billable'},
         {id: 'bill', title: 'Supplier bill', hint: 'GST · TDS · PO'},
         {id: 'due', title: 'Pay bills due', hint: 'Batch payment'},
         {id: 'contacts', title: 'Contacts directory', hint: 'Vendors · Clients'},
@@ -149,13 +150,18 @@ function senseAccountFormHtml(opts) {
     `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required>${typeOpts}</select></label>` +
     `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required maxlength="160" placeholder="e.g. HDFC Current Account"></label>` +
     `<label class="g-field"><span>Account code</span><input name="code" class="form-input" maxlength="40" placeholder="Auto or custom e.g. 1115"></label>` +
-    `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_account_id" class="form-input">${parentOpts}</select></label>` +
+    `<label class="g-field"><span>Bank / card last 4 digits (for bank accounts)</span><input name="masked_identifier" class="form-input" maxlength="20" placeholder="e.g. 1234"></label>` +
+    `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input">${parentOpts}</select></label>` +
     `<label class="g-field"><span>Description</span><input name="description" class="form-input" maxlength="300" placeholder="What this account tracks"></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send account for approval</button></div></form>`;
 }
 
 async function senseOpenAction(actionId) {
   senseCloseQuickMenu();
+  if (actionId === 'books-expense') {
+    if (typeof openBooksExpense === 'function') await openBooksExpense(state.scope?.project_id);
+    return;
+  }
   if (actionId === 'sales-view') { switchView('sales'); return; }
   const entryType = {'project-new': 'project', 'site-report': 'site', 'expense-new': 'siteexpense'}[actionId];
   if (entryType) {
@@ -225,12 +231,29 @@ async function senseOpenAction(actionId) {
 
 /* Every value being approved, in words: nobody should approve a change they cannot see. Money is in paise. */
 function senseReviewRows(items) {
+  const formatValue = (k, v) => {
+    if (/_paise$/.test(k) && typeof v === 'number') return inr(v / 100);
+    if (Array.isArray(v)) {
+      return v.map((row, idx) => {
+        if (row && typeof row === 'object') {
+          const desc = row.description || row.note || row.title || row.side || `Line ${idx + 1}`;
+          const amt = typeof row.amount_paise === 'number' ? inr(row.amount_paise / 100)
+            : typeof row.debit_paise === 'number' && row.debit_paise > 0 ? `Dr ${inr(row.debit_paise / 100)}`
+            : typeof row.credit_paise === 'number' && row.credit_paise > 0 ? `Cr ${inr(row.credit_paise / 100)}`
+            : typeof row.rate_paise === 'number' ? `${row.quantity || 1} × ${inr(row.rate_paise / 100)}` : '';
+          return amt ? `${desc} (${amt})` : String(desc);
+        }
+        return String(row);
+      }).join('; ');
+    }
+    return typeof v === 'object' ? JSON.stringify(v) : v;
+  };
   const words = key => String(key).replace(/_paise$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
     const shown = it.display_values || {};
     const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '').map(([k, v]) => {
-      const value = shown[k] !== undefined ? shown[k] : /_paise$/.test(k) && typeof v === 'number' ? inr(v / 100) : typeof v === 'object' ? JSON.stringify(v) : v;
+      const value = shown[k] !== undefined ? shown[k] : formatValue(k, v);
       return `<dt>${esc(words(k))}</dt><dd>${esc(value)}</dd>`;
     }).join('');
     return `<dt><strong>Change</strong></dt><dd><strong>${esc(words(it.item_type || 'item'))}</strong></dd>${fields}`;
@@ -263,7 +286,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
       `<div class="sense-review-kicker">Approval Ticket #${Number(ticketId)} · ${esc(statusWords(ticket.review_status || ticket.status || 'pending'))}</div>` +
       `<p>${esc(heading)}</p>` +
       (summaryRows ? `<dl class="sense-review-rows">${summaryRows}</dl>` : '') +
-      `<p class="muted">${canDirectApprove ? 'You can approve and post this now, or leave it in the Inbox.' : 'Sent to the Inbox for review.'}</p>` +
+      `<p class="muted">${canDirectApprove ? 'You can approve and post this now, or leave it in the Inbox.' : 'Two-person rule: because you drafted this entry (or your role requires approval), the Owner or another approver will review it in Inbox.'}</p>` +
       `</div>`;
     const foot = `${approveBtn}<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button>` +
       `<button type="button" class="btn btn-secondary" data-sense-close="1">Done</button>`;
@@ -346,6 +369,10 @@ document.addEventListener('click', async e => {
       state.bk.billOpts = null;
       state.bk.journalOpts = null;
       state.home.data = null;
+      if (state.rp) { state.rp.opts = null; state.rp.data = null; }
+      if (state.sales) { state.sales.options = null; state.sales.books = {}; }
+      if (state.coa) { state.coa.loaded = false; }
+      if (state.gk) { state.gk.cache = {}; }
       if (state.g) { state.g.catalog = null; state.g.list = null; }
       if (state.wf) { state.wf.list = null; }
       if (state.cvd) { state.cvd.loaded = false; }
@@ -377,7 +404,7 @@ document.addEventListener('change', e => {
   if (accForm && e.target.name === 'entity_id' && state.bk.journalOpts) {
     const entId = Number(accForm.entity_id.value);
     const parents = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
-    accForm.parent_account_id.innerHTML = '<option value="">None (top-level account)</option>' +
+    accForm.parent_id.innerHTML = '<option value="">None (top-level account)</option>' +
       parents.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' · ' + a.name)}</option>`).join('');
   }
 });
@@ -427,7 +454,8 @@ document.addEventListener('submit', async e => {
           account_type: aForm.account_type.value,
           name: aForm.name.value.trim(),
           code: aForm.code.value.trim(),
-          parent_account_id: aForm.parent_account_id.value ? Number(aForm.parent_account_id.value) : null,
+          masked_identifier: aForm.masked_identifier ? aForm.masked_identifier.value.trim() : '',
+          parent_id: aForm.parent_id.value ? Number(aForm.parent_id.value) : null,
           description: aForm.description.value.trim(),
           request_key: aForm.dataset.requestKey || formRequestKey(),
         }),

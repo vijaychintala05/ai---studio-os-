@@ -78,10 +78,35 @@ function rpReportFilters(tab) {
   return query;
 }
 
+function rpDateRangePreset(preset, todayIso) {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || '')) ? todayIso : new Date().toISOString().slice(0, 10);
+  const [y, m] = base.split('-').map(Number);
+  const pad = n => String(n).padStart(2, '0');
+  const lastDay = (yr, mo) => `${yr}-${pad(mo)}-${pad(new Date(Date.UTC(yr, mo, 0)).getUTCDate())}`;
+  if (preset === 'this_month') return [`${y}-${pad(m)}-01`, base];
+  if (preset === 'last_month') {
+    const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
+    return [`${py}-${pad(pm)}-01`, lastDay(py, pm)];
+  }
+  if (preset === 'this_quarter') {
+    const qStart = Math.floor((m - 1) / 3) * 3 + 1;
+    return [`${y}-${pad(qStart)}-01`, base];
+  }
+  if (preset === 'this_fy') {
+    const fyStart = m >= 4 ? y : y - 1;
+    return [`${fyStart}-04-01`, base];
+  }
+  if (preset === 'last_fy') {
+    const fyStart = (m >= 4 ? y : y - 1) - 1;
+    return [`${fyStart}-04-01`, `${fyStart + 1}-03-31`];
+  }
+  return ['', ''];
+}
+
 function rpExportLink(tab) {
   const url = rpExportUrl(tab);
   if (!url) return '<button type="button" class="btn btn-secondary btn-sm" disabled>Export CSV</button>';
-  return `<a id="rpCsvLink" class="btn btn-secondary btn-sm" href="${esc(url)}" target="_blank" rel="noopener">Export CSV</a>`;
+  return `<a id="rpCsvLink" class="btn btn-secondary btn-sm" href="${esc(url)}" download>Export CSV</a>`;
 }
 
 function rpExportUrl(tab) {
@@ -100,7 +125,14 @@ async function rpInit() {
     state.rp.opts = opts;
     state.rp.recurring = rec.entries || [];
     if (!state.rp.entityId && opts.companies.length) state.rp.entityId = opts.companies[0].id;
-    if (opts.today) state.rp.month = opts.today.slice(0, 7);
+    if (opts.today) {
+      state.rp.month = opts.today.slice(0, 7);
+      if (!state.rp.dateFrom && !state.rp.dateTo) {
+        const [fyFrom, fyTo] = rpDateRangePreset('this_fy', opts.today);
+        state.rp.dateFrom = fyFrom;
+        state.rp.dateTo = fyTo;
+      }
+    }
     await rpFetchReport();
   } catch (err) {
     notify(err.message, true);
@@ -190,31 +222,36 @@ function rpBodyHtml() {
   if (state.rp.tab !== 'bva' && !rpHasData(state.rp.tab, d)) {
     return '<p class="muted">No data for these dates.</p>';
   }
+  const accLink = x => {
+    const id = Number(x.account_id ?? x.id);
+    const label = esc((x.code ? x.code + ' ' : '') + x.name);
+    return id ? `<button type="button" class="cx-link" data-rp-ledger="${id}">${label}</button>` : label;
+  };
   if (state.rp.tab === 'pnl') {
-    const mk = rows => (rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('');
+    const mk = rows => (rows || []).map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('');
     const incRows = mk(d.income), cogsRows = mk(d.cogs), opexRows = mk(d.operating_expenses);
-    return `<div class="v-tiles">` +
+    return `<p class="muted">${pill('Basis: Accrual', '')}</p><div class="v-tiles">` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_income_paise))}</div><div class="v-tile-label">Total Income</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_cogs_paise || 0))}</div><div class="v-tile-label">Cost of Goods Sold</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.gross_profit_paise != null ? d.gross_profit_paise : d.total_income_paise))}</div><div class="v-tile-label">Gross Profit</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.net_profit_paise))}</div><div class="v-tile-label">Net Profit</div></div></div>` +
-      `<div class="w-sub">Income</div>${incRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${incRows}</tbody></table></div>` : '<p class="muted">No posted income.</p>'}` +
-      `<div class="w-sub">Cost of Goods Sold</div>${cogsRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${cogsRows}</tbody></table></div>` : '<p class="muted">No posted COGS.</p>'}` +
-      `<div class="w-sub">Operating Expenses</div>${opexRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${opexRows}</tbody></table></div>` : '<p class="muted">No posted operating expenses.</p>'}`;
+      `<div class="w-sub">Income</div>${incRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${incRows}</tbody><tfoot><tr><th>Total Income</th><th class="num">${esc(bkRs(d.total_income_paise))}</th></tr></tfoot></table></div>` : '<p class="muted">No posted income.</p>'}` +
+      `<div class="w-sub">Cost of Goods Sold</div>${cogsRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${cogsRows}</tbody><tfoot><tr><th>Total COGS</th><th class="num">${esc(bkRs(d.total_cogs_paise || 0))}</th></tr></tfoot></table></div>` : '<p class="muted">No posted COGS.</p>'}` +
+      `<div class="w-sub">Operating Expenses</div>${opexRows ? `<div class="w-table-wrap"><table class="w-table"><tbody>${opexRows}</tbody><tfoot><tr><th>Total Operating Expenses</th><th class="num">${esc(bkRs((d.total_expense_paise || 0) - (d.total_cogs_paise || 0)))}</th></tr></tfoot></table></div>` : '<p class="muted">No posted operating expenses.</p>'}`;
   }
   if (state.rp.tab === 'bs') {
     const secGrouped = (title, groups, fallback) => {
       if (groups && groups.length) {
         return `<div class="w-sub">${esc(title)}</div>` + groups.map(g =>
           `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${esc(g.label)}</th><th class="num">${esc(bkRs(g.total_paise))}</th></tr></thead><tbody>` +
-          g.accounts.map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('') + `</tbody></table></div>`
+          g.accounts.map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('') + `</tbody></table></div>`
         ).join('');
       }
       return `<div class="w-sub">${esc(title)}</div>` +
-        (fallback.length ? `<div class="w-table-wrap"><table class="w-table"><tbody>${fallback.map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
+        (fallback.length ? `<div class="w-table-wrap"><table class="w-table"><tbody>${fallback.map(x => `<tr><td>${accLink(x)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">None.</p>');
     };
     const badge = d.balanced ? pill('Balanced', 'good') : pill('Out of balance', 'critical');
-    return `<p>${badge} Assets ${esc(bkRs(d.total_assets_paise))} · Liabilities ${esc(bkRs(d.total_liabilities_paise))} · Equity + Net Profit ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</p>` +
+    return `<p>${badge} ${pill('Basis: Accrual', '')} Assets ${esc(bkRs(d.total_assets_paise))} · Liabilities ${esc(bkRs(d.total_liabilities_paise))} · Equity + Net Profit ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</p>` +
       secGrouped('Assets', d.assets_grouped, d.assets || []) +
       secGrouped('Liabilities', d.liabilities_grouped, d.liabilities || []) +
       secGrouped('Equity', d.equity_grouped, d.equity || []);
@@ -226,22 +263,31 @@ function rpBodyHtml() {
       ['closing_debit_paise', 'Close Dr'], ['closing_credit_paise', 'Close Cr'],
     ];
     const cells = row => columns.map(([key]) => `<td class="num">${esc(bkRs(row[key]))}</td>`).join('');
-    const rows = d.rows.map(row => `<tr><th scope="row">${esc(row.code + ' ' + row.name)}</th>${cells(row)}</tr>`).join('');
+    const rows = d.rows.map(row => `<tr><th scope="row">${accLink(row)}</th>${cells(row)}</tr>`).join('');
     const headings = columns.map(([, label]) => `<th scope="col" class="num">${label}</th>`).join('');
     const totals = d.totals ? `<tfoot><tr><th scope="row">Totals</th>${cells(d.totals)}</tr></tfoot>` : '';
     const badge = d.balanced ? pill('Balanced', 'good') : pill('Out of balance', 'critical');
-    return `<p>${badge}</p><div class="w-table-wrap"><table class="w-table">
+    return `<p>${badge} ${pill('Basis: Accrual', '')}</p><div class="w-table-wrap"><table class="w-table">
       <thead><tr><th scope="col">Account</th>${headings}</tr></thead><tbody>${rows}</tbody>${totals}</table></div>`;
   }
   if (state.rp.tab === 'proj') {
-    const rows = (d.rows || []).map(x => `<tr><td>${esc(x.project_name)}</td><td class="num">${esc(bkRs(x.income_paise))}</td><td class="num">${esc(bkRs(x.cogs_paise))}</td><td class="num">${esc(bkRs(x.gross_profit_paise))}</td><td class="num">${esc(bkRs(x.operating_expense_paise))}</td><td class="num">${esc(bkRs(x.net_profit_paise))}</td></tr>`).join('');
-    return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th>Income</th><th>COGS</th><th>Gross Profit</th><th>OpEx</th><th>Net Profit</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No project entries.</p>';
+    const list = d.rows || [];
+    const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
+    const rows = list.map(x => `<tr><td>${esc(x.project_name)}</td><td class="num">${esc(bkRs(x.income_paise))}</td><td class="num">${esc(bkRs(x.cogs_paise))}</td><td class="num">${esc(bkRs(x.gross_profit_paise))}</td><td class="num">${esc(bkRs(x.operating_expense_paise))}</td><td class="num">${esc(bkRs(x.net_profit_paise))}</td></tr>`).join('');
+    const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('income_paise')))}</th><th class="num">${esc(bkRs(sum('cogs_paise')))}</th><th class="num">${esc(bkRs(sum('gross_profit_paise')))}</th><th class="num">${esc(bkRs(sum('operating_expense_paise')))}</th><th class="num">${esc(bkRs(sum('net_profit_paise')))}</th></tr></tfoot>`;
+    return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th>Income</th><th>COGS</th><th>Gross Profit</th><th>OpEx</th><th>Net Profit</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No project entries.</p>';
   }
   if (state.rp.tab === 'ar') {
     const a = d.ageing || {};
-    const rows = (d.by_client || []).map(x => `<tr><td>${esc(x.client_name)}</td><td class="num">${esc(bkRs(x.current))}</td><td class="num">${esc(bkRs(x.days_31_60))}</td><td class="num">${esc(bkRs(x.days_61_90))}</td><td class="num">${esc(bkRs(x.over_90))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('');
+    const list = d.by_client || [];
+    const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
+    const rows = list.map(x => {
+      const cLabel = x.client_id ? `<button type="button" class="cx-link" data-rp-client="${Number(x.client_id)}">${esc(x.client_name)}</button>` : esc(x.client_name);
+      return `<tr><td>${cLabel}</td><td class="num">${esc(bkRs(x.current))}</td><td class="num">${esc(bkRs(x.days_31_60))}</td><td class="num">${esc(bkRs(x.days_61_90))}</td><td class="num">${esc(bkRs(x.over_90))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`;
+    }).join('');
+    const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('current')))}</th><th class="num">${esc(bkRs(sum('days_31_60')))}</th><th class="num">${esc(bkRs(sum('days_61_90')))}</th><th class="num">${esc(bkRs(sum('over_90')))}</th><th class="num">${esc(bkRs(sum('total_paise')))}</th></tr></tfoot>`;
     return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_receivable_paise || 0))}</div><div class="v-tile-label">Total Receivable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.current || 0))}</div><div class="v-tile-label">0-30 days</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.over_90 || 0))}</div><div class="v-tile-label">90+ days</div></div></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th>0-30d</th><th>31-60d</th><th>61-90d</th><th>90+d</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No open client invoices.</p>');
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th>0-30d</th><th>31-60d</th><th>61-90d</th><th>90+d</th><th>Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No open client invoices.</p>');
   }
   if (state.rp.tab === 'gstr1') {
     const t = d.totals || {};
@@ -287,12 +333,18 @@ function rpReportsView() {
   const opts = state.rp.opts;
   const tab = state.rp.tab;
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
-  const projOpts = '<option value="">All projects</option>' + opts.projects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+  const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
+  const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
   const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'AR Ageing'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
     .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="btn ${tab === k ? 'btn-primary' : 'btn-secondary'} btn-sm" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join(' ');
   const csvAction = rpExportLink(tab);
   const needsFrom = !['bs', 'ar', 'bva'].includes(tab);
   const needsTo = tab !== 'bva';
+  const presets = needsTo
+    ? `<div class="row-actions section-gap" aria-label="Quick date ranges">` +
+      [['this_month', 'This month'], ['last_month', 'Last month'], ['this_quarter', 'This quarter'], ['this_fy', 'This FY'], ['last_fy', 'Last FY'], ['all', 'All time']]
+        .map(([k, l]) => `<button type="button" class="btn btn-secondary btn-sm" data-rp-preset="${k}">${esc(l)}</button>`).join(' ') + `</div>`
+    : '';
   const filters = `<label class="g-field"><span>Company</span><select id="rpCompany" class="form-input">${compOpts}</select></label>` +
     (tab === 'pnl' ? `<label class="g-field"><span>Project</span><select id="rpProject" class="form-input">${projOpts}</select></label>` : '') +
     (needsFrom ? `<label class="g-field"><span>From date</span><input type="date" id="rpFrom" class="form-input" max="9999-12-31" value="${esc(state.rp.dateFrom)}"></label>` : '') +
@@ -300,10 +352,10 @@ function rpReportsView() {
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
   return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, AR Ageing, and Tax Registers.') +
-    `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>` +
+    `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${presets}` +
     `<div class="row-actions section-gap" role="tablist" aria-label="Report type">${tabs} ` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button> ${csvAction} ` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-rp="print">Print</button></div></div></section>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-rp="print"${state.rp.entityId ? '' : ' disabled'}>Print</button></div></div></section>` +
     `<section class="panel section-gap"><div class="panel-body" id="rpReportBody" aria-live="polite" aria-busy="${Boolean(state.rp.reportLoading)}">${rpBodyHtml()}</div></section>`;
 }
 
@@ -339,15 +391,16 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>SAC / HSN</span><input name="sac_hsn" class="form-input" value="998391"></label>` +
     `<label class="g-field"><span>Firm state</span><select name="firm_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>Site state</span><select name="site_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>GST %</span><select name="gst_bps" class="form-input"><option value="1800">18%</option><option value="1200">12%</option><option value="500">5%</option><option value="0">0%</option></select></label>` +
-    `<label class="g-field"><span>TDS section (optional)</span><select name="tds_sec" class="form-input"><option value="">None</option><option value="194C">194C (Contractor 1%/2%)</option><option value="194J">194J (Professional 10%)</option><option value="194I">194I (Rent 10%)</option></select></label>` +
+    `<label class="g-field"><span>GST %</span><select name="gst_bps" class="form-input"><option value="2800">28%</option><option value="1800" selected>18%</option><option value="1200">12%</option><option value="500">5%</option><option value="0">0%</option></select></label>` +
+    `<label class="g-field"><span>TDS section (optional)</span><select name="tds_sec" class="form-input"><option value="">None</option><option value="194C">194C (Contractor 1% Ind / 2% Co)</option><option value="194J">194J (Professional 10%)</option><option value="194J_TECH">194J Tech (2%)</option><option value="194I">194I (Rent 10%)</option><option value="194H">194H (Commission 5%)</option></select></label>` +
+    `<label class="g-field"><span>Vendor type (for 194C)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Company GST & TDS settings</div></div><div class="panel-body">` +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
-    `<label class="g-field"><span>GSTIN</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>` +
+    `<label class="g-field"><span>GSTIN</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5" value="${esc(activeCompany?.gstin || '')}"></label>` +
     `<label class="g-field"><span>State</span><select name="state_code" class="form-input" required>${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>TDS deductor active?</span><select name="tds_active" class="form-input"><option value="false">No (under threshold)</option><option value="true">Yes</option></select></label>` +
+    `<label class="g-field"><span>TDS deductor active?</span><select name="tds_active" class="form-input"><option value="false"${!activeCompany?.tds_deductor_active ? ' selected' : ''}>No (under threshold)</option><option value="true"${activeCompany?.tds_deductor_active ? ' selected' : ''}>Yes</option></select></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send settings for approval</button></div></form></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Recurring templates (draft-only, never auto-posts)</div></div><div class="panel-body">` +
     (recRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Title</th><th>Type</th><th>Cadence</th><th>Next run</th><th>Action</th></tr></thead><tbody>${recRows}</tbody></table></div>` : '<p class="muted">No recurring templates saved yet.</p>') +
@@ -417,12 +470,42 @@ render = function () {
 };
 
 document.addEventListener('click', async e => {
+  const ledgerBtn = e.target.closest('[data-rp-ledger]');
+  if (ledgerBtn && state.rp.entityId) {
+    const accId = Number(ledgerBtn.dataset.rpLedger);
+    try {
+      const r = await api(`/api/finance-ledger/general-ledger/${Number(state.rp.entityId)}/${accId}`);
+      state.coaEntity = Number(state.rp.entityId);
+      state.coaLedger = r;
+      state.coaLedgerFrom = state.rp.dateFrom || '';
+      state.coaLedgerTo = state.rp.dateTo || '';
+      switchView('chart');
+    } catch (err) { notify(err.message, true); }
+    return;
+  }
+  const clientBtn = e.target.closest('[data-rp-client]');
+  if (clientBtn && typeof salesBook === 'function') {
+    const sb = salesBook();
+    sb.companyId = Number(state.rp.entityId) || sb.companyId;
+    sb.clientId = Number(clientBtn.dataset.rpClient);
+    sb.statement = null;
+    switchView('receipts');
+    return;
+  }
+  const presetBtn = e.target.closest('[data-rp-preset]');
+  if (presetBtn) {
+    const [from, to] = rpDateRangePreset(presetBtn.dataset.rpPreset, state.rp.opts?.today);
+    state.rp.dateFrom = from;
+    state.rp.dateTo = to;
+    render();
+    await rpFetchReport();
+    return;
+  }
   const tabBtn = e.target.closest('[data-rp="tab"]');
   if (tabBtn) {
     state.rp.tab = tabBtn.dataset.tab;
-    const request = rpFetchReport();
     render();
-    await request;
+    await rpFetchReport();
     return;
   }
   if (e.target.closest('[data-rp="refresh"]')) {
@@ -458,10 +541,28 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (state.view === 'reports' && Object.hasOwn(RP_DATE_INPUTS, e.target.id)) {
+    await rpApplyDates();
+    return;
+  }
   if (['rpCompany', 'rpProject'].includes(e.target.id)) {
-    if (e.target.id === 'rpCompany') state.rp.entityId = Number(e.target.value);
+    if (e.target.id === 'rpCompany') {
+      state.rp.entityId = Number(e.target.value);
+      state.rp.projectId = '';
+      render();
+    }
     if (e.target.id === 'rpProject') state.rp.projectId = e.target.value;
     await rpFetchReport();
+    return;
+  }
+  const tsf = e.target.closest('#rpTaxSettingForm');
+  if (tsf && e.target.name === 'entity_id' && state.rp.opts) {
+    const co = state.rp.opts.companies.find(c => Number(c.id) === Number(e.target.value));
+    if (co) {
+      tsf.gstin.value = co.gstin || '';
+      tsf.state_code.value = co.state_code || '29';
+      tsf.tds_active.value = co.tds_deductor_active ? 'true' : 'false';
+    }
     return;
   }
   const bf = e.target.closest('#rpBudgetForm');
@@ -480,7 +581,8 @@ document.addEventListener('submit', async e => {
     e.preventDefault();
     const btn = rf.querySelector('button[type="submit"]');
     if (btn?.disabled) return;
-    const amountPaise = Math.round(Number(String(rf.amount.value || '').replace(/,/g, '')) * 100);
+    let amountPaise;
+    try { amountPaise = bkParsePaise(rf.amount.value); } catch { amountPaise = 0; }
     if (!Number.isFinite(amountPaise) || amountPaise <= 0) { notify('Enter a positive template amount in rupees.', true); return; }
     if (btn) btn.disabled = true;
     try {
@@ -526,6 +628,7 @@ document.addEventListener('submit', async e => {
           gst_rate_bps: Number(tc.gst_bps.value),
           tds_section: tc.tds_sec.value || null,
           tds_deductor_active: Boolean(tc.tds_sec.value),
+          vendor_entity_type: tc.vendor_entity_type?.value || 'company',
         }),
       });
       render();

@@ -84,24 +84,16 @@ function ppRenderProjectPanel() {
       <div class="tp-grid-2">
         <div class="field">
           <label for="ppClient">Client (optional)</label>
-          <select class="form-input tp-select" id="ppClient" data-pp-f="client_id">
+          <select class="form-input tp-select" id="ppClient" name="client_id" data-pp-f="client_id">
             <option value="">Assign later</option>
             ${clients.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.client_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
-            <option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ New client name…</option>
           </select>
         </div>
-        ${d.client_id === '__new__' ? `<div class="field">
-          <label for="ppClientNew">New client name</label>
-          <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Mr Sharma" value="${esc(d.client_new)}" data-pp-f="client_new"><small class="muted">Not in your contacts yet: the client is drafted first, with the project.</small>
-        </div>` : `<div class="field">
+        <div class="field">
           <label for="ppLocation">Site location</label>
           <input class="form-input" id="ppLocation" type="text" maxlength="200" placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">
-        </div>`}
+        </div>
       </div>
-      ${d.client_id === '__new__' ? `<div class="tp-grid-2">
-        <div class="field"><label for="ppClientPhone">Client phone</label><input class="form-input" id="ppClientPhone" type="tel" maxlength="20" placeholder="10-digit phone" value="${esc(d.client_phone)}" data-pp-f="client_phone"></div>
-        <div class="field"><label for="ppLocation2">Site location</label><input class="form-input" id="ppLocation2" type="text" maxlength="200" placeholder="e.g. Guntur" value="${esc(d.location)}" data-pp-f="location"></div>
-      </div>` : ''}
       <div class="tp-grid-3">
         <div class="field">
           <label for="ppPType">Project type</label>

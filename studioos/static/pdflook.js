@@ -12,8 +12,9 @@ function plDraft(saved) {
 
 function plLogo(draft) {
   const raw = draft.logo_png_base64;
+  const mime = draft.logo_mime || 'image/png';
   return raw
-    ? `<img class="pl-logo" alt="Your logo" src="data:image/png;base64,${esc(raw)}">`
+    ? `<img class="pl-logo" alt="Your logo" src="data:${esc(mime)};base64,${esc(raw)}">`
     : '<p class="muted">No logo yet. PDFs show your company name instead.</p>';
 }
 
@@ -23,23 +24,29 @@ function plView() {
   const saved = gkGet('pl:brand', () => api(PL_URL));
   if (!saved || saved.gkError) return head(title, sub) + gkWait(saved);
   const d = plDraft(saved);
+  const hasUnsaved = Boolean(state.gk.ui.plDraft || state.gk.ui.plLogoChanged);
   const form = `<form class="g-form" data-gk-submit="save">` +
     `<div class="pl-logo-row">${plLogo(d)}<div>` +
     `<label class="g-field"><span>Logo (PNG or JPG, under 300 KB)</span><input class="form-input" type="file" name="logo_file" accept="image/png,image/jpeg" data-gk-change="logo"></label>` +
     (d.logo_png_base64 ? gkButton('remove-logo', 'Remove logo') : '') + `</div></div>` +
-    `<label class="g-field"><span>Brand colour</span><input class="form-input pl-colour" type="color" name="colour" value="${esc(d.colour)}" aria-describedby="plColourHex"></label>` +
+    `<label class="g-field"><span>Brand colour</span><div class="row-actions"><input class="form-input pl-colour" type="color" name="colour" value="${esc(d.colour)}" aria-describedby="plColourHex" data-gk-change="colour"><input class="form-input" type="text" name="colour_hex" value="${esc(d.colour)}" maxlength="7" pattern="^#[0-9a-fA-F]{6}$" aria-label="Brand colour hex code" data-gk-change="colour-hex"></div></label>` +
     `<p class="muted" id="plColourHex">${esc(d.colour)}. Used for headings, table headers and the top band. Light colours automatically get dark text.</p>` +
     gkInput('Name to print (leave blank to use the company name)', 'display_name', 'maxlength="120"', 'text', d.display_name) +
-    gkInput('Address', 'address', 'maxlength="300"', 'text', d.address) +
+    `<label class="g-field"><span>Address</span><textarea class="form-input" name="address" rows="3" maxlength="300">${esc(d.address || '')}</textarea></label>` +
     gkInput('Phone or email', 'contact', 'maxlength="160"', 'text', d.contact) +
     gkInput('Footer line (printed at the bottom of every page)', 'footer', 'maxlength="200"', 'text', d.footer) +
-    gkInput('Bank details (printed under "How to pay" on invoices, statements and receipts)', 'bank_details', 'maxlength="300"', 'text', d.bank_details) +
+    `<label class="g-field"><span>Bank details (printed under "How to pay" on invoices, statements and receipts)</span><textarea class="form-input" name="bank_details" rows="3" maxlength="300">${esc(d.bank_details || '')}</textarea></label>` +
     `<fieldset class="pl-designs"><legend>Design for each document</legend><p class="muted">Design A is the default. Design B is an alternate look for the same document. The payment voucher and the remittance advice have one design each.</p>` +
-    saved.documents.filter(doc => doc.designs > 1).map(doc => gkSelect(doc.label, `design_${doc.key}`, [['a', 'Design A'], ['b', 'Design B']], (d.designs || {})[doc.key] || doc.design)).join('') + `</fieldset>` +
+    `<div class="g-form">` +
+    saved.documents.filter(doc => doc.designs > 1).map(doc => gkSelect(doc.label, `design_${doc.key}`, [['a', 'Design A'], ['b', 'Design B']], (d.designs || {})[doc.key] || doc.design)).join('') + `</div></fieldset>` +
     `<fieldset class="pl-styles"><legend>Layout style for each document</legend><p class="muted">Standard is roomy. Compact fits more on a page, which suits long bills and statements.</p>` +
-    saved.documents.map(doc => gkSelect(doc.label, `style_${doc.key}`, [['standard', 'Standard'], ['compact', 'Compact']], (d.styles || {})[doc.key] || doc.style)).join('') + `</fieldset>` +
+    `<div class="g-form">` +
+    saved.documents.map(doc => gkSelect(doc.label, `style_${doc.key}`, [['standard', 'Standard'], ['compact', 'Compact']], (d.styles || {})[doc.key] || doc.style)).join('') + `</div></fieldset>` +
     `<label class="checkbox-row"><input type="checkbox" name="show_payments_default"${d.show_payments_default ? ' checked' : ''}> <span>Show payment history on bill and invoice PDFs by default (you can still switch it on or off for each PDF)</span></label>` +
     `<div><button type="submit" class="btn btn-primary btn-sm">Save look</button></div></form>`;
+  const unsavedNote = hasUnsaved
+    ? '<div class="notice warn section-gap" role="status">You have unsaved changes above. Click <strong>Save look</strong> before opening a sample PDF to preview them.</div>'
+    : '';
   const rows = saved.documents.map(doc => {
     const sample = key => `/api/settings/pdf-branding/preview.pdf?doc=${encodeURIComponent(key)}`;
     const other = doc.designs > 1
@@ -51,7 +58,7 @@ function plView() {
   });
   return head(title, sub) +
     gkPanel('Logo and colour', 'Save, then open a sample below to see it. Samples use made-up names and amounts.', form) +
-    gkPanel('Your PDF layouts', 'Each job has its own layout.', gkTable(['Document', 'Preview'], rows, 'No layouts.'));
+    gkPanel('Your PDF layouts', 'Each job has its own layout.', unsavedNote + gkTable(['Document', 'Preview'], rows, 'No layouts.'));
 }
 
 /* Remember what is typed so far, then read the chosen picture as text the server can check. */
@@ -67,6 +74,11 @@ async function plPickLogo(input) {
   plRemember(input.form);
   const file = input.files && input.files[0];
   if (!file) return;
+  if (!['image/png', 'image/jpeg'].includes(file.type)) {
+    notify('Please choose a PNG or JPG image for the logo.', true);
+    input.value = '';
+    return;
+  }
   if (file.size > 300000) { notify('That picture is over 300 KB. Choose one under 300 KB.', true); input.value = ''; return; }
   const url = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -75,7 +87,20 @@ async function plPickLogo(input) {
     reader.readAsDataURL(file);
   });
   state.gk.ui.plDraft.logo_png_base64 = url.split(',')[1] || '';
+  state.gk.ui.plDraft.logo_mime = file.type || 'image/png';
   state.gk.ui.plLogoChanged = true;
+}
+
+function plSyncColour(input, fromHex) {
+  const form = input.form;
+  if (!form) return;
+  const val = String(input.value || '').trim();
+  if (fromHex && !/^#[0-9a-fA-F]{6}$/.test(val)) return;
+  if (fromHex && form.elements.colour) form.elements.colour.value = val;
+  if (!fromHex && form.elements.colour_hex) form.elements.colour_hex.value = val;
+  const hint = document.getElementById('plColourHex');
+  if (hint) hint.textContent = `${val}. Used for headings, table headers and the top band. Light colours automatically get dark text.`;
+  plRemember(form);
 }
 
 async function plSave(form) {
@@ -93,7 +118,7 @@ async function plSave(form) {
 
 gkScreen('pdflook', {
   title: 'Document look', roles: ['admin'], view: plView,
-  change: {logo: plPickLogo},
+  change: {logo: plPickLogo, colour: el => plSyncColour(el, false), 'colour-hex': el => plSyncColour(el, true)},
   click: {'remove-logo': el => { plRemember(el.form); state.gk.ui.plDraft.logo_png_base64 = ''; state.gk.ui.plLogoChanged = true; }},
   submit: {save: plSave},
 });

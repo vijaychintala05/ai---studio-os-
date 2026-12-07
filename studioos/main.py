@@ -1408,10 +1408,13 @@ def budgets(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db))
     return budget_rows(db)
 
 @app.get('/api/reimbursements/mine')
-def my_reimbursements(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    from .staff_reimbursements import open_claims, amount_owed
+def my_reimbursements(include_history: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from .staff_reimbursements import amount_owed, my_claims_history, open_claims
 
-    return {'claims': open_claims(db, user_id=user.id), 'owed_paise': amount_owed(db, user.id)}
+    out = {'claims': open_claims(db, user_id=user.id), 'owed_paise': amount_owed(db, user.id)}
+    if include_history:
+        out.update(my_claims_history(db, user_id=user.id))
+    return out
 
 
 class PettyCashTopupIn(BaseModel):
