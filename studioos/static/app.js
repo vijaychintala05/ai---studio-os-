@@ -852,7 +852,15 @@ async function modal(type, opts={}){
  }
  if(type==='task'&&typeof openTaskPanel==='function'){await openTaskPanel(opts);return;}
  if(type==='project'&&typeof openProjectPanel==='function'){await openProjectPanel(opts);return;}
- if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){const draft=readSiteDraft(window.localStorage,state.user?.username);if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}if(opts&&opts.projectId){const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId)))sel.value=String(opts.projectId);}}
+ if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){const draft=readSiteDraft(window.localStorage,state.user?.username);if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}
+ if(opts&&opts.projectId){
+  const sel=document.querySelector('#modalFields select[name="project_id"], #modalFields select[name="project"]');
+  if(sel&&[...sel.options].some(o=>o.value===String(opts.projectId))){
+   sel.value=String(opts.projectId);
+   if(type==='site'||type==='siteexpense')sel.dataset.initialValue=sel.value;
+  }
+ }
+}
 async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d.dataset.type,form=$('entryForm');
  if(type==='task'&&typeof tpBuildPayload==='function'){
   let payload;
@@ -942,6 +950,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
   clearEntryDraft(t);
   if(t==='site')clearSiteDraft(window.localStorage,state.user?.username);
   $('entryForm')?.reset();
+  if(t==='site'||t==='siteexpense')delete $('entryForm').elements.project_id.dataset.initialValue;
   $('entryDraftBar')?.remove();
   if(t==='siteexpense')loadSiteExpenseOptions(true);
   return;
@@ -1172,7 +1181,29 @@ if(e.target.id==='agentReviewForm'){e.preventDefault();const idea=$('agentReview
 document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat(e.target.value);}});
 $('entryForm').addEventListener('submit',submitModal);
 $('closeModal').addEventListener('click',()=>$('entryDialog').close());
-$('cancelModal').addEventListener('click',()=>{const d=$('entryDialog'),t=d?.dataset.type;clearEntryDraft(t);if(t==='site')clearSiteDraft(window.localStorage,state.user?.username);d.close();});
+function hasUnsentSiteDraft(){
+ // A restored expense can have receipt details before its options finish loading.
+ if($('entryDraftBar')&&$('siteExpensePayment')&&!$('se-photo'))return true;
+ return [...$('modalFields').querySelectorAll('input, textarea, select')].some(field=>{
+  if(field.disabled)return false;
+  if(['pending_receipt_photo','receipt_intake_id'].includes(field.name))return Boolean(field.value);
+  if(field.type==='checkbox')return field.checked!==field.defaultChecked;
+  if(field.tagName==='SELECT'){
+   const initial=[...field.options].find(option=>option.defaultSelected)||field.options[0];
+   return field.value!==(field.dataset.initialValue??initial?.value??'');
+  }
+  return field.value!==field.defaultValue;
+ });
+}
+$('cancelModal').addEventListener('click',async()=>{
+ const dialog=$('entryDialog'),type=dialog.dataset.type;
+ if((type==='site'||type==='siteexpense')&&hasUnsentSiteDraft()){
+  if(!await askConfirm('Discard this unsent draft?', 'Discard draft'))return;
+ }
+ clearEntryDraft(type);
+ if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);
+ dialog.close();
+});
 function invalidateMoneyCaches(){
   if(state.bk){state.bk.home=null;state.bk.billOpts=null;state.bk.journalOpts=null;state.bk.dueData=null;}
   if(state.rp){state.rp.opts=null;state.rp.data=null;}
