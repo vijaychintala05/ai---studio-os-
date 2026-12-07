@@ -113,7 +113,7 @@ function chartView() {
     + toolbar
     + (state.coaFormOpen ? coaNewAccountForm(ch) : '')
     + ledger
-    + `<section class="panel"><div class="panel-head"><div><div class="panel-title">Accounts</div><div class="panel-sub">${esc(ch.standard.key.replace(/_/g, ' '))} v${Number(ch.standard.version)} · Zoho-style account types and nested sub-accounts. Tap an account for its ledger.</div></div></div><div class="w-table-wrap"><table class="w-table b-table"><thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody id="coaTableBody">${rowsHtml}</tbody></table></div><p class="muted coa-basis">${esc(ch.basis)}</p></section>`
+    + `<section class="panel"><div class="panel-head"><div><div class="panel-title">Accounts</div><div class="panel-sub">${esc(ch.standard.key.replace(/_/g, ' '))} v${Number(ch.standard.version)} · Tap an account for its ledger.</div></div></div><div class="w-table-wrap"><table class="w-table b-table"><thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody id="coaTableBody">${rowsHtml}</tbody></table></div><p class="muted coa-basis">${esc(ch.basis)}</p></section>`
     + entries + ideas
     + (c.standards.some(s => s.state === 'update available') ? `<section class="panel section-gap"><div class="panel-body core-packs">${std}</div></section>` : '');
 }

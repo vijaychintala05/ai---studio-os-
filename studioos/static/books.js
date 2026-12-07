@@ -181,7 +181,7 @@ function bkAddDays(iso, days) {
 }
 
 function bkVendorFormHtml() {
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New vendor</div><div class="panel-sub">Zoho-style vendor profile with GST treatment, PAN, TDS section, and bank details. Opens an approval ticket.</div></div></div><div class="panel-body">` +
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New vendor</div></div></div><div class="panel-body">` +
     `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Vendor name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
     `<label class="g-field"><span>GST treatment *</span><select name="gst_treatment" class="form-input" required><option value="unregistered">Unregistered Business</option><option value="registered_regular">Registered — Regular</option><option value="registered_composition">Registered — Composition</option><option value="overseas">Overseas</option></select></label>` +
