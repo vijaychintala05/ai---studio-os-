@@ -51,22 +51,22 @@ function ppSection(key, d) {
     const utilLabel = d.utilisation_pct != null ? `${Number(d.utilisation_pct)}%` : 'Not applicable';
     const profitLabel = d.expected_profit_paise != null ? ppRs(d.expected_profit_paise) : 'Not available';
     const reminder = undecided
-      ? `<div class="pp-reminder-banner"><strong>No approved budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
+      ? `<div class="pp-reminder-banner"><strong>No approved spending budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
       : '';
     const deriveBtn = canDerive
       ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
       : '';
     const revs = (d.budget_revisions || []).length
-      ? `<div class="section-gap"><div class="w-sub">Approved budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
+      ? `<div class="section-gap"><div class="w-sub">Approved spending budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved spending budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
       : '';
     const companyNotice = d.company_ready === false ? (d.books_ready === false ? `<div class="pp-reminder-banner"><strong>Books has no company yet.</strong> Site expenses can’t be sent until the company is set up in Books.${state.user?.role === 'admin' ? ' <div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-books-setup="1">Set up the company in Books</button></div>' : ' Ask the owner to set it up.'}</div>` : `<div class="pp-reminder-banner"><strong>No company is chosen for this project.</strong> Choose one on the project before recording money.</div>`) : '';
     const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
-      `<div class="pp-fin-tile"><small>Contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Approved budget</small><strong>${esc(budgetLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Client contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Expected profit</small><strong>${esc(profitLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Contract less known costs</small><strong>${esc(profitLabel)}</strong><small>Recorded and committed costs only. Not a profit forecast.</small></div>` +
       `</div>` + deriveBtn + revs;
     const acc = state.pp.accounting;
     if (!acc) return base;
@@ -145,7 +145,7 @@ function ppOverviewPanel(d, blocker) {
   const more = (label, tab) => `<button type="button" class="btn btn-secondary btn-sm" data-pp="tab" data-tab="${tab}">${label}</button>`;
   const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const moneyPanel = money ? panel('Money', '<dl class="pp-money">' +
-    line('Approved budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
+    line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
     (acc ? line('Invoiced to client', esc(ppRs(acc.invoices?.invoiced_paise))) + line('Collected', esc(ppRs(acc.invoices?.collected_paise))) : '') +
