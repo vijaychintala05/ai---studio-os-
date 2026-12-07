@@ -8,14 +8,18 @@
 Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false});
 
 const CX_SAMPLES = [
-  {label: 'Log an expense', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
-  {label: 'Add a task', fill: 'Add task: ', roles: ['admin', 'manager', 'architect']},
-  {label: 'Personal task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
-  {label: 'Site update', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
-  {label: 'Show all projects', send: 'Show all projects', roles: ['viewer']},
-  {label: "What's pending?", send: 'Show pending tasks'},
-  {label: 'Budget summary', send: 'Show the budget summary', roles: ['admin', 'manager', 'accounts']},
+  {label: 'Log an expense', hint: 'Type an amount or attach a bill', icon: 'payment', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
+  {label: 'Add a task', hint: 'Assign a teammate and due date', icon: 'task', fill: 'Add task: ', roles: ['admin', 'manager', 'architect']},
+  {label: 'Personal task', hint: 'Quick reminder just for you', icon: 'task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
+  {label: 'Site update', hint: 'Log progress or attach site photos', icon: 'visit', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
+  {label: 'Show all projects', hint: 'Browse active studio projects', icon: 'projects', send: 'Show all projects', roles: ['viewer']},
+  {label: "What's pending?", hint: 'See open tasks and approvals', icon: 'overdue', send: 'Show pending tasks'},
+  {label: 'Budget summary', hint: 'Totals across your projects', icon: 'books', send: 'Show the budget summary', roles: ['admin', 'manager', 'accounts']},
 ];
+const CX_MARK = '<span class="cx-five" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';
+function cxIcon(name, size = 18, fallback = '') {
+  return typeof icon === 'function' ? (icon(name, size) || fallback) : fallback;
+}
 function cxSamplesForRole() {
   const role = state.user?.role;
   return CX_SAMPLES.filter(s => !s.roles || s.roles.includes(role));
@@ -178,15 +182,14 @@ function assistant() {
     : '';
   return `<div class="cx${state.draggingFiles ? ' cx-drop-active' : ''}" id="cx">
     <div class="cx-bar"${state.historyOpen ? ' inert' : ''}>
-      <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">☰</button>
-      <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations"><span>Chats</span></button>
+      <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
+      <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 16, '')}<span>Chats</span></button>
       <div class="cx-bar-title">StudioOS${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
-      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>✎ <span>New</span></button>
+      <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
     </div>
     ${scopeBar}
     ${cxAlerts()}
-    <div class="cx-scroll" id="chatMessages" aria-live="polite"${state.historyOpen ? ' inert' : ''}>${body}</div>
-    <button type="button" class="cx-jump" id="cxJump" data-action="cx-jump-bottom" aria-label="Jump to latest" hidden>↓ Latest</button>
+    <div class="cx-scroll" id="chatMessages" role="log" aria-label="Conversation" aria-live="polite"${state.historyOpen ? ' inert' : ''}>${body}</div>
     <div class="cx-drop-overlay" aria-hidden="true"><span>Drop photos or PDFs to attach</span></div>
     ${cxComposer()}
     ${state.historyOpen ? cxHistory() : ''}
@@ -218,21 +221,21 @@ function cxAlerts() {
 
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">✦</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><div class="cx-ai-pill">StudioOS AI · ${isViewer ? 'Read-only access' : 'Drafts require approval'}</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
     <p>${isViewer ? 'Ask about the projects and tasks you can see. Your role has read-only access.' : "Tell me what happened, ask about a project, or attach a bill or photo. I'll draft it; nothing is saved until it's approved."}</p>
     ${cxReminders()}
-    <div class="cx-chips">${cxSamplesForRole().map(s => `<button class="cx-chip" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}">${esc(s.label)}</button>`).join('')}</div></div>`;
+    <div class="cx-chips cx-three" aria-label="Quick actions">${cxSamplesForRole().map(s => `<button type="button" class="cx-chip cx-sample-card" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}"><span class="cx-chip-icon" aria-hidden="true">${cxIcon(s.icon, 20, '')}</span><span class="cx-chip-copy"><span class="cx-chip-title">${esc(s.label)}</span>${s.hint ? `<span class="cx-chip-hint">${esc(s.hint)}</span>` : ''}</span></button>`).join('')}</div></div>`;
 }
 function cxThinking() {
   const label = state.thinkingText || 'Thinking…';
-  return `<div class="cx-msg ai"><div class="cx-avatar">✦</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div><div class="cx-text" id="cxStreamText" aria-live="off" hidden></div></div></div>`;
+  return `<div class="cx-msg ai thinking"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body"><div class="cx-thinking-row" id="cxThinkingStatus" role="status" aria-label="${esc(label)}"><div class="cx-dots"><span></span><span></span><span></span></div><span class="cx-thinking-label">${esc(label)}</span></div><div class="cx-text" id="cxStreamText" aria-live="off" hidden></div></div></div>`;
 }
 
 function cxReminders() {
   const w = state.waiting; if (!w || !isApprover()) return '';
   const due = w.reminders || []; const open = (w.requests || []).filter(r => r.state === 'waiting_for_approval');
   if (!open.length) return '';
-  return `<button class="cx-reminder${due.length ? ' due' : ''}" data-view="newtypes">${due.length ? '⏰ ' : ''}${open.length} kind${open.length === 1 ? '' : 's'} of information ${open.length === 1 ? 'is' : 'are'} waiting for a place${due.length ? ` · ${due.length} for over a week` : ''} <span>Open</span></button>`;
+  return `<button class="cx-reminder${due.length ? ' due' : ''}" data-view="newtypes"><span class="cx-reminder-lead">${due.length ? cxIcon('overdue', 16, '') : ''}${open.length} kind${open.length === 1 ? '' : 's'} of information ${open.length === 1 ? 'is' : 'are'} waiting for a place${due.length ? ` · ${due.length} for over a week` : ''}</span> <span>Open</span></button>`;
 }
 
 function cxMessage(m, i, lastCardIndex) {
@@ -243,21 +246,21 @@ function cxMessage(m, i, lastCardIndex) {
       ? `<div class="cx-failed" role="alert"><span>Not sent: ${esc(m.errorText || 'Connection error')}</span><button type="button" class="cx-link" data-action="cx-retry" data-i="${i}">Retry</button><button type="button" class="cx-link" data-action="cx-dismiss-failed" data-i="${i}">Remove</button></div>`
       : '';
     const stopped = m.stopped ? '<div class="cx-meta cx-meta-me" role="status">Reply stopped</div>' : '';
-    return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble"><div data-chat-reply="${i}"></div>${(m.files || []).map(f => `<div class="cx-file">📎 ${esc(f)}</div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}${stopped}</div></div>`;
+    return `<div class="cx-msg me${m.failed ? ' failed' : ''}"><div class="cx-me-wrap"><div class="cx-bubble"><div data-chat-reply="${i}"></div>${(m.files || []).map(f => `<div class="cx-file">${cxIcon('attach', 14, '')}<span>${esc(f)}</span></div>`).join('')}</div>${stamp ? `<div class="cx-meta cx-meta-me">${stamp}</div>` : ''}${failed}${stopped}</div></div>`;
   }
   const live = m.card && lastCardIndex[m.card.id] === i;
   const card = m.approvalReview ? cxCard(m.approvalReview.preview, [], m.approvalReview) : !m.card ? '' : live ? cxCard(m.card, m.ask) : `<div class="cx-stale">${esc(m.card.items?.[0]?.line || 'Draft')} <span class="muted">· updated below</span></div>`;
   const asks = live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : '');
   const hold = m.build_request ? cxBuildRequest(m.build_request)
     : m.holding_item ? `<div class="cx-note">Kept unchanged in the waiting area. <button class="cx-link" data-action="open-new-type" data-id="${Number(m.holding_item.id)}">Open</button></div>` : '';
-  const copyBtn = m.reply && String(m.reply).trim() ? `<button type="button" class="cx-copy-btn" data-action="cx-copy" data-i="${i}" aria-label="Copy reply">Copy</button>` : '';
+  const copyBtn = m.reply && String(m.reply).trim() ? `<button type="button" class="cx-copy-btn" data-action="cx-copy" data-i="${i}" aria-label="Copy reply">${cxIcon('copy', 14, '')}<span>Copy</span></button>` : '';
   const feedback = m.id ? ['up', 'down'].map(rating =>
-    `<button type="button" class="cx-copy-btn" data-action="cx-rate" data-i="${i}" data-rating="${rating}" aria-label="${rating === 'up' ? 'Helpful' : 'Not helpful'}" aria-pressed="${m.feedback?.rating === rating}">${rating === 'up' ? '👍' : '👎'}</button>`
+    `<button type="button" class="cx-copy-btn cx-rate-btn" data-action="cx-rate" data-i="${i}" data-rating="${rating}" aria-label="${rating === 'up' ? 'Helpful' : 'Not helpful'}" aria-pressed="${m.feedback?.rating === rating}">${cxIcon(rating === 'up' ? 'thumbUp' : 'thumbDown', 15, rating === 'up' ? 'Yes' : 'No')}</button>`
   ).join('') : '';
   const previous = state.messages[i - 1];
   const revised = !state.thinking && m.id && previous?.id && previous.role === 'user'
     && i === state.messages.length - 1 && !state.messages.some(entry => entry.card || entry.holding_item || entry.build_request);
-  const revisions = revised ? `<button type="button" class="cx-copy-btn" data-action="cx-regenerate" data-i="${i}">Regenerate</button><button type="button" class="cx-copy-btn" data-action="cx-edit-message" data-i="${i}">Edit my last message</button>` : '';
+  const revisions = revised ? `<button type="button" class="cx-copy-btn" data-action="cx-regenerate" data-i="${i}">${cxIcon('refresh', 14, '')}<span>Regenerate</span></button><button type="button" class="cx-copy-btn" data-action="cx-edit-message" data-i="${i}">${cxIcon('draft', 14, '')}<span>Edit my last message</span></button>` : '';
   const meta = (stamp || copyBtn || feedback || revisions) ? `<div class="cx-meta">${stamp}${copyBtn}${feedback}${revisions}</div>` : '';
   const reason = m.id && state.feedbackFor === m.id ? `<form class="cx-feedback-form" data-i="${i}">
     <label for="cx-feedback-reason">Tell us why (optional)</label>
@@ -269,7 +272,8 @@ function cxMessage(m, i, lastCardIndex) {
     ? `<div class="cx-chips cx-follow-ups" aria-label="Suggested questions">${m.suggestions.map((question, index) =>
       `<button type="button" class="cx-chip" data-action="cx-follow-up" data-i="${i}" data-j="${index}">${esc(question)}</button>`
     ).join('')}</div>` : '';
-  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar">✦</div><div class="cx-body">
+  return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body">
+    <div class="cx-ai-label">StudioOS AI</div>
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
     <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
 }
@@ -675,20 +679,22 @@ function cxComposer() {
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
-        return `<span class="cx-att">${preview}<span class="cx-att-name">${esc(f.name)}</span><button type="button" data-action="cx-unattach" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button></span>`;
+        return `<span class="cx-att">${preview}<span class="cx-att-name">${esc(f.name)}</span><button type="button" data-action="cx-unattach" data-i="${i}" aria-label="Remove ${esc(f.name)}">${cxIcon('close', 14, '✕')}</button></span>`;
       }).join('')}<div class="cx-fine">Attachments are kept unchanged for review.</div></div>`
     : '';
   return `<div class="cx-composer"${state.historyOpen ? ' inert' : ''}>
+    <button type="button" class="cx-jump" id="cxJump" data-action="cx-jump-bottom" aria-label="Jump to latest" hidden>${cxIcon('arrowDown', 15, '↓')}<span>Latest</span></button>
     ${attached}
     ${state.chatRevision ? '<div class="cx-scope-bar"><strong>Editing your last message</strong><button type="button" class="cx-link" data-action="cx-cancel-message-edit">Cancel</button></div>' : ''}
     <form class="cx-form" id="chatForm">
-      ${state.user?.role === 'viewer' || state.chatRevision ? '' : '<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">＋<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>'}
+      ${state.user?.role === 'viewer' || state.chatRevision ? '' : `<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">${cxIcon('attach', 22, '＋')}<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>`}
       <textarea class="cx-input" id="chatInput" rows="1" placeholder="${esc(placeholder)}" aria-label="Message" ${state.thinking ? 'disabled' : ''}>${esc(state.draftText || '')}</textarea>
-      ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">🎤</button>` : ''}
+      ${speech ? `<button class="cx-tool${state.listening ? ' on' : ''}" type="button" data-action="cx-mic" aria-label="Speak">${cxIcon('mic', 22, '🎤')}</button>` : ''}
       ${state.chatController
-        ? '<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">Stop</button>'
-        : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>↑</button>`}
+        ? `<button class="btn btn-secondary btn-sm cx-stop" type="button" data-action="cx-stop">${cxIcon('stop', 14, '')}<span>Stop</span></button>`
+        : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>${cxIcon('send', 20, '↑')}</button>`}
     </form>
+    <div class="cx-composer-hint" aria-hidden="true"><span>Enter to send · Shift+Enter for new line</span><span>Attach bills or photos to draft entries</span></div>
     ${serverVoice ? `<div class="cx-voice">
       <label for="cxVoiceLanguage">Voice language hint</label>
       <select class="form-input" id="cxVoiceLanguage" ${state.voiceStatus ? 'disabled' : ''}>
@@ -716,8 +722,8 @@ function cxHistoryListHtml() {
 }
 function cxHistory() {
   const filters = [['all', 'All'], ['open', 'Open drafts'], ['saved', 'Saved']];
-  return `<div class="cx-drawer-backdrop" data-action="cx-history-close"></div><aside class="cx-drawer" role="dialog" aria-modal="true" aria-label="Past conversations"><div class="cx-drawer-head"><strong>Conversations</strong><button class="cx-icon-btn" data-action="cx-history-close" aria-label="Close" title="Close">✕</button></div>
-    <button class="btn btn-primary cx-newchat" data-action="new-conversation" ${state.thinking ? 'disabled' : ''}>✎ New conversation</button>
+  return `<div class="cx-drawer-backdrop" data-action="cx-history-close"></div><aside class="cx-drawer" role="dialog" aria-modal="true" aria-label="Past conversations"><div class="cx-drawer-head"><strong>Conversations</strong><button class="cx-icon-btn" data-action="cx-history-close" aria-label="Close" title="Close">${cxIcon('close', 18, '✕')}</button></div>
+    <button class="btn btn-primary cx-newchat" data-action="new-conversation" ${state.thinking ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New conversation</span></button>
     ${state.sessionId ? (state.memoryForgotten
       ? '<p class="cx-fine cx-memory-off">Memory is off for this chat.</p>'
       : '<button type="button" class="btn btn-secondary cx-newchat" data-action="cx-forget-memory">Forget this chat</button>') : ''}
@@ -1289,7 +1295,17 @@ document.addEventListener('click', async e => {
     if (a === 'cx-jump-bottom') { const sc = $('chatMessages'); if (sc) sc.scrollTop = sc.scrollHeight; cxUpdateJump(); return; }
     if (a === 'cx-copy') {
       const m = state.messages[Number(b.dataset.i)];
-      if (m && navigator.clipboard?.writeText) { await navigator.clipboard.writeText(plain(m.reply)); notify('Copied to clipboard.'); }
+      if (m && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(plain(m.reply));
+        notify('Copied to clipboard.');
+        b.setAttribute('aria-pressed', 'true');
+        const span = b.querySelector('span');
+        if (span) span.textContent = 'Copied';
+        setTimeout(() => {
+          b.removeAttribute('aria-pressed');
+          if (span) span.textContent = 'Copy';
+        }, 1800);
+      }
       return;
     }
     if (a === 'cx-retry') {
