@@ -141,9 +141,22 @@ function claimsView() {
   const title = 'My claims';
   const c = gkGet('claims:mine', () => api('/api/reimbursements/mine'));
   if (!c || !c.claims) return head(title) + gkWait(c);
-  return head(title, 'Money you spent for the studio that has not been paid back yet.') +
-    `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Owed to you</div><div class="sense-kpi-val">${esc(gkRs(c.owed_paise))}</div></div></div>` +
-    gkPanel('Open claims', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.'));
+  const h = gkGet('claims:history', () => api('/api/reimbursements/mine?include_history=true').catch(() => ({})));
+  const pending = (h && h.pending) || c.pending || [];
+  const rejected = (h && h.rejected) || c.rejected || [];
+  const paid = (h && h.paid) || c.paid || [];
+  const pendingTotal = pending.reduce((s, x) => s + Number(x.amount_paise || 0), 0);
+  const paidTotal = paid.reduce((s, x) => s + Number(x.amount_paise || 0), 0);
+  return head(title, 'Track your out-of-pocket expenses from submission through approval and payout.') +
+    `<div class="sense-kpi-grid">` +
+    `<div class="sense-kpi"><div class="sense-kpi-label">Owed to you (approved)</div><div class="sense-kpi-val">${esc(gkRs(c.owed_paise))}</div></div>` +
+    `<div class="sense-kpi"><div class="sense-kpi-label">Pending approval</div><div class="sense-kpi-val">${esc(gkRs(pendingTotal))}</div></div>` +
+    `<div class="sense-kpi"><div class="sense-kpi-label">Paid back (recent)</div><div class="sense-kpi-val">${esc(gkRs(paidTotal))}</div></div>` +
+    `</div>` +
+    gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
+    gkPanel('Pending approval', '', gkTable(['Date', 'What for', 'Amount', 'Status'], pending.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise)), pill('Pending #' + Number(x.ticket_id), 'warn')]), 'No claims waiting for approval.')) +
+    (rejected.length ? gkPanel('Returned / rejected', '', gkTable(['Date', 'What for', 'Amount', 'Reviewer note'], rejected.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise)), esc(x.reason || 'No note provided')]), '')) : '') +
+    gkPanel('Paid history', '', gkTable(['Expense date', 'Paid on', 'What for', 'Amount'], paid.map(x => [esc(x.date), esc(x.payment_date || ''), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'No reimbursements paid yet.'));
 }
 
 gkScreen('myclaims', {title: 'My claims', view: claimsView});

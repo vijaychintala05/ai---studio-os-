@@ -71,6 +71,65 @@ def amount_owed(db, user_id):
     return int(value or 0)
 
 
+def my_claims_history(db, user_id):
+    """Return pending, rejected, and paid personal-expense claims for one user (read-only)."""
+    from .db import ApprovalTicket, ApprovalTicketItem
+
+    pending, rejected = [], []
+    ticket_rows = db.execute(
+        select(ApprovalTicket, ApprovalTicketItem)
+        .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
+        .where(
+            ApprovalTicket.submitter_id == user_id,
+            ApprovalTicketItem.status.in_(('pending', 'rejected')),
+            ApprovalTicketItem.item_type == 'finance_expense',
+        )
+        .order_by(ApprovalTicket.id.desc())
+        .limit(40)
+    ).all()
+    for ticket, item in ticket_rows:
+        data = item.after_data or {}
+        if data.get('personal_payment') is not True:
+            continue
+        entry = {
+            'ticket_id': ticket.id,
+            'date': str(data.get('date') or (ticket.created_at.date().isoformat() if ticket.created_at else '')),
+            'amount_paise': int(data.get('amount_paise') or 0),
+            'note': str(data.get('note') or ''),
+            'status': item.status,
+        }
+        if item.status == 'pending' and len(pending) < 20:
+            pending.append(entry)
+        elif item.status == 'rejected' and len(rejected) < 20:
+            entry['reason'] = str(item.review_note or '')
+            rejected.append(entry)
+
+    paid_rows = db.execute(
+        select(FinanceStaffReimbursement, FinanceExpense)
+        .join(FinanceExpense, FinanceExpense.id == FinanceStaffReimbursement.claim_id)
+        .where(
+            FinanceExpense.submitted_by_id == user_id,
+            ~select(FinanceReversal.id).where(
+                FinanceReversal.original_journal_id == FinanceStaffReimbursement.journal_id,
+            ).exists(),
+        )
+        .order_by(FinanceStaffReimbursement.payment_date.desc(), FinanceStaffReimbursement.id.desc())
+        .limit(20)
+    ).all()
+    paid = [
+        {
+            'id': reimb.id,
+            'date': exp.date,
+            'payment_date': reimb.payment_date,
+            'amount_paise': reimb.amount_paise,
+            'note': exp.note,
+            'status': 'paid',
+        }
+        for reimb, exp in paid_rows
+    ]
+    return {'pending': pending, 'rejected': rejected, 'paid': paid}
+
+
 def validate_payment(db, data, actor):
     from .accounting_kernel import _calendar_date, _check_dated_posting, _check_open, _is_reversed, require_three_links
     from .chart_of_accounts import local_today

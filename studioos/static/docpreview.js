@@ -68,10 +68,11 @@ function dpPaintActions(root, ctx) {
   const pay = Number(h.owed_paise) > 0
     ? `<details class="dp-pay"><summary>Record a payment</summary>` +
       `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
+      (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
       `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
       `<label class="g-field"><span>${isBill ? 'Reference (UTR or cheque no.)' : 'Reference'}</span><input class="form-input" name="reference" maxlength="120" required></label>` +
-      `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.${isBill ? '' : ' To record client TDS, use Receipts.'}</p>` +
+      `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.</p>` +
       `<div><button type="submit" class="btn btn-primary btn-sm">Send for approval</button></div></form></details>`
     : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
@@ -83,7 +84,8 @@ async function dpSubmitPay(form) {
   const root = form.closest('#dpSheet');
   const ctx = root.dpCtx;
   const amount = gkPaise(form.elements.amount.value);
-  if (!amount || amount > Number(ctx.history.owed_paise)) throw new Error(`Enter an amount up to ${dpRs(ctx.history.owed_paise)}.`);
+  const tds = form.elements.tds && form.elements.tds.value.trim() ? gkPaise(form.elements.tds.value) : 0;
+  if (!amount || (amount + tds) > Number(ctx.history.owed_paise)) throw new Error(`Enter an amount${tds ? ' + TDS' : ''} up to ${dpRs(ctx.history.owed_paise)}.`);
   const date = form.elements.date.value;
   const account = Number(form.elements.account.value);
   const reference = form.elements.reference.value.trim();
@@ -92,7 +94,7 @@ async function dpSubmitPay(form) {
     ? await api('/api/books/pay-selected', {method: 'POST', body: JSON.stringify({entity_id: ctx.history.entity_id, paid_through_id: account,
         payment_date: date, payment_reference: reference, items: [{kind: 'direct_bill', bill_id: ctx.id, amount_paise: amount}], request_key: key})})
     : await api('/api/sales/receipts', {method: 'POST', body: JSON.stringify({invoice_id: ctx.id, deposit_account_id: account,
-        amount_paise: amount, tds_paise: 0, receipt_date: date, reference, request_key: key})});
+        amount_paise: amount, tds_paise: tds, receipt_date: date, reference, request_key: key})});
   dpClose();
   const ticket = res.ticket_id;
   notify(`Payment sent for approval (change request #${ticket}).`);
@@ -114,11 +116,16 @@ async function dpCopyAsNew(kind, id) {
     render();
     return;
   }
+  if (typeof salesLoad === 'function') await salesLoad(state.sales?.companyId || null);
   const book = salesBook();
   book.tab = 'invoices';
   book.form = {type: 'invoice', id: null, copyId: Number(id), key: formRequestKey()};
   switchView('sales');
   render();
+  const f = document.getElementById('salesForm');
+  if (f && typeof syncSalesProject === 'function') syncSalesProject(f, book);
+  if (f && typeof salesPreview === 'function') salesPreview(f, book);
+  if (f && typeof salesLoadBillable === 'function') salesLoadBillable(f, book);
 }
 
 function dpClose() {

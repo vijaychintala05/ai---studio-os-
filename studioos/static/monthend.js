@@ -20,12 +20,29 @@ function meView() {
   const tone = {attention: 'warn', ok: 'good', info: ''};
   const words = {attention: 'Check', ok: 'Fine', info: 'For your information'};
   const rows = result.items.map(i => [`<strong>${esc(i.label)}</strong>`, pill(words[i.status] || i.status, tone[i.status] || ''), esc(i.detail),
-    i.view ? `<button type="button" class="btn btn-secondary btn-sm" data-view="${esc(i.view)}">Open</button>` : '']);
+    i.view ? `<button type="button" class="btn btn-secondary btn-sm" data-gk-click="open-check" data-target-view="${esc(i.view)}" data-company="${company}" data-month="${esc(month)}">Open</button>` : '']);
   const summary = result.attention ? `${result.attention} thing${result.attention === 1 ? '' : 's'} to look at.` : 'Nothing needs attention.';
-  return head(title, sub) + gkPanel(`${month}: ${summary}`, '', picker + gkTable(['Check', 'Status', 'What was found', ''], rows, 'No checks.'));
+  const closeCta = `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-gk-click="lock-month" data-company="${company}" data-month="${esc(month)}">Lock ${esc(month)} →</button></div>`;
+  return head(title, sub) + gkPanel(`${month}: ${summary}`, '', picker + gkTable(['Check', 'Status', 'What was found', ''], rows, 'No checks.') + closeCta);
 }
 
 gkScreen('monthend', {
   title: 'Month-end checklist', roles: ['admin', 'manager', 'accounts'], view: meView,
   change: {company: el => { state.gk.ui.meCompany = el.value; }, month: el => { if (/^\d{4}-\d{2}$/.test(el.value)) state.gk.ui.meMonth = el.value; }},
+  click: {
+    'open-check': el => {
+      const target = el.dataset.targetView;
+      const co = Number(el.dataset.company) || null;
+      const mo = el.dataset.month || '';
+      if (target === 'bankfeed' && state.bf && co) { state.bf.entityId = co; state.bf.home = null; }
+      if (target === 'periodclose') { state.gk.ui.pcEntity = co; state.gk.ui.pcMonth = mo; }
+      if (target === 'reports' && state.rp && co) { state.rp.entityId = co; state.rp.month = mo; }
+      if (target) switchView(target);
+    },
+    'lock-month': el => {
+      state.gk.ui.pcEntity = Number(el.dataset.company) || null;
+      state.gk.ui.pcMonth = el.dataset.month || '';
+      switchView('periodclose');
+    },
+  },
 });

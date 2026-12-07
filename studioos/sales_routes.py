@@ -42,7 +42,8 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
     for party in db.scalars(select(Party).where(Party.deleted_at.is_(None),
             Party.kind.in_((*CLIENT_KINDS, 'vendor'))).order_by(Party.name, Party.id)):
         state_code = (party.gstin or '')[:2]
-        choice = {**_choice(party), 'state_code': state_code if len(state_code) == 2 and state_code.isascii()
+        choice = {**_choice(party),
+                  'state_code': state_code if len(state_code) == 2 and state_code.isascii()
                   and state_code.isdecimal() else None}
         if party.kind in CLIENT_KINDS:
             clients.append(choice)
@@ -53,8 +54,9 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
     for account in db.scalars(select(GLAccount).where(GLAccount.active.is_(True),
             GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name, GLAccount.id)):
         active_accounts.setdefault(account.entity_id, []).append(account)
-    tax_states = dict(db.execute(select(FinanceTaxSetting.entity_id, FinanceTaxSetting.state_code)
-                                 .order_by(FinanceTaxSetting.id)).all())
+    tax_settings = {}
+    for ts in db.scalars(select(FinanceTaxSetting).order_by(FinanceTaxSetting.id)).all():
+        tax_settings[ts.entity_id] = ts
     policies = {row.entity_id: row for row in db.scalars(select(AccountingPolicy))}
     companies = []
     for entity in db.scalars(select(AccountingEntity).order_by(AccountingEntity.name, AccountingEntity.id)):
@@ -83,7 +85,11 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'payable': policy.payable_account_id if policy and policy.payable_account_id in ids else None,
             'expense': policy.expense_account_id if policy and policy.expense_account_id in ids else None,
         }
-        companies.append({**_choice(entity), 'state_code': tax_states.get(entity.id, '29'), 'accounts': defaults,
+        ts = tax_settings.get(entity.id)
+        companies.append({**_choice(entity), 'state_code': ts.state_code if ts and ts.state_code else '29',
+                          'gstin': (ts.gstin or '').strip() if ts else '',
+                          'tds_deductor_active': bool(ts.tds_deductor_active) if ts else False,
+                          'accounts': defaults,
                           'client_accounts': {party: matches[0] for (kind, party), matches in party_accounts.items()
                                               if kind == 'debtor' and len(matches) == 1},
                           'vendor_accounts': {party: matches[0] for (kind, party), matches in party_accounts.items()
@@ -144,7 +150,7 @@ class AcceptQuoteIn(BaseModel):
 
 
 @router.get('/quotes')
-def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-0: List all versioned quotes with acceptance status."""
     stmt = select(SalesQuote).order_by(SalesQuote.id.desc())
     allowed = visible_project_ids(db, user)
@@ -154,16 +160,26 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
         stmt = stmt.where(SalesQuote.entity_id == entity_id)
     quotes = db.scalars(stmt).all()
     acc_map = {a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance)).all()}
+    quote_ids = [q.id for q in quotes]
+    inv_map = {}
+    if quote_ids:
+        rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
+        for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.quote_id.in_(quote_ids)).order_by(SalesInvoice.id.desc())).all():
+            if inv.journal_id and inv.journal_id not in rev_ids and inv.quote_id not in inv_map:
+                inv_map[inv.quote_id] = inv
     out = []
     for q in quotes:
         lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
         acc = acc_map.get(q.id)
+        linked_inv = inv_map.get(q.id)
         out.append({
             'id': q.id, 'entity_id': q.entity_id, 'client_id': q.client_id, 'project_id': q.project_id,
             'quote_number': q.quote_number, 'version': q.version,
             'quote_date': q.quote_date, 'valid_until': q.valid_until,
             'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise, 'total_paise': q.total_paise,
             'accepted': acc is not None, 'accepted_date': acc.accepted_date if acc else None,
+            'invoice_id': linked_inv.id if linked_inv else None,
+            'invoice_number': linked_inv.invoice_number if linked_inv else None,
             'note': q.note,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity,
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
@@ -250,7 +266,7 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dic
 
 
 @router.get('/invoices')
-def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-1: List posted client sales invoices."""
     from .sales_receipts import invoice_outstanding
 
@@ -282,7 +298,7 @@ def create_invoice_draft(v: InvoiceIn, user: User = Depends(permit(*FINANCE_WRIT
 
 @router.get('/invoices/{invoice_id}/pdf')
 def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
-                      user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+                      user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-1: Download A4 GST Tax Invoice PDF. ?payments=true adds the payment history
     (left out, it follows the default chosen in Settings)."""
     from .pdf_branding import invoice_payment_history, load_brand
@@ -305,7 +321,7 @@ def sales_invoice_pdf(invoice_id: int, payments: bool | None = Query(None),
 
 
 @router.get('/invoices/{invoice_id}/payment-history')
-def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """Every receipt, advance, TDS deduction and credit note applied to one invoice, with how many part-payments came in."""
     from .bookkeeping_share import compose_message, share_block
     from .pdf_branding import invoice_payment_history, load_brand
@@ -341,7 +357,7 @@ def _pdf(content: bytes, name: str) -> Response:
 
 
 @router.get('/receipts/{receipt_id}/pdf')
-def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 payment receipt for one posted client receipt."""
     from .pdf_templates import render_receipt
     from .sales_receipts import invoice_outstanding
@@ -360,7 +376,7 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_WRIT
 
 
 @router.get('/credit-notes/{note_id}/pdf')
-def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 credit note for one posted client credit note."""
     from .pdf_templates import render_credit_note
     note = db.get(SalesCreditNote, note_id)
@@ -381,7 +397,7 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_WRI
 
 
 @router.get('/quotes/{quote_id}/pdf')
-def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 quotation for one quote version."""
     from .pdf_templates import render_quote
     q = db.get(SalesQuote, quote_id)
@@ -477,7 +493,7 @@ def allocate_sales_advance_draft(v: SalesAdvanceAllocateIn, user: User = Depends
 
 
 @router.get('/clients/{client_id}/statement')
-def get_customer_statement(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def get_customer_statement(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """M3-2: Customer statement showing invoices, open receivable, and unallocated retainers."""
     from .sales_receipts import customer_statement
     try:
@@ -487,7 +503,7 @@ def get_customer_statement(client_id: int, entity_id: int | None = None, user: U
 
 
 @router.get('/clients/{client_id}/statement.pdf')
-def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)),
+def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)),
                                db: Session = Depends(get_db)):
     """A4 client statement of account (same figures as the Customer statement screen)."""
     from .pdf_templates import render_client_statement
@@ -557,7 +573,7 @@ def create_sales_credit_note_draft(v: SalesCreditNoteIn, user: User = Depends(pe
 
 
 @router.get('/unbilled-expenses')
-def unbilled_expenses(entity_id: int, client_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def unbilled_expenses(entity_id: int, client_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """Billable Books expenses for this client that are not on an active invoice yet."""
     from .expense_billing import unbilled
     return {'expenses': unbilled(db, entity_id, client_id)}

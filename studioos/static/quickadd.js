@@ -64,8 +64,13 @@ function qaOpen(select, kind) {
       if (!ticket) {
         ticket = (await api(spec.url, {method: 'POST', body: JSON.stringify(spec.body(name, select))})).ticket_id;
         input.disabled = true;
-        submit.textContent = 'Approve and use';
-        status.textContent = `Draft #${ticket} is ready. Approve it here, or close this and approve it later in the Inbox.`;
+        if (state.user?.role === 'admin') {
+          submit.textContent = 'Approve and use';
+          status.textContent = `Draft #${ticket} is ready. Approve it here, or close this and approve it later in the Inbox.`;
+        } else {
+          submit.hidden = true;
+          status.textContent = `Draft #${ticket} is in the Inbox. Ask the owner to approve it before selecting ${name}.`;
+        }
       } else {
         const saved = await api(`/api/tickets/${Number(ticket)}/approve-and-save`,
           {method: 'POST', body: JSON.stringify({confirmed: [], note: 'Approved while filling in a form'})});

@@ -30,16 +30,28 @@ function pcView() {
   ]);
 }
 
+function pcDefaultMonth() {
+  const now = new Date();
+  if (now.getDate() <= 10) {
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+  }
+  return now.toISOString().slice(0, 7);
+}
+
 function pcReadiness(company) {
   const ui = state.gk.ui;
+  if (!ui.pcMonth) ui.pcMonth = pcDefaultMonth();
+  const ym = ui.pcMonth;
   const locks = gkGet(`pc:locks:${ui.pcEntity}`, () => api(`/api/period/locks?entity_id=${Number(ui.pcEntity)}`));
   const home = gkGet('pc:books-home', () => api('/api/books/home'));
-  const pendingTickets = (state.tickets || []).filter(t => !['committed', 'reversed', 'rejected'].includes(t.status)).length;
+  const loadedPending = (state.tickets || []).filter(t => !['committed', 'reversed', 'rejected'].includes(t.status)).length;
+  const pendingTickets = Math.max(Number(state.workQueue?.waiting_tickets || 0), loadedPending);
   const comp = (home && home.companies || []).find(c => Number(c.entity_id) === Number(ui.pcEntity));
-  const unmatched = comp ? Number(comp.unmatched_payments_count || 0) : null;
-  const ym = new Date().toISOString().slice(0, 7);
+  const unmatched = comp ? Number(comp.unmatched_payments?.count ?? comp.unmatched_payments_count ?? 0) : null;
   const openLocks = Array.isArray(locks) ? locks.filter(l => l.open && l.year_month === ym).map(l => l.area) : [];
   const missingAreas = PC_AREAS.filter(([k]) => !openLocks.includes(k)).map(([, label]) => label);
+  const monthPick = `<label class="g-field"><span>Readiness month</span><input class="form-input" type="month" name="pc_month" value="${esc(ym)}" data-gk-change="pcmonth"></label>`;
   const rows = [
     ['Pending approval requests', pendingTickets === 0 ? pill('Ready', 'good') : pill(`${pendingTickets} waiting`, 'warn'),
       pendingTickets === 0 ? 'All requests are decided.' : 'Review waiting requests in Inbox before closing the month.'],
@@ -48,7 +60,7 @@ function pcReadiness(company) {
     [`Month locks (${ym})`, missingAreas.length === 0 ? pill('All areas locked', 'good') : pill(`${missingAreas.length} open`, 'warn'),
       missingAreas.length === 0 ? 'Sales, Purchases and Bank are locked.' : `Still open: ${missingAreas.join(', ')}.`],
   ];
-  return gkPanel('Period-close readiness', 'Check blockers before locking a month.', company + gkTable(['Check', 'Status', 'What to do'], rows, ''));
+  return gkPanel('Period-close readiness', 'Check blockers before locking a month.', company + `<div class="g-form">${monthPick}</div>` + gkTable(['Check', 'Status', 'What to do'], rows, ''));
 }
 
 function pcLocks(company) {
@@ -111,7 +123,7 @@ const pcPropose = (kind, data) => gkDraft('/api/period/propose', {kind, data});
 
 gkScreen('periodclose', {
   title: 'Period close', roles: ['admin', 'accounts'], view: pcView,
-  change: {company: el => { state.gk.ui.pcEntity = Number(el.value); }, party: el => { state.gk.ui.pcParty = Number(el.value); }},
+  change: {company: el => { state.gk.ui.pcEntity = Number(el.value); }, party: el => { state.gk.ui.pcParty = Number(el.value); }, pcmonth: el => { if (el.value) state.gk.ui.pcMonth = el.value; }},
   click: {
     reopen: async el => { const reason = await pcReason('Why should this month be reopened?'); if (reason) await pcPropose('period_area_reopen', {lock_id: Number(el.dataset.id), reason}); },
     release: async el => { const reason = await pcReason('Why can this legal hold be released?'); if (reason) await pcPropose('legal_hold_release', {hold_id: Number(el.dataset.id), reason}); },
@@ -124,12 +136,12 @@ gkScreen('periodclose', {
 });
 
 /* ---------------------------------------------------------------- warn on money forms ---------------- */
-const PC_DATE_FIELDS = ['bill_date', 'payment_date', 'date', 'invoice_date', 'receipt_date', 'note_date', 'transfer_date', 'journal_date'];
-const PC_MONEY_VIEWS = ['books', 'party', 'sales', 'receipts', 'budget', 'ledger', 'expense', 'moneyfiles', 'bankfeed'];
+const PC_DATE_FIELDS = ['bill_date', 'payment_date', 'date', 'invoice_date', 'receipt_date', 'note_date', 'transfer_date', 'journal_date', 'entry_date', 'expense_date'];
+const PC_MONEY_VIEWS = ['books', 'party', 'sales', 'receipts', 'budget', 'ledger', 'chart', 'expense', 'moneyfiles', 'bankfeed'];
 
 function pcAreaFor(view, name) {
   if (view === 'sales' || view === 'receipts') return 'sales';
-  if (name === 'transfer_date' || name === 'journal_date') return 'bank';
+  if (name === 'transfer_date' || name === 'journal_date' || name === 'entry_date') return 'bank';
   return 'purchases';
 }
 

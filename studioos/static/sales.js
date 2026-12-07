@@ -108,6 +108,7 @@ function salesQuoteGroups(quotes) {
 
 function salesQuoteStatus(quote, group, today) {
   const active = !group.accepted && group.latest.id === quote.id;
+  if (quote.invoice_id) return {key: 'invoiced', label: `Invoiced${quote.invoice_number ? ` · ${quote.invoice_number}` : ''}`, tone: 'success', active: false};
   if (quote.accepted) return {key: 'accepted', label: 'Accepted', tone: 'success', active};
   if (!active) return {key: 'earlier', label: 'Earlier version', tone: '', active};
   if (quote.valid_until && today && quote.valid_until < today) return {key: 'expired', label: 'Expired', tone: 'warn', active};
@@ -134,11 +135,14 @@ function salesRegisterTableHtml(book) {
       if (filt !== 'all' && st.key !== filt) return false;
       if (!q) return true;
       const clientName = salesName(book.options.clients, quote.client_id).toLowerCase();
-      return String(quote.quote_number || '').toLowerCase().includes(q) || clientName.includes(q);
+      const projectName = salesName(book.options.projects, quote.project_id).toLowerCase();
+      return String(quote.quote_number || '').toLowerCase().includes(q) || clientName.includes(q) || projectName.includes(q);
     }).map(quote => {
       const group = groups.get(quote.quote_number);
       const st = salesQuoteStatus(quote, group, today);
-      const actions = quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
+      const actions = quote.invoice_id
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(quote.invoice_id)}" data-dp-title="${esc(quote.invoice_number || 'Invoice')}">View invoice</button>`
+        : quote.accepted ? salesButton('convert', 'Turn into invoice', quote.id) : st.active
         ? salesButton('revise', 'Revise', quote.id) + ' ' + salesButton('accept', 'Mark accepted', quote.id) : '';
       const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a>`;
       return `<tr><th scope="row">${esc(quote.quote_number)}</th>
@@ -150,14 +154,15 @@ function salesRegisterTableHtml(book) {
         <td>${actions} ${quotePdf}</td></tr>`;
     });
     return salesTable(
-      ['Quote', 'Client', 'Project', 'Version', 'Valid until', 'Total', 'Status', 'Actions'],
+      ['Quote', 'Client', 'Project', 'Ver.', 'Valid until', 'Total', 'Status', 'Actions'],
       rows, book.quotes.length ? 'No quotes match your search or filter.' : 'No quotes for this company yet.');
   }
   const rows = book.invoices.filter(invoice => {
     const st = salesInvoiceStatus(invoice, today);
     if (filt !== 'all' && st.key !== filt) return false;
     if (!q) return true;
-    return String(invoice.invoice_number || '').toLowerCase().includes(q) || String(invoice.client_name || '').toLowerCase().includes(q);
+    const projectName = salesName(book.options.projects, invoice.project_id).toLowerCase();
+    return String(invoice.invoice_number || '').toLowerCase().includes(q) || String(invoice.client_name || '').toLowerCase().includes(q) || projectName.includes(q);
   }).map(invoice => {
     const st = salesInvoiceStatus(invoice, today);
     return `<tr><th scope="row">${esc(invoice.invoice_number)}</th>
@@ -189,11 +194,11 @@ function salesRegister(book) {
     ${salesButton(book.tab === 'quotes' ? 'quote' : 'invoice', book.tab === 'quotes' ? 'New quote' : 'New tax invoice', null, true)}
     ${salesButton('credit', 'Credit note')}</div>`;
   const filterChoices = book.tab === 'quotes'
-    ? [['all', 'All'], ['draft', 'Draft'], ['accepted', 'Accepted'], ['expired', 'Expired']]
+    ? [['all', 'All'], ['draft', 'Draft'], ['accepted', 'Accepted'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
     : [['all', 'All'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['part_paid', 'Part-paid'], ['paid', 'Paid'], ['reversed', 'Reversed']];
   const filt = book.statusFilter || 'all';
-  const controls = `<div class="row-actions section-gap"><input class="form-input" type="search" name="sales_search" placeholder="Search by number or client…" value="${esc(book.q || '')}" aria-label="Search ${book.tab}">` +
-    filterChoices.map(([k, l]) => `<button type="button" class="btn ${filt === k ? 'btn-primary' : 'btn-secondary'} btn-sm" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join(' ') + `</div>`;
+  const controls = `<div class="row-actions section-gap"><input class="form-input" type="search" name="sales_search" placeholder="Search by number, client, or project…" value="${esc(book.q || '')}" aria-label="Search ${book.tab}">` +
+    filterChoices.map(([k, l]) => `<button type="button" class="btn btn-secondary btn-sm" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join(' ') + `</div>`;
   return stats + tabs + salesPanel(book.tab === 'quotes' ? 'Quotes' : 'Invoices', controls + `<div data-sales-table>${salesRegisterTableHtml(book)}</div>`);
 }
 
@@ -240,10 +245,26 @@ function salesGstSelect(bps) {   // the GST slabs as a drop-down (like Zoho's ta
   return `<label class="field"><span>GST (%)</span><select class="form-input" name="gst" required>${rates.map(r => `<option value="${r}"${r === current ? ' selected' : ''}>${r}%</option>`).join('')}</select></label>`;
 }
 
-function salesLine(line = {}, index = 0) {
+function salesDefaultLineIncome(line, company) {
+  if (!company) return '';
+  if (line.income_account_id) return line.income_account_id;
+  const sac = String(line.sac_hsn || '').trim();
+  const a = company.accounts || {};
+  if (sac.startsWith('9954') && a.turnkey_income) return a.turnkey_income;
+  if (sac === '998391' && a.design_income) return a.design_income;
+  return a.income || company.income_accounts?.[0]?.id || '';
+}
+
+function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
+  const incomeChoices = company?.income_accounts || [];
+  const chosenIncome = isInvoice ? salesDefaultLineIncome(line, company) : '';
+  const incomeSelect = isInvoice
+    ? `<label class="field"><span>Income account</span><select class="form-input" name="line_income_account_id" required>${salesOption('', 'Choose income account', chosenIncome) + salesOptions(incomeChoices, chosenIncome)}</select></label>`
+    : '';
   return `<fieldset class="sales-line section-gap" data-sales-line><legend data-sales-item-legend>Item ${index + 1}</legend><div class="form-grid">
     ${salesInput('description', 'Description', line.description, 'text', ' required maxlength="250"')}
     <label class="field"><span>SAC or HSN</span><input class="form-input" name="sac_hsn" list="sales-sac" maxlength="20" placeholder="Choose or type SAC/HSN" value="${esc(line.sac_hsn || '')}"></label>
+    ${incomeSelect}
     ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="1" step="1"')}
     ${salesAmount('rate', 'Rate (₹)', line.rate_paise ? (line.rate_paise / 100).toFixed(2) : '')}
     ${salesGstSelect(line.tax_rate_bps ?? 1800)}
@@ -251,9 +272,12 @@ function salesLine(line = {}, index = 0) {
 }
 
 function salesRenumberLines(form) {
-  form.querySelectorAll('[data-sales-line]').forEach((row, i) => {
+  const rows = form.querySelectorAll('[data-sales-line]');
+  rows.forEach((row, i) => {
     const leg = row.querySelector('[data-sales-item-legend]');
     if (leg) leg.textContent = `Item ${i + 1}`;
+    const rem = row.querySelector('[data-sales-action="remove-line"]');
+    if (rem) rem.disabled = rows.length <= 1;
   });
 }
 
@@ -287,11 +311,17 @@ function salesForm(book) {
   if (['quote', 'revise', 'invoice'].includes(type)) {
     const invoice = type === 'invoice';
     const linked = invoice && Boolean(quote);
-    const defaultDue = invoice ? (salesAddDays(today, 30) || today) : (quote?.valid_until || '');
+    const defaultDue = invoice ? (salesAddDays(today, 30) || today) : (quote?.valid_until || salesAddDays(today, 30) || today);
     const termsSelect = invoice ? salesSelect('payment_terms_days', 'Payment terms',
       [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']]
         .map(([d, l]) => salesOption(d, l, 30)).join(''), false) : '';
-    fields = client(quote?.client_id ?? copy?.client_id ?? book.clientId, linked) + project(quote?.project_id ?? copy?.project_id, linked) +
+    const chosenClientId = quote?.client_id ?? copy?.client_id ?? book.clientId;
+    const chosenClient = options.clients.find(c => Number(c.id) === Number(chosenClientId));
+    const copyStateMatch = String(copy?.place_of_supply || '').match(/\((\d{2})\)/);
+    const initialSiteState = (copyStateMatch && SALES_STATES[copyStateMatch[1]] ? copyStateMatch[1] : null)
+      || (chosenClient?.state_code && SALES_STATES[chosenClient.state_code] ? chosenClient.state_code : null)
+      || company.state_code;
+    fields = client(chosenClientId, linked) + project(quote?.project_id ?? copy?.project_id, linked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', invoice ? '' : quote?.quote_number, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
       salesInput('date', invoice ? 'Invoice date' : 'Quote date', today, 'date') +
@@ -299,12 +329,16 @@ function salesForm(book) {
       salesInput('until', invoice ? 'Due date' : 'Valid until', defaultDue, 'date');
     if (invoice) {
       const stateOptions = Object.entries(SALES_STATES).sort((a, b) => a[1].localeCompare(b[1]))
-        .map(([code, name]) => salesOption(code, `${name} (${code})`, company.state_code)).join('');
+        .map(([code, name]) => salesOption(code, `${name} (${code})`, initialSiteState)).join('');
       fields += salesSelect('site_state', 'Site state', stateOptions);
     }
-    fields += salesInput('note', 'Note (optional)', quote?.note, 'text', ' maxlength="400"');
+    fields += salesInput('note', 'Note (optional)', quote?.note ?? copy?.note ?? '', 'text', ' maxlength="400"');
+    const clientHintText = chosenClient
+      ? (chosenClient.state_code && SALES_STATES[chosenClient.state_code] ? `Client state: ${SALES_STATES[chosenClient.state_code]} (${chosenClient.state_code})` : 'Client has no GST state code on file.')
+      : '';
+    fields += `<p class="muted" data-sales-client-hint${clientHintText ? '' : ' hidden'}>${esc(clientHintText)}</p>`;
     items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
-      <div data-sales-lines>${(quote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx)).join('')}</div>
+      <div data-sales-lines>${(quote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
@@ -327,15 +361,21 @@ function salesForm(book) {
     const saved = book.form.saved || {};
     const parties = vendor ? options.vendors : options.clients;
     const taxAccounts = vendor ? company.input_tax_accounts : company.output_tax_accounts;
+    const creditInvoices = (book.invoices || []).filter(inv => !inv.reversed);
+    const againstInvoice = vendor ? '' : salesSelect('invoice_id', 'Against invoice (optional)',
+      salesOption('', 'Not linked to a specific invoice', saved.invoice_id || '') +
+      creditInvoices.map(inv => salesOption(inv.id, `${inv.invoice_number} · ${inv.client_name} · ${salesMoney(inv.total_paise)}`, saved.invoice_id || '')).join(''), false);
     fields = salesSelect('credit_kind', 'Credit for', salesOption('client', 'Client', vendor ? 'vendor' : 'client') +
       salesOption('vendor', 'Vendor', vendor ? 'vendor' : 'client')) +
       salesSelect('party_id', vendor ? 'Vendor' : 'Client', salesOption('', 'Choose a contact', null) + salesOptions(parties)) +
+      againstInvoice +
       project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number || '', 'text', ' required maxlength="80"') +
       salesInput('date', 'Credit note date', saved.date || today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +
       salesAmount('tax', 'GST amount (₹)', saved.tax || '', false) +
-      salesSelect('tax_account_id', 'GST account (if GST applies)', salesOption('', 'Choose a GST account', null) + salesOptions(taxAccounts), false) +
+      salesSelect('tax_account_id', 'GST account (if GST applies)',
+        salesOption('', taxAccounts.length ? 'Choose a GST account' : 'No GST accounts set up for this company', null) + salesOptions(taxAccounts), false) +
       (vendor ? '' : salesSelect('income_account_id', 'Income account',
-        salesOption('', 'Choose an income account', null) + salesOptions(company.income_accounts, company.accounts.income))) +
+        salesOption('', company.income_accounts.length ? 'Choose an income account' : 'No income accounts set up', null) + salesOptions(company.income_accounts, company.accounts.income))) +
       salesInput('reason', 'Reason', saved.reason || '', 'text', ' required minlength="3" maxlength="300"');
   }
   const receiptDisabled = type === 'receipt' && !(statement?.invoices || []).some(row => row.owed_paise > 0);
@@ -365,13 +405,16 @@ function salesDocumentTotals(lines, supplyType = '') {
 
 function salesReadLines(form) {
   return [...form.querySelectorAll('[data-sales-line]')].map(row => {
-    const value = name => row.querySelector(`[name="${name}"]`).value.trim();
+    const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
     const quantity = Number(value('quantity'));
     const rate = rupeesToPaise(value('rate'));
     const gst = Math.round(Number(value('gst')) * 100);
     if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isSafeInteger(rate) || rate < 1 ||
         !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity, rate, and GST on each item.');
-    return {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
+    const incomeId = Number(value('line_income_account_id')) || null;
+    const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
+    if (incomeId) line.income_account_id = incomeId;
+    return line;
   });
 }
 
@@ -402,9 +445,9 @@ function salesPreview(form, book) {
       const rate = rupeesToPaise(row.querySelector('[name="rate"]')?.value);
       const gst = Math.round(Number(row.querySelector('[name="gst"]')?.value) * 100);
       if (Number.isSafeInteger(qty) && qty >= 1 && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
-        const sub = qty * rate;
-        const tax = Math.round((sub * gst) / 10000);
-        out.textContent = `Line total: ${salesMoney(sub + tax)}`;
+        const sub = BigInt(qty) * BigInt(rate);
+        const tax = (sub * BigInt(gst) + 5000n) / 10000n;
+        out.textContent = `Line total: ${salesMoney(Number(sub + tax))}`;
       } else {
         out.textContent = '';
       }
@@ -481,6 +524,31 @@ function syncSalesProject(form, book) {
   refreshSelect(form.elements.deposit_account_id, company.deposit_accounts, 'Choose a bank or cash account');
   refreshSelect(form.elements.tax_account_id, book.form.vendor ? company.input_tax_accounts : company.output_tax_accounts, 'Choose a GST account');
   refreshSelect(form.elements.income_account_id, company.income_accounts, 'Choose an income account', company.accounts.income);
+  if (form.dataset.salesForm === 'invoice') {
+    form.querySelectorAll('[name="line_income_account_id"]').forEach(sel => {
+      refreshSelect(sel, company.income_accounts, 'Choose income account', company.accounts.income || company.income_accounts?.[0]?.id || null);
+    });
+  }
+  salesSyncClientHint(form, book);
+}
+
+function salesSyncClientHint(form, book, autoSetState = false) {
+  const clientEl = form.elements.client_id;
+  if (!clientEl) return;
+  const c = (book.options?.clients || []).find(row => Number(row.id) === Number(clientEl.value));
+  const hint = form.querySelector('[data-sales-client-hint]');
+  if (hint) {
+    if (!c) { hint.hidden = true; hint.textContent = ''; }
+    else {
+      hint.hidden = false;
+      hint.textContent = c.state_code && SALES_STATES[c.state_code]
+        ? `Client state: ${SALES_STATES[c.state_code]} (${c.state_code})`
+        : 'Client has no GST state code on file.';
+    }
+  }
+  if (autoSetState && c?.state_code && SALES_STATES[c.state_code] && form.elements.site_state) {
+    form.elements.site_state.value = c.state_code;
+  }
 }
 function salesNeedAccount(id, label) {
   if (!id && label === 'sales income') {
@@ -516,6 +584,7 @@ function salesDraft(form, book) {
     const supply = site === company.state_code ? 'intra' : 'inter';
     const expenseIds = [...form.querySelectorAll('[name="bill_expense"]:checked')].map(box => Number(box.value));
     const lines = salesReadLines(form).map(line => ({...line, income_account_id: salesNeedAccount(
+      line.income_account_id ||
       (line.sac_hsn.startsWith('9954') ? accounts.turnkey_income : line.sac_hsn === '998391' ? accounts.design_income : null) ||
       accounts.income, 'sales income')}));
     const total = salesDocumentTotals(lines, supply);
@@ -539,6 +608,7 @@ function salesDraft(form, book) {
       ap_account_id: payable(id('party_id')),
       expense_account_id: salesNeedAccount(accounts.expense, 'expense')}] :
       ['credit-notes', {...common, client_id: id('party_id'),
+        invoice_id: id('invoice_id'),
         ar_account_id: receivable(id('party_id')),
         income_account_id: salesNeedAccount(id('income_account_id') || accounts.income, 'sales income')}];
   }
@@ -588,7 +658,7 @@ function salesToggleBillable(form, book, checkbox) {
   const id = String(checkbox.value);
   if (!checkbox.checked) {
     form.querySelector(`[data-sales-line][data-expense-id="${id}"]`)?.remove();
-    if (!box.children.length) box.insertAdjacentHTML('beforeend', salesLine({}, 0));
+    if (!box.children.length) box.insertAdjacentHTML('beforeend', salesLine({}, 0, salesFormCompany(book, form), form.dataset.salesForm === 'invoice'));
     salesRenumberLines(form);
     return;
   }
@@ -597,7 +667,7 @@ function salesToggleBillable(form, book, checkbox) {
   const blank = [...box.children].filter(row => !row.dataset.expenseId && !row.querySelector('[name="description"]').value.trim() && !row.querySelector('[name="rate"]').value.trim());
   blank.forEach(row => row.remove());          // the empty starter line makes way for the first expense
   box.insertAdjacentHTML('beforeend', salesLine({description: `${expense.description}${expense.vendor ? ' (' + expense.vendor + ')' : ''}`.slice(0, 250),
-    quantity: 1, rate_paise: expense.billable_paise, tax_rate_bps: 1800}, box.children.length));
+    quantity: 1, rate_paise: expense.billable_paise, tax_rate_bps: 1800}, box.children.length, salesFormCompany(book, form), form.dataset.salesForm === 'invoice'));
   box.lastElementChild.dataset.expenseId = id;
   salesRenumberLines(form);
 }
@@ -645,7 +715,7 @@ document.addEventListener('click', event => {
   if (action === 'add-line' || action === 'remove-line') {
     const box = form.querySelector('[data-sales-lines]');
     if (action === 'add-line' && box.children.length < 100) {
-      box.insertAdjacentHTML('beforeend', salesLine({}, box.children.length));
+      box.insertAdjacentHTML('beforeend', salesLine({}, box.children.length, salesFormCompany(book, form), form.dataset.salesForm === 'invoice'));
       salesRenumberLines(form);
       box.lastElementChild.querySelector('input').focus();
     } else if (action === 'remove-line' && box.children.length > 1) {
@@ -673,6 +743,7 @@ document.addEventListener('click', event => {
   const opened = document.querySelector('[data-sales-form]');
   if (opened) {
     syncSalesProject(opened, book);
+    salesRenumberLines(opened);
     opened.querySelector('input, select')?.focus();
     salesPreview(opened, book);
     if (opened.dataset.salesForm === 'invoice') salesLoadBillable(opened, book);
@@ -734,16 +805,37 @@ document.addEventListener('change', async event => {
     book.form.vendor = field.value === 'vendor';
     render();
     document.querySelector('[name="credit_kind"]')?.focus();
+  } else if (field.name === 'sac_hsn' && form?.dataset.salesForm === 'invoice') {
+    const row = field.closest('[data-sales-line]');
+    const sel = row?.querySelector('[name="line_income_account_id"]');
+    if (sel) {
+      const suggested = salesDefaultLineIncome({sac_hsn: field.value}, salesFormCompany(book, form));
+      if (suggested) sel.value = String(suggested);
+    }
   } else if (field.name === 'bill_expense' && form) {
     salesToggleBillable(form, book, field);
     salesPreview(form, book);
   } else if (field.name === 'client_id' && form?.dataset.salesForm === 'invoice') {
+    salesSyncClientHint(form, book, true);
     await salesLoadBillable(form, book);
+    salesPreview(form, book);
+  } else if (field.name === 'client_id' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'revise')) {
+    salesSyncClientHint(form, book, false);
+  } else if (field.name === 'invoice_id' && (form?.dataset.salesForm === 'receipt' || form?.dataset.salesForm === 'apply')) {
+    const inv = book.statement?.invoices?.find(row => row.id === Number(field.value));
+    const amtEl = form.querySelector('[name="amount"]');
+    if (inv && amtEl && !amtEl.value.trim()) {
+      const advance = form.dataset.salesForm === 'apply' ? book.statement?.advances?.find(row => row.id === book.form.id) : null;
+      const cap = advance ? Math.min(inv.owed_paise, advance.remaining_paise) : inv.owed_paise;
+      if (cap > 0) amtEl.value = (cap / 100).toFixed(2);
+    }
     salesPreview(form, book);
   } else if (field.name === 'client_id' && form?.dataset.salesForm === 'receipt') {
     const clientId = Number(field.value) || null;
     book.clientId = clientId;
     book.statement = null;
+    const stmtSel = document.querySelector('[name="statement_client"]');
+    if (stmtSel) stmtSel.value = clientId ? String(clientId) : '';
     const picker = form.querySelector('[data-sales-invoice-picker]');
     const submitBtn = form.querySelector('[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;

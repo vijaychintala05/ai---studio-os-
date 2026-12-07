@@ -596,7 +596,7 @@ function formMarkup(type){const projectSelect=`<div class="field"><label for="f-
  if(type==='project')return field('Project name','name','text','e.g. Villa A')+projectOwnerFields(state.projectFormOptions, {}, true)+field('Location','location','text','',false)+field('Client phone','client_phone','tel','',false)+field('Approved budget (₹)','budget','amount','',false)+extras;
  if(type==='task')return projectSelect+field('Task title','title','text','e.g. Issue revised flooring drawings')+assigneeField()+field('Due date','due_date','date','',false)+extras;
  if(type==='user')return field('Username','username','text','')+field('Display name','display_name','text','')+field('Password (12+ characters)','password','password','')+`<div class="field"><label for="f-role">Role</label><select id="f-role" name="role" class="form-input" required><option value="architect">Architect</option><option value="site_engineer">Site engineer</option><option value="accounts">Accounts</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></div>`+extras;
- if(type==='siteexpense')return projectSelect+field('What was it for?','title','text','e.g. Tea and snacks for the crew')+'<div id="siteExpensePayment">Loading Books options…</div>'+field('Amount (₹, up to 5,000)','amount','amount','e.g. 1,200')+'<p class="muted">Someone else approves the expense before it is saved.</p>';
+ if(type==='siteexpense')return projectSelect+field('What was it for?','title','text','e.g. Tea and snacks for the crew')+field('Amount (₹, up to 5,000)','amount','amount','e.g. 1,200')+'<div id="siteExpensePayment">Loading Books options…</div><p class="muted">Someone else approves the expense before it is saved.</p>';
  if(type==='site')return projectSelect+field('Work done today','work_done','textarea','e.g. Slab shuttering finished on the first floor')+field('People on site (number)','people_on_site','number','e.g. 12')+field('Materials received','materials','text','e.g. 40 bags cement',false)+field('Delays or problems','issues','textarea','Anything that held work up, or "None"',false)+field('Plan for tomorrow','tomorrow','text','e.g. Start brickwork',false);return '';
 }
 async function peopleModal(projectId){const r=await api('/api/projects/'+Number(projectId)+'/members');const members=new Set(r.members.map(m=>m.user_id));
@@ -732,14 +732,15 @@ async function loadSiteExpenseOptions(initial=false){
   if(!current())return;
   const select=(name,label,choices,required='')=>`<div class="field"><label for="se-${name}">${label}</label><select class="form-input" id="se-${name}" name="${name}" ${required}>${choices.map(([id,txt])=>`<option value="${esc(id)}">${esc(txt)}</option>`).join('')}</select></div>`;
   dialog.dataset.siteBooks='true';
-  const paying=[...(options.paid_through?[['petty',options.paid_through.name]]:[]),['personal','I paid for this myself']];
+  const pettyLabel=options.paid_through?(options.paid_through.balance_paise!=null?`${options.paid_through.name} (${inr(options.paid_through.balance_paise/100)} available)`:options.paid_through.name):'';
+  const paying=[...(options.paid_through?[['petty',pettyLabel]]:[]),['personal','I paid for this myself']];
   fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Paid by '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
-    ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):''}
+    ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):'<p class="muted">Filed under the default site expense category.</p>'}
     <div class="field"><label for="se-date">Expense date</label><input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required></div>
     ${select('vendor_id','Vendor',[['','Choose a project vendor'],...options.vendors.map(v=>[v.id,v.name]),['suggest','Suggest a new vendor'],['none','No vendor']],'required')}
     <div class="field" hidden><label for="se-suggested-vendor">Vendor name for review</label><input class="form-input" id="se-suggested-vendor" name="suggested_vendor_name" minlength="2" maxlength="200" disabled></div>
     <div class="field" hidden><label for="se-unregistered-payee">Who was paid?</label><input class="form-input" id="se-unregistered-payee" name="no_vendor_name" minlength="2" maxlength="120" disabled></div>
-    <div class="field"><label for="se-photo">Take or choose a receipt photo</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png" capture="environment">
+    <div class="field"><label for="se-photo">Take or choose a receipt photo or PDF</label><input id="se-photo" class="form-input" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment">
     <input type="hidden" name="receipt_intake_id"><small id="se-photo-status" aria-live="polite"></small>
     <button type="button" class="btn btn-secondary btn-sm" id="se-remove-photo" hidden>Remove photo</button></div>
     ${select('receipt_id','Or choose a filed receipt',[['','No filed receipt'],...options.receipts.map(r=>[r.id,r.name])])}`;
@@ -760,15 +761,24 @@ function showSitePhotoState(form){
  $('se-remove-photo').hidden=!uploaded&&!photo.files.length;
 }
 async function prepareSitePhoto(form, values){
+ const paise=rupeesToPaise(values.amount);
+ if(paise===null||paise<=0)throw new Error('Enter a valid amount in rupees.');
+ if(paise>500000)throw new Error('Site expenses are limited to ₹5,000 each. Ask accounts to record larger ones.');
  const field=form.elements.receipt_intake_id;
  const photo=$('se-photo');
  if(!field||!photo)return;
  if(photo.files.length&&!field.value){
   const selected=photo.files[0];
-  const {filename,base64}=await encodeFile(selected);
-  const result=await api('/api/intake/upload',{method:'POST',body:JSON.stringify({filename,base64})});
-  if(!['image/jpeg','image/png'].includes(result.media_type)||['quarantined','rejected'].includes(result.status))
-   throw new Error('Choose a JPG or PNG receipt photo that can be checked.');
+  let payload;
+  if(selected.type&&selected.type.startsWith('image/')&&typeof ppShrink==='function'){
+   const shrunk=await ppShrink(selected);
+   payload={filename:selected.name.replace(/\.[^.]+$/,'')+'.jpg',base64:shrunk.base64};
+  }else{
+   payload=await encodeFile(selected);
+  }
+  const result=await api('/api/intake/upload',{method:'POST',body:JSON.stringify({filename:payload.filename,base64:payload.base64})});
+  if(!['image/jpeg','image/png','application/pdf'].includes(result.media_type)||['quarantined','rejected'].includes(result.status))
+   throw new Error('Choose a JPG, PNG, or PDF receipt that can be checked.');
   if(!field.isConnected||!$('entryDialog').open||photo.files[0]!==selected)
    throw new Error('The receipt choice changed. Review the form and send it again.');
   field.value=String(result.id);
@@ -965,6 +975,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
         if(session!==state.session)return;
         if(state.ticketDetail?.id===id)state.ticketDetail=saved;
       }
+      invalidateMoneyCaches();
       await refresh();if(session===state.session)notify('Change saved.');
     }finally{b.disabled=false;}
     return;
@@ -1117,7 +1128,14 @@ document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='E
 $('entryForm').addEventListener('submit',submitModal);
 $('closeModal').addEventListener('click',()=>$('entryDialog').close());
 $('cancelModal').addEventListener('click',()=>{const d=$('entryDialog'),t=d?.dataset.type;clearEntryDraft(t);if(t==='site')clearSiteDraft(window.localStorage,state.user?.username);d.close();});
-$('refreshBtn').addEventListener('click',()=>withBusyButton($('refreshBtn'),null,()=>refresh().then(()=>notify('Dashboard refreshed.'))));
+function invalidateMoneyCaches(){
+  if(state.bk){state.bk.home=null;state.bk.billOpts=null;state.bk.journalOpts=null;state.bk.dueData=null;}
+  if(state.rp){state.rp.opts=null;state.rp.data=null;}
+  if(state.sales){state.sales.options=null;state.sales.books={};}
+  if(state.coa){state.coa.loaded=false;}
+  if(state.gk){state.gk.cache={};}
+}
+$('refreshBtn').addEventListener('click',()=>withBusyButton($('refreshBtn'),null,()=>{invalidateMoneyCaches();return refresh().then(()=>notify('Dashboard refreshed.'));}));
 $('menuBtn').addEventListener('click',()=>$('sidebar').classList.toggle('open'));
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&$('sidebar').classList.contains('open')){

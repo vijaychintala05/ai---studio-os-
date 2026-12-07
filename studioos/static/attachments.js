@@ -33,12 +33,18 @@ function atView() {
   const ui = state.gk.ui;
   if (!companies.some(c => c.entity_id === ui.atEntity)) ui.atEntity = companies[0].entity_id;
   const journals = gkGet(`at:journals:${ui.atEntity}`, () => api(`/api/finance-ledger/journals/${Number(ui.atEntity)}`));
-  const picker = `<div class="g-form">${gkSelect('Company', 'entity', companies.map(c => [c.entity_id, c.name]), ui.atEntity, 'data-gk-change="company"')}</div>`;
+  const picker = `<div class="g-form">${gkSelect('Company', 'entity', companies.map(c => [c.entity_id, c.name]), ui.atEntity, 'data-gk-change="company"')}` +
+    `<label class="g-field"><span>Filter entries</span><input type="search" class="form-input" name="at_search" value="${esc(ui.atSearch || '')}" placeholder="Search by type or #…" data-gk-change="search"></label></div>` +
+    `<div class="row-actions section-gap"><button type="button" class="sense-filter-pill${ui.atMissingOnly ? ' active' : ''}" data-gk-click="toggle-missing" aria-pressed="${Boolean(ui.atMissingOnly)}">Missing proof only</button></div>`;
   let list = gkWait(journals);
   if (Array.isArray(journals)) {
-    list = gkTable(['Entry', 'Amount', ''], atEntries(journals).map(e => [
+    const q = String(ui.atSearch || '').trim().toLowerCase();
+    let rows = atEntries(journals);
+    if (q) rows = rows.filter(e => `${e.label} #${e.id} journal ${e.journal}`.toLowerCase().includes(q));
+    if (ui.atMissingOnly) rows = rows.filter(e => !e.has_attachment);
+    list = gkTable(['Entry', 'Amount', ''], rows.map(e => [
       `${esc(e.label)} #${Number(e.id)} <span class="muted">journal ${Number(e.journal)}</span>`, `<span class="num">${esc(gkRs(e.amount))}</span>`,
-      gkButton('open', 'Attachments', `data-kind="${esc(e.kind)}" data-id="${Number(e.id)}"`)]), 'No money entries have been posted for this company yet.');
+      gkButton('open', 'Attachments', `data-kind="${esc(e.kind)}" data-id="${Number(e.id)}"`)]), rows.length ? '' : (ui.atMissingOnly ? 'All listed money entries have proof attached.' : 'No money entries have been posted for this company yet.'));
   }
   return head(title, sub) + gkPanel('Money entries', 'Newest first.', picker + list) + atDetail();
 }
@@ -77,7 +83,7 @@ async function atAttach(form) {
 
 gkScreen('moneyfiles', {
   title: 'Attachments', roles: ['admin', 'accounts'], view: atView,
-  change: {company: el => { state.gk.ui.atEntity = Number(el.value); state.gk.ui.atPick = null; }},
-  click: {open: el => { state.gk.ui.atPick = {kind: el.dataset.kind, id: Number(el.dataset.id)}; }},
+  change: {company: el => { state.gk.ui.atEntity = Number(el.value); state.gk.ui.atPick = null; }, search: el => { state.gk.ui.atSearch = el.value; }},
+  click: {open: el => { state.gk.ui.atPick = {kind: el.dataset.kind, id: Number(el.dataset.id)}; }, 'toggle-missing': () => { state.gk.ui.atMissingOnly = !state.gk.ui.atMissingOnly; }},
   submit: {attach: atAttach},
 });

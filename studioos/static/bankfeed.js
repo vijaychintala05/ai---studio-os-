@@ -173,7 +173,12 @@ function bfFeedHtml() {
   const f = state.bf.feed;
   if (!f) return '<div class="loading">Loading…</div>';
   const lines = f.uncategorised || [];
-  if (!lines.length) return '<p class="muted">Every statement line for this bank is matched. Import a newer statement to continue.</p>';
+  if (!lines.length) {
+    const hasHistory = Boolean((f.reconciliations || []).length || f.matched_count || f.total_statement_lines);
+    return hasHistory
+      ? '<p class="muted">Every statement line for this bank is matched. Import a newer statement to continue.</p>'
+      : '<p class="muted">No bank statements imported yet for this account. Click “Import statement (CSV)” above to get started.</p>';
+  }
   const count = Object.keys(state.bf.picked).length;
   const rows = lines.map(line => {
     const suggestions = line.match_suggestions || [];

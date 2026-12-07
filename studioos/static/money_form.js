@@ -70,6 +70,18 @@ function zohoExpenseView(m, v, r) {
     `<div class="zx-control">${pair ? `<div class="zx-pair">${control}${after}</div>` : control + after}${hint ? `<small class="muted zx-hint">${hint}</small>` : ''}</div></div>`;
   const select = (name, rows, value, required, blank) =>
     `<select class="form-input" id="zx-${name}" name="${name}"${required ? ' required' : ''}>${opts(rows, value, blank)}</select>`;
+  const groupedAccountOpts = (value, blank) => {
+    const hasGroups = r.items.some(x => x.account_type_label || x.group);
+    if (!hasGroups) return opts(accountRows, value, blank);
+    const groups = new Map();
+    for (const x of r.items) {
+      const g = x.account_type_label || x.group || 'Other';
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push([x.id, (x.code ? x.code + ' · ' : '') + x.name]);
+    }
+    return (blank ? `<option value="">${esc(blank)}</option>` : '') +
+      [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${opts(list, value, '')}</optgroup>`).join('');
+  };
   const billable = Boolean(v.billable) && Boolean(v.customer_id);
   const gst = r.gst || {rates_bps: ZX_NO_RATES, company_state: '29', intra_ready: true, inter_ready: true};
   const itemised = v.itemize === '1';
@@ -81,7 +93,7 @@ function zohoExpenseView(m, v, r) {
   const states = typeof SALES_STATES !== 'undefined' ? Object.entries(SALES_STATES).sort((a, b) => a[1].localeCompare(b[1])) : [[gst.company_state, 'Your state']];
   const itemTable = `<div class="zx-items" role="group" aria-label="Itemised expense"><div class="zx-items-head" aria-hidden="true"><span>Expense Account</span><span>Description</span><span>Amount</span><span>Tax</span><span></span></div>` +
     items.map((it, i) => `<div class="zx-itemrow" data-i="${i}">` +
-      `<label class="zx-item-cell"><span class="zx-m-label">Expense Account</span><select class="form-input zx-item-field" data-k="account" required aria-label="Expense account, line ${i + 1}">${opts(accountRows, it.account, 'Select an account')}</select></label>` +
+      `<label class="zx-item-cell"><span class="zx-m-label">Expense Account</span><select class="form-input zx-item-field" data-k="account" required aria-label="Expense account, line ${i + 1}">${groupedAccountOpts(it.account, 'Select an account')}</select></label>` +
       `<label class="zx-item-cell"><span class="zx-m-label">Description</span><input class="form-input zx-item-field" data-k="desc" maxlength="250" placeholder="Description" aria-label="Description, line ${i + 1}" value="${esc(it.desc || '')}"></label>` +
       `<label class="zx-item-cell"><span class="zx-m-label">Amount (₹)</span><input class="form-input zx-item-field" data-k="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required aria-label="Amount, line ${i + 1}" value="${esc(it.amount || '')}"></label>` +
       `<label class="zx-item-cell"><span class="zx-m-label">Tax</span><select class="form-input zx-item-field" data-k="tax" aria-label="Tax, line ${i + 1}">${opts(rateRows, it.tax || '0')}</select></label>` +
@@ -91,7 +103,7 @@ function zohoExpenseView(m, v, r) {
   const rows = [
     row('date', 'Date', `<input class="form-input" type="date" id="zx-date" name="date" required value="${esc(v.date || '')}">`, {required: true}),
     itemised ? row('items', 'Itemize', itemTable + '<input type="hidden" name="itemize" value="1">', {required: true}) : row('expense_account_id', 'Expense Account',
-      select('expense_account_id', accountRows, v.expense_account_id, true, 'Select an account'), {required: true, pair: true,
+      `<select class="form-input" id="zx-expense_account_id" name="expense_account_id" required>${groupedAccountOpts(v.expense_account_id, 'Select an account')}</select>`, {required: true, pair: true,
         after: '<button type="button" class="zx-link" data-zx="itemize">Itemize</button>'}),
     !itemised && r.categories?.length ? row('category_id', 'Category',
       select('category_id', r.categories.map(c => [c.id, c.name]), v.category_id, false, 'Choose an account manually'),
@@ -104,14 +116,15 @@ function zohoExpenseView(m, v, r) {
       `<label class="zx-inline"><input type="radio" name="tax_mode" value="inclusive"${v.tax_mode === 'inclusive' ? ' checked' : ''}> <span>Tax Inclusive</span></label></div>`,
       {hint: 'Exclusive: GST is added on top of what you type. Inclusive: what you type already contains GST.'}) : '',
     anyTax ? row('place_of_supply', 'Place of Supply', select('place_of_supply', states.map(([code, name]) => [code, `${name} (${code})`]), v.place_of_supply || gst.company_state, false, ''),
-      {hint: figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
-        : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.')}) : '',
+      {hint: `<span data-zx-pos-hint>${figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
+        : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.')}</span>`}) : '',
     (itemised || anyTax) ? `<div class="zx-row"><span class="zx-label"></span><div class="zx-control"><div class="zx-totals" data-zx-totals aria-live="polite">${zxTotalsHtml(figures)}</div></div></div>` : '',
     row('paid_through_id', 'Paid Through',
       select('paid_through_id', [...r.paid_through.map(x => [x.id, x.name]), ['personal', 'I paid for this myself']], v.paid_through_id, true, 'Select an account'), {required: true}),
     row('vendor_id', 'Vendor', select('vendor_id', [...r.parties.map(x => [x.id, x.name]), ['none', 'No vendor']], v.vendor_id, true, 'Select a vendor'), {required: true}),
     v.vendor_id === 'none' ? row('no_vendor_name', 'Who was paid?',
-      `<input class="form-input" id="zx-no_vendor_name" name="no_vendor_name" maxlength="120" required value="${esc(v.no_vendor_name || '')}">`, {required: true}) : '',
+      `<input class="form-input" id="zx-no_vendor_name" name="no_vendor_name" maxlength="120" required value="${esc(v.no_vendor_name || '')}">`,
+      {required: true, hint: 'For small one-off expenses without a vendor profile (e.g. auto fare, tea, hardware shop).'}) : '',
     row('reference', 'Invoice#', `<input class="form-input" id="zx-reference" name="reference" maxlength="80" value="${esc(v.reference || '')}">`),
     row('customer_id', 'Customer Name', select('customer_id', (r.customers || []).map(x => [x.id, x.name]), v.customer_id, false, 'Select or add a customer'),
       {pair: true, after: `<label class="zx-inline"><input type="checkbox" name="billable" value="1"${billable ? ' checked' : ''}${v.customer_id ? '' : ' disabled'}> <span>Billable</span></label>`,
@@ -198,6 +211,7 @@ async function switchMoneyProject(m, form, v, previousProject) {
     if (!recipe) throw new Error('Set up this entry type for the project’s company first.');
     if (companyId !== m.options.entity_id) {
       for (const name of ['expense_account_id','paid_through_id','category_id','item_id','party_id','bank_id']) values[name] = '';
+      if (Array.isArray(m.items)) m.items = m.items.map(it => ({...it, account: ''}));
     }
     values.receipt_id = '';
     m.options = options;
@@ -275,7 +289,8 @@ document.addEventListener('submit',async e=>{
     })});
     const another=Boolean(e.submitter?.dataset.next);
     state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Ticket #'+draft.ticket_id+' opened. Review it before posting.');
-    if(another)await openBooksExpense();
+    if(another){await openBooksExpense();}
+    else{if(typeof senseOfferImmediateReview==='function')await senseOfferImmediateReview(draft.ticket_id,'Expense draft ready');if(typeof refresh==='function')refresh();}
   }catch(err){if(button)button.disabled=false;notify(err.message,true);}
 });
 
@@ -321,8 +336,16 @@ document.addEventListener('input',e=>{
 /* Zoho Books "Itemize": split one expense across several expense accounts, each with its own amount and GST rate. */
 function zxGst() { return (state.moneyEntry.options.recipes.find(x => x.key === 'expense') || {}).gst || {company_state: '29'}; }
 function zxRefreshTotals(form) {
+  const gst = zxGst();
+  const f = zxFigures(Object.fromEntries(new FormData(form)), gst);
   const box = form.querySelector('[data-zx-totals]');
-  if (box) box.innerHTML = zxTotalsHtml(zxFigures(Object.fromEntries(new FormData(form)), zxGst()));
+  if (box) box.innerHTML = zxTotalsHtml(f);
+  const posHint = form.querySelector('[data-zx-pos-hint]');
+  if (posHint && f) {
+    posHint.textContent = !f.intra
+      ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
+      : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
+  }
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest && e.target.closest('#moneyEntryForm [data-zx]');
