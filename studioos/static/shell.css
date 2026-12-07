@@ -26,7 +26,7 @@
 .tab-icon{display:grid;place-items:center;position:relative}
 .tab-btn[aria-current="page"] .icon{stroke-width:2.5}
 
-/* Tablets (600px to 760px): the top bar wraps onto a second row so the theme switch and the 44px buttons do not run off the
+/* Integration of the theme switch (design tokens) with the 48px icon buttons. Tablets (600px to 760px): the top bar wraps onto a second row so the theme switch and the 44px buttons do not run off the
    right edge. Phones (under 600px) keep one slim row: nav.css sets that and loads after this file, so it wins there. */
 @media (min-width: 600px) and (max-width: 760px) {
   .topbar { height: auto; min-height: 74px; flex-wrap: wrap; row-gap: 6px; padding-top: 8px; padding-bottom: 8px; }

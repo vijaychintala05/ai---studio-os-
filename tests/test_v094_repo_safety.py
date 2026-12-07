@@ -30,7 +30,10 @@ def test_env_files_backups_and_databases_are_never_committed(tmp_path):
 def test_every_version_label_matches_the_version_file():
     version = (ROOT / 'VERSION').read_text().strip()
     html = (ROOT / 'studioos' / 'static' / 'index.html').read_text()
-    assert set(re.findall(r'v(\d+\.\d+\.\d+)', html)) == {version}
+    # The page takes its version from APP_VERSION when it is served (main.py fills the placeholder), so one source is kept.
+    assert set(re.findall(r'v(\d+\.\d+\.\d+)', html)) <= {version}
+    assert 'v__APP_VERSION__' in html
+    assert "html.replace('__APP_VERSION__', APP_VERSION)" in (ROOT / 'studioos' / 'main.py').read_text()
     assert f'APP_VERSION="{version}"' in (ROOT / 'studioos' / 'main.py').read_text()
     for env in ('env.live.example', 'env.test.example'):
         assert f'STUDIOOS_VERSION={version}' in (ROOT / env).read_text()
