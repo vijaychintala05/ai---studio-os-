@@ -26,15 +26,15 @@ const NAV_SECTIONS = [
   ]},
   {id: 'projects', label: 'Projects', icon: 'projects', tabs: [
     {view: 'projects', label: 'Projects', words: 'clients sites jobs'},
-    {view: 'projectstatus', label: 'Status and links', need: 'approver', words: 'health documents due links'},
     {view: 'tasks', label: 'Tasks', words: 'to do assign deadlines'},
-    {view: 'work', label: 'Work', words: 'stages dependencies work plan'},
-    {view: 'workmgmt', label: 'Work hub', words: 'milestones drawings revision rfi boq capacity leave'},
-    {view: 'planbudget', label: 'Plan and budget', words: 'baseline slip schedule'},
     {view: 'site', label: 'Site reports', words: 'daily visit photos snag'},
     {view: 'documents', label: 'Documents', words: 'nas files drawings folders'},
-    {view: 'savedviews', label: 'Saved views', words: 'filters views'},
-    {view: 'recycle', label: 'Templates and recycle bin', need: 'approver', words: 'deleted restore templates recycle'},
+    {view: 'planbudget', label: 'Plan and budget', words: 'baseline slip schedule'},
+    {view: 'work', label: 'Records and workflows', words: 'work stages dependencies work plan packs'},
+    {view: 'projectstatus', label: 'Status and links', need: 'approver', parent: 'projects', words: 'health documents due links'},
+    {view: 'savedviews', label: 'Saved views', parent: 'tasks', words: 'filters views'},
+    {view: 'workmgmt', label: 'Drawings and milestones', parent: 'planbudget', words: 'work hub milestones drawings revision rfi boq capacity leave'},
+    {view: 'recycle', label: 'Templates and recycle bin', need: 'approver', parent: 'work', words: 'deleted restore templates recycle'},
   ]},
   {id: 'money', label: 'Money', icon: 'books', tabs: [
     {view: 'books', label: 'Books & cash', need: 'books', words: 'books accounts bank cash vendors'},
@@ -293,7 +293,7 @@ function navRefresh() {
   const indexed = Boolean(sec && sec.id === 'settings' && tabs.length > 1 && state.view !== 'assistant');
   if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
   let subStrip = document.getElementById('sectionSubTabs');
-  if (!sec || tabs.length < 2 || state.view === 'assistant') {
+  if (!sec || tabs.length < 2 || state.view === 'assistant' || state.view === 'project') {
     strip.hidden = true; strip.innerHTML = '';
     if (subStrip) { subStrip.hidden = true; subStrip.innerHTML = ''; }
     return;

@@ -165,6 +165,8 @@ function nwPlanForms(pid) {
 
 function nwPlanView() {
   const projects = state.projects || [];
+  // open on the project last looked at, else the first, so the screen is never an empty box
+  if (!state.nw.projectId && projects.length) state.nw.projectId = projects.some(x => x.id === state.pp?.id) ? state.pp.id : projects[0].id;
   const sel = `<select class="form-input" id="nwProject" aria-label="Project"><option value="">Choose a project</option>${projects.map(x => `<option value="${Number(x.id)}"${Number(state.nw.projectId) === Number(x.id) ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
   let body = '<p class="muted v-pad">Choose a project to see its stages, dependencies, budgets and money view.</p>';
   if (state.nw.projectId) {
