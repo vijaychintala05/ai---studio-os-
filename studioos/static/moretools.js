@@ -17,9 +17,10 @@ function mtStatusView() {
   const health = gkGet('mt:health', () => api('/api/rhythm/projects'));
   let status = gkWait(health);
   if (health && health.projects) {
-    status = gkTable(['Project', 'Health'], health.projects.map(p => {
-      const {project, project_id: id, ...rest} = p;
-      return [esc(project || `Project ${id}`), esc(Object.entries(rest).map(([k, v]) => `${k.replaceAll('_', ' ')}: ${Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · '))];
+    status = gkTable(['Project', 'Health', 'Open', 'Late', 'Holding it up'], [...health.projects].sort((a, b) => b.overdue - a.overdue).map(p => {
+      const [label, tone] = PL_STATUS[p.status] || [p.status, 'gray'];
+      return [`<button type="button" class="cx-link" data-project-open="${Number(p.project_id)}">${esc(p.project || `Project ${p.project_id}`)}</button>`, pill(label, tone),
+        Number(p.open), Number(p.overdue), p.blocking ? `${esc(p.blocking.title)}<div class="muted">${esc(p.blocking.reason)}</div>` : '<span class="muted">Nothing</span>'];
     }), 'No project to report on.');
   }
   const projects = gkGet('mt:projects', () => api('/api/projects'));

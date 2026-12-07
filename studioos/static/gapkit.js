@@ -18,6 +18,9 @@ function gkPaise(raw) {
 /* gkScreen('period', {title, roles, view: () => html, click: {name: el => ...}, submit: {...}, change: {...}}) */
 function gkScreen(name, def) { GK_SCREENS[name] = def; }
 
+// Project health: words, colour and sort order (the Projects list and Status and links both read this).
+const PL_STATUS = {delayed: ['Delayed', 'critical', 0], at_risk: ['At risk', 'warn', 1], on_track: ['On track', 'good', 2]};
+
 /* Data for a screen is asked for once; a failure is shown instead of asked for again on every repaint. */
 function gkGet(key, load) {
   const have = state.gk.data[key];

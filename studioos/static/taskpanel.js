@@ -1005,6 +1005,8 @@ function tpApplyInlineFilters(list, f, context) {
   } else {
     out.sort((a, b) => (a.due_date || a.due || '9999-99-99').localeCompare(b.due_date || b.due || '9999-99-99'));
   }
+  // finished work sinks below open work, keeping the chosen order inside each group
+  out.sort((x, y) => Number(tpNormStatus(x.status) === 'done') - Number(tpNormStatus(y.status) === 'done'));
   return out;
 }
 

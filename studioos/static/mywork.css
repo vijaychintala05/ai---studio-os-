@@ -1,6 +1,6 @@
 /* StudioOS Inbox › My work — built strictly on tokens.css variables (Light, Dark, Sunlight).
    Zero inline styles (strict CSP). Single column below 900px. Respects prefers-reduced-motion.
-   Structure: a plain brief header, one segmented count strip, hairline work lists, a quiet rail. */
+   Structure: the next task, one line of section tabs, hairline work lists, a quiet rail. */
 
 .mw-brief{background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);padding:var(--space-5);margin-bottom:var(--space-4);display:grid;gap:var(--space-3)}
 .mw-brief-head{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);flex-wrap:wrap}
@@ -12,18 +12,35 @@
 .mw-brief-lines li::before{content:"";position:absolute;left:4px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--muted)}
 .mw-brief-ai-note{font-size:var(--fs-caption);color:var(--muted)}
 
-.mw-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--line);border:var(--line-width) solid var(--line);border-radius:var(--radius-card);overflow:hidden;margin-bottom:var(--space-4)}
-.mw-kpi{background:var(--card);border:0;padding:var(--space-3) var(--space-4);text-align:left;cursor:pointer;display:grid;gap:2px;color:var(--ink);font:inherit;touch-action:manipulation;transition:background-color var(--dur-micro) var(--ease-snappy)}
-.mw-kpi:hover{background:var(--subtle)}
+/* The one thing to do now. The only large type and the only heavy rule on the page. */
+.mw-focus{background:var(--card);border:var(--line-width) solid var(--line);border-top:4px solid var(--sense-amber);border-radius:var(--radius-card);padding:var(--space-5);margin-bottom:var(--space-4);display:grid;gap:var(--space-2)}
+.mw-focus-running{border-top-color:var(--sense-sage)}
+.mw-focus-hello{margin:0;font-size:var(--fs-small);color:var(--muted)}
+.mw-focus-title{margin:var(--space-2) 0 0;font-family:var(--font-display);font-size:26px;line-height:1.25;font-weight:400;color:var(--ink);overflow-wrap:anywhere}
+.mw-focus-open{padding:0;border:0;background:transparent;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.mw-focus-open:hover{color:var(--link)}
+.mw-focus-open:focus-visible{outline:2px solid var(--sense-amber);outline-offset:3px}
+.mw-focus-facts{margin:0;font-size:var(--fs-body);color:var(--muted);font-variant-numeric:tabular-nums}
+.mw-late{color:var(--warn);font-weight:600}
+.mw-focus-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin-top:var(--space-2)}
+.mw-focus-ask{margin-left:auto}
+.mw-focus-more{list-style:none;margin:var(--space-2) 0 0;padding:var(--space-3) 0 0;border-top:var(--line-width) solid var(--line);display:grid;gap:var(--space-1);font-size:var(--fs-small);color:var(--muted)}
+.mw-focus-more li{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:baseline}
+.mw-waiting{font-size:var(--fs-caption);color:var(--muted)}
+.mw-above-note{margin:0;font-size:var(--fs-small)}
+
+/* Sections as one line of tabs, so the list starts higher. Scrolls sideways on narrow screens. */
+.mw-kpis{display:flex;gap:var(--space-1);overflow-x:auto;border-bottom:var(--line-width) solid var(--line);margin-bottom:var(--space-3)}
+.mw-kpi{flex:none;display:flex;align-items:baseline;gap:var(--space-2);padding:var(--space-3);border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+.mw-kpi:hover{color:var(--ink)}
 .mw-kpi:focus-visible{outline:2px solid var(--sense-amber);outline-offset:-2px}
-.mw-kpi[aria-pressed="true"]{background:var(--sel);box-shadow:inset 0 -2px 0 var(--sense-amber)}
-.mw-kpi-val{font-size:24px;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
-.mw-kpi-label{font-size:var(--fs-caption);font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mw-kpi[aria-pressed="true"] .mw-kpi-label{color:var(--ink);font-weight:600}
+.mw-kpi[aria-pressed="true"]{border-bottom-color:var(--sense-amber);color:var(--ink);font-weight:600}
+.mw-kpi-val{order:2;font-variant-numeric:tabular-nums;font-weight:600;color:var(--ink)}
 
 .mw-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;padding:0 0 var(--space-3);margin-bottom:var(--space-2);border-bottom:var(--line-width) solid var(--line)}
 .mw-toolbar-left{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
 .mw-toolbar-right{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;margin-left:auto}
+.mw-toolbar-label,.mw-toolbar-hint{font-size:var(--fs-caption);color:var(--muted)}
 .mw-pills{display:inline-flex;gap:2px;align-items:center;padding:3px;background:var(--subtle);border-radius:var(--radius-pill)}
 .mw-pill{height:30px;padding:0 12px;border-radius:var(--radius-pill);border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;font-weight:500;cursor:pointer;white-space:nowrap;touch-action:manipulation;transition:background-color var(--dur-micro) var(--ease-snappy),color var(--dur-micro) var(--ease-snappy)}
 .mw-pill:hover{background:var(--card);color:var(--ink)}
@@ -38,22 +55,31 @@
 .mw-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:var(--space-5);align-items:start}
 .mw-main{display:grid;gap:var(--space-4);min-width:0}
 .mw-rail{display:grid;gap:var(--space-4)}
+.mw-rail .panel-head{flex-direction:column;align-items:flex-start;gap:var(--space-1)}
 
 /* Work lists: hairline rows, not stacked cards. Edge tone marks what needs action. */
 .mw-list{display:grid;border-top:var(--line-width) solid var(--line)}
-.mw-row{position:relative;background:transparent;border:0;border-bottom:var(--line-width) solid var(--line);border-radius:0;padding:var(--space-4) var(--space-3) var(--space-4) var(--space-4);display:grid;gap:var(--space-2);cursor:pointer;text-align:left;width:100%;font:inherit;color:var(--ink);transition:background-color var(--dur-micro) var(--ease-snappy)}
+.mw-row{position:relative;border-bottom:var(--line-width) solid var(--line);padding:var(--space-4) var(--space-3) var(--space-4) var(--space-4);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--space-4);align-items:center;color:var(--ink);transition:background-color var(--dur-micro) var(--ease-snappy)}
 .mw-row::before{content:"";position:absolute;left:0;top:var(--space-3);bottom:var(--space-3);width:3px;border-radius:2px;background:transparent}
 .mw-row--overdue::before{background:var(--bad)}
 .mw-row--blocked::before{background:var(--warn-edge)}
 .mw-row:hover{background:var(--subtle)}
-.mw-row:focus-visible{outline:2px solid var(--sense-amber);outline-offset:-2px}
+.mw-row-main{display:grid;gap:var(--space-2);min-width:0;padding:0;border:0;background:transparent;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.mw-row-main:focus-visible{outline:2px solid var(--sense-amber);outline-offset:2px}
 .mw-row-top{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}
 .mw-row-title{font-weight:600;font-size:var(--fs-body);color:var(--ink)}
 .mw-row-meta{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:center;font-size:var(--fs-caption);color:var(--muted)}
-.mw-row-foot{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap;font-size:var(--fs-caption);color:var(--muted)}
+.mw-row-facts{display:flex;gap:var(--space-1) var(--space-3);flex-wrap:wrap;font-size:var(--fs-caption);color:var(--muted)}
 .mw-row-impact{color:var(--warn);font-weight:500}
 .mw-row-overdue{color:var(--bad);font-weight:600}
-.mw-row-next{color:var(--ink);font-weight:500}
+.mw-row-next{font-size:var(--fs-small);font-weight:500;color:var(--ink)}
+.mw-row-next-label{color:var(--muted);font-weight:400}
+.mw-row-actions{display:flex;flex-direction:column;gap:var(--space-2);align-items:stretch}
+
+.mw-empty{border:var(--line-width) dashed var(--edge);border-radius:var(--radius-card);padding:var(--space-5);display:grid;gap:var(--space-2);justify-items:start}
+.mw-empty p{margin:0}
+.mw-alert{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap;border:var(--line-width) solid var(--warn);border-radius:var(--radius-control);padding:var(--space-3);margin-bottom:var(--space-3);font-size:var(--fs-small)}
+.mw-busy{opacity:0.55;pointer-events:none;transition:opacity var(--dur-micro) var(--ease-snappy)}
 
 .mw-plan-group{display:grid;gap:var(--space-3)}
 .mw-plan-head{display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-2)}
@@ -81,20 +107,22 @@
 .cx-brief-actions{display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:center}
 
 @media (max-width:900px){
-  .mw-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
   .mw-grid{grid-template-columns:1fr}
   .mw-drawer-grid{grid-template-columns:1fr}
+  .mw-row{grid-template-columns:1fr}
+  .mw-row-actions{flex-direction:row;flex-wrap:wrap}
 }
 @media (max-width:560px){
-  .mw-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mw-focus-title{font-size:21px}
   .mw-toolbar-right{margin-left:0}
 }
 @media (max-width:599px){
   .mw-brief{padding:var(--space-4)}
   .mw-brief-actions{width:100%}
   .mw-brief-actions .btn{flex:1 1 auto;min-height:44px}
-  .mw-kpi{min-height:56px;padding:var(--space-3)}
-  .mw-kpi-val{font-size:22px}
+  .mw-focus{padding:var(--space-4)}
+  .mw-kpi{min-height:44px}
+  .mw-focus-actions .btn,.mw-row-actions .btn{min-height:44px}
   .mw-toolbar{gap:var(--space-3)}
   .mw-toolbar-left{width:100%}
   .mw-pills{width:100%;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}
@@ -103,11 +131,10 @@
   .mw-select{width:100%;max-width:none;min-width:0;height:44px}
   .mw-clear-btn{height:44px;grid-column:1 / -1}
   .mw-row-title{font-size:16px}
-  .mw-row-foot{flex-direction:column;align-items:flex-start;gap:var(--space-1)}
   .mw-attn-item button{min-height:44px;display:flex;align-items:center}
   .mw-ask-chip{min-height:44px;display:inline-flex;align-items:center}
 }
 
 @media (prefers-reduced-motion:reduce){
-  .mw-kpi,.mw-pill,.mw-row,.mw-ask-chip{transition:none}
+  .mw-kpi,.mw-pill,.mw-row,.mw-busy,.mw-ask-chip{transition:none}
 }

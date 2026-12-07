@@ -96,8 +96,8 @@ function wmDrawingsTab() {
     </tr>`).join('');
 
   const formHtml = canWrite ? `
-    <section class="panel section-gap">
-      <div class="panel-head"><h2>Add drawing / Send for revision</h2></div>
+    <details class="panel section-gap wm-add"${state.wm.addDrawing ? ' open' : ''}>
+      <summary class="panel-head" data-wm-add>Add a drawing or send one for revision</summary>
       <div class="panel-body">
         <form id="wmDrawingForm" class="form-grid">
           <div class="field"><label for="wmDrwProj">Project</label><select class="form-input" id="wmDrwProj" name="project_id" required>${wmProjectOpts()}</select></div>
@@ -126,15 +126,15 @@ function wmDrawingsTab() {
           <div class="field"><button class="btn btn-primary" type="submit">Save drawing</button></div>
         </form>
       </div>
-    </section>` : '';
+    </details>` : '';
 
-  return formHtml + `
+  return `
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Drawing Revision Register</h2></div>
+      <div class="panel-head"><h2>Drawing register</h2></div>
       <div class="panel-body">
         ${rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>No.</th><th>Drawing</th><th>Rev</th><th>Status</th><th>Sent for revision</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No drawings logged yet.</p>'}
       </div>
-    </section>`;
+    </section>` + formHtml;
 }
 
 function wmMilestonesTab() {
@@ -279,8 +279,13 @@ function workMgmtView() {
   else if (state.wm.tab === 'milestones') body = wmMilestonesTab();
   else if (state.wm.tab === 'rfiboq') body = wmRfiBoqTab();
   else body = wmTasksLeaveTab();
-  return head('Work Management', 'Project milestones, team capacity, drawing revisions, RFIs, BOQ progress, and leave.') + bar + body;
+  return head('Drawings and milestones', 'Drawing revisions, milestones, RFIs, quantities and leave.') + bar + body;
 }
+
+document.addEventListener('click', e => {
+  const s = e.target.closest?.('[data-wm-add]');
+  if (s) state.wm.addDrawing = !s.parentElement.open;      // stays open when the screen repaints
+});
 
 const _wmPrevRender = render;
 render = function () {
@@ -288,8 +293,8 @@ render = function () {
   document.body.classList.remove('chat-mode');
   updateIdentity();
   $('mainContent').innerHTML = workMgmtView();
-  $('breadcrumb').textContent = 'Work Management';
-  document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'workmgmt'));
+  $('breadcrumb').textContent = 'Drawings and milestones';
+  navRefresh();
 };
 
 document.addEventListener('change', e => {
