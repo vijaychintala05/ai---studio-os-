@@ -37,17 +37,19 @@ function fdBills() {
   const pay = gkGet(`fd:pay:${ui.fdEntity}`, () => api(`/api/finance-ledger/payables/${Number(ui.fdEntity)}`));
   let list = gkWait(pay);
   if (pay && pay.bills) {
-    list = gkTable(['Invoice', 'Amount', 'Still owed', ''], pay.bills.map(b => [esc(b.invoice_number) + (b.reversed ? ' ' + pill('Reversed', 'warn') : ''),
-      esc(gkRs(b.gross_paise)), esc(gkRs(b.outstanding_paise)), gkButton('bill', 'Details', `data-id="${Number(b.bill_id)}"`)]), 'No supplier bill from a purchase order yet.');
+    list = gkTable(['Invoice', 'Amount', 'Still owed', 'Action'], pay.bills.map(b => [esc(b.invoice_number) + (b.reversed ? ' ' + pill('Reversed', 'warn') : ''),
+      `<span class="num">${esc(gkRs(b.gross_paise))}</span>`, `<span class="num">${esc(gkRs(b.outstanding_paise))}</span>`,
+      gkButton('bill', ui.fdBill === Number(b.bill_id) ? 'Viewing' : 'Details', `data-id="${Number(b.bill_id)}" aria-pressed="${ui.fdBill === Number(b.bill_id)}"`, ui.fdBill === Number(b.bill_id))]), 'No supplier bill from a purchase order yet.');
   }
   let detail = '';
   if (ui.fdBill) {
     const b = gkGet(`fd:bill:${ui.fdBill}`, () => api(`/api/finance-ledger/bills/${Number(ui.fdBill)}`));
     detail = b && b.bill_id
-      ? gkTable(['Bill', 'Value'], [['Bill date', esc(b.bill_date || 'Not recorded')], ['Due', esc(b.due_date || 'Not recorded')],
+      ? `<div class="money-subcard"><div class="money-toolbar"><h3 class="money-subcard-title">Supplier bill #${Number(b.bill_id)}</h3>${gkButton('close-bill', 'Close')}</div>` +
+        gkTable(['Bill', 'Value'], [['Bill date', esc(b.bill_date || 'Not recorded')], ['Due', esc(b.due_date || 'Not recorded')],
         ['Amount', esc(gkRs(b.amount_paise))], ['Still owed', esc(gkRs(b.outstanding_paise))], ['Purchase order', `#${Number(b.po_id)}`],
         ['Posted in the books as', `journal ${Number(b.posted_journal_id)}`]], '') +
-        `<p class="muted">Its documents are under Money → Attachments (supplier bill #${Number(b.bill_id)}).</p>`
+        `<p class="muted">Its documents are under Money → Attachments (supplier bill #${Number(b.bill_id)}).</p></div>`
       : gkWait(b);
   }
   return gkPanel('Supplier bills', 'From purchase orders.', list + detail);
@@ -71,15 +73,19 @@ function fdStock() {
     else {
       body += gkTable(['Received', 'Quantity', 'Value'], s.receipts.map(r => ['Received', Number(r.quantity), esc(gkRs(r.value_paise))])
         .concat(s.issues.map(i => ['Issued to site', Number(i.quantity), esc(gkRs(i.value_paise))])), 'Nothing received on this order yet.');
-      body += gkForm('grn', gkInput('Quantity received', 'quantity', 'required inputmode="numeric"') + gkInput('Cost of one (₹)', 'unit', 'required inputmode="decimal"') +
-        gkInput('Delivery note number', 'reference', 'required maxlength="120"'), 'Draft goods receipt');
-      body += gkForm('invbill', gkInput('Supplier invoice number', 'invoice', 'required maxlength="120"') + gkInput('Invoice amount (₹)', 'amount', 'required inputmode="decimal"') +
-        gkInput('Invoice date', 'bill_date', '', 'date') + gkInput('Due date', 'due_date', '', 'date') + gkInput('Payment terms (days)', 'terms', 'inputmode="numeric"'), 'Draft stock invoice');
-      body += gkForm('issue', gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"') + gkInput('Issue slip number', 'reference', 'required maxlength="120"'), 'Draft material issue');
+      body += `<div class="money-subcard"><h3 class="money-subcard-title">1. Receive goods (GRN)</h3>` +
+        gkForm('grn', gkInput('Quantity received', 'quantity', 'required inputmode="numeric"') + gkInput('Cost of one (₹)', 'unit', 'required inputmode="decimal"') +
+        gkInput('Delivery note number', 'reference', 'required maxlength="120"'), 'Draft goods receipt') + '</div>';
+      body += `<div class="money-subcard"><h3 class="money-subcard-title">2. Record supplier stock invoice</h3>` +
+        gkForm('invbill', gkInput('Supplier invoice number', 'invoice', 'required maxlength="120"') + gkInput('Invoice amount (₹)', 'amount', 'required inputmode="decimal"') +
+        gkInput('Invoice date', 'bill_date', '', 'date') + gkInput('Due date', 'due_date', '', 'date') + gkInput('Payment terms (days)', 'terms', 'inputmode="numeric"'), 'Draft stock invoice') + '</div>';
+      body += `<div class="money-subcard"><h3 class="money-subcard-title">3. Issue material to site</h3>` +
+        gkForm('issue', gkInput('Quantity issued to site', 'quantity', 'required inputmode="numeric"') + gkInput('Issue slip number', 'reference', 'required maxlength="120"'), 'Draft material issue') + '</div>';
     }
   }
-  const enable = isAdmin() ? gkForm('enable', gkInput('Stock account code', 'inventory_code', 'required maxlength="20" placeholder="1400"') +
-    gkInput('Goods-received-not-billed account code', 'grni_code', 'required maxlength="20" placeholder="2200"'), 'Draft: turn stock tracking on') : '';
+  const enable = isAdmin() ? `<div class="money-subcard"><h3 class="money-subcard-title">Enable stock tracking</h3>` +
+    gkForm('enable', gkInput('Stock account code', 'inventory_code', 'required maxlength="20" placeholder="1400"') +
+    gkInput('Goods-received-not-billed account code', 'grni_code', 'required maxlength="20" placeholder="2200"'), 'Draft: turn stock tracking on') + '</div>' : '';
   return gkPanel('Stock on purchase orders', 'Receive goods, record the invoice, issue material to site.', body + enable);
 }
 
@@ -115,7 +121,7 @@ gkScreen('findetail', {
     order: el => { state.gk.ui.fdOrder = Number(el.value); },
     project: el => { state.gk.ui.fdProject = Number(el.value); },
   },
-  click: {bill: el => { state.gk.ui.fdBill = Number(el.dataset.id); }},
+  click: {bill: el => { state.gk.ui.fdBill = Number(el.dataset.id); }, 'close-bill': () => { state.gk.ui.fdBill = null; }},
   submit: {
     grn: async form => { const v = gkValues(form); await fdPropose('finance_goods_receipt', {po_id: state.gk.ui.fdOrder, quantity: fdWhole(v.quantity, 'the quantity'),
       unit_cost_paise: fdMoney(v.unit, 'the cost of one'), receipt_reference: v.reference, idempotency_key: gkKey()}); },

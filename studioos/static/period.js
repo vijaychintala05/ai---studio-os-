@@ -73,8 +73,8 @@ function pcLocks(company) {
       l.open ? pill('Locked', 'warn') : pill('Reopened', 'good'), esc(l.locked_by), esc(l.open ? l.reason : `${l.reason} · reopened: ${l.reopen_reason || ''}`),
       l.open && isAdmin() ? gkButton('reopen', 'Reopen', `data-id="${Number(l.id)}"`) : '']), 'No month is locked for this company.');
   }
-  const form = gkForm('lock', gkInput('Month', 'year_month', 'required', 'month') + gkSelect('Area', 'area', PC_AREAS, 'purchases') +
-    gkInput('Why (at least 5 characters)', 'reason', 'required minlength="5" maxlength="300"'), 'Draft month lock');
+  const form = `<div class="money-form-divider"><div class="w-sub">Lock a month</div>` + gkForm('lock', gkInput('Month', 'year_month', 'required', 'month') + gkSelect('Area', 'area', PC_AREAS, 'purchases') +
+    gkInput('Why (at least 5 characters)', 'reason', 'required minlength="5" maxlength="300"'), 'Draft month lock') + '</div>';
   return gkPanel('Locked months', 'Sales, purchases and bank lock separately.', company + list + form);
 }
 
@@ -90,8 +90,8 @@ function pcHolds() {
       h.active ? pill('On hold', 'warn') : pill('Released', 'good'),
       h.active && isAdmin() ? gkButton('release', 'Release', `data-id="${Number(h.id)}"`) : '']), 'No project is on legal hold.');
   }
-  const form = isAdmin() && names.length ? gkForm('hold', gkSelect('Project', 'project_id', names.map(p => [p.id, p.name]), names[0].id) +
-    gkInput('Why (at least 5 characters)', 'reason', 'required minlength="5" maxlength="300"'), 'Draft legal hold') : '';
+  const form = isAdmin() && names.length ? `<div class="money-form-divider"><div class="w-sub">Place a legal hold</div>` + gkForm('hold', gkSelect('Project', 'project_id', names.map(p => [p.id, p.name]), names[0].id) +
+    gkInput('Why (at least 5 characters)', 'reason', 'required minlength="5" maxlength="300"'), 'Draft legal hold') + '</div>' : '';
   return gkPanel('Legal holds', 'A project on hold cannot have its records deleted.', list + form);
 }
 
@@ -106,8 +106,8 @@ function pcTaxProfile(opts) {
     list = gkTable(['From', 'Registration'], profiles.map(p => [esc(p.effective_from),
       esc((PC_REGISTRATION.find(r => r[0] === p.registration_type) || [0, p.registration_type])[1])]), 'No tax registration recorded for this contact.');
   }
-  const form = gkForm('profile', gkSelect('Registration', 'registration_type', PC_REGISTRATION, 'regular') +
-    gkInput('Applies from', 'effective_from', 'required', 'date'), 'Draft registration change');
+  const form = `<div class="money-form-divider"><div class="w-sub">Record a registration change</div>` + gkForm('profile', gkSelect('Registration', 'registration_type', PC_REGISTRATION, 'regular') +
+    gkInput('Applies from', 'effective_from', 'required', 'date'), 'Draft registration change') + '</div>';
   return gkPanel('Tax registration', 'Kept by date, so older bills keep the registration that applied then.',
     `<div class="g-form">${gkSelect('Contact', 'party', parties, ui.pcParty, 'data-gk-change="party"')}</div>` + list + form);
 }
