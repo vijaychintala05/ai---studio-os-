@@ -468,6 +468,7 @@ def _shell_assets():
 @app.get('/')
 def home():
     html,_,_,version=_shell_assets()
+    html=html.replace('__APP_VERSION__', APP_VERSION)          # one source: APP_VERSION above
     html=re.sub(r'"/static/([^"]+)"', lambda att: f'"/static/{att[1]}?v={version}"', html)
     return Response(html,media_type='text/html',headers={'Cache-Control':'no-cache'})
 

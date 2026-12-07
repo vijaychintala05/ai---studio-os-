@@ -40,22 +40,16 @@ function shellRefresh() {
   }
   const tabs = shellTabs(role);
   const active = shellActive(tabs, state.view);
-  const c = state.inboxCounts || {};
-  const inboxCount = Number(c.tickets) || 0;
   bar.hidden = false;
   bar.innerHTML = tabs.map(t => {
-    const badge = t.key === 'inbox' && inboxCount > 0 ? `<span class="tab-badge" aria-label="${inboxCount} waiting">${inboxCount > 99 ? '99+' : inboxCount}</span>` : '';
-    return `<button type="button" class="tab-btn tab-${t.key}" data-shell-tab="${t.key}" aria-label="${esc(t.label)}"` +
-      `${t.key === active ? ' aria-current="page"' : ''}><span class="tab-icon" aria-hidden="true">${icon(t.icon, 24)}</span><span class="tab-label">${esc(t.label)}</span>${badge}</button>`;
+    // the badge sits on the icon and is read as part of the tab's name (the span itself is hidden from screen readers)
+    const count = t.key === 'inbox' ? navInboxWaiting() : 0;
+    const badge = count > 0 ? `<span class="tab-badge" aria-hidden="true">${count > 99 ? '99+' : count}</span>` : '';
+    const name = count > 0 ? `${t.label}, ${count} waiting` : t.label;
+    return `<button type="button" class="tab-btn tab-${t.key}" data-shell-tab="${t.key}" aria-label="${esc(name)}"` +
+      `${t.key === active ? ' aria-current="page"' : ''}><span class="tab-icon" aria-hidden="true">${icon(t.icon, 24)}${badge}</span><span class="tab-label">${esc(t.label)}</span></button>`;
   }).join('');
 }
-
-const _shellRender = render;
-render = function () {
-  _shellRender();
-  markCurrentNavigation();
-  shellRefresh();
-};
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-shell-tab]');
