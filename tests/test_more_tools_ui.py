@@ -5,7 +5,7 @@ SETUP = r"""
 state.users = [{id: 2, display_name: 'Fictional Person', active: true}];
 state.tasks = [{id: 5, title: 'Fictional task', status: 'open'}];
 state.costs = [{id: 8, title: 'Fictional old cost', amount: 120}];
-replies['/api/rhythm/projects'] = {projects: [{project_id: 7, project: 'Fictional Villa', health: 'on_track'}]};
+replies['/api/rhythm/projects'] = {projects: [{project_id: 7, project: 'Fictional Villa', status: 'delayed', open: 3, overdue: 1, blocking: {task_id: 5, title: 'Fictional drawing check', reason: 'overdue since 2026-10-01'}}]};
 replies['/api/projects'] = [{id: 7, name: 'Fictional Villa'}];
 replies['/api/universal/documents/due?project_id=7'] = {due: [{template_key: 'fictional_report', cadence: 'weekly', due_at: '2026-10-01T00:00:00', is_due: true}]};
 replies['/api/universal/types'] = [{key: 'fictional_type', label: 'Fictional type'}];
@@ -45,7 +45,7 @@ state.view = 'projectstatus';
   console.log(JSON.stringify(await settle(mtStatusView)));
 })();
 """)
-    for text in ('Fictional Villa', 'health: on_track', 'fictional_report', 'Due now', 'Fictional record', 'Fictional task'):
+    for text in ('Fictional Villa', 'Delayed', 'Fictional drawing check', 'overdue since 2026-10-01', 'fictional_report', 'Due now', 'Fictional record', 'Fictional task'):
         assert text in got, text
 
 

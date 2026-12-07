@@ -5,8 +5,6 @@
 
 Object.assign(state, {pl: {data: null, of: null, q: '', stage: '', attention: false}});
 
-const PL_STATUS = {delayed: ['Delayed', 'critical', 0], at_risk: ['At risk', 'warn', 1], on_track: ['On track', 'good', 2]};
-
 function plDays(day, today) {
   const a = Date.parse(String(day || '').slice(0, 10)), b = Date.parse(today || '');
   return Number.isFinite(a) && Number.isFinite(b) ? Math.round((a - b) / 86400000) : null;
