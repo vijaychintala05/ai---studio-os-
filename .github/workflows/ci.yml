@@ -251,4 +251,4 @@ jobs:
       - name: Check production screens with fictional data
         env:
           STUDIOOS_ENV: test
-        run: python -m pytest -q tests/check_screens_smoke.py tests/check_task_review_feedback.py tests/check_task_assignee_enter.py tests/check_audit_project_money_setup.py
+        run: python -m pytest -q tests/check_screens_smoke.py tests/check_task_review_feedback.py tests/check_task_assignee_enter.py tests/check_audit_project_money_setup.py tests/check_site_draft_cancel.py
