@@ -24,6 +24,7 @@ function qaEntity(select) {
   return Number(
     select.form?.elements?.entity_id?.value ||
     select.form?.elements?.company_id?.value ||
+    state.moneyEntry?.options?.entity_id ||
     state.sales?.companyId ||
     state.coaEntity ||
     state.bk?.home?.companies?.[0]?.entity_id
@@ -36,7 +37,10 @@ function qaKind(select) {
   if (name === 'client_id' || name === 'customer_id') return 'client';
   if (name === 'vendor_id' || name === 'supplier_id') return 'vendor';
   if (name === 'project_id' || name === 'line_project' || name === 'jr_project') return 'project';
-  if (['expense_account_id', 'line_account', 'income_account_id', 'line_income_account_id'].includes(name)) {
+  if (
+    ['expense_account_id', 'paid_through_id', 'line_account', 'income_account_id', 'line_income_account_id', 'jr_account'].includes(name) ||
+    select.dataset?.k === 'account'
+  ) {
     return qaEntity(select) ? 'account' : null;
   }
   if (name === 'party_id') {
@@ -201,6 +205,26 @@ function qaSyncCachesAfterCreate(kind, record, label, form) {
         default_tds_section: val('default_tds_section'),
       });
     }
+  } else if (kind === 'account') {
+    const code = val('code');
+    const accName = val('name');
+    const accType = val('account_type') || 'expense';
+    const entId = Number(val('entity_id')) || null;
+    if (state.moneyEntry?.options?.recipes) {
+      const exp = state.moneyEntry.options.recipes.find(r => r.key === 'expense');
+      if (exp) {
+        if (['bank', 'cash'].includes(accType)) {
+          if (exp.paid_through && !exp.paid_through.some(a => Number(a.id) === Number(record.id))) {
+            exp.paid_through.push({id: record.id, name: accName});
+          }
+        } else if (exp.items && !exp.items.some(a => Number(a.id) === Number(record.id))) {
+          exp.items.push({id: record.id, name: accName, code: code || '', account_type_label: accType.replace(/_/g, ' ')});
+        }
+      }
+    }
+    if (state.bk?.billOpts?.accounts && entId && !state.bk.billOpts.accounts.some(a => Number(a.id) === Number(record.id))) {
+      state.bk.billOpts.accounts.push({id: record.id, entity_id: entId, code: code || '', name: accName});
+    }
   } else if (kind === 'project') {
     if (Array.isArray(state.projects) && !state.projects.some(p => Number(p.id) === Number(record.id))) {
       state.projects.push({id: record.id, name: label, company_id: val('company_id') ? Number(val('company_id')) : null});
@@ -241,8 +265,14 @@ async function qaOpen(select, kind) {
     if (kind === 'account') {
       const ent = qaEntity(select);
       if (ent && form.elements.entity_id) form.elements.entity_id.value = String(ent);
-      if (form.elements.account_type && (select.name === 'income_account_id' || select.name === 'line_income_account_id')) {
-        form.elements.account_type.value = 'income';
+      if (form.elements.account_type) {
+        if (select.name === 'income_account_id' || select.name === 'line_income_account_id') {
+          form.elements.account_type.value = 'income';
+        } else if (select.name === 'paid_through_id') {
+          form.elements.account_type.value = 'bank';
+        } else {
+          form.elements.account_type.value = 'expense';
+        }
       }
     }
     submit.disabled = false;
@@ -284,6 +314,15 @@ async function qaOpen(select, kind) {
           select.value = String(record.id);
           if (select.id === 'ppClient' && typeof ppFormState !== 'undefined' && ppFormState.draft) {
             ppFormState.draft.client_id = String(record.id);
+          }
+          if (select.dataset?.k === 'account' && state.moneyEntry?.items) {
+            const rowEl = select.closest('[data-i]');
+            if (rowEl && state.moneyEntry.items[Number(rowEl.dataset.i)]) {
+              state.moneyEntry.items[Number(rowEl.dataset.i)].account = String(record.id);
+            }
+          }
+          if (select.closest?.('#moneyEntryForm') && state.moneyEntry?.values && select.name) {
+            state.moneyEntry.values[select.name] = String(record.id);
           }
           select.dispatchEvent(new Event('change', {bubbles: true}));
         }
