@@ -28,16 +28,27 @@ def test_client_statement_pdf_and_chat_link(admin, books):
     client_id = admin.get(f"/api/sales/invoices?entity_id={books['entity']}").json()['invoices'][0]['client_id']
     pdf = admin.get(f"/api/sales/clients/{client_id}/statement.pdf?entity_id={books['entity']}")
     assert pdf.status_code == 200 and pdf.content.startswith(b'%PDF')
+    # Old Contacts links should reach the canonical client exporter after its own access check.
+    legacy = admin.get(f'/api/books/parties/{client_id}/statement.pdf', follow_redirects=False)
+    assert legacy.status_code == 307
+    assert legacy.headers['location'] == f'/api/sales/clients/{client_id}/statement.pdf'
     body = text_of(pdf.content)
     assert 'Client statement' in body and 'INV-CHAT-1' in body and 'Open receivable'.upper() in body.upper()
+    assert '1,180.00' in body and 'FICT-CHAT-B1' not in body
     assert admin.get('/api/sales/clients/99999/statement.pdf').status_code == 404
     reply = say(admin, 'open statement for Fictional Residency Client')
     assert links_of(reply) == [{'label': 'Open statement for Fictional Residency Client', 'href': f'/api/sales/clients/{client_id}/statement.pdf', 'kind': 'pdf'}]
     vendor = say(admin, 'open statement for Fictional Tile House')
     assert '/api/books/parties/' in links_of(vendor)[0]['href']
+    vendor_pdf = admin.get(links_of(vendor)[0]['href'])
+    assert vendor_pdf.status_code == 200 and vendor_pdf.content.startswith(b'%PDF')
+    vendor_body = text_of(vendor_pdf.content)
+    assert 'Vendor statement' in vendor_body and 'FICT-CHAT-B1' in vendor_body
+    assert '700.00' in vendor_body and 'INV-CHAT-1' not in vendor_body
     site, _ = staff(admin, 'ext.stmt.site', 'site_engineer')
     try:
         assert site.get(f'/api/sales/clients/{client_id}/statement.pdf').status_code == 403
+        assert site.get(f'/api/books/parties/{client_id}/statement.pdf', follow_redirects=False).status_code == 403
         assert links_of(say(site, 'open statement for Fictional Residency Client')) == []
     finally:
         site.close()
