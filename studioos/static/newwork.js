@@ -99,15 +99,15 @@ function nwTimeView() {
   }
   const {timer, entries, cal, settings} = state.nw.time;
   const money = entries.some(e => 'cost_paise' in e);
-  const rows = entries.slice(0, 40).map(e => `<tr><td>${esc(e.work_date)}</td><td>${e.task_id ? 'Task ' + Number(e.task_id) : esc(e.activity)}</td><td class="num">${esc(nwMins(e.minutes))}</td>` +
-    `<td>${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
+  const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(e.work_date)}</td><td data-label="On">${e.task_id ? 'Task ' + Number(e.task_id) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
+    `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
   const leave = (cal.leave || []).map(l => `<li>${esc(l.start_date)} to ${esc(l.end_date)}${l.kind ? ' · ' + esc(l.kind) : ''}</li>`).join('');
   const hol = (cal.holidays || []).map(h => `<li>${esc(h.date)} · ${esc(h.name)}</li>`).join('');
   return head('My time', `Approved so far: ${esc(nwMins(approved))}. Limits: ${esc(nwMins(settings.time_daily_limit_minutes))} a day, ${esc(nwMins(settings.time_weekly_limit_minutes))} a week.`) +
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${nwTimerPanel(timer)}</section>` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. Nobody approves their own time.</div></div></div>` +
-    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
+    (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Leave and holidays</div></div><div class="panel-body">` +
     (leave ? `<div class="w-sub">Leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded.</p>') +

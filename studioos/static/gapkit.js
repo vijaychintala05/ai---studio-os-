@@ -45,11 +45,14 @@ function gkPanel(title, sub, body) {
 }
 
 /* Cells are HTML already escaped by the caller. */
-function gkTable(headers, rows, emptyText) {
+function gkTable(headers, rows, emptyText, opts = {}) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
-  return `<div class="w-table-wrap"><table class="w-table"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>` +
-    `<tbody>${rows.map(cells => `<tr>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  // opts.stack: on a phone each row becomes a card, so no word or date breaks across lines (phone audit F19/F20).
+  const label = i => (opts.stack && headers[i] ? ` data-label="${esc(headers[i])}"` : '');
+  return `<div class="w-table-wrap"><table class="w-table${opts.stack ? ' w-table-stack' : ''}"><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>` +
+    `<tbody>${rows.map(cells => `<tr>${cells.map((c, i) => `<td${label(i)}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
+const gkStackTable = (headers, rows, emptyText) => gkTable(headers, rows, emptyText, {stack: true});
 
 function gkOptions(list, selected) {
   return list.map(([value, label]) => `<option value="${esc(value)}"${String(value) === String(selected ?? '') ? ' selected' : ''}>${esc(label)}</option>`).join('');
