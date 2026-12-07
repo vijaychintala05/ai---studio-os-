@@ -501,12 +501,17 @@ function senseContactsBodyHtml() {
     ).join('') +
     `<input type="search" class="form-input" id="senseContactSearch" placeholder="Filter by name or GSTIN…" value="${esc(SENSE_CONTACTS.query)}">` +
     `</div>`;
-  const rows = all.map(c =>
-    `<tr><td><button type="button" class="cx-link" data-sense-open-party="${Number(c.id)}">${esc(c.name)}</button></td>` +
-    `<td>${pill(c.kind === 'vendor' ? 'Vendor' : 'Client', c.kind === 'vendor' ? 'warn' : 'good')}</td>` +
-    `<td><span class="code-mono">${esc(c.gstin || c.state_code || '—')}</span></td>` +
-    `<td><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(c.id)}/statement.pdf" target="_blank" rel="noopener">Statement PDF</a></td></tr>`
-  ).join('');
+  const rows = all.map(c => {
+    const client = c.kind === 'client';
+    const label = client ? 'Client' : 'Vendor';
+    const statementUrl = client
+      ? `/api/sales/clients/${Number(c.id)}/statement.pdf`
+      : `/api/books/parties/${Number(c.id)}/statement.pdf`;
+    return `<tr><td><button type="button" class="cx-link" data-sense-open-party="${Number(c.id)}">${esc(c.name)}</button></td>` +
+      `<td>${pill(label, client ? 'good' : 'warn')}</td>` +
+      `<td><span class="code-mono">${esc(c.gstin || c.state_code || '—')}</span></td>` +
+      `<td><a class="btn btn-secondary btn-sm" href="${statementUrl}" target="_blank" rel="noopener">${label} statement PDF</a></td></tr>`;
+  }).join('');
   return filterBar + (rows
     ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Name</th><th>Type</th><th>GSTIN / State</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">No matching contacts yet.</p>');

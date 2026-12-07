@@ -3,6 +3,7 @@ Global + New quick menu, Slide-Over Drawer, Immediate Review & Approve, Project 
 and strict CSP compliance (zero inline styles or event handlers). Fictional data only.
 """
 import re
+import subprocess
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent.parent / 'studioos' / 'static'
@@ -91,3 +92,7 @@ def test_business_packs_immediate_review_and_catalog_refresh():
     assert 'state.g.list = null' in SENSE_JS
     assert not re.search(r'\sstyle\s*=', GRAPH_JS), 'Inline style= found in graph.js'
     assert not re.search(r'\son[a-z]+\s*=\s*["\']', GRAPH_JS), 'Inline event handler found in graph.js'
+
+
+def test_contact_statement_links():
+    subprocess.run(['node', Path(__file__).with_name('check_contact_statement_links.cjs')], check=True)
