@@ -74,7 +74,35 @@ def _my_requests(db, user):
         outcome = ticket_outcome(t, items)
         rows.append({'label': f"#{t.id} {(t.summary or 'Change request')[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
                      'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
-    return rows
+    return _review_decisions(db, user, cutoff) + rows
+
+
+def _review_decisions(db, user, cutoff):
+    """A reviewer's last decision on the person's tasks: approved (task done) or sent back for changes, newest first."""
+    names = _names(user)
+    if not names:
+        return []
+    found = []
+    for task in db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.review_history.is_not(None))):
+        history = task.review_history or []
+        last = history[-1] if history else None
+        if not last or last.get('action') not in ('approve', 'request_changes'):
+            continue
+        try:
+            at = dt.datetime.fromisoformat(str(last.get('at')))
+        except ValueError:
+            continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=dt.timezone.utc)
+        if at < cutoff:
+            continue
+        approved = last['action'] == 'approve' and task.status == 'done'
+        if last['action'] == 'approve' and not approved:
+            continue    # an internal approval that still waits for the client is not an outcome yet
+        found.append((at, {'label': f"Task #{task.id} {task.title[:60]}", 'screen': 'tasks',
+                           'status': 'Approved, task done' if approved else 'Changes requested',
+                           'tone': 'good' if approved else 'warn'}))
+    return [row for _, row in sorted(found, key=lambda x: x[0], reverse=True)]
 
 
 def _cash(db):
