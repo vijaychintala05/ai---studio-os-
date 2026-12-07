@@ -43,7 +43,11 @@ async function bkLoad(view, partyId = null) {
 }
 
 function bkAgeing(a) {
-  return `<div class="v-tiles">${Object.keys(BK_AGE).map(k => `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(a[k]))}</div><div class="v-tile-label">${esc(BK_AGE[k])}</div></div>`).join('')}</div>`;
+  return `<div class="v-tiles">${Object.keys(BK_AGE).map(k => {
+    const val = Number(a?.[k] || 0);
+    const tone = k === 'over_90' && val > 0 ? ' is-alert' : k === 'days_61_90' && val > 0 ? ' is-warn' : '';
+    return `<div class="v-tile${tone}"><div class="v-tile-value">${esc(bkRs(val))}</div><div class="v-tile-label">${esc(BK_AGE[k])}</div></div>`;
+  }).join('')}</div>`;
 }
 
 function bkCompanyProjects(projects, label = 'Projects') {
@@ -51,7 +55,7 @@ function bkCompanyProjects(projects, label = 'Projects') {
   const rows = projects.map(p => '<tr><td><button type="button" class="cx-link" data-project-open="'+Number(p.id)+'">'+esc(p.name)+
     '</button></td><td class="num">'+esc(bkRs(p.budget_paise))+'</td><td class="num">'+esc(bkRs(p.cost_to_date_paise))+'</td></tr>').join('');
   return '<h3 class="w-sub">'+esc(label)+'</h3><div class="w-table-wrap"><table class="w-table">'+
-    '<thead><tr><th scope="col">Project</th><th scope="col">Budget</th><th scope="col">Cost to date</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+    '<thead><tr><th scope="col">Project</th><th scope="col" class="num">Budget</th><th scope="col" class="num">Cost to date</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function bkHomeView() {
   if (!['admin', 'accounts'].includes(state.user?.role)) return head('Books', 'Books are for the owner and accounts.');
@@ -61,15 +65,30 @@ function bkHomeView() {
   }
   const h = state.bk.home;
   const cards = h.companies.map(c => {
+    const totalBankPaise = (c.banks || []).reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
     const banks = c.banks.map(b => `<tr><td>${esc(b.name)} <span class="muted">${esc(b.masked)}</span></td><td class="num">${esc(bkRs(b.balance_paise))}</td></tr>`).join('');
     const owed = c.owed_by_supplier.map(s => `<tr><td><button type="button" class="cx-link" data-bk="party" data-id="${Number(s.party_id)}">${esc(s.name || 'Supplier ' + s.party_id)}</button></td><td class="num">${esc(bkRs(s.owed_paise))}</td></tr>`).join('');
+    const unmatchedCount = Number(c.unmatched_payments?.count || 0);
+    const unmatchedPaise = Number(c.unmatched_payments?.paise || 0);
+    const closedPills = c.closed_months.length
+      ? `<span class="money-pill-list">${c.closed_months.map(m => pill(m, 'good')).join('')}</span>`
+      : '<span class="muted">none yet</span>';
     return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} owed to suppliers</div></div></div><div class="panel-body">` +
-      `<p>Posted expenses <strong>${esc(bkRs(c.posted_expense_paise))}</strong></p>` + bkCompanyProjects(c.projects) +
+      `<div class="sense-kpi-grid">` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${c.banks.length} account${c.banks.length === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Posted expenses</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Approved &amp; posted</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Unmatched payments</div><div class="sense-kpi-val">${esc(bkRs(unmatchedPaise))}</div><div class="sense-kpi-sub">${unmatchedCount} payment${unmatchedCount === 1 ? '' : 's'} to match</div></div>` +
+      `</div>` +
       `<div class="w-sub">How old the unpaid balances are</div>${bkAgeing(c.ageing)}` +
-      `<div class="w-sub">Bank accounts</div>${banks ? `<div class="w-table-wrap"><table class="w-table"><tbody>${banks}</tbody></table></div>` : '<p class="muted">No bank account registered.</p>'}` +
-      `<div class="w-sub">Owed, by supplier</div>${owed ? `<div class="w-table-wrap"><table class="w-table"><tbody>${owed}</tbody></table></div>` : '<p class="muted">Nothing owed.</p>'}` +
-      `<p class="muted">${Number(c.unmatched_payments.count)} supplier payment${c.unmatched_payments.count === 1 ? '' : 's'} (${esc(bkRs(c.unmatched_payments.paise))}) not yet matched to the bank statement.</p>` +
-      `<p class="muted">Closed months: ${c.closed_months.length ? esc(c.closed_months.join(', ')) : 'none yet'}</p></div></section>`;
+      `<div class="money-split-grid">` +
+      `<div class="money-split-col"><div class="w-sub">Bank accounts</div>${banks ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}</tbody></table></div>` : '<p class="muted">No bank account registered.</p>'}</div>` +
+      `<div class="money-split-col"><div class="w-sub">Owed, by supplier</div>${owed ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Owed</th></tr></thead><tbody>${owed}</tbody></table></div>` : '<p class="muted">Nothing owed.</p>'}</div>` +
+      `</div>` +
+      bkCompanyProjects(c.projects) +
+      `<div class="money-foot-row"><div class="muted">Closed months: ${closedPills}</div>` +
+      (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
+      `</div></div></section>`;
   }).join('');
   const quickSwitch = `<div class="sense-books-bar" role="navigation" aria-label="Accounts quick switch">` +
     `<button type="button" class="sense-filter-pill active" data-view="books">Overview</button>` +
@@ -83,14 +102,17 @@ function bkHomeView() {
     `</div>`;
   const off = cards ? '' : ' disabled aria-disabled="true"';   // nothing to act on until a company is set up
   const ap = state.bk.activePanel;
-  const addBillBtn = quickSwitch + `<div class="section-gap"><button type="button" class="btn btn-accent" data-sense-new="bill"${off}>+ Supplier bill</button> ` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="vendor"${off}>+ New vendor</button> ` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="client"${off}>+ New client</button> ` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="account"${off}>+ New account</button> ` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="due"${off}>Bills due &amp; Pay</button> ` +
-    `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Vendor credit</button> ` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="transfer"${off}>Move money</button> ` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="journal"${off}>Manual journal</button></div>` +
+  const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
+    `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
+    `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Vendor credit</button>` +
+    `<span class="money-action-sep" aria-hidden="true"></span>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="vendor" aria-pressed="${ap === 'vendor'}"${off}>+ New vendor</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="client"${off}>+ New client</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="account"${off}>+ New account</button>` +
+    `<span class="money-action-sep" aria-hidden="true"></span>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="transfer" aria-pressed="${ap === 'transfer'}"${off}>Move money</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="journal" aria-pressed="${ap === 'journal'}"${off}>Manual journal</button></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
   return head('Books', 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts from the Accounting ledger.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting ledger</button></div>') + bkCompanyProjects(h.projects_without_company, 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
@@ -109,7 +131,7 @@ function bkDueGroupHtml(title, rows) {
       `<td class="num">${esc(bkRs(r.owed_paise))}${pending}</td>` +
       `<td><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
   }).join('');
-  return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th>Bill</th><th>Owed</th><th>Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+  return `<div class="w-sub">${esc(title)}</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th>Bill</th><th class="num">Owed</th><th>Pay now (₹)</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 }
 
 function bkUpdateDueSummary(form) {
@@ -158,19 +180,19 @@ function bkBillsDueHtml() {
     ? `<div class="row-actions section-gap"><span class="muted">Showing bills for <strong>${esc(vendorFilter.name)}</strong></span> <button type="button" class="btn btn-secondary btn-sm" data-bk="due-clear-vendor">Show all vendors</button></div>`
     : '';
   if (!shownCount) {
-    return `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Bills due</div></div><div class="panel-body">${vendorBanner}<p class="muted">No unpaid bills match this filter.</p></div></section>`;
+    return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div class="panel-title">Bills due</div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">${vendorBanner}<p class="muted">No unpaid bills match this filter.</p></div></section>`;
   }
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Bills due</div><div class="panel-sub">Tick the bills to pay together. Each payment becomes an item on one approval request.</div></div></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Bills due</div><div class="panel-sub">Tick the bills to pay together. Each payment becomes an item on one approval request.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     vendorBanner +
     `<form id="bkPaySelectedForm" data-entity="${Number(entId)}" data-request-key="${esc(formRequestKey())}">` +
     (companyPicker ? `<div class="g-form section-gap">${companyPicker}</div>` : '') +
-    `<div class="row-actions section-gap"><label class="checkbox-row"><input type="checkbox" id="bkDueSelectAll"> <span>Select all (${shownCount})</span></label> ` +
-    `<span class="muted" id="bkDueSummary" aria-live="polite">0 bills selected · Total ₹0.00</span></div>` +
+    `<div class="money-summary-bar"><label class="checkbox-row"><input type="checkbox" id="bkDueSelectAll"> <span>Select all (${shownCount})</span></label>` +
+    `<strong id="bkDueSummary" aria-live="polite">0 bills selected · Total ₹0.00</strong></div>` +
     bkDueGroupHtml('Overdue', overdue) + bkDueGroupHtml('Due this week', week) + bkDueGroupHtml('Due later', later) +
-    `<div class="g-form section-gap"><label class="g-field"><span>Pay from</span><select name="paid_through_id" class="form-input" required>${accOpts}</select></label>` +
+    `<div class="g-form money-form-divider"><label class="g-field"><span>Pay from</span><select name="paid_through_id" class="form-input" required>${accOpts}</select></label>` +
     `<label class="g-field"><span>Payment date</span><input type="date" name="payment_date" class="form-input" required value="${esc(d.today || '')}"></label>` +
     `<label class="g-field"><span>Reference (UTR or cheque no.)</span><input name="payment_reference" class="form-input" maxlength="120" required placeholder="UTR / cheque ref"></label></div>` +
-    `<div class="section-gap"><button type="submit" class="btn btn-primary">Pay selected</button></div></form></div></section>`;
+    `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 function bkAddDays(iso, days) {
@@ -181,7 +203,7 @@ function bkAddDays(iso, days) {
 }
 
 function bkVendorFormHtml() {
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New vendor</div></div></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New vendor</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Vendor name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
     `<label class="g-field"><span>GST treatment *</span><select name="gst_treatment" class="form-input" required><option value="unregistered">Unregistered Business</option><option value="registered_regular">Registered — Regular</option><option value="registered_composition">Registered — Composition</option><option value="overseas">Overseas</option></select></label>` +
@@ -196,7 +218,7 @@ function bkVendorFormHtml() {
     `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
     `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
     `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
-    `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send vendor for approval</button></div></form></div></section>`;
+    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send vendor for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 function bkBillLineRow(opts, entityId, projectLinked = false) {
@@ -257,7 +279,7 @@ function bkBillFormHtml() {
   const today = opts.today || '';
   const due = bkAddDays(today, 30);
   if (state.bk.billCopy && !state.bk.billCopy.applied) setTimeout(bkApplyBillCopy, 0);
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Supports GST, TDS, Asset/COGS accounts, and partial PO billing. Sends a draft for approval.</div></div></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Supports GST, TDS, Asset/COGS accounts, and partial PO billing. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
     `<label class="g-field"><span>Vendor *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
@@ -274,9 +296,9 @@ function bkBillFormHtml() {
     `</div><div class="field files-field"><label for="bkBillFiles">Photos or PDF of the bill (optional)</label><input type="file" class="form-input" id="bkBillFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
     `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small></div>` +
     `<div class="w-sub">Bill lines</div><div id="bkBillLines">${bkBillLineRow(opts, entId)}</div>` +
-    `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-bk="add-line">+ Add line</button> ` +
-    `<span class="muted" id="bkBillTotal" aria-live="polite">Net payable: ₹0.00</span></div>` +
-    `<div class="section-gap"><button type="submit" class="btn btn-primary">Send for approval</button></div></form></div></section>`;
+    `<div class="money-total-bar"><button type="button" class="btn btn-secondary btn-sm" data-bk="add-line">+ Add line</button>` +
+    `<strong id="bkBillTotal" aria-live="polite">Net payable: ₹0.00</strong></div>` +
+    `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 function bkSyncBillCompany(form, options) {
@@ -360,7 +382,7 @@ function bkTransferFormHtml() {
   const fromOpts = bankCash.map((a, i) => `<option value="${Number(a.id)}"${i === 0 ? ' selected' : ''}>${esc(bkBankBalanceLabel(entId, a))}</option>`).join('');
   const toOpts = bankCash.map((a, i) => `<option value="${Number(a.id)}"${i === (bankCash.length > 1 ? 1 : 0) ? ' selected' : ''}>${esc(bkBankBalanceLabel(entId, a))}</option>`).join('');
   const sameBlocked = bankCash.length < 2;
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Move money</div><div class="panel-sub">Transfer between two bank or cash accounts. Sends a draft for approval.</div></div></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Move money</div><div class="panel-sub">Transfer between two bank or cash accounts. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     (sameBlocked ? '<p class="notice warn">Add at least two bank or cash accounts for this company before moving money between accounts.</p>' : '') +
     `<form id="bkTransferForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
@@ -370,7 +392,7 @@ function bkTransferFormHtml() {
     `<label class="g-field"><span>Date</span><input type="date" name="transfer_date" class="form-input" required value="${esc(opts.today || '')}"></label>` +
     `<label class="g-field"><span>Reference</span><input name="reference" class="form-input" maxlength="120" placeholder="UTR / slip no."></label>` +
     `<label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400" placeholder="Optional note"></label>` +
-    `</div><div class="section-gap"><button type="submit" class="btn btn-primary"${sameBlocked ? ' disabled' : ''}>Send for approval</button></div></form></div></section>`;
+    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary"${sameBlocked ? ' disabled' : ''}>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 function bkJournalLineRow(opts, entId, side = 'debit', canRemove = false) {
@@ -396,8 +418,11 @@ function bkUpdateJournalBalance(form) {
   const diff = Math.abs(dr - cr);
   const out = document.getElementById('bkJournalBalance');
   if (out) {
-    const status = dr === cr && dr > 0 ? 'Balanced ✓' : diff > 0 ? `Difference: ${bkRs(diff)} (must match)` : 'Enter debit and credit amounts';
+    const balanced = dr === cr && dr > 0;
+    const status = balanced ? 'Balanced ✓' : diff > 0 ? `Difference: ${bkRs(diff)} (must match)` : 'Enter debit and credit amounts';
     out.textContent = `Debits: ${bkRs(dr)} · Credits: ${bkRs(cr)} · ${status}`;
+    out.classList.toggle('is-balanced', balanced);
+    out.classList.toggle('is-unbalanced', diff > 0);
   }
   const submitBtn = form.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = !(dr > 0 && dr === cr);
@@ -413,16 +438,16 @@ function bkManualJournalFormHtml() {
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading accounts…</div></div></section>';
   const entId = opts.companies[0]?.id;
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Manual journal</div><div class="panel-sub">Owner / accountant adjustment. Debits and credits must match.</div></div></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Manual journal</div><div class="panel-sub">Owner / accountant adjustment. Debits and credits must match.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkJournalForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>Date</span><input type="date" name="entry_date" class="form-input" required value="${esc(opts.today || '')}"></label>` +
     `<label class="g-field"><span>Reference</span><input name="reference" class="form-input" maxlength="120" placeholder="JV-001"></label>` +
     `<label class="g-field"><span>Narration</span><input name="narration" class="form-input" maxlength="400" required placeholder="Reason for entry"></label>` +
     `</div><div id="bkJournalLines">${bkJournalLineRow(opts, entId, 'debit', false)}${bkJournalLineRow(opts, entId, 'credit', false)}</div>` +
-    `<div class="muted section-gap" id="bkJournalBalance" aria-live="polite">Debits: ₹0.00 · Credits: ₹0.00 · Enter debit and credit amounts</div>` +
-    `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-bk="add-jr-line">+ Add line</button> ` +
-    `<button type="submit" class="btn btn-primary" disabled>Send for approval</button></div></form></div></section>`;
+    `<div class="money-balance-bar" id="bkJournalBalance" aria-live="polite">Debits: ₹0.00 · Credits: ₹0.00 · Enter debit and credit amounts</div>` +
+    `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bk="add-jr-line">+ Add line</button>` +
+    `<button type="submit" class="btn btn-primary" disabled>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 // Roles that may draft a change to the books (the server checks again on every request).
@@ -460,13 +485,15 @@ function bkPartyView() {
     const invoiceDate = b.bill_date ? `Bill date ${esc(b.bill_date)}` : 'Date unknown';
     const terms = b.payment_terms_days === 0 ? 'Due on receipt' : `${Number(b.payment_terms_days)} days`;
     const due = b.due_date ? ` · Due ${esc(b.due_date)}${b.payment_terms_days == null ? '' : ` · ${terms}`}` : '';
-    const pdf = b.id ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="bill" data-dp-id="${Number(b.id)}" data-dp-title="${esc(b.invoice_number)}">Details</button> <a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a>` : '';
+    const pdf = b.id ? `<div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="bill" data-dp-id="${Number(b.id)}" data-dp-title="${esc(b.invoice_number)}">Details</button><a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a></div>` : '';
     return `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span><div class="muted">${invoiceDate}${due}</div>${b.attachments?.length ? approvalFiles(b) : ''}</td><td class="num">${esc(bkRs(b.amount_paise))}</td><td class="num">${esc(bkRs(b.paid_paise))}</td><td class="num">${esc(bkRs(b.owed_paise))}</td><td class="num">${Number(b.age_days)} d</td><td>${pdf}</td></tr>`;
   }).join('');
   const hasOpenBills = (d.bills || []).some(b => Number(b.owed_paise) > 0);
+  const openBillCount = (d.bills || []).filter(b => Number(b.owed_paise) > 0).length;
   const payments = d.payments || [];
   const pays = payments.map(x => {
-    return `<tr><td><span class="code-mono">${esc(x.reference)}</span><div class="muted">${x.payment_date ? esc(x.payment_date) : 'Date unknown'}</div>${x.attachments?.length ? approvalFiles(x) : ''}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${x.kind === 'cash' ? 'Cash' : x.matched ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td><td>${bkPaymentActions(x, state.user?.role)}</td></tr>`;
+    const acts = bkPaymentActions(x, state.user?.role);
+    return `<tr><td><span class="code-mono">${esc(x.reference)}</span><div class="muted">${x.payment_date ? esc(x.payment_date) : 'Date unknown'}</div>${x.attachments?.length ? approvalFiles(x) : ''}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${x.kind === 'cash' ? 'Cash' : x.matched ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td><td>${acts ? `<div class="money-row-actions">${acts}</div>` : ''}</td></tr>`;
   }).join('');
   const projects = d.projects.map(x => {
     const roles = (x.roles || []).map(role => pill(role[0].toUpperCase() + role.slice(1), 'gray')).join(' ');
@@ -474,29 +501,31 @@ function bkPartyView() {
       x.billed_paise ? `Billed ${bkRs(x.billed_paise)}` : ''].filter(Boolean).join(' · ') : '';
     return `<li><button type="button" class="cx-link" data-project-open="${Number(x.id)}">${esc(x.name)}</button> ${roles}${amounts ? `<div class="muted">${esc(amounts)}</div>` : ''}</li>`;
   }).join('');
-  const backBar = `<div class="row-actions section-gap"><button type="button" class="btn btn-secondary btn-sm" data-bk="back-books">← Back to Books</button>` +
-    (d.amounts && p.kind !== 'client' ? ` <button type="button" class="btn btn-primary btn-sm" data-bk="party-add-bill" data-vendor="${Number(p.id)}">Add bill</button>` +
-      ` <button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Vendor credit</button>` +
-      (hasOpenBills ? ` <button type="button" class="btn btn-secondary btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills</button>` : '') : '') +
+  const backBar = `<div class="money-toolbar"><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-bk="back-books">← Back to Books</button></div>` +
+    (d.amounts && p.kind !== 'client' ? `<div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-bk="party-add-bill" data-vendor="${Number(p.id)}">+ Add bill</button>` +
+      `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Vendor credit</button>` +
+      (hasOpenBills ? `<button type="button" class="btn btn-accent btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills (${openBillCount})</button>` : '') + `</div>` : '') +
     `</div>`;
-  const profileBits = [
-    p.phone && `Phone: ${p.phone}`,
-    p.email && `Email: ${p.email}`,
-    p.gst_treatment && `GST treatment: ${String(p.gst_treatment).replace(/_/g, ' ')}`,
-    p.gstin && `GSTIN: ${p.gstin}`,
-    p.pan && `PAN: ${p.pan}`,
-    p.payment_terms_days != null && `Payment terms: ${Number(p.payment_terms_days)} days`,
-    p.default_tds_section && `Default TDS: ${p.default_tds_section}`,
-    p.billing_address && `Address: ${p.billing_address}`,
-    (p.bank_ifsc || p.bank_masked_number) && `Bank: ${[p.bank_ifsc, p.bank_masked_number].filter(Boolean).join(' · ')}`,
-  ].filter(Boolean).map(line => `<p>${esc(line)}</p>`).join('');
+  const metaItems = [
+    ['Type', p.kind],
+    p.trade ? ['Trade', p.trade] : null,
+    p.phone ? ['Phone', p.phone] : null,
+    p.email ? ['Email', p.email] : null,
+    p.gst_treatment ? ['GST treatment', String(p.gst_treatment).replace(/_/g, ' ')] : null,
+    p.gstin ? ['GSTIN', p.gstin] : null,
+    p.pan ? ['PAN', p.pan] : null,
+    p.payment_terms_days != null ? ['Payment terms', `${Number(p.payment_terms_days)} days`] : null,
+    p.default_tds_section ? ['Default TDS', p.default_tds_section] : null,
+    p.billing_address ? ['Address', p.billing_address] : null,
+    (p.bank_ifsc || p.bank_masked_number) ? ['Bank', [p.bank_ifsc, p.bank_masked_number].filter(Boolean).join(' · ')] : null,
+  ].filter(Boolean).map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   return head(p.name, [p.kind, p.trade, p.phone].filter(Boolean).join(' · ')) + backBar +
-    `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div></div><div class="panel-body"><p>${esc(p.kind)}${p.trade ? ' · ' + esc(p.trade) : ''}</p>${profileBits}</div></section>` +
+    `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div></div><div class="panel-body"><dl class="money-meta-grid">${metaItems}</dl></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Projects</div></div><div class="panel-body">${projects ? `<ul>${projects}</ul>` : '<p class="muted">Not on any project you can see.</p>'}</div></section>` +
     (d.amounts ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
-      (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Bill</th><th>Paid</th><th>Owed</th><th>Age</th><th></th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
+      (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Age</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
       '</div></section>' +
-      `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Amount</th><th>Bank</th><th></th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>` : '');
+      `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>` : '');
 }
 
 const BK_VIEWS = {books: ['Books', bkHomeView], party: ['Contact', bkPartyView]};
@@ -551,6 +580,12 @@ document.addEventListener('click', e => {
           reversePayment.disabled = false;
         }
       });
+    return;
+  }
+  if (e.target.closest('[data-bk="close-panel"]')) {
+    state.bk.activePanel = null;
+    state.bk.dueFilterVendor = null;
+    render();
     return;
   }
   if (e.target.closest('[data-bk="back-books"]')) {

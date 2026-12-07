@@ -40,8 +40,8 @@ function trView() {
   const ruleKeys = Array.isArray(rules) ? [...new Set(rules.map(r => r.key).filter(Boolean))].sort() : [];
   const keyDatalist = `<datalist id="trRuleKeys">${ruleKeys.map(k => `<option value="${esc(k)}">`).join('')}</datalist>`;
   const found = state.gk.ui.trFound;
-  const answer = found === undefined ? '' : found === null ? '<p class="muted">No rule applies for that name and date.</p>'
-    : `<p>Applies: <strong>${esc(trValueText(found.value))}</strong> from ${esc(found.effective_from)}${found.scope ? ' for ' + esc(found.scope) : ''}.</p>`;
+  const answer = found === undefined ? '' : found === null ? '<div class="money-result-box"><p class="muted">No rule applies for that name and date.</p></div>'
+    : `<div class="money-result-box"><p>Applies: <strong>${esc(trValueText(found.value))}</strong> from ${esc(found.effective_from)}${found.scope ? ' for ' + esc(found.scope) : ''}.</p></div>`;
   const ask = keyDatalist + gkForm('resolve', gkSelect('Kind', 'kind', TR_KINDS, 'rate') + gkInput('Rule name', 'key', 'required maxlength="60" list="trRuleKeys" placeholder="e.g. gst_design or tds_194c"') +
     gkInput('Date', 'on_date', 'required', 'date', today) + gkInput('For (optional, like vendor:12)', 'scope', 'maxlength="60"'), 'Show what applies') + answer;
   const add = mayChange ? gkPanel('Add a rule', 'Enter a normal percentage or rupee threshold (or use Advanced key=value lines below).',

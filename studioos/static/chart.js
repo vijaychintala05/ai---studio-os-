@@ -59,7 +59,7 @@ function coaNewAccountForm(ch) {
   const parents = '<option value="">None (place under default group)</option>' +
     (ch.accounts || []).filter(a => a.active !== false).sort((a, b) => a.name.localeCompare(b.name))
       .map(a => `<option value="${Number(a.id)}">${esc(a.name)} [${esc(a.account_type_label || a.nature)}]</option>`).join('');
-  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">New account or sub-account</div><div class="panel-sub">Opens an approval ticket. Choose a parent account to nest as a sub-account, or pick Bank / Credit Card / COGS.</div></div></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New account or sub-account</div><div class="panel-sub">Opens an approval ticket. Choose a parent account to nest as a sub-account, or pick Bank / Credit Card / COGS.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="coa-toggle-form">Close</button></div><div class="panel-body">` +
     `<form id="coaNewAccountForm"><div class="g-form">` +
     `<label class="g-field"><span>Account name</span><input name="name" class="form-input" required maxlength="180" placeholder="e.g. HDFC Current Account or Lighting Materials"></label>` +
     `<label class="g-field"><span>Account type</span><select name="account_type" class="form-input" required>${types}</select></label>` +
@@ -68,7 +68,7 @@ function coaNewAccountForm(ch) {
     `<label class="g-field"><span>Masked bank number (if Bank)</span><input name="masked_identifier" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
     `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="300" placeholder="Short note"></label>` +
     `<label class="g-field"><span>Non-postable group?</span><select name="is_group" class="form-input"><option value="false">No (posting account)</option><option value="true">Yes (parent group)</option></select></label>` +
-    `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send for approval</button> <button type="button" class="btn btn-secondary" data-action="coa-toggle-form">Cancel</button></div></form></div></section>`;
+    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-action="coa-toggle-form">Cancel</button></div></form></div></section>`;
 }
 
 function chartView() {
@@ -102,18 +102,18 @@ function chartView() {
   const ideas = c.ideas.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Could be better</div><div class="panel-sub">Found by checking the books. Suggestions only; nothing changes by itself.</div></div></div><div class="panel-body"><ul class="cx-notes">${c.ideas.map(i => `<li>${esc(i.text)}</li>`).join('')}</ul></div></section>` : '';
   const naturePills = [['all', 'All'], ['asset', 'Assets'], ['liability', 'Liabilities'], ['equity', 'Equity'], ['income', 'Income'], ['expense', 'Expense']]
     .map(([k, l]) => `<button type="button" class="sense-filter-pill${(state.coaNature || 'all') === k ? ' active' : ''}" data-action="coa-nature" data-nature="${k}" aria-pressed="${(state.coaNature || 'all') === k}">${esc(l)}</button>`).join('');
-  const toolbar = `<div class="section-gap row-actions">` +
-    (hasFinance() ? `<button type="button" class="btn btn-primary btn-sm" data-action="coa-toggle-form">${state.coaFormOpen ? 'Close new account' : '+ New account / sub-account'}</button> ` : '') +
-    `<label class="checkbox-row"><input type="checkbox" id="coaShowUnused"${state.coaShowAll ? ' checked' : ''}> <span>Show unused accounts</span></label> ` +
-    `<input type="search" id="coaSearch" class="form-input" placeholder="Search by account name, code, or type…" aria-label="Search accounts" value="${esc(state.coaSearch || state.coaFilter || '')}"></div>` +
+  const toolbar = `<div class="money-filter-row section-gap"><div class="money-toolbar-group">` +
+    (hasFinance() ? `<button type="button" class="btn btn-primary btn-sm" data-action="coa-toggle-form" aria-pressed="${Boolean(state.coaFormOpen)}">${state.coaFormOpen ? 'Close new account' : '+ New account / sub-account'}</button>` : '') +
+    `<label class="checkbox-row"><input type="checkbox" id="coaShowUnused"${state.coaShowAll ? ' checked' : ''}> <span>Show unused accounts</span></label></div>` +
+    `<input type="search" id="coaSearch" class="form-input money-search-input" placeholder="Search by account name, code, or type…" aria-label="Search accounts" value="${esc(state.coaSearch || state.coaFilter || '')}"></div>` +
     `<div class="sense-filter-bar section-gap" role="group" aria-label="Filter accounts by category">${naturePills}</div>`;
   const rowsHtml = coaTree(ch) || '<tr><td colspan="5">No matching accounts.</td></tr>';
   return head('Chart of accounts',intro,hasFinance()?'New money entry':'','coa-new-entry') + picker
-    + `<div class="financial-strip"><div class="financial-tile"><div class="label">Income</div><div class="num">${coaMoney(ch.income_paise)}</div></div><div class="financial-tile"><div class="label">Expenses</div><div class="num">${coaMoney(ch.expense_paise)}</div></div><div class="financial-tile"><div class="label">${ch.profit_paise < 0 ? 'Loss so far' : 'Profit so far'}</div><div class="num">${coaMoney(Math.abs(ch.profit_paise))}</div></div><div class="financial-tile"><div class="label">Trial balance</div><div class="num">${ch.balanced ? 'Balanced ✓' : 'Not balanced'}</div><small>Dr ${coaMoney(ch.total_debit_paise)} · Cr ${coaMoney(ch.total_credit_paise)}</small></div></div>`
+    + `<div class="financial-strip"><div class="financial-tile"><div class="label">Income</div><div class="num">${coaMoney(ch.income_paise)}</div></div><div class="financial-tile"><div class="label">Expenses</div><div class="num">${coaMoney(ch.expense_paise)}</div></div><div class="financial-tile"><div class="label">${ch.profit_paise < 0 ? 'Loss so far' : 'Profit so far'}</div><div class="num">${coaMoney(Math.abs(ch.profit_paise))}</div></div><div class="financial-tile"><div class="label">Trial balance</div><div class="num ${ch.balanced ? 'sense-pos' : 'sense-neg'}">${ch.balanced ? 'Balanced ✓' : 'Not balanced'}</div><small>Dr ${coaMoney(ch.total_debit_paise)} · Cr ${coaMoney(ch.total_credit_paise)}</small></div></div>`
     + toolbar
     + (state.coaFormOpen ? coaNewAccountForm(ch) : '')
     + ledger
-    + `<section class="panel"><div class="panel-head"><div><div class="panel-title">Accounts</div><div class="panel-sub">${esc(ch.standard.key.replace(/_/g, ' '))} v${Number(ch.standard.version)} · Tap an account for its ledger.</div></div></div><div class="w-table-wrap"><table class="w-table b-table"><thead><tr><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody id="coaTableBody">${rowsHtml}</tbody></table></div><p class="muted coa-basis">${esc(ch.basis)}</p></section>`
+    + `<section class="panel"><div class="panel-head"><div><div class="panel-title">Accounts</div><div class="panel-sub">${esc(ch.standard.key.replace(/_/g, ' '))} v${Number(ch.standard.version)} · Tap an account for its ledger.</div></div></div><div class="w-table-wrap"><table class="w-table b-table"><thead><tr><th>Account</th><th>Type</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead><tbody id="coaTableBody">${rowsHtml}</tbody></table></div><p class="muted coa-basis">${esc(ch.basis)}</p></section>`
     + entries + ideas
     + (c.standards.some(s => s.state === 'update available') ? `<section class="panel section-gap"><div class="panel-body core-packs">${std}</div></section>` : '');
 }

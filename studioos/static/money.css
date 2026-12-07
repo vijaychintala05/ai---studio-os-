@@ -1,0 +1,228 @@
+/* StudioOS Money Tab — Unified UI/UX, Action Toolbars, Financial Tables & Button Usability.
+   Uses SENSE STUDIOS design tokens (Light, Dark, Sunlight). Zero inline styles (strict CSP). */
+
+/* 1. Money Toolbars & Action Bars */
+.money-toolbar{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:var(--space-3);margin-bottom:var(--space-4)
+}
+.money-toolbar-group{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0
+}
+.money-utility-actions{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)
+}
+.money-action-bar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);
+  padding:var(--space-3) var(--space-4);margin-bottom:var(--space-4);
+  background:var(--card);border:var(--line-width) solid var(--line);border-radius:var(--radius-card)
+}
+.money-action-bar .btn{min-height:38px}
+.money-action-sep{
+  width:1px;height:22px;background:var(--line);margin:0 var(--space-1);flex:none
+}
+
+/* Active toggle button state for inline Money panels */
+.btn.money-btn-active,
+.btn[aria-pressed="true"]{
+  background:var(--action);color:var(--action-ink);border-color:var(--action);font-weight:600
+}
+.btn.money-btn-active:hover,
+.btn[aria-pressed="true"]:hover{opacity:0.92}
+
+/* Grouped company actions in Ledger & setup */
+.money-action-groups{
+  display:grid;gap:var(--space-3);margin-top:var(--space-3)
+}
+.money-action-group{
+  display:grid;gap:var(--space-2);padding-top:var(--space-2);border-top:var(--line-width) solid var(--line)
+}
+.money-action-group:first-child{padding-top:0;border-top:0}
+.money-action-group-label{
+  font-family:var(--font-mono);font-size:10px;letter-spacing:0.16em;text-transform:uppercase;color:var(--muted)
+}
+
+/* 2. Filter Rows & Inline Pickers */
+.money-filter-row{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:var(--space-3);margin-bottom:var(--space-4)
+}
+.money-filter-row .sense-filter-bar{margin-bottom:0}
+.money-search-input{
+  flex:1 1 220px;max-width:340px;min-height:40px
+}
+.money-inline-filter{
+  display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-3);margin-bottom:var(--space-4)
+}
+.money-inline-filter .field,
+.money-inline-filter .g-field{margin:0;min-width:200px;flex:0 1 280px}
+.money-inline-filter .btn{min-height:40px}
+
+/* 3. Responsive Financial Grids & Metadata */
+.money-split-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-5);margin-top:var(--space-4)
+}
+.money-split-col{min-width:0}
+.money-meta-grid{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--space-3);margin:0
+}
+.money-meta-item{
+  background:var(--subtle);border:var(--line-width) solid var(--line);
+  border-radius:var(--radius-control);padding:var(--space-3) var(--space-4)
+}
+.money-meta-item dt{
+  font-family:var(--font-mono);font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:var(--muted)
+}
+.money-meta-item dd{
+  margin:4px 0 0;font-size:14px;font-weight:500;color:var(--ink);overflow-wrap:anywhere
+}
+
+/* 4. Live Totals, Balance & Result Callouts */
+.money-summary-bar,
+.money-total-bar,
+.money-balance-bar,
+.money-result-box{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3);
+  padding:var(--space-3) var(--space-4);margin:var(--space-3) 0;
+  background:var(--subtle);border:var(--line-width) solid var(--line);border-radius:var(--radius-control);
+  font-size:14px;font-variant-numeric:tabular-nums
+}
+.money-total-bar strong,
+.money-summary-bar strong{color:var(--ink);font-weight:600}
+.money-balance-bar.is-balanced{
+  background:var(--ok-bg);border-color:var(--ok);color:var(--ok);font-weight:600
+}
+.money-balance-bar.is-unbalanced{
+  background:var(--warn-bg);border-color:var(--warn-edge);color:var(--warn);font-weight:600
+}
+.money-result-box{
+  display:block;border-left:3px solid var(--sense-amber)
+}
+
+/* 5. Financial Table Enhancements & Row Actions */
+.w-table th.num,
+.data-table th.num,
+.w-table td.num,
+.data-table td.num,
+.b-table th.num,
+.b-table td.b-num{
+  text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap
+}
+.w-table tbody tr.is-selected td,
+.data-table tbody tr.is-selected td{
+  background:var(--sel)
+}
+.w-table tr.money-row-emphasis td,
+.w-table tr.money-row-emphasis th{
+  font-weight:600;border-top:var(--line-width) solid var(--edge);background:var(--subtle)
+}
+.money-row-actions{
+  display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px
+}
+.money-row-actions .btn,
+.money-row-actions .cx-link{
+  white-space:nowrap
+}
+.money-amt-in{color:var(--ok);font-weight:600;font-variant-numeric:tabular-nums}
+.money-amt-out{color:var(--bad);font-weight:600;font-variant-numeric:tabular-nums}
+
+/* 6. Inline Form Panels, Line Cards & Subcards */
+.money-inline-panel{
+  border-color:var(--edge);box-shadow:0 6px 24px -14px rgba(27,28,30,0.16)
+}
+.money-line-card,
+.sales-line{
+  background:var(--subtle);border:var(--line-width) solid var(--line);
+  border-radius:var(--radius-control);padding:var(--space-4);margin-bottom:var(--space-3)
+}
+.sales-line legend{
+  font-family:var(--font-mono);font-size:11px;letter-spacing:0.12em;text-transform:uppercase;
+  color:var(--muted);padding:0 var(--space-2)
+}
+.money-subcard{
+  background:var(--subtle);border:var(--line-width) solid var(--line);
+  border-radius:var(--radius-card);padding:var(--space-4);margin-top:var(--space-4)
+}
+.money-subcard-title{
+  font-family:var(--font-display);font-size:15px;font-weight:600;letter-spacing:0.04em;
+  color:var(--ink);margin:0 0 var(--space-3)
+}
+.money-form-divider{
+  margin-top:var(--space-5);padding-top:var(--space-4);border-top:var(--line-width) solid var(--line)
+}
+.money-form-actions{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin-top:var(--space-4)
+}
+
+/* Bank feed statement cards */
+.bf-line-head{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:var(--space-2);padding-bottom:var(--space-2);margin-bottom:var(--space-2);
+  border-bottom:var(--line-width) solid var(--line)
+}
+.bf-line-meta{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-width:0}
+.bf-line-ref{font-weight:500;color:var(--ink);overflow-wrap:anywhere}
+.bf-choice{
+  display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);
+  padding:var(--space-2) var(--space-3);border-radius:var(--radius-control);
+  background:var(--subtle);cursor:pointer;min-height:40px;margin-bottom:6px;
+  transition:background-color var(--dur-micro) var(--ease-snappy)
+}
+.bf-choice:hover{background:var(--sel)}
+.bf-choice input[type="checkbox"]{width:18px;height:18px;flex:none;cursor:pointer}
+
+/* Ageing tile warning emphasis when overdue > 0 */
+.v-tile.is-alert{border-color:var(--bad);background:var(--bad-bg)}
+.v-tile.is-alert .v-tile-value{color:var(--bad)}
+.v-tile.is-warn{border-color:var(--warn-edge);background:var(--warn-bg)}
+.v-tile.is-warn .v-tile-value{color:var(--warn)}
+.v-tile.is-good{border-color:var(--ok);background:var(--ok-bg)}
+.v-tile.is-good .v-tile-value{color:var(--ok)}
+
+/* Company footer metadata strip */
+.money-foot-row{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:var(--space-2);margin-top:var(--space-4);padding-top:var(--space-3);
+  border-top:var(--line-width) solid var(--line);font-size:13px
+}
+.money-pill-list{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+
+/* 7. Button Usability, Focus & Touch Targets */
+.btn,
+.cx-link,
+.sense-filter-pill,
+.sense-tab{cursor:pointer;touch-action:manipulation}
+.btn:focus-visible,
+.cx-link:focus-visible,
+.icon-btn:focus-visible{
+  outline:2px solid var(--sense-amber);outline-offset:2px
+}
+.btn[disabled],
+.btn[aria-disabled="true"]{
+  opacity:0.48;cursor:not-allowed;transform:none
+}
+.checkbox-row{
+  display:inline-flex;align-items:center;gap:8px;min-height:36px;cursor:pointer;font-size:14px
+}
+.checkbox-row input[type="checkbox"]{width:18px;height:18px;cursor:pointer}
+
+/* 8. Responsive Breakpoints */
+@media (max-width:860px){
+  .money-split-grid{grid-template-columns:1fr}
+  .money-action-sep{display:none}
+}
+@media (max-width:768px){
+  .money-action-bar .btn,
+  .money-toolbar .btn,
+  .money-form-actions .btn,
+  .money-row-actions .btn{min-height:44px}
+  .money-search-input{max-width:100%;flex:1 1 100%}
+  .money-inline-filter .field,
+  .money-inline-filter .g-field{flex:1 1 100%}
+}
+@media (prefers-reduced-motion:reduce){
+  .bf-choice,.btn,.sense-filter-pill{transition:none}
+}
+@media print{
+  .money-action-bar,.money-utility-actions,.money-filter-row,.sense-books-bar{display:none!important}
+}

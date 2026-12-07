@@ -39,7 +39,8 @@ function bfAccounts() {
 /* Money in is a positive signed amount, money out a negative one. */
 function bfAmountHtml(signed) {
   const n = Number(signed || 0);
-  return `<span class="num">${n >= 0 ? 'In ' : 'Out '}${esc(bfRs(n))}</span>`;
+  const cls = n >= 0 ? 'money-amt-in' : 'money-amt-out';
+  return `<span class="num ${cls}">${n >= 0 ? 'In ' : 'Out '}${esc(bfRs(n))}</span>`;
 }
 
 async function bfInit() {
@@ -100,8 +101,8 @@ function bfPickersHtml() {
   return `<section class="panel section-gap"><div class="panel-body"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select id="bfCompany" class="form-input">${companies}</select></label>` +
     `<label class="g-field"><span>Bank account</span><select id="bfBank" class="form-input">${banks || '<option value="">No bank account registered</option>'}</select></label>` +
-    `</div><div class="sense-filter-bar section-gap" role="tablist">${tabs}</div><div><button type="button" class="btn btn-secondary btn-sm" data-bf="refresh">Refresh</button>` +
-    ` <button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Import statement (CSV)</button></div></div></section>`;
+    `</div><div class="money-toolbar section-gap"><div class="sense-filter-bar" role="tablist">${tabs}</div><div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="refresh">Refresh</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import" aria-pressed="${Boolean(state.bf.importOpen)}">Import statement (CSV)</button></div></div></div></section>`;
 }
 
 function bfImportHtml() {
@@ -123,15 +124,15 @@ function bfImportHtml() {
         '</select></label>'
       ).join('') + '</div>' + sampleHtml + '</fieldset>'
     : '';
-  return `<section class="panel section-gap"><div class="panel-head"><div><h2>Import a bank statement</h2>` +
-    `<p class="muted">Choose the CSV from your bank and the statement file kept in Documents as proof. ` +
-    `The rows become one change request; nothing is added to the books until it is approved.</p></div></div>` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><h2 class="panel-title">Import a bank statement</h2>` +
+    `<p class="panel-sub">Choose the CSV from your bank and the statement file kept in Documents as proof. ` +
+    `The rows become one change request; nothing is added to the books until it is approved.</p></div><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Close</button></div>` +
     `<div class="panel-body"><div class="g-form">` +
     `<label class="g-field"><span>Statement CSV</span>` +
     `<input type="file" id="bfCsvFile" class="form-input" accept=".csv,text/csv"></label>` +
     `<label class="g-field"><span>Proof document (bank statement PDF, CSV or XLSX)</span>` +
     `<select id="bfEvidence" class="form-input">${docOpts || '<option value="">No statement file in Documents yet</option>'}</select></label>` +
-    `</div>${preview}<div class="section-gap"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${csv && bfColumnsReady(csv.columns) && docOpts ? '' : ' disabled'}>Draft import for approval</button></div>` +
+    `</div>${preview}<div class="money-form-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="import"${csv && bfColumnsReady(csv.columns) && docOpts ? '' : ' disabled'}>Draft import for approval</button><button type="button" class="btn btn-secondary btn-sm" data-bf="toggle-import">Cancel</button></div>` +
     `</div></section>`;
 }
 
@@ -174,7 +175,7 @@ function bfRuleFormHtml(line) {
     `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" required>${accounts}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="300"></label>` +
     `<p class="muted">A rule only suggests. It never adds or matches anything by itself.</p>` +
-    `<div><button type="submit" class="btn btn-primary btn-sm">Draft rule for approval</button> ` +
+    `<div class="money-form-actions"><button type="submit" class="btn btn-primary btn-sm">Draft rule for approval</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-bf="rule-cancel">Cancel</button></div></form>`;
 }
 
@@ -194,19 +195,19 @@ function bfFeedHtml() {
     const rule = line.rule_suggestion;
     const account = rule && bfAccounts().find(a => a.id === rule.suggested_account_id);
     return `<li class="panel section-gap"><div class="panel-body">` +
-      `<div><strong>${esc(line.booking_date)}</strong> · ${esc(line.statement_reference)} · ${bfAmountHtml(line.signed_amount_paise)}</div>` +
+      `<div class="bf-line-head"><div class="bf-line-meta"><span class="code-mono">${esc(line.booking_date)}</span><span class="bf-line-ref">${esc(line.statement_reference)}</span></div>${bfAmountHtml(line.signed_amount_paise)}</div>` +
       (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}.</p>` : '') +
       (suggestions.length
         ? `<ul class="bf-list">${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
       (state.bf.ruleFor === line.id ? bfRuleFormHtml(line)
-        : `<div class="row-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
-          (Number(line.signed_amount_paise) < 0 ? ` <button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>` : '') +
+        : `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
+          (Number(line.signed_amount_paise) < 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>` : '') +
           `</div>`) +
       `</div></li>`;
   }).join('');
-  return `<div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-bf="match"${count ? '' : ' disabled'}>` +
-    `Draft ${count} match${count === 1 ? '' : 'es'} for approval</button> <span class="muted">Tick one book entry per statement line.</span></div>` +
+  return `<div class="money-summary-bar"><div><strong>${lines.length} line${lines.length === 1 ? '' : 's'} to match</strong> <span class="muted">· Tick one book entry per statement line.</span></div><button type="button" class="btn btn-primary btn-sm" data-bf="match"${count ? '' : ' disabled'}>` +
+    `Draft ${count} match${count === 1 ? '' : 'es'} for approval</button></div>` +
     `<ul class="bf-list">${rows}</ul>`;
 }
 
@@ -215,10 +216,10 @@ function bfMatchedHtml() {
   if (!m) return '<div class="loading">Loading…</div>';
   const undone = new Set((state.bf.feed?.reconciliations || []).filter(r => r.unreconciled).map(r => r.id));
   if (!m.matches.length) return '<p class="muted">Nothing is matched for this bank yet.</p>';
-  const rows = m.matches.map(r => `<tr><td>${esc(r.statement_reference)}</td><td>${bfAmountHtml(r.signed_amount_paise)}</td>` +
+  const rows = m.matches.map(r => `<tr><td>${esc(r.statement_reference)}</td><td class="num">${bfAmountHtml(r.signed_amount_paise)}</td>` +
     `<td>Book entry #${Number(r.journal_id)}</td><td>${undone.has(r.id) ? pill('Un-matched', 'warn')
       : `<button type="button" class="btn btn-secondary btn-sm" data-bf="unmatch" data-id="${Number(r.id)}">Un-match</button>`}</td></tr>`).join('');
-  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Statement line</th><th>Amount</th><th>Matched to</th><th></th></tr></thead>` +
+  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Statement line</th><th class="num">Amount</th><th>Matched to</th><th>Actions</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (m.has_more ? `<p class="muted">Showing the first ${m.matches.length} of ${Number(m.total)}.</p>` : '');
 }
 
@@ -226,9 +227,9 @@ function bfStatementHtml() {
   const s = state.bf.statement;
   if (!s) return '<div class="loading">Loading…</div>';
   if (!s.lines.length) return '<p class="muted">No statement lines yet. Use “Import statement (CSV)”.</p>';
-  const rows = s.lines.map(l => `<tr><td>${esc(l.booking_date)}</td><td>${esc(l.statement_reference)}</td><td>${bfAmountHtml(l.signed_amount_paise)}</td>` +
+  const rows = s.lines.map(l => `<tr><td>${esc(l.booking_date)}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
     `<td>${l.matched_journal_id ? 'Book entry #' + Number(l.matched_journal_id) : pill('To match', 'warn')}</td></tr>`).join('');
-  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th>Amount</th><th>Match</th></tr></thead>` +
+  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th class="num">Amount</th><th>Match</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (s.has_more ? `<p class="muted">Showing the first ${s.lines.length} of ${Number(s.total)}.</p>` : '');
 }
 
@@ -239,7 +240,7 @@ function bfBookHtml() {
   const rows = b.movements.map(m => `<tr><td>Book entry #${Number(m.journal_id)}</td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
     `<td class="num">${esc(bfRs(m.amount_paise))}</td><td>${m.bank_reconciled ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td></tr>`).join('');
   return `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Balance in the books</div><div class="sense-kpi-val">${net < 0 ? '−' : ''}${esc(bfRs(net))}</div></div></div>` +
-    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Entry</th><th>Direction</th><th>Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Entry</th><th>Direction</th><th class="num">Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : '<p class="muted">No book entries on this bank account yet.</p>');
 }
 
@@ -251,10 +252,10 @@ function bfBrsHtml() {
   const lines = [['Balance in the books', r.book_balance_paise], ['Balance on the statement', r.statement_balance_paise],
     ['Deposits not yet cleared', r.uncleared_deposits_paise], ['Payments not yet cleared', r.uncleared_payments_paise],
     ['Bank credits not in the books', r.unrecorded_bank_credits_paise], ['Bank debits not in the books', r.unrecorded_bank_debits_paise],
-    ['Adjusted book balance', r.adjusted_book_balance_paise], ['Adjusted bank balance', r.adjusted_bank_balance_paise]];
-  return `<p>As of ${esc(r.as_of || 'today')} · ${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</p>` +
+    ['Adjusted book balance', r.adjusted_book_balance_paise, true], ['Adjusted bank balance', r.adjusted_bank_balance_paise, true]];
+  return `<div class="money-summary-bar"><span>As of <strong>${esc(r.as_of || 'today')}</strong></span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
     `<div class="sense-kpi-grid">${kpi('Difference', r.difference_paise)}</div>` +
-    `<div class="w-table-wrap"><table class="w-table"><tbody>${lines.map(([label, value]) => `<tr><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>`;
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Amount</th></tr></thead><tbody>${lines.map(([label, value, emph]) => `<tr${emph ? ' class="money-row-emphasis"' : ''}><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function bfView() {
