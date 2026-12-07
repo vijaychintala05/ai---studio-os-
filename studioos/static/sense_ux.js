@@ -593,15 +593,15 @@ if (typeof tickets === 'function') {
     });
     const activeId = state.ticketDetail?.id;
     const filters = `<div class="sense-filter-bar" role="tablist" aria-label="Filter change requests">` +
-      [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Approved'], ['rejected', 'Rejected / Undone']].map(([k, l]) =>
+      [['all', 'All'], ['pending', `Waiting (${state.workQueue?.waiting_tickets || 0})`], ['approved', 'Saved'], ['rejected', 'Rejected / Undone']].map(([k, l]) =>
         `<button type="button" class="sense-filter-pill${filter === k ? ' active' : ''}" data-sense-tfilter="${k}">${esc(l)}</button>`
       ).join('') + `</div>`;
     const queue = filtered.length
       ? filtered.map(t => {
           const status = t.review_status || t.status;
-          const tone = status === 'committed' ? 'good' : ['rejected', 'reversed'].includes(status) ? 'critical' : 'warn';
+          const tone = ticketTone(status);
           return `<button type="button" class="sense-queue-item${activeId === t.id ? ' active' : ''}" data-action="open-ticket" data-id="${t.id}">` +
-            `<div class="sense-queue-top"><span class="sense-queue-title">Change request #${t.id}</span>${pill(statusWords(status), tone)}</div>` +
+            `<div class="sense-queue-top"><span class="sense-queue-title">Change request #${t.id}</span>${pill(ticketStatusWords(status), tone)}</div>` +
             `<div class="sense-queue-meta">${esc(changeRequestSummary(t.summary))}</div>` +
             `<div class="sense-queue-meta">${t.items.length} item(s) · ${esc(time(t.created_at))}</div></button>`;
         }).join('')

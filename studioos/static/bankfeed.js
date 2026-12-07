@@ -54,6 +54,7 @@ async function bfInit() {
     if (!state.bf.bankId && bfBanks().length) state.bf.bankId = bfBanks()[0].id;
     await bfLoadTab();
   } catch (err) {
+    state.bf.home = {companies: [], loadError: err.message};
     notify(err.message, true);
   } finally {
     state.bf.loading = false;
@@ -78,7 +79,11 @@ async function bfLoadTab() {
   if (gen !== state.bf.gen) return;
   state.bf[tab] = result;
   // The matched list needs to know which matches were later un-matched; that comes with the feed.
-  if (tab === 'matched' && !state.bf.feed) state.bf.feed = await api(`/api/books/bank-feed/${Number(bankId)}`);
+  if (tab === 'matched' && !state.bf.feed) {
+    const feedRes = await api(`/api/books/bank-feed/${Number(bankId)}`);
+    if (gen !== state.bf.gen) return;
+    state.bf.feed = feedRes;
+  }
 }
 
 function bfReset() {

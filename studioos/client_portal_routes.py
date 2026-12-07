@@ -153,10 +153,13 @@ def request_code(v: CodeRequestIn, request: Request):
                                                      ClientLoginCode.used_at.is_(None)).values(used_at=now()))
             db.add(ClientLoginCode(contact_id=contact.id, code_hash=_code_hash(contact.id, code),
                                    expires_at=now() + timedelta(minutes=CODE_MINUTES)))
+            db.commit()
             if not send_code(contact, via, code):
                 add_audit(db, 'portal_code_not_sent', 'client_contact', contact.id,
                           'A sign-in code was made but no sending service is set up', actor='portal')
-        db.commit()
+                db.commit()
+        else:
+            db.commit()
     return SAME_ANSWER   # identical whether or not the person exists
 
 
@@ -180,7 +183,7 @@ def verify_code(v: CodeVerifyIn, request: Request, response: Response):
         if contact:
             row = db.scalar(select(ClientLoginCode).where(
                 ClientLoginCode.contact_id == contact.id, ClientLoginCode.used_at.is_(None)
-            ).order_by(ClientLoginCode.id.desc()).limit(1))
+            ).order_by(ClientLoginCode.id.desc()).limit(1).with_for_update())
         code = re.sub(r'\D', '', v.code or '')
         ok = False
         if row and _naive(row.expires_at) > _naive(now()) and row.wrong_tries < WRONG_TRIES:
@@ -195,16 +198,18 @@ def verify_code(v: CodeVerifyIn, request: Request, response: Response):
             raise bad
         row.used_at = now()
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        session_hours = _limit('STUDIOOS_PORTAL_SESSION_HOURS', 8)
         db.add(ClientSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), contact_id=contact.id,
                              project_id=portal.project_id, csrf_hash=hashlib.sha256(csrf.encode()).hexdigest(),
-                             expires_at=now() + timedelta(hours=_limit('STUDIOOS_PORTAL_SESSION_HOURS', 8))))
+                             expires_at=now() + timedelta(hours=session_hours)))
         add_audit(db, 'portal_sign_in', 'client_contact', contact.id, f'{contact.name} signed in to the client portal', actor=f'client:{contact.id}')
         db.commit()
         name = contact.name
     secure = _cookie_flags()
+    max_age = session_hours * 3600
     # No Domain attribute: the browser keeps these for this one project address only.
-    response.set_cookie('studioos_portal', token, httponly=True, secure=secure, samesite='strict', max_age=28800, path='/')
-    response.set_cookie('studioos_portal_csrf', csrf, httponly=False, secure=secure, samesite='strict', max_age=28800, path='/')
+    response.set_cookie('studioos_portal', token, httponly=True, secure=secure, samesite='strict', max_age=max_age, path='/')
+    response.set_cookie('studioos_portal_csrf', csrf, httponly=False, secure=secure, samesite='strict', max_age=max_age, path='/')
     return {'name': name}
 
 

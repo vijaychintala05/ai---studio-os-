@@ -35,6 +35,7 @@ body{background:var(--page);color:var(--ink);font-family:var(--font);-webkit-fon
 /* Login architectural canvas */
 .auth-layer{background-color:var(--page);background-image:repeating-linear-gradient(0deg,rgba(215,146,60,0.12) 0px,rgba(215,146,60,0.12) 1px,transparent 1px,transparent 24px)}
 .auth-card{background:var(--card);border:var(--line-width) solid var(--line);padding:var(--space-7)}
+.auth-card h1{line-height:1.2}
 .auth-art{background-color:var(--action);background-image:radial-gradient(rgba(132,161,156,0.28) 1.5px,transparent 1.5px);background-size:18px 18px;color:var(--action-ink)}
 .auth-art-kicker{font-family:var(--font-mono);letter-spacing:0.20em;color:var(--ok)}
 .auth-art-title{font-family:var(--font-display);font-weight:300;letter-spacing:0.04em}

@@ -61,8 +61,13 @@ def _reversed(journal_id):
 
 
 def _matched(journal_id=FinanceSupplierPayment.journal_id):
+    from .db import FinanceBankUnreconcile
+    unmatched = select(FinanceBankUnreconcile.id).where(
+        FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
+    ).exists()
     return select(FinanceBankReconciliation.id).where(
-        FinanceBankReconciliation.journal_id == journal_id
+        FinanceBankReconciliation.journal_id == journal_id,
+        ~unmatched,
     ).exists()
 
 
@@ -464,11 +469,13 @@ def pay_selected_bills(v: PaySelectedIn, user: User = Depends(permit(*FINANCE_WR
                 bill = db.get(FinanceSupplierBill, ln.bill_id)
             if bill is None or bill.entity_id != v.entity_id:
                 raise ValueError(f'Selected bill #{ln.bill_id} does not belong to this company.')
+            base_ref = v.payment_reference.strip()
+            item_ref = f'{base_ref}-{idx}' if len(v.items) > 1 and ln.kind != 'direct_bill' else base_ref
             item_data = {
                 'bill_id': ln.bill_id,
                 'paid_through_id': v.paid_through_id,
                 'amount_paise': ln.amount_paise,
-                'payment_reference': v.payment_reference.strip(),
+                'payment_reference': item_ref,
                 'payment_date': v.payment_date,
                 'idempotency_key': f'{base_key}:{ln.kind}:{ln.bill_id}:{idx}',
             }

@@ -2,7 +2,7 @@
 /* Books -> Month-end checklist (owner, Managers, Accounts): what to look at before a month is closed. Read-only: every line says
    what was found and opens the screen where it is handled. Closing a month stays a separate approved step. Loaded after gapkit.js. */
 
-function meMonth() { return state.gk.ui.meMonth || new Date().toISOString().slice(0, 7); }
+function meMonth() { return state.gk.ui.meMonth || (typeof localMonthIso === 'function' ? localMonthIso() : new Date().toISOString().slice(0, 7)); }
 
 function meView() {
   const title = 'Month-end checklist';

@@ -26,11 +26,11 @@ function twMyPanels() {
   const tasks = twTasks();
   const add = gkForm('add', gkSelect('Task', 'task_id', [['', 'A general activity instead'], ...tasks.map(t => [t.id, t.title])], '') +
     gkInput('General activity (if no task)', 'activity', 'maxlength="80"') + gkInput('Date', 'work_date', 'required', 'date') +
-    gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"') + gkInput('Note (optional)', 'note', 'maxlength="1000"'), 'Draft time entry');
+    gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"') + gkInput('Note (optional)', 'note', 'maxlength="1000"'), 'Save time entry');
   let list = gkWait(mine);
   if (Array.isArray(mine)) {
     list = gkTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft').map(e => [esc(e.work_date),
-      e.task_id ? `Task ${Number(e.task_id)}` : esc(e.activity), esc(twMins(e.minutes)), twStatus(e.status),
+      e.task_id ? `Task ${Number(e.task_id)}` : esc(e.activity), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">Sent back: ${esc(e.decision_reason)}</small>` : ''),
       `${gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`)} ${gkButton('edit', 'Change time', `data-id="${Number(e.id)}"`)}`]),
     'Nothing is waiting to be submitted.');
   }
@@ -115,7 +115,7 @@ function twSheetsView() {
 async function twDecide(kind, id, question) {
   const data = {entry_id: Number(id)};
   if (question) {
-    const reason = await askText(question, '', 'Draft for approval');
+    const reason = await askText(question, '', 'Save');
     if (!reason || !String(reason).trim()) return;
     data.reason = String(reason).trim();
   }

@@ -76,8 +76,10 @@ def test_approved_time_is_frozen_and_goes_back_only_with_a_reason():
     assert review(entry_status='approved', action='send_back', reason='Hours were wrong') == 'draft'
     with pytest.raises(ValueError, match='reason'):
         review(entry_status='approved', action='send_back', reason='')
-    with pytest.raises(ValueError, match='Only approved'):
-        review(entry_status='submitted', action='send_back', reason='Hours were wrong')
+    # F15: a manager can send a submitted entry back for correction, not only reopen approved time.
+    assert review(entry_status='submitted', action='send_back', reason='Hours were wrong') == 'draft'
+    with pytest.raises(ValueError, match='Only submitted or approved'):
+        review(entry_status='draft', action='send_back', reason='Hours were wrong')
 
 
 def test_rate_in_force_keeps_history_and_cost_rounds_half_up():

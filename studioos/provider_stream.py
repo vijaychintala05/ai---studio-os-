@@ -132,7 +132,12 @@ async def read_stream(provider, url, headers, body, preview):
                     if payload == '[DONE]':
                         completed = provider in ('groq', 'openai')
                         break
-                    event = json.loads(payload)
+                    try:
+                        event = json.loads(payload)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
                     if event.get('error') or event.get('type') == 'error':
                         raise ProviderStreamError(_error_code(event))
                     text, terminal = _chunk(provider, event, usage)

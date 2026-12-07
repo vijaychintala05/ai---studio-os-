@@ -400,8 +400,12 @@ def correction_details(db, data, actor):
         raise ValueError('Enter a different amount or note for the corrected expense.')
     replacement = {key: getattr(original, key) for key in (
         'date', 'vendor_id', 'no_vendor_name', 'category_id', 'paid_through_id', 'expense_account_id',
-        'project_id', 'receipt_id', 'note',
-    )}
+        'project_id', 'receipt_id', 'note', 'tax_mode', 'place_of_supply', 'billable',
+        'customer_id', 'markup_bps', 'reference_number',
+    ) if hasattr(original, key) and getattr(original, key) is not None}
+    paid_acct = db.get(GLAccount, original.paid_through_id) if original.paid_through_id else None
+    if paid_acct is not None and paid_acct.kind in ('payable', 'liability'):
+        replacement['personal_payment'] = True
     replacement.update(no_vendor=original.vendor_id is None, amount_paise=data['amount_paise'], note=note,
                        request_key=f"correct-expense:{original.id}:{data['amount_paise']}")
     validate(db, replacement, actor)

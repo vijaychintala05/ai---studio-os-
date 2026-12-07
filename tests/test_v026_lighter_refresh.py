@@ -37,4 +37,4 @@ def test_setup_screen_still_asks_for_nothing_else():
 
 
 def test_switching_to_such_a_screen_triggers_a_load():
-    assert "if(VIEW_DATA[v]&&state.user)refresh();" in JS
+    assert "if(VIEW_DATA[v]&&state.user)return refresh();" in JS

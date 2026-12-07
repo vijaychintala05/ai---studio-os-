@@ -131,15 +131,17 @@ def _check_prompt(request, role, message):
     payload = json.loads(request.data)
     prompt = '\n'.join(part['content'] for part in payload['messages'] if isinstance(part.get('content'), str))
     system = payload.get('system', '')
-    if isinstance(system, str):
-        prompt += '\n' + system
-    elif isinstance(system, list):
-        prompt += '\n' + '\n'.join(part.get('text', '') for part in system if isinstance(part, dict))
+    if isinstance(system, list):
+        system = '\n'.join(part.get('text', '') for part in system if isinstance(part, dict))
+    prompt += '\n' + system
+    # Claude sends instructions in `system`; Groq sends them as a system-role message.
+    instructions = '\n'.join([system] + [part['content'] for part in payload['messages']
+                                          if part.get('role') == 'system' and isinstance(part.get('content'), str)])
     if any(name in prompt for name in CLIENTS):
         raise AssertionError('a fictional client name reached the provider')
     if '7,50,000' in prompt or '750000' in prompt:
         raise AssertionError('an unmasked fictional budget reached the provider')
-    if role not in ALL_PROJECTS_ROLES and (HIDDEN_TASK in prompt or HIDDEN in payload['messages'][0]['content']):
+    if role not in ALL_PROJECTS_ROLES and (HIDDEN_TASK in prompt or HIDDEN in instructions):
         raise AssertionError('a restricted record reached the provider')
     if role not in ALL_PROJECTS_ROLES and HIDDEN not in message and HIDDEN in prompt:
         raise AssertionError('a restricted project reached the provider')

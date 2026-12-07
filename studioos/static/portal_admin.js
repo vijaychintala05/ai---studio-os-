@@ -238,6 +238,8 @@ async function paDrafted(r) {
 }
 
 async function paSubmit(form) {
+  if (state.pa.busy) return;
+  state.pa.busy = true;
   const f = new FormData(form), kind = form.dataset.paForm, id = Number(form.dataset.id || 0), pid = state.pa.pid, g = k => String(f.get(k) || '').trim();
   const blank = v => (v === '' ? null : Number(v));
   try {
@@ -267,7 +269,11 @@ async function paSubmit(form) {
     } else if (kind === 'contact-add') {
       await paPost(`/api/portal/${pid}/contacts`, {name: g('name'), phone: g('phone'), email: g('email')}); notify('Person added.'); await paReload();
     }
-  } catch (e) { notify(e.message, true); }
+  } catch (e) {
+    notify(e.message, true);
+  } finally {
+    state.pa.busy = false;
+  }
 }
 
 document.addEventListener('submit', e => {
