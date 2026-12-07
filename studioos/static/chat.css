@@ -1,0 +1,1019 @@
+/* StudioOS AI Chat — Architectural Polish & Accessibility Layer
+   Loaded after styles.css and theme.css. Uses SENSE STUDIOS semantic tokens
+   for full Light (Warm Alabaster), Dark (Obsidian Slate), and Sunlight (High Contrast) parity.
+   Zero inline styles (strict CSP). */
+
+/* 1. Shell & Top Bar */
+.cx {
+  background: var(--page);
+  color: var(--ink);
+  contain: layout style;
+}
+
+.cx-bar {
+  position: relative;
+  z-index: 5;
+  gap: var(--space-2);
+  padding: 10px var(--space-4);
+  padding-top: calc(10px + env(safe-area-inset-top));
+  background: var(--card);
+  border-bottom: var(--line-width) solid var(--line);
+}
+
+.cx-bar .cx-bar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+  padding: 0 var(--space-2);
+}
+
+.cx-icon-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: var(--line-width) solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+  justify-content: center;
+  touch-action: manipulation;
+  transition: background-color var(--dur-micro) var(--ease-snappy),
+              border-color var(--dur-micro) var(--ease-snappy),
+              transform 120ms var(--ease-snappy);
+}
+
+.cx-icon-btn:hover:not(:disabled) {
+  background: var(--subtle);
+  border-color: var(--edge);
+}
+
+.cx-icon-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.cx-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cx-icon-btn .icon {
+  flex: none;
+}
+
+/* Scope & Alerts Bars */
+.cx-scope-bar {
+  padding: 8px var(--space-4);
+  background: var(--sel);
+  border-bottom: var(--line-width) solid var(--line);
+  font-size: var(--fs-caption);
+}
+
+.cx-alerts {
+  border-bottom: var(--line-width) solid var(--line);
+  background: var(--card);
+  max-width: none;
+  width: 100%;
+  padding: 4px var(--space-4);
+}
+
+.cx-alerts > .cx-link,
+.cx-alerts > .cx-alert-list {
+  max-width: 680px;
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.cx-alerts > .cx-alert-list {
+  display: grid;
+  padding-bottom: var(--space-3);
+}
+
+/* 2. Scroll Area (Focus Not Obscured + Comfortable Reading Rhythm) */
+.cx-scroll {
+  padding: var(--space-6) var(--space-4) var(--space-8);
+  scroll-padding-top: var(--space-6);
+  scroll-padding-bottom: 112px;
+  overscroll-behavior-y: contain;
+}
+
+/* 3. Welcome / Empty State */
+.cx-welcome {
+  padding: clamp(28px, 6vh, 64px) var(--space-2) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.cx-mark {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  border: var(--line-width) solid var(--line);
+  box-shadow: 0 4px 16px rgba(27, 28, 30, 0.06);
+}
+
+.cx-mark .cx-five {
+  gap: 3px;
+}
+
+.cx-five {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.cx-five i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--kind-design);
+}
+
+.cx-five i:nth-child(2) { background: var(--kind-material); }
+.cx-five i:nth-child(3) { background: var(--kind-money); }
+.cx-five i:nth-child(4) { background: var(--kind-site); }
+.cx-five i:nth-child(5) { background: var(--kind-task); }
+
+.cx-msg.thinking .cx-five i { animation: cx-turn 1.2s infinite; }
+.cx-msg.thinking .cx-five i:nth-child(2) { animation-delay: 0.15s; }
+.cx-msg.thinking .cx-five i:nth-child(3) { animation-delay: 0.3s; }
+.cx-msg.thinking .cx-five i:nth-child(4) { animation-delay: 0.45s; }
+.cx-msg.thinking .cx-five i:nth-child(5) { animation-delay: 0.6s; }
+@keyframes cx-turn { 0%, 60%, 100% { opacity: 0.35; } 30% { opacity: 1; } }
+
+.cx-mark .cx-five i {
+  width: 6px;
+  height: 6px;
+}
+
+.cx-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--sel);
+  border: var(--line-width) solid var(--line);
+  color: var(--link);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.cx-welcome h2 {
+  font-family: var(--font-display);
+  font-size: clamp(22px, 3vw, 28px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin: 0 0 var(--space-2);
+  text-wrap: balance;
+}
+
+.cx-welcome p {
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  max-width: 48ch;
+  color: var(--muted);
+  margin: 0 auto var(--space-6);
+}
+
+/* Structured Quick-Start Cards */
+.cx-chips.cx-three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.cx .cx-chip.cx-sample-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  min-height: 92px;
+  border-radius: var(--radius-card);
+  border: var(--line-width) solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  touch-action: manipulation;
+  transition: border-color var(--dur-micro) var(--ease-snappy),
+              background-color var(--dur-micro) var(--ease-snappy),
+              transform var(--dur-micro) var(--ease-arch),
+              box-shadow var(--dur-micro) var(--ease-arch);
+}
+
+.cx .cx-chip.cx-sample-card:hover {
+  border-color: var(--edge);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(27, 28, 30, 0.07);
+}
+
+.cx .cx-chip.cx-sample-card:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.cx-chip-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-control);
+  background: var(--sel);
+  color: var(--link);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.cx-chip-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cx-chip-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.cx-chip-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* Generic Chips & Follow-up Chips */
+.cx .cx-chip {
+  min-height: 40px;
+  touch-action: manipulation;
+  transition: border-color var(--dur-micro) var(--ease-snappy),
+              background-color var(--dur-micro) var(--ease-snappy),
+              transform 120ms var(--ease-snappy);
+}
+
+.cx .cx-chip:hover {
+  border-color: var(--edge);
+  background: var(--subtle);
+}
+
+.cx .cx-chip:active {
+  transform: scale(0.98);
+}
+
+/* Today / Needs Attention List on Welcome */
+.cx-today-wrap {
+  width: 100%;
+  margin: 0 0 var(--space-5);
+  text-align: left;
+}
+
+.cx-today-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.cx-today-label {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.cx-today {
+  margin: 0;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.cx-today li {
+  border-bottom: var(--line-width) solid var(--line);
+}
+
+.cx-today li:last-child {
+  border-bottom: 0;
+}
+
+.cx-today button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  touch-action: manipulation;
+  transition: background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-today button:hover {
+  background: var(--subtle);
+}
+
+.cx-today-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cx-today-main > span {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.cx-today-chev {
+  color: var(--muted);
+  flex: none;
+  display: inline-flex;
+}
+
+.cx-reminder {
+  max-width: 100%;
+  border-radius: var(--radius-card);
+  padding: 12px 14px;
+  min-height: 48px;
+  touch-action: manipulation;
+  transition: border-color var(--dur-micro) var(--ease-snappy),
+              background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-reminder-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* 4. Message Thread & Editorial Typography */
+.cx-msg {
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.cx-me-wrap {
+  max-width: min(82%, 520px);
+}
+
+.cx-bubble {
+  padding: 11px 16px;
+  border-radius: 18px 18px 4px 18px;
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 8px rgba(27, 28, 30, 0.08);
+}
+
+.cx-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 9px;
+  border-radius: var(--radius-chip);
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 12.5px;
+  opacity: 0.96;
+}
+
+.cx-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-control);
+  background: var(--card);
+  border: var(--line-width) solid var(--line);
+  margin-top: 2px;
+}
+
+.cx-ai-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.cx-text {
+  font-size: var(--fs-body);
+  line-height: 1.65;
+  color: var(--ink);
+  max-width: 65ch;
+  overflow-wrap: anywhere;
+}
+
+.cx-text p {
+  margin: 0 0 10px;
+}
+
+.cx-text p:last-child {
+  margin-bottom: 0;
+}
+
+.cx-text ul,
+.cx-text ol {
+  margin: 6px 0 10px;
+  padding-left: 22px;
+}
+
+.cx-text li {
+  margin-bottom: 5px;
+}
+
+.cx-h {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  margin: 14px 0 6px;
+  color: var(--ink);
+}
+
+.cx-code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 2px 6px;
+  border: var(--line-width) solid var(--line);
+}
+
+.cx-table-wrap {
+  margin: 10px 0 12px;
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+
+.cx-table th,
+.cx-table td {
+  padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-table tbody tr:hover td {
+  background: var(--subtle);
+}
+
+/* Message Action Bar */
+.cx-meta {
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cx-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: var(--line-width) solid transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  touch-action: manipulation;
+  transition: background-color var(--dur-micro) var(--ease-snappy),
+              color var(--dur-micro) var(--ease-snappy),
+              border-color var(--dur-micro) var(--ease-snappy),
+              opacity var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-copy-btn:hover {
+  background: var(--subtle);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.cx-copy-btn[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--link);
+  border-color: var(--edge);
+}
+
+.cx-rate-btn {
+  padding: 0 8px;
+}
+
+/* Thinking Indicator */
+.cx-thinking-row {
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  border: var(--line-width) solid var(--line);
+}
+
+.cx-thinking-label {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Follow-up & Choice Chips */
+.cx-choice {
+  min-height: 44px;
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
+  border: var(--line-width) solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  touch-action: manipulation;
+  transition: background-color var(--dur-micro) var(--ease-snappy),
+              border-color var(--dur-micro) var(--ease-snappy),
+              transform 120ms var(--ease-snappy);
+}
+
+.cx-choice:hover:not(:disabled) {
+  background: var(--sel);
+  border-color: var(--action);
+}
+
+.cx-choice:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* 5. Draft / Approval Voucher Card */
+.cx-card {
+  border-radius: 12px;
+  padding: 18px 20px;
+  margin-top: var(--space-3);
+  border: var(--line-width) solid var(--line);
+  border-left: 4px solid var(--kind-material);
+  background: var(--card);
+  transition: box-shadow var(--dur-micro) var(--ease-arch);
+}
+
+.cx-card.is-draft {
+  box-shadow: 0 10px 28px rgba(27, 28, 30, 0.10);
+}
+
+.cx-card-head {
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: var(--line-width) solid var(--line);
+}
+
+.cx-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--subtle);
+  color: var(--muted);
+}
+
+.cx-state.draft {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.cx-state.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.cx-card .cx-field {
+  min-height: 44px;
+  padding: 9px 8px;
+  border-radius: var(--radius-chip);
+  transition: background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-card .cx-field:not(:disabled):hover {
+  background: var(--subtle);
+}
+
+.cx-card .cx-field.m-missing {
+  padding: 10px 12px;
+  margin: 4px 0;
+  border-radius: var(--radius-control);
+}
+
+/* Structured Accounting / Procedure Draft Sections */
+.cx-journal {
+  width: 100%;
+  border-collapse: collapse;
+  margin: var(--space-3) 0;
+  font-size: 13px;
+  border: var(--line-width) solid var(--line);
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.cx-journal caption {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.cx-journal td {
+  padding: 7px 10px;
+  border-bottom: var(--line-width) solid var(--line);
+}
+
+.cx-journal tr:last-child td {
+  border-bottom: 0;
+}
+
+.cx-j-side {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--muted);
+  width: 48px;
+}
+
+.cx-j-amt {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cx-steps,
+.cx-notes {
+  margin: var(--space-2) 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.cx-why {
+  margin-top: var(--space-2);
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background: var(--subtle);
+  font-size: 12.5px;
+  color: var(--muted);
+  display: grid;
+  gap: 4px;
+}
+
+.cx-actions {
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--line-width) solid var(--line);
+}
+
+.cx-actions .btn {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+/* 6. Floating Jump-to-Latest Pill (Anchored above composer — zero overlap, zero CLS) */
+.cx-jump {
+  position: absolute;
+  left: 50%;
+  right: auto;
+  bottom: calc(100% + 12px);
+  width: auto;
+  max-width: none;
+  transform: translateX(-50%);
+  margin: 0;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  border: var(--line-width) solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(27, 28, 30, 0.14);
+  touch-action: manipulation;
+  transition: transform var(--dur-micro) var(--ease-snappy),
+              background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-jump:hover {
+  background: var(--subtle);
+  transform: translateX(-50%) translateY(-2px);
+}
+
+/* 7. Composer Dock */
+.cx-composer {
+  position: relative;
+  z-index: 6;
+  background: var(--page);
+  border-top: var(--line-width) solid var(--line);
+  padding: 12px var(--space-4) calc(12px + env(safe-area-inset-bottom));
+}
+
+.cx .cx-form {
+  background: var(--card);
+  border: var(--line-width) solid var(--edge);
+  border-radius: 22px;
+  padding: 6px 8px;
+  box-shadow: 0 4px 16px rgba(27, 28, 30, 0.06);
+  transition: border-color var(--dur-micro) var(--ease-snappy),
+              box-shadow var(--dur-micro) var(--ease-snappy);
+}
+
+.cx .cx-form:focus-within {
+  border-color: var(--action);
+  box-shadow: 0 0 0 2px var(--action);
+}
+
+.cx-input {
+  padding: 10px 8px;
+  line-height: 1.5;
+}
+
+.cx-tool {
+  border-radius: 50%;
+  touch-action: manipulation;
+  transition: background-color var(--dur-micro) var(--ease-snappy),
+              color var(--dur-micro) var(--ease-snappy),
+              transform 120ms var(--ease-snappy);
+}
+
+.cx-tool:hover {
+  background: var(--subtle);
+  color: var(--ink);
+}
+
+.cx-tool:active {
+  transform: scale(0.94);
+}
+
+.cx-send {
+  display: inline-grid;
+  place-items: center;
+  touch-action: manipulation;
+  transition: transform 120ms var(--ease-snappy),
+              opacity var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-send:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.cx-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cx-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-pill);
+  padding: 0 14px;
+}
+
+.cx-att {
+  padding: 5px 6px 5px 10px;
+  border: var(--line-width) solid var(--line);
+  background: var(--card);
+}
+
+.cx-att button {
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  transition: background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-att button:hover {
+  background: var(--subtle);
+}
+
+.cx-composer-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: 6px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+/* 8. History Drawer & Details Side Sheet */
+.cx-drawer-backdrop {
+  background: rgba(20, 21, 23, 0.36);
+  backdrop-filter: blur(2px);
+}
+
+.cx-drawer {
+  border-right: var(--line-width) solid var(--line);
+  padding: var(--space-4);
+  animation: cxSlideInLeft 200ms var(--ease-arch);
+}
+
+.cx-sheet {
+  border-left: var(--line-width) solid var(--line);
+  animation: cxSlideInRight 200ms var(--ease-arch);
+}
+
+@keyframes cxSlideInLeft {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes cxSlideInRight {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: none; }
+}
+
+.cx-newchat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+}
+
+.cx-hfilter {
+  min-height: 36px;
+  padding: 5px 13px;
+  touch-action: manipulation;
+  transition: background-color var(--dur-micro) var(--ease-snappy),
+              border-color var(--dur-micro) var(--ease-snappy),
+              color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-hfilter:hover {
+  border-color: var(--edge);
+  color: var(--ink);
+}
+
+.cx-hitem {
+  border-radius: var(--radius-control);
+  transition: background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-hrow {
+  padding: 10px 12px;
+  transition: background-color var(--dur-micro) var(--ease-snappy);
+}
+
+.cx-hsnippet mark {
+  background: var(--warn-bg);
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+/* 9. Right-Side Ask Drawer Adaptation */
+.sense-drawer-ask .sense-drawer-body {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sense-drawer-ask .cx {
+  flex: 1;
+  min-height: 0;
+}
+
+.sense-drawer-ask .cx-bar {
+  padding: 8px 12px;
+}
+
+.sense-drawer-ask .cx-scroll {
+  padding: var(--space-4) var(--space-3) var(--space-6);
+}
+
+.sense-drawer-ask .cx-welcome {
+  padding: var(--space-4) var(--space-1) var(--space-3);
+}
+
+.sense-drawer-ask .cx-chips.cx-three {
+  grid-template-columns: 1fr;
+  gap: var(--space-2);
+}
+
+.sense-drawer-ask .cx .cx-chip.cx-sample-card {
+  flex-direction: row;
+  align-items: center;
+  min-height: 56px;
+  padding: 10px 12px;
+}
+
+.sense-drawer-ask .cx-composer {
+  padding: 10px 12px;
+}
+
+.sense-drawer-ask .cx-composer-hint {
+  display: none;
+}
+
+/* 10. Dark & Sunlight High-Contrast Theme Overrides */
+:root[data-theme="dark"] .cx-mark,
+:root[data-theme="dark"] .cx .cx-form,
+:root[data-theme="dark"] .cx .cx-chip.cx-sample-card:hover {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="dark"] .cx-bubble {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="dark"] .cx-file {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="sunlight"] .cx-mark,
+:root[data-theme="sunlight"] .cx-bubble,
+:root[data-theme="sunlight"] .cx-card.is-draft,
+:root[data-theme="sunlight"] .cx .cx-form,
+:root[data-theme="sunlight"] .cx-jump,
+:root[data-theme="sunlight"] .cx .cx-chip.cx-sample-card:hover {
+  box-shadow: none;
+}
+
+:root[data-theme="sunlight"] .cx .cx-form:focus-within {
+  box-shadow: 0 0 0 3px var(--action);
+}
+
+/* 11. Responsive & Reduced Motion */
+@media (max-width: 640px) {
+  .cx-scroll {
+    padding: var(--space-4) var(--space-3) var(--space-6);
+  }
+
+  .cx-chips.cx-three {
+    grid-template-columns: 1fr;
+    gap: var(--space-2);
+  }
+
+  .cx .cx-chip.cx-sample-card {
+    flex-direction: row;
+    align-items: center;
+    min-height: 58px;
+    padding: 12px;
+  }
+
+  .cx-composer {
+    padding: 8px 10px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .cx-composer-hint {
+    display: none;
+  }
+
+  .cx-card {
+    padding: 14px;
+  }
+
+  .cx-card.is-draft > .cx-actions {
+    position: static;
+    padding-top: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-drawer,
+  .cx-sheet,
+  .cx-msg.thinking .cx-five i {
+    animation: none;
+  }
+
+  .cx-icon-btn,
+  .cx .cx-chip,
+  .cx .cx-chip.cx-sample-card,
+  .cx-choice,
+  .cx-tool,
+  .cx-send,
+  .cx-jump,
+  .cx .cx-form {
+    transition: none;
+  }
+}
