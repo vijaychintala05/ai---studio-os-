@@ -89,3 +89,62 @@ def test_staff_account_schema_matches_fresh_and_upgraded(monkeypatch):
     finally:
         old.dispose()
         fresh.dispose()
+
+
+def test_my_claims_paid_history_returns_approved_expense_amount(admin, site):
+    project, _, engineer, _, _ = site
+    entity = finance_setup(admin)
+    history = '/api/reimbursements/mine?include_history=true'
+    queued = write(engineer, 'post', '/api/site-expenses', {
+        'project_id': project, 'title': 'Fictional supplies', 'amount': '154.83',
+        'ledger': True, 'personal_payment': True, 'no_vendor': True,
+        'no_vendor_name': 'Fictional supplier', 'request_key': 'fictional-history-claim-032',
+    })
+    assert queued.is_success, queued.text
+    claim = save(admin, queued.json())
+    unpaid, = engineer.get(history).json()['claims']
+    sources = admin.get(f'/api/finance-ledger/paid-through/{entity}').json()
+    payment_request = draft(admin, 'finance_reimburse_staff', {
+        'claim_id': claim['id'], 'paid_through_id': next(s['id'] for s in sources if s['kind'] == 'bank'),
+        'amount_paise': 15483, 'payment_date': unpaid['date'], 'request_key': 'fictional-history-pay-032',
+    })
+    assert payment_request.is_success, payment_request.text
+    payment = save(admin, payment_request.json())
+    response = engineer.get(history)
+    assert response.is_success, response.text
+    row, = response.json()['paid']
+    assert (row['id'], row['amount_paise'], row['status']) == (payment['id'], 15483, 'paid')
+    assert response.json()['owed_paise'] == 0
+    reversal = draft(admin, 'finance_reverse_staff_payment', {'payment_id': payment['id'], 'reason': 'Fictional reversal'})
+    assert reversal.is_success, reversal.text
+    save(admin, reversal.json())
+    assert engineer.get(history).json()['paid'] == []
+    assert engineer.get(history).json()['owed_paise'] == 15483
+
+
+def test_my_claims_returned_expense_retains_review_note_until_resubmitted(admin, site):
+    project, _, engineer, _, _ = site
+    from .test_v025_site_expense_flow import books_body
+    entity = finance_setup(admin)
+    history = '/api/reimbursements/mine?include_history=true'
+    queued = write(engineer, 'post', '/api/site-expenses', books_body(project))
+    assert queued.is_success, queued.text
+    ticket_id = queued.json()['ticket_id']
+    url = f'/api/tickets/{ticket_id}'
+    item, = admin.get(url).json()['items']
+    item_url = f'/api/tickets/items/{item["id"]}'
+    assert [r['ticket_id'] for r in engineer.get(history).json()['pending']] == [ticket_id]
+    note = 'Please correct the fictional receipt reference.'
+    returned = write(admin, 'post', item_url + '/return', {'note': note})
+    assert returned.is_success, returned.text
+    rows = engineer.get(history).json()
+    assert rows['pending'] == []
+    row, = rows['rejected']
+    assert (row['ticket_id'], row['status'], row['reason']) == (ticket_id, 'returned', note)
+    item, = admin.get(url).json()['items']
+    corrected = write(engineer, 'patch', item_url, {'after': {**item['after'], 'note': 'Corrected fictional receipt reference'}})
+    assert corrected.is_success, corrected.text
+    rows = engineer.get(history).json()
+    assert rows['rejected'] == []
+    assert [r['ticket_id'] for r in rows['pending']] == [ticket_id]
+    assert admin.get(f'/api/finance-ledger/journals/{entity}').json() == []
