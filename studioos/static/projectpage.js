@@ -10,14 +10,48 @@ const PP_TITLES = {tasks: 'Tasks', snags: 'Snags', site: 'Site', money: 'Money &
 const ppRs = p => inr(Number(p || 0) / 100);
 const ppContactRole = role => ({vendor:'Vendor', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
-async function ppLoad(id) {
-  state.pp.data = await api(`/api/projects/${Number(id)}/page`);
-  state.pp.accounting = null;
-  if (['admin', 'accounts', 'manager'].includes(state.user?.role)) {
-    try { state.pp.accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { state.pp.accounting = null; }
+function ppSelect(id) {
+  Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null});
+}
+
+async function ppLoad(id, opening = false) {
+  if (state.view !== 'project' || state.pp.id !== id) return false;
+  const session = state.session;
+  const load = {id, session};
+  state.pp.load = load;
+  const current = () => state.pp.load === load && state.pp.id === id &&
+    state.view === 'project' && state.session === session;
+  try {
+    const data = await api(`/api/projects/${Number(id)}/page`);
+    if (!current()) return false;
+    state.pp.data = data;
+    state.pp.accounting = null;
+    const role = state.user?.role;
+    if (['admin', 'accounts', 'manager'].includes(role)) {
+      let accounting = null;
+      try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
+      if (!current()) return false;
+      state.pp.accounting = accounting;
+    }
+    let chat = null;
+    if (role !== 'viewer') {
+      try { chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { /* not every role has the chat */ }
+      if (!current()) return false;
+    }
+    state.pp.chat = chat;
+    if (opening) render();
+    return true;
+  } catch (err) {
+    if (!current()) return false;
+    if (!opening) throw err;
+    notify(err.message, true);
+    ppSelect(null);
+    state.view = 'projects';
+    render();
+    return false;
+  } finally {
+    if (state.pp.load === load) state.pp.load = null;
   }
-  if (state.user?.role === 'viewer') { state.pp.chat = null; return; }
-  try { state.pp.chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { state.pp.chat = null; }   // not every role has the chat
 }
 
 function ppSection(key, d) {
@@ -158,8 +192,8 @@ function ppOverviewPanel(d, blocker) {
 function ppView() {
   if (!state.pp.id) return head('Project', 'Choose a project from Projects.') + empty('▤', 'No project chosen', 'Open one from the Projects screen.', {label: 'Open projects', view: 'projects'});
   if (!state.pp.data || state.pp.data.project.id !== state.pp.id) {
-    const id = state.pp.id;
-    ppLoad(id).then(render).catch(err => { notify(err.message, true); state.pp.id = null; state.pp.data = null; state.view = 'projects'; render(); });
+    const load = state.pp.load;
+    if (!load || load.id !== state.pp.id || load.session !== state.session) ppLoad(state.pp.id, true);
     return head('Project', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const d = state.pp.data, p = d.project, [hl, tone] = PP_HEALTH[d.health.status] || [d.health.status, 'gray'];
@@ -241,8 +275,7 @@ render = function () {
 };
 
 function openProject(id, tab = 'overview') {
-  state.pp.id = Number(id);
-  state.pp.data = null;
+  ppSelect(Number(id));
   state.pp.tab = tab;
   state.pp.editLinks = false;
   state.pp.editDetails = false;
@@ -259,7 +292,7 @@ document.addEventListener('click', e => {
   }
   const b = e.target.closest('[data-pp]');
   if (!b) return;
-  if (b.dataset.pp === 'all') { state.pp.id = null; state.pp.data = null; switchView('projects'); }
+  if (b.dataset.pp === 'all') { ppSelect(null); switchView('projects'); }
   if (b.dataset.pp === 'links' || b.dataset.pp === 'links-cancel') {
     state.pp.editLinks = b.dataset.pp === 'links';
     render();
@@ -428,9 +461,9 @@ document.addEventListener('change', async e => {
   try {
     const blob = await ppShrink(file);
     await api(`/api/snags/${target.id}/photos`, {method: 'POST', body: JSON.stringify({filename: 'snag-photo.jpg', base64: await ppBase64(blob), slot: target.slot})});
-    await ppLoad(state.pp.id);
+    const loaded = await ppLoad(state.pp.id);
     notify('Photo added.');
-    render();
+    if (loaded) render();
   } catch (err) {
     notify(err.message, true);
   } finally {

@@ -388,7 +388,11 @@ document.addEventListener('click', async e => {
 
 // a project page sets the scope to its project
 const _ovPpLoad = ppLoad;
-ppLoad = async function (id) {
-  await _ovPpLoad(id);
-  if (state.pp.data) { ovSetScope({id: state.pp.data.project.id, name: state.pp.data.project.name}); ovChrome(); }
+ppLoad = async function (id, opening) {
+  const loaded = await _ovPpLoad(id, opening);
+  if (loaded && state.view === 'project' && state.pp.data?.project.id === id) {
+    ovSetScope({id, name: state.pp.data.project.name});
+    ovChrome();
+  }
+  return loaded;
 };
