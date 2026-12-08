@@ -73,7 +73,7 @@ window.addEventListener('popstate', e => {
   if (state.ov || state.flow.ovPop) { state.flow.ovPop = false; return; }       // that Back closed an overlay
   if (state.user && e.state?.owner === state.user.username && flowViews(e.state).includes(e.state.v)) {
     state.flow.pop = true;
-    if (e.state.v === 'project') { state.pp.id = e.state.pid; state.pp.data = null; }
+    if (e.state.v === 'project') ppSelect(e.state.pid);
     try { _flowSwitch(e.state.v); flowSave(); } finally { state.flow.pop = false; }
   }
 });
@@ -86,7 +86,7 @@ render = function () {
     ovLoadScope();
     const saved = flowLoad();
     const start = flowChooseStart(saved, Date.now(), flowViews(saved), homeViewFor(state.user.role));
-    if (start === 'project' && saved && Number.isInteger(saved.pid)) { state.pp.id = saved.pid; state.pp.data = null; }
+    if (start === 'project' && saved && Number.isInteger(saved.pid)) ppSelect(saved.pid);
     if (start !== state.view) state.view = start;
     try { history.replaceState({v: state.view, owner: state.user.username, pid: start === 'project' ? saved.pid : null}, ''); } catch (e) { /* ignore */ }
   }
