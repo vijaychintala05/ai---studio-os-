@@ -70,22 +70,18 @@ function ppSection(key, d) {
       `</div>` + deriveBtn + revs;
     const acc = state.pp.accounting;
     if (!acc) return base;
-    const netTone = (acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
+    const netTone = (acc.pnl.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
     const kpis = `<div class="sense-kpi-grid section-gap">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.purchase_orders?.committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.purchase_orders?.remaining_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills?.total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills?.owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoices?.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.invoices?.collected_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Net Project Profit</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.profit?.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.profit?.gross_profit_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Net Project Profit</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))}</div></div>` +
       `</div>`;
     const poRows = (acc.purchase_orders || []).map(po =>
       `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
     ).join('');
-    const billRows = (acc.bills?.items || []).map(b =>
-      `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span></td><td>${esc(b.bill_date || '—')}</td><td class="num">${esc(ppRs(b.amount_paise))}</td><td class="num">${esc(ppRs(b.owed_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">Bill PDF</a></td></tr>`
-    ).join('');
     return base + kpis +
-      (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Status</th><th>Committed</th><th>Remaining</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '') +
-      (billRows ? `<div class="w-sub">Supplier bills</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Owed</th><th></th></tr></thead><tbody>${billRows}</tbody></table></div>` : '');
+      (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Status</th><th>Committed</th><th>Remaining</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
   }
   if (key === 'files') {
     return d.items.length ? `<ul class="w-entries">${d.items.map(f => `<li>${esc(f.name)} <span class="muted">${esc(f.type)}</span></li>`).join('')}</ul>` : empty('▥', 'No files indexed', 'Files found on the NAS for this project appear here.');
@@ -148,7 +144,7 @@ function ppOverviewPanel(d, blocker) {
     line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
-    (acc ? line('Invoiced to client', esc(ppRs(acc.invoices?.invoiced_paise))) + line('Collected', esc(ppRs(acc.invoices?.collected_paise))) : '') +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<p class="muted">${esc(plDate(report.date))}</p><p>${esc(report.note)}</p>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site'), Boolean(moneyPanel)) : '';
