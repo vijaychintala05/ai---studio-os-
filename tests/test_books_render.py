@@ -158,3 +158,9 @@ check().catch(error => { console.error(error); process.exitCode = 1; });
 """
     result = subprocess.run(['node', '-'], input=script, capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
+def test_vendor_focused_bills_due():
+    subprocess.run(['node', '--test', str(Path(__file__).with_name('books_due_vendor.test.cjs'))],
+                   check=True, timeout=20)
