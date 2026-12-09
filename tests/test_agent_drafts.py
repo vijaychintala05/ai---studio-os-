@@ -105,3 +105,14 @@ def test_unknown_detail_is_refused_without_a_proposal(drafts_on):
                         {'operation': 'assign_member', 'project_id': 1, 'user_id': 2, 'not_a_field': 1},
                         _user('admin'), 'src-3', sink)
     assert 'error' in result and 'proposals' not in sink
+
+
+def test_the_drafting_prompt_tells_the_agent_to_look_numbers_up_in_the_data_tables():
+    from studioos import agent_chat
+    from studioos import data_workspace as dw
+    prompt = agent_chat.SYSTEM_DRAFTS
+    for table in ('projects', 'parties', 'companies', 'accounts', 'expense_categories'):
+        assert table in prompt and table in dw.BY_NAME, table      # every table the prompt names exists
+    assert 'ask the person' in prompt.casefold()
+    assert 'Never say something was saved' in prompt
+    assert 'You only answer questions here' not in prompt          # the read-only line is replaced, not kept
