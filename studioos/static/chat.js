@@ -145,6 +145,10 @@ function cxMarkBriefSeen(today) {
   try { localStorage.setItem(cxBriefSeenKey(today), String(today)); } catch (_) {}
 }
 
+/* The question the brief's "Ask about my day" button sends. It must stay a plain question (tests check it against the
+   server's read-only rule) so the assistant answers from live data and changes nothing. */
+const CX_BRIEF_QUESTION = 'What needs my attention today? Look at my tasks and my leave, and if I may see them, invoices and bills that are overdue or due soon.';
+
 function cxBrief() {
   const b = state.myworkBrief;
   if (!b || !state.user) return '';
@@ -163,6 +167,7 @@ function cxBrief() {
     ${b.written_by === 'ai' ? '<div class="mw-brief-ai-note">Written by AI from your work list</div>' : ''}
     <div class="cx-brief-actions">
       <button type="button" class="btn btn-primary btn-sm" data-action="cx-brief-open-mywork" data-date="${esc(b.date)}">Open My work</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cx-brief-ask" data-date="${esc(b.date)}"${state.thinking ? ' disabled' : ''}>Ask about my day</button>
       <button type="button" class="btn btn-secondary btn-sm" data-action="cx-brief-close" data-date="${esc(b.date)}">Got it</button>
     </div>
   </section>`;
@@ -275,7 +280,7 @@ function cxMessage(m, i, lastCardIndex) {
   return `<div class="cx-msg ai${m.error ? ' error' : ''}${m.fresh ? ' cx-msg-new' : ''}"><div class="cx-avatar" aria-hidden="true">${CX_MARK}</div><div class="cx-body">
     <div class="cx-ai-label">StudioOS AI</div>
     <div class="cx-text" data-i="${i}" data-chat-reply="${i}"></div>
-    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
+    <div class="cx-after" data-i="${i}">${asks}${card}${hold}${cxFigures(m.figures)}${cxBlocks(m.blocks)}${m.blocksHidden ? '<p class="cx-block-note">The tables and charts that were here are hidden because your access has changed.</p>' : ''}${cxLinks(m.links)}${(m.drafts || []).map(d => `<button class="btn btn-secondary btn-sm" data-action="cx-open-drafts" data-id="${esc(d.session_id)}">Review ${Number(d.drafted)} drafted ${esc(d.title)}</button>`).join(' ')}</div>${meta}${reason}${suggestions}</div></div>`;
 }
 
 function cxRenderCard(card) {
@@ -858,7 +863,7 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
-  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
+  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
 async function cxSaveFeedback(message, rating, reason) {
@@ -1052,7 +1057,7 @@ async function openSession(id) {
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
   state.memoryForgotten = !!h.memory_forgotten;
-  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
+  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, blocks: m.blocks || [], blocksHidden: m.blocks_unavailable === true, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
   state.feedbackFor = null;
   state.chatRevision = null;
@@ -1569,6 +1574,12 @@ document.addEventListener('click', e => {
   if (briefClose) {
     cxMarkBriefSeen(briefClose.dataset.date);
     render();
+    return;
+  }
+  const briefAsk = e.target.closest('[data-action="cx-brief-ask"]');
+  if (briefAsk && !state.thinking) {
+    cxMarkBriefSeen(briefAsk.dataset.date);
+    sendChat(CX_BRIEF_QUESTION);
     return;
   }
   const briefOpen = e.target.closest('[data-action="cx-brief-open-mywork"]');

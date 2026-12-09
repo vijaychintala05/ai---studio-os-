@@ -202,6 +202,56 @@ The unsupported count includes older action groups that never implemented all th
 
 ---
 
+## 3c. What the AI analyst may read (`studioos/data_workspace.py`)
+
+When `STUDIOOS_AGENT_CHAT=true`, the chat agent answers open questions from a private, read-only copy of the data one
+person may see. It is built per person, never touches the live database, and never contains tax identifiers, bank
+details, journal or ticket numbers, keys or secrets. A table not listed here does not exist in the copy.
+
+| Table | What it holds | Who gets it |
+|---|---|---|
+| `projects` | Projects | Assigned projects (all for admin, manager and money roles) |
+| `tasks` | Tasks, status, priority, dates | Tasks the person may see |
+| `time_entries` | Minutes logged per person and date; rates and cost only for rate roles | Own entries; everyone's for admin and manager |
+| `work_leave` | Leave and holidays | Own; everyone's for admin and manager |
+| `site_reports` | Site notes per project | Assigned projects |
+| `staff` | Names and roles | Self; everyone for admin and manager |
+| `sales_invoices` | Posted, not reversed client invoices | Admin, manager, accounts |
+| `sales_receipts` | Posted, not reversed receipts | Admin, manager, accounts |
+| `supplier_bills` | Posted, not reversed supplier bills | Admin, manager, accounts |
+| `bill_payments` | Posted, not reversed bill payments | Admin, manager, accounts |
+| `companies` | The firm's accounting companies | Admin, manager, accounts |
+| `accounts` | Active postable accounts of each company's chart | Admin, manager, accounts |
+| `expense_categories` | Approved, active expense categories per company (the forms' own list) | Admin, manager, accounts |
+| `parties` | Client and supplier names | Parties the person may see |
+| `record_<key>` | One table per active custom record type (section 2), created by the firm | Same rules as the screens: rows of visible projects, company-wide only where the type allows, money fields only for finance roles |
+
+**Money figures use the app's own reports.** Raw tables can mislead for accounting (reversals, locked periods,
+outstanding balances, tax). For roles that may read Books, the agent also has a `books_report` tool. It runs the same
+governed reports chat already offers (`chat_actions.run_ai_action` for `books_reports`, `ledger_reports` and
+`books_ledger_query`), and the reports and fields offered come from `chat_capabilities`. Roles without Books
+access do not get the tool.
+
+**Taxonomy.** The agent is told the allowed values of governed columns and the firm's own vocabulary. Both are read
+from the sources below, never typed into the copy:
+
+- Task statuses and priorities: `task_panel.TASK_STATUSES`, `VALID_STATUSES`, `ACCEPTED_PRIORITIES`; what counts as
+  finished: `work_rules_core.CLOSED_TASK_STATUSES`.
+- Time entry states: `time_rules_core.ENTRY_STATUSES`. Leave kinds: `work_mgmt_routes.LEAVE_KINDS`. Roles: `roles.ALL_ROLES`.
+- Expense categories, file categories, drawing, milestone and RFI lists, boq units, custom form fields:
+  `ontology_context.build_ai_context` for that person (retired options and hidden categories are left out).
+
+Retired options of a custom enum field are listed but marked `retired`: old records that use them still count, but the
+agent never proposes them. Tables and charts the agent shows are saved with the reply (`chat_block_snapshots`) together
+with the person's access fingerprint; a reopened conversation shows them only while that access is unchanged, and
+re-validates them first.
+
+`tests/test_data_workspace_ontology.py` fails when a governed value list drifts from its source or a table here is
+undocumented. Open question for the owner: `form_fields.PRIORITIES` (Low, Medium, High, Urgent) and
+`task_panel.PRIORITIES` (Low, Medium, High, Critical) disagree; the agent accepts both until one is chosen.
+
+---
+
 ## 4. Shared categories (Taxonomy rules)
 
 1. **Retire, never rename or delete:**
@@ -282,13 +332,13 @@ must not add a further copy, and a report must say which one it counts.
 ## 7. Every table
 
 <!-- table-index:start -->
-172 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
+173 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
 
 | Module | Tables |
 | --- | --- |
 | `studioos/budget_models.py` | `budget_breaches`, `work_budgets` |
 | `studioos/client_portal_models.py` | `client_chat_messages`, `client_contacts`, `client_conversation_proofs`, `client_decisions`, `client_login_codes`, `client_sessions`, `portal_activity`, `portal_activity_reads`, `project_portals` |
-| `studioos/db.py` | `accounting_entities`, `accounting_policies`, `ai_call_log`, `ai_corrections`, `approval_ticket_items`, `approval_tickets`, `asked_questions`, `audit_events`, `chat_alert_preferences`, `chat_card_tokens`, `chat_feedback`, `chat_figure_snapshots`, `chat_messages`, `chat_revisions`, `chat_sessions`, `closed_accounting_periods`, `connector_tokens`, `context_summaries`, `costs`, `custom_field_values`, `data_dictionary_entries`, `documents`, `field_rules`, `finance_account_budgets`, `finance_advance_allocations`, `finance_advance_policies`, `finance_attachments`, `finance_bank_reconciliations`, `finance_bank_rules`, `finance_bank_statement_lines`, `finance_bank_unreconciliations`, `finance_cash_advance_allocations`, `finance_direct_bill_allocations`, `finance_direct_bill_lines`, `finance_direct_bill_payments`, `finance_direct_bills`, `finance_expense_billings`, `finance_expense_categories`, `finance_expense_lines`, `finance_expenses`, `finance_goods_receipts`, `finance_inventory_policies`, `finance_manual_journals`, `finance_material_issues`, `finance_petty_cash_accounts`, `finance_project_companies`, `finance_purchase_orders`, `finance_recurring_entries`, `finance_reversals`, `finance_staff_accounts`, `finance_staff_reimbursements`, `finance_standard_installs`, `finance_supplier_advances`, `finance_supplier_bills`, `finance_supplier_cash_advances`, `finance_supplier_cash_payments`, `finance_supplier_payments`, `finance_tax_settings`, `finance_text_entries`, `finance_transfers`, `finance_vendor_credits`, `financial_adjustments`, `flexible_records`, `gl_account_profiles`, `gl_accounts`, `gl_journals`, `gl_lines`, `gl_posting_recipes`, `improve_suggestions`, `intake_imports`, `intake_items`, `job_runs`, `login_attempts`, `login_sessions`, `mcp_calls`, `name_aliases`, `new_type_inbox`, `notification_events`, `notification_preferences`, `notification_pushes`, `notification_reads`, `parties`, `payment_reversals`, `payments`, `project_budget_revisions`, `project_members`, `project_parties`, `projects`, `push_subscriptions`, `record_attachments`, `record_types`, `registered_banks`, `sales_advance_allocations`, `sales_advances`, `sales_credit_notes`, `sales_invoice_lines`, `sales_invoices`, `sales_quote_acceptances`, `sales_quote_lines`, `sales_quotes`, `sales_receipts`, `schema_designs`, `schema_migrations`, `schema_suggestions`, `settings`, `site_reports`, `summary_deliveries`, `task_comments`, `task_templates`, `tasks`, `ticket_record_events`, `ticket_record_links`, `universal_calculations`, `universal_document_definition_revisions`, `universal_document_issues`, `universal_document_templates`, `universal_edges`, `universal_metadata_versions`, `universal_pack_installs`, `universal_record_revisions`, `universal_relationship_types`, `universal_reports`, `universal_saved_views`, `universal_type_changes`, `universal_view_definitions`, `universal_workflow_notices`, `universal_workflows`, `users`, `write_journal` |
+| `studioos/db.py` | `accounting_entities`, `accounting_policies`, `ai_call_log`, `ai_corrections`, `approval_ticket_items`, `approval_tickets`, `asked_questions`, `audit_events`, `chat_alert_preferences`, `chat_block_snapshots`, `chat_card_tokens`, `chat_feedback`, `chat_figure_snapshots`, `chat_messages`, `chat_revisions`, `chat_sessions`, `closed_accounting_periods`, `connector_tokens`, `context_summaries`, `costs`, `custom_field_values`, `data_dictionary_entries`, `documents`, `field_rules`, `finance_account_budgets`, `finance_advance_allocations`, `finance_advance_policies`, `finance_attachments`, `finance_bank_reconciliations`, `finance_bank_rules`, `finance_bank_statement_lines`, `finance_bank_unreconciliations`, `finance_cash_advance_allocations`, `finance_direct_bill_allocations`, `finance_direct_bill_lines`, `finance_direct_bill_payments`, `finance_direct_bills`, `finance_expense_billings`, `finance_expense_categories`, `finance_expense_lines`, `finance_expenses`, `finance_goods_receipts`, `finance_inventory_policies`, `finance_manual_journals`, `finance_material_issues`, `finance_petty_cash_accounts`, `finance_project_companies`, `finance_purchase_orders`, `finance_recurring_entries`, `finance_reversals`, `finance_staff_accounts`, `finance_staff_reimbursements`, `finance_standard_installs`, `finance_supplier_advances`, `finance_supplier_bills`, `finance_supplier_cash_advances`, `finance_supplier_cash_payments`, `finance_supplier_payments`, `finance_tax_settings`, `finance_text_entries`, `finance_transfers`, `finance_vendor_credits`, `financial_adjustments`, `flexible_records`, `gl_account_profiles`, `gl_accounts`, `gl_journals`, `gl_lines`, `gl_posting_recipes`, `improve_suggestions`, `intake_imports`, `intake_items`, `job_runs`, `login_attempts`, `login_sessions`, `mcp_calls`, `name_aliases`, `new_type_inbox`, `notification_events`, `notification_preferences`, `notification_pushes`, `notification_reads`, `parties`, `payment_reversals`, `payments`, `project_budget_revisions`, `project_members`, `project_parties`, `projects`, `push_subscriptions`, `record_attachments`, `record_types`, `registered_banks`, `sales_advance_allocations`, `sales_advances`, `sales_credit_notes`, `sales_invoice_lines`, `sales_invoices`, `sales_quote_acceptances`, `sales_quote_lines`, `sales_quotes`, `sales_receipts`, `schema_designs`, `schema_migrations`, `schema_suggestions`, `settings`, `site_reports`, `summary_deliveries`, `task_comments`, `task_templates`, `tasks`, `ticket_record_events`, `ticket_record_links`, `universal_calculations`, `universal_document_definition_revisions`, `universal_document_issues`, `universal_document_templates`, `universal_edges`, `universal_metadata_versions`, `universal_pack_installs`, `universal_record_revisions`, `universal_relationship_types`, `universal_reports`, `universal_saved_views`, `universal_type_changes`, `universal_view_definitions`, `universal_workflow_notices`, `universal_workflows`, `users`, `write_journal` |
 | `studioos/passkey_models.py` | `enrolment_links`, `passkey_challenges`, `passkeys` |
 | `studioos/period_models.py` | `legal_holds`, `party_tax_profiles`, `period_area_locks` |
 | `studioos/po_models.py` | `finance_po_lines` |

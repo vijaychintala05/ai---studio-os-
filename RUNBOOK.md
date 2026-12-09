@@ -346,6 +346,19 @@ To opt in to Claude prompt caching, set `STUDIOOS_CLAUDE_PROMPT_CACHE=true` and 
 each Claude model you plan to cache. StudioOS marks the fixed instructions for reuse and bills based on reported
 usage. Reservations use the highest applicable input price.
 
+### AI analyst in chat (`STUDIOOS_AGENT_CHAT`, `STUDIOOS_AGENT_DRAFTS`)
+
+Both default to `false`; the existing chat is unchanged while they are off. With `STUDIOOS_AGENT_CHAT=true`, a plain
+question (one that opens like a question and contains no change word) is answered by an agent that queries a private,
+read-only copy of only the data that person may see (`ONTOLOGY.md` section 3c). It can show tables and bar charts, and
+roles that may read Books also get the app's own Books reports for money figures. It makes up to four model requests
+per message, each metered against the daily cost cap. A failed or refused answer says "No record changed".
+With `STUDIOOS_AGENT_DRAFTS=true` as well, every message goes to the agent and it may propose one change per message
+through the same validations as the forms. The server creates one pending ticket and the chat shows it on the
+Approve card; nothing is saved until a person approves, and the two-person rule still applies.
+Both have only been exercised with scripted replies. Run a live check on a fictional environment before enabling
+them for real use. Set both to `false` to return to the existing chat.
+
 ### Chat record cards
 
 `STUDIOOS_CHAT_CARDS` defaults to `false`. Leave it off while the full chat-first rollout is under review.
