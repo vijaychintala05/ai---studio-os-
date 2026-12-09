@@ -2016,7 +2016,11 @@ def _agent_reply(db, user, msg, provider, session, original_id):
     if not proposals:
         return text, blocks, None
     try:
-        return text, blocks, _agent_draft_item(db, user, session, original_id, proposals[0], provider)
+        with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
+            item = None
+            for proposal in proposals:
+                item = _agent_draft_item(db, user, session, original_id, proposal, provider)
+        return text, blocks, item
     except HTTPException as error:
         return (f'{error.detail} No record changed.', blocks, None)
     except ValueError as error:

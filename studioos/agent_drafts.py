@@ -8,13 +8,14 @@ returns the proposal to the caller. Nothing is saved here: the person still appr
 two-person rule and project access are enforced at approval time.
 
 agent_chat wires these tools in when STUDIOOS_AGENT_DRAFTS=true. The server then creates one pending ticket for the
-proposal, and the chat shows it with the existing Approve card.
+proposals (up to MAX_PROPOSALS items, all or nothing), and the chat shows it with the existing Approve card.
 """
 from __future__ import annotations
 
 from . import chat_structured_drafts as structured
 
 PREFIX = 'propose_'
+MAX_PROPOSALS = 5      # related steps of one request, approved together on one card
 _JSON_TYPES = {'int': 'integer', 'Optional[int]': 'integer', 'float': 'number', 'Optional[float]': 'number',
                'bool': 'boolean', 'Optional[bool]': 'boolean'}
 
@@ -81,13 +82,16 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
     if (not structured.enabled() or key not in structured.OPERATIONS or not structured.available_for(key, user)
             or not _action_allowed(key, user)):
         return {'error': 'That action is not available to you.'}
-    if sink is not None and sink.get('proposals'):
-        return {'error': 'Propose one change at a time. Ask the person which change to make first.'}
     details = {k: v for k, v in (args or {}).items() if v is not None and v != ''}
     try:
         kind, payload, _, _ = structured.prepare(key, details, source_id)
     except ValueError as error:
         return {'error': str(error)}
     if sink is not None:
-        sink.setdefault('proposals', []).append({'key': key, 'kind': kind, 'payload': payload})
+        proposals = sink.setdefault('proposals', [])
+        if any(p['kind'] == kind and p['payload'] == payload for p in proposals):
+            return {'error': 'That change is already proposed.'}
+        if len(proposals) >= MAX_PROPOSALS:
+            return {'error': f'At most {MAX_PROPOSALS} changes can be proposed in one message.'}
+        proposals.append({'key': key, 'kind': kind, 'payload': payload})
     return {'status': 'Draft ready for review. Nothing has been posted or saved.', 'action': key}
