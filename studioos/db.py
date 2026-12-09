@@ -492,6 +492,14 @@ class ChatFigureSnapshot(Base):
     message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
     payload: Mapped[list[dict]] = mapped_column(JSON)
 
+class ChatBlockSnapshot(Base):
+    """Tables and charts the AI analyst showed with a reply, kept so a reopened conversation shows them again.
+    ``scope`` is the person's access when it was shown; if it has changed the blocks are hidden, not re-served."""
+    __tablename__ = 'chat_block_snapshots'
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[list[dict]] = mapped_column(JSON)
+
 class ChatAlertPreference(Base):
     """One person's opt-out and temporary snooze for a chat alert."""
     __tablename__ = 'chat_alert_preferences'

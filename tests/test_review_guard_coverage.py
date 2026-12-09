@@ -12,7 +12,7 @@ from .test_v093_mcp_app import call, key, on
 # service settings, and infrastructure logs. Their own lifecycle rules apply.
 OPERATIONAL_TABLES = {
     'ai_call_log', 'ai_corrections', 'approval_ticket_items', 'approval_tickets',
-    'asked_questions', 'audit_events', 'chat_alert_preferences', 'chat_feedback', 'chat_figure_snapshots',
+    'asked_questions', 'audit_events', 'chat_alert_preferences', 'chat_feedback', 'chat_figure_snapshots', 'chat_block_snapshots',
     'chat_card_tokens', 'chat_messages', 'chat_revisions', 'chat_sessions',
     'connector_tokens', 'context_summaries', 'improve_suggestions', 'intake_items',
     'notification_events', 'notification_preferences', 'notification_reads',   # v0.31 R1: system alerts, like summary_deliveries

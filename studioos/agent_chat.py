@@ -19,6 +19,7 @@ Rules:
 - Never invent a number, name or date. If the data cannot answer, say so in one sentence and say what would need recording.
 - Say how you measured anything (which statuses, which dates, which people) before the result.
 - Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
+- A value marked retired still appears in old records: count it, but never use it in a new proposal.
 - Show people the labels ("In progress"), not the stored values (in_progress).
 - Custom record types are tables named record_<key>. Use them like any other table.
 - For money figures (profit, trial balance, payables, bank book, ledger, GST) prefer the books_report tool when you have it: it follows the accounting rules. Use the data tables for everything else.

@@ -116,3 +116,13 @@ def test_the_drafting_prompt_tells_the_agent_to_look_numbers_up_in_the_data_tabl
     assert 'ask the person' in prompt.casefold()
     assert 'Never say something was saved' in prompt
     assert 'You only answer questions here' not in prompt          # the read-only line is replaced, not kept
+
+
+def test_the_brief_button_question_is_a_plain_question_the_agent_may_answer():
+    import re
+    from pathlib import Path
+    from studioos.chat_prompt_scope import read_only_question
+    source = Path(__file__).resolve().parents[1].joinpath('studioos/static/chat.js').read_text(encoding='utf-8')
+    question = re.search(r"const CX_BRIEF_QUESTION = '([^']+)';", source).group(1)
+    assert read_only_question(question), 'the brief button must send a question that changes nothing'
+    assert 'cx-brief-ask' in source and 'sendChat(CX_BRIEF_QUESTION)' in source

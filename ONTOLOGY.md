@@ -228,6 +228,11 @@ from the sources below, never typed into the copy:
 - Expense categories, file categories, drawing, milestone and RFI lists, boq units, custom form fields:
   `ontology_context.build_ai_context` for that person (retired options and hidden categories are left out).
 
+Retired options of a custom enum field are listed but marked `retired`: old records that use them still count, but the
+agent never proposes them. Tables and charts the agent shows are saved with the reply (`chat_block_snapshots`) together
+with the person's access fingerprint; a reopened conversation shows them only while that access is unchanged, and
+re-validates them first.
+
 `tests/test_data_workspace_ontology.py` fails when a governed value list drifts from its source or a table here is
 undocumented. Open question for the owner: `form_fields.PRIORITIES` (Low, Medium, High, Urgent) and
 `task_panel.PRIORITIES` (Low, Medium, High, Critical) disagree; the agent accepts both until one is chosen.

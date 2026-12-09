@@ -19,7 +19,7 @@ from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
-                 Document, Audit, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
+                 Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
                  ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
                  ProjectMember, LoginAttempt)
@@ -1733,6 +1733,16 @@ def handle_query(intent,data,db,user=None):
 
 LINKS_MARK='\nCHAT-LINKS: '
 
+def _access_scope(db, user) -> str:
+    """The person's current access, as one fingerprint (the same one chat history uses for saved lookups)."""
+    from . import chat_query
+    permitted = visible_project_ids(db, user)
+    active = select(Project.id).where(Project.deleted_at.is_(None))
+    if permitted is not None:
+        active = active.where(Project.id.in_(permitted))
+    return chat_query.scope_key(user.role, set(db.scalars(active)))
+
+
 def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
     from . import chat_card_actions, chat_query
@@ -1762,6 +1772,15 @@ def finish_chat(db,session,reply:dict):
         add_audit(db, 'chat_card_render', 'chat_message', message.id, 'Governed query cards served', str(session.user_id))
     if reply.get('figures'):
         db.add(ChatFigureSnapshot(message_id=message.id, payload=reply['figures']))
+    if reply.get('blocks'):
+        from . import agent_blocks
+        try:
+            blocks = [agent_blocks.check(b) for b in reply['blocks']]
+        except agent_blocks.BlockError:
+            blocks = []
+        if blocks:
+            db.add(ChatBlockSnapshot(message_id=message.id, scope=_access_scope(db, db.get(User, session.user_id)),
+                                     payload=blocks))
     if db.info.get('source_message_id'):
         reply['user_message_id'] = db.info['source_message_id']
     old = db.info.get('chat_revision')
@@ -1893,6 +1912,10 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         figures = dict(db.execute(snapshot_rows.add_columns(ChatFigureSnapshot.payload)).all())
     else:
         protected = set(db.scalars(snapshot_rows))
+    block_rows = {mid: (scope, payload) for mid, scope, payload in db.execute(
+        select(ChatBlockSnapshot.message_id, ChatBlockSnapshot.scope, ChatBlockSnapshot.payload)
+        .join(ChatMessage, ChatBlockSnapshot.message_id == ChatMessage.id)
+        .where(ChatMessage.user_id == user.id, ChatMessage.session_id == session.id))}
     superseded = superseded_ids(db, session.id)
     from . import chat_cards, chat_query
     from .chat_search import citation_allowed
@@ -1943,6 +1966,21 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         return text, links
 
     rendered = {message.id: visible_content(message) for message in entries}
+
+    def saved_blocks(message_id):
+        """(blocks, hidden): shown again only while the person's access is what it was, and only if still valid."""
+        from . import agent_blocks
+        row = block_rows.get(message_id)
+        if row is None or message_id in protected or message_id in unavailable_sources:
+            return [], False
+        scope, payload = row
+        if scope != query_scope:
+            return [], True
+        try:
+            return [agent_blocks.check(b) for b in payload], False
+        except (agent_blocks.BlockError, TypeError, KeyError):
+            return [], True
+    blocks_by_message = {m.id: saved_blocks(m.id) for m in entries}
     latest = next((m for m in reversed(entries) if m.id not in superseded), None)
     hidden = protected | unavailable_sources
     suggestions = []
@@ -1954,6 +1992,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                          'created_at':m.created_at.isoformat(),
                          'feedback':feedback.get(m.id),
                          'figures':figures.get(m.id),
+                         **({'blocks': blocks_by_message[m.id][0]} if blocks_by_message[m.id][0] else {}),
+                         **({'blocks_unavailable': True} if blocks_by_message[m.id][1] else {}),
                          **({'record_cards': query_cards[m.id]} if query_cards.get(m.id) else {}),
                          **({'record_summary': query_summaries[m.id]} if query_cards.get(m.id) and m.id in query_summaries else {}),
                          **({'refreshed': True} if m.id in refreshed_sources else {}),

@@ -385,7 +385,10 @@ def _record_tables(db, user, allowed, ws: Workspace) -> None:
         for f in fields:
             entry = {'name': f['name'], 'meaning': str(f.get('meaning') or f.get('label') or f['name'])[:200]}
             if f.get('type') == 'enum' and f.get('options'):
-                entry['values'] = [{'value': o, 'label': o} for o in f['options']]
+                # Retired options stay valid on old records, so they are listed, but marked: count them, never propose them.
+                entry['values'] = ([{'value': o, 'label': o, 'retired': False} for o in f['options']]
+                                   + [{'value': o, 'label': o, 'retired': True}
+                                      for o in (f.get('retired_options') or []) if o not in f['options']])
             columns.append(entry)
         ws.extra.append({'table': table, 'meaning': f'{rt.title}. A record type this firm defined.', 'columns': columns})
 

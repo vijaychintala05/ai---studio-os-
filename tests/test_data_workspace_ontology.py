@@ -158,3 +158,19 @@ def test_every_workspace_table_is_documented_in_the_ontology():
     for spec in dw.TABLES:
         assert f'`{spec.name}`' in section, spec.name
     assert '`record_<key>`' in section
+
+
+def test_retired_options_are_listed_but_marked_so_old_records_still_count(world):  # noqa: F811
+    fields = [{'name': 'trade', 'type': 'enum', 'options': ['plumbing', 'tiles'], 'retired_options': ['brickwork'],
+               'required': False, 'meaning': 'Trade'}]
+    with SessionLocal() as db:
+        _add_type(db, 'fict_trades', fields)
+        db.add(FlexibleRecord(record_type='fict_trades', project_id=None, data={'trade': 'brickwork'}))
+        db.commit()
+    ws = _workspace('admin')
+    try:
+        values = {v['value']: v['retired'] for v in _column(_described(ws)['record_fict_trades'], 'trade')['values']}
+        assert values == {'plumbing': False, 'tiles': False, 'brickwork': True}
+        assert dw.query(ws, "SELECT COUNT(*) FROM record_fict_trades WHERE trade = 'brickwork'")['rows'] == [[1]]
+    finally:
+        ws.close()
