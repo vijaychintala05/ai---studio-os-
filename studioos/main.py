@@ -1996,12 +1996,12 @@ def _agent_reply(db, user, msg, provider):
     try:
         return agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post)
     except AgentError:
-        return 'I could not answer that from your records just now. Try asking in fewer words. No record changed.'
+        return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [])
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
-        return f'{friendly_ai_error(error)} No record changed.'
+        return (f'{friendly_ai_error(error)} No record changed.', [])
 
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None):
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None, blocks=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -2017,6 +2017,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if action_scope:obj['action_scope']=action_scope
     if record_cards:obj['record_cards']=record_cards
     if record_summary:obj['record_summary']=record_summary
+    if blocks:obj['blocks']=blocks
     if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
@@ -2700,9 +2701,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         else:
             from . import agent_chat
             if agent_chat.enabled(provider, msg) and not v.attachment_ids:
-                agent_text = _agent_reply(db, user, msg, provider)
-                if agent_text is not None:
-                    return _preview_reply(db, session, agent_text)
+                agent_reply = _agent_reply(db, user, msg, provider)
+                if agent_reply is not None:
+                    agent_text, agent_blocks = agent_reply
+                    return _preview_reply(db, session, agent_text, blocks=agent_blocks)
             ontology = build_ai_context(db, user, allowed)
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
             stream_options = {}

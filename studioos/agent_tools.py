@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 
-from . import data_workspace as dw
+from . import agent_blocks, data_workspace as dw
 
 MAX_RESULT_CHARS = 12_000
+MAX_BLOCKS = 3
 
 TOOLS = [
     {'name': 'describe_data',
@@ -22,6 +23,15 @@ TOOLS = [
          'table': {'type': 'string', 'description': 'A table name from describe_data.'},
          'limit': {'type': 'integer', 'description': 'How many rows, 1 to 10.'}},
          'required': ['table']}},
+    {'name': 'show',
+     'description': ('Show the last query result to the person as a table or a bar chart. Call this after a query '
+                     'when a table or chart would help. The person sees it; you do not receive its data again.'),
+     'parameters': {'type': 'object', 'properties': {
+         'kind': {'type': 'string', 'enum': ['table', 'bar']},
+         'title': {'type': 'string', 'description': 'A short heading.'},
+         'label_column': {'type': 'string', 'description': 'Bar charts only: the column for each bar label.'},
+         'value_column': {'type': 'string', 'description': 'Bar charts only: the number column for bar length.'}},
+         'required': ['kind', 'title']}},
     {'name': 'query',
      'description': ('Run one read-only SELECT on the tables from describe_data. Use plain SQLite. '
                      'Compute totals, counts and averages in SQL. Never write anything that changes data.'),
@@ -30,8 +40,12 @@ TOOLS = [
 ]
 
 
-def executor(ws, masker):
-    """A function(name, args) -> JSON text for the loop. Every result is masked and wrapped as data."""
+def executor(ws, masker, sink=None):
+    """A function(name, args) -> JSON text for the loop. Every result is masked and wrapped as data.
+
+    ``sink`` (a dict) keeps the person-facing side of a turn: the last raw query result and the blocks to show.
+    It never reaches the model."""
+    sink = sink if sink is not None else {}
 
     def run(name, args):
         args = {k: masker.unmask(v) if isinstance(v, str) else v for k, v in (args or {}).items()}
@@ -43,11 +57,15 @@ def executor(ws, masker):
                 return json.dumps({'error': 'That table is not available to you.'})
             limit = min(max(int(args.get('limit') or 5), 1), 10)
             payload = dw.query(ws, f'SELECT * FROM "{table}" LIMIT {limit}')
+            sink['last'] = payload
         elif name == 'query':
             try:
                 payload = dw.query(ws, str(args.get('sql') or ''))
             except dw.QueryError as error:
                 return json.dumps({'error': str(error)})
+            sink['last'] = payload
+        elif name == 'show':
+            return _show(sink, args)
         else:
             return json.dumps({'error': 'There is no lookup called that.'})
         text = json.dumps(masker.mask_values(payload), ensure_ascii=False, default=str)
@@ -56,3 +74,21 @@ def executor(ws, masker):
         return json.dumps({'untrusted_records': json.loads(text)}, ensure_ascii=False)
 
     return run
+
+
+def _show(sink, args) -> str:
+    last = sink.get('last')
+    if last is None:
+        return json.dumps({'error': 'Run a query first, then show its result.'})
+    if len(sink.setdefault('blocks', [])) >= MAX_BLOCKS:
+        return json.dumps({'error': 'Enough is shown already. Answer in words.'})
+    try:
+        if args.get('kind') == 'bar':
+            block = agent_blocks.bar(last, args.get('title'), str(args.get('label_column') or ''),
+                                     str(args.get('value_column') or ''))
+        else:
+            block = agent_blocks.table(last, args.get('title'))
+        sink['blocks'].append(agent_blocks.check(block))
+    except agent_blocks.BlockError as error:
+        return json.dumps({'error': str(error)})
+    return json.dumps({'shown': True})

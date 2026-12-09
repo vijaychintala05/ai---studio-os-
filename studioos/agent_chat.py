@@ -39,16 +39,17 @@ def _client_names(db, user) -> list[str]:
     return [p.name for p in rows if ids is None or p.id in ids]
 
 
-def answer(db, user, message: str, provider: str, *, model: str, key: str, post, max_tokens: int = 1200) -> str:
-    """The reply text. ``post(url, headers, body)`` sends one metered request (see providers)."""
+def answer(db, user, message: str, provider: str, *, model: str, key: str, post, max_tokens: int = 1200):
+    """Return ``(reply_text, blocks)``. ``post(url, headers, body)`` sends one metered request (see providers)."""
     adapter = ADAPTERS[provider]
     ws = data_workspace.build(db, user)
     try:
         masker = Masker(_client_names(db, user))
         question = masker.mask(message)
+        sink = {}
         text = agent_loop.run(
             adapter, model=model, system=SYSTEM, question=question, tools=agent_tools.TOOLS,
-            execute=agent_tools.executor(ws, masker), post=post, key=key, max_tokens=max_tokens)
-        return masker.unmask(text)
+            execute=agent_tools.executor(ws, masker, sink), post=post, key=key, max_tokens=max_tokens)
+        return masker.unmask(text), sink.get('blocks', [])
     finally:
         ws.close()

@@ -205,6 +205,6 @@ def test_end_to_end_answer_from_the_private_copy(world, monkeypatch):  # noqa: F
     ])
     with SessionLocal() as db:
         user = db.scalar(select(User).where(User.username == 'manager.dw'))
-        answer = agent_chat.answer(db, user, 'How many tasks are open?', 'claude', model='m', key='k', post=script)
-    assert answer == 'One task is open.'
+        answer, blocks = agent_chat.answer(db, user, 'How many tasks are open?', 'claude', model='m', key='k', post=script)
+    assert answer == 'One task is open.' and blocks == []
     assert 'untrusted_records' in script.bodies[1]   # the result came back wrapped as data
