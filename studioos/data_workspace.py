@@ -1,0 +1,250 @@
+"""A private, read-only copy of the data one person may see, for the AI to query.
+
+The AI never touches the live database. For each conversation a temporary in-memory SQLite copy is
+filled with only the rows and columns the person may see, following the same rules the screens use:
+
+- projects, tasks and site reports: only projects the person is assigned to (``access.visible_project_ids``);
+- time entries and leave: everyone's for people-insight roles, otherwise only the person's own;
+- money and rate columns: only for roles that may see rates (``roles.RATE_ROLES``);
+- staff names: everyone's for people-insight roles, otherwise only the person's own;
+- client and supplier names: only the parties the person may see (``party_access``), never tax identifiers.
+
+Anything not listed in ``TABLES`` does not exist in the copy (deny by default). The copy's connection has
+an authorizer that allows only reads of those tables, and a time limit and row limit on every query.
+Nothing here writes to the live database.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+
+from . import access
+from .db import Party, Project, SiteReport, Task, User
+from .party_access import visible_party_ids
+from .roles import RATE_ROLES
+from .time_models import TimeEntry, WorkLeave
+
+# Roles that may see other people's time and leave, and the names of all staff. Everyone else sees only themselves.
+PEOPLE_INSIGHT_ROLES = ('admin', 'manager')
+
+MAX_ROWS = 200
+MAX_RESULT_CHARS = 14_000
+QUERY_SECONDS = 2.0
+
+# SQLite authorizer action codes (sqlite3 module constants, kept literal so the checks read plainly).
+_OK, _DENY = sqlite3.SQLITE_OK, sqlite3.SQLITE_DENY
+_ALLOWED_ACTIONS = {
+    sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE,
+}
+_DENIED_FUNCTIONS = frozenset({'load_extension'})
+_SCHEMA_TABLES = frozenset({'sqlite_master', 'sqlite_schema', 'sqlite_temp_master', 'sqlite_sequence'})
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str            # column on the copy, as the AI sees it
+    attr: str            # attribute on the source model
+    meaning: str         # plain English for the AI and for describe_data
+    money: bool = False  # hidden unless the role may see rates or amounts
+
+
+@dataclass(frozen=True)
+class TableSpec:
+    name: str
+    model: type
+    meaning: str
+    columns: tuple[Column, ...]
+    scope: str           # projects | own_or_people | people | parties
+    filters_deleted: bool = True
+
+
+TABLES: tuple[TableSpec, ...] = (
+    TableSpec('projects', Project,
+              'Projects. One row per project the person is assigned to (all projects for finance and manager roles).',
+              (Column('id', 'id', 'Project number'), Column('name', 'name', 'Project name'),
+               Column('stage', 'stage', 'Current stage'), Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)')),
+              'projects'),
+    TableSpec('tasks', Task,
+              'Tasks on projects. A task is finished when status is done, closed or cancelled. '
+              'completed_at is set when it was finished.',
+              (Column('id', 'id', 'Task number'), Column('project_id', 'project_id', 'Project number'),
+               Column('title', 'title', 'Task title'), Column('assignee', 'assignee', 'Person it is assigned to (name)'),
+               Column('status', 'status', 'Status'), Column('progress', 'progress', 'Progress, 0 to 100'),
+               Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+               Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)'),
+               Column('completed_at', 'completed_at', 'When it was finished (timestamp), blank if not finished'),
+               Column('created_at', 'created_at', 'When it was created (timestamp)')),
+              'tasks'),
+    TableSpec('time_entries', TimeEntry,
+              'Time people logged: minutes on a task or a general activity, on a date, with a status '
+              '(draft, submitted, approved, rejected).',
+              (Column('id', 'id', 'Entry number'), Column('user_id', 'user_id', 'Person number (see staff)'),
+               Column('task_id', 'task_id', 'Task number, blank for a general activity'),
+               Column('activity', 'activity', 'General activity name, if no task'),
+               Column('work_date', 'work_date', 'Date worked (YYYY-MM-DD)'),
+               Column('minutes', 'minutes', 'Minutes worked'), Column('status', 'status', 'Status'),
+               Column('rate_paise_per_hour', 'rate_paise_per_hour', 'Hourly rate in paise (rates only)', money=True),
+               Column('cost_paise', 'cost_paise', 'Cost in paise (rates only)', money=True)),
+              'own_or_people'),
+    TableSpec('work_leave', WorkLeave,
+              'Leave, holidays and absence for a person, from start_date to end_date (inclusive).',
+              (Column('id', 'id', 'Leave number'), Column('user_id', 'user_id', 'Person number (see staff)'),
+               Column('start_date', 'start_date', 'First day (YYYY-MM-DD)'),
+               Column('end_date', 'end_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave')),
+              'own_or_people', filters_deleted=False),
+    TableSpec('site_reports', SiteReport,
+              'Site progress notes written by site staff, per project, on a report date.',
+              (Column('id', 'id', 'Report number'), Column('project_id', 'project_id', 'Project number'),
+               Column('report_date', 'report_date', 'Date of the report (YYYY-MM-DD)'),
+               Column('created_at', 'created_at', 'When it was saved (timestamp)'),
+               Column('note', 'note', 'What was reported')),
+              'projects'),
+    TableSpec('staff', User,
+              'People who use StudioOS: name and role. Only the person themselves for most roles.',
+              (Column('id', 'id', 'Person number'), Column('display_name', 'display_name', 'Name'),
+               Column('role', 'role', 'Role in StudioOS')),
+              'people', filters_deleted=False),
+    TableSpec('parties', Party,
+              'Clients and suppliers the person may see: name and kind. No tax identifiers.',
+              (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or vendor'),
+               Column('name', 'name', 'Name')),
+              'parties'),
+)
+BY_NAME = {spec.name: spec for spec in TABLES}
+
+
+def _rows(db, spec: TableSpec, user, allowed):
+    """Source rows for one table, already limited to what this person may see."""
+    model = spec.model
+    query = select(model)
+    if spec.filters_deleted and hasattr(model, 'deleted_at'):
+        query = query.where(model.deleted_at.is_(None))
+    if spec.scope == 'projects':
+        rows = list(db.scalars(query))
+        if allowed is None:
+            return rows
+        return [r for r in rows if (r.id if model is Project else r.project_id) in allowed]
+    if spec.scope == 'tasks':
+        return [t for t in db.scalars(query) if access.task_visible(user, allowed, t)]
+    if spec.scope == 'own_or_people':
+        if user.role in PEOPLE_INSIGHT_ROLES:
+            rows = list(db.scalars(query))
+            return rows if allowed is None else [r for r in rows if r.user_id == user.id or _entry_visible(db, user, r, allowed)]
+        return [r for r in db.scalars(query) if r.user_id == user.id]
+    if spec.scope == 'people':
+        rows = list(db.scalars(query.where(User.active.is_(True))))
+        return rows if user.role in PEOPLE_INSIGHT_ROLES else [r for r in rows if r.id == user.id]
+    if spec.scope == 'parties':
+        ids = visible_party_ids(db, user)
+        return list(db.scalars(query)) if ids is None else [r for r in db.scalars(query) if r.id in ids]
+    raise ValueError(f'Unknown scope for {spec.name}')
+
+
+def _entry_visible(db, user, entry, allowed) -> bool:
+    if entry.task_id is None:
+        return False          # a general activity belongs to the person who logged it
+    task = db.get(Task, entry.task_id)
+    return task is not None and access.task_visible(user, allowed, task)
+
+
+def _value(row, column: Column):
+    value = getattr(row, column.attr, None)
+    if hasattr(value, 'isoformat'):
+        return value.isoformat()
+    return value
+
+
+def _columns_for(spec: TableSpec, user) -> tuple[Column, ...]:
+    may_see_money = user.role in RATE_ROLES
+    return tuple(c for c in spec.columns if may_see_money or not c.money)
+
+
+@dataclass
+class Workspace:
+    """The copy for one person. Build it once per conversation turn; it is never shared between people."""
+    user_id: int
+    role: str
+    conn: sqlite3.Connection
+    tables: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def close(self):
+        self.conn.close()
+
+
+def _authorize(action, arg1, arg2, _db, _source):
+    if action not in _ALLOWED_ACTIONS:
+        return _DENY
+    if action == sqlite3.SQLITE_FUNCTION:
+        return _DENY if str(arg2 or '').casefold() in _DENIED_FUNCTIONS else _OK
+    if action == sqlite3.SQLITE_READ:
+        table = str(arg1 or '')
+        return _DENY if table in _SCHEMA_TABLES or table.startswith('sqlite_') else _OK
+    return _OK
+
+
+def build(db, user) -> Workspace:
+    """Fill a new in-memory copy with the rows this person may see. The live session is only read here."""
+    allowed = access.visible_project_ids(db, user)
+    conn = sqlite3.connect(':memory:', check_same_thread=False)
+    conn.enable_load_extension(False)
+    ws = Workspace(user.id, user.role, conn)
+    for spec in TABLES:
+        columns = _columns_for(spec, user)
+        names = [c.name for c in columns]
+        conn.execute(f'CREATE TABLE "{spec.name}" ({", ".join(f"{n}" for n in names)})')
+        rows = _rows(db, spec, user, allowed)
+        conn.executemany(
+            f'INSERT INTO "{spec.name}" VALUES ({", ".join("?" for _ in names)})',
+            [tuple(_value(r, c) for c in columns) for r in rows],
+        )
+        ws.tables[spec.name] = tuple(names)
+    conn.set_authorizer(_authorize)
+    return ws
+
+
+def describe(ws: Workspace) -> list[dict]:
+    """What the AI may query: table names, their meaning and columns, for this person only."""
+    out = []
+    for spec in TABLES:
+        if spec.name not in ws.tables:
+            continue
+        cols = set(ws.tables[spec.name])
+        out.append({'table': spec.name, 'meaning': spec.meaning,
+                    'columns': [{'name': c.name, 'meaning': c.meaning} for c in spec.columns if c.name in cols]})
+    return out
+
+
+class QueryError(ValueError):
+    pass
+
+
+def query(ws: Workspace, sql: str, *, max_rows: int = MAX_ROWS) -> dict:
+    """Run one read-only statement on the copy. Returns columns, rows and whether the answer was cut short."""
+    statement = (sql or '').strip().rstrip(';').strip()
+    if not statement or ';' in statement:
+        raise QueryError('Send one SELECT statement.')
+    if not statement.casefold().startswith(('select', 'with')):
+        raise QueryError('Only SELECT statements can be run on the workspace.')
+    deadline = time.monotonic() + QUERY_SECONDS
+
+    def stop_if_late():
+        return 1 if time.monotonic() > deadline else 0
+
+    ws.conn.set_progress_handler(stop_if_late, 10_000)
+    try:
+        cursor = ws.conn.execute(statement)
+        columns = [d[0] for d in cursor.description or ()]
+        rows = cursor.fetchmany(max_rows + 1)
+    except sqlite3.DatabaseError as error:
+        raise QueryError(f'That query could not be run: {error}') from None
+    finally:
+        ws.conn.set_progress_handler(None, 0)
+    truncated = len(rows) > max_rows
+    rows = [list(r) for r in rows[:max_rows]]
+    while rows and len(repr(rows)) > MAX_RESULT_CHARS:
+        rows.pop()
+        truncated = True
+    return {'columns': columns, 'rows': rows, 'truncated': truncated}
