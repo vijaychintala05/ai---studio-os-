@@ -18,8 +18,8 @@ DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'iss
 RFI_KINDS = ('rfi', 'submittal')
 RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
 BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
-LEAVE_KINDS = ('leave', 'holiday')
-LEAVE_STATUSES = ('pending', 'approved', 'rejected')
+from .time_rules_core import LEAVE_KINDS  # noqa: E402  the one list: leave, sick, holiday, other
+LEAVE_STATUSES = ('pending', 'approved', 'rejected', 'cancelled')
 
 
 def _now() -> datetime:
@@ -92,7 +92,7 @@ class LeaveRequest(Base):
     __tablename__ = 'leave_requests'
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
-    kind: Mapped[str] = mapped_column(String(30), default='leave')  # leave | holiday
+    kind: Mapped[str] = mapped_column(String(30), default='leave')  # LEAVE_KINDS
     from_date: Mapped[str] = mapped_column(String(10))
     to_date: Mapped[str] = mapped_column(String(10))
     reason: Mapped[str] = mapped_column(Text, default='')

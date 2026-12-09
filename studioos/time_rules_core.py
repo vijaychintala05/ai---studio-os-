@@ -14,7 +14,7 @@ import datetime as dt
 
 ENTRY_STATUSES = ('draft', 'submitted', 'approved', 'rejected')
 COUNTED_STATUSES = ('draft', 'submitted', 'approved')       # rejected time does not use up the limit
-LEAVE_KINDS = ('leave', 'sick', 'other')
+LEAVE_KINDS = ('leave', 'sick', 'holiday', 'other')   # the one list (owner decision D2); work_mgmt_models imports it
 DEFAULT_DAILY_LIMIT_MINUTES = 600       # proposed defaults: the owner decides the real limits (HELD_FOR_OWNER.md)
 DEFAULT_WEEKLY_LIMIT_MINUTES = 3600
 DEFAULT_DAILY_CAPACITY_MINUTES = 480

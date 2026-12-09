@@ -15,6 +15,7 @@ from .db import Task, User
 from .deps import get_db
 from .security import current_user, permit
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimerRun, WorkHoliday, WorkLeave
+from .work_mgmt_models import LeaveRequest
 from .time_rules import (MANAGE_ROLES, RATE_ROLES, SETTINGS, STUDIO_UTC_OFFSET_MINUTES, TIME_TYPES, holiday_dates, leave_dates,
                          setting, studio_now, studio_today, week_off)
 from .work_models import TaskStructure
@@ -59,9 +60,15 @@ def calendar(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.role not in MANAGE_ROLES:
         q = q.where(WorkLeave.user_id == user.id)
     holidays = db.scalars(select(WorkHoliday).where(WorkHoliday.retired_at.is_(None)).order_by(WorkHoliday.holiday_date))
+    requests = select(LeaveRequest).where(LeaveRequest.status == 'approved').order_by(LeaveRequest.from_date)
+    if user.role not in MANAGE_ROLES:
+        requests = requests.where(LeaveRequest.user_id == user.id)
+    leave = [{'id': l.id, 'user_id': l.user_id, 'start_date': l.start_date, 'end_date': l.end_date, 'kind': l.kind,
+              'source': 'work_leave'} for l in db.scalars(q)]
+    leave += [{'id': l.id, 'user_id': l.user_id, 'start_date': l.from_date, 'end_date': l.to_date, 'kind': l.kind,
+               'source': 'leave_requests'} for l in db.scalars(requests)]
     return {'holidays': [{'id': h.id, 'date': h.holiday_date, 'name': h.name} for h in holidays],
-            'leave': [{'id': l.id, 'user_id': l.user_id, 'start_date': l.start_date, 'end_date': l.end_date, 'kind': l.kind}
-                      for l in db.scalars(q)]}
+            'leave': sorted(leave, key=lambda l: (l['start_date'], l['id']))}
 
 
 @router.get('/rates')

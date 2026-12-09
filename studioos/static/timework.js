@@ -4,7 +4,7 @@
    change request through POST /api/time/propose. Loaded after newwork.js and gapkit.js. */
 
 const TW_STATUS = {draft: ['Not submitted', 'warn'], submitted: ['Waiting for a manager', 'warn'], approved: ['Approved', 'good'], rejected: ['Rejected', 'critical']};
-const TW_LEAVE = [['leave', 'Leave'], ['sick', 'Sick'], ['other', 'Other']];
+const TW_LEAVE = [['leave', 'Leave'], ['sick', 'Sick'], ['holiday', 'Holiday'], ['other', 'Other']];
 const TW_SETTINGS = [['time_daily_limit_minutes', 'Most time a day (minutes)'], ['time_weekly_limit_minutes', 'Most time a week (minutes)'], ['work_daily_capacity_minutes', 'Working time a day (minutes)']];
 const TW_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
@@ -39,7 +39,7 @@ function twMyPanels() {
   let leave = gkWait(cal);
   if (cal && cal.leave) {
     leave = gkStackTable(['From', 'To', 'Kind', ''], cal.leave.filter(l => l.user_id === state.user.id).map(l => [esc(l.start_date), esc(l.end_date), esc(l.kind),
-      gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}"`)]), 'No leave recorded.');
+      gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}"`)]), 'No leave recorded.');
   }
   const estimate = ['admin', 'manager', 'architect'].includes(state.user?.role) && tasks.length
     ? gkPanel('Estimate a task', 'Used by the workload warning.', gkForm('estimate', gkSelect('Task', 'task_id', tasks.map(t => [t.id, t.title]), tasks[0].id) +
@@ -81,7 +81,7 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
       if (hours === null || hours === undefined) return;
       await twPropose('time_edit', {entry_id: Number(el.dataset.id), minutes: twMinutes(hours)});
     },
-    cancelLeave: async el => { if (await askConfirm('Draft cancelling this leave?', 'Draft cancellation')) await twPropose('leave_cancel', {leave_id: Number(el.dataset.id)}); },
+    cancelLeave: async el => { if (await askConfirm('Draft cancelling this leave?', 'Draft cancellation')) await twPropose('leave_cancel', {leave_id: Number(el.dataset.id), source: el.dataset.source || ''}); },
   },
 };
 Object.assign(GK_SCREENS._any.click, twAny.click);
