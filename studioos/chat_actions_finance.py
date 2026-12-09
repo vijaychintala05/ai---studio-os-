@@ -12,7 +12,10 @@ from sqlalchemy import select
 from .access import can_access_project, visible_project_ids
 from .money_format import inr_with_paise as _rs
 from .chart_of_accounts import local_today
-from .db import AccountingEntity, Party, Project
+from .db import (
+    AccountingEntity, FinanceExpense, GLAccount,
+    Party, Project, SalesInvoice,
+)
 from .security import FINANCE_READ, FINANCE_WRITE
 
 from .roles import BOOKS_ROLES

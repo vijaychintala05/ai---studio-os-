@@ -22,7 +22,9 @@ from sqlalchemy.orm import Session
 from . import graph_query as gq
 from . import improve_core as IM
 from . import universal_engine as u
-from .db import ApprovalTicket, AskedQuestion, ChatMessage, ChatSession, Config, FlexibleRecord, ImproveSuggestion, IntakeItem, JobRun, Project, RecordType, SessionLocal, SummaryDelivery, UniversalReport, UniversalViewDefinition, User, add_audit, now
+from .db import (ApprovalTicket, AskedQuestion, ChatMessage, ChatSession, Config, FlexibleRecord, ImproveSuggestion, IntakeItem,
+                 JobRun, Project, RecordType, SessionLocal, SummaryDelivery, UniversalRecordRevision, UniversalReport,
+                 UniversalViewDefinition, UniversalWorkflow, UniversalWorkflowNotice, User, add_audit, now)
 
 LOCK_KEY = 'scheduler_lock'
 

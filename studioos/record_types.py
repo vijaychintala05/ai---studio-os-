@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from .db import (RecordType, NewTypeInbox, ApprovalTicket, ApprovalTicketItem, ChatSession, ChatMessage,
                  Project, FlexibleRecord, TicketRecordLink, add_audit, now)
 from .field_spec import validate_record
+from . import chat_ux
 from .record_logic import NO_PROJECT, is_no_project, user_fields, field_label, _norm, prefill, display, coerce_value, title_match_score
 
 DONE_STATES = ('rejected', 'revoked_design_only', 'kept')

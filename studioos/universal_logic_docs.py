@@ -7,12 +7,12 @@ Document output is an unapproved, watermarked preview; it is NOT a posted financ
 """
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, DivisionByZero
 from html import escape
 from io import BytesIO
 import base64
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -478,7 +478,7 @@ def render_pdf(data:dict) -> bytes:
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.utils import ImageReader
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
     from xml.sax.saxutils import escape as xml_escape
     output=BytesIO();width,height=landscape(A4);margin=42
     brand=data.get('branding',{})

@@ -7,6 +7,7 @@ silently change record state. State-changing transitions need ticket integration
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import os
 from sqlalchemy import select, func

@@ -8,6 +8,7 @@ called by the ticket commit after approval.
 from __future__ import annotations
 import json
 import re
+from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .db import (ApprovalTicket, ApprovalTicketItem, ChatSession, FinanceStandardInstall, FinanceTextEntry, GLAccount,

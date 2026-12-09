@@ -12,7 +12,8 @@ from .access import can_access_project, visible_project_ids
 from .db import Project, Task, User, now
 from .deps import get_db
 from .security import ROLES, current_user, permit
-from .work_models import ProjectBaseline, ProjectStage, TaskStructure, WorkDeletion, WorkTemplate, WorkTransitionLog, WorkWorkflow
+from .work_models import (ProjectBaseline, ProjectStage, TaskLink, TaskStructure, WorkDeletion, WorkTemplate, WorkTransitionLog,
+                          WorkWorkflow)
 from .work_rules import WORK_TYPES, active_links, restore_days
 
 router = APIRouter(prefix='/api/work', tags=['Work rules'])

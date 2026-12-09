@@ -7,6 +7,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 from fastapi import FastAPI, HTTPException, Depends, Request, Response
@@ -17,8 +18,13 @@ from pydantic import BaseModel, Field, StrictInt, field_validator
 from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
-from .db import SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport, Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit, User, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now, ApprovalTicket, ApprovalTicketItem, Party, FlexibleRecord, NewTypeInbox
+from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
+                 Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
+                 User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
+                 ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
+                 ProjectMember, LoginAttempt)
 from .security import ensure_admin, current_user, permit, ROLES, FINANCE_READ, FINANCE_WRITE, APPROVERS, session_from_request, dummy_password_check, MONEY_ITEM_TYPES
+from . import totp
 from .two_person import is_own_entry, is_owner_self_approval, OWN_TICKET_MESSAGE, SUBMITTER_APPROVED_MESSAGE   # the one two-person check
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one list of finished task states
 from .roles import BOOKS_ROLES

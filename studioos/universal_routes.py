@@ -12,7 +12,11 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session
-from .db import SessionLocal, User, ChatSession, ChatMessage, ApprovalTicketItem, RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision, AccountingEntity, FinancePurchaseOrder, FinanceSupplierBill, RegisteredBank, GLAccount, GLJournal, GLLine, Party, Project, UniversalSavedView, UniversalWorkflowNotice, FinanceReversal, ClosedAccountingPeriod, FinanceSupplierAdvance, FinanceGoodsReceipt, FinanceMaterialIssue, FinanceBankStatementLine, FinanceBankReconciliation, Document, UniversalCalculation, UniversalDocumentTemplate, UniversalDocumentIssue, add_audit
+from .db import (SessionLocal, User, ChatSession, ChatMessage, ApprovalTicket, ApprovalTicketItem, RecordType,
+    FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision,
+    AccountingEntity, FinancePurchaseOrder, FinanceSupplierBill, FinanceSupplierPayment,
+    RegisteredBank, GLAccount, GLJournal, GLLine, Party, Project, UniversalSavedView,
+    UniversalWorkflow, UniversalWorkflowNotice, FinanceReversal, ClosedAccountingPeriod, FinanceSupplierAdvance, FinanceAdvanceAllocation, FinanceInventoryPolicy, FinanceGoodsReceipt, FinanceMaterialIssue, FinanceBankStatementLine, FinanceBankReconciliation, Document, UniversalCalculation, UniversalDocumentTemplate, UniversalDocumentDefinitionRevision, UniversalDocumentIssue, add_audit)
 from .security import current_user, FINANCE_READ, FINANCE_WRITE
 from .access import require_project_access, visible_project_ids
 from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE

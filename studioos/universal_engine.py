@@ -318,6 +318,7 @@ def validate_record_item(db:Session,d:dict,actor=None,update=False):
         tid=(rt.design or {}).get('runtime_approval_ticket_id')
         ticket=db.get(ApprovalTicket,tid) if tid else None
         if not ticket or ticket.status!='committed':raise ValueError('Type missing committed Admin approval')
+    from .record_logic import user_fields
     # Both classic Stage-A user fields and new metadata-derived fields are supported.
     fields=(rt.design or {}).get('runtime_fields')
     if fields is None:raise ValueError('This is a legacy record type; use the existing generic_record ticket workflow')

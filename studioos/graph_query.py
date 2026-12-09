@@ -24,7 +24,10 @@ from . import form_fields
 from . import graph_core as G
 from . import universal_engine as u
 from .access import can_access_project, visible_project_ids, ALL_PROJECT_ROLES
-from .db import RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision, UniversalMetadataVersion, UniversalWorkflowNotice, UniversalReport, UniversalPackInstall, User, Task, Project, Party, Document, Config, add_audit, ApprovalTicket, ApprovalTicketItem
+from .db import (RecordType, FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision,
+                 UniversalMetadataVersion, UniversalWorkflow, UniversalWorkflowNotice, UniversalReport,
+                 UniversalPackInstall, UniversalSavedView, UniversalCalculation, User, Task, Project, Party,
+                 Document, Config, add_audit, ApprovalTicket, ApprovalTicketItem)
 
 PACK_DIR = Path(__file__).with_name('business_packs')
 MAX_BASE_ROWS = 50000   # v0.12.0: was 10,000; filters on direct fields are now applied by the database first

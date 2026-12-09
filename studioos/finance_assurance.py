@@ -10,12 +10,17 @@ concurrency tests, independent accounting review, or immutable DB-level gates.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import case,func,or_,select
 from sqlalchemy.orm import Session
 
-from .db import AccountingEntity, AccountingPolicy, FinanceDirectBill, FinanceSupplierBill, FinanceVendorCredit, GLAccount, GLJournal, GLLine, RegisteredBank, ApprovalTicket
+from .db import (AccountingEntity, AccountingPolicy, FinanceAdvanceAllocation,
+                 FinanceDirectBill, FinanceSupplierBill, FinanceSupplierPayment, FinanceReversal, FinanceVendorCredit,
+                 GLAccount, GLJournal, GLLine, FinanceSupplierAdvance,
+                 FinanceGoodsReceipt, FinanceMaterialIssue, FinancePurchaseOrder,
+                 FinanceInventoryPolicy, RegisteredBank, FinanceBankReconciliation,
+                 FinanceBankStatementLine, ApprovalTicket)
 
 MAX_AUDIT_JOURNALS = 10_000
 MAX_AUDIT_LINES = 25_000

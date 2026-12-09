@@ -3,7 +3,7 @@ from contextlib import nullcontext
 """Versioned safe schema upgrades for the MVP. Before applying to real data: test and back up."""
 from sqlalchemy import inspect, text
 from .hooks import before_schema_migration
-from .db import Base, REVIEW_INDEXES, WORK_HISTORY_TABLES, now
+from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTORY_TABLES, now
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.

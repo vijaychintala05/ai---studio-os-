@@ -13,7 +13,7 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime,timezone
 from sqlalchemy.engine.url import make_url
 
 def sqlite_path():
