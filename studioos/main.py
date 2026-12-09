@@ -2885,7 +2885,9 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         # same path as a message that names it ("Snag at ..."): the type's own reader, its lists and its checks.
         # Before this, a correct answer such as 'work_issue' was parked as a brand-new kind of record.
         from . import graph_card
-        named=graph_card.named_type(db,(extracted.get('data') or {}).get('record_type'))
+        from . import note_routes
+        asked=(extracted.get('data') or {}).get('record_type')
+        named=graph_card.named_type(db,asked) or note_routes.defect_target(db,asked)   # D1: defects are Work issues
         if named is not None:
             if user.role=='viewer':return _preview_reply(db,session,'Viewers can look things up but cannot add records.')
             item=graph_card.draft(db,session,user,original,named,msg)
@@ -2930,6 +2932,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 details.pop('amount_paise')   # the reader sends 0 when no budget was said: that means not decided
             authorize_intent(user,kind)
             check_proposal_access(db,user,kind,details)
+            if kind == 'generic_record':
+                from . import graph_card, note_routes
+                target=note_routes.defect_target(db,details.get('record_type'))
+                if target is not None:   # D1: a defect found inside a longer message is a Work issue too
+                    if user.role=='viewer':raise ValueError('Viewers can look things up but cannot add records.')
+                    created.append(graph_card.draft(db,session,user,original,target,
+                                                    note_routes.defect_message(details.get('project'),details.get('data'))))
+                    continue
             if kind == 'record_cost':
                 from .books_chat import purchase_draft
 
