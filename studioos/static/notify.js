@@ -7,10 +7,11 @@
   const mount = document.getElementById('notifyMount');
   if (!mount) return;
   const csrfToken = () => decodeURIComponent(document.cookie.split('; ').find(x => x.startsWith('studioos_csrf='))?.split('=')[1] || '');
-  async function api(path, method, body) {
+  async function api(path, options) {
+    const method = (options && options.method) || 'GET';
     const headers = {Accept: 'application/json'};
-    if (method && method !== 'GET') { headers['X-CSRF-Token'] = csrfToken(); headers['Content-Type'] = 'application/json'; }
-    const res = await fetch(path, {method: method || 'GET', credentials: 'same-origin', headers, body: body ? JSON.stringify(body) : undefined});
+    if (method !== 'GET') { headers['X-CSRF-Token'] = csrfToken(); headers['Content-Type'] = 'application/json'; }
+    const res = await fetch(path, {method, credentials: 'same-origin', headers, body: options && options.body});
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Please try again.');
     return data;
@@ -49,8 +50,8 @@
       if (permission !== 'granted') { note.textContent = 'Alerts are blocked. Open Settings on your phone, find StudioOS, and allow Notifications.'; return; }
       let sub = await reg.pushManager.getSubscription();
       if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(status.public_key)});
-      await api('/api/notifications/push/subscribe', 'POST', {endpoint: sub.endpoint});
-      await api('/api/notifications/push/test', 'POST');
+      await api('/api/notifications/push/subscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})});
+      await api('/api/notifications/push/test', {method: 'POST'});
       note.textContent = 'Done. A test alert is on its way to this phone.';
       render();
     } catch (e) { note.textContent = e.message || 'Could not turn on alerts. Please try again.'; }
@@ -60,7 +61,7 @@
     try {
       const reg = await registration();
       const sub = reg && await reg.pushManager.getSubscription();
-      if (sub) { await api('/api/notifications/push/unsubscribe', 'POST', {endpoint: sub.endpoint}); await sub.unsubscribe(); }
+      if (sub) { await api('/api/notifications/push/unsubscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})}); await sub.unsubscribe(); }
       note.textContent = 'Phone alerts are off for this phone.';
       render();
     } catch (e) { note.textContent = e.message || 'Could not turn off alerts.'; }
@@ -79,7 +80,7 @@
       note.textContent = 'Phone alerts are on for this phone.';
       const off = el('button', 'btn btn-secondary btn-sm', 'Turn off'); off.type = 'button'; off.addEventListener('click', () => turnOff(note));
       const test = el('button', 'btn btn-secondary btn-sm', 'Send me a test'); test.type = 'button';
-      test.addEventListener('click', () => api('/api/notifications/push/test', 'POST').then(() => { note.textContent = 'Test sent.'; }).catch(e => { note.textContent = e.message; }));
+      test.addEventListener('click', () => api('/api/notifications/push/test', {method: 'POST'}).then(() => { note.textContent = 'Test sent.'; }).catch(e => { note.textContent = e.message; }));
       box.append(note, test, off);
     } else {
       note.textContent = status.configured ? 'Get an alert on this phone when something needs you.' : 'Phone alerts are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.';
@@ -108,7 +109,7 @@
       row.appendChild(el('span', 'notify-title', item.title));
       if (item.body) row.appendChild(el('span', 'notify-body', item.body));
       row.addEventListener('click', async () => {
-        try { await api(`/api/notifications/${item.id}/read`, 'POST'); } catch (e) { /* still open it */ }
+        try { await api(`/api/notifications/${item.id}/read`, {method: 'POST'}); } catch (e) { /* still open it */ }
         refreshCount();
         if (item.link && item.link.startsWith('/') && !item.link.startsWith('//')) location.assign(item.link); else render();
       });
