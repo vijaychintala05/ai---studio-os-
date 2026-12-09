@@ -7,7 +7,8 @@ A draft tool only proposes. ``propose`` validates the details with the same ``pr
 returns the proposal to the caller. Nothing is saved here: the person still approves the draft ticket, and the
 two-person rule and project access are enforced at approval time.
 
-This module is not yet connected to the agent loop (agent_chat). Phase 4 wires it in, with the Approve card.
+agent_chat wires these tools in when STUDIOOS_AGENT_DRAFTS=true. The server then creates one pending ticket for the
+proposal, and the chat shows it with the existing Approve card.
 """
 from __future__ import annotations
 
@@ -80,6 +81,8 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
     if (not structured.enabled() or key not in structured.OPERATIONS or not structured.available_for(key, user)
             or not _action_allowed(key, user)):
         return {'error': 'That action is not available to you.'}
+    if sink is not None and sink.get('proposals'):
+        return {'error': 'Propose one change at a time. Ask the person which change to make first.'}
     details = {k: v for k, v in (args or {}).items() if v is not None and v != ''}
     try:
         kind, payload, _, _ = structured.prepare(key, details, source_id)

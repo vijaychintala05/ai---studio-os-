@@ -48,11 +48,13 @@ class Anthropic:
     def headers(self, key):
         return {'x-api-key': key, 'anthropic-version': '2023-06-01'}
 
-    def request(self, model, system, messages, tools, max_tokens):
+    def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
         body = {'model': model, 'max_tokens': max_tokens, 'system': system, 'messages': messages}
         if tools:
             body['tools'] = [{'name': t['name'], 'description': t['description'],
                               'input_schema': t['parameters']} for t in tools]
+            if not allow_calls:     # tools stay listed (earlier turns hold tool blocks); the model just may not call
+                body['tool_choice'] = {'type': 'none'}
         return body
 
     def start(self, text):
@@ -82,14 +84,15 @@ class OpenAI:
     def headers(self, key):
         return {'Authorization': f'Bearer {key}'}
 
-    def request(self, model, system, messages, tools, max_tokens):
+    def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
         body = {'model': model, 'max_completion_tokens': max_tokens, 'temperature': 0,
                 'messages': [{'role': 'system', 'content': system}, *messages]}
         if tools:
             body['tools'] = [{'type': 'function', 'function': {
                 'name': t['name'], 'description': t['description'], 'parameters': t['parameters']}} for t in tools]
-            body['tool_choice'] = 'auto'
-            body['parallel_tool_calls'] = True
+            body['tool_choice'] = 'auto' if allow_calls else 'none'
+            if allow_calls:
+                body['parallel_tool_calls'] = True
         return body
 
     def start(self, text):
@@ -110,6 +113,12 @@ class OpenAI:
         return out
 
 
+class Groq(OpenAI):
+    """Groq speaks the OpenAI format at its own address."""
+    name = 'groq'
+    url = 'https://api.groq.com/openai/v1/chat/completions'
+
+
 class Gemini:
     name = 'gemini'
     url = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
@@ -117,12 +126,14 @@ class Gemini:
     def headers(self, key):
         return {'x-goog-api-key': key}
 
-    def request(self, model, system, messages, tools, max_tokens):
+    def request(self, model, system, messages, tools, max_tokens, allow_calls=True):
         body = {'systemInstruction': {'parts': [{'text': system}]}, 'contents': messages,
                 'generationConfig': {'maxOutputTokens': max_tokens, 'temperature': 0}}
         if tools:
             body['tools'] = [{'functionDeclarations': [
                 {'name': t['name'], 'description': t['description'], 'parameters': t['parameters']} for t in tools]}]
+            if not allow_calls:
+                body['toolConfig'] = {'functionCallingConfig': {'mode': 'NONE'}}
         return body
 
     def start(self, text):
@@ -146,4 +157,4 @@ class Gemini:
         return out
 
 
-ADAPTERS = {'claude': Anthropic(), 'openai': OpenAI(), 'groq': OpenAI(), 'gemini': Gemini()}
+ADAPTERS = {'claude': Anthropic(), 'openai': OpenAI(), 'groq': Groq(), 'gemini': Gemini()}

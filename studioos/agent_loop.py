@@ -1,7 +1,7 @@
 """One provider-neutral tool loop: ask, run the requested tools, send the results back, repeat.
 
 Bounded: at most ``max_rounds`` model requests per message, and at most ``MAX_CALLS_PER_ROUND`` tool calls per
-round. On the last round no tools are offered, so the model must answer. A tool that fails returns an error
+round. On the last round the model may not call a tool, so it must answer. A tool that fails returns an error
 result to the model; it never ends the turn with an exception.
 """
 from __future__ import annotations
@@ -26,8 +26,8 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
     headers = adapter.headers(key)
     messages = adapter.start(question)
     for round_number in range(max_rounds):
-        offered = tools if round_number < max_rounds - 1 else []
-        body = adapter.request(model, system, messages, offered, max_tokens)
+        last_round = round_number == max_rounds - 1
+        body = adapter.request(model, system, messages, tools, max_tokens, allow_calls=not last_round)
         try:
             turn = adapter.parse(post(url, headers, body))
         except ReplyError as error:
@@ -36,11 +36,14 @@ def run(adapter, *, model, system, question, tools, execute, post, key, max_toke
             if not turn.text.strip():
                 raise AgentError('The AI did not return an answer.')
             return turn.text.strip()
-        if round_number == max_rounds - 1:
+        if last_round:
             break
         results = []
-        for call in turn.calls[:MAX_CALLS_PER_ROUND]:
-            results.append((call, _safe(execute, call.name, call.args)))
+        for number, call in enumerate(turn.calls):
+            if number < MAX_CALLS_PER_ROUND:
+                results.append((call, _safe(execute, call.name, call.args)))
+            else:       # every call needs a result or the provider rejects the next request
+                results.append((call, json.dumps({'error': 'Too many lookups at once. Ask for fewer.'})))
         messages = adapter.append(messages, turn, results)
     return LIMIT_REPLY
 

@@ -99,12 +99,38 @@ def test_gemini_result_is_sent_as_a_function_response():
     assert response_part['functionResponse']['name'] == 'query'
 
 
-def test_the_loop_stops_at_the_round_limit_and_offers_no_tools_on_the_last_round():
+def test_the_loop_stops_at_the_round_limit_and_forbids_calls_on_the_last_round():
     replies = [anthropic_call('describe_data', {}, ident=f't{i}') for i in range(4)]
     text, script, _ = run_loop('claude', replies, max_rounds=4)
     assert text == agent_loop.LIMIT_REPLY
     last = json.loads(script.bodies[-1])
-    assert 'tools' not in last
+    # Anthropic needs the tools listed once earlier turns hold tool blocks; the model is just told not to call
+    assert last['tools'] and last['tool_choice'] == {'type': 'none'}
+    assert 'tool_choice' not in json.loads(script.bodies[0])
+
+
+@pytest.mark.parametrize('provider,call,check', [
+    ('openai', openai_call, lambda b: b['tool_choice'] == 'none'),
+    ('groq', openai_call, lambda b: b['tool_choice'] == 'none'),
+    ('gemini', gemini_call, lambda b: b['toolConfig']['functionCallingConfig']['mode'] == 'NONE'),
+])
+def test_other_providers_forbid_calls_on_the_last_round(provider, call, check):
+    replies = [call('describe_data', {}) for _ in range(2)]
+    _, script, _ = run_loop(provider, replies, max_rounds=2)
+    assert check(json.loads(script.bodies[-1]))
+
+
+def test_groq_is_sent_to_groq_not_to_openai():
+    assert ADAPTERS['groq'].url.startswith('https://api.groq.com/')
+    assert ADAPTERS['openai'].url.startswith('https://api.openai.com/')
+
+
+def test_every_tool_call_gets_a_result_even_beyond_the_per_round_limit():
+    many = {'content': [{'type': 'tool_use', 'id': f't{i}', 'name': 'describe_data', 'input': {}} for i in range(6)]}
+    text, script, calls = run_loop('claude', [many, anthropic_text('Done.')])
+    assert text == 'Done.' and len(calls) == agent_loop.MAX_CALLS_PER_ROUND
+    sent = json.loads(script.bodies[1])['messages'][-1]['content']
+    assert [r['tool_use_id'] for r in sent] == [f't{i}' for i in range(6)]
 
 
 def test_a_failing_tool_returns_an_error_to_the_model_and_the_turn_goes_on():

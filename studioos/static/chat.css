@@ -1023,7 +1023,7 @@
 .cx-block-title { font-weight: 600; margin-bottom: 6px; }
 .cx-block-scroll { overflow-x: auto; }
 .cx-block table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
-.cx-block th, .cx-block td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line, #e6e1d6); white-space: nowrap; }
+.cx-block th, .cx-block td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line, #e6e1d6); overflow-wrap: break-word; min-width: 3.5rem; vertical-align: top; }
 .cx-block th { font-weight: 600; }
 .cx-block-note { font-size: 0.85rem; color: var(--muted, #6b6657); margin: 6px 0 0; }
 .cx-block-bar ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
