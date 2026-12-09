@@ -19,7 +19,7 @@ from sqlalchemy import case, select, func, text, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport,
-                 Document, Audit, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
+                 Document, Audit, ChatBlockSnapshot, ChatFeedback, ChatFigureSnapshot, ChatRevision, ChatSession, Config, SchemaSuggestion, add_audit,
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
                  ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
                  ProjectMember, LoginAttempt)
@@ -1488,7 +1488,8 @@ def get_settings(db:Session=Depends(get_db)):
     current=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
     if current not in PROVIDER_KEYS: current='demo'
     from .data_safety import environment
-    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
+    from . import agent_chat
+    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"agent_first":agent_chat.agent_first(current),"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
 
 @app.post('/api/settings/provider')
 def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -1742,6 +1743,16 @@ def handle_query(intent,data,db,user=None):
 
 LINKS_MARK='\nCHAT-LINKS: '
 
+def _access_scope(db, user) -> str:
+    """The person's current access, as one fingerprint (the same one chat history uses for saved lookups)."""
+    from . import chat_query
+    permitted = visible_project_ids(db, user)
+    active = select(Project.id).where(Project.deleted_at.is_(None))
+    if permitted is not None:
+        active = active.where(Project.id.in_(permitted))
+    return chat_query.scope_key(user.role, set(db.scalars(active)))
+
+
 def finish_chat(db,session,reply:dict):
     # Persist the AI response before returning it. Summaries reference exact chat rows.
     from . import chat_card_actions, chat_query
@@ -1771,6 +1782,15 @@ def finish_chat(db,session,reply:dict):
         add_audit(db, 'chat_card_render', 'chat_message', message.id, 'Governed query cards served', str(session.user_id))
     if reply.get('figures'):
         db.add(ChatFigureSnapshot(message_id=message.id, payload=reply['figures']))
+    if reply.get('blocks'):
+        from . import agent_blocks
+        try:
+            blocks = [agent_blocks.check(b) for b in reply['blocks']]
+        except agent_blocks.BlockError:
+            blocks = []
+        if blocks:
+            db.add(ChatBlockSnapshot(message_id=message.id, scope=_access_scope(db, db.get(User, session.user_id)),
+                                     payload=blocks))
     if db.info.get('source_message_id'):
         reply['user_message_id'] = db.info['source_message_id']
     old = db.info.get('chat_revision')
@@ -1902,6 +1922,10 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         figures = dict(db.execute(snapshot_rows.add_columns(ChatFigureSnapshot.payload)).all())
     else:
         protected = set(db.scalars(snapshot_rows))
+    block_rows = {mid: (scope, payload) for mid, scope, payload in db.execute(
+        select(ChatBlockSnapshot.message_id, ChatBlockSnapshot.scope, ChatBlockSnapshot.payload)
+        .join(ChatMessage, ChatBlockSnapshot.message_id == ChatMessage.id)
+        .where(ChatMessage.user_id == user.id, ChatMessage.session_id == session.id))}
     superseded = superseded_ids(db, session.id)
     from . import chat_cards, chat_query
     from .chat_search import citation_allowed
@@ -1952,6 +1976,21 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
         return text, links
 
     rendered = {message.id: visible_content(message) for message in entries}
+
+    def saved_blocks(message_id):
+        """(blocks, hidden): shown again only while the person's access is what it was, and only if still valid."""
+        from . import agent_blocks
+        row = block_rows.get(message_id)
+        if row is None or message_id in protected or message_id in unavailable_sources:
+            return [], False
+        scope, payload = row
+        if scope != query_scope:
+            return [], True
+        try:
+            return [agent_blocks.check(b) for b in payload], False
+        except (agent_blocks.BlockError, TypeError, KeyError):
+            return [], True
+    blocks_by_message = {m.id: saved_blocks(m.id) for m in entries}
     latest = next((m for m in reversed(entries) if m.id not in superseded), None)
     hidden = protected | unavailable_sources
     suggestions = []
@@ -1963,6 +2002,8 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                          'created_at':m.created_at.isoformat(),
                          'feedback':feedback.get(m.id),
                          'figures':figures.get(m.id),
+                         **({'blocks': blocks_by_message[m.id][0]} if blocks_by_message[m.id][0] else {}),
+                         **({'blocks_unavailable': True} if blocks_by_message[m.id][1] else {}),
                          **({'record_cards': query_cards[m.id]} if query_cards.get(m.id) else {}),
                          **({'record_summary': query_summaries[m.id]} if query_cards.get(m.id) and m.id in query_summaries else {}),
                          **({'refreshed': True} if m.id in refreshed_sources else {}),
@@ -1990,7 +2031,56 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None):
+_OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'approve', 'save'})   # the older draft flow owns these
+
+
+def _agent_draft_item(db, user, session, original_id, proposal, provider):
+    """Make the one pending ticket for an agent proposal, with the same access checks as any other proposal."""
+    kind, data = proposal['kind'], proposal['payload']
+    authorize_intent(user, kind)
+    check_proposal_access(db, user, kind, data)
+    _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
+    return item
+
+
+def _agent_reply(db, user, msg, provider, session, original_id):
+    """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set, so the caller falls back.
+
+    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one."""
+    from . import agent_chat
+    from .agent_loop import AgentError
+    from .providers import _metered_live_request, _post_json, friendly_ai_error, resolve_credentials
+    key, model, _ = resolve_credentials(provider)
+    if not key:
+        return None
+
+    def post(url, headers, body):
+        return _metered_live_request(provider, model, body, lambda: _post_json(url, headers, body))
+
+    sink = {}
+    try:
+        text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
+                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id)
+    except AgentError:
+        return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [], None)
+    except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
+        return (f'{friendly_ai_error(error)} No record changed.', [], None)
+    proposals = sink.get('proposals') or []
+    if not proposals:
+        return text, blocks, None
+    try:
+        with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
+            item = None
+            for proposal in proposals:
+                item = _agent_draft_item(db, user, session, original_id, proposal, provider)
+        return text, blocks, item
+    except HTTPException as error:
+        return (f'{error.detail} No record changed.', blocks, None)
+    except ValueError as error:
+        return (f'{error} No record changed.', blocks, None)
+
+
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None, blocks=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -2006,6 +2096,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if action_scope:obj['action_scope']=action_scope
     if record_cards:obj['record_cards']=record_cards
     if record_summary:obj['record_summary']=record_summary
+    if blocks:obj['blocks']=blocks
     if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
@@ -2353,6 +2444,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     from .chat_gaps import GAP_QUESTION, weekly_summary
     if GAP_QUESTION.fullmatch(msg):
         return _preview_reply(db, session, weekly_summary(db, user))
+    from . import agent_chat
+    if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
+            and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS):
+        # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
+        # model key is set, for attachments, and while an older question is waiting for its answer.
+        agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+        if agent_reply is not None:
+            agent_text, agent_blocks, agent_item = agent_reply
+            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
@@ -2687,6 +2787,12 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             named = [project['name'] for project in projects if project['name'].casefold() in msg.casefold()]
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
+            from . import agent_chat
+            if agent_chat.enabled(provider, msg) and not v.attachment_ids:
+                agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+                if agent_reply is not None:
+                    agent_text, agent_blocks, agent_item = agent_reply
+                    return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
             ontology = build_ai_context(db, user, allowed)
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
             stream_options = {}

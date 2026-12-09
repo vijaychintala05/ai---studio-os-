@@ -256,8 +256,8 @@ async function vChatQuestion(text) {
 const _vSend = sendChat;
 sendChat = async function (content, retryFiles = null, replaceIndex = -1, revision = null) {
   const text = String(content ?? '').trim();
-  if (revision || retryFiles || !text || state.attachments.length || state.thinking) {
-    return _vSend(content, retryFiles, replaceIndex, revision);
+  if (revision || retryFiles || !text || state.attachments.length || state.thinking || state.settings?.agent_first) {
+    return _vSend(content, retryFiles, replaceIndex, revision);     // agent_first: the assistant answers, no detour
   }
   let kind = 'entry';
   // Classification is part of this send, so another conversation cannot replace
