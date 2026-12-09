@@ -84,6 +84,8 @@ No database change, no migration, no change to tickets, money, access or the app
 
 ## 4. Decisions only the owner can make
 
+**All six were answered on 9 Dec 2026, and each suggested answer below was accepted.** The changes are built under the roadmap in section 5.
+
 | # | Question | Suggested answer |
 | --- | --- | --- |
 | D1 | When the `work` pack is installed, should a site defect always become a `work_issue` (and `quality_issue` notes stop being offered)? Same question for the money-like notes (`payment`, `client_invoice` …): should chat send those to Books drafts instead? | Yes to both. Existing notes stay as they are (retire, never delete); only new ones change. |

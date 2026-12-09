@@ -11,8 +11,19 @@
 5. **Escalation above ₹1,00,000:** stays an approval-limit setting, no code change.
 6. **Starting a task without a person or a due date:** a warning on the draft for the approver, never a block.
    (There is no "scheduled" status; "in progress" and "in review" count as started.)
-7. **Still open for the owner** (see `AI_ONTOLOGY_AUDIT.md`, D1–D6): which record is the place of record for leave,
-   milestones and hours; whether site defects always become a Work issue; `Other` in drawing disciplines and the starter chart.
+7. **Site defects and money-like notes (D1):** when the `work` pack is installed, a new site defect always becomes a
+   Work issue, and new money-like notes (payment, client invoice and the like) go to Books drafts. Existing notes stay as
+   they are (retired, never deleted).
+8. **Leave (D2):** `leave_requests` is the place of record, with one list: `leave`, `sick`, `holiday`, `Other`. The workload
+   view reads it.
+9. **Milestones and hours (D3):** `project_milestones` and `time_entries` are the record. The pack types stay only for
+   firms without them, linked, not copied.
+10. **`Other` everywhere (D4):** `Other` is added to drawing disciplines; milestone phase becomes a governed list (Concept,
+    Design, GFC, Execution, Handover, Other); the starter chart gets an "Other expenses" category.
+11. **One word for a supplier (D5):** "Supplier" on screens and to the AI; the stored value stays `vendor`.
+12. **Who reviews `Other` (D6):** a Manager reviews records filed under `Other` each month; an Admin approves any new
+    category.
+13. **Status:** decisions D1–D6 are answered (9 Dec 2026). The changes follow as separate pull requests (roadmap R1, R5, R9).
 
 ## Answered by the owner on 21 Nov 2026 (in chat)
 1. **Budget breach:** warn and require acknowledgement. The save still goes through. (Blocking stays off.)
