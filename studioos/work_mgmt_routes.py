@@ -26,15 +26,11 @@ from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMil
 
 router = APIRouter(prefix='/api/work-mgmt', tags=['work-management'])
 
-# ---- Governed Taxonomy Lists (mirrored in ontology_context.py and ONTOLOGY.md) -------------------------------
-MILESTONE_STATUSES = ('planned', 'in_progress', 'done', 'delayed')
-DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site')
-DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
-RFI_KINDS = ('rfi', 'submittal')
-RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
-BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
-LEAVE_KINDS = ('leave', 'holiday')
-LEAVE_STATUSES = ('pending', 'approved', 'rejected')
+# The governed lists live with the models (one source: tests/test_single_source.py); imported here for the checks.
+from .work_mgmt_models import (  # noqa: E402
+    BOQ_UNITS, DRAWING_DISCIPLINES, DRAWING_STATUSES, LEAVE_KINDS, LEAVE_STATUSES, MILESTONE_STATUSES, RFI_KINDS,
+    RFI_STATUSES,
+)
 
 from .roles import WORK_ROLES as WORK_WRITE_ROLES
 from .roles import APPROVER_ROLES

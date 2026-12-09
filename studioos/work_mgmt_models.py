@@ -10,6 +10,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
 
+# ---- Governed lists for these records: the ONE definition. The screens' checks (work_mgmt_routes), the AI context
+# (ontology_context) and ONTOLOGY.md read them from here.
+MILESTONE_STATUSES = ('planned', 'in_progress', 'done', 'delayed')
+DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site')
+DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
+RFI_KINDS = ('rfi', 'submittal')
+RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
+BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
+LEAVE_KINDS = ('leave', 'holiday')
+LEAVE_STATUSES = ('pending', 'approved', 'rejected')
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 

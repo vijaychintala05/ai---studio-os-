@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 84
+LATEST_VERSION = 85
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -176,6 +176,7 @@ def _apply_migrations(engine, connection=None):
         needed_columns.setdefault(table, set()).update(columns)
     needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
     needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
+    needed_columns.setdefault('finance_po_lines', set()).add('boq_item_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -541,6 +542,12 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 84, 'Phone alerts: push subscriptions and push delivery record', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=84)"))
+        # v85: a purchase order line may name the BOQ item it buys for. Additive: one nullable column, no data touched.
+        add_column('finance_po_lines', 'boq_item_id', 'INTEGER REFERENCES boq_items(id)')
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_finance_po_lines_boq_item_id ON finance_po_lines(boq_item_id)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 85, 'Purchase order lines can name the BOQ item they buy for', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=85)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 
