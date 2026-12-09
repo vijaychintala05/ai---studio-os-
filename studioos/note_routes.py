@@ -4,8 +4,10 @@ Before: a site defect became a `work_issue` or an unchecked `quality_issue` note
 payment could be saved as a free note instead of a Books draft.
 Now:
 * A new site defect always becomes a Work issue when the `work` pack is installed (`defect_target`).
-* Money-like notes (payment, client invoice ...) are NOT changed here yet: the offline reader and the 37-case benchmark
-  pin `payment` notes, so moving them to Books drafts is its own change (see AI_ONTOLOGY_AUDIT.md, R1).
+* A money-like note (payment, client invoice, receipt ...) is still drafted as a note, because turning it into a Books
+  entry means choosing an accounting meaning (expense, bill payment, receipt against an invoice) and the reader keeps
+  those apart on purpose. But when Books is set up for the project, the draft carries a plain warning that the note does
+  not change the accounts and the entry belongs in Books (`books_flag`).
 Notes that already exist stay as they are: retire, never delete. This module only changes what is drafted from now on.
 """
 import re
@@ -36,3 +38,18 @@ def defect_message(project, data) -> str:
     severity = _VALID_SEVERITY.get(str(data.get('severity') or '').casefold())
     text = 'Snag' + (' at ' + project if project else '') + ': ' + re.sub(r'\s+', ' ', what)[:300]
     return text + (', severity ' + severity if severity else '')
+
+
+MONEY_NOTE_KINDS = frozenset({'payment', 'advance_payment', 'client_receipt', 'client_invoice', 'invoice_record'})
+
+BOOKS_FLAG = ('Books is set up for this project. This note does not change the accounts; record the money in Books '
+              'so it is checked and approved there.')
+
+
+def books_flag(db, details):
+    """The warning for a money-like note on a project whose company is set up in Books, else None."""
+    if _kind(details.get('record_type')) not in MONEY_NOTE_KINDS:
+        return None
+    from .finance_helpers import resolve_project
+    project = resolve_project(db, details.get('project'))
+    return BOOKS_FLAG if project is not None and project.company_id is not None else None

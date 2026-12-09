@@ -92,3 +92,38 @@ def test_the_defect_line_only_uses_a_valid_severity():
     assert defect_message(PROJECT, {'description': 'tiles cracked', 'severity': 'medium'}) == \
         f'Snag at {PROJECT}: tiles cracked, severity Medium'
     assert 'severity' not in defect_message(None, {'area': 'ceiling', 'severity': 'bad'})
+
+
+# ------------------------------------------------------------------ money-like notes (D1, second half)
+
+def _money(kind='payment'):
+    return _note(kind, amount=5000, vendor='Fictional Hardware')
+
+
+def test_a_payment_note_carries_a_books_warning_when_books_is_set_up_for_the_project(admin, monkeypatch):
+    from .test_v098_universal_accounting import finance_setup
+    from studioos.db import Project
+    entity = finance_setup(admin)
+    _project(admin)
+    with SessionLocal() as db:
+        db.scalar(select(Project).where(Project.name == PROJECT)).company_id = entity
+        db.commit()
+    monkeypatch.setattr(M, 'extract', _ai([_money()]))
+    _chat(admin, f'Paid 5000 to Fictional Hardware for {PROJECT}')
+    flags = [i.flags for i in _all_items() if i.item_type == 'generic_record'][0]
+    assert any('record the money in Books' in f for f in flags)
+
+
+def test_a_payment_note_has_no_warning_when_books_is_not_set_up(admin, monkeypatch):
+    _project(admin)
+    monkeypatch.setattr(M, 'extract', _ai([_money()]))
+    _chat(admin, f'Paid 5000 to Fictional Hardware for {PROJECT}')
+    flags = [i.flags for i in _all_items() if i.item_type == 'generic_record'][0]
+    assert not any('Books' in f for f in (flags or []))
+
+
+def _all_items():
+    with SessionLocal() as db:
+        rows = list(db.scalars(select(ApprovalTicketItem).order_by(ApprovalTicketItem.id)))
+        db.expunge_all()
+        return rows

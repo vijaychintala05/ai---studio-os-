@@ -2952,6 +2952,10 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 if new_client:
                     new_clients.append(new_client)
             ticket,item=add_proposal(db,session,kind,details,original.id,provider=provider)
+            if kind=='generic_record':
+                from . import note_routes
+                warning=note_routes.books_flag(db,details)
+                if warning:item.flags=list(dict.fromkeys((item.flags or [])+[warning]))
             if extracted.get('flags'):
                 item.flags=list(dict.fromkeys((item.flags or [])+list(extracted['flags'])))
             created.append(item)
