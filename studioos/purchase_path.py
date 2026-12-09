@@ -145,14 +145,3 @@ def books_active(db) -> bool:
                 or db.scalar(select(FinancePurchaseOrder.id).limit(1))
                 or db.scalar(select(GLJournal.id).where(GLJournal.status == 'posted').limit(1)))
 
-
-def enforce_legacy_tracker(db,item_type: str) -> None:
-    """Legacy tracker rows have no company link and cannot shadow active books.
-
-    Existing rows stay readable/correctable. New costs/payments must enter the
-    selected accounting flow once a company activates books.
-    """
-    if item_type not in ('record_cost','record_payment'):return
-    active=books_active(db)
-    if active:
-        raise ValueError('Accounting is active. Use Record expense for a cost already paid, or enter a bill or payment in Books.')

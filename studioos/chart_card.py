@@ -262,11 +262,6 @@ def _flags(db: Session, data: dict, plan: dict, rec) -> list[str]:
     return finance_review.flags(db,data,plan=plan,recipe=rec)
 
 
-def _shared_accounts(db: Session, entity_id: int) -> set:
-    """Bank and cash are on most entries; sharing them does not suggest a duplicate."""
-    return {a.id for a in db.scalars(select(GLAccount).where(GLAccount.entity_id == entity_id, GLAccount.kind.in_(['bank', 'cash']))).all()}
-
-
 def _drop_unused(db: Session, ticket_id: int) -> None:
     items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == ticket_id)).all()
     used = json.dumps([i.after_data for i in items if i.item_type == 'finance_text_entry' and i.status != 'rejected'], default=str)

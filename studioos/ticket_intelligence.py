@@ -33,7 +33,6 @@ def source_evidence(db,session_id,data,kind):
     originals=[m for m in db.scalars(select(ChatMessage).where(ChatMessage.session_id==session_id,ChatMessage.speaker=='user').order_by(ChatMessage.id)).all()]
     messages=[m.content for m in originals]
     result={}
-    from .providers import detect_money
     for key,value in data.items():
         if value is None or value=='':
             result[key]={'marker':'missing','source_words':None,'message_id':None};continue

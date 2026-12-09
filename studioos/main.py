@@ -23,13 +23,9 @@ from .db import (SessionLocal, init_db, Project, Task, Cost, Payment, SiteReport
                  User, LoginSession, FinancialAdjustment, PaymentReversal, ChatMessage, ContextSummary, WriteJournal, now,
                  ApprovalTicket, ApprovalTicketItem, TicketRecordLink, TicketRecordEvent, Party, FlexibleRecord, NewTypeInbox, SchemaDesign, DataDictionaryEntry,
                  ProjectMember, LoginAttempt)
-from .security import (ensure_admin, current_user, permit, ROLES, FINANCE_READ,
-                       FINANCE_WRITE, APPROVERS, hash_password, password_ok,
-                       make_session, session_from_request, user_dict,
-                       dummy_password_check, check_new_password, end_user_sessions,
-                       MONEY_ITEM_TYPES, admin_needs_2fa, admin_2fa_required)
+from .security import ensure_admin, current_user, permit, ROLES, FINANCE_READ, FINANCE_WRITE, APPROVERS, session_from_request, dummy_password_check, MONEY_ITEM_TYPES
 from . import totp
-from .two_person import is_own_entry,is_owner_self_approval, OWN_ENTRY_MESSAGE, OWN_TICKET_MESSAGE, SUBMITTER_APPROVED_MESSAGE   # the one two-person check
+from .two_person import is_own_entry, is_owner_self_approval, OWN_TICKET_MESSAGE, SUBMITTER_APPROVED_MESSAGE   # the one two-person check
 from .work_rules_core import CLOSED_TASK_STATUSES   # the one list of finished task states
 from .roles import BOOKS_ROLES
 from . import chat_ux
@@ -40,13 +36,11 @@ import hashlib
 import secrets
 from sqlalchemy.exc import OperationalError
 from .providers import parse_money, detect_money, project_match, vendor_match, extract, ENV_KEY_NAMES
-from .agent_runtime import list_agents, run_review, schema_review, financial_review, AGENT_NAMES
+from .agent_runtime import list_agents, run_review, financial_review, AGENT_NAMES
 from .hooks import status as hook_status
 from .context_manager import ACTION_SCOPE_MARK, maybe_compact, context_for_model, pin_scope, redact_words
-from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags, item_diff
-from .tickets import (FINANCE_TYPES, ITEM_TYPES, UNIVERSAL_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item,
-                      log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint,
-                      can_direct_save_operational, has_blocking_flags)
+from .ticket_intelligence import SIMILAR_CLIENT, similarity, source_evidence, review_flags
+from .tickets import FINANCE_TYPES, ITEM_TYPES, ALLOWED_FIELDS, RETIRED_TRACKER_KINDS, add_proposal, apply_item, public_ticket, policy, can_review, validate_item, log_decision, item_changes, item_title, record_content_fingerprint, approved_content_digest, review_fingerprint, can_direct_save_operational, has_blocking_flags
 from . import record_types as rtypes
 from . import chart_of_accounts as coa
 from . import chain
@@ -156,8 +150,7 @@ from .deps import get_db   # moved to deps.py so routers can share it without im
 
 # Moved to finance_helpers.py: money formatting, amount parsing, payment and cost totals, project lookups.
 # Re-exported here because other modules import these names from studioos.main.
-from .finance_helpers import (BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE, money, parse_amount, adjustments, payment_sums, cost_net, start_finance_lock,
-                              project_dict, project_data, resolve_project, cost_totals)
+from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE, money, parse_amount, payment_sums, cost_net, start_finance_lock, project_dict, project_data, resolve_project, cost_totals
 
 
 class ProjectIn(BaseModel):

@@ -6,7 +6,6 @@ changes a task, lifts a block or approves anything.
 """
 from __future__ import annotations
 
-import datetime as dt
 
 from sqlalchemy import or_, select
 

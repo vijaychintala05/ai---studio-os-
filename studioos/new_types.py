@@ -10,10 +10,9 @@ import hashlib
 import json
 import os
 import re
-import uuid
 from sqlalchemy import event
 from sqlalchemy.orm import Session
-from .field_spec import normalize_design, validate_record, usage_counts, LEVELS, PLACEHOLDERS
+from .field_spec import normalize_design, validate_record, LEVELS
 from difflib import SequenceMatcher
 from pathlib import Path
 from sqlalchemy import select, inspect

@@ -15,7 +15,6 @@ System: a scheduled job failed (Admin only).
 from __future__ import annotations
 
 import datetime as dt
-import re
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session

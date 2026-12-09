@@ -61,37 +61,6 @@ def has_payments(db, opening_journal_ids):
     ).limit(1)))
 
 
-def posted_legacy_payments(db, *, entity_id=None, supplier_id=None, allowed_projects=None,
-                           cash_date=None, limit=20):
-    opening = aliased(GLJournal)
-    matched = select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.journal_id == GLJournal.id).exists()
-    item = ApprovalTicketItem
-    query = (select(GLJournal.id, GLJournal.event_key, opening.id, Cost.title, GLLine.amount_paise,
-                    GLLine.account_id, GLAccount.kind, item.after_data, matched)
-             .join(opening, opening.id == GLJournal.source_id)
-             .join(Cost, Cost.id == opening.source_id)
-             .join(GLLine, GLLine.journal_id == GLJournal.id)
-             .join(GLAccount, GLAccount.id == GLLine.account_id)
-             .join(item, and_(item.ticket_id == GLJournal.ticket_id, item.item_type == PAY, item.status == 'approved',
-                              item.after_data['opening_journal_id'].as_integer() == opening.id,
-                              item.after_data['paid_through_id'].as_integer() == GLLine.account_id))
-             .where(GLJournal.source_event == PAYMENT_EVENT, GLJournal.status == 'posted',
-                    GLLine.side == 'credit', _unreversed(GLJournal))
-             .order_by(GLJournal.id.desc()).limit(limit))
-    if entity_id is not None:
-        query = query.where(GLJournal.entity_id == entity_id)
-    if supplier_id is not None:
-        query = query.where(GLLine.supplier_id == supplier_id)
-    if allowed_projects is not None:
-        query = query.where(GLLine.project_id.in_(allowed_projects))
-    if cash_date is not None:
-        query = query.where(GLAccount.kind == 'cash', item.after_data['payment_date'].as_string() == cash_date)
-    return [{'journal_id': journal, 'opening_journal_id': original, 'title': title, 'amount_paise': amount,
-             'kind': kind, 'matched': is_matched, 'reference': data['payment_reference'], 'payment_date': data['payment_date']}
-            for journal, key, original, title, amount, account, kind, data, is_matched in db.execute(query)
-            if key == _event_key(account, data['payment_reference'].strip())]
-
-
 def _event_key(account_id, reference):
     return f'legacy-balance-payment:{account_id}:{sha256(reference.encode()).hexdigest()}'
 
