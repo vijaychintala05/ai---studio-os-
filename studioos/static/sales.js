@@ -152,17 +152,21 @@ function salesRegisterTableHtml(book) {
         ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
         `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="clone-quote" data-id="${Number(quote.id)}">Clone</button>`;
       const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>`;
-      return `<tr><th scope="row">${esc(quote.quote_number)}</th>
-        <td>${esc(salesName(book.options.clients, quote.client_id))}</td>
-        <td>${esc(salesName(book.options.projects, quote.project_id))}</td>
-        <td>v${Number(quote.version)}</td><td>${esc(quote.valid_until)}</td>
-        <td class="num">${esc(salesMoney(quote.total_paise))}</td>
-        <td>${pill(st.label, st.tone)}</td>
-        <td><div class="money-row-actions">${quotePdf}${actions}</div></td></tr>`;
+      const status = quote.invoice_id
+        ? `<span class="sales-quote-status-desktop">${pill(st.label, st.tone)}</span><span class="sales-quote-status-mobile"><span>${pill('Invoiced', st.tone)}</span><span class="sales-quote-invoice-ref">${esc(quote.invoice_number || '')}</span></span>`
+        : pill(st.label, st.tone);
+      const total = esc(salesMoney(quote.total_paise));
+      return `<tr class="sales-quote-row"><th scope="row" data-label="Quote"><span class="sales-quote-number">${esc(quote.quote_number)}</span></th>
+        <td data-label="Client"><span class="sales-quote-client">${esc(salesName(book.options.clients, quote.client_id))}</span></td>
+        <td data-label="Project">${esc(salesName(book.options.projects, quote.project_id))}</td>
+        <td data-label="Ver.">v${Number(quote.version)}</td><td data-label="Valid until">${esc(quote.valid_until)}</td>
+        <td class="num sales-quote-total-cell" data-label="Total"><span class="sales-quote-total">${total}</span></td>
+        <td class="sales-quote-status-cell" data-label="Status"><span class="sales-quote-status">${status}</span></td>
+        <td data-label="Actions"><div class="money-row-actions">${quotePdf}${actions}</div></td></tr>`;
     });
-    return salesTable(
+    return `<div class="sales-quote-table">${salesTable(
       ['Quote', 'Client', 'Project', 'Ver.', 'Valid until', 'Total', 'Status', 'Actions'],
-      rows, book.quotes.length ? 'No quotes match your search or filter.' : 'No quotes for this company yet.');
+      rows, book.quotes.length ? 'No quotes match your search or filter.' : 'No quotes for this company yet.')}</div>`;
   }
   if (book.tab === 'credits') {
     const notes = book.summary?.credit_notes || [];
