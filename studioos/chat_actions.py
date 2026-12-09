@@ -120,6 +120,8 @@ ACTIONS = (
      'about': 'Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items.'},
     {'key': 'project_budget_and_rates', 'label': 'Project budgets and time rates', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Views project budgets, money totals, and billable time rates.'},
+    {'key': 'purchase_and_boq_read', 'label': 'Purchase and BOQ lookups', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'BOQ balance of a project, the last three rates for an item, the open orders of a supplier, and the orders not yet fully billed.'},
     {'key': 'time_and_status_propose', 'label': 'Log time or daily status', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
      'about': 'Proposes a time entry or daily status update for approval.'},
     {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
@@ -184,6 +186,7 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'ledger_reports': 'show trial balance',
     'projects_and_tasks_read': 'show my projects',
     'project_budget_and_rates': 'show project budget for Kapoor Villa',
+    'purchase_and_boq_read': 'last rates for 18mm plywood',
     'time_and_status_propose': 'log 2 hours on Kapoor Villa',
     'time_workload_read': 'check team workload',
     'timer_and_work_propose': 'start timer on task #1',
@@ -284,7 +287,7 @@ def actions_for(user) -> list[dict]:
         if a['roles'] is not None and (user is None or user.role not in a['roles']):
             continue
         entry = {'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about'], 'example': EXAMPLES.get(a['key'], '')}
-        if a['key'] in ('books_ledger_query', 'ledger_reports', 'project_budget_and_rates', 'time_workload_read'):
+        if a['key'] in ('books_ledger_query', 'ledger_reports', 'project_budget_and_rates', 'time_workload_read', 'purchase_and_boq_read'):
             entry['example'] = ''
         if a['key'] in ('books_ledger_query', 'ledger_reports'):
             from .chat_capabilities import action_fields
@@ -300,6 +303,9 @@ def actions_for(user) -> list[dict]:
             entry['fields'] = [{'name': 'project'}, {'name': 'report'}]
         if a['key'] == 'time_workload_read':
             entry['fields'] = [{'name': 'assignee'}, {'name': 'due_date'}]
+        if a['key'] == 'purchase_and_boq_read':
+            from .purchase_reads import REPORTS
+            entry['fields'] = [{'name': 'report', 'enum': list(REPORTS)}, {'name': 'project'}, {'name': 'item'}, {'name': 'supplier'}]
         if a['kind'] == 'draft' and a['key'] in _DRAFT_MODELS:
             entry['fields'] = action_fields_schema(_load_draft_model(a['key']))
         operations = schemas(a['key'], user, action_fields_schema)

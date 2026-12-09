@@ -86,11 +86,36 @@ def _split_expense_flag(db,data,exclude_id,vendor,amt):
         return f'POSSIBLE SPLIT EXPENSE: {count+1} small costs for this vendor in {SPLIT_WINDOW_DAYS} days add up to ₹{total/100:,.2f}, above the ₹{SPLIT_LIMIT_PAISE/100:,.0f} approval limit'
     return None
 
+# A task counts as started when it moves to one of these. One list, here; the task screens keep their own full status list.
+START_STATUSES = ('in_progress', 'in_review')
+
+
+def start_check_flags(db, data, existing=None):
+    """Warnings for a task that is being started with nobody to do it or no due date. Advice for the approver, never a block.
+    `existing` is the task being changed (its current assignee and date count when the change does not say them)."""
+    if data.get('status') not in START_STATUSES or data.get('task_type') == 'personal':
+        return []
+    if existing is None and db is not None and type(data.get('id')) is int:
+        existing = db.get(Task, data['id'])
+    flags = []
+    assignee = data['assignee'] if 'assignee' in data else getattr(existing, 'assignee', '')
+    due = data['due_date'] if 'due_date' in data else getattr(existing, 'due_date', '')
+    if existing is not None and getattr(existing, 'project_id', 1) is None:
+        return []                                   # a personal task of one person
+    if not str(assignee or '').strip():
+        flags.append('MISSING: assignee (a task being started needs someone to do it)')
+    if not str(due or '').strip():
+        flags.append('MISSING: due date (a task being started needs a target date)')
+    return flags
+
+
 def review_flags(db,kind,data,exclude_id=None):
     if kind == 'finance_expense':
         from .expense_entry import warnings
         return warnings(db, data)
     flags=[]
+    if kind in ('create_task', 'update_task'):
+        flags.extend(start_check_flags(db, data))
     if kind in ('finance_po', 'finance_direct_bill_payment', 'finance_payment'):
         from .chat_forms import missing_flag
         flags.extend(missing_flag(kind, data))

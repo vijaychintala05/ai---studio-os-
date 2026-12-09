@@ -1,5 +1,19 @@
 # Decisions waiting for the owner
 
+## Answered by the owner on 9 Dec 2026 (the agent's suggested defaults were accepted)
+1. **Wastage allowance on a purchase order:** 8% over the BOQ quantity, the same for every trade. An order that takes the
+   total ordered for a BOQ item above that needs the owner. One setting: `po_rules_core.BOQ_ALLOWANCE_PERCENT`. A per-trade
+   table is a later change if wanted.
+2. **Rate rule:** unchanged. Any rate above the vendor's last rate for the same item still needs the owner. Item names are
+   now matched loosely ("Plywood 18 mm" is "18mm plywood").
+3. **GFC drawing requirement on a purchase order:** not added.
+4. **Rooms or spaces:** not added.
+5. **Escalation above ₹1,00,000:** stays an approval-limit setting, no code change.
+6. **Starting a task without a person or a due date:** a warning on the draft for the approver, never a block.
+   (There is no "scheduled" status; "in progress" and "in review" count as started.)
+7. **Still open for the owner** (see `AI_ONTOLOGY_AUDIT.md`, D1–D6): which record is the place of record for leave,
+   milestones and hours; whether site defects always become a Work issue; `Other` in drawing disciplines and the starter chart.
+
 ## Answered by the owner on 21 Nov 2026 (in chat)
 1. **Budget breach:** warn and require acknowledgement. The save still goes through. (Blocking stays off.)
 2. **Hour limits:** 10 hours a day and 60 hours a week.

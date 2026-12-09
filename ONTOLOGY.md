@@ -166,6 +166,7 @@ Rules every action follows:
 | `ledger_reports` | read | any signed-in user | Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role. |
 | `projects_and_tasks_read` | read | any signed-in user | Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items. |
 | `project_budget_and_rates` | read | admin, manager, accounts | Views project budgets, money totals, and billable time rates. |
+| `purchase_and_boq_read` | read | admin, manager, accounts | BOQ balance of a project (ordered against planned, with the 8% allowance), the last three rates for an item, the open orders of a supplier and the orders not yet fully billed. Read-only; projects you may see only. |
 | `time_and_status_propose` | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
 | `time_workload_read` | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
 | `timer_and_work_propose` | draft | admin, architect, manager, site_engineer | Starts or stops a task timer and proposes work structure changes. |

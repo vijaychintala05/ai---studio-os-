@@ -133,3 +133,26 @@ Ordered by value; each is one branch and one pull request.
   custom-field prompt tests, and the full suite on SQLite (result in the pull request / commit notes).
 - **Not run:** PostgreSQL 16 (no disposable database here), any live AI provider (no keys used; the AI answer in the F1
   test is a fixed fake), the browser screens, the NAS. Prompt size was measured, not the AI's behaviour with the new prompt.
+
+---
+
+## 7. Addendum, 9 Dec 2026: the useful parts of the "knowledge layer" proposal, built natively
+
+An outside proposal suggested adding RDF, SHACL, SPARQL and SWRL layers. They were **not** adopted: StudioOS already has a
+typed graph of records, ticket-time validation, fixed access-checked lookups and a declarative purchase-order rule, and a
+second copy of the data in a graph store would sit outside project access, masking and the approval rule. The parts that
+filled real gaps were built inside StudioOS (defaults accepted by the owner, see `DECISIONS_FOR_OWNER.md`):
+
+| Built | Where | Tests |
+| --- | --- | --- |
+| A PO line may name the BOQ item it buys for (`finance_po_lines.boq_item_id`, schema v84, additive); an order that takes the total ordered above the BOQ quantity + 8% needs the owner | `po_models.py`, `po_rules_core.py`, `po_rules.py`, `accounting_kernel.py`, `migrations.py` | `tests/test_po_boq_link.py` (includes upgraded-equals-fresh and old lines kept) |
+| The vendor's last rate is found even when the item is typed differently | `po_rules_core.item_key`, `po_rules.py` | same |
+| Starting a task with no assignee or no due date is flagged on the draft (warn, never block) | `ticket_intelligence.start_check_flags` | `tests/test_task_start_check.py` |
+| Four read-only chat lookups: BOQ balance, last three rates for an item, a supplier's open orders by project, orders not yet fully billed | `purchase_reads.py`, action `purchase_and_boq_read` | `tests/test_purchase_reads.py` |
+
+Not built, because the data does not exist yet: a materials list with lead times, a residential/commercial project type, rooms,
+a GFC link on orders, a "senior architect" role. The multi-hop question "sites using veneers from Vendor B with lead time over
+10 days" needs the first two as additive fields first.
+
+The AI prompt's action budget (`ACTION_CAP`) was raised from 8,000 to 9,000 characters: the list stood at 7,990 and the new
+action needed about 290. That is about 250 more prompt tokens on each chat call.

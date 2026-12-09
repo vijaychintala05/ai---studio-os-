@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from . import po_rules_core as core
 from .db import FinancePurchaseOrder
 from .po_models import PoLine
+from .work_mgmt_models import BoqItem
 
 
 def reasons_for(db, d):
@@ -14,9 +15,25 @@ def reasons_for(db, d):
     lines = d.get('lines')
     prior = bool(type(supplier) is int and db.scalar(select(FinancePurchaseOrder.id).where(FinancePurchaseOrder.supplier_id == supplier).limit(1)))
 
+    earlier = {}
+
     def last_rate(item):
-        row = db.execute(select(PoLine.unit_rate_paise).join(FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id)
-                         .where(FinancePurchaseOrder.supplier_id == supplier, func.lower(PoLine.item) == item.strip().casefold())
-                         .order_by(PoLine.po_id.desc(), PoLine.id.desc()).limit(1)).first()
-        return row[0] if row else None
-    return core.owner_reasons(lines if isinstance(lines, list) else None, prior, last_rate)
+        # The same item however it was typed ("Plywood 18 mm" = "18mm plywood"): compare the normalised names.
+        if not earlier:
+            for name, rate in db.execute(select(PoLine.item, PoLine.unit_rate_paise)
+                                         .join(FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id)
+                                         .where(FinancePurchaseOrder.supplier_id == supplier)
+                                         .order_by(PoLine.po_id.asc(), PoLine.id.asc())):
+                earlier[core.item_key(name)] = rate          # later rows overwrite: the latest rate wins
+            earlier[None] = None
+        return earlier.get(core.item_key(item))
+
+    def boq_room(boq_item_id):
+        planned = db.scalar(select(BoqItem.planned_qty).where(BoqItem.id == boq_item_id))
+        if planned is None:
+            return None
+        ordered = db.scalar(select(func.coalesce(func.sum(PoLine.qty), 0)).join(
+            FinancePurchaseOrder, FinancePurchaseOrder.id == PoLine.po_id).where(
+            PoLine.boq_item_id == boq_item_id, FinancePurchaseOrder.status == 'approved'))
+        return float(planned), int(ordered or 0)
+    return core.owner_reasons(lines if isinstance(lines, list) else None, prior, last_rate, boq_room)

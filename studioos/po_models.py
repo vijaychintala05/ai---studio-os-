@@ -16,3 +16,5 @@ class PoLine(Base):
     qty: Mapped[int] = mapped_column(Integer)
     unit_rate_paise: Mapped[int] = mapped_column(BigInteger)
     estimate_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Schema v84: the BOQ item this line buys for (optional). The owner rule compares the total ordered with the BOQ quantity.
+    boq_item_id: Mapped[int | None] = mapped_column(ForeignKey('boq_items.id'), nullable=True, index=True)

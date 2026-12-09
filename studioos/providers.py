@@ -285,7 +285,8 @@ CHAT_ACTION_KEYS = ('chat_actions', 'screens_chat_can_link_to')
 REFERENCE_CAP = 6000      # record types (every type's name always; field details while room is left)
 LIST_CAP = 3000           # governed category lists (whole names only, never cut inside a name or the JSON)
 _SEP = (',', ':')
-ACTION_CAP = 8000         # chat actions get their own room so a long list of record types cannot push them out of the prompt
+ACTION_CAP = 9000         # chat actions get their own room so a long list of record types cannot push them out of the prompt
+                          # (raised from 8000 on 9 Dec 2026: the list stood at 7,990 and the purchase lookups needed ~290)
 ACTION_PROMPT_KEYS = ('key', 'label', 'kind', 'example', 'fields', 'name', 'title')   # what the AI needs to choose; the long descriptions stay in ONTOLOGY.md
 
 
