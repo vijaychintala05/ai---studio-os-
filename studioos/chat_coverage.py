@@ -84,7 +84,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
 
     # ---- never: not for chat ---------------------------------------------------------------------------------------
     (r'^GET /$', NEVER, 'The app page itself.'),
-    (r'^GET /(health|sw\.js)$', NEVER, 'Health check and offline helper for the browser.'),
+    (r'^GET /(health|sw\.js|manifest\.webmanifest)$', NEVER, 'Health check, offline helper and install details for the browser.'),
     (r'^\w+ /mcp$', NEVER, 'The external AI connector has its own sign-in (a later decision in the plan).'),
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
@@ -93,6 +93,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/auth/enrol/(info|options|verify)$', NEVER, 'Used on the one-time sign-in link page, before anyone is signed in.'),
     (r'^GET /api/notifications/mine$', NEVER, 'Alerts are read on the Inbox screen; chat does not list or mark them.'),
     (r'^POST /api/notifications/\{event_id\}/read$', NEVER, 'Marking an alert read is a tap on the Inbox screen.'),
+    (r'^(GET|POST) /api/notifications/push/(status|subscribe|unsubscribe|test)$', NEVER, 'Phone alerts are turned on from the bell on the phone itself: the phone has to ask for permission.'),
     (r'^(GET|PUT) /api/notifications/quiet-hours$', NEVER, 'Quiet hours are set on the Settings screen, not in chat.'),
     (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),

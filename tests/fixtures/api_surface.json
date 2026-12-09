@@ -181,6 +181,10 @@
   "POST /api/notifications/{event_id}/read",
   "GET /api/notifications/quiet-hours",
   "PUT /api/notifications/quiet-hours",
+  "GET /api/notifications/push/status",
+  "POST /api/notifications/push/subscribe",
+  "POST /api/notifications/push/unsubscribe",
+  "POST /api/notifications/push/test",
   "GET /api/budgets/project/{project_id}",
   "GET /api/budgets/project/{project_id}/money",
   "POST /api/budgets/propose",
@@ -308,6 +312,7 @@
   "GET /api/settings/ai-experience",
   "POST /api/settings/ai-experience/routing",
   "GET /",
+  "GET /manifest.webmanifest",
   "GET /sw.js",
   "GET /health",
   "GET /health/ready",
@@ -497,6 +502,7 @@
   "GET /api/settings",
   "GET /health",
   "GET /health/ready",
+  "GET /manifest.webmanifest",
   "GET /portal-api/chat",
   "GET /portal-api/conversations",
   "GET /portal-api/conversations/actions/{action_id}/file",
@@ -528,7 +534,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 464,
+ "route_count": 469,
  "routes": [
   {
    "dependencies": [],
@@ -3085,6 +3091,54 @@
     "GET"
    ],
    "path": "/api/notifications/mine",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "push_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/push/status",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "push_subscribe",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/push/subscribe",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "push_test",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/push/test",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "push_unsubscribe",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/push/unsubscribe",
    "status_code": null
   },
   {
@@ -5989,6 +6043,15 @@
     "GET"
    ],
    "path": "/health/ready",
+   "status_code": null
+  },
+  {
+   "dependencies": [],
+   "handler": "web_manifest",
+   "methods": [
+    "GET"
+   ],
+   "path": "/manifest.webmanifest",
    "status_code": null
   },
   {
