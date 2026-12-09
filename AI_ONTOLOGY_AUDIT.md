@@ -145,7 +145,7 @@ filled real gaps were built inside StudioOS (defaults accepted by the owner, see
 
 | Built | Where | Tests |
 | --- | --- | --- |
-| A PO line may name the BOQ item it buys for (`finance_po_lines.boq_item_id`, schema v84, additive); an order that takes the total ordered above the BOQ quantity + 8% needs the owner | `po_models.py`, `po_rules_core.py`, `po_rules.py`, `accounting_kernel.py`, `migrations.py` | `tests/test_po_boq_link.py` (includes upgraded-equals-fresh and old lines kept) |
+| A PO line may name the BOQ item it buys for (`finance_po_lines.boq_item_id`, schema v85, additive); an order that takes the total ordered above the BOQ quantity + 8% needs the owner | `po_models.py`, `po_rules_core.py`, `po_rules.py`, `accounting_kernel.py`, `migrations.py` | `tests/test_po_boq_link.py` (includes upgraded-equals-fresh and old lines kept) |
 | The vendor's last rate is found even when the item is typed differently | `po_rules_core.item_key`, `po_rules.py` | same |
 | Starting a task with no assignee or no due date is flagged on the draft (warn, never block) | `ticket_intelligence.start_check_flags` | `tests/test_task_start_check.py` |
 | Four read-only chat lookups: BOQ balance, last three rates for an item, a supplier's open orders by project, orders not yet fully billed | `purchase_reads.py`, action `purchase_and_boq_read` | `tests/test_purchase_reads.py` |

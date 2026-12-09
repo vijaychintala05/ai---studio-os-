@@ -5,7 +5,7 @@ daily reminders (R6) will call notifications.send() themselves, with the owner o
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -45,3 +45,49 @@ def put_quiet(v: QuietHours, user: User = Depends(current_user), db: Session = D
     out = notifications.set_quiet_hours(db, user, v.quiet_start, v.quiet_end)
     db.commit()
     return out
+
+
+# ---- Phone alerts (web push). The phone sends only its push address; no message text ever goes through the push service.
+
+class Subscription(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=600)
+
+
+@router.get('/push/status')
+def push_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import web_push
+    return {'configured': web_push.configured(), 'public_key': web_push.public_key(),
+            'subscribed': web_push.has_subscription(db, user.id)}
+
+
+@router.post('/push/subscribe')
+def push_subscribe(v: Subscription, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import web_push
+    if not web_push.configured():
+        raise HTTPException(409, 'Phone alerts are not set up on this server yet. Ask the owner to add the alert key (see RUNBOOK).')
+    try:
+        out = web_push.subscribe(db, user.id, v.endpoint)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex)) from None
+    db.commit()
+    return out
+
+
+@router.post('/push/unsubscribe')
+def push_unsubscribe(v: Subscription, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import web_push
+    out = web_push.unsubscribe(db, user.id, v.endpoint)
+    db.commit()
+    return out
+
+
+@router.post('/push/test')
+def push_test(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Send yourself a test alert so you can see it reaches the phone."""
+    from . import web_push
+    if not web_push.ready_for(db, user.id):
+        raise HTTPException(409, 'Turn on phone alerts on this phone first.')
+    notifications.send(db, [user.id], kind='test', urgency='urgent', title='Test alert from StudioOS',
+                       body='Phone alerts are working.', link='', created_by_id=user.id)
+    db.commit()
+    return {'sent': web_push.deliver_due(db)}

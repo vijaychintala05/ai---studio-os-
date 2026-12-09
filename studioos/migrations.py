@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 84
+LATEST_VERSION = 85
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -538,12 +538,16 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 83, 'Notification core: in-app events, read receipts and quiet hours', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=83)"))
-        # v84: a purchase order line may name the BOQ item it buys for. Additive: one nullable column, no data touched.
+        # v84: phone alerts: push_subscriptions and notification_pushes are new tables made by create_all. Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 84, 'Phone alerts: push subscriptions and push delivery record', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=84)"))
+        # v85: a purchase order line may name the BOQ item it buys for. Additive: one nullable column, no data touched.
         add_column('finance_po_lines', 'boq_item_id', 'INTEGER REFERENCES boq_items(id)')
         conn.execute(text('CREATE INDEX IF NOT EXISTS ix_finance_po_lines_boq_item_id ON finance_po_lines(boq_item_id)'))
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 84, 'Purchase order lines can name the BOQ item they buy for', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=84)"))
+                          "SELECT 85, 'Purchase order lines can name the BOQ item they buy for', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=85)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

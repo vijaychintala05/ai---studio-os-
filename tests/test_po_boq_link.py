@@ -109,28 +109,28 @@ def test_a_boq_item_from_another_project_is_refused(admin):
     assert r.status_code == 422 and 'BOQ item' in r.text
 
 
-# ------------------------------------------------------------------ schema v84
+# ------------------------------------------------------------------ schema v85
 
-def test_schema_v84_upgraded_matches_fresh_and_keeps_old_lines(tmp_path):
-    """A database from before v84 (no boq_item_id) upgrades to the same columns as a fresh one, and old lines survive."""
+def test_schema_v85_upgraded_matches_fresh_and_keeps_old_lines(tmp_path):
+    """A database from before v85 (no boq_item_id) upgrades to the same columns as a fresh one, and old lines survive."""
     from sqlalchemy import create_engine, inspect, text
 
     from studioos.db import Base
     from studioos.migrations import LATEST_VERSION, apply_migrations
 
-    assert LATEST_VERSION >= 84
+    assert LATEST_VERSION >= 85
     fresh, upgraded = create_engine(f'sqlite:///{tmp_path}/fresh.db'), create_engine(f'sqlite:///{tmp_path}/upgraded.db')
     try:
         Base.metadata.create_all(fresh)
         apply_migrations(fresh)
         Base.metadata.create_all(upgraded)
-        with upgraded.begin() as conn:                      # the table as it was before v84, holding one old line
+        with upgraded.begin() as conn:                      # the table as it was before v85, holding one old line
             conn.execute(text('DROP TABLE finance_po_lines'))
             conn.execute(text('CREATE TABLE finance_po_lines (id INTEGER PRIMARY KEY, po_id INTEGER NOT NULL REFERENCES '
                               'finance_purchase_orders(id), item VARCHAR(120) NOT NULL, qty INTEGER NOT NULL, '
                               'unit_rate_paise BIGINT NOT NULL, estimate_qty INTEGER)'))
             conn.execute(text("INSERT INTO finance_po_lines (id, po_id, item, qty, unit_rate_paise) VALUES (1, 1, 'Cement', 10, 40000)"))
-            conn.execute(text('DELETE FROM schema_migrations WHERE version >= 84'))
+            conn.execute(text('DELETE FROM schema_migrations WHERE version >= 85'))
         apply_migrations(upgraded)
         names = lambda e: {c['name'] for c in inspect(e).get_columns('finance_po_lines')}
         assert names(upgraded) == names(fresh) and 'boq_item_id' in names(upgraded)
