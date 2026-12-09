@@ -207,6 +207,9 @@ details, journal or ticket numbers, keys or secrets. A table not listed here doe
 | `sales_receipts` | Posted, not reversed receipts | Admin, manager, accounts |
 | `supplier_bills` | Posted, not reversed supplier bills | Admin, manager, accounts |
 | `bill_payments` | Posted, not reversed bill payments | Admin, manager, accounts |
+| `companies` | The firm's accounting companies | Admin, manager, accounts |
+| `accounts` | Active postable accounts of each company's chart | Admin, manager, accounts |
+| `expense_categories` | Approved, active expense categories per company (the forms' own list) | Admin, manager, accounts |
 | `parties` | Client and supplier names | Parties the person may see |
 | `record_<key>` | One table per active custom record type (section 2), created by the firm | Same rules as the screens: rows of visible projects, company-wide only where the type allows, money fields only for finance roles |
 

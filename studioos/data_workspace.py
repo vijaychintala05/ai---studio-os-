@@ -19,13 +19,14 @@ import json
 import re
 import sqlite3
 import time
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
 from . import access
-from .db import (FinanceDirectBill, FinanceDirectBillPayment, FinanceReversal, Party, Project, SalesInvoice,
-                 SalesReceipt, SiteReport, Task, User)
+from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpenseCategory, FinanceReversal,
+                 GLAccount, Party, Project, SalesInvoice, SalesReceipt, SiteReport, Task, User)
 from .party_access import visible_party_ids
 from .roles import ALL_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
 from .time_models import TimeEntry, WorkLeave
@@ -176,6 +177,24 @@ TABLES: tuple[TableSpec, ...] = (
                Column('payment_date', 'payment_date', 'Date paid (YYYY-MM-DD)'),
                Column('payment_reference', 'payment_reference', 'Payment reference (UTR or cheque number)')),
               'finance', roles=MONEY_READ_ROLES),
+    TableSpec('companies', AccountingEntity,
+              'The accounting companies of the firm. entity_id in the tables below is the company number.',
+              (Column('id', 'id', 'Company number'), Column('name', 'name', 'Company name')),
+              'entities', roles=MONEY_READ_ROLES),
+    TableSpec('accounts', GLAccount,
+              'Active accounts of each company\'s chart that postings may use. kind is bank, expense, payable and so on. '
+              'Use these numbers for paid_through, expense account and similar fields when drafting.',
+              (Column('id', 'id', 'Account number'), Column('entity_id', 'entity_id', 'Company number'),
+               Column('code', 'code', 'Account code'), Column('name', 'name', 'Account name'),
+               Column('kind', 'kind', 'Kind of account')),
+              'accounts', roles=MONEY_READ_ROLES),
+    TableSpec('expense_categories', FinanceExpenseCategory,
+              'Approved expense categories per company, active ones only (retired categories are not listed). '
+              'Use these numbers when drafting an expense. expense_account_id is the account it posts to.',
+              (Column('id', 'id', 'Category number'), Column('entity_id', 'entity_id', 'Company number'),
+               Column('name', 'name', 'Category name'),
+               Column('expense_account_id', 'expense_account_id', 'Account number it posts to')),
+              'expense_categories', roles=MONEY_READ_ROLES),
     TableSpec('parties', Party,
               'Clients and suppliers the person may see: name and kind. No tax identifiers.',
               (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or vendor'),
@@ -209,12 +228,30 @@ def _rows(db, spec: TableSpec, user, allowed):
     if spec.scope == 'parties':
         ids = visible_party_ids(db, user)
         return list(db.scalars(query)) if ids is None else [r for r in db.scalars(query) if r.id in ids]
+    if spec.scope in ('entities', 'accounts', 'expense_categories'):
+        ids = _entity_ids(db, allowed)
+        if spec.scope == 'entities':
+            return [r for r in db.scalars(query) if r.id in ids]
+        if spec.scope == 'accounts':
+            return [r for r in db.scalars(query.where(GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)))
+                    if r.entity_id in ids]
+        from .expense_categories import categories
+        return [SimpleNamespace(id=c['id'], entity_id=eid, name=c['name'], expense_account_id=c['expense_account_id'])
+                for eid in sorted(ids) for c in categories(db, eid)]
     if spec.scope == 'finance':
         # Only posted entries that have not been reversed. Drafts and reversed entries are not facts yet.
         reversed_journals = set(db.scalars(select(FinanceReversal.original_journal_id)))
         return [r for r in db.scalars(query)
                 if r.journal_id is not None and r.journal_id not in reversed_journals]
     raise ValueError(f'Unknown scope for {spec.name}')
+
+
+def _entity_ids(db, allowed) -> set:
+    """Companies this person may see: all of them, or those of the projects they may see (as ontology_context does)."""
+    if allowed is None:
+        return set(db.scalars(select(AccountingEntity.id)))
+    return {cid for cid in db.scalars(select(Project.company_id).where(
+        Project.id.in_(allowed), Project.deleted_at.is_(None), Project.company_id.is_not(None))) if cid is not None}
 
 
 def _entry_visible(db, user, entry, allowed) -> bool:
