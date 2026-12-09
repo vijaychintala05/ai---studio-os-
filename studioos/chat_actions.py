@@ -974,6 +974,20 @@ def retired_payment_reply(db, user, data: dict | None, message: str, source_id: 
     return run_ai_action(db, user, 'record_client_receipt', fields, source_id)
 
 
+def loose_payment_reply(db, user, message: str, source_id: int):
+    """A payment said without the details a draft needs. Runs after the plain-language Books entry (chart_card)
+    had its turn, so it only fills the gap: it asks for the invoice, bill or direction instead of giving up.
+    None when the message is not such a payment."""
+    msg = message.strip()
+    if PAYMENT_BARE.match(msg):
+        return _which_direction(user)
+    if SUPPLIER_PAYMENT_LOOSE.match(msg):
+        return _which_bill(user)
+    if CLIENT_PAYMENT_LOOSE.match(msg) and not SUPPLIER_WORDS.search(msg):
+        return _loose_receipt(db, user, msg, source_id)
+    return None
+
+
 def _receipt_draft(db, user, message, source_id):
     """Client receipt against one invoice. Returns (kind, data, questions, said) or a text reply."""
     if not _may(user, 'record_client_receipt'):
@@ -1165,12 +1179,6 @@ def chat_action_reply(db, user, message: str, source_id: int):
         return _open_statement(db, user, m)
     if RECEIPT_REQUEST.match(msg):
         return _receipt_draft(db, user, msg, source_id)
-    if PAYMENT_BARE.match(msg):
-        return _which_direction(user)
-    if SUPPLIER_PAYMENT_LOOSE.match(msg):
-        return _which_bill(user)
-    if CLIENT_PAYMENT_LOOSE.match(msg) and not SUPPLIER_WORDS.search(msg):
-        return _loose_receipt(db, user, msg, source_id)
     m = REMIND.match(msg)
     if m:
         return _remind(db, user, m)

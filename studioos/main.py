@@ -1612,10 +1612,10 @@ from .roles import INTENT_RULES
 
 def plain_refusal(error) -> str:
     """A role refusal said in chat, instead of failing the message."""
-    detail = str(getattr(error, 'detail', error) or '').strip()
+    detail = str(getattr(error, 'detail', error) or '').strip().rstrip('.')
     if detail == 'Financial access required':
         return 'Your role does not include money entries. Ask the Admin or accounts.'
-    return detail or 'Your role does not include that. Ask the Admin.'
+    return f'Your role does not include this change ({detail}). Ask the Admin.' if detail else 'Your role does not include that. Ask the Admin.'
 
 
 def ask_after_draft_problem(error) -> str:
@@ -2591,6 +2591,21 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         if drafted is not None:
             if drafted.get('reply_only'):return _preview_reply(db,session,drafted['reply_only'])
             return _preview_reply(db,session,drafted['text'],item=drafted['item'])
+        from .chat_actions import loose_payment_reply
+        loose=loose_payment_reply(db,user,msg,original.id)
+        if isinstance(loose,dict):
+            return _action_reply(db,session,loose)
+        if loose is not None:
+            kind,data,questions,said=loose
+            authorize_intent(user,kind)
+            check_proposal_access(db,user,kind,data)
+            try:
+                _,item=add_proposal(db,session,kind,data,original.id,provider='rules')
+            except ValueError as error:
+                db.rollback()
+                return _preview_reply(db,session,ask_after_draft_problem(error))
+            db.commit()
+            return _preview_reply(db,session,said,item=item)
         # v0.10.0: a short reply fills the next detail an open draft of a universal type still needs.
         from . import graph_card
         if rtypes.match_active_type(db,msg) is None:
