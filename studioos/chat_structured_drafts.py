@@ -121,6 +121,20 @@ def schemas(key, user, field_schema):
     return options
 
 
+def _ask_for(errors) -> str:
+    """Ask for missing or unclear details instead of refusing the draft."""
+    def names(rows):
+        return ', '.join(dict.fromkeys(str(row['loc'][0]).replace('_', ' ') for row in rows if row['loc']))
+    missing = [row for row in errors if row.get('type') == 'missing']
+    unclear = [row for row in errors if row.get('type') != 'missing']
+    asks = []
+    if missing:
+        asks.append(f'To draft this I still need: {names(missing)}. What are they?')
+    if unclear:
+        asks.append(f'These details do not look right: {names(unclear)}. What should they be?')
+    return ' '.join(asks) + ' Nothing was saved.'
+
+
 def prepare(key, fields, source_id):
     """Build a validated proposal payload without writes or provider calls."""
     choices = OPERATIONS[key]
@@ -141,8 +155,7 @@ def prepare(key, fields, source_id):
         try:
             payload = model.model_validate(supplied, strict=True).model_dump(exclude={'request_key'})
         except ValidationError as error:
-            names = list(dict.fromkeys(str(item['loc'][0]).replace('_', ' ') for item in error.errors() if item['loc']))
-            raise ValueError('Check these details: ' + ', '.join(names) + '.') from None
+            raise ValueError(_ask_for(error.errors())) from None
     else:
         if set(supplied) - _allowed(kind):
             raise ValueError('Some details do not belong to this action. Check the details and try again.')

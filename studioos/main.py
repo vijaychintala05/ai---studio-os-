@@ -156,7 +156,7 @@ from .deps import get_db   # moved to deps.py so routers can share it without im
 
 # Moved to finance_helpers.py: money formatting, amount parsing, payment and cost totals, project lookups.
 # Re-exported here because other modules import these names from studioos.main.
-from .finance_helpers import (BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE, money, parse_amount, adjustments, payment_sums, cost_net, start_finance_lock,
+from .finance_helpers import (ASK_MONEY_KIND, BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE, money, parse_amount, adjustments, payment_sums, cost_net, start_finance_lock,
                               project_dict, project_data, resolve_project, cost_totals)
 
 
@@ -1610,6 +1610,25 @@ def internal_summary(db):
 from .roles import INTENT_RULES
 
 
+def plain_refusal(error) -> str:
+    """A role refusal said in chat, instead of failing the message."""
+    detail = str(getattr(error, 'detail', error) or '').strip()
+    if detail == 'Financial access required':
+        return 'Your role does not include money entries. Ask the Admin or accounts.'
+    return detail or 'Your role does not include that. Ask the Admin.'
+
+
+def ask_after_draft_problem(error) -> str:
+    """When a chat draft cannot be built yet, ask for what is needed instead of failing the message."""
+    text = str(error).strip()
+    if text == BOOKS_ENTRY_MESSAGE:
+        return ASK_MONEY_KIND
+    if text in ('AI returned unsupported fields for this item', 'Unsupported ticket item type') or not text:
+        return ('I could not turn that into a draft yet. What should it contain? Send the details in one message, '
+                'for example the name, amount, project and date. Nothing was saved.')
+    return f'{text.rstrip(".?")}. Could you send the corrected or missing details? Nothing was saved.'
+
+
 def authorize_intent(user,intent):
     if intent == form_fields.RULE_TYPE and user.role != 'admin':
         raise HTTPException(403, 'Only the owner can change form rules.')
@@ -2731,6 +2750,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
                 return _preview_reply(db, session, extracted['reply'], figures=extracted['figures'], links=extracted.get('links'))
             return _preview_reply(db, session, chat_converse.clean_reply(str(extracted.get('reply') or '')) + chat_converse.NOTE,
                                   links=extracted.get('links'))
+    rerouted = None
+    if intent == 'record_payment' and not extracted.get('action') and not extracted.get('items'):
+        # The AI picked the retired tracker payment. Today's flow asks for any missing detail instead of refusing.
+        from .chat_actions import retired_payment_reply
+        rerouted = retired_payment_reply(db, user, extracted.get('data'), original.content, original.id)
+        extracted = {**extracted, 'intent': 'chat_action', 'action': 'record_client_receipt'}
+        intent = 'chat_action'
+    elif intent in RETIRED_TRACKER_KINDS and intent != 'record_cost' and not extracted.get('items'):
+        return _preview_reply(db, session, ASK_MONEY_KIND)
     if intent == 'chat_action' or extracted.get('action'):
         from .chat_actions import run_ai_action
         from . import chat_query
@@ -2745,7 +2773,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             lookup = chat_query.simple_request(f'Review ticket #{ticket_id}' if ticket_id is not None else 'Waiting approvals')
             return _chat_query_reply(db, user, session, lookup)
 
-        ai_action = run_ai_action(
+        ai_action = rerouted if rerouted is not None else run_ai_action(
             db, user, extracted.get('action') or '',
             extracted.get('fields') if isinstance(extracted.get('fields'), dict) else (extracted.get('data') or {}),
             original.id,
@@ -2783,7 +2811,12 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         return reply
     questions=list(extracted.get('questions') or [])
     data=sanitize_ai_data(intent,extracted.get('data',{}))
-    authorize_intent(user,intent)
+    try:
+        authorize_intent(user,intent)
+    except HTTPException as error:
+        if error.status_code != 403:
+            raise
+        return _preview_reply(db, session, plain_refusal(error))
     if intent == 'query_budget':
         from .chat_figures import calculate
         from .mcp_protocol import ToolError
@@ -2827,7 +2860,14 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if extracted.get('flags'):
                 item.flags=list(dict.fromkeys((item.flags or [])+list(extracted['flags'])))
             created.append(item)
-    except ValueError as error:db.rollback();raise HTTPException(422,str(error))
+    except ValueError as error:
+        db.rollback()
+        return _preview_reply(db, session, ask_after_draft_problem(error))
+    except HTTPException as error:
+        if error.status_code != 403:
+            raise
+        db.rollback()
+        return _preview_reply(db, session, plain_refusal(error))
     # For an incomplete item, keep an item visible; follow-ups edit its DRAFT fields.
     missing=ask_missing(created[0].item_type,created[0].after_data,db) if len(created)==1 else None
     if missing and not questions:questions=[missing[0]]
