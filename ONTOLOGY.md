@@ -1,7 +1,8 @@
 # StudioOS Business Map (Ontology)
 
 > Single plain-English and structured map of what exists in StudioOS, how records connect, and which rules never bend.
-> Kept in sync with the codebase by `tests/test_ontology_map.py`.
+> Kept in sync with the codebase by `tests/test_ontology_map.py`. Two blocks are generated, never typed: the chat coverage
+> (section 3b) and the table index (section 7, `python -m studioos.ontology_tables --write`).
 
 ## 1. Core business records (`studioos/db.py` & domain models)
 
@@ -31,6 +32,17 @@
   - `doc_type` stores the **file format/extension** (`pdf`, `csv`, `xlsx`, `bank_statement`) and is used by Books bank-statement checks — **never reused for business categories**.
   - `category` stores the governed **business file category** (`Drawing`, `Render`, `Material selection`, `Quotation`, `Contract`, `Invoice`, `Site photo`, `Report`, `Other`).
 - **Client portal (`project_portals`, `client_contacts`, `client_decisions`, `client_chat_messages`, `client_conversation_proofs`)**: Per-project client view with explicit sharing and proof-backed approvals.
+
+### Work management suite (Schema v72)
+Records and governed lists behind `/api/work-mgmt/*` (lists defined once in `studioos/work_mgmt_models.py`; the AI receives them through `studioos/ontology_context.py`):
+- **Project Milestones (`project_milestones`):** **Overlaps the `milestone` pack type — see section 6.** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`.
+- **Drawing Revisions (`drawing_revisions`):**
+  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`.
+  - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
+  - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
+- **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
+- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
+- **Leave & Holidays (`leave_requests`):** `leave_kinds`: `leave`, `holiday`; `leave_statuses`: `pending`, `approved`, `rejected`. **Overlaps `work_leave` (kinds `leave`, `sick`, `other`, in `studioos/time_rules_core.py`) and the `leave_request` pack type — see section 6.**
 
 ### Governance, Approvals & Audit
 - **Staff user (`users`)**: Six roles — `admin`, `manager`, `architect`, `site_engineer`, `accounts`, `viewer`.
@@ -132,39 +144,39 @@ Rules every action follows:
 | `copy_document` | screen | admin, manager, accounts | A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval. |
 | `record_client_receipt` | draft | admin, manager, accounts | Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved. |
 | `go_to_screen` | screen | everyone with a screen role (the link is shown only if the role may open the screen) | A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these. |
-| `sales_summary` | Sales summary | read | admin, manager, accounts | Total invoiced, received, and still owed across posted client invoices. |
-| `sales_quotes_list` | List quotations | read | admin, manager, accounts | Lists recent client quotations with their status and totals. |
-| `sales_unbilled_expenses` | Unbilled expenses | read | admin, manager, accounts | Lists recent billable expenses that can be added to a client invoice. |
-| `draft_sales_quote` | Draft or accept a quotation | draft | admin, manager, accounts | Drafts a new client quotation or accepts an existing quotation for approval. |
-| `draft_sales_invoice` | Draft a sales invoice | draft | admin, manager, accounts | Drafts a client tax invoice for approval. Nothing posts until approved. |
-| `draft_sales_credit_note` | Draft a credit note or vendor credit | draft | admin, manager, accounts | Drafts a client credit note or supplier vendor credit for approval. |
-| `draft_sales_advance` | Draft or allocate a client advance | draft | admin, manager, accounts | Drafts a client retainer/advance or allocates an existing advance against an invoice. |
-| `books_bills_due` | Bills due and Books home | read | admin, accounts | Summarises overdue bills, bills due this week, and bank reconciliation status. |
-| `books_project_accounting` | Project accounting summary | read | admin, manager, accounts | Shows recorded expenses and accounting totals for a project you can access. |
-| `books_journal_or_transfer_draft` | Draft a Books entry | draft | admin, manager, accounts | Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval. |
-| `books_ledger_query` | Ledger and contact lookup | read | any signed-in user | Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role. |
-| `books_ledger_draft` | Draft a ledger or bank reconciliation entry | draft | any signed-in user | Drafts a finance-ledger proposal or bank reconciliation match for approval. |
-| `costs_and_payments` | View or draft costs and payments | draft | admin, manager, accounts | Lists recorded costs and payments or drafts a new payment for approval. |
-| `cost_payment_review` | Review or reverse a cost or payment | draft | admin, manager | Drafts an approval, correction, rejection, or reversal for a cost or payment. |
-| `my_petty_cash_and_claims` | My petty cash and reimbursements | read | any signed-in user | Shows your petty cash balance and what the company owes you in reimbursements. |
-| `site_expense_draft` | Draft a site expense | draft | admin, manager, site_engineer | Drafts a site expense for approval (within the ₹5,000 site limit). |
-| `books_reports` | Financial and tax reports | read | admin, accounts | Summarises P&L, Balance Sheet, Cash Flow, Trial Balance, AR Ageing, GSTR-1/3B, TDS Register, and Project Profitability. |
-| `period_and_tax_read` | Period locks and tax rules | read | admin, manager, accounts | Checks period-close readiness, active period locks, and configured GST/TDS tax rules. |
-| `period_and_tax_draft` | Propose a period lock or tax rule change | draft | admin, accounts | Drafts a period close/lock or tax-rule change for approval. |
-| `ledger_reports` | Ledger reports and integrity | read | any signed-in user | Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role. |
-| `projects_and_tasks_read` | Projects, tasks, time and site work | read | any signed-in user | Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items. |
-| `project_budget_and_rates` | Project budgets and time rates | read | admin, manager, accounts | Views project budgets, money totals, and billable time rates. |
-| `time_and_status_propose` | Log time or daily status | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
-| `time_workload_read` | Check team workload | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
-| `timer_and_work_propose` | Timers and work structure | draft | admin, architect, manager, site_engineer | Starts or stops a task timer and proposes work structure changes. |
-| `project_and_work_manage` | Manage project work and budgets | draft | admin, manager | Views project members, recycle bin, templates, transitions, and proposes project budgets. |
-| `project_members_admin` | Administer project members and jobs | draft | admin | Updates project members and runs administrative rhythm or waiting checks. |
-| `tickets_and_approvals_read` | Waiting change requests and approvals | read | any signed-in user | Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes". |
-| `approvals_manager_review` | Review approvals and proposals | draft | admin, manager | Views approvals, portal decisions, schema suggestions, and submits or reviews proposals. |
-| `viewspecs_and_dashboards` | Saved views and dashboards | draft | accounts, admin, architect, manager, site_engineer | Previews, validates, and proposes saved views and dashboard templates. |
-| `records_and_views_read` | Custom record types, views and intake | read | any signed-in user | Reads custom record types, graph/universal records, saved views, dashboards, form fields, and intake items. |
-| `portal_staff_actions` | Client portal (staff) | draft | admin, architect, manager | Views client portal status, deliverables, and conversations, and proposes client-visible updates. |
-| `admin_ops_and_schema` | Admin schema, AI logs and portal setup | draft | admin | Admin-only operations for portal setup, AI call logs, record-type dictionary, and schema improvements. |
+| `sales_summary` | read | admin, manager, accounts | Total invoiced, received, and still owed across posted client invoices. |
+| `sales_quotes_list` | read | admin, manager, accounts | Lists recent client quotations with their status and totals. |
+| `sales_unbilled_expenses` | read | admin, manager, accounts | Lists recent billable expenses that can be added to a client invoice. |
+| `draft_sales_quote` | draft | admin, manager, accounts | Drafts a new client quotation or accepts an existing quotation for approval. |
+| `draft_sales_invoice` | draft | admin, manager, accounts | Drafts a client tax invoice for approval. Nothing posts until approved. |
+| `draft_sales_credit_note` | draft | admin, manager, accounts | Drafts a client credit note or supplier vendor credit for approval. |
+| `draft_sales_advance` | draft | admin, manager, accounts | Drafts a client retainer/advance or allocates an existing advance against an invoice. |
+| `books_bills_due` | read | admin, accounts | Summarises overdue bills, bills due this week, and bank reconciliation status. |
+| `books_project_accounting` | read | admin, manager, accounts | Shows recorded expenses and accounting totals for a project you can access. |
+| `books_journal_or_transfer_draft` | draft | admin, manager, accounts | Drafts a manual journal, transfer, account, budget, recurring entry, or bill allocation for approval. |
+| `books_ledger_query` | read | any signed-in user | Looks up supplier/client balances, bank books, chart of accounts, or ledger entries permitted for your role. |
+| `books_ledger_draft` | draft | any signed-in user | Drafts a finance-ledger proposal or bank reconciliation match for approval. |
+| `costs_and_payments` | draft | admin, manager, accounts | Lists recorded costs and payments or drafts a new payment for approval. |
+| `cost_payment_review` | draft | admin, manager | Drafts an approval, correction, rejection, or reversal for a cost or payment. |
+| `my_petty_cash_and_claims` | read | any signed-in user | Shows your petty cash balance and what the company owes you in reimbursements. |
+| `site_expense_draft` | draft | admin, manager, site_engineer | Drafts a site expense for approval (within the ₹5,000 site limit). |
+| `books_reports` | read | admin, accounts | Summarises P&L, Balance Sheet, Cash Flow, Trial Balance, AR Ageing, GSTR-1/3B, TDS Register, and Project Profitability. |
+| `period_and_tax_read` | read | admin, manager, accounts | Checks period-close readiness, active period locks, and configured GST/TDS tax rules. |
+| `period_and_tax_draft` | draft | admin, accounts | Drafts a period close/lock or tax-rule change for approval. |
+| `ledger_reports` | read | any signed-in user | Reads general ledger, trial balance, payables, project costs, journals, and closed periods permitted for your role. |
+| `projects_and_tasks_read` | read | any signed-in user | Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items. |
+| `project_budget_and_rates` | read | admin, manager, accounts | Views project budgets, money totals, and billable time rates. |
+| `time_and_status_propose` | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
+| `time_workload_read` | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
+| `timer_and_work_propose` | draft | admin, architect, manager, site_engineer | Starts or stops a task timer and proposes work structure changes. |
+| `project_and_work_manage` | draft | admin, manager | Views project members, recycle bin, templates, transitions, and proposes project budgets. |
+| `project_members_admin` | draft | admin | Updates project members and runs administrative rhythm or waiting checks. |
+| `tickets_and_approvals_read` | read | any signed-in user | Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes". |
+| `approvals_manager_review` | draft | admin, manager | Views approvals, portal decisions, schema suggestions, and submits or reviews proposals. |
+| `viewspecs_and_dashboards` | draft | accounts, admin, architect, manager, site_engineer | Previews, validates, and proposes saved views and dashboard templates. |
+| `records_and_views_read` | read | any signed-in user | Reads custom record types, graph/universal records, saved views, dashboards, form fields, and intake items. |
+| `portal_staff_actions` | draft | admin, architect, manager | Views client portal status, deliverables, and conversations, and proposes client-visible updates. |
+| `admin_ops_and_schema` | draft | admin | Admin-only operations for portal setup, AI call logs, record-type dictionary, and schema improvements. |
 
 PDF look (logo, brand colour, company block, payment-history default, and a Standard or Compact layout style for each document) is a display setting in `settings` key `pdf_brand`, changed only by the Admin on the Document look screen.
 
@@ -214,14 +226,76 @@ The unsupported count includes older action groups that never implemented all th
 - **Append-only history.** `audit_events`, `chat_messages`, and posted Books/GL tables are immutable.
 - **Additive migrations only.** Every schema change adds tables or nullable/defaulted columns with an upgraded-equals-fresh test.
 
-## Work Management Suite (Schema v72)
+---
 
-Governed entities and taxonomies exposed via `/api/work-mgmt/*` and `studioos/ontology_context.py`:
-- **Project Milestones (`project_milestones`):** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`.
-- **Drawing Revisions (`drawing_revisions`):**
-  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`.
-  - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
-  - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
-- **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
-- **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
-- **Leave & Holidays (`leave_requests`):** `leave_kinds`: `leave`, `holiday`; `leave_statuses`: `pending`, `approved`, `rejected`.
+## 6. The AI's vocabulary and known overlaps (audit of 9 Dec 2026, `AI_ONTOLOGY_AUDIT.md`)
+
+### 6a. Where each governed list is defined (import it; never retype it)
+
+| List | Defined once in | AI context key (`ontology_context.build_ai_context`) |
+| --- | --- | --- |
+| AI answer intents | `providers.INTENTS` (the prompt and the answer check both read it) | — (in the system prompt) |
+| Finished task statuses | `work_rules_core.CLOSED_TASK_STATUSES` | — |
+| File categories | `document_categories.FILE_CATEGORIES` | `file_categories` |
+| Client deliverable kinds | `business_packs/client_portal.json` (`client_deliverable.kind`); `client_portal_staff.KINDS` and `document_categories.DELIVERABLE_KIND_MAP` must agree (tested) | in `record_types` |
+| Books expense categories | `finance_expense_categories` rows (per company, retire-never-delete) | `expense_categories` |
+| Issue types, severities and every other pack enum | the pack JSON in `studioos/business_packs/` | in `record_types` |
+| Milestone, drawing, RFI, BOQ and leave-request lists | `work_mgmt_models.py` | `milestone_statuses`, `drawing_disciplines`, `drawing_statuses`, `rfi_kinds`, `rfi_statuses`, `boq_units`, `leave_kinds`, `leave_statuses` |
+| PDF document kinds, payment-history row kinds, document statuses | `chat_actions.py` (`DOC_LABEL`, `PAYMENT_ROW_KINDS`, `DOCUMENT_STATUSES`) | `pdf_document_kinds`, `payment_history_row_kinds`, `document_statuses` |
+| Who may do what | `roles.py` | `chat_actions` (already filtered to the person's role) |
+
+How the AI receives them: `providers.reference_data` sends every governed list whole, then every record type's key, title
+and aliases, then field details while room is left (`LIST_CAP`, `REFERENCE_CAP`). It never cuts inside the JSON. When the
+AI answers `generic_record` with the key, title or alias of an active record type, chat drafts **that** type through
+`graph_card.draft` (the type's own reader and checks), never a new kind of record.
+
+### 6b. Built-in reference notes (`new_types.SUPPORTED_FLEXIBLE_REFERENCE_TYPES`)
+
+`generic_record` may also save a free-form note (`flexible_records`, no field checks) of these built-in kinds:
+`note`, `site_note`, `quality_issue`, `task_suggestion`, `client_receipt`, `payment`, `advance_payment`, `change_order`,
+`decision`, `delivery`, `labour_entry`, `invoice_record`, `client_invoice`, `document_revision`, `file_attachment`,
+`category_budget`, `site_observation`, `material_delivery`, `work_progress`, `task_update`, `task_progress`,
+`project_status_change`. They are **reference notes, not business records**: they are not posted to Books, not counted in
+reports of the governed records, and their values are not checked against any list.
+
+### 6c. Known overlaps (one real-world thing stored in more than one place)
+
+Each needs the owner's choice of the one place of record (`AI_ONTOLOGY_AUDIT.md`, decisions D1–D4). Until then, new code
+must not add a further copy, and a report must say which one it counts.
+
+| Real-world thing | Governed record | Also stored as |
+| --- | --- | --- |
+| A site defect or snag | `work_issue` (pack: `issue_type`, `severity`, photos, reports) | `quality_issue` reference note (offline reader, free text, severity `medium` in lower case) |
+| A milestone | `project_milestones` (statuses `planned`, `in_progress`, `done`, `delayed`) | `milestone` pack type (`milestone_status` enum) |
+| Leave | `leave_requests` (`leave`, `holiday`) | `work_leave` (`leave`, `sick`, `other`) and the `leave_request` pack type |
+| Hours worked | `time_entries` | `timesheet_entry` pack type; `labour_entry` reference note |
+| A drawing revision | `drawing_revisions` | `document_revision` reference note |
+| A delivery of materials | `finance_goods_receipts` | `delivery` and `material_delivery` reference notes |
+| Money received or paid, an invoice | Books (`sales_receipts`, `sales_invoices`, `finance_supplier_payments`, ...) | `payment`, `client_receipt`, `advance_payment`, `client_invoice`, `invoice_record` reference notes |
+| A client decision | `client_decisions` (portal) | `decision` reference note |
+| A site update | `site_reports` | `site_note`, `site_observation`, `work_progress` reference notes |
+| A contact who supplies | `parties.kind = vendor` | called `system.supplier` in the universal engine |
+
+---
+
+## 7. Every table
+
+<!-- table-index:start -->
+170 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
+
+| Module | Tables |
+| --- | --- |
+| `studioos/budget_models.py` | `budget_breaches`, `work_budgets` |
+| `studioos/client_portal_models.py` | `client_chat_messages`, `client_contacts`, `client_conversation_proofs`, `client_decisions`, `client_login_codes`, `client_sessions`, `portal_activity`, `portal_activity_reads`, `project_portals` |
+| `studioos/db.py` | `accounting_entities`, `accounting_policies`, `ai_call_log`, `ai_corrections`, `approval_ticket_items`, `approval_tickets`, `asked_questions`, `audit_events`, `chat_alert_preferences`, `chat_card_tokens`, `chat_feedback`, `chat_figure_snapshots`, `chat_messages`, `chat_revisions`, `chat_sessions`, `closed_accounting_periods`, `connector_tokens`, `context_summaries`, `costs`, `custom_field_values`, `data_dictionary_entries`, `documents`, `field_rules`, `finance_account_budgets`, `finance_advance_allocations`, `finance_advance_policies`, `finance_attachments`, `finance_bank_reconciliations`, `finance_bank_rules`, `finance_bank_statement_lines`, `finance_bank_unreconciliations`, `finance_cash_advance_allocations`, `finance_direct_bill_allocations`, `finance_direct_bill_lines`, `finance_direct_bill_payments`, `finance_direct_bills`, `finance_expense_billings`, `finance_expense_categories`, `finance_expense_lines`, `finance_expenses`, `finance_goods_receipts`, `finance_inventory_policies`, `finance_manual_journals`, `finance_material_issues`, `finance_petty_cash_accounts`, `finance_project_companies`, `finance_purchase_orders`, `finance_recurring_entries`, `finance_reversals`, `finance_staff_accounts`, `finance_staff_reimbursements`, `finance_standard_installs`, `finance_supplier_advances`, `finance_supplier_bills`, `finance_supplier_cash_advances`, `finance_supplier_cash_payments`, `finance_supplier_payments`, `finance_tax_settings`, `finance_text_entries`, `finance_transfers`, `finance_vendor_credits`, `financial_adjustments`, `flexible_records`, `gl_account_profiles`, `gl_accounts`, `gl_journals`, `gl_lines`, `gl_posting_recipes`, `improve_suggestions`, `intake_imports`, `intake_items`, `job_runs`, `login_attempts`, `login_sessions`, `mcp_calls`, `name_aliases`, `new_type_inbox`, `notification_events`, `notification_preferences`, `notification_reads`, `parties`, `payment_reversals`, `payments`, `project_budget_revisions`, `project_members`, `project_parties`, `projects`, `record_attachments`, `record_types`, `registered_banks`, `sales_advance_allocations`, `sales_advances`, `sales_credit_notes`, `sales_invoice_lines`, `sales_invoices`, `sales_quote_acceptances`, `sales_quote_lines`, `sales_quotes`, `sales_receipts`, `schema_designs`, `schema_migrations`, `schema_suggestions`, `settings`, `site_reports`, `summary_deliveries`, `task_comments`, `task_templates`, `tasks`, `ticket_record_events`, `ticket_record_links`, `universal_calculations`, `universal_document_definition_revisions`, `universal_document_issues`, `universal_document_templates`, `universal_edges`, `universal_metadata_versions`, `universal_pack_installs`, `universal_record_revisions`, `universal_relationship_types`, `universal_reports`, `universal_saved_views`, `universal_type_changes`, `universal_view_definitions`, `universal_workflow_notices`, `universal_workflows`, `users`, `write_journal` |
+| `studioos/passkey_models.py` | `enrolment_links`, `passkey_challenges`, `passkeys` |
+| `studioos/period_models.py` | `legal_holds`, `party_tax_profiles`, `period_area_locks` |
+| `studioos/po_models.py` | `finance_po_lines` |
+| `studioos/projectchat.py` | `project_chat_messages` |
+| `studioos/snag_photos.py` | `snag_photos` |
+| `studioos/taxdata.py` | `tax_rules` |
+| `studioos/time_models.py` | `cost_rates`, `task_estimates`, `time_entries`, `time_entry_log`, `time_timers`, `work_holidays`, `work_leave` |
+| `studioos/viewspec_models.py` | `view_spec_versions`, `view_specs` |
+| `studioos/work_mgmt_models.py` | `boq_items`, `drawing_revisions`, `leave_requests`, `project_milestones`, `project_rfis` |
+| `studioos/work_models.py` | `project_baselines`, `project_stages`, `task_links`, `task_structure`, `work_deletions`, `work_templates`, `work_transition_log`, `work_workflows` |
+<!-- table-index:end -->

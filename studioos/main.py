@@ -2772,6 +2772,16 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         db.commit()
         return _preview_reply(db, session, said, item=item, questions=questions,
                               approval_id=ticket.id if structured else None)
+    if intent=='generic_record' and len(extracted.get('items') or [None])==1:
+        # The AI was shown the approved record types (ontology_context). When it names one, draft THAT type through the
+        # same path as a message that names it ("Snag at ..."): the type's own reader, its lists and its checks.
+        # Before this, a correct answer such as 'work_issue' was parked as a brand-new kind of record.
+        from . import graph_card
+        named=graph_card.named_type(db,(extracted.get('data') or {}).get('record_type'))
+        if named is not None:
+            if user.role=='viewer':return _preview_reply(db,session,'Viewers can look things up but cannot add records.')
+            item=graph_card.draft(db,session,user,original,named,msg)
+            return _preview_reply(db,session,graph_card.summary(db,user,item),item=item)
     from .new_types import unmatched_business_information
     if unmatched_business_information(intent,extracted.get('data') or {},original.content,db):
         parked=park_new_type(db,session,user,original,original.content)
