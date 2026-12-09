@@ -22,9 +22,10 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 
 from . import access
-from .db import Party, Project, SiteReport, Task, User
+from .db import (FinanceDirectBill, FinanceDirectBillPayment, FinanceReversal, Party, Project, SalesInvoice,
+                 SalesReceipt, SiteReport, Task, User)
 from .party_access import visible_party_ids
-from .roles import PEOPLE_INSIGHT_ROLES, RATE_ROLES
+from .roles import MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
 from .time_models import TimeEntry, WorkLeave
 
 
@@ -55,8 +56,9 @@ class TableSpec:
     model: type
     meaning: str
     columns: tuple[Column, ...]
-    scope: str           # projects | own_or_people | people | parties
+    scope: str           # projects | own_or_people | people | parties | finance
     filters_deleted: bool = True
+    roles: tuple = ()    # when set, only these roles get the table at all (money tables)
 
 
 TABLES: tuple[TableSpec, ...] = (
@@ -105,6 +107,39 @@ TABLES: tuple[TableSpec, ...] = (
               (Column('id', 'id', 'Person number'), Column('display_name', 'display_name', 'Name'),
                Column('role', 'role', 'Role in StudioOS')),
               'people', filters_deleted=False),
+    TableSpec('sales_invoices', SalesInvoice,
+              'Client invoices that are posted and not reversed. total_paise is the amount billed, in paise.',
+              (Column('id', 'id', 'Invoice number in StudioOS'), Column('client_id', 'client_id', 'Client number (see parties)'),
+               Column('project_id', 'project_id', 'Project number'),
+               Column('invoice_number', 'invoice_number', 'Invoice number as issued'),
+               Column('invoice_date', 'invoice_date', 'Invoice date (YYYY-MM-DD)'),
+               Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+               Column('total_paise', 'total_paise', 'Total billed in paise')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('sales_receipts', SalesReceipt,
+              'Money received from clients against an invoice. Posted and not reversed.',
+              (Column('id', 'id', 'Receipt number'), Column('invoice_id', 'invoice_id', 'Invoice number'),
+               Column('amount_paise', 'amount_paise', 'Amount received in paise'),
+               Column('tds_paise', 'tds_paise', 'TDS deducted by the client, in paise'),
+               Column('receipt_date', 'receipt_date', 'Date received (YYYY-MM-DD)'),
+               Column('reference', 'reference', 'Payment reference (UTR or cheque number)')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('supplier_bills', FinanceDirectBill,
+              'Bills received from suppliers that are posted and not reversed. amount_paise is the bill total.',
+              (Column('id', 'id', 'Bill number'), Column('supplier_id', 'supplier_id', 'Supplier number (see parties)'),
+               Column('invoice_number', 'invoice_number', 'Bill number as the supplier issued it'),
+               Column('bill_date', 'bill_date', 'Bill date (YYYY-MM-DD)'),
+               Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+               Column('amount_paise', 'amount_paise', 'Bill total in paise'),
+               Column('tds_paise', 'tds_paise', 'TDS deducted, in paise')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('bill_payments', FinanceDirectBillPayment,
+              'Payments made against supplier bills. Posted and not reversed.',
+              (Column('id', 'id', 'Payment number'), Column('bill_id', 'bill_id', 'Bill number'),
+               Column('amount_paise', 'amount_paise', 'Amount paid in paise'),
+               Column('payment_date', 'payment_date', 'Date paid (YYYY-MM-DD)'),
+               Column('payment_reference', 'payment_reference', 'Payment reference (UTR or cheque number)')),
+              'finance', roles=MONEY_READ_ROLES),
     TableSpec('parties', Party,
               'Clients and suppliers the person may see: name and kind. No tax identifiers.',
               (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or vendor'),
@@ -138,6 +173,11 @@ def _rows(db, spec: TableSpec, user, allowed):
     if spec.scope == 'parties':
         ids = visible_party_ids(db, user)
         return list(db.scalars(query)) if ids is None else [r for r in db.scalars(query) if r.id in ids]
+    if spec.scope == 'finance':
+        # Only posted entries that have not been reversed. Drafts and reversed entries are not facts yet.
+        reversed_journals = set(db.scalars(select(FinanceReversal.original_journal_id)))
+        return [r for r in db.scalars(query)
+                if r.journal_id is not None and r.journal_id not in reversed_journals]
     raise ValueError(f'Unknown scope for {spec.name}')
 
 
@@ -190,6 +230,8 @@ def build(db, user) -> Workspace:
     conn.enable_load_extension(False)
     ws = Workspace(user.id, user.role, conn)
     for spec in TABLES:
+        if spec.roles and user.role not in spec.roles:
+            continue
         columns = _columns_for(spec, user)
         names = [c.name for c in columns]
         conn.execute(f'CREATE TABLE "{spec.name}" ({", ".join(f"{n}" for n in names)})')
