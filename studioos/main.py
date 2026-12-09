@@ -1981,6 +1981,26 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
+def _agent_reply(db, user, msg, provider):
+    """Answer a question with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set, so the caller falls back."""
+    from . import agent_chat
+    from .agent_loop import AgentError
+    from .providers import _metered_live_request, _post_json, friendly_ai_error, resolve_credentials
+    key, model, _ = resolve_credentials(provider)
+    if not key:
+        return None
+
+    def post(url, headers, body):
+        return _metered_live_request(provider, model, body, lambda: _post_json(url, headers, body))
+
+    try:
+        return agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post)
+    except AgentError:
+        return 'I could not answer that from your records just now. Try asking in fewer words. No record changed.'
+    except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
+        return f'{friendly_ai_error(error)} No record changed.'
+
+
 def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
@@ -2678,6 +2698,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             named = [project['name'] for project in projects if project['name'].casefold() in msg.casefold()]
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
         else:
+            from . import agent_chat
+            if agent_chat.enabled(provider, msg) and not v.attachment_ids:
+                agent_text = _agent_reply(db, user, msg, provider)
+                if agent_text is not None:
+                    return _preview_reply(db, session, agent_text)
             ontology = build_ai_context(db, user, allowed)
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
             stream_options = {}
