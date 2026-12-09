@@ -1,5 +1,5 @@
 """Historical tracker actions staged and committed through protected approval tickets."""
-from sqlalchemy import select,func
+from sqlalchemy import select
 from .db import Cost,Payment,PaymentReversal,FinancialAdjustment,User,TicketRecordEvent,add_audit
 from .two_person import is_own_entry,OWN_ENTRY_MESSAGE
 

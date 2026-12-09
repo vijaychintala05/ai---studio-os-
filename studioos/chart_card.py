@@ -8,7 +8,6 @@ called by the ticket commit after approval.
 from __future__ import annotations
 import json
 import re
-from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .db import (ApprovalTicket, ApprovalTicketItem, ChatSession, FinanceStandardInstall, FinanceTextEntry, GLAccount,
@@ -260,11 +259,6 @@ def draft(db: Session, session, data: dict, source_message_id: int, keep=None):
 def _flags(db: Session, data: dict, plan: dict, rec) -> list[str]:
     from . import finance_review
     return finance_review.flags(db,data,plan=plan,recipe=rec)
-
-
-def _shared_accounts(db: Session, entity_id: int) -> set:
-    """Bank and cash are on most entries; sharing them does not suggest a duplicate."""
-    return {a.id for a in db.scalars(select(GLAccount).where(GLAccount.entity_id == entity_id, GLAccount.kind.in_(['bank', 'cash']))).all()}
 
 
 def _drop_unused(db: Session, ticket_id: int) -> None:

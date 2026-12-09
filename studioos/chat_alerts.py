@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from . import rhythm, rhythm_core, rhythm_summaries
+from . import rhythm, rhythm_core
 from .access import visible_project_ids
 from .chart_of_accounts import local_today
 from .db import ChatAlertPreference, FinanceAttachment, FinanceExpense, FinanceReversal, GLJournal

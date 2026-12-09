@@ -5,7 +5,6 @@ append-only reversal, and ReportLab Tax Invoice PDF.
 from __future__ import annotations
 
 from datetime import date
-from io import BytesIO
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session

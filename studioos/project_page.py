@@ -3,7 +3,6 @@ Read-only. A person sees only projects they may access (a project they cannot se
 site engineers never see Money; Accounts sees Money only; the other roles see every section. Money is read from approved entries."""
 from __future__ import annotations
 
-import datetime as dt
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select

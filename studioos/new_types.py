@@ -10,15 +10,12 @@ import hashlib
 import json
 import os
 import re
-import uuid
 from sqlalchemy import event
-from sqlalchemy.orm import Session
-from .field_spec import normalize_design, validate_record, usage_counts, LEVELS, PLACEHOLDERS
+from .field_spec import normalize_design, validate_record, LEVELS
 from difflib import SequenceMatcher
 from pathlib import Path
 from sqlalchemy import select, inspect
-from .db import (Base, NewTypeInbox, DataDictionaryEntry, SchemaDesign, ApprovalTicket,
-                 ApprovalTicketItem, ChatMessage, Project, add_audit)
+from .db import Base, NewTypeInbox, DataDictionaryEntry, SchemaDesign, ApprovalTicket, ApprovalTicketItem, Project, add_audit
 
 KNOWN_MEANINGS = {
     'projects': ('project', 'job', 'new site', 'construction project'),

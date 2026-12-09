@@ -23,10 +23,7 @@ from .access import can_access_project, visible_project_ids
 from .bookkeeping_share import compose_message, share_block
 from .money_format import inr_with_paise as _rs
 from .chart_of_accounts import local_today
-from .db import (
-    AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder,
-    FinanceReversal, GLAccount, Party, SalesCreditNote, SalesInvoice, SalesQuote, SalesReceipt,
-)
+from .db import AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder, FinanceReversal, Party, SalesCreditNote, SalesInvoice, SalesQuote, SalesReceipt
 from .finance_text import read_entry
 from .project_links import CLIENT_KINDS
 from .security import FINANCE_READ, FINANCE_WRITE

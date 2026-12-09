@@ -7,7 +7,6 @@ No executable expression, tool permission, SQL or dynamic code is accepted.
 from __future__ import annotations
 import json
 import os
-import re
 from sqlalchemy import select
 from .db import RecordType, UniversalCalculation
 from .universal_logic_docs import validate_document

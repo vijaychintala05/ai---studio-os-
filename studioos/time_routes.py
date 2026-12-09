@@ -15,8 +15,7 @@ from .db import Task, User
 from .deps import get_db
 from .security import current_user, permit
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimerRun, WorkHoliday, WorkLeave
-from .time_rules import (MANAGE_ROLES, RATE_ROLES, SETTINGS, STUDIO_UTC_OFFSET_MINUTES, TIME_TYPES, holiday_dates, leave_dates,
-                         setting, studio_now, studio_today, week_off)
+from .time_rules import MANAGE_ROLES, RATE_ROLES, SETTINGS, STUDIO_UTC_OFFSET_MINUTES, TIME_TYPES, holiday_dates, leave_dates, setting, studio_today, week_off
 from .work_models import TaskStructure
 from .work_rules_core import CLOSED_TASK_STATUSES
 

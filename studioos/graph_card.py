@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from . import graph_core as G
 from . import graph_query as gq
 from . import universal_engine as u
-from .db import ApprovalTicket, ApprovalTicketItem, ChatSession, RecordType, Project, add_audit
+from .db import ApprovalTicket, ApprovalTicketItem, RecordType, Project, add_audit
 
 STOP_WORDS = {'cancel', 'discard', 'stop', 'yes', 'no', 'ok', 'save', 'approve', 'confirm', 'not now'}
 

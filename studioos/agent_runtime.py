@@ -5,7 +5,7 @@ actual enforced MVP behaviour. No Markdown file is executed as code and the AI
 model never gets unrestricted SQL/database privileges.
 """
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 import re
 from sqlalchemy import select, inspect
