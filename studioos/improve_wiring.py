@@ -397,6 +397,14 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
         with SessionLocal() as db:
             _take_lock(db, holder)
         done.append(rhythm.run_job(job, local_now.date()))
+    try:   # task due-date notices (one per person per day), then phone alerts
+        from . import task_notices
+        with SessionLocal() as db:
+            task_notices.send_due_notices(db, local_now.date(), local_now.hour)
+            db.commit()
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS task notices failed')
     try:   # phone alerts that were held for quiet hours (or missed) go out now
         from . import web_push
         with SessionLocal() as db:
