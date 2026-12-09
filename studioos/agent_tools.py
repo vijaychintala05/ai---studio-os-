@@ -15,7 +15,8 @@ MAX_BLOCKS = 3
 
 TOOLS = [
     {'name': 'describe_data',
-     'description': 'List the tables and columns you may query, with what each one means. Call this first.',
+     'description': ('List the tables and columns you may query, what each one means, the allowed values of governed '
+                     'columns, and the firm\'s own vocabulary. Call this first.'),
      'parameters': {'type': 'object', 'properties': {}}},
     {'name': 'sample',
      'description': 'Show a few example rows from one table, so you know what its values look like.',
@@ -50,7 +51,7 @@ def executor(ws, masker, sink=None):
     def run(name, args):
         args = {k: masker.unmask(v) if isinstance(v, str) else v for k, v in (args or {}).items()}
         if name == 'describe_data':
-            payload = dw.describe(ws)
+            payload = {'tables': dw.describe(ws), 'vocabulary': ws.vocabulary}
         elif name == 'sample':
             table = str(args.get('table') or '')
             if table not in ws.tables:

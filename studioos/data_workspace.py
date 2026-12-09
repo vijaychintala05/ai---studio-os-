@@ -15,6 +15,8 @@ Nothing here writes to the live database.
 """
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -25,11 +27,12 @@ from . import access
 from .db import (FinanceDirectBill, FinanceDirectBillPayment, FinanceReversal, Party, Project, SalesInvoice,
                  SalesReceipt, SiteReport, Task, User)
 from .party_access import visible_party_ids
-from .roles import MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
+from .roles import ALL_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
 from .time_models import TimeEntry, WorkLeave
 
 
 MAX_ROWS = 200
+MAX_RECORD_ROWS = 5000        # rows copied per custom record type
 MAX_RESULT_CHARS = 14_000
 QUERY_SECONDS = 2.0
 
@@ -48,6 +51,7 @@ class Column:
     attr: str            # attribute on the source model
     meaning: str         # plain English for the AI and for describe_data
     money: bool = False  # hidden unless the role may see rates or amounts
+    values: object = None  # governed values: a function returning ((value, label), ...) read from the taxonomy source
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,38 @@ class TableSpec:
     scope: str           # projects | own_or_people | people | parties | finance
     filters_deleted: bool = True
     roles: tuple = ()    # when set, only these roles get the table at all (money tables)
+    facts: object = None  # a function returning sentences derived from the rules in code, never typed here
+
+
+def _task_statuses():
+    from .task_panel import TASK_STATUSES, VALID_STATUSES
+    labelled = dict(TASK_STATUSES)
+    return tuple(labelled.items()) + tuple((v, v.capitalize()) for v in sorted(VALID_STATUSES - set(labelled)))
+
+
+def _task_priorities():
+    from .task_panel import ACCEPTED_PRIORITIES      # form_fields and task_panel disagree; accept both until one is chosen
+    return tuple((p, p) for p in ACCEPTED_PRIORITIES)
+
+
+def _entry_statuses():
+    from .time_rules_core import ENTRY_STATUSES
+    return tuple((v, v.capitalize()) for v in ENTRY_STATUSES)
+
+
+def _leave_kinds():
+    from .work_mgmt_routes import LEAVE_KINDS
+    return tuple((v, v.capitalize()) for v in LEAVE_KINDS)
+
+
+def _roles():
+    return tuple((v, v.replace('_', ' ').capitalize()) for v in ALL_ROLES)
+
+
+def _task_facts():
+    from .work_rules_core import CLOSED_TASK_STATUSES
+    return [f"A task is finished when its status is one of: {', '.join(CLOSED_TASK_STATUSES)}. "
+            'Every other status means it is still open.']
 
 
 TABLES: tuple[TableSpec, ...] = (
@@ -68,24 +104,24 @@ TABLES: tuple[TableSpec, ...] = (
                Column('stage', 'stage', 'Current stage'), Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)')),
               'projects'),
     TableSpec('tasks', Task,
-              'Tasks on projects. A task is finished when status is done, closed or cancelled. '
-              'completed_at is set when it was finished.',
+              'Tasks on projects. completed_at is set when a task was finished.',
               (Column('id', 'id', 'Task number'), Column('project_id', 'project_id', 'Project number'),
                Column('title', 'title', 'Task title'), Column('assignee', 'assignee', 'Person it is assigned to (name)'),
-               Column('status', 'status', 'Status'), Column('progress', 'progress', 'Progress, 0 to 100'),
+               Column('status', 'status', 'Status', values=_task_statuses),
+               Column('priority', 'priority', 'Priority', values=_task_priorities),
+               Column('progress', 'progress', 'Progress, 0 to 100'),
                Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
                Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)'),
                Column('completed_at', 'completed_at', 'When it was finished (timestamp), blank if not finished'),
                Column('created_at', 'created_at', 'When it was created (timestamp)')),
-              'tasks'),
+              'tasks', facts=_task_facts),
     TableSpec('time_entries', TimeEntry,
-              'Time people logged: minutes on a task or a general activity, on a date, with a status '
-              '(draft, submitted, approved, rejected).',
+              'Time people logged: minutes on a task or a general activity, on a date, with a status.',
               (Column('id', 'id', 'Entry number'), Column('user_id', 'user_id', 'Person number (see staff)'),
                Column('task_id', 'task_id', 'Task number, blank for a general activity'),
                Column('activity', 'activity', 'General activity name, if no task'),
                Column('work_date', 'work_date', 'Date worked (YYYY-MM-DD)'),
-               Column('minutes', 'minutes', 'Minutes worked'), Column('status', 'status', 'Status'),
+               Column('minutes', 'minutes', 'Minutes worked'), Column('status', 'status', 'Status', values=_entry_statuses),
                Column('rate_paise_per_hour', 'rate_paise_per_hour', 'Hourly rate in paise (rates only)', money=True),
                Column('cost_paise', 'cost_paise', 'Cost in paise (rates only)', money=True)),
               'own_or_people'),
@@ -93,7 +129,7 @@ TABLES: tuple[TableSpec, ...] = (
               'Leave, holidays and absence for a person, from start_date to end_date (inclusive).',
               (Column('id', 'id', 'Leave number'), Column('user_id', 'user_id', 'Person number (see staff)'),
                Column('start_date', 'start_date', 'First day (YYYY-MM-DD)'),
-               Column('end_date', 'end_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave')),
+               Column('end_date', 'end_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave', values=_leave_kinds)),
               'own_or_people', filters_deleted=False),
     TableSpec('site_reports', SiteReport,
               'Site progress notes written by site staff, per project, on a report date.',
@@ -105,7 +141,7 @@ TABLES: tuple[TableSpec, ...] = (
     TableSpec('staff', User,
               'People who use StudioOS: name and role. Only the person themselves for most roles.',
               (Column('id', 'id', 'Person number'), Column('display_name', 'display_name', 'Name'),
-               Column('role', 'role', 'Role in StudioOS')),
+               Column('role', 'role', 'Role in StudioOS', values=_roles)),
               'people', filters_deleted=False),
     TableSpec('sales_invoices', SalesInvoice,
               'Client invoices that are posted and not reversed. total_paise is the amount billed, in paise.',
@@ -207,6 +243,8 @@ class Workspace:
     role: str
     conn: sqlite3.Connection
     tables: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    vocabulary: dict = field(default_factory=dict)       # the firm's governed lists this person may see
+    extra: list = field(default_factory=list)            # described custom record tables
 
     def close(self):
         self.conn.close()
@@ -234,15 +272,85 @@ def build(db, user) -> Workspace:
             continue
         columns = _columns_for(spec, user)
         names = [c.name for c in columns]
-        conn.execute(f'CREATE TABLE "{spec.name}" ({", ".join(f"{n}" for n in names)})')
+        conn.execute(f'CREATE TABLE "{spec.name}" ({", ".join(f'"{n}"' for n in names)})')
         rows = _rows(db, spec, user, allowed)
         conn.executemany(
             f'INSERT INTO "{spec.name}" VALUES ({", ".join("?" for _ in names)})',
             [tuple(_value(r, c) for c in columns) for r in rows],
         )
         ws.tables[spec.name] = tuple(names)
+    ws.vocabulary = _vocabulary(db, user, allowed)
+    _record_tables(db, user, allowed, ws)
     conn.set_authorizer(_authorize)
     return ws
+
+
+# What the firm calls things. Read from ontology_context, which already hides retired options, hidden company
+# categories and record types the person may not read. Nothing is copied by hand here.
+VOCABULARY_KEYS = ('expense_categories', 'file_categories', 'document_statuses', 'drawing_disciplines',
+                   'drawing_statuses', 'milestone_statuses', 'rfi_kinds', 'boq_units', 'leave_kinds')
+_SAFE_NAME = re.compile(r'^[a-z][a-z0-9_]{0,59}$')
+_RECORD_RESERVED = frozenset({'id', 'project_id', 'created_at'})
+
+
+def _vocabulary(db, user, allowed) -> dict:
+    from .ontology_context import build_ai_context
+    context = build_ai_context(db, user, allowed)
+    vocab = {key: list(context[key]) for key in VOCABULARY_KEYS if context.get(key)}
+    custom = [{'form': f['form'], 'name': f['name'], 'label': f['label']} for f in context.get('extra_form_fields') or []]
+    if custom:
+        vocab['custom_form_fields'] = custom
+    return vocab
+
+
+def _scalar(value):
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _record_tables(db, user, allowed, ws: Workspace) -> None:
+    """The firm's own record types, one table each (``record_<key>``), with the same access rules as the screens:
+    rows from ``visible_records_clause``, money fields only for finance roles. A type that cannot be copied
+    safely is skipped, never quoted into SQL."""
+    from . import universal_engine as engine
+    from .db import FlexibleRecord, RecordType
+    from .ontology_context import _can_see_type
+
+    for rt in db.scalars(select(RecordType).where(RecordType.status == 'active').order_by(RecordType.key)):
+        if not _SAFE_NAME.match(rt.key or '') or not _can_see_type(user, rt, allowed):
+            continue
+        seen, fields = set(_RECORD_RESERVED), []
+        for f in engine.readable_fields(rt, user):
+            name = str(f.get('name') or '')
+            if _SAFE_NAME.match(name) and name not in seen:
+                seen.add(name)
+                fields.append(f)
+        if not fields:
+            continue
+        table = f'record_{rt.key}'
+        names = ['id', 'project_id', 'created_at'] + [f['name'] for f in fields]
+        query = engine.visible_records_clause(db, user, rt, select(FlexibleRecord).where(
+            FlexibleRecord.record_type == rt.key, FlexibleRecord.deleted_at.is_(None)))
+        rows = list(db.scalars(query.order_by(FlexibleRecord.id).limit(MAX_RECORD_ROWS)))
+        try:
+            ws.conn.execute(f'CREATE TABLE "{table}" ({", ".join(f'"{n}"' for n in names)})')
+            ws.conn.executemany(
+                f'INSERT INTO "{table}" VALUES ({", ".join("?" for _ in names)})',
+                [(r.id, r.project_id, r.created_at.isoformat() if r.created_at else None,
+                  *(_scalar((r.data or {}).get(f['name'])) for f in fields)) for r in rows])
+        except sqlite3.Error:
+            ws.conn.execute(f'DROP TABLE IF EXISTS "{table}"')
+            continue
+        ws.tables[table] = tuple(names)
+        columns = [{'name': 'id', 'meaning': 'Record number'}, {'name': 'project_id', 'meaning': 'Project number, blank if company-wide'},
+                   {'name': 'created_at', 'meaning': 'When it was saved (timestamp)'}]
+        for f in fields:
+            entry = {'name': f['name'], 'meaning': str(f.get('meaning') or f.get('label') or f['name'])[:200]}
+            if f.get('type') == 'enum' and f.get('options'):
+                entry['values'] = [{'value': o, 'label': o} for o in f['options']]
+            columns.append(entry)
+        ws.extra.append({'table': table, 'meaning': f'{rt.title}. A record type this firm defined.', 'columns': columns})
 
 
 def describe(ws: Workspace) -> list[dict]:
@@ -252,9 +360,18 @@ def describe(ws: Workspace) -> list[dict]:
         if spec.name not in ws.tables:
             continue
         cols = set(ws.tables[spec.name])
-        out.append({'table': spec.name, 'meaning': spec.meaning,
-                    'columns': [{'name': c.name, 'meaning': c.meaning} for c in spec.columns if c.name in cols]})
-    return out
+        entry = {'table': spec.name, 'meaning': spec.meaning, 'columns': []}
+        for c in spec.columns:
+            if c.name not in cols:
+                continue
+            column = {'name': c.name, 'meaning': c.meaning}
+            if c.values is not None:
+                column['values'] = [{'value': v, 'label': label} for v, label in c.values()]
+            entry['columns'].append(column)
+        if spec.facts is not None:
+            entry['facts'] = spec.facts()
+        out.append(entry)
+    return out + ws.extra
 
 
 class QueryError(ValueError):

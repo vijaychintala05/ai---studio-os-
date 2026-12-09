@@ -189,6 +189,42 @@ The unsupported count includes older action groups that never implemented all th
 
 ---
 
+## 3c. What the AI analyst may read (`studioos/data_workspace.py`)
+
+When `STUDIOOS_AGENT_CHAT=true`, the chat agent answers open questions from a private, read-only copy of the data one
+person may see. It is built per person, never touches the live database, and never contains tax identifiers, bank
+details, journal or ticket numbers, keys or secrets. A table not listed here does not exist in the copy.
+
+| Table | What it holds | Who gets it |
+|---|---|---|
+| `projects` | Projects | Assigned projects (all for admin, manager and money roles) |
+| `tasks` | Tasks, status, priority, dates | Tasks the person may see |
+| `time_entries` | Minutes logged per person and date; rates and cost only for rate roles | Own entries; everyone's for admin and manager |
+| `work_leave` | Leave and holidays | Own; everyone's for admin and manager |
+| `site_reports` | Site notes per project | Assigned projects |
+| `staff` | Names and roles | Self; everyone for admin and manager |
+| `sales_invoices` | Posted, not reversed client invoices | Admin, manager, accounts |
+| `sales_receipts` | Posted, not reversed receipts | Admin, manager, accounts |
+| `supplier_bills` | Posted, not reversed supplier bills | Admin, manager, accounts |
+| `bill_payments` | Posted, not reversed bill payments | Admin, manager, accounts |
+| `parties` | Client and supplier names | Parties the person may see |
+| `record_<key>` | One table per active custom record type (section 2), created by the firm | Same rules as the screens: rows of visible projects, company-wide only where the type allows, money fields only for finance roles |
+
+**Taxonomy.** The agent is told the allowed values of governed columns and the firm's own vocabulary. Both are read
+from the sources below, never typed into the copy:
+
+- Task statuses and priorities: `task_panel.TASK_STATUSES`, `VALID_STATUSES`, `ACCEPTED_PRIORITIES`; what counts as
+  finished: `work_rules_core.CLOSED_TASK_STATUSES`.
+- Time entry states: `time_rules_core.ENTRY_STATUSES`. Leave kinds: `work_mgmt_routes.LEAVE_KINDS`. Roles: `roles.ALL_ROLES`.
+- Expense categories, file categories, drawing, milestone and RFI lists, boq units, custom form fields:
+  `ontology_context.build_ai_context` for that person (retired options and hidden categories are left out).
+
+`tests/test_data_workspace_ontology.py` fails when a governed value list drifts from its source or a table here is
+undocumented. Open question for the owner: `form_fields.PRIORITIES` (Low, Medium, High, Urgent) and
+`task_panel.PRIORITIES` (Low, Medium, High, Critical) disagree; the agent accepts both until one is chosen.
+
+---
+
 ## 4. Shared categories (Taxonomy rules)
 
 1. **Retire, never rename or delete:**
