@@ -397,6 +397,13 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
         with SessionLocal() as db:
             _take_lock(db, holder)
         done.append(rhythm.run_job(job, local_now.date()))
+    try:   # phone alerts that were held for quiet hours (or missed) go out now
+        from . import web_push
+        with SessionLocal() as db:
+            web_push.deliver_due(db)
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS phone alerts failed')
     return done
 
 
