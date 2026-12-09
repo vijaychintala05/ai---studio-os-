@@ -42,7 +42,7 @@ Records and governed lists behind `/api/work-mgmt/*` (lists defined once in `stu
   - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
 - **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
 - **BOQ Quantity Progress (`boq_items`):** `boq_units`: `sqft`, `rft`, `sqm`, `cum`, `bags`, `nos`, `kg`, `lot`; `rate_paise` stored in whole integer paise.
-- **Leave & Holidays (`leave_requests`):** `leave_kinds`: `leave`, `holiday`; `leave_statuses`: `pending`, `approved`, `rejected`. **Overlaps `work_leave` (kinds `leave`, `sick`, `other`, in `studioos/time_rules_core.py`) and the `leave_request` pack type — see section 6.**
+- **Leave & Holidays (`leave_requests`):** the place of record for leave (owner decision D2, 9 Dec 2026). `leave_kinds`: `leave`, `sick`, `holiday`, `other` (one list, defined in `studioos/time_rules_core.py`); `leave_statuses`: `pending`, `approved`, `rejected`, `cancelled`. New leave from My time is saved here as `approved`; the workload and calendar read it. Older `work_leave` rows keep counting until cancelled. The `leave_request` pack type is for firms without this table — see section 6.
 
 ### Governance, Approvals & Audit
 - **Staff user (`users`)**: Six roles — `admin`, `manager`, `architect`, `site_engineer`, `accounts`, `viewer`.
@@ -237,7 +237,7 @@ from the sources below, never typed into the copy:
 
 - Task statuses and priorities: `task_panel.TASK_STATUSES`, `VALID_STATUSES`, `ACCEPTED_PRIORITIES`; what counts as
   finished: `work_rules_core.CLOSED_TASK_STATUSES`.
-- Time entry states: `time_rules_core.ENTRY_STATUSES`. Leave kinds: `work_mgmt_routes.LEAVE_KINDS`. Roles: `roles.ALL_ROLES`.
+- Time entry states: `time_rules_core.ENTRY_STATUSES`. Leave kinds: `time_rules_core.LEAVE_KINDS`. Roles: `roles.ALL_ROLES`.
 - Expense categories, file categories, drawing, milestone and RFI lists, boq units, custom form fields:
   `ontology_context.build_ai_context` for that person (retired options and hidden categories are left out).
 
@@ -318,7 +318,7 @@ must not add a further copy, and a report must say which one it counts.
 | --- | --- | --- |
 | A site defect or snag | `work_issue` (pack: `issue_type`, `severity`, photos, reports) | `quality_issue` reference note (offline reader, free text, severity `medium` in lower case) |
 | A milestone | `project_milestones` (statuses `planned`, `in_progress`, `done`, `delayed`) | `milestone` pack type (`milestone_status` enum) |
-| Leave | `leave_requests` (`leave`, `holiday`) | `work_leave` (`leave`, `sick`, `other`) and the `leave_request` pack type |
+| Leave | `leave_requests` — **the record** (`leave`, `sick`, `holiday`, `other`) | `work_leave` (older rows only, read until cancelled) and the `leave_request` pack type |
 | Hours worked | `time_entries` | `timesheet_entry` pack type; `labour_entry` reference note |
 | A drawing revision | `drawing_revisions` | `document_revision` reference note |
 | A delivery of materials | `finance_goods_receipts` | `delivery` and `material_delivery` reference notes |

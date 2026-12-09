@@ -240,16 +240,15 @@ def test_the_ai_intents_are_one_list_that_the_prompt_and_the_answer_check_share(
     assert [i.strip() for i in allowed.split(',')] == list(providers.INTENTS)      # 'query_approvals' was missing once
 
 
-# Known conflict, waiting for the owner (AI_ONTOLOGY_AUDIT.md, decision D2): leave is stored twice, in work_leave
-# (time_rules_core.LEAVE_KINDS = leave, sick, other) and in leave_requests (work_mgmt_models.LEAVE_KINDS = leave, holiday).
-# Remove this entry when the two are joined; the test then stops either list being defined again.
-KNOWN_LEAVE_CONFLICT = {('time_rules_core.py', 'LEAVE_KINDS')}
+# Leave kinds are defined once, in the pure time core (owner decision D2, 9 Dec 2026); the work-management models import them.
+LEAVE_KINDS_HOME = {('time_rules_core.py', 'LEAVE_KINDS')}
 
 
-def test_the_known_leave_conflict_is_still_real_or_must_be_removed_from_the_list():
-    from studioos import time_rules_core, work_mgmt_models
+def test_leave_kinds_are_one_list_everywhere():
+    from studioos import time_rules_core, work_mgmt_models, work_mgmt_routes
 
-    assert time_rules_core.LEAVE_KINDS != work_mgmt_models.LEAVE_KINDS, 'Joined: delete KNOWN_LEAVE_CONFLICT'
+    assert work_mgmt_models.LEAVE_KINDS is time_rules_core.LEAVE_KINDS is work_mgmt_routes.LEAVE_KINDS
+    assert time_rules_core.LEAVE_KINDS == ('leave', 'sick', 'holiday', 'other')
 
 
 def test_work_management_lists_are_defined_once_with_their_models():
@@ -260,7 +259,7 @@ def test_work_management_lists_are_defined_once_with_their_models():
     for name in names:
         assert getattr(work_mgmt_routes, name) is getattr(work_mgmt_models, name)
         for path in MODULES:
-            if path.name == 'work_mgmt_models.py' or (path.name, name) in KNOWN_LEAVE_CONFLICT:
+            if path.name == 'work_mgmt_models.py' or (path.name, name) in LEAVE_KINDS_HOME:
                 continue
             assert not re.search(rf'^{name}\s*=', code_of(path), re.M), f'{path.name} defines {name} again'
     assert 'work_mgmt_routes' not in code_of(SOURCE / 'ontology_context.py'), 'the AI context must not depend on a web route module'

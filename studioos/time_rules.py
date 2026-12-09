@@ -14,6 +14,7 @@ from . import time_rules_core as core
 from .access import can_access_project, can_access_task
 from .db import ApprovalTicket, Config, Task, TicketRecordEvent, User, add_audit, now
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimeEntryLog, WorkHoliday, WorkLeave
+from .work_mgmt_models import LeaveRequest
 
 TIME_TYPES = {'time_log', 'time_edit', 'time_submit', 'time_approve', 'time_reject', 'time_send_back', 'leave_record',
               'leave_cancel', 'holiday_add', 'holiday_remove', 'rate_set', 'task_estimate', 'time_setting'}
@@ -23,7 +24,7 @@ TIME_FIELDS = {
     'time_edit': {'entry_id', 'minutes', 'note', 'work_date'},
     'time_submit': {'entry_id'}, 'time_approve': {'entry_id'},
     'time_reject': {'entry_id', 'reason'}, 'time_send_back': {'entry_id', 'reason'},
-    'leave_record': {'user_id', 'start_date', 'end_date', 'kind', 'note'}, 'leave_cancel': {'leave_id'},
+    'leave_record': {'user_id', 'start_date', 'end_date', 'kind', 'note'}, 'leave_cancel': {'leave_id', 'source'},
     'holiday_add': {'date', 'name'}, 'holiday_remove': {'holiday_id'},
     'rate_set': {'user_id', 'rate_paise_per_hour', 'effective_from'},
     'task_estimate': {'task_id', 'minutes'},
@@ -79,6 +80,13 @@ def leave_dates(db, user_id):
     for row in db.scalars(select(WorkLeave).where(WorkLeave.user_id == user_id, WorkLeave.retired_at.is_(None))):
         try:
             a, b = core.parse_date(row.start_date), core.parse_date(row.end_date)
+        except ValueError:
+            continue
+        out.update(d.isoformat() for d in core.date_range(a, b))
+    # Owner decision D2: leave_requests is the place of record. Older work_leave rows keep counting until they are retired.
+    for row in db.scalars(select(LeaveRequest).where(LeaveRequest.user_id == user_id, LeaveRequest.status == 'approved')):
+        try:
+            a, b = core.parse_date(row.from_date), core.parse_date(row.to_date)
         except ValueError:
             continue
         out.update(d.isoformat() for d in core.date_range(a, b))
@@ -204,7 +212,7 @@ def _validate_leave_record(db, item, d):
     if b < a or (b - a).days > 365:
         raise ValueError('Leave must end on or after it starts, and last at most a year')
     if d.get('kind', 'leave') not in core.LEAVE_KINDS:
-        raise ValueError('Leave kind must be leave, sick or other')
+        raise ValueError('Leave kind must be one of: ' + ', '.join(core.LEAVE_KINDS))
     booked = db.scalar(select(func.count()).select_from(TimeEntry).where(
         TimeEntry.user_id == who, TimeEntry.work_date >= d['start_date'], TimeEntry.work_date <= d['end_date'],
         TimeEntry.status.in_(core.COUNTED_STATUSES)))
@@ -212,10 +220,16 @@ def _validate_leave_record(db, item, d):
         raise ValueError('Time is already logged on some of those days; send it back or reject it first')
 
 
+def _leave_row(db, d):
+    """The leave a cancel names: a leave_requests row (the record now) or an older work_leave row."""
+    model = LeaveRequest if d.get('source') == 'leave_requests' else WorkLeave
+    return db.get(model, _int(d, 'leave_id'))
+
+
 def _validate_leave_cancel(db, item, d):
     user = _actor(db, item)
-    row = db.get(WorkLeave, _int(d, 'leave_id'))
-    if not row or row.retired_at:
+    row = _leave_row(db, d)
+    if row is None or getattr(row, 'retired_at', None) or getattr(row, 'status', 'approved') not in ('approved', 'pending'):
         raise ValueError('That leave does not exist or was already cancelled')
     if row.user_id != user.id:
         _need_roles(user, MANAGE_ROLES)
@@ -342,15 +356,19 @@ def _apply_time_send_back(db, item, d, actor):
 
 
 def _apply_leave_record(db, item, d, actor):
-    row = WorkLeave(user_id=d['user_id'], start_date=d['start_date'], end_date=d['end_date'], kind=d.get('kind', 'leave'),
-                    note=d.get('note', ''), created_by=actor)
+    # D2: new leave goes to leave_requests. The approved ticket is the approval, so it is saved as approved.
+    row = LeaveRequest(user_id=d['user_id'], kind=d.get('kind', 'leave'), from_date=d['start_date'], to_date=d['end_date'],
+                       reason=d.get('note', ''), status='approved')
     db.add(row)
     db.flush()
-    return 'work_leave', row.id, 'create'
+    return 'leave_requests', row.id, 'create'
 
 
 def _apply_leave_cancel(db, item, d, actor):
-    row = db.get(WorkLeave, d['leave_id'])
+    row = _leave_row(db, d)
+    if isinstance(row, LeaveRequest):
+        row.status = 'cancelled'
+        return 'leave_requests', row.id, 'update'
     row.retired_at = now()
     return 'work_leave', row.id, 'update'
 
