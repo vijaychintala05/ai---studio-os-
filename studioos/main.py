@@ -2007,7 +2007,7 @@ def _agent_reply(db, user, msg, provider, session, original_id):
     sink = {}
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
-                                         sink=sink, source_id=uuid.uuid4().hex)
+                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id)
     except AgentError:
         return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [], None)
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing

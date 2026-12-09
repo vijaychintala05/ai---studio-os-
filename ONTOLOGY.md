@@ -213,6 +213,12 @@ details, journal or ticket numbers, keys or secrets. A table not listed here doe
 | `parties` | Client and supplier names | Parties the person may see |
 | `record_<key>` | One table per active custom record type (section 2), created by the firm | Same rules as the screens: rows of visible projects, company-wide only where the type allows, money fields only for finance roles |
 
+**Money figures use the app's own reports.** Raw tables can mislead for accounting (reversals, locked periods,
+outstanding balances, tax). For roles that may read Books, the agent also has a `books_report` tool. It runs the same
+governed reports chat already offers (`chat_actions.run_ai_action` for `books_reports`, `ledger_reports` and
+`books_ledger_query`), and the reports and fields offered come from `chat_capabilities`. Roles without Books
+access do not get the tool.
+
 **Taxonomy.** The agent is told the allowed values of governed columns and the firm's own vocabulary. Both are read
 from the sources below, never typed into the copy:
 
