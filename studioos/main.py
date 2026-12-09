@@ -1479,7 +1479,8 @@ def get_settings(db:Session=Depends(get_db)):
     current=selected.value if selected else os.getenv('STUDIOOS_PROVIDER','demo')
     if current not in PROVIDER_KEYS: current='demo'
     from .data_safety import environment
-    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
+    from . import agent_chat
+    return {"environment":environment(),"provider":current,"providers":[provider_status(k,db=db) for k in PROVIDER_KEYS],"nas_configured":bool(os.getenv('STUDIOOS_NAS_ROOT')),"demo_mode":current=='demo',"agent_first":agent_chat.agent_first(current),"sample_data":os.getenv("STUDIOOS_DEMO_DATA", "false").lower()=="true","chat_voice":chat_voice_enabled(),"note":"Connect an AI provider below and test the connection in one click. Keys stay on the server."}
 
 @app.post('/api/settings/provider')
 def choose_provider(v:ProviderIn,user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
@@ -2021,6 +2022,9 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
     if v.agent not in AGENT_NAMES:raise HTTPException(400,'Unknown agent')
     return run_review(db,v.agent,v.record)
 
+_OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'approve', 'save'})   # the older draft flow owns these
+
+
 def _agent_draft_item(db, user, session, original_id, proposal, provider):
     """Make the one pending ticket for an agent proposal, with the same access checks as any other proposal."""
     kind, data = proposal['kind'], proposal['payload']
@@ -2431,6 +2435,15 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     from .chat_gaps import GAP_QUESTION, weekly_summary
     if GAP_QUESTION.fullmatch(msg):
         return _preview_reply(db, session, weekly_summary(db, user))
+    from . import agent_chat
+    if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
+            and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS):
+        # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
+        # model key is set, for attachments, and while an older question is waiting for its answer.
+        agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+        if agent_reply is not None:
+            agent_text, agent_blocks, agent_item = agent_reply
+            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',

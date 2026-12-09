@@ -131,3 +131,47 @@ def test_drafts_off_keeps_a_change_request_away_from_the_agent(admin, world, scr
     replies, _ = scripted
     replies.append({'content': [{'type': 'text', 'text': '{"intent": "unknown", "data": {}}'}]})
     write(admin, 'post', '/api/chat', {'message': 'Add the engineer to Fictional Lake House.'})
+
+
+def _spy(monkeypatch):
+    from studioos import agent_chat
+    seen = []
+
+    def fake_answer(db, user, message, provider, **kwargs):
+        seen.append(message)
+        return 'The assistant answered.', []
+
+    monkeypatch.setattr(agent_chat, 'answer', fake_answer)
+    return seen
+
+
+def test_with_drafts_on_the_agent_is_asked_first_even_for_messages_the_old_matchers_handle(admin, world, scripted, drafts, monkeypatch):  # noqa: F811
+    seen = _spy(monkeypatch)
+    for message in ('Create a task to check the paint for Fictional Lake House.', 'Show trial balance'):
+        r = write(admin, 'post', '/api/chat', {'message': message})
+        assert r.status_code == 200 and 'The assistant answered.' in r.json()['reply'], message
+    assert len(seen) == 2
+
+
+def test_with_only_the_read_switch_on_nothing_changes_for_change_requests(admin, world, scripted, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('STUDIOOS_AGENT_CHAT', 'true')
+    monkeypatch.delenv('STUDIOOS_AGENT_DRAFTS', raising=False)
+    seen = _spy(monkeypatch)
+    replies, _ = scripted
+    replies.append({'content': [{'type': 'text', 'text': '{"intent": "unknown", "data": {}}'}]})
+    write(admin, 'post', '/api/chat', {'message': 'Create a task to check the paint for Fictional Lake House.'})
+    assert seen == []
+
+
+def test_settings_tell_the_browser_when_the_agent_answers_first(admin, monkeypatch):
+    from pathlib import Path
+    monkeypatch.delenv('STUDIOOS_AGENT_CHAT', raising=False)
+    monkeypatch.delenv('STUDIOOS_AGENT_DRAFTS', raising=False)
+    assert admin.get('/api/settings').json()['agent_first'] is False
+    monkeypatch.setenv('STUDIOOS_AGENT_CHAT', 'true')
+    assert admin.get('/api/settings').json()['agent_first'] is False          # the read switch alone is not enough
+    monkeypatch.setenv('STUDIOOS_AGENT_DRAFTS', 'true')
+    from studioos import agent_chat
+    assert agent_chat.agent_first('claude') and not agent_chat.agent_first('demo')
+    views = Path(__file__).resolve().parents[1].joinpath('studioos/static/views.js').read_text(encoding='utf-8')
+    assert 'state.settings?.agent_first' in views

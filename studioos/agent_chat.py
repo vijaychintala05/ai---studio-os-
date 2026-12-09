@@ -40,6 +40,12 @@ def drafts_enabled() -> bool:
     return os.getenv('STUDIOOS_AGENT_DRAFTS', '').strip().casefold() == 'true'
 
 
+def agent_first(provider: str) -> bool:
+    """True when the agent is asked first for every message (both switches on, and a provider it supports)."""
+    return (os.getenv('STUDIOOS_AGENT_CHAT', '').strip().casefold() == 'true' and drafts_enabled()
+            and provider in ADAPTERS)
+
+
 def enabled(provider: str, message: str) -> bool:
     if os.getenv('STUDIOOS_AGENT_CHAT', '').strip().casefold() != 'true':
         return False
