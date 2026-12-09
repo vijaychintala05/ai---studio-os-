@@ -24,11 +24,9 @@ from sqlalchemy import select
 from . import access
 from .db import Party, Project, SiteReport, Task, User
 from .party_access import visible_party_ids
-from .roles import RATE_ROLES
+from .roles import PEOPLE_INSIGHT_ROLES, RATE_ROLES
 from .time_models import TimeEntry, WorkLeave
 
-# Roles that may see other people's time and leave, and the names of all staff. Everyone else sees only themselves.
-PEOPLE_INSIGHT_ROLES = ('admin', 'manager')
 
 MAX_ROWS = 200
 MAX_RESULT_CHARS = 14_000

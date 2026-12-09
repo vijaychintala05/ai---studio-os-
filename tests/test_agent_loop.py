@@ -81,7 +81,7 @@ def test_anthropic_request_shape_offers_tools_and_system():
     _, script, _ = run_loop('claude', [anthropic_text('Done.')])
     body = json.loads(script.bodies[0])
     assert body['system'] == 'S' and body['model'] == 'm'
-    assert {t['name'] for t in body['tools']} == {'describe_data', 'sample', 'query'}
+    assert {t['name'] for t in body['tools']} == {'describe_data', 'sample', 'show', 'query'}
     assert all('input_schema' in t for t in body['tools'])
 
 
