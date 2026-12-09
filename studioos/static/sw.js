@@ -22,6 +22,34 @@ self.addEventListener('message', event => {
   }
 });
 
+/* Phone alerts. The push carries no text: ask StudioOS (signed in through the app's own cookie) what the newest unread notice is,
+   and show only its title. If that cannot be done, still show a plain alert: the phone requires one for every push. */
+self.addEventListener('push', event => {
+  event.waitUntil((async () => {
+    let title = 'StudioOS', link = '/', tag = 'studioos-notice';
+    try {
+      const res = await fetch('/api/notifications/mine', {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+      if (res.ok) {
+        const data = await res.json();
+        const fresh = (data.items || []).filter(i => !i.read);
+        if (fresh.length) { title = fresh[0].title; link = fresh[0].link || '/'; tag = 'studioos-notice-' + fresh[0].id; }
+        else title = 'StudioOS: you have an update';
+      } else title = 'StudioOS: you have an update. Open the app to read it.';
+    } catch (e) { title = 'StudioOS: you have an update. Open the app to read it.'; }
+    await self.registration.showNotification(title, {body: 'Tap to open StudioOS.', tag, icon: '/static/icon-192.png', badge: '/static/icon-192.png', data: {link}});
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const link = (event.notification.data && event.notification.data.link) || '/';
+  const target = link.startsWith('/') && !link.startsWith('//') ? link : '/';
+  event.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
+    for (const c of list) { if ('focus' in c) { c.focus(); if ('navigate' in c && target !== '/') c.navigate(target).catch(() => {}); return; } }
+    return self.clients.openWindow(target);
+  }));
+});
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);

@@ -229,6 +229,14 @@ also puts the database back, keeping the current one under a new name.
 - *"files ... were edited by hand"*: someone changed a tracked file in the StudioOS folder. Put it back (`git status` shows which), then run again.
 - *"Another update seems to be running"*: delete the `.update.lock` folder only if you are sure none is.
 
+## Phone alerts (notices on the iPhone lock screen)
+One-time setup, done by you on the server (an agent never touches the settings file):
+1. Make the key: `python ops/make_vapid_key.py`. It prints one line starting `STUDIOOS_VAPID_PRIVATE_KEY=`.
+2. Paste that line into the server's settings file (the env file), keep it private like a password, and restart StudioOS. Keep the same key forever: a new key switches everyone's phone alerts off until they turn them on again.
+3. On each iPhone (iOS 16.4 or newer): open StudioOS in Safari, tap Share, then **Add to Home Screen**. Open StudioOS **from the Home Screen icon**, sign in, tap the bell at the top, then **Turn on phone alerts** and allow Notifications. A test alert should arrive within seconds.
+Phone alerts are used for Needs-action and Urgent notices. Normal notices stay in the bell list. Quiet hours (9 pm to 7 am by default) hold everything except Urgent. The alert on the lock screen shows only the notice title; the details are fetched inside the app after you sign in.
+The server must be able to reach Apple's push service (`web.push.apple.com`), Google's (`fcm.googleapis.com`) and Mozilla's (`updates.push.services.mozilla.com`).
+
 ## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
 Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
 1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).

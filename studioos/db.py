@@ -1403,6 +1403,23 @@ class NotificationPreference(Base):
     quiet_end: Mapped[int] = mapped_column(Integer, default=7)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class PushSubscription(Base):
+    """One phone or browser that agreed to receive alerts. Holds only the push service's address for it (no message text)."""
+    __tablename__ = 'push_subscriptions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    endpoint: Mapped[str] = mapped_column(String(600), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+
+class NotificationPush(Base):
+    """Append-only: the moment a notice was handed to the push service (so it is never pushed twice)."""
+    __tablename__ = 'notification_pushes'
+    event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
+    pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reached: Mapped[bool] = mapped_column(Boolean, default=False)
+
 class FinanceReversal(Base):
     """Append-only link between original and balanced corrective GL journals."""
     __tablename__ = 'finance_reversals'
