@@ -154,5 +154,9 @@ Not built, because the data does not exist yet: a materials list with lead times
 a GFC link on orders, a "senior architect" role. The multi-hop question "sites using veneers from Vendor B with lead time over
 10 days" needs the first two as additive fields first.
 
-The AI prompt's action budget (`ACTION_CAP`) was raised from 8,000 to 9,000 characters: the list stood at 7,990 and the new
-action needed about 290. That is about 250 more prompt tokens on each chat call.
+The AI prompt's action list is now written compactly (no spaces after `,` and `:`), which saves about 560 bytes on every chat
+request with no loss of information; this made room for the new action inside the existing 8,000-character budget
+(`ACTION_CAP` is unchanged). A first attempt raised the cap to 9,000; the full suite showed that this pushed two chat tests
+over the 30,000-byte request limit in `ai_usage.reserve` (`STUDIOOS_MAX_PROMPT_BYTES`), so it was reverted. Finding for the
+owner: the action list is about a third of every request; a two-step choice (pick the action, then its fields) would free
+most of it if the limit is ever tight in real use.

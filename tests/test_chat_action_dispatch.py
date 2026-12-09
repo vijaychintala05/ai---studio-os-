@@ -169,13 +169,14 @@ def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(a
                             'fields': [{'name': f'field_{j}', 'type': 'text'} for j in range(12)]} for i in range(40)]
     text = ontology_prompt(ctx, lambda value: value)
     for action in ctx['chat_actions']:
-        assert f'"key": "{action["key"]}"' in text, f'the AI would not see {action["key"]}'
+        assert f'"key":"{action["key"]}"' in text, f'the AI would not see {action["key"]}'
     assert 'trial_balance' in text and 'bank_book' in text
     receipt = next(a for a in ctx['chat_actions'] if a['key'] == 'record_client_receipt')
     assert receipt['fields'] and '"deposit_account_id"' in text          # the draft's fields reach the AI too
     from studioos.providers import ACTION_PROMPT_KEYS
     slim = {k: [{f: e[f] for f in ACTION_PROMPT_KEYS if f in e} for e in ctx[k]] for k in ('chat_actions', 'screens_chat_can_link_to')}
-    assert len(json.dumps(slim, ensure_ascii=False)) <= ACTION_CAP, (
+    # Measured the way the prompt writes it (compact); the old measure counted spaces that are no longer sent.
+    assert len(json.dumps(slim, ensure_ascii=False, separators=(',', ':'))) <= ACTION_CAP, (
         'The chat action list no longer fits the prompt budget. Make each entry shorter before adding more actions.')
     assert text.count('Approved categories and record types') == 1 and len(ctx['record_types']) == 40
     block = text.split('Chat actions for this user')[0]
