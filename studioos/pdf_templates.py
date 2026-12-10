@@ -247,7 +247,7 @@ def sample_pdf(doc_type: str, brand: dict, *, with_payments: bool = False, desig
 
 DOCUMENT_TYPES = (
     ('sales_invoice', 'Tax invoice', 'Client invoice: balance due, GST table, payments recorded, how to pay.'),
-    ('supplier_bill', 'Supplier bill', 'Vendor bill: expense lines by account and project, GST, TDS, matching check against the order.'),
+    ('supplier_bill', 'Supplier bill', 'Supplier bill: expense lines by account and project, GST, TDS, matching check against the order.'),
     ('purchase_order', 'Purchase order', 'Order form: supplier, items, billed so far, remaining, and approval signatures.'),
     ('payment_voucher', 'Payment voucher', 'Internal record of one payment and where the bill stands afterwards.'),
     ('remittance_advice', 'Remittance advice', 'Letter to the supplier: what was paid, how, and which bill it settles.'),
@@ -255,5 +255,5 @@ DOCUMENT_TYPES = (
     ('credit_note', 'Credit note', 'Credit to a client: reason, GST and the effect on the invoice.'),
     ('quote', 'Quotation', 'Offer to a client: fees, GST, validity date and an acceptance block.'),
     ('client_statement', 'Client statement', 'What a client owes, invoice by invoice, and unused retainers.'),
-    ('vendor_statement', 'Vendor statement', 'Balance and ageing, every open bill and the recent payments.'),
+    ('vendor_statement', 'Supplier statement', 'Balance and ageing, every open bill and the recent payments.'),
 )

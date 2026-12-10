@@ -11,7 +11,6 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, DivisionByZero
 from html import escape
 from io import BytesIO
 import base64
-import hashlib
 import json
 from datetime import datetime, timezone
 
@@ -477,7 +476,7 @@ def render_pdf(data:dict) -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.enums import TA_LEFT, TA_RIGHT
+    from reportlab.lib.enums import TA_LEFT
     from reportlab.lib.utils import ImageReader
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
     from xml.sax.saxutils import escape as xml_escape

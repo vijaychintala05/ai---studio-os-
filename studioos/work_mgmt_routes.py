@@ -26,15 +26,11 @@ from .work_mgmt_models import BoqItem, DrawingRevision, LeaveRequest, ProjectMil
 
 router = APIRouter(prefix='/api/work-mgmt', tags=['work-management'])
 
-# ---- Governed Taxonomy Lists (mirrored in ontology_context.py and ONTOLOGY.md) -------------------------------
-MILESTONE_STATUSES = ('planned', 'in_progress', 'done', 'delayed')
-DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site')
-DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
-RFI_KINDS = ('rfi', 'submittal')
-RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
-BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
-LEAVE_KINDS = ('leave', 'holiday')
-LEAVE_STATUSES = ('pending', 'approved', 'rejected')
+# The governed lists live with the models (one source: tests/test_single_source.py); imported here for the checks.
+from .work_mgmt_models import (  # noqa: E402
+    BOQ_UNITS, DRAWING_DISCIPLINES, MILESTONE_PHASES, DRAWING_STATUSES, LEAVE_KINDS, LEAVE_STATUSES, MILESTONE_STATUSES, RFI_KINDS,
+    RFI_STATUSES,
+)
 
 from .roles import WORK_ROLES as WORK_WRITE_ROLES
 from .roles import APPROVER_ROLES
@@ -103,6 +99,7 @@ def work_mgmt_options(user: User = Depends(current_user), db: Session = Depends(
         'taxonomy': {
             'milestone_statuses': list(MILESTONE_STATUSES),
             'drawing_disciplines': list(DRAWING_DISCIPLINES),
+            'milestone_phases': list(MILESTONE_PHASES),
             'drawing_statuses': list(DRAWING_STATUSES),
             'rfi_kinds': list(RFI_KINDS),
             'rfi_statuses': list(RFI_STATUSES),
@@ -163,8 +160,11 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
         dep = db.get(ProjectMilestone, v.depends_on_id)
         if dep is None or dep.project_id != v.project_id:
             raise HTTPException(422, 'The milestone this depends on must be on the same project.')
+    phase = next((p for p in MILESTONE_PHASES if p.casefold() == (v.phase or 'Design').strip().casefold()), None)
+    if phase is None:
+        raise HTTPException(422, f'Phase must be one of: {", ".join(MILESTONE_PHASES)}')
     m = ProjectMilestone(
-        project_id=v.project_id, title=v.title.strip(), phase=v.phase.strip() or 'Design',
+        project_id=v.project_id, title=v.title.strip(), phase=phase,
         start_date=_iso(v.start_date, 'Start date'), target_date=_iso(v.target_date, 'Target date'),
         status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
     )
@@ -196,6 +196,16 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
     db.commit()
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     return {'milestone': _milestone_dict(m, pnames)}
+
+
+@router.get('/other-review')
+def other_review_month(month: str | None = None, user: User = Depends(permit(*APPROVER_ROLES)), db: Session = Depends(get_db)):
+    """Records filed under "Other" this month, grouped by the words used (owner decision D6). Manager and Admin only."""
+    from .other_review import review
+    try:
+        return review(db, user, month)
+    except ValueError as error:
+        raise HTTPException(422, str(error))
 
 
 # ---- 2. Team Capacity Board ----------------------------------------------------------------------------------

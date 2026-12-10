@@ -625,10 +625,51 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 
 .sales-screen > .field { max-width: 24rem; }
 .sales-screen .w-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.sales-quote-status-mobile { display: none; }
 .sales-line { min-width: 0; border: var(--line-width) solid var(--line); border-radius: var(--radius-card); padding: 12px; }
 .sales-line legend { padding: 0 5px; font-weight: 650; }
 .sales-line > button { margin-top: 10px; }
 .sales-screen [aria-pressed="true"] { font-weight: 750; border-color:currentColor; }
+@media (max-width: 480px) {
+  .sales-screen .money-filter-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .sales-screen .money-filter-row > .sense-filter-bar { display: flex; flex-wrap: wrap; gap: 4px; }
+  .sales-screen .money-filter-row > .sense-filter-bar .sense-filter-pill { flex: 0 0 auto; min-height: 36px; padding-inline: 10px; }
+  .sales-screen .sales-quote-table .w-table-wrap { overflow: visible; border: 0; border-radius: 0; }
+  .sales-screen .sales-quote-table .w-table { display: block; }
+  .sales-screen .sales-quote-table .w-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .sales-screen .sales-quote-table .w-table tbody,
+  .sales-screen .sales-quote-table .w-table tr { display: block; }
+  .sales-screen .sales-quote-table .w-table tr.sales-quote-row {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 10px;
+    padding: 12px 10px; border-bottom: var(--line-width) solid var(--line);
+  }
+  .sales-screen .sales-quote-table .w-table tr.sales-quote-row > * {
+    min-width: 0; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; word-break: normal; white-space: normal;
+  }
+  .sales-screen .sales-quote-table .w-table [data-label="Quote"] { grid-column: 1 / -1; grid-row: 1; font-weight: 650; font-size: var(--fs-body); }
+  .sales-screen .sales-quote-table .w-table [data-label="Client"] { grid-column: 1 / -1; grid-row: 2; color: var(--muted); }
+  .sales-screen .sales-quote-table .w-table td.sales-quote-total-cell { grid-column: 1 / -1; grid-row: 3; text-align: left; font-size: var(--fs-body); font-weight: 700; white-space: normal; }
+  .sales-screen .sales-quote-table .sales-quote-total { display: block; min-width: 0; white-space: normal; }
+  .sales-screen .sales-quote-table .w-table td.sales-quote-status-cell { grid-column: 1 / -1; grid-row: 4; text-align: left; }
+  .sales-screen .sales-quote-table .sales-quote-status-desktop { display: none; }
+  .sales-screen .sales-quote-table .sales-quote-status-mobile { display: grid; justify-items: start; gap: 4px; }
+  .sales-screen .sales-quote-table .sales-quote-status-mobile .tag { display: inline-flex; white-space: normal; }
+  .sales-screen .sales-quote-table .sales-quote-invoice-ref { max-width: 100%; color: var(--muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+  .sales-screen .sales-quote-table .w-table [data-label="Project"],
+  .sales-screen .sales-quote-table .w-table [data-label="Ver."],
+  .sales-screen .sales-quote-table .w-table [data-label="Valid until"] {
+    grid-column: 1 / -1; display: flex; gap: 6px; align-items: baseline; color: var(--muted); font-size: var(--fs-caption);
+  }
+  .sales-screen .sales-quote-table .w-table [data-label="Project"] { grid-row: 5; }
+  .sales-screen .sales-quote-table .w-table [data-label="Ver."] { grid-row: 6; }
+  .sales-screen .sales-quote-table .w-table [data-label="Valid until"] { grid-row: 7; }
+  .sales-screen .sales-quote-table .w-table [data-label="Project"]::before { content: "Project"; flex: 0 0 5.4em; color: var(--muted); }
+  .sales-screen .sales-quote-table .w-table [data-label="Ver."]::before { content: "Version"; flex: 0 0 5.4em; color: var(--muted); }
+  .sales-screen .sales-quote-table .w-table [data-label="Valid until"]::before { content: "Valid until"; flex: 0 0 5.4em; color: var(--muted); }
+  .sales-screen .sales-quote-table .w-table [data-label="Actions"] { grid-column: 1 / -1; grid-row: 8; }
+  .sales-screen .sales-quote-table .w-table [data-label="Actions"] .money-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sales-screen .sales-quote-table .w-table .money-row-actions > * { max-width: 100%; overflow-wrap: anywhere; }
+}
 @media (min-width: 760px) {
   .sales-screen [data-sales-form] .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

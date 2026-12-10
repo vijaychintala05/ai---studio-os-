@@ -20,7 +20,7 @@ PO_WORDS = re.compile(r'^\s*(?:please\s+)?(?:raise|create|new|make|propose|issue
 PO_NUMBER = re.compile(r'\b(?:po|purchase order)\s*(?:number|no\.?|#)\s*:?\s*([A-Za-z0-9][\w/-]*)', re.I)
 PAY_WORDS = re.compile(r'^\s*(?:please\s+)?(?:pay|paid|payment|make (?:a )?payment|record (?:a )?payment)\b', re.I)
 PAY_REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|cheque(?:\s*(?:no|number))?)\s*(?:no\.?|number|#)?\s*:?\s*([A-Za-z0-9][\w/-]*)', re.I)
-UNREGISTERED_PAYEE = re.compile(r'(?:;\s*)?\bno vendor\s*:\s*(?P<name>[^\r\n;]+)\s*$', re.I)
+UNREGISTERED_PAYEE = re.compile(r'(?:;\s*)?\bno (?:vendor|supplier)\s*:\s*(?P<name>[^\r\n;]+)\s*$', re.I)
 
 
 # ------------------------------------------------------------------ from a sentence to drafts
@@ -183,15 +183,15 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
     ).limit(2))) if vendor_name else []
     unregistered = UNREGISTERED_PAYEE.search(message)
     no_vendor = unregistered is not None
-    if re.search(r'\bno vendor\b', message, re.I) and not no_vendor:
-        return {'reply_only': 'Say who was paid at the end, for example: No vendor: Fictional tea stall.'}
+    if re.search(r'\bno (?:vendor|supplier)\b', message, re.I) and not no_vendor:
+        return {'reply_only': 'Say who was paid at the end, for example: No supplier: Fictional tea stall.'}
     if no_vendor and vendors:
-        return {'reply_only': 'Choose either the registered vendor or name the unregistered payee.'}
+        return {'reply_only': 'Choose either the registered supplier or name the unregistered payee.'}
     if (category is None and len(expense_accounts) != 1) or len(paying) != 1 or (len(vendors) != 1 and not no_vendor):
         if re.search(r'\bbillable\b', message, re.I):
             return {'reply_only': 'To record a billable expense with client and mark-up, use Money → Expenses → Record expense so you can choose the expense account, client, mark-up %, and paying account.'}
         if explicit:
-            return {'reply_only': 'Use Record expense in Books to choose an expense account, vendor and paying account.'}
+            return {'reply_only': 'Use Record expense in Books to choose an expense account, supplier and paying account.'}
         return None  # Pre-cutover text entries still use their existing recipe.
     data = {'date': slots.get('date') or coa.local_today().isoformat(),
             'paid_through_id': paying[0]['id'],
@@ -208,7 +208,7 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
         return {'reply_only': str(ex)}
     _, item = add_proposal(db, session, 'finance_expense', data, original.id, provider='rules')
     db.commit()
-    return {'text': 'I drafted the expense. Review the vendor, paying account and amount before approving.', 'item': item}
+    return {'text': 'I drafted the expense. Review the supplier, paying account and amount before approving.', 'item': item}
 
 
 def draft(db: Session, session, data: dict, source_message_id: int, keep=None):
@@ -260,11 +260,6 @@ def draft(db: Session, session, data: dict, source_message_id: int, keep=None):
 def _flags(db: Session, data: dict, plan: dict, rec) -> list[str]:
     from . import finance_review
     return finance_review.flags(db,data,plan=plan,recipe=rec)
-
-
-def _shared_accounts(db: Session, entity_id: int) -> set:
-    """Bank and cash are on most entries; sharing them does not suggest a duplicate."""
-    return {a.id for a in db.scalars(select(GLAccount).where(GLAccount.entity_id == entity_id, GLAccount.kind.in_(['bank', 'cash']))).all()}
 
 
 def _drop_unused(db: Session, ticket_id: int) -> None:

@@ -11,7 +11,7 @@ from datetime import date, timedelta
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
@@ -26,6 +26,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .operating_totals import company_expense_totals, portfolio_totals
+from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
 from .security import FINANCE_WRITE, current_user, permit
 
@@ -240,7 +241,6 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                      'bank_masked_number': getattr(party, 'bank_masked_number', None)},
            'projects': projects, 'amounts': amounts}
     if user.role in AMOUNT_ROLES:
-        from .project_links import CLIENT_KINDS
         if party.kind in CLIENT_KINDS:
             try:
                 from .sales_receipts import customer_statement
@@ -578,6 +578,9 @@ def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES
     from .pdf_branding import load_brand
     from .vendor_statement import render_vendor_statement_pdf
     data = party_page(party_id, user=user, db=db)
+    kind = data['party']['kind']
+    if kind in CLIENT_KINDS and kind != 'both':
+        return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf')
     pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(

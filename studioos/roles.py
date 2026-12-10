@@ -22,6 +22,7 @@ CONTACT_ROLES = ('admin', 'accounts', 'manager', 'architect')
 SITE_EXPENSE_ROLES = ('admin', 'manager', 'site_engineer')
 
 # Projects and work
+PEOPLE_INSIGHT_ROLES = ('admin', 'manager')                  # see other staff's time and leave, and compare people
 ALL_PROJECTS_ROLES = ('admin', 'manager', 'accounts')    # see every project, not just assigned ones
 WORK_ROLES = ('admin', 'manager', 'architect', 'site_engineer')
 TASK_SCREEN_ROLES = (*WORK_ROLES, 'viewer')              # roles whose navigation includes the Tasks page

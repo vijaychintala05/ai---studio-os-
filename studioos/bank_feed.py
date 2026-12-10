@@ -10,7 +10,7 @@ import re
 from datetime import date, datetime
 from io import StringIO
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,

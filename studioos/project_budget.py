@@ -141,12 +141,6 @@ def next_project_code(db: Session, prefix: str | None = None) -> tuple[str, str]
         count += 1
 
 
-def has_approved_budget(project: Project | None) -> bool:
-    if project is None:
-        return False
-    return project.approved_budget_paise is not None
-
-
 def effective_budget_paise(project: Project | None) -> int | None:
     """Return the approved budget in paise, or None when undecided (never conflated with ₹0)."""
     if project is None:

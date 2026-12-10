@@ -677,7 +677,7 @@ def validate_item(db:Session,item):
         validate_project_links(db, d, project)
     elif kind in ('create_client','update_client','create_vendor','update_vendor'):
         import re as _re
-        if not isinstance(d.get('name'),str) or len(d['name'].strip())<2:raise ValueError('Client/vendor name required')
+        if not isinstance(d.get('name'),str) or len(d['name'].strip())<2:raise ValueError('Client/supplier name required')
         _valid_phone(d.get('phone'))
         if kind.startswith('update_') and not item.before_data:raise ValueError('Existing party ID required')
         gst_t = str(d.get('gst_treatment') or 'unregistered').strip().lower()
@@ -685,7 +685,7 @@ def validate_item(db:Session,item):
             raise ValueError('Choose a valid GST treatment (registered_regular, registered_composition, unregistered, overseas, consumer)')
         gstin = str(d.get('gstin') or '').strip().upper()
         if gst_t in ('registered_regular','registered_composition') and not gstin:
-            raise ValueError('GSTIN is mandatory for GST-registered vendors and clients')
+            raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
         if gstin and not _re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]', gstin):
             raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1Z5)')
         pan = str(d.get('pan') or '').strip().upper()

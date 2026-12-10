@@ -103,9 +103,9 @@ def preview_entry(db, entity_id, mapping, sources):
 
     vendor = db.get(Party, mapping.vendor_id) if mapping.vendor_id is not None else None
     if vendor is None or vendor.kind != 'vendor' or vendor.deleted_at:
-        issues.append('Choose the approved vendor linked to the original record.')
+        issues.append('Choose the approved supplier linked to the original record.')
     elif cost.vendor and ' '.join(cost.vendor.casefold().split()) != ' '.join(vendor.name.casefold().split()):
-        issues.append('The chosen vendor differs from the original record. Review the vendor mapping.')
+        issues.append('The chosen supplier differs from the original record. Review the supplier mapping.')
 
     debit = db.get(GLAccount, mapping.expense_account_id) if mapping.expense_account_id is not None else None
     if debit is None or debit.kind != 'expense' or debit.entity_id != entity_id or not debit.active or not debit.posting_allowed:

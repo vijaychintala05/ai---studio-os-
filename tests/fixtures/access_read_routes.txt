@@ -215,6 +215,7 @@
 /api/work-mgmt/capacity
 /api/work-mgmt/drawings
 /api/work-mgmt/leave
+/api/work-mgmt/other-review
 /api/work-mgmt/milestones
 /api/work-mgmt/options
 /api/work-mgmt/rfis
@@ -239,6 +240,7 @@
 /portal-api/ui/
 /portal-api/ui/{name}
 /sw.js
+/manifest.webmanifest
 /api/tasks/form-options
 /api/tasks/{task_id}
 /api/projects/controls
@@ -250,5 +252,6 @@
 /api/tasks/{task_id}/comments
 /api/tasks/{task_id}/evidence/{filename}
 /api/notifications/mine
+/api/notifications/push/status
 /api/notifications/quiet-hours
 /health/ready

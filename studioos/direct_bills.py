@@ -258,7 +258,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         from .accounting_kernel import _advance_policy, advance_remaining
         required = {'bill_id', 'source_kind', 'source_id', 'amount_paise', 'allocation_date', 'idempotency_key'}
         if not required <= set(data):
-            raise ValueError('Choose a bill, advance or vendor credit, amount, date and reference.')
+            raise ValueError('Choose a bill, advance or supplier credit, amount, date and reference.')
         bill = db.get(FinanceDirectBill, data.get('bill_id')) if type(data.get('bill_id')) is int else None
         if bill is None or not bill.journal_id or _is_reversed(db, bill.journal_id):
             raise ValueError('Posted supplier bill required.')
@@ -267,7 +267,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             raise ValueError('Source must be advance, cash_advance, or vendor_credit.')
         sid = data.get('source_id')
         if type(sid) is not int:
-            raise ValueError('Choose a valid advance or vendor credit.')
+            raise ValueError('Choose a valid advance or supplier credit.')
         amount = data.get('amount_paise')
         positive_minor(amount)
         owed = direct_bill_outstanding(db, bill.id)
@@ -283,7 +283,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if skind == 'vendor_credit':
             vc = db.get(FinanceVendorCredit, sid)
             if vc is None or not vc.journal_id or vc.entity_id != bill.entity_id or vc.supplier_id != bill.supplier_id:
-                raise ValueError('Choose a posted vendor credit for the same company and vendor.')
+                raise ValueError('Choose a posted supplier credit for the same company and supplier.')
             rem = vendor_credit_remaining(db, vc.id)
             if amount > rem:
                 raise ValueError(f'Allocation exceeds remaining vendor credit (₹{rem / 100:,.2f}).')
@@ -292,7 +292,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             model = FinanceSupplierCashAdvance if is_cash else FinanceSupplierAdvance
             adv = db.get(model, sid)
             if adv is None or not adv.journal_id or adv.entity_id != bill.entity_id or adv.supplier_id != bill.supplier_id:
-                raise ValueError('Choose a posted supplier advance for the same company and vendor.')
+                raise ValueError('Choose a posted supplier advance for the same company and supplier.')
             rem = advance_remaining(db, adv.id, cash=is_cash)
             if rem is None or amount > rem:
                 raise ValueError(f'Allocation exceeds remaining supplier advance (₹{(rem or 0) / 100:,.2f}).')
@@ -301,7 +301,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
 
     required = {'entity_id', 'supplier_id', 'invoice_number', 'bill_date', 'due_date', 'payment_terms_days', 'amount_paise', 'lines'}
     if not required <= set(data):
-        raise ValueError('Bill requires company, vendor, invoice number, bill date, due date, payment terms, total and lines.')
+        raise ValueError('Bill requires company, supplier, invoice number, bill date, due date, payment terms, total and lines.')
     ent_id = data.get('entity_id')
     ent = db.get(AccountingEntity, ent_id) if type(ent_id) is int else None
     if ent is None:
@@ -311,7 +311,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     sup_id = data.get('supplier_id')
     supplier = db.get(Party, sup_id) if type(sup_id) is int else None
     if supplier is None or supplier.kind != 'vendor' or supplier.deleted_at:
-        raise ValueError('Choose an active vendor for this bill.')
+        raise ValueError('Choose an active supplier for this bill.')
 
     inv = required_text(data.get('invoice_number'), 'Supplier invoice number', 120)
     _check_bill_dates(db, ent.id, data)
@@ -365,7 +365,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     if po_id is not None:
         po = db.get(FinancePurchaseOrder, po_id) if type(po_id) is int else None
         if po is None or po.status != 'approved' or po.entity_id != ent.id or po.supplier_id != supplier.id:
-            raise ValueError('Choose an approved purchase order for this company and vendor.')
+            raise ValueError('Choose an approved purchase order for this company and supplier.')
         already = po_billed_paise(db, po.id)
         if already + taxable_total > po.amount_paise:
             rem = max(0, po.amount_paise - already)

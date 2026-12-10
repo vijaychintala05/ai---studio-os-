@@ -1,0 +1,132 @@
+'use strict';
+/* StudioOS notices: a bell with the unread count, the list of notices, and the button that turns on phone alerts.
+   Phone alerts on an iPhone need StudioOS added to the Home Screen first (Share, then Add to Home Screen), iOS 16.4 or newer,
+   and the button below must be tapped by the person: the phone refuses to ask for permission any other way.
+   No inline styles (strict CSP). */
+(function () {
+  const mount = document.getElementById('notifyMount');
+  if (!mount) return;
+  const csrfToken = () => decodeURIComponent(document.cookie.split('; ').find(x => x.startsWith('studioos_csrf='))?.split('=')[1] || '');
+  async function api(path, options) {
+    const method = (options && options.method) || 'GET';
+    const headers = {Accept: 'application/json'};
+    if (method !== 'GET') { headers['X-CSRF-Token'] = csrfToken(); headers['Content-Type'] = 'application/json'; }
+    const res = await fetch(path, {method, credentials: 'same-origin', headers, body: options && options.body});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Something went wrong. Please try again.');
+    return data;
+  }
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+
+  const wrap = el('div', 'notify-wrap');
+  const btn = el('button', 'icon-btn notify-btn', '🔔');
+  btn.type = 'button'; btn.setAttribute('aria-label', 'Notices'); btn.title = 'Notices'; btn.setAttribute('aria-expanded', 'false');
+  const badge = el('span', 'notify-badge'); badge.hidden = true;
+  btn.appendChild(badge);
+  const panel = el('div', 'notify-panel'); panel.hidden = true; panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', 'Notices');
+  wrap.append(btn, panel);
+  mount.replaceWith(wrap);
+
+  function standalone() { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
+  function isApple() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  function keyBytes(text) {
+    const pad = '='.repeat((4 - text.length % 4) % 4);
+    const raw = atob((text + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, c => c.charCodeAt(0));
+  }
+
+  async function registration() {
+    if (!('serviceWorker' in navigator)) return null;
+    return navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null);
+  }
+
+  async function turnOn(note) {
+    try {
+      const status = await api('/api/notifications/push/status');
+      if (!status.configured) { note.textContent = 'Phone alerts are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.'; return; }
+      const reg = await registration();
+      if (!reg || !('PushManager' in window)) { note.textContent = 'This browser cannot receive alerts. On an iPhone, add StudioOS to the Home Screen and open it from there.'; return; }
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') { note.textContent = 'Alerts are blocked. Open Settings on your phone, find StudioOS, and allow Notifications.'; return; }
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: keyBytes(status.public_key)});
+      await api('/api/notifications/push/subscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})});
+      await api('/api/notifications/push/test', {method: 'POST'});
+      note.textContent = 'Done. A test alert is on its way to this phone.';
+      render();
+    } catch (e) { note.textContent = e.message || 'Could not turn on alerts. Please try again.'; }
+  }
+
+  async function turnOff(note) {
+    try {
+      const reg = await registration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) { await api('/api/notifications/push/unsubscribe', {method: 'POST', body: JSON.stringify({endpoint: sub.endpoint})}); await sub.unsubscribe(); }
+      note.textContent = 'Phone alerts are off for this phone.';
+      render();
+    } catch (e) { note.textContent = e.message || 'Could not turn off alerts.'; }
+  }
+
+  async function setupBox() {
+    const box = el('div', 'notify-setup'); const note = el('p');
+    let status = {configured: false, subscribed: false};
+    try { status = await api('/api/notifications/push/status'); } catch (e) { /* the list still works */ }
+    let subscribedHere = false;
+    try { const reg = await registration(); subscribedHere = !!(reg && await reg.pushManager.getSubscription()) && status.subscribed; } catch (e) { /* ignore */ }
+    if (isApple() && !standalone()) {
+      note.textContent = 'To get alerts on this iPhone: tap the Share button, choose Add to Home Screen, then open StudioOS from the Home Screen and tap the bell.';
+      box.appendChild(note);
+    } else if (subscribedHere) {
+      note.textContent = 'Phone alerts are on for this phone.';
+      const off = el('button', 'btn btn-secondary btn-sm', 'Turn off'); off.type = 'button'; off.addEventListener('click', () => turnOff(note));
+      const test = el('button', 'btn btn-secondary btn-sm', 'Send me a test'); test.type = 'button';
+      test.addEventListener('click', () => api('/api/notifications/push/test', {method: 'POST'}).then(() => { note.textContent = 'Test sent.'; }).catch(e => { note.textContent = e.message; }));
+      box.append(note, test, off);
+    } else {
+      note.textContent = status.configured ? 'Get an alert on this phone when something needs you.' : 'Phone alerts are not switched on for this StudioOS yet. Ask the owner to finish the alert setup.';
+      box.appendChild(note);
+      if (status.configured) { const on = el('button', 'btn btn-primary btn-sm', 'Turn on phone alerts'); on.type = 'button'; on.addEventListener('click', () => turnOn(note)); box.appendChild(on); }
+    }
+    return box;
+  }
+
+  function setBadge(n) { badge.textContent = n > 99 ? '99+' : String(n); badge.hidden = !n; btn.setAttribute('aria-label', n ? `Notices, ${n} unread` : 'Notices'); }
+
+  async function refreshCount() {
+    try { const data = await api('/api/notifications/mine'); setBadge(data.unread || 0); return data; } catch (e) { return null; }
+  }
+
+  async function render() {
+    const data = await refreshCount();
+    const box = await setupBox();
+    panel.replaceChildren();
+    const head = el('div', 'notify-head'); head.appendChild(el('strong', '', 'Notices'));
+    panel.append(head, box);
+    if (!data || !data.items.length) { panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.')); return; }
+    for (const item of data.items) {
+      const row = el('button', 'notify-item' + (item.read ? '' : ' is-unread') + (item.urgency === 'urgent' ? ' is-urgent' : ''));
+      row.type = 'button';
+      row.appendChild(el('span', 'notify-title', item.title));
+      if (item.body) row.appendChild(el('span', 'notify-body', item.body));
+      row.addEventListener('click', async () => {
+        try { await api(`/api/notifications/${item.id}/read`, {method: 'POST'}); } catch (e) { /* still open it */ }
+        refreshCount();
+        if (item.link && item.link.startsWith('/') && !item.link.startsWith('//')) location.assign(item.link); else render();
+      });
+      panel.appendChild(row);
+    }
+  }
+
+  btn.addEventListener('click', () => {
+    const open = panel.hidden;
+    panel.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+    if (open) render();
+  });
+  document.addEventListener('click', e => { if (!wrap.contains(e.target) && !panel.hidden) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', () => refreshCount());
+
+  // Count unread now and every minute while signed in. A signed-out page just gets a refusal, which is ignored.
+  refreshCount();
+  setInterval(() => { if (!document.hidden) refreshCount(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshCount(); });
+})();

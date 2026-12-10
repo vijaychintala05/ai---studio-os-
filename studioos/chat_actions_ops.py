@@ -130,6 +130,11 @@ def dispatch_ops_action(db, user, action_key: str, fields: dict, source_id: int)
         return _reply(f"Project money for {matches[0].name}: contract value {_rs(int(data['contract_value_paise']))}; "
                       f"cost to date {_rs(int(data['cost_to_date_paise']))}; approved time {_rs(int(data['approved_time_paise']))}. "
                       f"Cost basis: {data['expense_basis']}. Invoiced and received amounts are not available in this view.", link)
+    if action_key == 'purchase_and_boq_read':
+        if user is None or user.role not in FINANCE_WRITE:
+            return _no('viewing purchase rates and orders')
+        from . import purchase_reads
+        return purchase_reads.answer(db, user, fields)
     if action_key == 'time_workload_read':
         if user is None or user.role not in PORTAL_STAFF_ROLES:
             return _no('checking team workload')

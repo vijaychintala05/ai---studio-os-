@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, String, Integer, BigInteger, ForeignKey, T
 from sqlalchemy import text
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import func
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, Session
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 
 
 def now():
@@ -490,6 +490,14 @@ class ChatFigureSnapshot(Base):
     """Display values and sources that accompanied a verified chat reply."""
     __tablename__ = 'chat_figure_snapshots'
     message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    payload: Mapped[list[dict]] = mapped_column(JSON)
+
+class ChatBlockSnapshot(Base):
+    """Tables and charts the AI analyst showed with a reply, kept so a reopened conversation shows them again.
+    ``scope`` is the person's access when it was shown; if it has changed the blocks are hidden, not re-served."""
+    __tablename__ = 'chat_block_snapshots'
+    message_id: Mapped[int] = mapped_column(ForeignKey('chat_messages.id'), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(64))
     payload: Mapped[list[dict]] = mapped_column(JSON)
 
 class ChatAlertPreference(Base):
@@ -1394,6 +1402,23 @@ class NotificationPreference(Base):
     quiet_start: Mapped[int] = mapped_column(Integer, default=21)
     quiet_end: Mapped[int] = mapped_column(Integer, default=7)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class PushSubscription(Base):
+    """One phone or browser that agreed to receive alerts. Holds only the push service's address for it (no message text)."""
+    __tablename__ = 'push_subscriptions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    endpoint: Mapped[str] = mapped_column(String(600), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+
+class NotificationPush(Base):
+    """Append-only: the moment a notice was handed to the push service (so it is never pushed twice)."""
+    __tablename__ = 'notification_pushes'
+    event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
+    pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reached: Mapped[bool] = mapped_column(Boolean, default=False)
 
 class FinanceReversal(Base):
     """Append-only link between original and balanced corrective GL journals."""

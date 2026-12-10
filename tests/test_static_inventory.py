@@ -25,6 +25,7 @@ PYTHON_EXCEPTIONS = {
     'legacy_money': 'Historical tracker actions retained after cutover.',
     'legacy_payables': 'Historical supplier-balance migration retained after cutover.',
     'work_template_turnkey': 'Standalone template data published through an approval ticket.',
+    'ontology_tables': 'Maintenance command (python -m studioos.ontology_tables --write) that refreshes the table index of ONTOLOGY.md; checked by tests/test_ontology_map.py.',
 }
 # Assets loaded by a mechanism other than a page tag need an explicit reason.
 STATIC_EXCEPTIONS = {

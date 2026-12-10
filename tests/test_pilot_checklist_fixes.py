@@ -88,5 +88,5 @@ def test_architect_request_changes_still_waits_for_approver(admin):
 
 def test_site_report_cancel_warns_before_discarding_draft():
     js = pathlib.Path('studioos/static/app.js').read_text(encoding='utf-8')
-    assert "Discard this unsent site report draft?" in js
+    assert "Discard this unsent draft?" in js
     assert "askConfirm(" in js

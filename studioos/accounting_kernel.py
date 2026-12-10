@@ -59,7 +59,7 @@ def require_three_links(kind, *, entity_id, party, source, account, no_vendor=Fa
             raise ValueError('Choose a transaction linked to a staff member.')
     elif party is None:
         if kind not in ('finance_expense', 'finance_staff_claim', 'typed_expense') or not no_vendor:
-            raise ValueError('Choose the vendor for this entry.')
+            raise ValueError('Choose the supplier for this entry.')
     else:
         expected = 'client' if kind in ('typed_client_invoice', 'typed_client_receipt') else 'vendor'
         if party.kind != expected:
@@ -732,6 +732,12 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if 'lines' in d:
             from .po_rules_core import validate_lines
             validate_lines(d['lines'],d['amount_paise'])
+            from .work_mgmt_models import BoqItem
+            for ln in d['lines']:
+                if 'boq_item_id' in ln:
+                    boq=db.get(BoqItem,ln['boq_item_id'])
+                    if not boq or boq.project_id!=project.id:
+                        raise ValueError('The BOQ item must be chosen from this project\'s BOQ')
         if db.scalar(select(FinancePurchaseOrder.id).where(FinancePurchaseOrder.entity_id==ent.id,
                     FinancePurchaseOrder.po_number==d['po_number'])):raise ValueError('Duplicate PO')
         return
@@ -1400,7 +1406,7 @@ def apply_item(db:Session,item,actor):
         db.add(obj);db.flush();rid=obj.id;kind='purchase_order'
         from .po_models import PoLine
         for ln in d.get('lines') or []:
-            db.add(PoLine(po_id=obj.id,item=ln['item'].strip(),qty=ln['qty'],unit_rate_paise=ln['unit_rate_paise'],estimate_qty=ln.get('estimate_qty')))
+            db.add(PoLine(po_id=obj.id,item=ln['item'].strip(),qty=ln['qty'],unit_rate_paise=ln['unit_rate_paise'],estimate_qty=ln.get('estimate_qty'),boq_item_id=ln.get('boq_item_id')))
         from .project_parties import link_vendor
 
         link_vendor(db, obj.project_id, obj.supplier_id, item.ticket_id, actor)

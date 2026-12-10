@@ -52,12 +52,12 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Choose a valid company.')
         sup = db.get(Party, int(d.get('supplier_id') or 0))
         if not sup or sup.deleted_at or sup.kind != 'vendor':
-            raise ValueError('Choose an active vendor.')
+            raise ValueError('Choose an active supplier.')
         proj_id = d.get('project_id')
         project_for_company(db, proj_id, ent_id, actor)
         nno = str(d.get('note_number') or '').strip()
         if not nno or len(nno) > 80:
-            raise ValueError('Vendor credit number is required.')
+            raise ValueError('Supplier credit number is required.')
         if db.scalar(select(FinanceVendorCredit.id).where(
                 FinanceVendorCredit.entity_id == ent_id, FinanceVendorCredit.supplier_id == sup.id,
                 FinanceVendorCredit.note_number == nno)):
@@ -78,7 +78,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if bill_id is not None:
             bill = db.get(FinanceDirectBill, int(bill_id))
             if not bill or bill.entity_id != ent_id or bill.supplier_id != sup.id or not bill.journal_id:
-                raise ValueError('Choose a posted direct bill for this company and vendor.')
+                raise ValueError('Choose a posted direct bill for this company and supplier.')
             bill_id = bill.id
         return {
             'entity_id': ent_id, 'supplier_id': sup.id, 'bill_id': bill_id, 'project_id': proj_id,
@@ -91,9 +91,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'finance_reverse_vendor_credit':
         vc = db.get(FinanceVendorCredit, int(d.get('vendor_credit_id') or 0))
         if not vc or not vc.journal_id:
-            raise ValueError('Posted vendor credit not found.')
+            raise ValueError('Posted supplier credit not found.')
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == vc.journal_id)):
-            raise ValueError('This vendor credit has already been reversed.')
+            raise ValueError('This supplier credit has already been reversed.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing.')

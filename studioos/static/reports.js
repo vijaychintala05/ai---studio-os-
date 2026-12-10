@@ -307,7 +307,7 @@ function rpBodyHtml() {
   if (state.rp.tab === 'tds') {
     const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
     return `<div class="money-summary-bar"><span>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></span></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Vendor</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
   }
   if (state.rp.tab === 'cf') {
     const rows = (d.by_event || []).map(x => `<tr><td>${esc(rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
@@ -393,7 +393,7 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>Site state</span><select name="site_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>GST %</span><select name="gst_bps" class="form-input"><option value="2800">28%</option><option value="1800" selected>18%</option><option value="1200">12%</option><option value="500">5%</option><option value="0">0%</option></select></label>` +
     `<label class="g-field"><span>TDS section (optional)</span><select name="tds_sec" class="form-input"><option value="">None</option><option value="194C">194C (Contractor 1% Ind / 2% Co)</option><option value="194J">194J (Professional 10%)</option><option value="194J_TECH">194J Tech (2%)</option><option value="194I">194I (Rent 10%)</option><option value="194H">194H (Commission 5%)</option></select></label>` +
-    `<label class="g-field"><span>Vendor type (for 194C)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
+    `<label class="g-field"><span>Supplier type (for 194C)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Company GST & TDS settings</div></div><div class="panel-body">` +
     `<form id="rpTaxSettingForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +

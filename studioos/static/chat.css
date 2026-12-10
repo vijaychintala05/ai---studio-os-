@@ -1017,3 +1017,16 @@
     transition: none;
   }
 }
+
+/* Tables and bar charts shown inside a chat reply (ui_blocks.js). No inline styles: the CSP forbids them. */
+.cx-block { margin-top: 10px; border: 1px solid var(--line, #d9d4c7); border-radius: 10px; padding: 10px; background: var(--surface, #fff); }
+.cx-block-title { font-weight: 600; margin-bottom: 6px; }
+.cx-block-scroll { overflow-x: auto; }
+.cx-block table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.cx-block th, .cx-block td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line, #e6e1d6); overflow-wrap: break-word; min-width: 3.5rem; vertical-align: top; }
+.cx-block th { font-weight: 600; }
+.cx-block-note { font-size: 0.85rem; color: var(--muted, #6b6657); margin: 6px 0 0; }
+.cx-block-bar ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cx-block-bar li { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 8px; align-items: center; }
+.cx-block-bar meter { width: 100%; height: 14px; }
+.cx-block-value { font-variant-numeric: tabular-nums; }

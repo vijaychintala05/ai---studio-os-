@@ -12,7 +12,6 @@
     "POST /api/payments/{payment_id}/approve": "Retired tracker compatibility response. Review payments through Books change requests.",
     "POST /api/payments/{payment_id}/reject": "Retired tracker compatibility response. Review payments through Books change requests.",
     "POST /api/payments/{payment_id}/reverse": "Retired tracker compatibility response. Reverse payments in Books.",
-    "POST /api/notifications/{event_id}/read": "v0.31 R1: the Inbox screen that marks alerts read comes with the web push slice (R2).",
     "PUT /api/notifications/quiet-hours": "v0.31 R1: the quiet hours setting in Settings comes with the web push slice (R2)."
   }
 }

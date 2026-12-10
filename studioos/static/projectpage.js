@@ -8,16 +8,50 @@ Object.assign(state, {pp: {id: null, data: null, chat: null, accounting: null, t
 const PP_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], delayed: ['Delayed', 'critical']};
 const PP_TITLES = {tasks: 'Tasks', snags: 'Snags', site: 'Site', money: 'Money & Accounting', files: 'Files', people: 'People'};
 const ppRs = p => inr(Number(p || 0) / 100);
-const ppContactRole = role => ({vendor:'Vendor', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
+const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
-async function ppLoad(id) {
-  state.pp.data = await api(`/api/projects/${Number(id)}/page`);
-  state.pp.accounting = null;
-  if (['admin', 'accounts', 'manager'].includes(state.user?.role)) {
-    try { state.pp.accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { state.pp.accounting = null; }
+function ppSelect(id) {
+  Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null});
+}
+
+async function ppLoad(id, opening = false) {
+  if (state.view !== 'project' || state.pp.id !== id) return false;
+  const session = state.session;
+  const load = {id, session};
+  state.pp.load = load;
+  const current = () => state.pp.load === load && state.pp.id === id &&
+    state.view === 'project' && state.session === session;
+  try {
+    const data = await api(`/api/projects/${Number(id)}/page`);
+    if (!current()) return false;
+    state.pp.data = data;
+    state.pp.accounting = null;
+    const role = state.user?.role;
+    if (['admin', 'accounts', 'manager'].includes(role)) {
+      let accounting = null;
+      try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
+      if (!current()) return false;
+      state.pp.accounting = accounting;
+    }
+    let chat = null;
+    if (role !== 'viewer') {
+      try { chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { /* not every role has the chat */ }
+      if (!current()) return false;
+    }
+    state.pp.chat = chat;
+    if (opening) render();
+    return true;
+  } catch (err) {
+    if (!current()) return false;
+    if (!opening) throw err;
+    notify(err.message, true);
+    ppSelect(null);
+    state.view = 'projects';
+    render();
+    return false;
+  } finally {
+    if (state.pp.load === load) state.pp.load = null;
   }
-  if (state.user?.role === 'viewer') { state.pp.chat = null; return; }
-  try { state.pp.chat = await api(`/api/projects/${Number(id)}/chat`); } catch (e) { state.pp.chat = null; }   // not every role has the chat
 }
 
 function ppSection(key, d) {
@@ -51,41 +85,37 @@ function ppSection(key, d) {
     const utilLabel = d.utilisation_pct != null ? `${Number(d.utilisation_pct)}%` : 'Not applicable';
     const profitLabel = d.expected_profit_paise != null ? ppRs(d.expected_profit_paise) : 'Not available';
     const reminder = undecided
-      ? `<div class="pp-reminder-banner"><strong>No approved budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
+      ? `<div class="pp-reminder-banner"><strong>No approved spending budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
       : '';
     const deriveBtn = canDerive
       ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
       : '';
     const revs = (d.budget_revisions || []).length
-      ? `<div class="section-gap"><div class="w-sub">Approved budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
+      ? `<div class="section-gap"><div class="w-sub">Approved spending budget revision history</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Previous</th><th>Approved spending budget</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>${d.budget_revisions.map(r => `<tr><td><strong>${esc(r.invoice_number)}</strong></td><td>${r.previous_budget_paise != null ? esc(ppRs(r.previous_budget_paise)) : 'Not decided'}</td><td><strong>${esc(ppRs(r.new_budget_paise))}</strong></td><td>${esc(r.reason || '—')}</td><td>${esc(r.approved_by || '—')}</td></tr>`).join('')}</tbody></table></div></div>`
       : '';
     const companyNotice = d.company_ready === false ? (d.books_ready === false ? `<div class="pp-reminder-banner"><strong>Books has no company yet.</strong> Site expenses can’t be sent until the company is set up in Books.${state.user?.role === 'admin' ? ' <div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-books-setup="1">Set up the company in Books</button></div>' : ' Ask the owner to set it up.'}</div>` : `<div class="pp-reminder-banner"><strong>No company is chosen for this project.</strong> Choose one on the project before recording money.</div>`) : '';
     const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
-      `<div class="pp-fin-tile"><small>Contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Approved budget</small><strong>${esc(budgetLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Client contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Expected profit</small><strong>${esc(profitLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Contract less known costs</small><strong>${esc(profitLabel)}</strong><small>Recorded and committed costs only. Not a profit forecast.</small></div>` +
       `</div>` + deriveBtn + revs;
     const acc = state.pp.accounting;
     if (!acc) return base;
-    const netTone = (acc.profit?.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
+    const netTone = (acc.pnl.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
     const kpis = `<div class="sense-kpi-grid section-gap">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.purchase_orders?.committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.purchase_orders?.remaining_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills?.total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills?.owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoices?.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.invoices?.collected_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Net Project Profit</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.profit?.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.profit?.gross_profit_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Net Project Profit</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))}</div></div>` +
       `</div>`;
     const poRows = (acc.purchase_orders || []).map(po =>
       `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
     ).join('');
-    const billRows = (acc.bills?.items || []).map(b =>
-      `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span></td><td>${esc(b.bill_date || '—')}</td><td class="num">${esc(ppRs(b.amount_paise))}</td><td class="num">${esc(ppRs(b.owed_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">Bill PDF</a></td></tr>`
-    ).join('');
     return base + kpis +
-      (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Status</th><th>Committed</th><th>Remaining</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '') +
-      (billRows ? `<div class="w-sub">Supplier bills</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Total</th><th>Owed</th><th></th></tr></thead><tbody>${billRows}</tbody></table></div>` : '');
+      (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Status</th><th>Committed</th><th>Remaining</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
   }
   if (key === 'files') {
     return d.items.length ? `<ul class="w-entries">${d.items.map(f => `<li>${esc(f.name)} <span class="muted">${esc(f.type)}</span></li>`).join('')}</ul>` : empty('▥', 'No files indexed', 'Files found on the NAS for this project appear here.');
@@ -121,7 +151,7 @@ function ppContacts(data) {
     form = `<form id="ppContactForm" class="section-gap">${fields}<div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-pp="contact-cancel">Cancel</button></div></form>`;
   }
   const add = options?.length ? '<button type="button" class="btn btn-secondary btn-sm" data-pp="contact-add" aria-label="Add project contact">Add</button>' : '';
-  return `<div class="row-actions section-gap"><div class="w-sub">Vendors &amp; consultants</div>${add}</div>` +
+  return `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
     (rows ? `<ul class="w-entries">${rows}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
 }
 
@@ -145,10 +175,10 @@ function ppOverviewPanel(d, blocker) {
   const more = (label, tab) => `<button type="button" class="btn btn-secondary btn-sm" data-pp="tab" data-tab="${tab}">${label}</button>`;
   const line = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
   const moneyPanel = money ? panel('Money', '<dl class="pp-money">' +
-    line('Approved budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
+    line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
-    (acc ? line('Invoiced to client', esc(ppRs(acc.invoices?.invoiced_paise))) + line('Collected', esc(ppRs(acc.invoices?.collected_paise))) : '') +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<p class="muted">${esc(plDate(report.date))}</p><p>${esc(report.note)}</p>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site'), Boolean(moneyPanel)) : '';
@@ -162,8 +192,8 @@ function ppOverviewPanel(d, blocker) {
 function ppView() {
   if (!state.pp.id) return head('Project', 'Choose a project from Projects.') + empty('▤', 'No project chosen', 'Open one from the Projects screen.', {label: 'Open projects', view: 'projects'});
   if (!state.pp.data || state.pp.data.project.id !== state.pp.id) {
-    const id = state.pp.id;
-    ppLoad(id).then(render).catch(err => { notify(err.message, true); state.pp.id = null; state.pp.data = null; state.view = 'projects'; render(); });
+    const load = state.pp.load;
+    if (!load || load.id !== state.pp.id || load.session !== state.session) ppLoad(state.pp.id, true);
     return head('Project', 'Loading…') + '<div class="loading">Loading…</div>';
   }
   const d = state.pp.data, p = d.project, [hl, tone] = PP_HEALTH[d.health.status] || [d.health.status, 'gray'];
@@ -245,8 +275,7 @@ render = function () {
 };
 
 function openProject(id, tab = 'overview') {
-  state.pp.id = Number(id);
-  state.pp.data = null;
+  ppSelect(Number(id));
   state.pp.tab = tab;
   state.pp.editLinks = false;
   state.pp.editDetails = false;
@@ -263,7 +292,7 @@ document.addEventListener('click', e => {
   }
   const b = e.target.closest('[data-pp]');
   if (!b) return;
-  if (b.dataset.pp === 'all') { state.pp.id = null; state.pp.data = null; switchView('projects'); }
+  if (b.dataset.pp === 'all') { ppSelect(null); switchView('projects'); }
   if (b.dataset.pp === 'links' || b.dataset.pp === 'links-cancel') {
     state.pp.editLinks = b.dataset.pp === 'links';
     render();
@@ -432,9 +461,9 @@ document.addEventListener('change', async e => {
   try {
     const blob = await ppShrink(file);
     await api(`/api/snags/${target.id}/photos`, {method: 'POST', body: JSON.stringify({filename: 'snag-photo.jpg', base64: await ppBase64(blob), slot: target.slot})});
-    await ppLoad(state.pp.id);
+    const loaded = await ppLoad(state.pp.id);
     notify('Photo added.');
-    render();
+    if (loaded) render();
   } catch (err) {
     notify(err.message, true);
   } finally {

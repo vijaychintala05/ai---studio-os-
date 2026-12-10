@@ -1,0 +1,97 @@
+"""Draft tools for the AI, generated from the same operations the manual forms use.
+
+Each entry in chat_structured_drafts.OPERATIONS becomes one tool named ``draft_<key>``. Its fields come from the
+Pydantic form models (through chat_actions.action_fields_schema), so nothing is typed out by hand here.
+
+A draft tool only proposes. ``propose`` validates the details with the same ``prepare`` the chat already uses and
+returns the proposal to the caller. Nothing is saved here: the person still approves the draft ticket, and the
+two-person rule and project access are enforced at approval time.
+
+agent_chat wires these tools in when STUDIOOS_AGENT_DRAFTS=true. The server then creates one pending ticket for the
+proposals (up to MAX_PROPOSALS items, all or nothing), and the chat shows it with the existing Approve card.
+"""
+from __future__ import annotations
+
+from . import chat_structured_drafts as structured
+
+PREFIX = 'propose_'
+MAX_PROPOSALS = 5      # related steps of one request, approved together on one card
+_JSON_TYPES = {'int': 'integer', 'Optional[int]': 'integer', 'float': 'number', 'Optional[float]': 'number',
+               'bool': 'boolean', 'Optional[bool]': 'boolean'}
+
+
+def _action_fields_schema(model_cls):
+    from .chat_actions import action_fields_schema
+    return action_fields_schema(model_cls)
+
+
+def _json_type(field_type: str) -> str:
+    return _JSON_TYPES.get(field_type, 'string')
+
+
+def tool_name(key: str) -> str:
+    return PREFIX + key
+
+
+def _action_allowed(key: str, user) -> bool:
+    """The same role gate the chat action table uses (chat_actions.ACTIONS), so a tool never offers more."""
+    from .chat_actions import ACTIONS
+    entry = next((a for a in ACTIONS if a['key'] == key), None)
+    if entry is None or entry['roles'] is None:
+        return entry is not None
+    return user is not None and user.role in entry['roles']
+
+
+def tools_for(user) -> list[dict]:
+    """One tool per draft operation this person may use. Empty when the drafts feature is off."""
+    out = []
+    for key in structured.OPERATIONS:
+        if not _action_allowed(key, user):
+            continue
+        operations = structured.schemas(key, user, _action_fields_schema)
+        if not operations:
+            continue
+        props, required_sets = {}, []
+        for operation, fields in operations.items():
+            required_sets.append({f['name'] for f in fields if f['required']})
+            for field in fields:
+                props.setdefault(field['name'], {'type': _json_type(field['type']),
+                                                 'description': f"Used by '{operation}'."})
+        required = sorted(set.intersection(*required_sets)) if required_sets else []
+        if len(operations) > 1:
+            props = {'operation': {'type': 'string', 'enum': list(operations),
+                                   'description': 'Which action to propose.'}, **props}
+            required = ['operation'] + required
+        out.append({
+            'name': tool_name(key),
+            'description': ('Propose a draft for the person to approve. Nothing is saved until they approve it. '
+                            'If the result says a detail is missing or wrong, ask the person for it.'),
+            'parameters': {'type': 'object', 'properties': props, 'required': required},
+            '_operations': operations,
+        })
+    return out
+
+
+def strip_internal(tools: list[dict]) -> list[dict]:
+    """The tool definitions the model receives (without the internal operation list)."""
+    return [{k: v for k, v in tool.items() if not k.startswith('_')} for tool in tools]
+
+
+def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None) -> dict:
+    """Validate a proposed draft. Returns data for the model; the validated proposal goes to ``sink``."""
+    if (not structured.enabled() or key not in structured.OPERATIONS or not structured.available_for(key, user)
+            or not _action_allowed(key, user)):
+        return {'error': 'That action is not available to you.'}
+    details = {k: v for k, v in (args or {}).items() if v is not None and v != ''}
+    try:
+        kind, payload, _, _ = structured.prepare(key, details, source_id)
+    except ValueError as error:
+        return {'error': str(error)}
+    if sink is not None:
+        proposals = sink.setdefault('proposals', [])
+        if any(p['kind'] == kind and p['payload'] == payload for p in proposals):
+            return {'error': 'That change is already proposed.'}
+        if len(proposals) >= MAX_PROPOSALS:
+            return {'error': f'At most {MAX_PROPOSALS} changes can be proposed in one message.'}
+        proposals.append({'key': key, 'kind': kind, 'payload': payload})
+    return {'status': 'Draft ready for review. Nothing has been posted or saved.', 'action': key}

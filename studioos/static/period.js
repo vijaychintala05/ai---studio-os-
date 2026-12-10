@@ -1,5 +1,5 @@
 'use strict';
-/* Money -> Period close: lock and reopen months by area, legal holds on projects, and a vendor's or client's tax
+/* Money -> Period close: lock and reopen months by area, legal holds on projects, and a supplier's or client's tax
    registration. Also warns on any money form when the chosen date falls in a locked month. Every change drafts a
    ticket; the server still refuses locked dates on its own. Loaded after gapkit.js. */
 

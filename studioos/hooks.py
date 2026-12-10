@@ -9,7 +9,6 @@ Events:
 This mechanism belongs to StudioOS backend, not the ChatGPT/Claude coding CLI.
 """
 from __future__ import annotations
-import hashlib
 import json
 import os
 from datetime import datetime, timezone
