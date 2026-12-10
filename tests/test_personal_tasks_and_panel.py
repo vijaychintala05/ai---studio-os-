@@ -347,7 +347,8 @@ def test_architect_selects_evidence_for_each_review(admin, tmp_path, monkeypatch
     def commit_action(actor, endpoint, payload):
         response = write(actor, 'post', path + endpoint, payload)
         assert response.status_code == 200, response.text
-        _approve_and_commit(admin, response.json()['ticket_id'])
+        if not response.json().get('applied'):
+            _approve_and_commit(admin, response.json()['ticket_id'])
 
     assert write(architect, 'post', path + '/submit-review', note).status_code == 400
     commit_action(architect, '/submit-review', {**note, 'links': [r1]})
