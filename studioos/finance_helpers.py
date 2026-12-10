@@ -14,6 +14,9 @@ from .providers import parse_money
 
 
 BOOKS_ENTRY_MESSAGE = 'Use the expense, bill, or payment form in Books.'
+# Chat asks this instead of refusing when the AI reaches for an old cost-tracker entry.
+ASK_MONEY_KIND = ('What is this money for: a payment received from a client, a supplier bill or its payment, or an expense? '
+                  'Tell me with the amount and I will draft it in Books for approval.')
 BOOKS_BILL_PAYMENT_KINDS = frozenset({'finance_payment', 'finance_direct_bill_payment'})
 
 

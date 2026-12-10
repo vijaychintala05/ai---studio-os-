@@ -824,7 +824,7 @@ def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
 
     asks, missing_keys = [], []
     if inv is None:
-        asks.append('Which invoice is this receipt for?')
+        asks.append('Which invoice is this receipt for?' + _open_invoice_choices(db, user))
         missing_keys.append('invoice_number')
     if not amount or amount <= 0:
         asks.append('How much was received?')
@@ -870,6 +870,128 @@ def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
         'idempotency_key': validated.request_key,
     }
     return 'sales_receipt', data, [], 'Receipt drafted for review. Nothing has been posted.'
+
+
+def _open_invoice_choices(db, user, limit: int = 5) -> str:
+    """' Open invoices: INV-1 (Client, ₹x owed), ...' for the invoices this person may see, or ''."""
+    from .sales_receipts import invoice_outstanding
+    allowed = visible_project_ids(db, user)
+    gone = set(db.scalars(select(FinanceReversal.original_journal_id)))
+    rows = db.scalars(select(SalesInvoice).where(SalesInvoice.journal_id.is_not(None))
+                      .order_by(SalesInvoice.invoice_date.desc(), SalesInvoice.id.desc()))
+    picks = []
+    for inv in rows:
+        if inv.journal_id in gone or (allowed is not None and inv.project_id not in allowed):
+            continue
+        owed = invoice_outstanding(db, inv.id)
+        if owed <= 0:
+            continue
+        client = db.get(Party, inv.client_id)
+        picks.append(f'{inv.invoice_number} ({client.name if client else "client"}, {_rs(owed)} owed)')
+        if len(picks) == limit:
+            break
+    return (' Open invoices: ' + '; '.join(picks) + '.') if picks else ''
+
+
+# Payment requests that leave out a detail: chat asks for it instead of refusing the message.
+INVOICE_IN_TEXT = re.compile(r'\binvoice\s*(?:no\.?|number|#)?\s*[:#]?\s*(?P<ref>(?=[\w./-]*\d)[\w./-]+)|(?<![\w-])(?P<code>inv[\w./-]*\d[\w./-]*)', re.I)
+PAYMENT_BARE = re.compile(r'^\s*(?:please\s+)?(?:record|log|add|enter|make)\s+(?:a\s+|the\s+|new\s+)?payments?\s*[.!?]?\s*$', re.I)
+CLIENT_PAYMENT_LOOSE = re.compile(
+    r'^\s*(?:please\s+)?(?:'
+    r'(?:record|log|add|enter)\s+(?:a\s+|the\s+)?(?:client|customer)\s+(?:receipt|payment)\b'
+    r'|(?:record|log|add|enter)\s+(?:a\s+|the\s+)?(?:receipt|payment)\s+(?:made\s+|received\s+|sent\s+)?(?:by|from)\b'
+    r'|(?:the\s+|a\s+|our\s+)?(?:client|customer)\s+(?:has\s+)?(?:paid|sent|transferred)\b'
+    r'|received\s+(?:a\s+)?(?:payment|money|₹\s*\d|rs\.?\s*\d|\d).*\bfrom\b'
+    r'|got\s+(?:a\s+)?payment\b'
+    r')', re.I)
+SUPPLIER_PAYMENT_LOOSE = re.compile(
+    r'^\s*(?:please\s+)?(?:'
+    r'(?:pay|settle)\s+(?:the\s+|a\s+)?(?:(?:supplier|vendor)\s+)?bill'
+    r'|(?:record|log|add|enter|make)\s+(?:a\s+|the\s+)?(?:supplier|vendor)\s+payment'
+    r'|(?:record|log|add|enter|make)\s+(?:a\s+|the\s+)?payment\s+(?:to|for)\s+(?:the\s+|a\s+)?(?:supplier|vendor|bill)'
+    r'|(?:pay|paid)\s+(?:the\s+|a\s+)?(?:supplier|vendor)'
+    r')\b[^\d]*$', re.I)
+
+
+def _which_bill(user) -> dict:
+    if not _may(user, 'bill_payment_draft'):
+        return _no('paying supplier bills')
+    return _reply('Which supplier bill is this payment for? Tell me its bill number, the amount, the bank or cash account '
+                  f'it was paid from and the payment reference. Example: "{EXAMPLES["bill_payment_draft"]}".',
+                  [{'label': 'Open Books', 'view': 'books', 'kind': 'screen'}], questions=['bill_number'])
+
+
+def _which_direction(user) -> dict:
+    may_receive, may_pay = _may(user, 'record_client_receipt'), _may(user, 'bill_payment_draft')
+    if not (may_receive or may_pay):
+        return _no('recording payments')
+    if not may_pay:
+        return _receipt_ask_reply(user)
+    if not may_receive:
+        return _which_bill(user)
+    return _reply('Is this money received from a client, or a payment to a supplier? '
+                  f'For a client say for example "{EXAMPLES["record_client_receipt"]}"; '
+                  f'for a supplier say for example "{EXAMPLES["bill_payment_draft"]}".',
+                  questions=['payment_direction'])
+
+
+def _receipt_ask_reply(user) -> dict:
+    return _reply('Which invoice is this client payment for, and how much was received? '
+                  f'Example: "{EXAMPLES["record_client_receipt"]}".', questions=['invoice_number'])
+
+
+def _loose_receipt(db, user, message: str, source_id: int):
+    """A client payment said without its invoice (or other details): ask for what is missing."""
+    if not _may(user, 'record_client_receipt'):
+        return _no('recording client receipts')
+    invoice = INVOICE_IN_TEXT.search(message)
+    ref = REFERENCE.search(message)
+    stripped = REFERENCE.sub(' ', INVOICE_IN_TEXT.sub(' ', message))
+    slots = read_entry(stripped, [], local_today())
+    return _validate_and_build_receipt_draft(db, user, {
+        'invoice_number': (invoice.group('ref') or invoice.group('code')) if invoice else '',
+        'amount_paise': slots.get('amount'),
+        'deposit_account': message,
+        'reference': ref.group('ref') if ref else '',
+        'receipt_date': slots.get('date') or local_today().isoformat(),
+    }, source_id)
+
+
+SUPPLIER_WORDS = re.compile(r'\b(?:supplier|vendor|bill|purchase|po)\b', re.I)
+CLIENT_WORDS = re.compile(r'\b(?:client|customer|receipt|received|invoice)\b', re.I)
+
+
+def retired_payment_reply(db, user, data: dict | None, message: str, source_id: int):
+    """The AI picked the retired tracker kind `record_payment`. Send it to today's flow, which asks for any missing detail.
+
+    Returns a reply dict or a draft tuple, like run_ai_action. Never trusts the AI's fields: the receipt validator
+    re-checks role, invoice, account and amount."""
+    data = data if isinstance(data, dict) else {}
+    supplier = data.get('cost_id') or data.get('bill_number') or SUPPLIER_WORDS.search(message)
+    client = data.get('invoice_number') or data.get('invoice_id') or CLIENT_WORDS.search(message)
+    if supplier and not client:
+        return _which_bill(user)
+    if not client:
+        return _which_direction(user)
+    fields = {k: data[k] for k in ('invoice_number', 'invoice_id', 'amount_paise', 'deposit_account', 'reference')
+              if data.get(k) not in (None, '')}
+    if data.get('date') or data.get('receipt_date'):
+        fields['receipt_date'] = data.get('receipt_date') or data.get('date')
+    return run_ai_action(db, user, 'record_client_receipt', fields, source_id)
+
+
+def loose_payment_reply(db, user, message: str, source_id: int):
+    """A payment said without the details a draft needs. Runs after the plain-language Books entry (chart_card)
+    had its turn, so it only fills the gap: it asks for the invoice, bill or direction instead of giving up.
+    None when the message is not such a payment."""
+    msg = message.strip()
+    if PAYMENT_BARE.match(msg):
+        return _which_direction(user)
+    if SUPPLIER_PAYMENT_LOOSE.match(msg):
+        return _which_bill(user)
+    if CLIENT_PAYMENT_LOOSE.match(msg) and not SUPPLIER_WORDS.search(msg):
+        return _loose_receipt(db, user, msg, source_id)
+    return None
 
 
 def _receipt_draft(db, user, message, source_id):
@@ -1007,7 +1129,8 @@ def is_action_message(message: str) -> bool:
         return True
     if parse_report_request(msg) or ambiguous_report_request(msg):
         return True
-    if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or REMIND.match(msg) or HISTORY_Q.match(msg)
+    if secret_reply(type('U', (), {'role': 'admin'})(), msg) is not None or WHAT_CAN.match(msg) or (OPEN_PDF.match(msg) or COPY_DOC.match(msg) or OPEN_STATEMENT.match(msg) or RECEIPT_REQUEST.match(msg) or PAYMENT_BARE.match(msg)
+            or SUPPLIER_PAYMENT_LOOSE.match(msg) or (CLIENT_PAYMENT_LOOSE.match(msg) and not SUPPLIER_WORDS.search(msg)) or REMIND.match(msg) or HISTORY_Q.match(msg)
             or RECURRING_DRAFT.match(msg) or RECURRING_LIST.match(msg) or BANK_LINES.search(msg) or MONTH_END.search(msg) or FIND_AMOUNT.match(msg)
             or SALES_SUMMARY_Q.match(msg) or QUOTES_LIST_Q.match(msg) or BILLS_DUE_Q.match(msg) or MY_PETTY_CASH_Q.match(msg) or PNL_OR_TB_Q.match(msg) or PERIOD_TAX_Q.match(msg)
             or MY_PROJECTS_Q.match(msg) or MY_TASKS_Q.match(msg) or WAITING_APPROVALS_Q.match(msg) or RECORD_TYPES_Q.match(msg)):
