@@ -180,7 +180,7 @@ def build(db, user, today):
                 owed[r['supplier_id']] = owed.get(r['supplier_id'], 0) + r['owed_paise']
         from .db import Party
         pn = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(owed) or [-1])))}
-        out['vendor_balances'] = lambda: listing('vendor_balances', 'Vendor balances', [{'label': pn.get(k, f'Supplier {k}'), 'amount_paise': v} for k, v in sorted(owed.items(), key=lambda x: -x[1])], 'Nothing owed to suppliers.', 'books')
+        out['vendor_balances'] = lambda: listing('vendor_balances', 'Supplier balances', [{'label': pn.get(k, f'Supplier {k}'), 'amount_paise': v} for k, v in sorted(owed.items(), key=lambda x: -x[1])], 'Nothing owed to suppliers.', 'books')
         unmatched = unmatched_payment_totals(db)['count']
         out['unmatched_payments'] = lambda: metric('unmatched_payments', 'Payments not matched to the bank', unmatched, '', 'warn' if unmatched else 'good', 'books')
     if user.role in ('admin', 'manager', 'architect'):

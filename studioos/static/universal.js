@@ -178,11 +178,11 @@ async function showSupplierAdvance(entity){
  const expense=options.recipes.find(recipe=>recipe.key==='expense');
  const projects=state.projects||[];
  if(!expense?.parties.length||!expense.paid_through.length||!projects.length){
-  output.textContent='Set up a vendor, project and paying account before recording an advance.';return;
+  output.textContent='Set up a supplier, project and paying account before recording an advance.';return;
  }
  const optionsFor=rows=>rows.map(row=>`<option value="${Number(row.id)}">${esc(row.name)}</option>`).join('');
  output.innerHTML=`<form id="uSupplierAdvanceForm" class="form-grid" data-entity="${entity}" data-key="${formRequestKey()}">
-  <label>Vendor<select class="form-input" name="supplier_id" required><option value="">Choose a vendor</option>${optionsFor(expense.parties)}</select></label>
+  <label>Supplier<select class="form-input" name="supplier_id" required><option value="">Choose a supplier</option>${optionsFor(expense.parties)}</select></label>
   <label>Project<select class="form-input" name="project_id" required><option value="">Choose a project</option>${optionsFor(projects)}</select></label>
   <label>Paid through<select class="form-input" name="paid_through_id" required><option value="">Choose an account</option>${optionsFor(expense.paid_through)}</select></label>
   ${moneyAmountField('supplier-advance', 'Amount (₹)')}
@@ -225,7 +225,7 @@ async function showPurchaseOrderForm() {
    '" required><option value="">Choose…</option>'+rows.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.name)+'</option>').join('')+'</select></label>';
  output.innerHTML = '<form id="uPurchaseOrderForm" class="form-grid">'+
    picker('project_id','Project',choices)+'<label class="field"><span>Company · From the project</span><input class="form-input" name="company" readonly></label>'+
-   picker('supplier_id','Vendor',options.vendors)+'<label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
+   picker('supplier_id','Supplier',options.vendors)+'<label class="field"><span>Purchase order number</span><input class="form-input" name="po_number" required maxlength="120"></label>'+
    '<label class="field"><span>Amount (₹)</span><input class="form-input" name="amount" inputmode="decimal" required></label>'+
    '<div class="row-actions"><button class="btn btn-primary" type="submit">Send for approval</button></div></form>';
  const form = output.querySelector('#uPurchaseOrderForm');

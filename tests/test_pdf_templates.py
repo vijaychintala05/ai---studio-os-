@@ -59,7 +59,7 @@ def test_every_job_has_its_own_layout():
     assert 'PURCHASE ORDER' in a('purchase_order') and 'Authorised signatory' in a('purchase_order')
     assert 'Payment voucher' in a('payment_voucher') and 'Balance on bill' in a('payment_voucher')
     assert 'Remittance advice' in a('remittance_advice') and 'Please tell us if this does not match' in a('remittance_advice')
-    assert 'Vendor statement' in a('vendor_statement') and 'AGEING' in a('vendor_statement').upper()
+    assert 'Supplier statement' in a('vendor_statement') and 'AGEING' in a('vendor_statement').upper()
     assert 'PAYMENT RECEIPT' in a('payment_receipt') and 'Thank you for your payment' in a('payment_receipt')
     assert 'Credit note' in a('credit_note') and 'Total credited' in a('credit_note') and 'Balance due after this credit' in a('credit_note')
     assert 'Service quotation' in a('quote') and 'Client acceptance'.upper() in a('quote').upper()
@@ -70,7 +70,7 @@ def test_every_job_has_its_own_layout():
             assert seen[key, 'a'] == seen[key, 'b']
         else:
             assert seen[key, 'a'] != seen[key, 'b'], key
-    assert 'Payment received' in seen['payment_receipt', 'b'] and 'Vendor reconciliation' in seen['vendor_statement', 'b']
+    assert 'Payment received' in seen['payment_receipt', 'b'] and 'Supplier reconciliation' in seen['vendor_statement', 'b']
     assert 'Statement of account' in seen['client_statement', 'b'] and 'Scope of work'.upper() in seen['quote', 'b'].upper()
 
 

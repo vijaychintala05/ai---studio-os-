@@ -81,6 +81,6 @@ def action_location(topic, user):
 
 def vendor_reply(user):
     if getattr(user, 'role', None) not in BOOKS_ROLES:
-        return {'text': 'Ask the Admin or accounts to add the vendor in Books.', 'links': []}
-    return {'text': 'Open Books & cash and choose New vendor. The change is reviewed before it is saved.',
+        return {'text': 'Ask the Admin or accounts to add the supplier in Books.', 'links': []}
+    return {'text': 'Open Books & cash and choose New supplier. The change is reviewed before it is saved.',
             'links': [{'label': 'Open Books & cash', 'view': 'books', 'kind': 'screen'}]}

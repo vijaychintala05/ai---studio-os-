@@ -13,7 +13,9 @@ from .db import Base
 # ---- Governed lists for these records: the ONE definition. The screens' checks (work_mgmt_routes), the AI context
 # (ontology_context) and ONTOLOGY.md read them from here.
 MILESTONE_STATUSES = ('planned', 'in_progress', 'done', 'delayed')
-DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site')
+DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site', 'Other')
+# Owner decision D4 (9 Dec 2026): milestone phase is a governed list. Older milestones keep the free text they were saved with.
+MILESTONE_PHASES = ('Concept', 'Design', 'GFC', 'Execution', 'Handover', 'Other')
 DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
 RFI_KINDS = ('rfi', 'submittal')
 RFI_STATUSES = ('open', 'answered', 'approved', 'closed')

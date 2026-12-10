@@ -237,13 +237,13 @@ def bill_payment_history(db: Session, bill_id: int) -> dict:
                      'counts': True, 'reversed': p.journal_id in gone})
     for a in allocs:
         # An allocation with no journal is still live (see direct_bill_outstanding).
-        label = {'vendor_credit': 'Vendor credit applied'}.get(a.source_kind, 'Advance applied')
+        label = {'vendor_credit': 'Supplier credit applied'}.get(a.source_kind, 'Advance applied')
         rows.append({'kind': 'advance', 'id': a.id, 'date': a.allocation_date, 'reference': f'{a.source_kind} #{a.source_id}',
                      'method': label, 'amount_paise': int(a.amount_paise), 'counts': True,
                      'reversed': a.journal_id is not None and a.journal_id in gone})
     for c in credits:
         rows.append({'kind': 'credit', 'id': c.id, 'date': c.note_date, 'reference': c.note_number,
-                     'method': 'Vendor credit note', 'amount_paise': int(c.total_paise), 'counts': True,
+                     'method': 'Supplier credit note', 'amount_paise': int(c.total_paise), 'counts': True,
                      'reversed': c.journal_id in gone})
     rows.sort(key=lambda r: (r['date'] or '', r['kind'] != 'payment', r['id']))
     return _summary(rows, int(bill.amount_paise), direct_bill_outstanding(db, bill.id))

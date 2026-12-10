@@ -699,6 +699,16 @@
    ]
   },
   {
+   "code": "OTHER_EXPENSES",
+   "name": "Other Expenses",
+   "parent": "INDIRECT_EXPENSES",
+   "kind": "expense",
+   "aliases": [
+    "other expense",
+    "other expenses"
+   ]
+  },
+  {
    "code": "SUSPENSE",
    "name": "Uncategorised (to review)",
    "parent": "INDIRECT_EXPENSES",

@@ -28,7 +28,7 @@ router = APIRouter(prefix='/api/work-mgmt', tags=['work-management'])
 
 # The governed lists live with the models (one source: tests/test_single_source.py); imported here for the checks.
 from .work_mgmt_models import (  # noqa: E402
-    BOQ_UNITS, DRAWING_DISCIPLINES, DRAWING_STATUSES, LEAVE_KINDS, LEAVE_STATUSES, MILESTONE_STATUSES, RFI_KINDS,
+    BOQ_UNITS, DRAWING_DISCIPLINES, MILESTONE_PHASES, DRAWING_STATUSES, LEAVE_KINDS, LEAVE_STATUSES, MILESTONE_STATUSES, RFI_KINDS,
     RFI_STATUSES,
 )
 
@@ -99,6 +99,7 @@ def work_mgmt_options(user: User = Depends(current_user), db: Session = Depends(
         'taxonomy': {
             'milestone_statuses': list(MILESTONE_STATUSES),
             'drawing_disciplines': list(DRAWING_DISCIPLINES),
+            'milestone_phases': list(MILESTONE_PHASES),
             'drawing_statuses': list(DRAWING_STATUSES),
             'rfi_kinds': list(RFI_KINDS),
             'rfi_statuses': list(RFI_STATUSES),
@@ -159,8 +160,11 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
         dep = db.get(ProjectMilestone, v.depends_on_id)
         if dep is None or dep.project_id != v.project_id:
             raise HTTPException(422, 'The milestone this depends on must be on the same project.')
+    phase = next((p for p in MILESTONE_PHASES if p.casefold() == (v.phase or 'Design').strip().casefold()), None)
+    if phase is None:
+        raise HTTPException(422, f'Phase must be one of: {", ".join(MILESTONE_PHASES)}')
     m = ProjectMilestone(
-        project_id=v.project_id, title=v.title.strip(), phase=v.phase.strip() or 'Design',
+        project_id=v.project_id, title=v.title.strip(), phase=phase,
         start_date=_iso(v.start_date, 'Start date'), target_date=_iso(v.target_date, 'Target date'),
         status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
     )

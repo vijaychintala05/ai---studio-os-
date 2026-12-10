@@ -59,14 +59,14 @@ function fdStock() {
   const ui = state.gk.ui;
   const opts = gkGet('fd:options', () => api('/api/sales/options'));
   if (!opts || !opts.vendors) return gkPanel('Stock on purchase orders', '', gkWait(opts));
-  if (!opts.vendors.length) return gkPanel('Stock on purchase orders', '', '<p class="muted">No vendor yet.</p>');
+  if (!opts.vendors.length) return gkPanel('Stock on purchase orders', '', '<p class="muted">No supplier yet.</p>');
   if (!opts.vendors.some(v => v.id === ui.fdVendor)) ui.fdVendor = opts.vendors[0].id;
   const party = gkGet(`fd:party:${ui.fdVendor}`, () => api(`/api/books/parties/${Number(ui.fdVendor)}`));
   const orders = party && party.orders ? party.orders : null;
-  let body = `<div class="g-form">${gkSelect('Vendor', 'vendor', opts.vendors.map(v => [v.id, v.name]), ui.fdVendor, 'data-gk-change="vendor"')}`;
+  let body = `<div class="g-form">${gkSelect('Supplier', 'vendor', opts.vendors.map(v => [v.id, v.name]), ui.fdVendor, 'data-gk-change="vendor"')}`;
   if (!orders) return gkPanel('Stock on purchase orders', '', body + '</div>' + gkWait(party));
   if (!orders.some(o => o.id === ui.fdOrder)) ui.fdOrder = orders.length ? orders[orders.length - 1].id : null;
-  body += orders.length ? gkSelect('Purchase order (last 10)', 'order', orders.map(o => [o.id, `${o.po_number} · ${gkRs(o.amount_paise)}`]), ui.fdOrder, 'data-gk-change="order"') + '</div>' : '</div><p class="muted">No purchase order for this vendor.</p>';
+  body += orders.length ? gkSelect('Purchase order (last 10)', 'order', orders.map(o => [o.id, `${o.po_number} · ${gkRs(o.amount_paise)}`]), ui.fdOrder, 'data-gk-change="order"') + '</div>' : '</div><p class="muted">No purchase order for this supplier.</p>';
   if (ui.fdOrder) {
     const s = gkGet(`fd:stock:${ui.fdOrder}`, () => api(`/api/finance-ledger/inventory/po/${Number(ui.fdOrder)}`));
     if (!s || !s.receipts) body += gkWait(s);

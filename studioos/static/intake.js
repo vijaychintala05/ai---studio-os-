@@ -26,7 +26,7 @@ function ibMarkText(text, unsure) {
   return esc(text).split(/(\s+)/).map(w => bad.has(w.trim().toLowerCase()) && w.trim() ? `<mark class="ib-unsure">${w}</mark>` : w).join('');
 }
 
-const IB_NATIVE_TYPES = [{key:'system.supplier',title:'Vendors / suppliers'},{key:'system.client',title:'Clients'},{key:'system.task',title:'Project tasks'}];
+const IB_NATIVE_TYPES = [{key:'system.supplier',title:'Suppliers'},{key:'system.client',title:'Clients'},{key:'system.task',title:'Project tasks'}];
 function ibTablePanel(it) {
   const t = state.ib.table;
   if (!t) return `<div class="ib-actions"><label>Into<select class="form-input" id="ibTableType"><option value="">A new kind of record</option>${[...(['admin','manager'].includes(state.user?.role) ? IB_NATIVE_TYPES : []), ...(state.ib.types || [])].map(x =>

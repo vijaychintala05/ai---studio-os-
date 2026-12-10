@@ -50,7 +50,7 @@ def owner_reasons(lines, supplier_has_prior_po, last_rate_for, boq_room_for=None
         return ['no line detail, so it cannot be judged']
     out = []
     if not supplier_has_prior_po:
-        out.append('new vendor')
+        out.append('new supplier')
     this_order = {}                       # the same BOQ item on two lines of one order counts together
     for ln in lines:
         last = last_rate_for(ln['item'])

@@ -1,5 +1,5 @@
 'use strict';
-/* SENSE STUDIOS — Ease-of-Use Flows Layer (Global + New, Slide-Over Drawers, Smart Vendor Auto-Fill,
+/* SENSE STUDIOS — Ease-of-Use Flows Layer (Global + New, Slide-Over Drawers, Smart Supplier Auto-Fill,
    Immediate Review & Approve Sheet, and Zoho-style Quick Account / Client / Bill creation).
    Every write still opens an approval ticket (the AI/UI proposes, a person approves).
    Zero inline styles or inline event handlers (strict CSP). Loaded after nav.js. */
@@ -27,8 +27,8 @@ function senseQuickItemsForRole(role) {
         {id: 'books-expense', title: 'Record expense', hint: 'Receipt · GST · Billable'},
         {id: 'bill', title: 'Supplier bill', hint: 'GST · TDS · PO'},
         {id: 'due', title: 'Pay bills due', hint: 'Batch payment'},
-        {id: 'contacts', title: 'Contacts directory', hint: 'Vendors · Clients'},
-        {id: 'vendor', title: 'New vendor', hint: 'GSTIN · PAN · TDS'},
+        {id: 'contacts', title: 'Contacts directory', hint: 'Suppliers · Clients'},
+        {id: 'vendor', title: 'New supplier', hint: 'GSTIN · PAN · TDS'},
         {id: 'client', title: 'New client', hint: 'Billing profile'},
         {id: 'account', title: 'New account / bank', hint: 'Chart of accounts'},
         {id: 'transfer', title: 'Move money', hint: 'Bank / Cash'},
@@ -175,7 +175,7 @@ async function senseOpenAction(actionId) {
     return;
   }
   if (actionId === 'vendor') {
-    openSenseDrawer('New vendor', 'GST treatment, PAN, TDS section, and bank details.', bkVendorFormHtml(), '', 'vendor');
+    openSenseDrawer('New supplier', 'GST treatment, PAN, TDS section, and bank details.', bkVendorFormHtml(), '', 'vendor');
     return;
   }
   if (actionId === 'client') {
@@ -310,7 +310,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
   }
 }
 
-// Smart Vendor Auto-Fill on #bkBillForm: selecting a vendor populates Payment Terms, Due Date, and Default TDS Section
+// Smart Supplier Auto-Fill on #bkBillForm: selecting a supplier populates Payment Terms, Due Date, and Default TDS Section
 function senseApplyVendorDefaults(form) {
   if (!form || !state.bk.billOpts?.vendors) return;
   const vid = Number(form.supplier_id?.value);
@@ -496,14 +496,14 @@ function senseContactsBodyHtml() {
     return String(row.name || '').toLowerCase().includes(q) || String(row.gstin || '').toLowerCase().includes(q);
   });
   const filterBar = `<div class="sense-filter-bar">` +
-    [['all', 'All'], ['vendor', 'Vendors'], ['client', 'Clients']].map(([k, l]) =>
+    [['all', 'All'], ['vendor', 'Suppliers'], ['client', 'Clients']].map(([k, l]) =>
       `<button type="button" class="sense-filter-pill${SENSE_CONTACTS.filter === k ? ' active' : ''}" data-sense-cfilter="${k}">${l}</button>`
     ).join('') +
     `<input type="search" class="form-input" id="senseContactSearch" placeholder="Filter by name or GSTIN…" value="${esc(SENSE_CONTACTS.query)}">` +
     `</div>`;
   const rows = all.map(c => {
     const client = c.kind === 'client';
-    const label = client ? 'Client' : 'Vendor';
+    const label = client ? 'Client' : 'Supplier';
     const statementUrl = client
       ? `/api/sales/clients/${Number(c.id)}/statement.pdf`
       : `/api/books/parties/${Number(c.id)}/statement.pdf`;
@@ -518,9 +518,9 @@ function senseContactsBodyHtml() {
 }
 
 async function senseOpenContactsDrawer() {
-  const foot = `<button type="button" class="btn btn-accent btn-sm" data-sense-new="vendor">+ New vendor</button>` +
+  const foot = `<button type="button" class="btn btn-accent btn-sm" data-sense-new="vendor">+ New supplier</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="client">+ New client</button>`;
-  openSenseDrawer('Contacts directory', 'Vendors and clients with statements and profiles.', '<div class="loading">Loading contacts…</div>', foot, 'contacts');
+  openSenseDrawer('Contacts directory', 'Suppliers and clients with statements and profiles.', '<div class="loading">Loading contacts…</div>', foot, 'contacts');
   try {
     const [bOpts, sOpts] = await Promise.all([
       api('/api/books/bill-options').catch(() => ({vendors: []})),

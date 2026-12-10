@@ -414,8 +414,8 @@ function salesForm(book) {
       salesOption('', 'Not linked to a specific invoice', saved.invoice_id || '') +
       creditInvoices.map(inv => salesOption(inv.id, `${inv.invoice_number} · ${inv.client_name} · ${salesMoney(inv.total_paise)}`, saved.invoice_id || '')).join(''), false);
     fields = salesSelect('credit_kind', 'Credit for', salesOption('client', 'Client', vendor ? 'vendor' : 'client') +
-      salesOption('vendor', 'Vendor', vendor ? 'vendor' : 'client')) +
-      salesSelect('party_id', vendor ? 'Vendor' : 'Client', salesOption('', 'Choose a contact', null) + salesOptions(parties)) +
+      salesOption('vendor', 'Supplier', vendor ? 'vendor' : 'client')) +
+      salesSelect('party_id', vendor ? 'Supplier' : 'Client', salesOption('', 'Choose a contact', null) + salesOptions(parties)) +
       againstInvoice +
       project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number || nextNums.credit_note || '', 'text', ' required maxlength="80"') +
       salesInput('date', 'Credit note date', saved.date || today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +

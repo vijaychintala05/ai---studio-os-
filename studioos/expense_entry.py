@@ -42,9 +42,9 @@ def display_values(db, data):
             result[field] = row.name
     if data.get('no_vendor') is True:
         name = data.get('no_vendor_name')
-        result['vendor_id'] = 'No vendor: ' + ' '.join(name.split()) if isinstance(name, str) and name.strip() else 'No vendor'
+        result['vendor_id'] = 'No supplier: ' + ' '.join(name.split()) if isinstance(name, str) and name.strip() else 'No supplier'
     if data.get('suggested_vendor_name'):
-        result['vendor_id'] = 'Vendor suggested below'
+        result['vendor_id'] = 'Supplier suggested below'
     if data.get('personal_payment') is True:
         result['paid_through_id'] = 'Paid personally by the staff member'
     if type(data.get('receipt_intake_id')) is int:
@@ -63,10 +63,10 @@ def _unregistered_name(data):
     value = data.get('no_vendor_name')
     if data.get('no_vendor') is not True:
         if value is not None:
-            raise ValueError('Enter an unregistered payee only when No vendor is selected.')
+            raise ValueError('Enter an unregistered payee only when No supplier is selected.')
         return None
     if not isinstance(value, str) or len(value) > 120 or not value.isprintable() or len(' '.join(value.split())) < 2:
-        raise ValueError('Enter who was paid when you choose No vendor.')
+        raise ValueError('Enter who was paid when you choose No supplier.')
     return ' '.join(value.split())
 
 
@@ -120,22 +120,22 @@ def validate(db, data, actor):
     no_vendor = data.get('no_vendor', False)
     vendor = None
     if type(no_vendor) is not bool:
-        raise ValueError('Choose a vendor or select No vendor.')
+        raise ValueError('Choose a supplier or select No supplier.')
     suggestion = data.get('suggested_vendor_name')
     if suggestion is not None:
         if (data.get('site_expense') is not True or vendor_id is not None or no_vendor
                 or not isinstance(suggestion, str) or not 2 <= len(suggestion.strip()) <= 200
                 or not suggestion.isprintable()):
-            raise ValueError('Enter a vendor name, or choose an existing vendor or No vendor.')
+            raise ValueError('Enter a supplier name, or choose an existing supplier or No supplier.')
         # The draft can validate the other links without writing a contact.
         vendor = Party(kind='vendor', name=suggestion.strip())
     elif vendor_id is None:
         if not no_vendor or amount >= _no_vendor_limit(db):
-            raise ValueError('Choose a vendor. No vendor is available only for small expenses.')
+            raise ValueError('Choose a supplier. No supplier is available only for small expenses.')
     else:
         vendor = db.get(Party, vendor_id) if type(vendor_id) is int else None
         if no_vendor or vendor is None or vendor.kind != 'vendor' or vendor.deleted_at is not None:
-            raise ValueError('Choose an active vendor.')
+            raise ValueError('Choose an active supplier.')
     _unregistered_name(data)
     if source is not None:
         require_three_links('finance_expense', entity_id=entity_id, party=vendor,
@@ -245,7 +245,7 @@ def warnings(db, data):
             FinanceExpense.date == day, FinanceExpense.amount_paise == amount,
         )
         if db.scalar(select(duplicates.exists())):
-            flags.append('possible_duplicate: This vendor already has an expense for the same amount, date and project.')
+            flags.append('possible_duplicate: This supplier already has an expense for the same amount, date and project.')
     if account.kind == 'cash':
         site_project = project_id if data.get('site_expense') and type(project_id) is int else None
         flags.extend(cash_warnings(db, account, vendor_id, day, amount, project_id=site_project))
@@ -282,7 +282,7 @@ def apply(db, item, approved_by, *, replacement=None):
     if vendor is not None and vendor.id is None:
         matches = db.scalars(_named_vendors(vendor.name).limit(2)).all()
         if len(matches) > 1:
-            raise ValueError('More than one vendor has this name. Ask accounts to verify the vendor before saving.')
+            raise ValueError('More than one supplier has this name. Ask accounts to verify the supplier before saving.')
         if matches:
             vendor = matches[0]
         else:
