@@ -194,6 +194,16 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
     return {'milestone': _milestone_dict(m, pnames)}
 
 
+@router.get('/other-review')
+def other_review_month(month: str | None = None, user: User = Depends(permit(*APPROVER_ROLES)), db: Session = Depends(get_db)):
+    """Records filed under "Other" this month, grouped by the words used (owner decision D6). Manager and Admin only."""
+    from .other_review import review
+    try:
+        return review(db, user, month)
+    except ValueError as error:
+        raise HTTPException(422, str(error))
+
+
 # ---- 2. Team Capacity Board ----------------------------------------------------------------------------------
 
 @router.get('/capacity')

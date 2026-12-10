@@ -23,7 +23,7 @@ async function wmLoadAll() {
   state.wm.loading = true;
   try {
     const qs = state.wm.dueFilter ? `?due_within_days=${encodeURIComponent(state.wm.dueFilter)}` : '';
-    const [opts, ms, cap, drw, rfi, boq, tsk, lv] = await Promise.all([
+    const [opts, ms, cap, drw, rfi, boq, tsk, lv, other] = await Promise.all([
       api('/api/work-mgmt/options'),
       api('/api/work-mgmt/milestones'),
       api('/api/work-mgmt/capacity').catch(() => ({capacity: []})),   // the capacity board is for the working team only
@@ -32,6 +32,7 @@ async function wmLoadAll() {
       api('/api/work-mgmt/boq'),
       api('/api/work-mgmt/tasks' + qs),
       api('/api/work-mgmt/leave'),
+      api('/api/work-mgmt/other-review').catch(() => null),            // Manager and Admin only
     ]);
     state.wm.options = opts;
     state.wm.milestones = ms.milestones || [];
@@ -41,6 +42,7 @@ async function wmLoadAll() {
     state.wm.boq = boq.boq || [];
     state.wm.tasks = tsk.tasks || [];
     state.wm.leave = lv.leave || [];
+    state.wm.other = other;
     state.wm.loaded = true;
     state.wm.failed = false;
   } catch (err) {
@@ -263,6 +265,21 @@ function wmTasksLeaveTab() {
     </section>`;
 }
 
+function wmOtherReviewTab() {
+  const r = state.wm.other;
+  if (!r) return '';
+  const lists = (r.lists || []).map(l => `
+    <section class="panel section-gap"><div class="panel-head"><h2>${esc(l.list)} (${Number(l.count)})</h2></div>
+    <div class="panel-body"><table class="w-table"><thead><tr><th>What it was filed as</th><th>Project</th></tr></thead><tbody>
+    ${l.items.map(i => `<tr><td>${esc(i.text || '(no description)')}</td><td>${esc(i.project)}</td></tr>`).join('')}
+    </tbody></table></div></section>`).join('');
+  const words = (r.words || []).map(w => `<span class="badge">${esc(w.word)} · ${Number(w.count)}</span>`).join(' ');
+  const hints = (r.suggestions || []).map(t => `<p>${esc(t)}</p>`).join('');
+  return `<section class="panel section-gap"><div class="panel-head"><h2>Filed under Other, ${esc(r.month)}</h2></div>
+    <div class="panel-body"><p class="muted">${esc(r.note)}</p>
+    <p>${Number(r.total)} record${r.total === 1 ? '' : 's'} this month. ${words || 'Nothing to review.'}</p>${hints}</div></section>` + lists;
+}
+
 function workMgmtView() {
   if (!state.wm.loaded && !state.wm.loading) wmLoadAll();
   const tabs = [
@@ -270,6 +287,7 @@ function workMgmtView() {
     ['milestones', 'Milestones & Capacity'],
     ['rfiboq', 'RFIs & BOQ'],
     ['tasksleave', 'Tasks & Leave'],
+    ...(state.wm.other ? [['otherreview', 'Other review']] : []),
   ];
   const bar = `<div class="ov-chips section-gap">${tabs.map(([k, lbl]) =>
     `<button type="button" class="ov-chip" data-wm-tab="${k}" aria-pressed="${state.wm.tab === k}">${esc(lbl)}</button>`
@@ -278,6 +296,7 @@ function workMgmtView() {
   if (state.wm.tab === 'drawings') body = wmDrawingsTab();
   else if (state.wm.tab === 'milestones') body = wmMilestonesTab();
   else if (state.wm.tab === 'rfiboq') body = wmRfiBoqTab();
+  else if (state.wm.tab === 'otherreview') body = wmOtherReviewTab();
   else body = wmTasksLeaveTab();
   return head('Drawings and milestones', 'Drawing revisions, milestones, RFIs, quantities and leave.') + bar + body;
 }
