@@ -96,6 +96,10 @@ def draft(db: Session, session, user, original, rt, msg: str):
                 evidence.pop(f['name'], None)
     data = {'type_key': rt.key, 'project_id': project_id, 'values': values}
     ticket, item = add_proposal(db, session, 'metadata_record', data, original.id, provider='rules')
+    from . import note_routes
+    repeat = note_routes.built_duplicate_flag(db, rt.key, data)      # D3: the built tables are the record
+    if repeat:
+        item.flags = list(dict.fromkeys((item.flags or []) + [repeat]))
     marks = dict(item.field_evidence or {})
     spec = G.field_map(_fields(rt))
     for name, words in evidence.items():
