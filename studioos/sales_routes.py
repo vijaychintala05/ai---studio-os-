@@ -647,7 +647,7 @@ def create_vendor_credit_draft(v: VendorCreditIn, user: User = Depends(permit(*F
     payload = v.model_dump(exclude={'request_key'})
     try:
         return _manual_draft(db, user, 'finance_vendor_credit', payload,
-                             evidence='Vendor credit drafted in Books/Sales', request_key=v.request_key)
+                             evidence='Supplier credit drafted in Books/Sales', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 

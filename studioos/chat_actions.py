@@ -39,13 +39,13 @@ ACTIONS = (
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history.'},
     {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
-     'about': 'Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates).'},
+     'about': 'Drafts a supplier bill for approval from a sentence (supplier, invoice number, amounts, dates).'},
     {'key': 'bill_payment_draft', 'label': 'Draft a bill payment', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a payment against a posted supplier bill for approval.'},
     {'key': 'capabilities', 'label': 'What can you do', 'kind': 'read', 'roles': None,
      'about': 'Lists what chat can do for the person asking, based on their role.'},
-    {'key': 'open_statement', 'label': 'Open a vendor statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
-     'about': 'Link to the statement PDF of a vendor (what is owed to them, bills and payments).'},
+    {'key': 'open_statement', 'label': 'Open a supplier statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
+     'about': 'Link to the statement PDF of a supplier (what is owed to them, bills and payments).'},
     {'key': 'open_client_statement', 'label': 'Open a client statement', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the statement PDF of a client: what is owed and every invoice.'},
     {'key': 'payment_history', 'label': 'Payment history', 'kind': 'read', 'roles': FINANCE_WRITE,
@@ -83,8 +83,8 @@ ACTIONS = (
      'about': 'Drafts a new client quotation or accepts an existing quotation for approval.'},
     {'key': 'draft_sales_invoice', 'label': 'Draft a sales invoice', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a client tax invoice for approval. Nothing posts until approved.'},
-    {'key': 'draft_sales_credit_note', 'label': 'Draft a credit note or vendor credit', 'kind': 'draft', 'roles': FINANCE_WRITE,
-     'about': 'Drafts a client credit note or supplier vendor credit for approval.'},
+    {'key': 'draft_sales_credit_note', 'label': 'Draft a credit note or supplier credit', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a client credit note or supplier supplier credit for approval.'},
     {'key': 'draft_sales_advance', 'label': 'Draft or allocate a client advance', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a client retainer/advance or allocates an existing advance against an invoice.'},
     # ---- Package 3: Purchases & banking ----
@@ -468,7 +468,7 @@ def _open_statement(db, user, match) -> dict:
         return _reply(f'Here is the statement for {clients[0].name}.',
                       [_pdf_link(f'Open statement for {clients[0].name}', f'/api/sales/clients/{clients[0].id}/statement.pdf')])
     if not _may(user, 'open_statement'):
-        return _no('vendor statements')
+        return _no('supplier statements')
     return _reply(f'Here is the statement for {vendors[0].name}.',
                   [_pdf_link(f'Open statement for {vendors[0].name}', f'/api/books/parties/{vendors[0].id}/statement.pdf')])
 

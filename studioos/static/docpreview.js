@@ -78,7 +78,7 @@ function dpPaintActions(root, ctx) {
   const canReverse = !isBill && Number(h.settled_paise || 0) === 0 && ['admin', 'manager', 'accounts'].includes(state.user?.role);
   const reverseBtn = canReverse ? `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-dp-reverse-invoice>Reverse invoice</button></div>` : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
-    (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the vendor' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
+    (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the supplier' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
       `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay + reverseBtn;
 }
 

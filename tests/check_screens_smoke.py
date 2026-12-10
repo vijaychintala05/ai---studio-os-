@@ -1270,7 +1270,7 @@ def test_reopened_site_expense_requires_confirming_lost_receipt(
         form = open_expense()
         form.get_by_label('What was it for?').fill('Fictional telephone site supplies')
         form.get_by_label('Amount (₹, up to 5,000)').fill('123.45')
-        form.locator('#se-vendor_id').select_option(label='No vendor')
+        form.locator('#se-vendor_id').select_option(label='No supplier')
         form.locator('#se-unregistered-payee').fill('Fictional paper seller')
         choose_receipt(form)
         form.get_by_role('button', name='Close', exact=True).tap()

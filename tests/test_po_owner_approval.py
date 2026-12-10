@@ -25,7 +25,7 @@ def test_owner_reasons():
     last = {'Cement': 40000}.get
     assert c.owner_reasons([L()], True, last) == []                                   # known vendor, same rate: a manager may approve
     assert c.owner_reasons([L(rate=39000)], True, last) == []                         # a lower rate is fine
-    assert c.owner_reasons([L()], False, last) == ['new vendor']
+    assert c.owner_reasons([L()], False, last) == ['new supplier']
     assert c.owner_reasons([L(rate=40001)], True, last) == ['rate above the last rate for Cement']
     assert c.owner_reasons([L(qty=11, estimate_qty=10)], True, last) == ['quantity above the estimate for Cement']
     assert c.owner_reasons([L('Steel', 1, 99999999)], True, last) == []              # no earlier rate for the item: nothing to compare

@@ -50,11 +50,11 @@ BASE_DICTIONARY = {
  ('costs','amount_paise'):'Cost or commitment amount in paise',
  ('costs','vendor'):'Supplier or subcontractor name',
  ('costs','status'):'Financial review status',
- ('costs','payment_mode'):'Method used to pay the vendor',
+ ('costs','payment_mode'):'Method used to pay the supplier',
  ('payments','cost_id'):'Approved cost that this payment settles',
  ('payments','amount_paise'):'Paid or proposed amount in paise',
  ('site_reports','note'):'Narrative of site work, observations, and issues',
- ('parties','name'):'Name of a client or vendor',
+ ('parties','name'):'Name of a client or supplier',
  ('parties','phone'):'Indian contact telephone number',
  ('parties','gstin'):'GST registration number when available',
  ('documents','relative_path'):'Read-only NAS relative file path',
@@ -67,7 +67,7 @@ MAX_TOTAL_BYTES = 16 * 1024 * 1024
 QUESTIONS = (
     ('purpose', 'What will you use these records to decide or track?'),
     ('record_unit', 'What should one record represent?'),
-    ('links', 'Which existing project, client, vendor or task should each record link to?'),
+    ('links', 'Which existing project, client, supplier or task should each record link to?'),
     ('required_fields', 'Which fields must be completed for every record?'),
     ('changes_over_time', 'Can a record change over time, or is each entry final?'),
 )

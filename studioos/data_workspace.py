@@ -197,7 +197,7 @@ TABLES: tuple[TableSpec, ...] = (
               'expense_categories', roles=MONEY_READ_ROLES),
     TableSpec('parties', Party,
               'Clients and suppliers the person may see: name and kind. No tax identifiers.',
-              (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or vendor'),
+              (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or supplier'),
                Column('name', 'name', 'Name')),
               'parties'),
 )

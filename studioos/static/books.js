@@ -1,6 +1,6 @@
 'use strict';
 /* StudioOS Books home and Party page (App Flows map). Books home (owner and accounts): what is owed to suppliers, how old it is, bank
-   balances, closed months and payments not yet matched to the bank. The Party page: one vendor or client, with amounts shown only to
+   balances, closed months and payments not yet matched to the bank. The Party page: one supplier or client, with amounts shown only to
    roles that may see them. Read-only; every change is still a ticket. No inline styles (strict CSP). Loaded after app.js. */
 
 Object.assign(state, {bk: {home: null, party: null, partyId: null, activePanel: null, billOpts: null, billPrefillVendor: null, dueData: null, dueCompanyId: null, dueFilterVendor: null, journalOpts: null}});
@@ -92,7 +92,7 @@ function bkHomeView() {
   }).join('');
   const quickSwitch = `<div class="sense-books-bar" role="navigation" aria-label="Accounts quick switch">` +
     `<button type="button" class="sense-filter-pill active" data-view="books">Overview</button>` +
-    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts (Vendors &amp; Clients)</button>` +
+    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts (Suppliers &amp; Clients)</button>` +
     `<button type="button" class="sense-filter-pill" data-view="sales">Sales &amp; Invoices</button>` +
     `<button type="button" class="sense-filter-pill" data-view="receipts">Receipts &amp; Retainers</button>` +
     `<button type="button" class="sense-filter-pill" data-view="reports">Reports (P&amp;L · GST · TDS)</button>` +
@@ -105,9 +105,9 @@ function bkHomeView() {
   const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
-    `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Vendor credit</button>` +
+    `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
     `<span class="money-action-sep" aria-hidden="true"></span>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="vendor" aria-pressed="${ap === 'vendor'}"${off}>+ New vendor</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="vendor" aria-pressed="${ap === 'vendor'}"${off}>+ New supplier</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="client"${off}>+ New client</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="account"${off}>+ New account</button>` +
     `<span class="money-action-sep" aria-hidden="true"></span>` +
@@ -125,9 +125,9 @@ function bkDueGroupHtml(title, rows) {
     const available = Number(r.available_payment_paise ?? r.owed_paise);
     const pending = r.pending_payment_paise ? `<div class="muted">${esc(bkRs(r.pending_payment_paise))} awaiting approval</div>` : '';
     const disabled = available > 0 ? '' : ' disabled';
-    const label = `${r.supplier_name || 'Vendor'} ${r.invoice_number}`;
+    const label = `${r.supplier_name || 'Supplier'} ${r.invoice_number}`;
     return `<tr><td><input type="checkbox" name="due_pick" value="${esc(r.kind + ':' + r.bill_id)}" data-entity="${Number(r.entity_id)}" data-owed="${available}" data-available="${available}" aria-label="Select ${esc(label)}"${disabled}></td>` +
-      `<td><strong>${esc(r.supplier_name || 'Vendor')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}</td>` +
+      `<td><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}</td>` +
       `<td class="num">${esc(bkRs(r.owed_paise))}${pending}</td>` +
       `<td><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
   }).join('');
@@ -204,9 +204,9 @@ function bkAddDays(iso, days) {
 }
 
 function bkVendorFormHtml() {
-  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New vendor</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
-    `<label class="g-field"><span>Vendor name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
+    `<label class="g-field"><span>Supplier name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
     `<label class="g-field"><span>GST treatment *</span><select name="gst_treatment" class="form-input" required><option value="unregistered">Unregistered Business</option><option value="registered_regular">Registered — Regular</option><option value="registered_composition">Registered — Composition</option><option value="overseas">Overseas</option></select></label>` +
     `<label class="g-field"><span>GSTIN (mandatory if registered)</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>` +
     `<label class="g-field"><span>PAN</span><input name="pan" class="form-input" maxlength="10" placeholder="ABCDE1234F"></label>` +
@@ -274,7 +274,7 @@ function bkBillFormHtml() {
   const entId = opts.companies[0].id;
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
   const prefillVendor = state.bk.billPrefillVendor ? Number(state.bk.billPrefillVendor) : null;
-  const vendOpts = '<option value="">Choose a vendor</option>' + opts.vendors.map(v => `<option value="${Number(v.id)}"${prefillVendor === Number(v.id) ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
+  const vendOpts = '<option value="">Choose a supplier</option>' + opts.vendors.map(v => `<option value="${Number(v.id)}"${prefillVendor === Number(v.id) ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
   const poOpts = '<option value="">None (direct bill)</option>' + (opts.purchase_orders || []).map(p => `<option value="${Number(p.id)}">${esc(p.po_number)} (rem ${esc(bkRs(p.remaining_paise))})</option>`).join('');
   const docOpts = '<option value="">No file attached</option>' + opts.documents.map(d => `<option value="${Number(d.id)}">${esc(d.name)}</option>`).join('');
   const today = opts.today || '';
@@ -283,7 +283,7 @@ function bkBillFormHtml() {
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Supports GST, TDS, Asset/COGS accounts, and partial PO billing. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
-    `<label class="g-field"><span>Vendor *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
+    `<label class="g-field"><span>Supplier *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
     `<label class="g-field"><span>Purchase order (optional)</span><select name="po_id" class="form-input">${poOpts}</select></label>` +
     `<label class="g-field"><span>Invoice number *</span><input name="invoice_number" class="form-input" maxlength="120" required placeholder="INV-2026-001"></label>` +
     `<label class="g-field"><span>Bill date *</span><input type="date" name="bill_date" class="form-input" required value="${esc(today)}"></label>` +
@@ -454,7 +454,7 @@ function bkManualJournalFormHtml() {
 // Roles that may draft a change to the books (the server checks again on every request).
 const BK_WRITE_ROLES = ['admin', 'manager', 'accounts'];
 
-// Actions on one row of a vendor's payments: the voucher, and for a direct bill payment, a reversal.
+// Actions on one row of a supplier's payments: the voucher, and for a direct bill payment, a reversal.
 function bkPaymentActions(x, role) {
   const pdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf" target="_blank" rel="noopener">Voucher PDF</a> <a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/remittance.pdf" target="_blank" rel="noopener">Remittance advice</a>` : '';
   const reverse = x.id && x.direct && BK_WRITE_ROLES.includes(role)
@@ -469,7 +469,7 @@ function bkProposePaymentReversal(paymentId, reason) {
     method: 'POST',
     body: JSON.stringify({
       kind: 'finance_reverse_direct_bill_payment',
-      evidence: 'Reverse a supplier payment from the vendor page',
+      evidence: 'Reverse a supplier payment from the supplier page',
       data: {payment_id: Number(paymentId), reason},
     }),
   });
@@ -504,7 +504,7 @@ function bkPartyView() {
   }).join('');
   const backBar = `<div class="money-toolbar"><div class="money-toolbar-group"><button type="button" class="btn btn-secondary btn-sm" data-bk="back-books">← Back to Books</button></div>` +
     (d.amounts && p.kind !== 'client' ? `<div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-bk="party-add-bill" data-vendor="${Number(p.id)}">+ Add bill</button>` +
-      `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Vendor credit</button>` +
+      `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Supplier credit</button>` +
       (hasOpenBills ? `<button type="button" class="btn btn-accent btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills (${openBillCount})</button>` : '') + `</div>` : '') +
     `</div>`;
   const metaItems = [
@@ -630,7 +630,7 @@ document.addEventListener('click', e => {
   const partyPayBills = e.target.closest('[data-bk="party-pay-bills"]');
   if (partyPayBills) {
     state.bk.activePanel = 'due';
-    state.bk.dueFilterVendor = {id: Number(partyPayBills.dataset.vendor) || 0, name: partyPayBills.dataset.vendorName || 'Vendor'};
+    state.bk.dueFilterVendor = {id: Number(partyPayBills.dataset.vendor) || 0, name: partyPayBills.dataset.vendorName || 'Supplier'};
     state.bk.dueData = null;
     api('/api/books/bills-due').then(r => { state.bk.dueData = r; render(); }).catch(err => notify(err.message, true));
     switchView('books');
@@ -953,10 +953,10 @@ document.addEventListener('submit', async e => {
           request_key: vForm.dataset.requestKey || formRequestKey(),
         }),
       });
-      notify(`Vendor draft #${res.ticket_id} sent for approval.`);
+      notify(`Supplier draft #${res.ticket_id} sent for approval.`);
       state.bk.activePanel = null;
       state.bk.billOpts = null;
-      if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Vendor draft ready');
+      if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Supplier draft ready');
       refresh();
     } catch (err) {
       notify(err.message, true);

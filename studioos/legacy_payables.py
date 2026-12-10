@@ -103,7 +103,7 @@ def validate(db, kind, data, actor):
     source, bank = _supplier_payment_source(db, entity, data, actor)
     party = db.get(Party, balance['supplier_id'])
     if party is None or party.deleted_at:
-        raise ValueError('Choose a balance linked to an active vendor.')
+        raise ValueError('Choose a balance linked to an active supplier.')
     require_three_links('finance_payment', entity_id=entity, party=party, source=source,
                         account=db.get(GLAccount, balance['account_id']))
     _check_dated_posting(db, entity, 'bank' if bank else 'purchases', day, 'Payment date')
