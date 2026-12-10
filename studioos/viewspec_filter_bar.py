@@ -56,12 +56,6 @@ class FilterError(ValueError):
     """A plain-words reason, shown to the person as it is."""
 
 
-def _plain(errors):
-    first = errors[0]
-    where = first['path'].replace('filter.', '').replace('and[', 'condition ').replace('or[', 'condition ').replace(']', '')
-    return f"{where}: {first['message']}" if where and where != 'filter' else first['message']
-
-
 def parse(text, catalog, record_type):
     """Text from the browser -> ('and' | 'or', [condition, ...]), or None for no filter. Raises FilterError.
 

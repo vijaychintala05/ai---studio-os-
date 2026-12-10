@@ -6,9 +6,8 @@ Money is whole paise. Fictional data only in tests.
 """
 from __future__ import annotations
 
-import re
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from .access import can_access_project, visible_project_ids
 from .money_format import inr_with_paise as _rs

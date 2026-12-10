@@ -4,6 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="theme-color" content="#EFEEEA" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/icon-180.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="StudioOS" />
   <title>SENSE STUDIOS — StudioOS</title>
   <link rel="stylesheet" href="/static/tokens.css" />
   <link rel="stylesheet" href="/static/styles.css" />
@@ -21,6 +26,7 @@
   <link rel="stylesheet" href="/static/projectpanel.css" />
   <link rel="stylesheet" href="/static/projects.css" />
   <link rel="stylesheet" href="/static/chat.css" />
+  <link rel="stylesheet" href="/static/notify.css" />
 </head>
 <body>
   <section id="loginLayer" class="auth-layer" aria-label="StudioOS sign in">
@@ -109,7 +115,7 @@
             <button class="btn btn-accent btn-sm sense-quick-btn" id="senseQuickNewBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="senseQuickNewMenu">+ <span class="sense-quick-label">New</span></button>
             <div class="sense-quick-menu" id="senseQuickNewMenu" role="menu" aria-label="Quick create" hidden></div>
           </div>
-          <button class="btn btn-primary btn-sm ask-btn" id="askBtn" data-view="assistant" type="button"><span class="sense-orbs-mini" aria-hidden="true"><span class="sense-orb-dot sense-orb-1"></span><span class="sense-orb-dot sense-orb-2"></span><span class="sense-orb-dot sense-orb-3"></span><span class="sense-orb-dot sense-orb-4"></span><span class="sense-orb-dot sense-orb-5"></span></span><span class="ask-icon" aria-hidden="true"></span>Ask</button><span class="online env-label" id="envLabel" data-env="development"><span class="green-dot"></span> <span id="envText">DEVELOPMENT</span></span><span class="sample-data-badge" id="sampleBadge" hidden>FICTIONAL DEMO DATA</span><button class="icon-btn" id="refreshBtn" aria-label="Refresh data" title="Refresh data">↻</button>
+          <button class="btn btn-primary btn-sm ask-btn" id="askBtn" data-view="assistant" type="button"><span class="sense-orbs-mini" aria-hidden="true"><span class="sense-orb-dot sense-orb-1"></span><span class="sense-orb-dot sense-orb-2"></span><span class="sense-orb-dot sense-orb-3"></span><span class="sense-orb-dot sense-orb-4"></span><span class="sense-orb-dot sense-orb-5"></span></span><span class="ask-icon" aria-hidden="true"></span>Ask</button><span class="online env-label" id="envLabel" data-env="development"><span class="green-dot"></span> <span id="envText">DEVELOPMENT</span></span><span class="sample-data-badge" id="sampleBadge" hidden>FICTIONAL DEMO DATA</span><span id="notifyMount"></span><button class="icon-btn" id="refreshBtn" aria-label="Refresh data" title="Refresh data">↻</button>
           <div class="user-menu" id="userMenu">
             <button class="user-menu-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenuPanel" aria-label="Account menu"><span class="avatar" id="userMenuAvatar" aria-hidden="true">S</span></button>
             <div class="user-menu-panel" id="userMenuPanel" role="group" aria-label="Account" hidden>
@@ -160,6 +166,7 @@
   <script src="/static/taskpanel.js"></script>
   <script src="/static/projectpanel.js"></script>
   <script src="/static/icons.js"></script>
+  <script src="/static/ui_blocks.js"></script>
   <script src="/static/chat.js"></script>
   <script src="/static/waiting.js"></script>
   <script src="/static/connectors.js"></script>
@@ -208,5 +215,6 @@
   <script src="/static/gapquick.js"></script>
   <script src="/static/work_mgmt.js"></script>
   <script src="/static/quickadd.js"></script>
+  <script src="/static/notify.js"></script>
 </body>
 </html>

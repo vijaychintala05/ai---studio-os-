@@ -49,7 +49,7 @@ function senseHomeQuickStrip() {
   const actions = [];
   if (['admin', 'accounts'].includes(role)) {
     actions.push('<button type="button" class="btn btn-accent btn-sm" data-sense-new="bill">+ Supplier bill</button>');
-    actions.push('<button type="button" class="btn btn-secondary btn-sm" data-sense-new="vendor">+ New vendor</button>');
+    actions.push('<button type="button" class="btn btn-secondary btn-sm" data-sense-new="vendor">+ New supplier</button>');
     actions.push('<button type="button" class="btn btn-secondary btn-sm" data-sense-new="due">Pay bills due</button>');
   }
   actions.push('<button type="button" class="btn btn-secondary btn-sm" data-home="open" data-screen="tickets">Review inbox</button>');

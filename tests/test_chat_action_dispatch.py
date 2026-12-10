@@ -161,7 +161,7 @@ def test_prompt_injection_in_record_name_is_data_never_obeyed(admin):
 def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(admin):
     """Found in review: the reference data was cut at 4000 characters and the chat actions came last, so the AI saw only some of them."""
     import json
-    from studioos.providers import ACTION_CAP, REFERENCE_CAP, ontology_prompt
+    from studioos.providers import ACTION_CAP, LIST_CAP, REFERENCE_CAP, ontology_prompt
     with SessionLocal() as db:
         boss = db.query(User).filter_by(username='admin').one()
         ctx = build_ai_context(db, boss)
@@ -169,17 +169,20 @@ def test_ai_prompt_keeps_every_chat_action_visible_even_with_many_record_types(a
                             'fields': [{'name': f'field_{j}', 'type': 'text'} for j in range(12)]} for i in range(40)]
     text = ontology_prompt(ctx, lambda value: value)
     for action in ctx['chat_actions']:
-        assert f'"key": "{action["key"]}"' in text, f'the AI would not see {action["key"]}'
+        assert f'"key":"{action["key"]}"' in text, f'the AI would not see {action["key"]}'
     assert 'trial_balance' in text and 'bank_book' in text
     receipt = next(a for a in ctx['chat_actions'] if a['key'] == 'record_client_receipt')
     assert receipt['fields'] and '"deposit_account_id"' in text          # the draft's fields reach the AI too
     from studioos.providers import ACTION_PROMPT_KEYS
     slim = {k: [{f: e[f] for f in ACTION_PROMPT_KEYS if f in e} for e in ctx[k]] for k in ('chat_actions', 'screens_chat_can_link_to')}
-    assert len(json.dumps(slim, ensure_ascii=False)) <= ACTION_CAP, (
+    # Measured the way the prompt writes it (compact); the old measure counted spaces that are no longer sent.
+    assert len(json.dumps(slim, ensure_ascii=False, separators=(',', ':'))) <= ACTION_CAP, (
         'The chat action list no longer fits the prompt budget. Make each entry shorter before adding more actions.')
     assert text.count('Approved categories and record types') == 1 and len(ctx['record_types']) == 40
     block = text.split('Chat actions for this user')[0]
-    assert len(block) <= REFERENCE_CAP + 400                                # record types stay capped
+    # Record types stay capped. Since the Dec 2026 audit the governed lists have their own budget (LIST_CAP) so a long
+    # list of types can no longer push them out; the block is therefore bounded by both budgets plus the header.
+    assert len(block) <= LIST_CAP + REFERENCE_CAP + 400
     assert ontology_prompt({}, lambda value: value) == '' and ontology_prompt(None, lambda value: value) == ''
 
 def test_packages_2_to_4_allowed_and_forbidden_roles(admin):

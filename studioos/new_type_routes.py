@@ -10,8 +10,7 @@ from sqlalchemy.orm import Session
 from .db import (SessionLocal, NewTypeInbox, ChatSession, ChatMessage, ApprovalTicket,
                  ApprovalTicketItem, SchemaDesign, Audit, User, now, add_audit)
 from .security import current_user, permit
-from .new_types import (catalog,fit_review,intake,update_answers,public_inbox,validate_design,preview_record,
-                        PROMPT_INJECTION,QUESTIONS)
+from .new_types import catalog, fit_review, intake, update_answers, public_inbox, validate_design, preview_record, QUESTIONS
 from .tickets import apply_item, validate_item, log_decision
 
 router=APIRouter(prefix='/api/new-types',tags=['New data types (Stage A)'])

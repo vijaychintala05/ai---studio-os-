@@ -228,3 +228,54 @@ def test_priority_saved_on_a_task_can_be_read_through_the_chat_catalog(admin):
         boss = db.query(User).filter_by(username='admin').one()
         result, _ = chat_query.query(db, boss, {'type': 'system.task', 'fields': ['title', 'priority', 'description']})
     assert result['rows'][0]['cells'][:3] == ['Order tiles', 'High', 'Italian marble']
+
+
+# ---------------------------------------------------------------- 3. the AI's vocabulary (Dec 2026 audit: AI_ONTOLOGY_AUDIT.md)
+
+def test_the_ai_intents_are_one_list_that_the_prompt_and_the_answer_check_share():
+    from studioos import providers
+
+    assert providers.KINDS == frozenset(providers.INTENTS) and len(providers.INTENTS) == len(providers.KINDS)
+    allowed = providers.SYSTEM_PROMPT.split('Allowed intent types:\n', 1)[1].split('.\n', 1)[0]
+    assert [i.strip() for i in allowed.split(',')] == list(providers.INTENTS)      # 'query_approvals' was missing once
+
+
+# Leave kinds are defined once, in the pure time core (owner decision D2, 9 Dec 2026); the work-management models import them.
+LEAVE_KINDS_HOME = {('time_rules_core.py', 'LEAVE_KINDS')}
+
+
+def test_leave_kinds_are_one_list_everywhere():
+    from studioos import time_rules_core, work_mgmt_models, work_mgmt_routes
+
+    assert work_mgmt_models.LEAVE_KINDS is time_rules_core.LEAVE_KINDS is work_mgmt_routes.LEAVE_KINDS
+    assert time_rules_core.LEAVE_KINDS == ('leave', 'sick', 'holiday', 'other')
+
+
+def test_work_management_lists_are_defined_once_with_their_models():
+    from studioos import ontology_context, work_mgmt_models, work_mgmt_routes
+
+    names = ('MILESTONE_STATUSES', 'MILESTONE_PHASES', 'DRAWING_DISCIPLINES', 'DRAWING_STATUSES', 'RFI_KINDS', 'RFI_STATUSES', 'BOQ_UNITS',
+             'LEAVE_KINDS', 'LEAVE_STATUSES')
+    for name in names:
+        assert getattr(work_mgmt_routes, name) is getattr(work_mgmt_models, name)
+        for path in MODULES:
+            if path.name == 'work_mgmt_models.py' or (path.name, name) in LEAVE_KINDS_HOME:
+                continue
+            assert not re.search(rf'^{name}\s*=', code_of(path), re.M), f'{path.name} defines {name} again'
+    assert 'work_mgmt_routes' not in code_of(SOURCE / 'ontology_context.py'), 'the AI context must not depend on a web route module'
+    assert ontology_context  # imported: the module loads without the routes
+
+
+def test_client_deliverable_kinds_agree_everywhere():
+    """Three places name the kinds of a file shared with a client; they must stay the same list."""
+    import json
+    import typing
+    from studioos import client_portal_staff, document_categories
+
+    pack = json.loads((SOURCE / 'business_packs' / 'client_portal.json').read_text(encoding='utf-8'))
+    deliverable = next(t for t in pack['types'] if t['key'] == 'client_deliverable')
+    options = next(f for f in deliverable['fields'] if f['name'] == 'kind')['options']
+    assert list(typing.get_args(client_portal_staff.KINDS)) == options
+    assert set(document_categories.DELIVERABLE_KIND_MAP.values()) <= set(options)
+    assert set(document_categories.DELIVERABLE_KIND_MAP) <= set(document_categories.FILE_CATEGORIES)
+    assert {k for k in options if k in document_categories.FILE_CATEGORIES} == set(document_categories.DELIVERABLE_KIND_MAP)

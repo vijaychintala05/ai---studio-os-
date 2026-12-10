@@ -24,7 +24,7 @@ These rules apply to every AI agent working in this repository (Codex, Claude, o
 - **Access:** every query and every AI prompt sees only the projects the person may see (`studioos/access.py`).
 - **History:** chat messages and audit entries are append-only and fingerprinted (`studioos/chain.py`); never edit or delete them.
 - **Database changes are additive** (new tables or new nullable or defaulted columns), with a migration and a test that an upgraded database matches a fresh one. Never drop or rename a column that holds data. (Moving to Alembic is planned.)
-- **The AI never writes SQL** and never gets tools that change data directly. New AI abilities go through tickets.
+- **The AI never writes to the database and never queries the live database.** It may run read-only queries on a temporary copy that holds only the rows and fields the asking person may see (`studioos/data_workspace.py`). Every change still goes through an approval ticket. The AI never gets a tool that changes data directly.
 - **Security headers and the strict Content Security Policy stay:** no inline scripts or styles in the page.
 
 ## One source of truth (a test fails if you add a second copy)

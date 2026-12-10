@@ -58,3 +58,26 @@ def test_ontology_covers_system_types_packs_and_core_tables():
 
     missing_tables = [table for table in CORE_TABLES if f'`{table}`' not in text]
     assert not missing_tables, f'Core business tables missing from ONTOLOGY.md: {missing_tables}'
+
+
+def test_every_table_is_in_the_generated_index_and_the_index_is_current():
+    """Dec 2026 audit: the pinned list above covered 24 of about 170 tables. The generated index covers all of them."""
+    from studioos import ontology_tables
+    from studioos.db import Base
+
+    assert ontology_tables.current() == ontology_tables.block(), (
+        'ONTOLOGY.md table index is out of date: run  python -m studioos.ontology_tables --write')
+    text = ONTOLOGY.read_text(encoding='utf-8')
+    missing = [name for name in Base.metadata.tables if f'`{name}`' not in text]
+    assert not missing, f'Tables missing from ONTOLOGY.md: {missing}'
+
+
+def test_the_built_in_reference_notes_are_listed_and_marked_as_not_business_records():
+    from studioos.new_types import SUPPORTED_FLEXIBLE_REFERENCE_TYPES
+
+    text = ONTOLOGY.read_text(encoding='utf-8')
+    section = text[text.index('### 6b.'):text.index('### 6c.')]
+    import re
+    listed = set(re.findall(r'`([a-z_]+)`', section.split('built-in kinds:', 1)[1].split('They are', 1)[0]))
+    assert listed == set(SUPPORTED_FLEXIBLE_REFERENCE_TYPES)
+    assert 'not business records' in section

@@ -1,0 +1,447 @@
+"""A private, read-only copy of the data one person may see, for the AI to query.
+
+The AI never touches the live database. For each conversation a temporary in-memory SQLite copy is
+filled with only the rows and columns the person may see, following the same rules the screens use:
+
+- projects, tasks and site reports: only projects the person is assigned to (``access.visible_project_ids``);
+- time entries and leave: everyone's for people-insight roles, otherwise only the person's own;
+- money and rate columns: only for roles that may see rates (``roles.RATE_ROLES``);
+- staff names: everyone's for people-insight roles, otherwise only the person's own;
+- client and supplier names: only the parties the person may see (``party_access``), never tax identifiers.
+
+Anything not listed in ``TABLES`` does not exist in the copy (deny by default). The copy's connection has
+an authorizer that allows only reads of those tables, and a time limit and row limit on every query.
+Nothing here writes to the live database.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import time
+from types import SimpleNamespace
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+
+from . import access
+from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpenseCategory, FinanceReversal,
+                 GLAccount, Party, Project, SalesInvoice, SalesReceipt, SiteReport, Task, User)
+from .party_access import visible_party_ids
+from .roles import ALL_ROLES, MONEY_READ_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
+from .time_models import TimeEntry, WorkLeave
+
+
+MAX_ROWS = 200
+MAX_RECORD_ROWS = 5000        # rows copied per custom record type
+MAX_RESULT_CHARS = 14_000
+QUERY_SECONDS = 2.0
+
+# SQLite authorizer action codes (sqlite3 module constants, kept literal so the checks read plainly).
+_OK, _DENY = sqlite3.SQLITE_OK, sqlite3.SQLITE_DENY
+_ALLOWED_ACTIONS = {
+    sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE,
+}
+_DENIED_FUNCTIONS = frozenset({'load_extension'})
+_SCHEMA_TABLES = frozenset({'sqlite_master', 'sqlite_schema', 'sqlite_temp_master', 'sqlite_sequence'})
+
+
+@dataclass(frozen=True)
+class Column:
+    name: str            # column on the copy, as the AI sees it
+    attr: str            # attribute on the source model
+    meaning: str         # plain English for the AI and for describe_data
+    money: bool = False  # hidden unless the role may see rates or amounts
+    values: object = None  # governed values: a function returning ((value, label), ...) read from the taxonomy source
+
+
+@dataclass(frozen=True)
+class TableSpec:
+    name: str
+    model: type
+    meaning: str
+    columns: tuple[Column, ...]
+    scope: str           # projects | own_or_people | people | parties | finance
+    filters_deleted: bool = True
+    roles: tuple = ()    # when set, only these roles get the table at all (money tables)
+    facts: object = None  # a function returning sentences derived from the rules in code, never typed here
+
+
+def _task_statuses():
+    from .task_panel import TASK_STATUSES, VALID_STATUSES
+    labelled = dict(TASK_STATUSES)
+    return tuple(labelled.items()) + tuple((v, v.capitalize()) for v in sorted(VALID_STATUSES - set(labelled)))
+
+
+def _task_priorities():
+    from .task_panel import ACCEPTED_PRIORITIES      # form_fields and task_panel disagree; accept both until one is chosen
+    return tuple((p, p) for p in ACCEPTED_PRIORITIES)
+
+
+def _entry_statuses():
+    from .time_rules_core import ENTRY_STATUSES
+    return tuple((v, v.capitalize()) for v in ENTRY_STATUSES)
+
+
+def _leave_kinds():
+    from .work_mgmt_routes import LEAVE_KINDS
+    return tuple((v, v.capitalize()) for v in LEAVE_KINDS)
+
+
+def _roles():
+    return tuple((v, v.replace('_', ' ').capitalize()) for v in ALL_ROLES)
+
+
+def _task_facts():
+    from .work_rules_core import CLOSED_TASK_STATUSES
+    return [f"A task is finished when its status is one of: {', '.join(CLOSED_TASK_STATUSES)}. "
+            'Every other status means it is still open.']
+
+
+TABLES: tuple[TableSpec, ...] = (
+    TableSpec('projects', Project,
+              'Projects. One row per project the person is assigned to (all projects for finance and manager roles).',
+              (Column('id', 'id', 'Project number'), Column('name', 'name', 'Project name'),
+               Column('stage', 'stage', 'Current stage'), Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)')),
+              'projects'),
+    TableSpec('tasks', Task,
+              'Tasks on projects. completed_at is set when a task was finished.',
+              (Column('id', 'id', 'Task number'), Column('project_id', 'project_id', 'Project number'),
+               Column('title', 'title', 'Task title'), Column('assignee', 'assignee', 'Person it is assigned to (name)'),
+               Column('status', 'status', 'Status', values=_task_statuses),
+               Column('priority', 'priority', 'Priority', values=_task_priorities),
+               Column('progress', 'progress', 'Progress, 0 to 100'),
+               Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+               Column('start_date', 'start_date', 'Start date (YYYY-MM-DD)'),
+               Column('completed_at', 'completed_at', 'When it was finished (timestamp), blank if not finished'),
+               Column('created_at', 'created_at', 'When it was created (timestamp)')),
+              'tasks', facts=_task_facts),
+    TableSpec('time_entries', TimeEntry,
+              'Time people logged: minutes on a task or a general activity, on a date, with a status.',
+              (Column('id', 'id', 'Entry number'), Column('user_id', 'user_id', 'Person number (see staff)'),
+               Column('task_id', 'task_id', 'Task number, blank for a general activity'),
+               Column('activity', 'activity', 'General activity name, if no task'),
+               Column('work_date', 'work_date', 'Date worked (YYYY-MM-DD)'),
+               Column('minutes', 'minutes', 'Minutes worked'), Column('status', 'status', 'Status', values=_entry_statuses),
+               Column('rate_paise_per_hour', 'rate_paise_per_hour', 'Hourly rate in paise (rates only)', money=True),
+               Column('cost_paise', 'cost_paise', 'Cost in paise (rates only)', money=True)),
+              'own_or_people'),
+    TableSpec('work_leave', WorkLeave,
+              'Leave, holidays and absence for a person, from start_date to end_date (inclusive).',
+              (Column('id', 'id', 'Leave number'), Column('user_id', 'user_id', 'Person number (see staff)'),
+               Column('start_date', 'start_date', 'First day (YYYY-MM-DD)'),
+               Column('end_date', 'end_date', 'Last day (YYYY-MM-DD)'), Column('kind', 'kind', 'Kind of leave', values=_leave_kinds)),
+              'own_or_people', filters_deleted=False),
+    TableSpec('site_reports', SiteReport,
+              'Site progress notes written by site staff, per project, on a report date.',
+              (Column('id', 'id', 'Report number'), Column('project_id', 'project_id', 'Project number'),
+               Column('report_date', 'report_date', 'Date of the report (YYYY-MM-DD)'),
+               Column('created_at', 'created_at', 'When it was saved (timestamp)'),
+               Column('note', 'note', 'What was reported')),
+              'projects'),
+    TableSpec('staff', User,
+              'People who use StudioOS: name and role. Only the person themselves for most roles.',
+              (Column('id', 'id', 'Person number'), Column('display_name', 'display_name', 'Name'),
+               Column('role', 'role', 'Role in StudioOS', values=_roles)),
+              'people', filters_deleted=False),
+    TableSpec('sales_invoices', SalesInvoice,
+              'Client invoices that are posted and not reversed. total_paise is the amount billed, in paise.',
+              (Column('id', 'id', 'Invoice number in StudioOS'), Column('client_id', 'client_id', 'Client number (see parties)'),
+               Column('project_id', 'project_id', 'Project number'),
+               Column('invoice_number', 'invoice_number', 'Invoice number as issued'),
+               Column('invoice_date', 'invoice_date', 'Invoice date (YYYY-MM-DD)'),
+               Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+               Column('total_paise', 'total_paise', 'Total billed in paise')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('sales_receipts', SalesReceipt,
+              'Money received from clients against an invoice. Posted and not reversed.',
+              (Column('id', 'id', 'Receipt number'), Column('invoice_id', 'invoice_id', 'Invoice number'),
+               Column('amount_paise', 'amount_paise', 'Amount received in paise'),
+               Column('tds_paise', 'tds_paise', 'TDS deducted by the client, in paise'),
+               Column('receipt_date', 'receipt_date', 'Date received (YYYY-MM-DD)'),
+               Column('reference', 'reference', 'Payment reference (UTR or cheque number)')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('supplier_bills', FinanceDirectBill,
+              'Bills received from suppliers that are posted and not reversed. amount_paise is the bill total.',
+              (Column('id', 'id', 'Bill number'), Column('supplier_id', 'supplier_id', 'Supplier number (see parties)'),
+               Column('invoice_number', 'invoice_number', 'Bill number as the supplier issued it'),
+               Column('bill_date', 'bill_date', 'Bill date (YYYY-MM-DD)'),
+               Column('due_date', 'due_date', 'Due date (YYYY-MM-DD)'),
+               Column('amount_paise', 'amount_paise', 'Bill total in paise'),
+               Column('tds_paise', 'tds_paise', 'TDS deducted, in paise')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('bill_payments', FinanceDirectBillPayment,
+              'Payments made against supplier bills. Posted and not reversed.',
+              (Column('id', 'id', 'Payment number'), Column('bill_id', 'bill_id', 'Bill number'),
+               Column('amount_paise', 'amount_paise', 'Amount paid in paise'),
+               Column('payment_date', 'payment_date', 'Date paid (YYYY-MM-DD)'),
+               Column('payment_reference', 'payment_reference', 'Payment reference (UTR or cheque number)')),
+              'finance', roles=MONEY_READ_ROLES),
+    TableSpec('companies', AccountingEntity,
+              'The accounting companies of the firm. entity_id in the tables below is the company number.',
+              (Column('id', 'id', 'Company number'), Column('name', 'name', 'Company name')),
+              'entities', roles=MONEY_READ_ROLES),
+    TableSpec('accounts', GLAccount,
+              'Active accounts of each company\'s chart that postings may use. kind is bank, expense, payable and so on. '
+              'Use these numbers for paid_through, expense account and similar fields when drafting.',
+              (Column('id', 'id', 'Account number'), Column('entity_id', 'entity_id', 'Company number'),
+               Column('code', 'code', 'Account code'), Column('name', 'name', 'Account name'),
+               Column('kind', 'kind', 'Kind of account')),
+              'accounts', roles=MONEY_READ_ROLES),
+    TableSpec('expense_categories', FinanceExpenseCategory,
+              'Approved expense categories per company, active ones only (retired categories are not listed). '
+              'Use these numbers when drafting an expense. expense_account_id is the account it posts to.',
+              (Column('id', 'id', 'Category number'), Column('entity_id', 'entity_id', 'Company number'),
+               Column('name', 'name', 'Category name'),
+               Column('expense_account_id', 'expense_account_id', 'Account number it posts to')),
+              'expense_categories', roles=MONEY_READ_ROLES),
+    TableSpec('parties', Party,
+              'Clients and suppliers the person may see: name and kind. No tax identifiers.',
+              (Column('id', 'id', 'Party number'), Column('kind', 'kind', 'client or supplier'),
+               Column('name', 'name', 'Name')),
+              'parties'),
+)
+BY_NAME = {spec.name: spec for spec in TABLES}
+
+
+def _rows(db, spec: TableSpec, user, allowed):
+    """Source rows for one table, already limited to what this person may see."""
+    model = spec.model
+    query = select(model)
+    if spec.filters_deleted and hasattr(model, 'deleted_at'):
+        query = query.where(model.deleted_at.is_(None))
+    if spec.scope == 'projects':
+        rows = list(db.scalars(query))
+        if allowed is None:
+            return rows
+        return [r for r in rows if (r.id if model is Project else r.project_id) in allowed]
+    if spec.scope == 'tasks':
+        return [t for t in db.scalars(query) if access.task_visible(user, allowed, t)]
+    if spec.scope == 'own_or_people':
+        if user.role in PEOPLE_INSIGHT_ROLES:
+            rows = list(db.scalars(query))
+            return rows if allowed is None else [r for r in rows if r.user_id == user.id or _entry_visible(db, user, r, allowed)]
+        return [r for r in db.scalars(query) if r.user_id == user.id]
+    if spec.scope == 'people':
+        rows = list(db.scalars(query.where(User.active.is_(True))))
+        return rows if user.role in PEOPLE_INSIGHT_ROLES else [r for r in rows if r.id == user.id]
+    if spec.scope == 'parties':
+        ids = visible_party_ids(db, user)
+        return list(db.scalars(query)) if ids is None else [r for r in db.scalars(query) if r.id in ids]
+    if spec.scope in ('entities', 'accounts', 'expense_categories'):
+        ids = _entity_ids(db, allowed)
+        if spec.scope == 'entities':
+            return [r for r in db.scalars(query) if r.id in ids]
+        if spec.scope == 'accounts':
+            return [r for r in db.scalars(query.where(GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)))
+                    if r.entity_id in ids]
+        from .expense_categories import categories
+        return [SimpleNamespace(id=c['id'], entity_id=eid, name=c['name'], expense_account_id=c['expense_account_id'])
+                for eid in sorted(ids) for c in categories(db, eid)]
+    if spec.scope == 'finance':
+        # Only posted entries that have not been reversed. Drafts and reversed entries are not facts yet.
+        reversed_journals = set(db.scalars(select(FinanceReversal.original_journal_id)))
+        return [r for r in db.scalars(query)
+                if r.journal_id is not None and r.journal_id not in reversed_journals]
+    raise ValueError(f'Unknown scope for {spec.name}')
+
+
+def _entity_ids(db, allowed) -> set:
+    """Companies this person may see: all of them, or those of the projects they may see (as ontology_context does)."""
+    if allowed is None:
+        return set(db.scalars(select(AccountingEntity.id)))
+    return {cid for cid in db.scalars(select(Project.company_id).where(
+        Project.id.in_(allowed), Project.deleted_at.is_(None), Project.company_id.is_not(None))) if cid is not None}
+
+
+def _entry_visible(db, user, entry, allowed) -> bool:
+    if entry.task_id is None:
+        return False          # a general activity belongs to the person who logged it
+    task = db.get(Task, entry.task_id)
+    return task is not None and access.task_visible(user, allowed, task)
+
+
+def _value(row, column: Column):
+    value = getattr(row, column.attr, None)
+    if hasattr(value, 'isoformat'):
+        return value.isoformat()
+    return value
+
+
+def _columns_for(spec: TableSpec, user) -> tuple[Column, ...]:
+    may_see_money = user.role in RATE_ROLES
+    return tuple(c for c in spec.columns if may_see_money or not c.money)
+
+
+@dataclass
+class Workspace:
+    """The copy for one person. Build it once per conversation turn; it is never shared between people."""
+    user_id: int
+    role: str
+    conn: sqlite3.Connection
+    tables: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    vocabulary: dict = field(default_factory=dict)       # the firm's governed lists this person may see
+    extra: list = field(default_factory=list)            # described custom record tables
+
+    def close(self):
+        self.conn.close()
+
+
+def _authorize(action, arg1, arg2, _db, _source):
+    if action not in _ALLOWED_ACTIONS:
+        return _DENY
+    if action == sqlite3.SQLITE_FUNCTION:
+        return _DENY if str(arg2 or '').casefold() in _DENIED_FUNCTIONS else _OK
+    if action == sqlite3.SQLITE_READ:
+        table = str(arg1 or '')
+        return _DENY if table in _SCHEMA_TABLES or table.startswith('sqlite_') else _OK
+    return _OK
+
+
+def build(db, user) -> Workspace:
+    """Fill a new in-memory copy with the rows this person may see. The live session is only read here."""
+    allowed = access.visible_project_ids(db, user)
+    conn = sqlite3.connect(':memory:', check_same_thread=False)
+    conn.enable_load_extension(False)
+    ws = Workspace(user.id, user.role, conn)
+    for spec in TABLES:
+        if spec.roles and user.role not in spec.roles:
+            continue
+        columns = _columns_for(spec, user)
+        names = [c.name for c in columns]
+        conn.execute(f'CREATE TABLE "{spec.name}" ({", ".join(f'"{n}"' for n in names)})')
+        rows = _rows(db, spec, user, allowed)
+        conn.executemany(
+            f'INSERT INTO "{spec.name}" VALUES ({", ".join("?" for _ in names)})',
+            [tuple(_value(r, c) for c in columns) for r in rows],
+        )
+        ws.tables[spec.name] = tuple(names)
+    ws.vocabulary = _vocabulary(db, user, allowed)
+    _record_tables(db, user, allowed, ws)
+    conn.set_authorizer(_authorize)
+    return ws
+
+
+# What the firm calls things. Read from ontology_context, which already hides retired options, hidden company
+# categories and record types the person may not read. Nothing is copied by hand here.
+VOCABULARY_KEYS = ('expense_categories', 'file_categories', 'document_statuses', 'drawing_disciplines',
+                   'drawing_statuses', 'milestone_statuses', 'rfi_kinds', 'boq_units', 'leave_kinds')
+_SAFE_NAME = re.compile(r'^[a-z][a-z0-9_]{0,59}$')
+_RECORD_RESERVED = frozenset({'id', 'project_id', 'created_at'})
+
+
+def _vocabulary(db, user, allowed) -> dict:
+    from .ontology_context import build_ai_context
+    context = build_ai_context(db, user, allowed)
+    vocab = {key: list(context[key]) for key in VOCABULARY_KEYS if context.get(key)}
+    custom = [{'form': f['form'], 'name': f['name'], 'label': f['label']} for f in context.get('extra_form_fields') or []]
+    if custom:
+        vocab['custom_form_fields'] = custom
+    return vocab
+
+
+def _scalar(value):
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _record_tables(db, user, allowed, ws: Workspace) -> None:
+    """The firm's own record types, one table each (``record_<key>``), with the same access rules as the screens:
+    rows from ``visible_records_clause``, money fields only for finance roles. A type that cannot be copied
+    safely is skipped, never quoted into SQL."""
+    from . import universal_engine as engine
+    from .db import FlexibleRecord, RecordType
+    from .ontology_context import _can_see_type
+
+    for rt in db.scalars(select(RecordType).where(RecordType.status == 'active').order_by(RecordType.key)):
+        if not _SAFE_NAME.match(rt.key or '') or not _can_see_type(user, rt, allowed):
+            continue
+        seen, fields = set(_RECORD_RESERVED), []
+        for f in engine.readable_fields(rt, user):
+            name = str(f.get('name') or '')
+            if _SAFE_NAME.match(name) and name not in seen:
+                seen.add(name)
+                fields.append(f)
+        if not fields:
+            continue
+        table = f'record_{rt.key}'
+        names = ['id', 'project_id', 'created_at'] + [f['name'] for f in fields]
+        query = engine.visible_records_clause(db, user, rt, select(FlexibleRecord).where(
+            FlexibleRecord.record_type == rt.key, FlexibleRecord.deleted_at.is_(None)))
+        rows = list(db.scalars(query.order_by(FlexibleRecord.id).limit(MAX_RECORD_ROWS)))
+        try:
+            ws.conn.execute(f'CREATE TABLE "{table}" ({", ".join(f'"{n}"' for n in names)})')
+            ws.conn.executemany(
+                f'INSERT INTO "{table}" VALUES ({", ".join("?" for _ in names)})',
+                [(r.id, r.project_id, r.created_at.isoformat() if r.created_at else None,
+                  *(_scalar((r.data or {}).get(f['name'])) for f in fields)) for r in rows])
+        except sqlite3.Error:
+            ws.conn.execute(f'DROP TABLE IF EXISTS "{table}"')
+            continue
+        ws.tables[table] = tuple(names)
+        columns = [{'name': 'id', 'meaning': 'Record number'}, {'name': 'project_id', 'meaning': 'Project number, blank if company-wide'},
+                   {'name': 'created_at', 'meaning': 'When it was saved (timestamp)'}]
+        for f in fields:
+            entry = {'name': f['name'], 'meaning': str(f.get('meaning') or f.get('label') or f['name'])[:200]}
+            if f.get('type') == 'enum' and f.get('options'):
+                # Retired options stay valid on old records, so they are listed, but marked: count them, never propose them.
+                entry['values'] = ([{'value': o, 'label': o, 'retired': False} for o in f['options']]
+                                   + [{'value': o, 'label': o, 'retired': True}
+                                      for o in (f.get('retired_options') or []) if o not in f['options']])
+            columns.append(entry)
+        ws.extra.append({'table': table, 'meaning': f'{rt.title}. A record type this firm defined.', 'columns': columns})
+
+
+def describe(ws: Workspace) -> list[dict]:
+    """What the AI may query: table names, their meaning and columns, for this person only."""
+    out = []
+    for spec in TABLES:
+        if spec.name not in ws.tables:
+            continue
+        cols = set(ws.tables[spec.name])
+        entry = {'table': spec.name, 'meaning': spec.meaning, 'columns': []}
+        for c in spec.columns:
+            if c.name not in cols:
+                continue
+            column = {'name': c.name, 'meaning': c.meaning}
+            if c.values is not None:
+                column['values'] = [{'value': v, 'label': label} for v, label in c.values()]
+            entry['columns'].append(column)
+        if spec.facts is not None:
+            entry['facts'] = spec.facts()
+        out.append(entry)
+    return out + ws.extra
+
+
+class QueryError(ValueError):
+    pass
+
+
+def query(ws: Workspace, sql: str, *, max_rows: int = MAX_ROWS) -> dict:
+    """Run one read-only statement on the copy. Returns columns, rows and whether the answer was cut short."""
+    statement = (sql or '').strip().rstrip(';').strip()
+    if not statement or ';' in statement:
+        raise QueryError('Send one SELECT statement.')
+    if not statement.casefold().startswith(('select', 'with')):
+        raise QueryError('Only SELECT statements can be run on the workspace.')
+    deadline = time.monotonic() + QUERY_SECONDS
+
+    def stop_if_late():
+        return 1 if time.monotonic() > deadline else 0
+
+    ws.conn.set_progress_handler(stop_if_late, 10_000)
+    try:
+        cursor = ws.conn.execute(statement)
+        columns = [d[0] for d in cursor.description or ()]
+        rows = cursor.fetchmany(max_rows + 1)
+    except sqlite3.DatabaseError as error:
+        raise QueryError(f'That query could not be run: {error}') from None
+    finally:
+        ws.conn.set_progress_handler(None, 0)
+    truncated = len(rows) > max_rows
+    rows = [list(r) for r in rows[:max_rows]]
+    while rows and len(repr(rows)) > MAX_RESULT_CHARS:
+        rows.pop()
+        truncated = True
+    return {'columns': columns, 'rows': rows, 'truncated': truncated}

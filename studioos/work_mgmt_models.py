@@ -10,6 +10,20 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .db import Base
 
 
+# ---- Governed lists for these records: the ONE definition. The screens' checks (work_mgmt_routes), the AI context
+# (ontology_context) and ONTOLOGY.md read them from here.
+MILESTONE_STATUSES = ('planned', 'in_progress', 'done', 'delayed')
+DRAWING_DISCIPLINES = ('Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site', 'Other')
+# Owner decision D4 (9 Dec 2026): milestone phase is a governed list. Older milestones keep the free text they were saved with.
+MILESTONE_PHASES = ('Concept', 'Design', 'GFC', 'Execution', 'Handover', 'Other')
+DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
+RFI_KINDS = ('rfi', 'submittal')
+RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
+BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
+from .time_rules_core import LEAVE_KINDS  # noqa: E402  the one list: leave, sick, holiday, other
+LEAVE_STATUSES = ('pending', 'approved', 'rejected', 'cancelled')
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -80,7 +94,7 @@ class LeaveRequest(Base):
     __tablename__ = 'leave_requests'
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
-    kind: Mapped[str] = mapped_column(String(30), default='leave')  # leave | holiday
+    kind: Mapped[str] = mapped_column(String(30), default='leave')  # LEAVE_KINDS
     from_date: Mapped[str] = mapped_column(String(10))
     to_date: Mapped[str] = mapped_column(String(10))
     reason: Mapped[str] = mapped_column(Text, default='')

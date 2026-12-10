@@ -27,6 +27,25 @@ def is_universal(rt) -> bool:
         and rt.source_inbox_id is None
 
 
+def named_type(db: Session, name):
+    """The active universal type an AI answer names by key, title or approved alias ('work_issue', 'Work issue', 'snag').
+
+    The AI is shown these types in its prompt (ontology_context); when it answers with one, the record must be
+    drafted as that type, never parked as a new kind of record."""
+    wanted = G._norm(name) if isinstance(name, str) else ''
+    if not wanted:
+        return None
+    from .record_types import active_types
+
+    for rt in active_types(db).values():
+        if not is_universal(rt):
+            continue
+        names = [rt.key, rt.title] + list((rt.design or {}).get('aliases') or [])
+        if any(G._norm(n) == wanted for n in names if isinstance(n, str)):
+            return rt
+    return None
+
+
 def _fields(rt):
     return rt.design['runtime_fields']
 
@@ -77,6 +96,10 @@ def draft(db: Session, session, user, original, rt, msg: str):
                 evidence.pop(f['name'], None)
     data = {'type_key': rt.key, 'project_id': project_id, 'values': values}
     ticket, item = add_proposal(db, session, 'metadata_record', data, original.id, provider='rules')
+    from . import note_routes
+    repeat = note_routes.built_duplicate_flag(db, rt.key, data)      # D3: the built tables are the record
+    if repeat:
+        item.flags = list(dict.fromkeys((item.flags or []) + [repeat]))
     marks = dict(item.field_evidence or {})
     spec = G.field_map(_fields(rt))
     for name, words in evidence.items():

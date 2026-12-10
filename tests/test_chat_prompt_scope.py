@@ -38,7 +38,7 @@ def test_drafts_that_also_show_things_stay_in_the_read_only_prompt(admin):
     short = ontology_prompt(context, lambda value: value, read_only=True)
     drafts = [action for action in context['chat_actions'] if action['kind'] == 'draft']
     assert len(drafts) >= 20
-    kept = [action['key'] for action in drafts if f'"key": "{action["key"]}"' in short]
+    kept = [action['key'] for action in drafts if f'"key":"{action["key"]}"' in short]
     assert {'approvals_manager_review', 'costs_and_payments'} <= set(kept)
     assert kept == [action['key'] for action in drafts if read_only_question(action['example'])]
     assert len(kept) < len(drafts) - 10                                  # most drafts really are left out
@@ -51,7 +51,7 @@ def test_read_only_prompt_drops_only_pure_drafts(admin):
     short = ontology_prompt(context, lambda value: value, read_only=True)
     assert len(short) < len(full) - 1500                                 # a real saving, not a rounding error
     for action in context['chat_actions']:
-        marker = f'"key": "{action["key"]}"'
+        marker = f'"key":"{action["key"]}"'
         dropped = action['kind'] == 'draft' and not read_only_question(action['example'])
         assert (marker in short) == (not dropped), action['key']
         assert marker in full                                            # the default is unchanged

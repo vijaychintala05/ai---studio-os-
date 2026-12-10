@@ -150,4 +150,4 @@ def validate_site(db, user, data, source, debit, project_id):
     if data.get('vendor_id') is not None and data['vendor_id'] not in {
         ident for ident, _ in scoped_vendors(db, project_id)
     }:
-        raise ValueError('Choose a vendor already linked to this project or ask accounts to add the vendor.')
+        raise ValueError('Choose a supplier already linked to this project or ask accounts to add the supplier.')

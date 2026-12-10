@@ -11,7 +11,7 @@ vm.runInContext(`
 `, context);
 for (const [kind, route, label] of [
   ['client', '/api/sales/clients/42/statement.pdf', 'Client statement PDF'],
-  ['vendor', '/api/books/parties/42/statement.pdf', 'Vendor statement PDF'],
+  ['vendor', '/api/books/parties/42/statement.pdf', 'Supplier statement PDF'],
 ]) {
   context.filter = kind;
   const html = vm.runInContext('SENSE_CONTACTS.filter = filter; senseContactsBodyHtml()', context);

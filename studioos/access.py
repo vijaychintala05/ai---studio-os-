@@ -42,12 +42,6 @@ def filter_projects(projects: list[dict], allowed: set[int] | None) -> list[dict
     return projects if allowed is None else [p for p in projects if p['id'] in allowed]
 
 
-def project_names_for(db: Session, user) -> set[str]:
-    allowed = visible_project_ids(db, user)
-    rows = db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()
-    return {p.name.casefold() for p in rows if allowed is None or p.id in allowed}
-
-
 def task_visible(user, allowed: set[int] | None, task) -> bool:
     """Whether `user` may see `task` (handles both project tasks and personal/non-project tasks)."""
     if task is None or getattr(task, 'deleted_at', None):

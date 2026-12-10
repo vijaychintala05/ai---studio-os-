@@ -229,6 +229,14 @@ also puts the database back, keeping the current one under a new name.
 - *"files ... were edited by hand"*: someone changed a tracked file in the StudioOS folder. Put it back (`git status` shows which), then run again.
 - *"Another update seems to be running"*: delete the `.update.lock` folder only if you are sure none is.
 
+## Phone alerts (notices on the iPhone lock screen)
+One-time setup, done by you on the server (an agent never touches the settings file):
+1. Make the key: `python ops/make_vapid_key.py`. It prints one line starting `STUDIOOS_VAPID_PRIVATE_KEY=`.
+2. Paste that line into the server's settings file (the env file), keep it private like a password, and restart StudioOS. Keep the same key forever: a new key switches everyone's phone alerts off until they turn them on again.
+3. On each iPhone (iOS 16.4 or newer): open StudioOS in Safari, tap Share, then **Add to Home Screen**. Open StudioOS **from the Home Screen icon**, sign in, tap the bell at the top, then **Turn on phone alerts** and allow Notifications. A test alert should arrive within seconds.
+Phone alerts are used for Needs-action and Urgent notices. Normal notices stay in the bell list. Quiet hours (9 pm to 7 am by default) hold everything except Urgent. The alert on the lock screen shows only the notice title; the details are fetched inside the app after you sign in.
+The server must be able to reach Apple's push service (`web.push.apple.com`), Google's (`fcm.googleapis.com`) and Mozilla's (`updates.push.services.mozilla.com`).
+
 ## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
 Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
 1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).
@@ -337,6 +345,19 @@ empty in Settings uses the active model. `STUDIOOS_DAILY_USD_CAP` still applies 
 To opt in to Claude prompt caching, set `STUDIOOS_CLAUDE_PROMPT_CACHE=true` and configure both cache prices for
 each Claude model you plan to cache. StudioOS marks the fixed instructions for reuse and bills based on reported
 usage. Reservations use the highest applicable input price.
+
+### AI analyst in chat (`STUDIOOS_AGENT_CHAT`, `STUDIOOS_AGENT_DRAFTS`)
+
+Both default to `false`; the existing chat is unchanged while they are off. With `STUDIOOS_AGENT_CHAT=true`, a plain
+question (one that opens like a question and contains no change word) is answered by an agent that queries a private,
+read-only copy of only the data that person may see (`ONTOLOGY.md` section 3c). It can show tables and bar charts, and
+roles that may read Books also get the app's own Books reports for money figures. It makes up to four model requests
+per message, each metered against the daily cost cap. A failed or refused answer says "No record changed".
+With `STUDIOOS_AGENT_DRAFTS=true` as well, every message goes to the agent and it may propose one change per message
+through the same validations as the forms. The server creates one pending ticket and the chat shows it on the
+Approve card; nothing is saved until a person approves, and the two-person rule still applies.
+Both have only been exercised with scripted replies. Run a live check on a fictional environment before enabling
+them for real use. Set both to `false` to return to the existing chat.
 
 ### Chat record cards
 

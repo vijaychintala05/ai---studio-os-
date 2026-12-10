@@ -39,13 +39,13 @@ ACTIONS = (
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history.'},
     {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
-     'about': 'Drafts a supplier bill for approval from a sentence (vendor, invoice number, amounts, dates).'},
+     'about': 'Drafts a supplier bill for approval from a sentence (supplier, invoice number, amounts, dates).'},
     {'key': 'bill_payment_draft', 'label': 'Draft a bill payment', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a payment against a posted supplier bill for approval.'},
     {'key': 'capabilities', 'label': 'What can you do', 'kind': 'read', 'roles': None,
      'about': 'Lists what chat can do for the person asking, based on their role.'},
-    {'key': 'open_statement', 'label': 'Open a vendor statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
-     'about': 'Link to the statement PDF of a vendor (what is owed to them, bills and payments).'},
+    {'key': 'open_statement', 'label': 'Open a supplier statement', 'kind': 'read', 'roles': AMOUNT_ROLES,
+     'about': 'Link to the statement PDF of a supplier (what is owed to them, bills and payments).'},
     {'key': 'open_client_statement', 'label': 'Open a client statement', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the statement PDF of a client: what is owed and every invoice.'},
     {'key': 'payment_history', 'label': 'Payment history', 'kind': 'read', 'roles': FINANCE_WRITE,
@@ -83,8 +83,8 @@ ACTIONS = (
      'about': 'Drafts a new client quotation or accepts an existing quotation for approval.'},
     {'key': 'draft_sales_invoice', 'label': 'Draft a sales invoice', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a client tax invoice for approval. Nothing posts until approved.'},
-    {'key': 'draft_sales_credit_note', 'label': 'Draft a credit note or vendor credit', 'kind': 'draft', 'roles': FINANCE_WRITE,
-     'about': 'Drafts a client credit note or supplier vendor credit for approval.'},
+    {'key': 'draft_sales_credit_note', 'label': 'Draft a credit note or supplier credit', 'kind': 'draft', 'roles': FINANCE_WRITE,
+     'about': 'Drafts a client credit note or supplier supplier credit for approval.'},
     {'key': 'draft_sales_advance', 'label': 'Draft or allocate a client advance', 'kind': 'draft', 'roles': FINANCE_WRITE,
      'about': 'Drafts a client retainer/advance or allocates an existing advance against an invoice.'},
     # ---- Package 3: Purchases & banking ----
@@ -120,6 +120,8 @@ ACTIONS = (
      'about': 'Lists projects you can access, open tasks, site reports, documents, home/rhythm, and waiting items.'},
     {'key': 'project_budget_and_rates', 'label': 'Project budgets and time rates', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Views project budgets, money totals, and billable time rates.'},
+    {'key': 'purchase_and_boq_read', 'label': 'Purchase and BOQ lookups', 'kind': 'read', 'roles': FINANCE_WRITE,
+     'about': 'BOQ balance of a project, the last three rates for an item, the open orders of a supplier, and the orders not yet fully billed.'},
     {'key': 'time_and_status_propose', 'label': 'Log time or daily status', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
      'about': 'Proposes a time entry or daily status update for approval.'},
     {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
@@ -184,6 +186,7 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'ledger_reports': 'show trial balance',
     'projects_and_tasks_read': 'show my projects',
     'project_budget_and_rates': 'show project budget for Kapoor Villa',
+    'purchase_and_boq_read': 'last rates for 18mm plywood',
     'time_and_status_propose': 'log 2 hours on Kapoor Villa',
     'time_workload_read': 'check team workload',
     'timer_and_work_propose': 'start timer on task #1',
@@ -284,7 +287,7 @@ def actions_for(user) -> list[dict]:
         if a['roles'] is not None and (user is None or user.role not in a['roles']):
             continue
         entry = {'key': a['key'], 'label': a['label'], 'kind': a['kind'], 'about': a['about'], 'example': EXAMPLES.get(a['key'], '')}
-        if a['key'] in ('books_ledger_query', 'ledger_reports', 'project_budget_and_rates', 'time_workload_read'):
+        if a['key'] in ('books_ledger_query', 'ledger_reports', 'project_budget_and_rates', 'time_workload_read', 'purchase_and_boq_read'):
             entry['example'] = ''
         if a['key'] in ('books_ledger_query', 'ledger_reports'):
             from .chat_capabilities import action_fields
@@ -300,6 +303,9 @@ def actions_for(user) -> list[dict]:
             entry['fields'] = [{'name': 'project'}, {'name': 'report'}]
         if a['key'] == 'time_workload_read':
             entry['fields'] = [{'name': 'assignee'}, {'name': 'due_date'}]
+        if a['key'] == 'purchase_and_boq_read':
+            from .purchase_reads import REPORTS
+            entry['fields'] = [{'name': 'report', 'enum': list(REPORTS)}, {'name': 'project'}, {'name': 'item'}, {'name': 'supplier'}]
         if a['kind'] == 'draft' and a['key'] in _DRAFT_MODELS:
             entry['fields'] = action_fields_schema(_load_draft_model(a['key']))
         operations = schemas(a['key'], user, action_fields_schema)
@@ -462,7 +468,7 @@ def _open_statement(db, user, match) -> dict:
         return _reply(f'Here is the statement for {clients[0].name}.',
                       [_pdf_link(f'Open statement for {clients[0].name}', f'/api/sales/clients/{clients[0].id}/statement.pdf')])
     if not _may(user, 'open_statement'):
-        return _no('vendor statements')
+        return _no('supplier statements')
     return _reply(f'Here is the statement for {vendors[0].name}.',
                   [_pdf_link(f'Open statement for {vendors[0].name}', f'/api/books/parties/{vendors[0].id}/statement.pdf')])
 

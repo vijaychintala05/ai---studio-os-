@@ -56,7 +56,7 @@ def cash_warnings(db, account, vendor_id, day, amount, *, project_id=None):
             )
         total += sum(db.scalar(query) or 0 for query in (bill_cash, advance_cash, expense_cash, direct_cash))
     if total > CASH_REVIEW_LIMIT:
-        warnings.append('Cash paid exceeds ₹10,000 for this payment or vendor today. Ask accounts to check it.')
+        warnings.append('Cash paid exceeds ₹10,000 for this payment or supplier today. Ask accounts to check it.')
     return warnings
 
 def expense_source(db, account_id, actor):

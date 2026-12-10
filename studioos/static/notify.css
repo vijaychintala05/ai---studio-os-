@@ -1,0 +1,14 @@
+/* StudioOS notices: the bell in the top bar, the unread count and the notices panel. No inline styles (strict CSP). */
+.notify-wrap{position:relative;display:inline-block}
+.notify-btn{position:relative}
+.notify-badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#B3261E;color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:600}
+.notify-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:80;width:min(360px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:var(--surface,#fff);color:var(--text,#222);border:1px solid var(--border,#d8d5cf);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px}
+.notify-panel[hidden],.notify-badge[hidden]{display:none}
+.notify-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.notify-setup{border:1px solid var(--border,#d8d5cf);border-radius:8px;padding:10px;margin-bottom:10px;font-size:14px}
+.notify-setup p{margin:0 0 8px}
+.notify-item{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--border,#e6e3dd);padding:10px 4px;cursor:pointer;color:inherit;font:inherit;min-height:48px}
+.notify-item.is-unread .notify-title{font-weight:700}
+.notify-item.is-urgent .notify-title::before{content:"Urgent · ";color:#B3261E}
+.notify-body{display:block;font-size:13px;opacity:.75;margin-top:2px}
+.notify-empty{padding:16px 4px;opacity:.7;font-size:14px}
