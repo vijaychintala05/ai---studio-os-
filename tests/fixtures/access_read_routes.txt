@@ -215,6 +215,7 @@
 /api/work-mgmt/capacity
 /api/work-mgmt/drawings
 /api/work-mgmt/leave
+/api/work-mgmt/other-review
 /api/work-mgmt/milestones
 /api/work-mgmt/options
 /api/work-mgmt/rfis
