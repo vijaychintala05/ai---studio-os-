@@ -727,7 +727,7 @@ def _vs_ids(d):
 def _vs_a(d, look):
     today = _asof(d)
     party, ids = _vs_ids(d)
-    story = _statement_head(look, 'Vendor statement', today.strftime('%b %Y').upper(), 'fill', f"{party['name']}  /  As of {pretty_date(today.isoformat())}", ids)
+    story = _statement_head(look, 'Supplier statement', today.strftime('%b %Y').upper(), 'fill', f"{party['name']}  /  As of {pretty_date(today.isoformat())}", ids)
     ageing = _ageing(d)
     biggest = max([a for _, a in ageing] + [1])
     bars = Table([[P(k, look, 'Helvetica-Bold', 8.5), BarCell(a / biggest, look.colour, 120), P(num(a), look, 'Helvetica-Bold', 9, INK, 2)] for k, a in ageing],
@@ -751,7 +751,7 @@ def _vs_b(d, look):
     today = _asof(d)
     party, ids = _vs_ids(d)
     story = [columns([[BrandHeader(look, 'outline', width=CW - 190)], [_no(look, today.strftime('%b %Y').upper(), 12, 2)]], [CW - 190, 190]), gap(20),
-             _title(look, 'Vendor reconciliation', 'Helvetica-Bold', 27), P(f"{party['name']}  /  As of {pretty_date(today.isoformat())}", look, size=10.5, color=MUTED),
+             _title(look, 'Supplier reconciliation', 'Helvetica-Bold', 27), P(f"{party['name']}  /  As of {pretty_date(today.isoformat())}", look, size=10.5, color=MUTED),
              P(ids, look, size=8.5, color=MUTED), Rule(look.colour, 1.2, space=5), gap(8)]
     bills, pays = d.get('bills') or [], d.get('payments') or []
     lw, rw = 245, CW - 245 - 20

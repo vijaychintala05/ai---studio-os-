@@ -8,7 +8,7 @@ Object.assign(state, {pp: {id: null, data: null, chat: null, accounting: null, t
 const PP_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], delayed: ['Delayed', 'critical']};
 const PP_TITLES = {tasks: 'Tasks', snags: 'Snags', site: 'Site', money: 'Money & Accounting', files: 'Files', people: 'People'};
 const ppRs = p => inr(Number(p || 0) / 100);
-const ppContactRole = role => ({vendor:'Vendor', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
+const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
 function ppSelect(id) {
   Object.assign(state.pp, {id, data: null, accounting: null, chat: null, load: null});
@@ -151,7 +151,7 @@ function ppContacts(data) {
     form = `<form id="ppContactForm" class="section-gap">${fields}<div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-pp="contact-cancel">Cancel</button></div></form>`;
   }
   const add = options?.length ? '<button type="button" class="btn btn-secondary btn-sm" data-pp="contact-add" aria-label="Add project contact">Add</button>' : '';
-  return `<div class="row-actions section-gap"><div class="w-sub">Vendors &amp; consultants</div>${add}</div>` +
+  return `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
     (rows ? `<ul class="w-entries">${rows}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
 }
 

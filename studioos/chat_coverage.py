@@ -24,7 +24,7 @@ READY, LINK, LATER, NEVER, UNSUPPORTED = 'ready', 'link', 'later', 'never', 'uns
 LEGACY_INTENTS = {
     'create_project': 'Create a project',
     'create_client': 'Add a client',
-    'create_vendor': 'Add a vendor',
+    'create_vendor': 'Add a supplier',
     'create_task': 'Create a task',
     'update_task': 'Update or complete a task',
     'record_cost': 'Record a cost',

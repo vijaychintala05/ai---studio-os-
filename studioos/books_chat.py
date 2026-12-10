@@ -149,7 +149,7 @@ def set_expense_account(db, actor, data):
     if project is None or project.deleted_at or not can_access_project(db, actor, project.id):
         raise ValueError('Choose a project you can access.')
     if not any(vendor.id == data.get('vendor_id') for vendor in _visible_vendors(db, actor)):
-        raise ValueError('Choose an active vendor you can access.')
+        raise ValueError('Choose an active supplier you can access.')
     policy = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == project.company_id))
     if policy is None:
         raise ValueError('Set up the project company in Books first.')

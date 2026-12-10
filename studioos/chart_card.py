@@ -184,14 +184,14 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
     unregistered = UNREGISTERED_PAYEE.search(message)
     no_vendor = unregistered is not None
     if re.search(r'\bno vendor\b', message, re.I) and not no_vendor:
-        return {'reply_only': 'Say who was paid at the end, for example: No vendor: Fictional tea stall.'}
+        return {'reply_only': 'Say who was paid at the end, for example: No supplier: Fictional tea stall.'}
     if no_vendor and vendors:
-        return {'reply_only': 'Choose either the registered vendor or name the unregistered payee.'}
+        return {'reply_only': 'Choose either the registered supplier or name the unregistered payee.'}
     if (category is None and len(expense_accounts) != 1) or len(paying) != 1 or (len(vendors) != 1 and not no_vendor):
         if re.search(r'\bbillable\b', message, re.I):
             return {'reply_only': 'To record a billable expense with client and mark-up, use Money → Expenses → Record expense so you can choose the expense account, client, mark-up %, and paying account.'}
         if explicit:
-            return {'reply_only': 'Use Record expense in Books to choose an expense account, vendor and paying account.'}
+            return {'reply_only': 'Use Record expense in Books to choose an expense account, supplier and paying account.'}
         return None  # Pre-cutover text entries still use their existing recipe.
     data = {'date': slots.get('date') or coa.local_today().isoformat(),
             'paid_through_id': paying[0]['id'],
@@ -208,7 +208,7 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
         return {'reply_only': str(ex)}
     _, item = add_proposal(db, session, 'finance_expense', data, original.id, provider='rules')
     db.commit()
-    return {'text': 'I drafted the expense. Review the vendor, paying account and amount before approving.', 'item': item}
+    return {'text': 'I drafted the expense. Review the supplier, paying account and amount before approving.', 'item': item}
 
 
 def draft(db: Session, session, data: dict, source_message_id: int, keep=None):

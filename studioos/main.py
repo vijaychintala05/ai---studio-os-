@@ -1312,7 +1312,7 @@ def _site_expense_details(db, user, v, key):
             raise ValueError('The owner needs to set up the company in Books before site expenses can be sent. Ask them, then try again.')
         raise ValueError('Set up the company in Books first.')
     if v.vendor.strip() and not (v.vendor_id or v.suggested_vendor_name or v.no_vendor):
-        raise ValueError('Open Site expense again and choose a vendor or suggest a name.')
+        raise ValueError('Open Site expense again and choose a supplier or suggest a name.')
     data = {'site_expense': True, 'project_id': project.id, 'amount_paise': amount, 'note': v.title,
             'vendor_id': v.vendor_id, 'no_vendor': v.no_vendor, 'receipt_id': v.receipt_id,
             'personal_payment': v.personal_payment,
@@ -1731,7 +1731,7 @@ def handle_query(intent,data,db,user=None):
     if intent=='query_summary':
         a=internal_summary(db)
         return f"{a['projects']} projects; {a['open_tasks']} open tasks; {a['budget_alerts']} projects have known costs above approved budgets; total approved budgets {_fmt_inr(a['total_budget'])}; incurred costs {_fmt_inr(a['costs']['actual'])}; purchase commitments {_fmt_inr(a['costs']['commitments'])}."
-    return ('I did not recognise that request in offline mode. Try asking to create a project, client, vendor, or task, '
+    return ('I did not recognise that request in offline mode. Try asking to create a project, client, supplier, or task, '
             'show pending tasks or budgets, or use the Money and Projects screens directly.')
 
 LINKS_MARK='\nCHAT-LINKS: '

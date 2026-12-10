@@ -59,7 +59,7 @@ def require_three_links(kind, *, entity_id, party, source, account, no_vendor=Fa
             raise ValueError('Choose a transaction linked to a staff member.')
     elif party is None:
         if kind not in ('finance_expense', 'finance_staff_claim', 'typed_expense') or not no_vendor:
-            raise ValueError('Choose the vendor for this entry.')
+            raise ValueError('Choose the supplier for this entry.')
     else:
         expected = 'client' if kind in ('typed_client_invoice', 'typed_client_receipt') else 'vendor'
         if party.kind != expected:
