@@ -35,9 +35,9 @@
 
 ### Work management suite (Schema v72)
 Records and governed lists behind `/api/work-mgmt/*` (lists defined once in `studioos/work_mgmt_models.py`; the AI receives them through `studioos/ontology_context.py`):
-- **Project Milestones (`project_milestones`):** **Overlaps the `milestone` pack type — see section 6.** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`.
+- **Project Milestones (`project_milestones`):** **Overlaps the `milestone` pack type — see section 6.** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`; `milestone_phases`: `Concept`, `Design`, `GFC`, `Execution`, `Handover`, `Other` (older milestones keep the free text they were saved with).
 - **Drawing Revisions (`drawing_revisions`):**
-  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`.
+  - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`, `Other`.
   - `drawing_statuses`: `draft`, `in_review`, `revision_requested`, `approved`, `issued_gfc`.
   - When `send_for_revision` is ticked (`true`), `revision_assignee_id` is required (active user dropdown) and status transitions to `revision_requested`.
 - **RFIs & Submittals (`project_rfis`):** `rfi_kinds`: `rfi`, `submittal`; `rfi_statuses`: `open`, `answered`, `approved`, `closed`.
@@ -291,7 +291,7 @@ undocumented. Open question for the owner: `form_fields.PRIORITIES` (Low, Medium
 | Client deliverable kinds | `business_packs/client_portal.json` (`client_deliverable.kind`); `client_portal_staff.KINDS` and `document_categories.DELIVERABLE_KIND_MAP` must agree (tested) | in `record_types` |
 | Books expense categories | `finance_expense_categories` rows (per company, retire-never-delete) | `expense_categories` |
 | Issue types, severities and every other pack enum | the pack JSON in `studioos/business_packs/` | in `record_types` |
-| Milestone, drawing, RFI, BOQ and leave-request lists | `work_mgmt_models.py` | `milestone_statuses`, `drawing_disciplines`, `drawing_statuses`, `rfi_kinds`, `rfi_statuses`, `boq_units`, `leave_kinds`, `leave_statuses` |
+| Milestone, drawing, RFI, BOQ and leave-request lists | `work_mgmt_models.py` | `milestone_statuses`, `milestone_phases`, `drawing_disciplines`, `drawing_statuses`, `rfi_kinds`, `rfi_statuses`, `boq_units`, `leave_kinds`, `leave_statuses` |
 | PDF document kinds, payment-history row kinds, document statuses | `chat_actions.py` (`DOC_LABEL`, `PAYMENT_ROW_KINDS`, `DOCUMENT_STATUSES`) | `pdf_document_kinds`, `payment_history_row_kinds`, `document_statuses` |
 | Who may do what | `roles.py` | `chat_actions` (already filtered to the person's role) |
 

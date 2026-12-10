@@ -254,7 +254,7 @@ def test_leave_kinds_are_one_list_everywhere():
 def test_work_management_lists_are_defined_once_with_their_models():
     from studioos import ontology_context, work_mgmt_models, work_mgmt_routes
 
-    names = ('MILESTONE_STATUSES', 'DRAWING_DISCIPLINES', 'DRAWING_STATUSES', 'RFI_KINDS', 'RFI_STATUSES', 'BOQ_UNITS',
+    names = ('MILESTONE_STATUSES', 'MILESTONE_PHASES', 'DRAWING_DISCIPLINES', 'DRAWING_STATUSES', 'RFI_KINDS', 'RFI_STATUSES', 'BOQ_UNITS',
              'LEAVE_KINDS', 'LEAVE_STATUSES')
     for name in names:
         assert getattr(work_mgmt_routes, name) is getattr(work_mgmt_models, name)

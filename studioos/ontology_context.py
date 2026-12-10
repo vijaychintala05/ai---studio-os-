@@ -68,7 +68,7 @@ def build_ai_context(db: Session, user, allowed_projects=None) -> dict:
 
     from .chat_actions import DOC_LABEL, DOCUMENT_STATUSES, PAYMENT_ROW_KINDS, actions_for, screens_for
     from .work_mgmt_models import (
-        BOQ_UNITS, DRAWING_DISCIPLINES, DRAWING_STATUSES, LEAVE_KINDS, LEAVE_STATUSES, MILESTONE_STATUSES, RFI_KINDS,
+        BOQ_UNITS, DRAWING_DISCIPLINES, MILESTONE_PHASES, DRAWING_STATUSES, LEAVE_KINDS, LEAVE_STATUSES, MILESTONE_STATUSES, RFI_KINDS,
         RFI_STATUSES,
     )
     from . import form_fields
@@ -96,6 +96,7 @@ def build_ai_context(db: Session, user, allowed_projects=None) -> dict:
         'rfi_statuses': list(RFI_STATUSES),
         'boq_units': list(BOQ_UNITS),
         'leave_kinds': list(LEAVE_KINDS),
+        'milestone_phases': list(MILESTONE_PHASES),
         'leave_statuses': list(LEAVE_STATUSES),
     }
 
