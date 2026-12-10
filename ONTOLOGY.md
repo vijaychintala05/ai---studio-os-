@@ -317,9 +317,9 @@ must not add a further copy, and a report must say which one it counts.
 | Real-world thing | Governed record | Also stored as |
 | --- | --- | --- |
 | A site defect or snag | `work_issue` (pack: `issue_type`, `severity`, photos, reports) | `quality_issue` reference note (offline reader, free text, severity `medium` in lower case) |
-| A milestone | `project_milestones` (statuses `planned`, `in_progress`, `done`, `delayed`) | `milestone` pack type (`milestone_status` enum) |
+| A milestone | `project_milestones` — **the record** (owner decision D3; statuses `planned`, `in_progress`, `done`, `delayed`) | `milestone` pack type (`milestone_status` enum; a draft that repeats a built milestone carries a warning) |
 | Leave | `leave_requests` — **the record** (`leave`, `sick`, `holiday`, `other`) | `work_leave` (older rows only, read until cancelled) and the `leave_request` pack type |
-| Hours worked | `time_entries` | `timesheet_entry` pack type; `labour_entry` reference note |
+| Hours worked | `time_entries` — **the record** (owner decision D3) | `timesheet_entry` pack type (a draft for a day already logged carries a warning); `labour_entry` reference note |
 | A drawing revision | `drawing_revisions` | `document_revision` reference note |
 | A delivery of materials | `finance_goods_receipts` | `delivery` and `material_delivery` reference notes |
 | Money received or paid, an invoice | Books (`sales_receipts`, `sales_invoices`, `finance_supplier_payments`, ...) | `payment`, `client_receipt`, `advance_payment`, `client_invoice`, `invoice_record` reference notes |

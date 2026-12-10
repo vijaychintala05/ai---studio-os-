@@ -53,3 +53,28 @@ def books_flag(db, details):
     from .finance_helpers import resolve_project
     project = resolve_project(db, details.get('project'))
     return BOOKS_FLAG if project is not None and project.company_id is not None else None
+
+
+# Owner decision D3 (9 Dec 2026): the built tables are the record for milestones and hours. The universal pack types
+# `milestone` and `timesheet_entry` stay for firms that do not use them, "linked, not copied": a draft that repeats
+# something already in the built table carries a warning to use that one instead.
+def built_duplicate_flag(db, type_key, data):
+    """A plain warning when a draft pack record repeats a milestone or a day of time already in the built tables."""
+    from sqlalchemy import select
+    values = (data or {}).get('values') or {}
+    if type_key == 'milestone':
+        from .work_mgmt_models import ProjectMilestone
+        title = re.sub(r'\s+', ' ', str(values.get('title') or '')).strip().casefold()
+        project_id = (data or {}).get('project_id')
+        if title and len(title) >= 4 and project_id:
+            for built in db.scalars(select(ProjectMilestone.title).where(ProjectMilestone.project_id == project_id)):
+                built = re.sub(r'\s+', ' ', built or '').strip().casefold()
+                if len(built) >= 4 and (built == title or built in title or title in built):
+                    return 'A milestone with this name is already on the Work hub (Milestones). Update that one instead of adding a copy.'
+    if type_key == 'timesheet_entry':
+        from .time_models import TimeEntry
+        who, day = values.get('employee'), str(values.get('work_date') or '')[:10]
+        if type(who) is int and day and db.scalar(select(TimeEntry.id).where(
+                TimeEntry.user_id == who, TimeEntry.work_date == day).limit(1)):
+            return 'Time is already logged for this person and day in My time. Edit that entry instead of adding a copy.'
+    return None
