@@ -33,7 +33,7 @@ def test_unregistered_payee_name_is_verified_and_retained(admin):
     assert proposal.status_code == 200, proposal.text
     ticket = proposal.json()
     card = admin.get(f'/api/tickets/{ticket["ticket_id"]}').json()['items'][0]
-    assert card['display_values']['vendor_id'] == 'No vendor: Fictional tea stall'
+    assert card['display_values']['vendor_id'] == 'No supplier: Fictional tea stall'
     changed = draft(admin, 'finance_expense', {**data, 'no_vendor_name': 'Fictional different stall'})
     assert changed.status_code == 409
     entry = save(admin, ticket)

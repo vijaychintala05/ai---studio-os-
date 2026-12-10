@@ -20,7 +20,7 @@ PO_WORDS = re.compile(r'^\s*(?:please\s+)?(?:raise|create|new|make|propose|issue
 PO_NUMBER = re.compile(r'\b(?:po|purchase order)\s*(?:number|no\.?|#)\s*:?\s*([A-Za-z0-9][\w/-]*)', re.I)
 PAY_WORDS = re.compile(r'^\s*(?:please\s+)?(?:pay|paid|payment|make (?:a )?payment|record (?:a )?payment)\b', re.I)
 PAY_REFERENCE = re.compile(r'\b(?:ref(?:erence)?|utr|cheque(?:\s*(?:no|number))?)\s*(?:no\.?|number|#)?\s*:?\s*([A-Za-z0-9][\w/-]*)', re.I)
-UNREGISTERED_PAYEE = re.compile(r'(?:;\s*)?\bno vendor\s*:\s*(?P<name>[^\r\n;]+)\s*$', re.I)
+UNREGISTERED_PAYEE = re.compile(r'(?:;\s*)?\bno (?:vendor|supplier)\s*:\s*(?P<name>[^\r\n;]+)\s*$', re.I)
 
 
 # ------------------------------------------------------------------ from a sentence to drafts
@@ -183,7 +183,7 @@ def _direct_expense_chat(db, session, user, original, message, entity_id, slots,
     ).limit(2))) if vendor_name else []
     unregistered = UNREGISTERED_PAYEE.search(message)
     no_vendor = unregistered is not None
-    if re.search(r'\bno vendor\b', message, re.I) and not no_vendor:
+    if re.search(r'\bno (?:vendor|supplier)\b', message, re.I) and not no_vendor:
         return {'reply_only': 'Say who was paid at the end, for example: No supplier: Fictional tea stall.'}
     if no_vendor and vendors:
         return {'reply_only': 'Choose either the registered supplier or name the unregistered payee.'}

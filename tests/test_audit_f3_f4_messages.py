@@ -45,4 +45,4 @@ def test_expense_form_explains_a_project_with_no_vendors():
     # The form text is built in the page script; this pins the wording the engineer sees (F4).
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'app.js').read_text()
-    assert 'No vendors on this project yet. Choose "Suggest a new vendor" and type the vendor’s name.' in js
+    assert 'No suppliers on this project yet. Choose "Suggest a new supplier" and type the supplier’s name.' in js
