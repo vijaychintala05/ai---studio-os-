@@ -80,7 +80,7 @@ function wmPeopleOpts() {
 
 function wmDrawingsTab() {
   const tax = state.wm.options.taxonomy || {};
-  const discOpts = (tax.drawing_disciplines || ['Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site'])
+  const discOpts = (tax.drawing_disciplines || ['Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site', 'Other'])
     .map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rows = (state.wm.drawings || []).map(d => `
@@ -138,6 +138,9 @@ function wmDrawingsTab() {
 }
 
 function wmMilestonesTab() {
+  const tax = state.wm.options.taxonomy || {};
+  const phaseOpts = (tax.milestone_phases || ['Concept', 'Design', 'GFC', 'Execution', 'Handover', 'Other'])
+    .map(d => `<option value="${esc(d)}"${d === 'Design' ? ' selected' : ''}>${esc(d)}</option>`).join('');
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const mRows = (state.wm.milestones || []).map(m => `
     <tr>
@@ -163,7 +166,7 @@ function wmMilestonesTab() {
         <form id="wmMilestoneForm" class="form-grid">
           <div class="field"><label for="wmMsProj">Project</label><select class="form-input" id="wmMsProj" name="project_id" required>${wmProjectOpts()}</select></div>
           <div class="field"><label for="wmMsTitle">Milestone</label><input class="form-input" id="wmMsTitle" name="title" placeholder="Schematic Design Sign-off" required></div>
-          <div class="field"><label for="wmMsPhase">Phase</label><input class="form-input" id="wmMsPhase" name="phase" value="Design"></div>
+          <div class="field"><label for="wmMsPhase">Phase</label><select class="form-input" id="wmMsPhase" name="phase">${phaseOpts}</select></div>
           <div class="field"><label for="wmMsStart">Start date</label><input class="form-input" id="wmMsStart" name="start_date" type="date"></div>
           <div class="field"><label for="wmMsTarget">Target date</label><input class="form-input" id="wmMsTarget" name="target_date" type="date"></div>
           <div class="field"><button class="btn btn-primary" type="submit">Add milestone</button></div>
