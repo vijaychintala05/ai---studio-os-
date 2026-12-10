@@ -458,6 +458,7 @@
   "GET /api/work-mgmt/milestones",
   "POST /api/work-mgmt/milestones",
   "PATCH /api/work-mgmt/milestones/{milestone_id}",
+  "GET /api/work-mgmt/other-review",
   "GET /api/work-mgmt/capacity",
   "GET /api/work-mgmt/drawings",
   "POST /api/work-mgmt/drawings",
@@ -534,7 +535,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 469,
+ "route_count": 470,
  "routes": [
   {
    "dependencies": [],
@@ -5850,6 +5851,19 @@
     "GET"
    ],
    "path": "/api/work-mgmt/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "other_review_month",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/work-mgmt/other-review",
    "status_code": null
   },
   {

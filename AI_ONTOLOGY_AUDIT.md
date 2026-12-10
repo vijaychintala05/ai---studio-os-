@@ -113,7 +113,7 @@ Ordered by value; each is one branch and one pull request.
 - **R4. Use the learning loop that exists.** Corrections people make to AI-read values are stored (`ai_corrections`) and
   fed back as examples (`ai_learning.few_shot_examples`), but only on the per-type reader. Show the Admin a monthly
   "what the AI got wrong most" list from those rows, together with the chat gap counters (`chat_gaps`).
-- **R5. "Other" review screen (D6).** A monthly list of records filed under `Other`, grouped by the words used, with a
+- **R5. "Other" review screen (D6) — built as a read-only Work hub tab; the one-click category proposal is not built (the Admin adds a category through the existing approval).** A monthly list of records filed under `Other`, grouped by the words used, with a
   one-click proposal to add a category (an approval ticket). The improvement job (`improve_core`) already proposes
   schema changes and can carry it.
 - **R6. Give the reviewer agents a schedule.** `agents/data-quality.md`, `schema-reviewer.md`, `document-controller.md`

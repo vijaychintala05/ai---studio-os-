@@ -35,6 +35,7 @@
 
 ### Work management suite (Schema v72)
 Records and governed lists behind `/api/work-mgmt/*` (lists defined once in `studioos/work_mgmt_models.py`; the AI receives them through `studioos/ontology_context.py`):
+- **Other review (`studioos/other_review.py`, `GET /api/work-mgmt/other-review?month=YYYY-MM`):** read only, Manager and Admin. Lists what was filed under `Other` in a month (project type, file category, drawing discipline, milestone phase, leave kind) and groups the words used. A Manager reviews it each month; a new category is added only when the Admin approves it (owner decision D6).
 - **Project Milestones (`project_milestones`):** **Overlaps the `milestone` pack type — see section 6.** `milestone_statuses`: `planned`, `in_progress`, `done`, `delayed`; `milestone_phases`: `Concept`, `Design`, `GFC`, `Execution`, `Handover`, `Other` (older milestones keep the free text they were saved with).
 - **Drawing Revisions (`drawing_revisions`):**
   - `drawing_disciplines`: `Architecture`, `Structural`, `MEP`, `Interior`, `Landscape`, `Site`, `Other`.
@@ -192,7 +193,7 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 | Label | Routes | Meaning |
 | --- | --- | --- |
 | `ready` | 70 | Chat can do it today. |
-| `link` | 84 | Sensitive screen: chat gives a link, never a change. |
+| `link` | 85 | Sensitive screen: chat gives a link, never a change. |
 | `unsupported` | 206 | This operation is not implemented as a chat answer or proposal. |
 | `never` | 112 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
