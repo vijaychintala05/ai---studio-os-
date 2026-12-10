@@ -936,11 +936,28 @@ def post_task_comment(task_id: int, v: TaskCommentIn, user: User = Depends(curre
         raise HTTPException(400, str(e))
 
 def _task_evidence_root() -> Path:
-    return Path(os.getenv('STUDIOOS_UPLOAD_DIR', str(Path(__file__).resolve().parent.parent / 'uploads'))) / 'task_evidence'
+    base = os.getenv('STUDIOOS_UPLOAD_DIR') or os.getenv('STUDIOOS_FILES_DIR') or str(Path(__file__).resolve().parent.parent / 'uploads')
+    return Path(base) / 'task_evidence'
+
+
+def _evidence_media_type(path: Path) -> str | None:
+    if path.suffix:
+        return None
+    head = path.read_bytes()[:12]
+    if head.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if head.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+        return 'image/webp'
+    if head.startswith(b'%PDF-'):
+        return 'application/pdf'
+    return 'application/octet-stream'
 
 @app.post('/api/tasks/{task_id}/evidence-upload')
 def upload_task_evidence(task_id: int, v: TaskEvidenceUploadIn, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer', 'accounts')), db: Session = Depends(get_db)):
     import base64 as _b64
+    import hashlib as _hashlib
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
@@ -956,11 +973,12 @@ def upload_task_evidence(task_id: int, v: TaskEvidenceUploadIn, user: User = Dep
         raise HTTPException(400, 'Invalid base64 file content')
     if not content or len(content) > 10 * 1024 * 1024:
         raise HTTPException(400, 'File must be between 1 byte and 10 MB')
-    safe_stem = re.sub(r'[^A-Za-z0-9._-]', '_', Path(raw_name).stem)[:60] or 'file'
-    stored_name = f'{uuid.uuid4().hex[:10]}_{safe_stem}{ext}'
+    stored_name = _hashlib.sha256(content).hexdigest()
     dest_dir = _task_evidence_root() / str(task_id)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    (dest_dir / stored_name).write_bytes(content)
+    dest = dest_dir / stored_name
+    if not dest.exists():
+        dest.write_bytes(content)
     url = f'/api/tasks/{task_id}/evidence/{stored_name}'
     return {'name': raw_name, 'stored_name': stored_name, 'url': url, 'size_bytes': len(content)}
 
@@ -974,7 +992,8 @@ def get_task_evidence(task_id: int, filename: str, user: User = Depends(current_
     path = _task_evidence_root() / str(task_id) / filename
     if not path.is_file():
         raise HTTPException(404, 'Evidence file not found')
-    return FileResponse(path)
+    media_type = _evidence_media_type(path)
+    return FileResponse(path, media_type=media_type)
 
 @app.get('/api/tasks/{task_id}')
 def get_task_detail(task_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -1195,12 +1214,13 @@ def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depen
         drafted = _manual_draft(db, user, 'update_task', data)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    # F6: an approval of the review is the approval. If this person may approve the request, it is saved now
-    # instead of waiting for a second approval.
+    # F6: a reviewer's decision (approve or request changes) is the approval. If this person may approve the request,
+    # it is saved now instead of waiting for a second approval.
     item = db.get(ApprovalTicketItem, drafted.get('item_id')) if drafted.get('item_id') else None
-    if v.decision == 'approve' and item and can_review(db, user.role, 'update_task', item, user_id=user.id):
+    if v.decision in ('approve', 'request_changes') and item and can_review(db, user.role, 'update_task', item, user_id=user.id):
+        default_note = 'Review approved' if v.decision == 'approve' else 'Changes requested'
         try:
-            _approve_and_save(drafted['ticket_id'], ApproveSaveIn(note=(v.note or 'Review approved').strip()[:300]), user, db)
+            _approve_and_save(drafted['ticket_id'], ApproveSaveIn(note=(v.note or default_note).strip()[:300]), user, db)
             return {**drafted, 'applied': True}
         except HTTPException:
             return {**drafted, 'applied': False}

@@ -1172,7 +1172,7 @@ if(e.target.id==='agentReviewForm'){e.preventDefault();const idea=$('agentReview
 document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat(e.target.value);}});
 $('entryForm').addEventListener('submit',submitModal);
 $('closeModal').addEventListener('click',()=>$('entryDialog').close());
-$('cancelModal').addEventListener('click',()=>{const d=$('entryDialog'),t=d?.dataset.type;clearEntryDraft(t);if(t==='site')clearSiteDraft(window.localStorage,state.user?.username);d.close();});
+$('cancelModal').addEventListener('click',async ()=>{const d=$('entryDialog'),t=d?.dataset.type;if(t==='site'){const vals=Object.fromEntries(new FormData($('entryForm')).entries());const hasText=['work_done','people_on_site','materials','issues','tomorrow'].some(k=>String(vals[k]||'').trim());if(hasText&&typeof askConfirm==='function'){const ok=await askConfirm('Discard this unsent site report draft?','Discard draft');if(!ok)return;}}clearEntryDraft(t);if(t==='site')clearSiteDraft(window.localStorage,state.user?.username);d.close();});
 function invalidateMoneyCaches(){
   if(state.bk){state.bk.home=null;state.bk.billOpts=null;state.bk.journalOpts=null;state.bk.dueData=null;}
   if(state.rp){state.rp.opts=null;state.rp.data=null;}

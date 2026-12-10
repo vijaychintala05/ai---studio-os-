@@ -805,7 +805,7 @@ document.addEventListener('click', async e => {
         body.note = note.trim();
       }
       const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
-      notify(res.applied ? 'Review approved. The task is updated.' : `Decision sent for approval. Track it in Inbox under Change requests (#${res.ticket_id}).`);
+      notify(res.applied ? (decision === 'request_changes' ? 'Changes requested. The task was returned.' : 'Review approved. The task is updated.') : `Decision sent for approval. Track it in Inbox under Change requests (#${res.ticket_id}).`);
       await refresh();
     } catch (err) { notify(err.message, true); }
     return;
