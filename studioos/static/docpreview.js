@@ -1,8 +1,8 @@
 'use strict';
 /* "Details" sheet for one supplier bill or client invoice, in the style of Zoho Books: status, how much is settled,
    how many part-payments were made, the payment list, and a switch that decides whether the PDF carries that payment
-   history. Read-only: it only reads GET .../payment-history and opens the PDF in a new tab (the page's security rules
-   do not allow showing a PDF inside the page). Loaded after books.js and sales.js. */
+   history. It reads GET .../payment-history and opens the PDF in a new tab (the page's security rules do not allow showing
+   a PDF inside the page). Recording a payment or reversing an entry only drafts an approval request. Loaded after books.js and sales.js. */
 
 const DP_KINDS = {
   bill: {name: 'Bill', root: '/api/books/bills'},
@@ -23,6 +23,22 @@ function dpRowLink(kind, r) {
 
 const DP_TYPE_WORDS = {payment: 'Payment', tds: 'Tax deducted', advance: 'Advance applied', credit: 'Credit note'};
 
+/* Which history rows can be undone from the sheet, and the approval request that undoes each. A client's TDS row belongs to its
+   receipt, so it goes with the receipt. An applied advance has no undo request yet, so it has no button. */
+const DP_UNDO = {
+  invoice: {payment: {kind: 'sales_reverse_receipt', key: 'receipt_id', noun: 'receipt', also: ' Any TDS recorded with it is undone too.'},
+            credit: {kind: 'sales_reverse_credit_note', key: 'credit_note_id', noun: 'credit note', also: ''}},
+  bill: {payment: {kind: 'finance_reverse_direct_bill_payment', key: 'payment_id', noun: 'payment', also: ''},
+         credit: {kind: 'finance_reverse_vendor_credit', key: 'vendor_credit_id', noun: 'supplier credit', also: ''}},
+};
+const DP_WRITE_ROLES = ['admin', 'manager', 'accounts'];
+const dpCanWrite = () => DP_WRITE_ROLES.includes(state.user?.role);
+
+function dpUndoButton(kind, r) {
+  const undo = !r.reversed && dpCanWrite() && DP_UNDO[kind]?.[r.kind];
+  return undo ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-undo="${esc(r.kind)}" data-id="${Number(r.id)}" data-ref="${esc(r.reference || '')}">Reverse</button>` : '';
+}
+
 function dpPartWords(h) {
   const n = Number(h.part_payment_count || 0);
   if (n) return `${n} part-payment${n === 1 ? '' : 's'}, balance still due`;
@@ -35,7 +51,7 @@ function dpRows(h, kind) {
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th class="num">Amount</th><th>Document</th></tr></thead><tbody>` +
     h.rows.map(r => `<tr${r.reversed ? ' class="dp-reversed"' : ''}><td>${esc(r.date || '-')}</td><td>${esc(r.reference || '-')}</td>` +
       `<td>${esc(r.method || DP_TYPE_WORDS[r.kind] || '')}${r.reversed ? ' ' + pill('Reversed', 'warn') : ''}</td>` +
-      `<td class="num">${esc(dpRs(r.amount_paise))}</td><td>${dpRowLink(kind, r)}</td></tr>`).join('') + '</tbody></table></div>' +
+      `<td class="num">${esc(dpRs(r.amount_paise))}</td><td>${[dpRowLink(kind, r), dpUndoButton(kind, r)].filter(Boolean).join(' ')}</td></tr>`).join('') + '</tbody></table></div>' +
     (h.reversed_count ? '<p class="muted">Reversed entries stay on the record and are not counted in the totals.</p>' : '');
 }
 
@@ -47,8 +63,9 @@ function dpPaint(root, ctx) {
     `<progress class="dp-progress" max="${Number(h.total_paise) || 1}" value="${Number(h.settled_paise) || 0}" aria-label="Amount settled"></progress>` +
     `<dl class="dp-facts"><div><dt>Total</dt><dd>${esc(dpRs(h.total_paise))}</dd></div><div><dt>Settled</dt><dd>${esc(dpRs(h.settled_paise))}</dd></div>` +
     `<div><dt>Still owed</dt><dd>${esc(dpRs(h.owed_paise))}</dd></div></dl>` +
+    `<h3 class="w-sub">Payments and credits</h3>` + dpRows(h, ctx.kind) +
     `<label class="dp-switch"><input type="checkbox" role="switch" data-dp-toggle${on ? ' checked' : ''}><span class="dp-track" aria-hidden="true"></span>` +
-    `<span>Show payment history on the PDF</span></label>` + (on ? dpRows(h, ctx.kind) : '');
+    `<span>Show payment history on the PDF</span></label>`;
   root.querySelector('[data-dp-status]').textContent = `${dpPartWords(h)}. Still owed ${dpRs(h.owed_paise)}. Payment history on the PDF is ${on ? 'on' : 'off'}.`;
   const link = root.querySelector('[data-dp-pdf]');
   link.href = `${dpBase(ctx.kind, ctx.id)}/pdf?payments=${on ? 'true' : 'false'}`;
@@ -75,8 +92,13 @@ function dpPaintActions(root, ctx) {
       `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.</p>` +
       `<div><button type="submit" class="btn btn-primary btn-sm">Send for approval</button></div></form></details>`
     : '';
-  const canReverse = !isBill && Number(h.settled_paise || 0) === 0 && ['admin', 'manager', 'accounts'].includes(state.user?.role);
-  const reverseBtn = canReverse ? `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-dp-reverse-invoice>Reverse invoice</button></div>` : '';
+  const canReverse = Number(h.settled_paise || 0) === 0 && dpCanWrite();
+  const reverseBtn = canReverse
+    ? `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-dp-reverse-invoice>${isBill ? 'Reverse bill' : 'Reverse invoice'}</button></div>`
+    : dpCanWrite() && Number(h.settled_paise || 0) > 0
+      ? `<p class="muted section-gap">To reverse this ${isBill ? 'bill' : 'invoice'}, first reverse the payments and credits on it above.` +
+        ((h.rows || []).some(r => r.kind === 'advance' && !r.reversed) ? ' An applied advance has no reverse button yet; ask an admin to undo it from its approval.' : '') + '</p>'
+      : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the supplier' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +
       `<p class="muted">Opens your own WhatsApp or email with the message filled in. Nothing is sent until you press send there; attach the PDF yourself.</p></div>` : '') + pay + reverseBtn;
@@ -102,6 +124,26 @@ async function dpSubmitPay(form) {
   notify(`Payment sent for approval (change request #${ticket}).`);
   if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(ticket, 'Payment ready');
   refresh();
+}
+
+/* Ask why, then send a reversal for approval. Nothing changes in the books until someone approves it. */
+function dpAskReversal(button, question, kind, data, evidence, label) {
+  return askText(question, '', 'Draft reversal').then(async reason => {
+    if (!reason || !String(reason).trim()) return;
+    button.disabled = true;
+    try {
+      const res = await api('/api/universal/proposals', {
+        method: 'POST', body: JSON.stringify({kind, evidence, data: {...data, reason: String(reason).trim()}}),
+      });
+      dpClose();
+      notify(`${label} #${res.ticket_id} sent for approval.`);
+      if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, `${label} ready`);
+      refresh();
+    } catch (err) {
+      notify(err.message, true);
+      button.disabled = false;
+    }
+  });
 }
 
 /* "Copy as new draft": opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until the
@@ -167,30 +209,23 @@ async function dpOpen(opener) {
 document.addEventListener('click', e => {
   const revBtn = e.target.closest('[data-dp-reverse-invoice]');
   const revRoot = revBtn && revBtn.closest('#dpSheet');
-  if (revRoot && revRoot.dpCtx && revRoot.dpCtx.kind === 'invoice') {
-    const invId = revRoot.dpCtx.id;
-    askText('Why reverse this invoice? Reversing drafts an approval request. The original invoice stays in the ledger history.', '', 'Draft reversal')
-      .then(async reason => {
-        if (!reason || !String(reason).trim()) return;
-        revBtn.disabled = true;
-        try {
-          const res = await api('/api/universal/proposals', {
-            method: 'POST',
-            body: JSON.stringify({
-              kind: 'sales_reverse_invoice',
-              evidence: 'Reverse client invoice from invoice details',
-              data: {invoice_id: Number(invId), reason: String(reason).trim()},
-            }),
-          });
-          dpClose();
-          notify(`Invoice reversal #${res.ticket_id} sent for approval.`);
-          if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Invoice reversal ready');
-          refresh();
-        } catch (err) {
-          notify(err.message, true);
-          revBtn.disabled = false;
-        }
-      });
+  if (revRoot && revRoot.dpCtx) {
+    const isBill = revRoot.dpCtx.kind === 'bill';
+    const noun = isBill ? 'bill' : 'invoice';
+    dpAskReversal(revBtn, `Why reverse this ${noun}? Reversing drafts an approval request. The original ${noun} stays in the ledger history.`,
+      isBill ? 'finance_reverse_direct_bill' : 'sales_reverse_invoice', isBill ? {bill_id: revRoot.dpCtx.id} : {invoice_id: revRoot.dpCtx.id},
+      `Reverse supplier ${noun} from ${noun} details`, isBill ? 'Bill reversal' : 'Invoice reversal');
+    return;
+  }
+  const undoBtn = e.target.closest('[data-dp-undo]');
+  const undoRoot = undoBtn && undoBtn.closest('#dpSheet');
+  const undo = undoRoot && undoRoot.dpCtx && DP_UNDO[undoRoot.dpCtx.kind]?.[undoBtn.dataset.dpUndo];
+  if (undo) {
+    const ref = undoBtn.dataset.ref ? ` ${undoBtn.dataset.ref}` : '';
+    const owedAgain = undoRoot.dpCtx.kind === 'bill' ? 'the supplier is owed this amount again' : 'the client owes this amount again';
+    dpAskReversal(undoBtn, `Why reverse ${undo.noun}${ref}? This drafts an approval request. Once approved, ${owedAgain}; the original entry and its reversal stay in the ledger history.${undo.also}`,
+      undo.kind, {[undo.key]: Number(undoBtn.dataset.id)}, `Reverse ${undo.noun} from ${undoRoot.dpCtx.kind} details`,
+      `${undo.noun[0].toUpperCase()}${undo.noun.slice(1)} reversal`);
     return;
   }
   const copyNew = e.target.closest('[data-dp-copy-new]');
