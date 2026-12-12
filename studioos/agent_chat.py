@@ -62,7 +62,8 @@ def _client_names(db, user) -> list[str]:
     from .db import Party
     from sqlalchemy import select
     ids = visible_party_ids(db, user)
-    rows = db.scalars(select(Party).where(Party.kind.in_(('client', 'customer', 'both')))).all()
+    from .project_links import CLIENT_KINDS
+    rows = db.scalars(select(Party).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None))).all()
     return [p.name for p in rows if ids is None or p.id in ids]
 
 

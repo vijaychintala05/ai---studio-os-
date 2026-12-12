@@ -224,3 +224,45 @@ def test_a_billable_expense_follows_the_projects_client(admin):
     data.update(billable=True, customer_id=other)
     r = write(admin, 'post', '/api/universal/proposals', {'kind': 'finance_expense', 'data': data, 'evidence': 'Fictional'})
     assert r.status_code in (400, 422) and 'Fictional First Client' in r.text, r.text
+
+
+# A3, A4, H1 --------------------------------------------------------------------------------------------------
+def test_renaming_a_client_renames_it_on_every_screen(admin):
+    entity, _, _ = _setup_with_chart(admin)
+    pid = _new_project(admin, 'Fictional Rename Project', client='Kapoor Household Trust', company_id=entity, budget='')
+    with SessionLocal() as db:
+        cid = db.get(Project, pid).client_id
+    assert cid is not None
+    ok(admin, propose(admin, 'update_client', {'id': cid, 'name': 'Kapoor Renamed Trust', 'phone': '9876543210'})['ticket_id'])
+    with SessionLocal() as db:
+        project = db.get(Project, pid)
+        assert (project.client, project.client_phone) == ('Kapoor Renamed Trust', '9876543210')
+    assert project_row(admin, pid)['client'] == 'Kapoor Renamed Trust'
+    assert next(b for b in admin.get('/api/budgets').json() if b['id'] == pid)['client'] == 'Kapoor Renamed Trust'
+    found = admin.get('/api/search?q=Renamed').json()['groups']['projects']
+    assert [row['id'] for row in found] == [pid]
+
+
+def test_typing_a_client_on_an_existing_project_links_a_contact(admin):
+    entity, _, _ = _setup_with_chart(admin)
+    cid, _ = books_client(admin, 'Fictional Typed Client')
+    pid = _new_project(admin, 'Fictional Typed Project', company_id=entity, budget='')
+    ok(admin, propose(admin, 'update_project', {'id': pid, 'client': 'Fictional Typed Client'})['ticket_id'])
+    assert project_row(admin, pid)['client_id'] == cid
+    pid2 = _new_project(admin, 'Fictional Typed Project Two', company_id=entity, budget='')
+    ok(admin, propose(admin, 'update_project', {'id': pid2, 'client': 'Brand New Owners'})['ticket_id'])
+    with SessionLocal() as db:
+        party = db.get(Party, db.get(Project, pid2).client_id)
+        assert party is not None and party.name == 'Brand New Owners' and party.kind == 'client'
+
+
+# A8, I2 ------------------------------------------------------------------------------------------------------
+def test_the_client_kinds_are_written_once():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / 'studioos'
+    retyped = re.compile(r"'client',\s*'customer'|\bkind\s*[!=]=\s*'client'")
+    found = [f'{path.name}:{n}' for path in root.glob('*.py') if path.name != 'project_links.py'
+             for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1) if retyped.search(line)]
+    assert not found, 'Import CLIENT_KINDS from project_links instead: ' + ', '.join(found)

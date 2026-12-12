@@ -468,7 +468,9 @@ def _extract(message, projects, provider, context=None, parties=None, costs=None
 
     clients = [p.get('client') for p in projects]
     clients.extend(p.get('client') for p in (records or {}).get('projects', []))
-    clients.extend(p.get('name') for p in (parties or []) if p.get('kind') in ('client', 'customer', 'both'))
+    from .project_links import CLIENT_KINDS
+
+    clients.extend(p.get('name') for p in (parties or []) if p.get('kind') in CLIENT_KINDS)
     clients.extend(contact['name'] for project in projects for contact in project.get('contacts', [])
                    if contact['role'] == 'co-client')
     masker = Masker(clients)

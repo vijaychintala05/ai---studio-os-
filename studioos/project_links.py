@@ -8,7 +8,9 @@ from .db import (
 )
 
 
+# Which contact kinds count as a client or a supplier. The one list (BOOKS_PROJECTS_GAPS A8): import it, never retype it.
 CLIENT_KINDS = ('client', 'customer', 'both')
+VENDOR_KINDS = ('vendor', 'both')
 
 
 def company_options(db):
@@ -60,7 +62,7 @@ def validate_project_links(db, data, project=None):
     elif project and project.client_id and 'client_id' not in data and 'client' in data:
         if data['client'] != project.client:
             raise ValueError('Choose the new client from your contacts.')
-    elif project is None and 'client_id' not in data and data.get('client'):
+    elif (project is None or project.client_id is None) and 'client_id' not in data and data.get('client'):
         if len(matching_clients(db, data['client'])) > 1:
             raise ValueError('More than one client has this name. Choose a client from your contacts.')
 
