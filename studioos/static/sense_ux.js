@@ -219,6 +219,17 @@ async function senseOpenAction(actionId) {
     }
     return;
   }
+  if (actionId === 'paid') {
+    openSenseDrawer('Payments made', 'Every payment to a supplier, newest first. Search by supplier, bill or reference.', '<div class="loading">Loading payments…</div>', '', 'paid');
+    try {
+      const d = await api('/api/books/payments-made');
+      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'paid') $('senseDrawerBody').innerHTML = bkPaymentsMadeHtml(d);
+    } catch (err) {
+      notify(err.message, true);
+      closeSenseDrawer();
+    }
+    return;
+  }
   if (actionId === 'entries') {
     openSenseDrawer('Past journals & money moves', 'Posted manual journals and transfers. Reverse a wrong one; both entries stay in the ledger.', '<div class="loading">Loading entries…</div>', '', 'entries');
     try {
