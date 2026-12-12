@@ -141,7 +141,8 @@ def apply_controls(db: Session, item, actor: str) -> dict:
 def next_project_code(db: Session, prefix: str | None = None) -> tuple[str, str]:
     """Generate the next sequential project code (e.g. PRJ-2026-001) and matching cost centre."""
     pref = (prefix or get_controls(db).get('project_code_prefix') or 'PRJ').strip().upper()
-    year = dt.date.today().year
+    from . import chart_of_accounts
+    year = chart_of_accounts.local_today().year   # the firm's year, not the server's UTC year
     count = int(db.scalar(select(func.count(Project.id))) or 0) + 1
     while True:
         code = f'{pref}-{year}-{count:03d}'
