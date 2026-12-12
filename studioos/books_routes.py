@@ -20,7 +20,7 @@ from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
-                 FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment, GLAccount,
+                 FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
                  FinancePurchaseOrder, FinanceReversal, FinanceSupplierAdvance, FinanceSupplierBill,
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
                  GLJournal, GLLine, Party, Project, RegisteredBank, User)
@@ -128,7 +128,18 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         FinanceDirectBillPayment.bill_id == FinanceDirectBill.id,
         ~_reversed(FinanceDirectBillPayment.journal_id),
     ).scalar_subquery()
-    dstmt = select(FinanceDirectBill, GLJournal.posted_at, dpaid, _reversed(FinanceDirectBill.journal_id)).join(
+    # Supplier credits tied to the bill and advances or credits applied to it settle it too, exactly as
+    # direct_bill_outstanding counts them (the payment and allocation checks use that function).
+    dcredit = select(func.coalesce(func.sum(FinanceVendorCredit.total_paise), 0)).where(
+        FinanceVendorCredit.bill_id == FinanceDirectBill.id, FinanceVendorCredit.journal_id.is_not(None),
+        ~_reversed(FinanceVendorCredit.journal_id),
+    ).scalar_subquery()
+    dalloc = select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
+        FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id,
+        or_(FinanceDirectBillAllocation.journal_id.is_(None), ~_reversed(FinanceDirectBillAllocation.journal_id)),
+    ).scalar_subquery()
+    dstmt = select(FinanceDirectBill, GLJournal.posted_at, dpaid, dcredit + dalloc,
+                   _reversed(FinanceDirectBill.journal_id)).join(
         GLJournal, GLJournal.id == FinanceDirectBill.journal_id
     ).where(GLJournal.status == 'posted').order_by(FinanceDirectBill.id)
     if entity_id is not None:
@@ -141,8 +152,8 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
             or_(FinanceDirectBillLine.project_id.is_(None), FinanceDirectBillLine.project_id.not_in(allowed_projects)),
         ).exists()
         dstmt = dstmt.where(~hidden_line)
-    for b, posted_at, paid_paise, reversed_bill in db.execute(dstmt):
-        owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise))
+    for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
+        owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
         age = max(0, (today - posted_at.date()).days) if posted_at else 0
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number,
@@ -265,7 +276,11 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                 'direct_bill_payment' if isinstance(p, FinanceDirectBillPayment) else 'supplier_payment')
                for p, _, matched in payment_rows]
         payment_receipts = for_records(db, [(kind, payment.id) for payment, _, _, kind in pay])
-        # Unallocated supplier advances (bank + cash, M2-4).
+        # Unallocated supplier advances (bank + cash, M2-4). Part of an advance may be applied to a direct bill.
+        def _direct_bill_use(source_kind, source_id):
+            return int(db.scalar(select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
+                FinanceDirectBillAllocation.source_kind == source_kind,
+                FinanceDirectBillAllocation.source_id == source_id)) or 0)
         unallocated = []
         for adv in db.scalars(select(FinanceSupplierAdvance).where(
                 FinanceSupplierAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierAdvance.journal_id))):
@@ -273,6 +288,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                 continue
             used = int(db.scalar(select(func.coalesce(func.sum(FinanceAdvanceAllocation.amount_paise), 0)).where(
                 FinanceAdvanceAllocation.advance_id == adv.id, ~_reversed(FinanceAdvanceAllocation.journal_id))) or 0)
+            used += _direct_bill_use('advance', adv.id)
             if adv.amount_paise > used:
                 unallocated.append({'id': adv.id, 'kind': 'bank', 'reference': adv.payment_reference,
                                     'payment_date': adv.payment_date, 'remaining_paise': adv.amount_paise - used})
@@ -282,6 +298,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                 continue
             used = int(db.scalar(select(func.coalesce(func.sum(FinanceCashAdvanceAllocation.amount_paise), 0)).where(
                 FinanceCashAdvanceAllocation.advance_id == cadv.id, ~_reversed(FinanceCashAdvanceAllocation.journal_id))) or 0)
+            used += _direct_bill_use('cash_advance', cadv.id)
             if cadv.amount_paise > used:
                 unallocated.append({'id': cadv.id, 'kind': 'cash', 'reference': cadv.payment_reference,
                                     'payment_date': cadv.payment_date, 'remaining_paise': cadv.amount_paise - used})
