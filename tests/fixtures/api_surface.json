@@ -208,6 +208,7 @@
   "GET /api/books/journal-options",
   "POST /api/books/transfers",
   "POST /api/books/manual-journals",
+  "GET /api/books/journals-and-transfers",
   "GET /api/books/parties/{party_id}/statement.pdf",
   "GET /api/books/bank-feed/{bank_id}",
   "POST /api/books/bank-feed/{bank_id}/import-csv",
@@ -548,7 +549,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 481,
+ "route_count": 483,
  "routes": [
   {
    "dependencies": [],
@@ -1255,6 +1256,19 @@
     "GET"
    ],
    "path": "/api/books/journal-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "journals_and_transfers",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/journals-and-transfers",
    "status_code": null
   },
   {

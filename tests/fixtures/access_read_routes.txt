@@ -23,6 +23,7 @@
 /api/books/bills/{bill_id}/pdf
 /api/books/home
 /api/books/journal-options
+/api/books/journals-and-transfers
 /api/books/month-end
 /api/books/parties/{party_id}
 /api/books/parties/{party_id}/statement.pdf

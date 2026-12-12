@@ -661,6 +661,47 @@ def create_manual_journal_draft(v: ManualJournalIn, user: User = Depends(permit(
         raise HTTPException(422, str(exc))
 
 
+@router.get('/journals-and-transfers')
+def journals_and_transfers(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Posted manual journals and money moves, newest first, so a wrong one can be reversed from Books."""
+    from .db import FinanceManualJournal, FinanceTransfer
+    allowed = visible_project_ids(db, user)
+    names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    accounts = {a.id: f'{a.code} {a.name}' for a in db.scalars(select(GLAccount))}
+    reversed_ids = set(db.scalars(select(FinanceReversal.original_journal_id)))
+    matched_ids = set(db.scalars(select(FinanceBankReconciliation.journal_id).where(_matched(FinanceBankReconciliation.journal_id))))
+
+    def hidden(journal_id):
+        if allowed is None:
+            return False
+        projects = set(db.scalars(select(GLLine.project_id).where(GLLine.journal_id == journal_id, GLLine.project_id.is_not(None))))
+        return bool(projects - allowed)
+
+    def flags(journal_id):
+        rev, matched = journal_id in reversed_ids, journal_id in matched_ids
+        return {'reversed': rev, 'bank_matched': matched, 'can_reverse': not rev and not matched}
+
+    journals = []
+    for mj in db.scalars(select(FinanceManualJournal).where(FinanceManualJournal.journal_id.is_not(None))
+                         .order_by(FinanceManualJournal.entry_date.desc(), FinanceManualJournal.id.desc()).limit(200)):
+        if hidden(mj.journal_id):
+            continue
+        journals.append({'id': mj.id, 'entity_id': mj.entity_id, 'company': names.get(mj.entity_id, ''),
+                         'entry_date': mj.entry_date, 'reference': mj.reference or '',
+                         'narration': mj.narration or '', 'total_paise': mj.total_paise, 'journal_id': mj.journal_id,
+                         'ticket_id': mj.ticket_id, **flags(mj.journal_id)})
+    transfers = []
+    for tr in db.scalars(select(FinanceTransfer).where(FinanceTransfer.journal_id.is_not(None))
+                         .order_by(FinanceTransfer.transfer_date.desc(), FinanceTransfer.id.desc()).limit(200)):
+        transfers.append({'id': tr.id, 'entity_id': tr.entity_id, 'company': names.get(tr.entity_id, ''),
+                          'transfer_date': tr.transfer_date,
+                          'reference': tr.reference or '', 'note': tr.note or '',
+                          'from_account': accounts.get(tr.from_account_id, ''), 'to_account': accounts.get(tr.to_account_id, ''),
+                          'amount_paise': tr.amount_paise, 'journal_id': tr.journal_id, 'ticket_id': tr.ticket_id,
+                          **flags(tr.journal_id)})
+    return {'manual_journals': journals, 'transfers': transfers}
+
+
 @router.get('/parties/{party_id}/statement.pdf')
 def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""
