@@ -185,6 +185,13 @@
   "POST /api/notifications/push/subscribe",
   "POST /api/notifications/push/unsubscribe",
   "POST /api/notifications/push/test",
+  "GET /api/notifications/email",
+  "PUT /api/notifications/email",
+  "POST /api/notifications/email/test",
+  "GET /api/notifications/calendar",
+  "POST /api/notifications/calendar/link",
+  "DELETE /api/notifications/calendar",
+  "GET /cal/{token}.ics",
   "GET /api/budgets/project/{project_id}",
   "GET /api/budgets/project/{project_id}/money",
   "POST /api/budgets/propose",
@@ -504,6 +511,7 @@
   "GET /api/auth/setup",
   "GET /api/intake/whatsapp",
   "GET /api/settings",
+  "GET /cal/{token}.ics",
   "GET /health",
   "GET /health/ready",
   "GET /manifest.webmanifest",
@@ -538,7 +546,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 473,
+ "route_count": 480,
  "routes": [
   {
    "dependencies": [],
@@ -3122,6 +3130,77 @@
     "POST"
    ],
    "path": "/api/new-types/{inbox_id}/workflow/evaluate",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "calendar_off",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/notifications/calendar",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "calendar_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/calendar",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "calendar_new_link",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/calendar/link",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "email_status",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/notifications/email",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "email_choose",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/notifications/email",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "email_test",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/notifications/email/test",
    "status_code": null
   },
   {
@@ -6081,6 +6160,17 @@
     "GET"
    ],
    "path": "/api/work/workflows/{key}/available",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "get_db"
+   ],
+   "handler": "calendar_ics",
+   "methods": [
+    "GET"
+   ],
+   "path": "/cal/{token}.ics",
    "status_code": null
   },
   {

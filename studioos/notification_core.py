@@ -70,6 +70,12 @@ def channel_for(urgency: str, push_ready: bool) -> str:
     return 'inbox'
 
 
+def has_amount(text: str) -> bool:
+    """True when the text looks like it holds money or a long number (the same test the lock-screen title rule uses).
+    Email and calendar text for people who may not see amounts is checked with this before it leaves StudioOS."""
+    return bool(_MONEY_PATTERN.search(text or ''))
+
+
 def lock_screen_title_problems(title: str) -> list[str]:
     """Plain-English reasons a title cannot be used on a lock screen. An empty list means the title is fine."""
     text = (title or '').strip()

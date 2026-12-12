@@ -414,6 +414,13 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     except Exception:
         import logging
         logging.getLogger('studioos.scheduler').exception('StudioOS phone alerts failed')
+    try:   # email notices for people who chose them (held ones go out when quiet hours end)
+        from . import email_notices
+        with SessionLocal() as db:
+            email_notices.deliver_due(db)
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').exception('StudioOS email notices failed')
     return done
 
 
