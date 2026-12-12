@@ -503,15 +503,46 @@ function bkExpensesHtml(d) {
   const rows = d?.expenses || [];
   if (!rows.length) return '<p class="muted">No expenses recorded yet.</p>';
   const canWrite = BK_WRITE_ROLES.includes(state.user?.role);
+  const manyCompanies = new Set(rows.map(x => x.company || '')).size > 1;
+  const billing = {unbilled: '<span class="tag warn">To bill the client</span>', invoiced: '<span class="tag good">Billed to the client</span>'};
   const body = rows.map(x => {
     const ref = `${x.vendor || x.note || 'expense'} on ${x.date}`;
     const btn = (act, label) => `<button type="button" class="btn btn-secondary btn-sm" data-bk-expense-action="${act}" data-id="${Number(x.id)}" data-paise="${Number(x.amount_paise)}" data-ref="${esc(ref)}">${label}</button>`;
     const actions = !canWrite ? '' : x.can_reverse ? `<div class="money-row-actions">${btn('amount', 'Change amount')}${btn('reverse', 'Reverse')}</div>`
       : `<span class="muted">${esc(x.blocked_reason)}</span>`;
-    const sub = [x.note, x.project, x.category].filter(Boolean).map(esc).join(' · ');
-    return `<tr><td>${esc(x.date)}</td><td>${esc(x.vendor || '—')}<div class="muted">${sub}</div></td><td>${esc(x.paid_through)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
+    const sub = [x.note, x.project, x.category, x.reference_number ? `Ref ${x.reference_number}` : '', manyCompanies ? x.company : '']
+      .filter(Boolean).map(esc).join(' · ');
+    const tags = (billing[x.billing] || '') + (x.staff_claim ? ' <span class="tag">Staff claim</span>' : '');
+    const find = [x.date, x.vendor, x.note, x.project, x.category, x.reference_number, x.company, x.paid_through]
+      .filter(Boolean).join(' ').toLowerCase();
+    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td>${esc(x.date)}</td><td>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</td>` +
+      `<td>${esc(x.paid_through)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
   }).join('');
-  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+  const total = rows.reduce((sum, x) => sum + Number(x.amount_paise || 0), 0);
+  // The list holds the latest 200; say so rather than let an older expense look missing.
+  const more = d.truncated ? `<p class="muted">Showing the latest ${rows.length} expenses. Older ones are in the reports.</p>` : '';
+  return `<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
+    `<input type="search" id="bkExpSearch" class="form-input" data-bk-exp-search autocomplete="off">` +
+    `<p class="muted" data-bk-exp-summary aria-live="polite">${rows.length} expense${rows.length === 1 ? '' : 's'} · Total ${esc(bkRs(total))}</p>` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
+    `<p class="muted" data-bk-exp-none hidden>No expenses match.</p>${more}</div>`;
+}
+
+/* Show only the expenses whose words match the search, and total what is shown. Rows are hidden, not redrawn, so the
+   search box keeps its focus while typing. */
+function bkFilterExpenses(root) {
+  if (!root) return;
+  const words = (root.querySelector('[data-bk-exp-search]')?.value || '').trim().toLowerCase();
+  let shown = 0, total = 0;
+  root.querySelectorAll('[data-bk-exp-row]').forEach(tr => {
+    const ok = !words || String(tr.dataset.find || '').includes(words);
+    tr.hidden = !ok;
+    if (ok) { shown += 1; total += Number(tr.dataset.paise || 0); }
+  });
+  const summary = root.querySelector('[data-bk-exp-summary]');
+  if (summary) summary.textContent = `${shown} expense${shown === 1 ? '' : 's'} · Total ${bkRs(total)}`;
+  const none = root.querySelector('[data-bk-exp-none]');
+  if (none) none.hidden = shown > 0;
 }
 
 function bkProposeExpenseChange(kind, data) {
@@ -1031,6 +1062,7 @@ document.addEventListener('input', e => {
   if (jrForm && e.target.name === 'jr_amount') { bkUpdateJournalBalance(jrForm); return; }
   const payForm = e.target.closest('#bkPaySelectedForm');
   if (payForm && e.target.name && e.target.name.startsWith('due_amt_')) { bkUpdateDueSummary(payForm); return; }
+  if (e.target.matches?.('[data-bk-exp-search]')) { bkFilterExpenses(e.target.closest('[data-bk-exp-list]')); return; }
   const form = e.target.closest('#bkBillForm');
   if (!form) return;
   if (e.target.name === 'line_amount' || e.target.name === 'tds_amount') bkUpdateBillTotal(form);

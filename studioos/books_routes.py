@@ -733,6 +733,9 @@ def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Sess
     return {'manual_journals': journals, 'transfers': transfers}
 
 
+EXPENSES_LIST_LIMIT = 200
+
+
 @router.get('/expenses')
 def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
@@ -742,12 +745,14 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
     from .accounting_kernel import _reconciled
     allowed = visible_project_ids(db, user)
     query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
-             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(200))
+             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(EXPENSES_LIST_LIMIT + 1))
     if entity_id is not None:
         query = query.where(FinanceExpense.entity_id == entity_id)
     if allowed is not None:
         query = query.where(FinanceExpense.project_id.in_(allowed))
     rows = list(db.scalars(query))
+    truncated = len(rows) > EXPENSES_LIST_LIMIT
+    rows = rows[:EXPENSES_LIST_LIMIT]
     names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
     accounts = {a.id: (f'{a.code} {a.name}', a.kind) for a in db.scalars(select(GLAccount))}
     categories = {c.id: c.name for c in db.scalars(select(FinanceExpenseCategory))}
@@ -773,7 +778,7 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
                     'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
                     'reference_number': r.reference_number or '', 'billing': billing,
                     'can_reverse': not blocked, 'blocked_reason': blocked})
-    return {'expenses': out}
+    return {'expenses': out, 'truncated': truncated}
 
 
 @router.get('/parties/{party_id}/statement.pdf')
