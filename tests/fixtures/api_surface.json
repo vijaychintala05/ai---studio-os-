@@ -554,7 +554,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 486,
+ "route_count": 487,
  "routes": [
   {
    "dependencies": [],
