@@ -329,6 +329,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         for row in rows:
             bill = {key: row[key] for key in ('id', 'invoice_number', 'amount_paise', 'paid_paise',
                                              'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
+            # Purchase-order bills and direct bills are numbered separately; the page needs to know which this is.
+            bill['direct_bill'] = bool(row.get('direct_bill'))
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)
