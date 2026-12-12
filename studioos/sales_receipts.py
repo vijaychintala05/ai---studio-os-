@@ -322,12 +322,25 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
             'id': adv.id, 'reference': adv.reference, 'receipt_date': adv.receipt_date,
             'amount_paise': adv.amount_paise, 'remaining_paise': rem,
         })
+    # A posted credit note not tied to an invoice credits the client's receivable straight away, so it lowers what
+    # the client owes even though no single invoice shows it.
+    cn_stmt = (select(SalesCreditNote).where(SalesCreditNote.client_id == client_id, SalesCreditNote.invoice_id.is_(None),
+                                             SalesCreditNote.journal_id.is_not(None), ~_reversed_subq(SalesCreditNote.journal_id))
+               .order_by(SalesCreditNote.id))
+    if entity_id is not None:
+        cn_stmt = cn_stmt.where(SalesCreditNote.entity_id == entity_id)
+    credit_notes = [{'id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
+                     'total_paise': cn.total_paise, 'reason': cn.reason} for cn in db.scalars(cn_stmt)]
+    unapplied_credit = sum(cn['total_paise'] for cn in credit_notes)
     return {
         'client': {'id': client.id, 'name': client.name, 'gstin': client.gstin},
         'invoices': invoices,
         'advances': advances,
+        'credit_notes': credit_notes,
         'receivable_paise': total_receivable,
         'unallocated_advance_paise': unallocated_total,
+        'unapplied_credit_paise': unapplied_credit,
+        'balance_due_paise': total_receivable - unapplied_credit,
     }
 
 

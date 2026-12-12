@@ -81,7 +81,7 @@ async function salesLoad(book, view) {
   }
 }
 
-const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available']);
+const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available', 'Amount']);
 function salesTable(headings, rows, emptyText) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
   return `<div class="w-table-wrap"><table class="w-table">
@@ -250,6 +250,8 @@ function salesStatement(book) {
   const inRange = d => (!book.stmtFrom || String(d || '') >= book.stmtFrom) && (!book.stmtTo || String(d || '') <= book.stmtTo);
   const filteredInvoices = statement.invoices.filter(row => inRange(row.invoice_date));
   const filteredAdvances = statement.advances.filter(row => inRange(row.receipt_date));
+  const creditNotes = (statement.credit_notes || []).filter(row => inRange(row.note_date)).map(row => `<tr><th scope="row">${esc(row.note_number)}</th>
+    <td>${esc(row.note_date)}</td><td>${esc(row.reason || '')}</td><td class="num">${esc(salesMoney(row.total_paise))}</td></tr>`);
   const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}</th>
     <td>${esc(row.invoice_date)}</td><td>${esc(row.due_date)}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
     <td class="num">${esc(salesMoney(row.owed_paise))}</td></tr>`);
@@ -258,11 +260,14 @@ function salesStatement(book) {
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
     <td>${canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : ''}</td></tr>`);
   const dateFilter = `<div class="money-inline-filter"><label class="g-field"><span>From</span><input type="date" class="form-input" name="stmt_from" value="${esc(book.stmtFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" class="form-input" name="stmt_to" value="${esc(book.stmtTo || '')}"></label></div>`;
-  const hasActivity = statement.invoices.length > 0 || statement.advances.length > 0;
+  const hasActivity = statement.invoices.length > 0 || statement.advances.length > 0 || (statement.credit_notes || []).length > 0;
   const pdfLink = hasActivity ? `<a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a>` : '';
   return salesPanel('Customer statement', `<div class="money-inline-filter">${clientPicker}${pdfLink}</div>` + dateFilter + salesTiles([
-    ['Open receivable', statement.receivable_paise], ['Unallocated retainers', statement.unallocated_advance_paise],
+    ['Open receivable', statement.receivable_paise],
+    ...(statement.unapplied_credit_paise ? [['Credit notes not on an invoice', statement.unapplied_credit_paise], ['Balance after credit notes', statement.balance_due_paise]] : []),
+    ['Unallocated retainers', statement.unallocated_advance_paise],
   ]) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices in this date range.')
+    + (creditNotes.length ? '<h3 class="w-sub">Credit notes not tied to an invoice</h3>' + salesTable(['Credit note', 'Date', 'Reason', 'Amount'], creditNotes, '') : '')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers in this date range.'));
 }
 

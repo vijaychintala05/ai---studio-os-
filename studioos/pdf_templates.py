@@ -220,7 +220,9 @@ def sample_data(doc_type: str) -> dict:
                 'unallocated_advance_paise': 5000 * r,
                 'invoices': [{'invoice_number': 'INV-024', 'invoice_date': '2026-04-08', 'due_date': '2026-04-22', 'total_paise': 53100 * r, 'owed_paise': 31100 * r},
                              {'invoice_number': 'INV-028', 'invoice_date': '2026-04-18', 'due_date': '2026-05-02', 'total_paise': 17700 * r, 'owed_paise': 17700 * r}],
-                'advances': [{'reference': 'RET-008', 'receipt_date': '2026-04-02', 'amount_paise': 10000 * r, 'remaining_paise': 5000 * r}]}
+                'advances': [{'reference': 'RET-008', 'receipt_date': '2026-04-02', 'amount_paise': 10000 * r, 'remaining_paise': 5000 * r}],
+                'credit_notes': [{'note_number': 'CN-003', 'note_date': '2026-04-25', 'total_paise': 2360 * r, 'reason': 'Discount agreed'}],
+                'unapplied_credit_paise': 2360 * r, 'balance_due_paise': 46440 * r}
     raise ValueError('Unknown document type.')
 
 

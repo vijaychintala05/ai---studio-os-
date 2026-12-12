@@ -686,6 +686,13 @@ def _cs_a(d, look):
         for adv in d['advances']:
             story += [gap(6), columns([[P(f"{adv['reference']}  /  received {pretty_date(adv.get('receipt_date'))}", look, 'Helvetica-Bold', 11)],
                                        [P(f"{rs(adv['remaining_paise'])} available", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.55, CW * 0.45])]
+    if d.get('credit_notes'):
+        story += [Rule(LINE, 0.6), gap(8), Label('Credit notes not tied to an invoice')]
+        for cn in d['credit_notes']:
+            story += [gap(6), columns([[P(f"{cn['note_number']}  /  {pretty_date(cn.get('note_date'))}", look, 'Helvetica-Bold', 11)],
+                                       [P(f"{rs(cn['total_paise'])} credit", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.55, CW * 0.45])]
+        story += [gap(6), columns([[P('Balance after credit notes', look, size=10.5)],
+                                   [P(rs(d.get('balance_due_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
     story += [gap(14), keep([Label('How to pay', look.text), gap(4), P('Quote the invoice number as the payment reference.', look, size=9.5), *_bank_line(look)])]
     return build_pdf(story, look, f"Client statement {today.strftime('%b %Y')}", f"Statement {client['name']}")
 
@@ -706,6 +713,11 @@ def _cs_b(d, look):
         story += [gap(16), Label('Retainers', look.text), gap(6),
                   grid([['Reference', 'Received', 'Original', 'Still available']] + [[a['reference'], pretty_date(a.get('receipt_date')), num(a['amount_paise']), num(a['remaining_paise'])] for a in d['advances']],
                        [120, 130, 130, 135], look, ['l', 'l', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=7)]
+    if d.get('credit_notes'):
+        story += [gap(16), Label('Credit notes not tied to an invoice', look.text), gap(6),
+                  grid([['Credit note', 'Date', 'Amount']] + [[c['note_number'], pretty_date(c.get('note_date')), num(c['total_paise'])] for c in d['credit_notes']],
+                       [170, 170, 175], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7), gap(8),
+                  columns([[P('Balance after credit notes', look, size=10.5)], [P(rs(d.get('balance_due_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
     story += [gap(16), P('Please quote the reference for any account queries.', look, size=9.5, color=MUTED), *_bank_line(look)]
     return build_pdf(story, look, f"Statement {today.strftime('%b %Y')}", f"Statement {client['name']}", top_first=40, deco_first=_band_deco(look, 170))
 
