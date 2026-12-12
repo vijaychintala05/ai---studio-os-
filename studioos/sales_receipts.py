@@ -383,13 +383,27 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
         adv_stmt = adv_stmt.where(SalesAdvance.entity_id == entity_id)
     invoices = []
     total_receivable = 0
+    # Only posted invoices are on the client's account. A reversed one is kept, marked, so it does not read as paid.
+    inv_stmt = inv_stmt.where(SalesInvoice.journal_id.is_not(None))
+    reversed_ids = set(db.scalars(select(SalesInvoice.id).where(
+        SalesInvoice.client_id == client_id, _reversed_subq(SalesInvoice.journal_id))))
     for inv in db.scalars(inv_stmt).all():
         owed = invoice_outstanding(db, inv.id)
         total_receivable += owed
         invoices.append({
             'id': inv.id, 'invoice_number': inv.invoice_number, 'invoice_date': inv.invoice_date,
             'due_date': inv.due_date, 'total_paise': inv.total_paise, 'owed_paise': owed,
+            'reversed': inv.id in reversed_ids,
         })
+    # Payments received against these invoices, like Zoho's Payments Received for one customer. A reversed payment
+    # never reached the client's account, so it is left out.
+    numbers = {i['id']: i['invoice_number'] for i in invoices}
+    payments = [{'id': r.id, 'invoice_id': r.invoice_id, 'invoice_number': numbers.get(r.invoice_id, ''),
+                 'receipt_date': r.receipt_date, 'reference': r.reference, 'amount_paise': r.amount_paise,
+                 'tds_paise': r.tds_paise or 0}
+                for r in db.scalars(select(SalesReceipt).where(
+                    SalesReceipt.invoice_id.in_(list(numbers) or [-1]), SalesReceipt.journal_id.is_not(None),
+                    ~_reversed_subq(SalesReceipt.journal_id)).order_by(SalesReceipt.receipt_date, SalesReceipt.id))]
     advances = []
     unallocated_total = 0
     for adv in db.scalars(adv_stmt).all():
@@ -414,6 +428,8 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
         'invoices': invoices,
         'advances': advances,
         'credit_notes': credit_notes,
+        'payments': payments,
+        'received_paise': sum(p['amount_paise'] + p['tds_paise'] for p in payments),
         'receivable_paise': total_receivable,
         'unallocated_advance_paise': unallocated_total,
         'unapplied_credit_paise': unapplied_credit,

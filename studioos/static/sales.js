@@ -81,7 +81,7 @@ async function salesLoad(book, view) {
   }
 }
 
-const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available', 'Amount']);
+const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available', 'Amount', 'TDS']);
 function salesTable(headings, rows, emptyText) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
   return `<div class="w-table-wrap"><table class="w-table">
@@ -254,9 +254,14 @@ function salesStatement(book) {
   const filteredAdvances = statement.advances.filter(row => inRange(row.receipt_date));
   const creditNotes = (statement.credit_notes || []).filter(row => inRange(row.note_date)).map(row => `<tr><th scope="row">${esc(row.note_number)}</th>
     <td>${esc(row.note_date)}</td><td>${esc(row.reason || '')}</td><td class="num">${esc(salesMoney(row.total_paise))}</td></tr>`);
-  const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}</th>
+  // A reversed invoice stays on the list, marked, so it is not mistaken for one the client paid.
+  const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</th>
     <td>${esc(row.invoice_date)}</td><td>${esc(row.due_date)}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
-    <td class="num">${esc(salesMoney(row.owed_paise))}</td></tr>`);
+    <td class="num">${row.reversed ? 'Not owed' : esc(salesMoney(row.owed_paise))}</td></tr>`);
+  const payments = (statement.payments || []).filter(row => inRange(row.receipt_date)).map(row => `<tr><th scope="row">${esc(row.reference)}</th>
+    <td>${esc(row.receipt_date)}</td><td>${esc(row.invoice_number)}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
+    <td class="num">${row.tds_paise ? esc(salesMoney(row.tds_paise)) : '-'}</td>
+    <td><a class="btn btn-secondary btn-sm" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a></td></tr>`);
   const canApply = statement.invoices.some(row => row.owed_paise > 0);
   const advances = filteredAdvances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
@@ -271,6 +276,7 @@ function salesStatement(book) {
     ...(statement.unapplied_credit_paise ? [['Credit notes not on an invoice', statement.unapplied_credit_paise], ['Balance after credit notes', statement.balance_due_paise]] : []),
     ['Unallocated retainers', statement.unallocated_advance_paise],
   ]) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices in this date range.')
+    + '<h3 class="w-sub">Payments received</h3>' + salesTable(['Reference', 'Date', 'Invoice', 'Amount', 'TDS', ''], payments, 'No payments in this date range.')
     + (creditNotes.length ? '<h3 class="w-sub">Credit notes not tied to an invoice</h3>' + salesTable(['Credit note', 'Date', 'Reason', 'Amount'], creditNotes, '') : '')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers in this date range.'));
 }
