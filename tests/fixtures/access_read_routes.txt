@@ -76,6 +76,7 @@
 /api/finance-ledger/journals/{entity_id}
 /api/finance-ledger/paid-through/{entity_id}
 /api/finance-ledger/payables/{entity_id}
+/api/finance-ledger/supplier-payments/{entity_id}
 /api/finance-ledger/project-costs/{project_id}
 /api/finance-ledger/purchase-path/{entity_id}
 /api/finance-ledger/reversals/{entity_id}

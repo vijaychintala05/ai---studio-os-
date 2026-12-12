@@ -82,6 +82,7 @@
   "GET /api/finance-ledger/journals/{entity_id}",
   "GET /api/finance-ledger/advances/{entity_id}",
   "GET /api/finance-ledger/payables/{entity_id}",
+  "GET /api/finance-ledger/supplier-payments/{entity_id}",
   "GET /api/finance-ledger/project-costs/{project_id}",
   "GET /api/finance-ledger/reversals/{entity_id}",
   "GET /api/finance-ledger/closed-periods/{entity_id}",
@@ -546,7 +547,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 480,
+ "route_count": 481,
  "routes": [
   {
    "dependencies": [],
@@ -2365,6 +2366,18 @@
     "GET"
    ],
    "path": "/api/finance-ledger/standards/{entity_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "supplier_payment_register",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/supplier-payments/{entity_id}",
    "status_code": null
   },
   {

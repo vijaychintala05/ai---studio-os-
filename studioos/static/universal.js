@@ -51,6 +51,62 @@ function uPeriodsHtml(data){
  ]);
  return uLedgerTable('Closed accounting periods',['Period','Closed on','Reason','Ticket'],rows);
 }
+// Ledger correction forms pick the bill, payment or advance from a list instead of asking for typed numbers.
+const UL_PICK_ACTIONS=['finance-enable-advances','finance-bill','finance-allocate-advance','finance-reverse-payment','finance-reverse-advance-allocation','finance-reverse-bill','finance-close-period'];
+async function uLedgerPickLists(action,companies){
+ const ids=companies.map(c=>Number(c.id));
+ const each=async path=>(await Promise.all(ids.map(id=>api(path+id).catch(()=>null)))).filter(Boolean);
+ const lists={purchaseOrders:[],vendors:[],advances:[],bills:[],payments:[]};
+ if(['finance-bill','finance-allocate-advance','finance-reverse-bill'].includes(action)){
+  const options=await api('/api/books/bill-options').catch(()=>({}));
+  lists.purchaseOrders=options.purchase_orders||[];lists.vendors=options.vendors||[];
+ }
+ if(['finance-allocate-advance','finance-reverse-advance-allocation'].includes(action))
+  lists.advances=(await each('/api/finance-ledger/advances/')).flatMap(r=>r.advances||[]);
+ if(['finance-allocate-advance','finance-reverse-bill'].includes(action))
+  lists.bills=(await each('/api/finance-ledger/payables/')).flatMap(r=>r.bills||[]);
+ if(action==='finance-reverse-payment')
+  lists.payments=(await each('/api/finance-ledger/supplier-payments/')).flatMap(r=>r.payments||[]);
+ return lists;
+}
+function uLedgerActionFields(action,ctx){
+ const rs=p=>'₹'+(Number(p||0)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const vendor=id=>(ctx.vendors||[]).find(v=>Number(v.id)===Number(id))?.name||'Supplier #'+id;
+ const pick=(name,label,rows,empty)=>rows.length
+  ?`<label class="field"><span>${esc(label)}</span><select class="form-input" name="${name}" required><option value="">Choose…</option>${rows.map(([value,text])=>`<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select></label>`
+  :`<p class="muted">${esc(empty)}</p>`;
+ const reason=(placeholder,min)=>`<label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400"${min?` minlength="${min}"`:''} required placeholder="${esc(placeholder)}"></textarea></label>`;
+ const company=pick('entity_id','Company',(ctx.companies||[]).map(c=>[Number(c.id),c.name]),'Set up a company first.');
+ const advances=(ctx.advances||[]).filter(a=>!a.reversed);
+ if(action==='finance-enable-advances')return{title:'Turn on supplier advances',fields:`<p class="muted">Adds an account for money paid to suppliers before their bill. Do this once per company.</p>${company}<label class="field"><span>Account code for supplier advances</span><input class="form-input" name="advance_code" required maxlength="30" value="1300"></label>`};
+ if(action==='finance-bill')return{title:'Propose supplier bill (against PO)',fields:pick('po_id','Purchase order',(ctx.purchaseOrders||[]).map(o=>[Number(o.id),`${o.po_number} · ${vendor(o.supplier_id)} · ${rs(o.remaining_paise)} left to bill`]),'No approved purchase order has an amount left to bill.')+`<label class="field"><span>Invoice number</span><input class="form-input" name="invoice_number" required maxlength="120" placeholder="INV-2026-001"></label>${moneyAmountField('u-bill-amt','Amount (₹)')}<label class="field"><span>Bill date</span><input class="form-input" type="date" name="bill_date" required></label><label class="field"><span>Due date</span><input class="form-input" type="date" name="due_date" required></label><label class="field"><span>Payment terms (days)</span><input class="form-input" type="number" min="0" step="1" name="payment_terms_days" value="30" required></label>`};
+ if(action==='finance-allocate-advance')return{title:'Apply a supplier advance to a bill',fields:
+  pick('advance','Advance',advances.filter(a=>Number(a.unallocated_paise)>0).map(a=>[`${a.kind==='cash'?'cash':'bank'}:${Number(a.id)}`,`${a.supplier_name||'Supplier #'+a.supplier_id} · ${a.payment_reference||'#'+a.id} · ${rs(a.unallocated_paise)} unused`]),'No supplier advance has money left to apply.')+
+  pick('bill_id','Purchase order bill',(ctx.bills||[]).filter(b=>!b.reversed&&Number(b.outstanding_paise)>0).map(b=>[Number(b.bill_id),`${b.invoice_number} · ${vendor(b.supplier_id)} · ${rs(b.outstanding_paise)} owed`]),'No purchase order bill is owed.')+
+  moneyAmountField('u-alloc-amt','Amount to apply (₹)')};
+ if(action==='finance-reverse-payment')return{title:'Reverse a supplier payment',fields:pick('payment','Payment',(ctx.payments||[]).map(p=>[`${p.kind==='cash'?'cash':'bank'}:${Number(p.id)}`,`${p.payment_reference} · ${p.supplier_name||'Supplier'} · bill ${p.invoice_number} · ${rs(p.amount_paise)}${p.payment_date?' · '+p.payment_date:''}${p.bank_reconciled?' · matched in Bank feed':''}`]),'No purchase order bill payment can be reversed. Payments on everyday bills are reversed from the supplier in Books.')+reason('Why this payment is being reversed')};
+ if(action==='finance-reverse-advance-allocation'){
+  const applied=advances.flatMap(a=>(a.applied_to_bills||[]).filter(x=>!x.reversed).map(x=>[`${a.kind==='cash'?'cash':'bank'}:${Number(x.id)}`,`${a.supplier_name||'Supplier #'+a.supplier_id} · advance ${a.payment_reference||'#'+a.id} · bill #${x.bill_id} · ${rs(x.amount_paise)}`]));
+  return{title:'Undo an advance applied to a bill',fields:`<p class="muted">The bill is owed again and the money goes back to the supplier's unused advance.</p>`+pick('allocation','Applied advance',applied,'No advance is applied to a bill.')+reason('Why this advance should come off the bill',5)};
+ }
+ if(action==='finance-reverse-bill')return{title:'Reverse a supplier bill',fields:`<p class="muted">Reverse any payment or applied advance on the bill first.</p>`+pick('bill_id','Purchase order bill',(ctx.bills||[]).filter(b=>!b.reversed).map(b=>[Number(b.bill_id),`${b.invoice_number} · ${vendor(b.supplier_id)} · ${rs(b.gross_paise)}`]),'No purchase order bill can be reversed. Everyday bills are reversed from the supplier in Books.')+reason('Why this bill is being reversed')};
+ if(action==='finance-close-period')return{title:'Close accounting period',fields:`${company}<label class="field"><span>Month to close</span><input class="form-input" type="month" name="year_month" required value="${esc(new Date().toISOString().slice(0,7))}"></label><label class="field"><span>Reason / verification note</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Books reconciled and verified"></textarea></label>`};
+ return{title:'',fields:''};
+}
+function uLedgerActionData(action,fd,key){
+ const picked=(value,label)=>{const m=/^(bank|cash):([1-9]\d*)$/.exec(String(value||''));if(!m)throw new Error('Choose '+label+'.');return{cash:m[1]==='cash',id:Number(m[2])};};
+ const id=(value,label)=>{const n=Number(value);if(!Number.isInteger(n)||n<1)throw new Error('Choose '+label+'.');return n;};
+ const text=value=>String(value||'').trim();
+ const amount=()=>{const a=rupeesToPaise(fd.amount);if(!a||a<=0)throw new Error('Enter a valid amount in rupees.');return a;};
+ if(action==='finance-enable-advances'){const code=text(fd.advance_code);if(!code)throw new Error('Enter an account code.');return{entity_id:id(fd.entity_id,'a company'),advance_code:code};}
+ if(action==='finance-bill')return{po_id:id(fd.po_id,'a purchase order'),invoice_number:text(fd.invoice_number),amount_paise:amount(),bill_date:fd.bill_date,due_date:fd.due_date,payment_terms_days:Number(fd.payment_terms_days||0)};
+ if(action==='finance-allocate-advance'){const a=picked(fd.advance,'an advance');return{[a.cash?'cash_advance_id':'advance_id']:a.id,bill_id:id(fd.bill_id,'a bill'),amount_paise:amount(),idempotency_key:key};}
+ if(action==='finance-reverse-payment'){const p=picked(fd.payment,'a payment');return{[p.cash?'cash_payment_id':'payment_id']:p.id,reason:text(fd.reason)};}
+ if(action==='finance-reverse-advance-allocation'){const a=picked(fd.allocation,'an applied advance');return{[a.cash?'cash_allocation_id':'allocation_id']:a.id,reason:text(fd.reason)};}
+ if(action==='finance-reverse-bill')return{bill_id:id(fd.bill_id,'a bill'),reason:text(fd.reason)};
+ if(action==='finance-close-period')return{entity_id:id(fd.entity_id,'a company'),year_month:fd.year_month,reason:text(fd.reason)};
+ throw new Error('This form is not available.');
+}
 function uLedgerTable(title,columns,rows){
  const cells = rows.map(row => `<tr>${row.map(value => `<td>${esc(value)}</td>`).join('')}</tr>`).join('');
  return `<h3>${esc(title)}</h3><div class="w-table-wrap"><table class="w-table"><thead><tr>${columns.map(label => `<th scope="col">${esc(label)}</th>`).join('')}</tr></thead><tbody>${cells}</tbody></table></div>`;
@@ -647,50 +703,21 @@ document.addEventListener('click',async e=>{
   if(action==='finance-statement'||action==='finance-reconcile'){switchView('bankfeed');return;}
   // Stock actions start from a chosen purchase order on their own screen (findetail.js).
   if(['finance-enable-inventory','finance-grn','finance-inventory-bill','finance-issue'].includes(action)){switchView('findetail');return;}
-  if(['finance-bill','finance-allocate-advance','finance-reverse-payment','finance-reverse-advance-allocation','finance-reverse-bill','finance-close-period'].includes(action)){
+  if(UL_PICK_ACTIONS.includes(action)){
    const output=document.getElementById('uLedgerOutput');
    if(!output)return;
    const companies=uFinance||[];
-   const compSelect=`<label class="field"><span>Company</span><select class="form-input" name="entity_id" required>${companies.map(c=>`<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>`;
-   const projSelect=`<label class="field"><span>Project</span><select class="form-input" name="project_id" required><option value="">Choose a project</option>${(state.projects||[]).map(p=>`<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>`;
-   let title='', fieldsHtml='';
-   if(action==='finance-po'){
-    title='Propose purchase order (PO)';
-    fieldsHtml=`${compSelect}<label class="field"><span>Supplier ID</span><input class="form-input" type="number" min="1" step="1" name="supplier_id" required></label>${projSelect}<label class="field"><span>PO number</span><input class="form-input" name="po_number" required maxlength="80" placeholder="PO-2026-001"></label>${moneyAmountField('u-po-amt','Amount (₹)')}`;
-   }else if(action==='finance-bill'){
-    title='Propose supplier bill (against PO)';
-    fieldsHtml=`<label class="field"><span>PO ID</span><input class="form-input" type="number" min="1" step="1" name="po_id" required></label><label class="field"><span>Invoice number</span><input class="form-input" name="invoice_number" required maxlength="120" placeholder="INV-2026-001"></label>${moneyAmountField('u-bill-amt','Amount (₹)')}<label class="field"><span>Bill date</span><input class="form-input" type="date" name="bill_date" required></label><label class="field"><span>Due date</span><input class="form-input" type="date" name="due_date" required></label><label class="field"><span>Payment terms (days)</span><input class="form-input" type="number" min="0" step="1" name="payment_terms_days" value="30" required></label>`;
-   }else if(action==='finance-allocate-advance'){
-    title='Allocate supplier advance to bill';
-    fieldsHtml=`<label class="field"><span>Advance type</span><select class="form-input" name="advance_kind"><option value="bank">Bank advance</option><option value="cash">Cash advance</option></select></label><label class="field"><span>Advance ID</span><input class="form-input" type="number" min="1" step="1" name="advance_id" required></label><label class="field"><span>Bill ID</span><input class="form-input" type="number" min="1" step="1" name="bill_id" required></label>${moneyAmountField('u-alloc-amt','Amount to allocate (₹)')}`;
-   }else if(action==='finance-reverse-payment'){
-    title='Reverse a supplier payment';
-    fieldsHtml=`<label class="field"><span>Payment type</span><select class="form-input" name="payment_kind"><option value="bank">Bank payment</option><option value="cash">Cash payment</option></select></label><label class="field"><span>Payment ID</span><input class="form-input" type="number" min="1" step="1" name="payment_id" required></label><label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Why this payment is being reversed"></textarea></label>`;
-   }else if(action==='finance-reverse-advance-allocation'){
-    title='Undo an advance applied to a bill';
-    fieldsHtml=`<p class="muted">The bill is owed again and the money goes back to the supplier's unused advance. Each advance lists where it was applied, with the number to use here.</p><label class="field"><span>Advance type</span><select class="form-input" name="advance_kind"><option value="bank">Bank advance</option><option value="cash">Cash advance</option></select></label><label class="field"><span>Applied advance number</span><input class="form-input" type="number" min="1" step="1" name="allocation_id" required></label><label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400" minlength="5" required placeholder="Why this advance should come off the bill"></textarea></label>`;
-   }else if(action==='finance-reverse-bill'){
-    title='Reverse a supplier bill';
-    fieldsHtml=`<label class="field"><span>Bill ID</span><input class="form-input" type="number" min="1" step="1" name="bill_id" required></label><label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Why this bill is being reversed"></textarea></label>`;
-   }else if(action==='finance-close-period'){
-    title='Close accounting period';
-    fieldsHtml=`${compSelect}<label class="field"><span>Month to close</span><input class="form-input" type="month" name="year_month" required value="${esc(new Date().toISOString().slice(0,7))}"></label><label class="field"><span>Reason / verification note</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Books reconciled and verified"></textarea></label>`;
-   }
+   uLedgerLoading('Loading choices…');
+   const lists=await uLedgerPickLists(action,companies);
+   if(!output.isConnected)return;
+   const built=uLedgerActionFields(action,{...lists,companies,projects:state.projects||[]});
+   const title=built.title,fieldsHtml=built.fields;
    output.innerHTML=`<form id="uLedgerActionForm" class="form-grid section-gap" data-ledger-action="${esc(action)}" data-key="${esc(formRequestKey())}">
     <h3>${esc(title)}</h3>
     ${fieldsHtml}
     <div class="row-actions"><button class="btn btn-primary" type="submit">Send for approval</button><button class="btn btn-secondary" type="button" data-u="cancel-setup-finance">Cancel</button></div>
    </form>`;
    output.scrollIntoView({behavior:'smooth',block:'nearest'});return;
-  }
-  if(action==='finance-enable-advances'){
-   const raw=await askText('Use verified IDs and exact integer paise. A separate Admin ticket is mandatory.',JSON.stringify({entity_id:1,advance_code:'1300'}));
-   if(!raw)return;
-   const r=await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({kind:'finance_enable_advances',data:JSON.parse(raw),
-     evidence:'Human requests deterministic finance_enable_advances; supporting documents and GL mapping require verification'})});
-   uNotice=`Finance ticket #${r.ticket_id} awaits Admin approval; no bank transfer has occurred.`;
-   const target=document.getElementById('uLedgerOutput');if(target)target.textContent=JSON.stringify(r.accounting_preview,null,2);
-   notify(uNotice);return;
   }
   if(action==='finance-po'){
    await showPurchaseOrderForm();
@@ -746,35 +773,12 @@ document.addEventListener('submit',async e=>{
   if(btn?.disabled)return;
   const action=form.dataset.ledgerAction,fd=Object.fromEntries(new FormData(form).entries());
   const kindMap={'finance-po':'finance_po','finance-bill':'finance_bill','finance-allocate-advance':'finance_allocate_advance',
-   'finance-reverse-payment':'finance_reverse_payment','finance-reverse-advance-allocation':'finance_reverse_advance_allocation','finance-reverse-bill':'finance_reverse_bill','finance-close-period':'finance_close_period'};
+   'finance-reverse-payment':'finance_reverse_payment','finance-reverse-advance-allocation':'finance_reverse_advance_allocation','finance-reverse-bill':'finance_reverse_bill','finance-close-period':'finance_close_period','finance-enable-advances':'finance_enable_advances'};
   const kind=kindMap[action];
   if(!kind)return;
   let data;
   try{
-   if(action==='finance-po'){
-    const amt=rupeesToPaise(fd.amount);
-    if(!amt||amt<=0)throw new Error('Enter a valid amount in rupees.');
-    data={entity_id:Number(fd.entity_id),supplier_id:Number(fd.supplier_id),project_id:Number(fd.project_id),po_number:String(fd.po_number||'').trim(),amount_paise:amt};
-   }else if(action==='finance-bill'){
-    const amt=rupeesToPaise(fd.amount);
-    if(!amt||amt<=0)throw new Error('Enter a valid amount in rupees.');
-    data={po_id:Number(fd.po_id),invoice_number:String(fd.invoice_number||'').trim(),amount_paise:amt,bill_date:fd.bill_date,due_date:fd.due_date,payment_terms_days:Number(fd.payment_terms_days||0)};
-   }else if(action==='finance-allocate-advance'){
-    const amt=rupeesToPaise(fd.amount);
-    if(!amt||amt<=0)throw new Error('Enter a valid amount in rupees.');
-    const idKey=fd.advance_kind==='cash'?'cash_advance_id':'advance_id';
-    data={[idKey]:Number(fd.advance_id),bill_id:Number(fd.bill_id),amount_paise:amt,idempotency_key:form.dataset.key||formRequestKey()};
-   }else if(action==='finance-reverse-payment'){
-    const idKey=fd.payment_kind==='cash'?'cash_payment_id':'payment_id';
-    data={[idKey]:Number(fd.payment_id),reason:String(fd.reason||'').trim()};
-   }else if(action==='finance-reverse-advance-allocation'){
-    const idKey=fd.advance_kind==='cash'?'cash_allocation_id':'allocation_id';
-    data={[idKey]:Number(fd.allocation_id),reason:String(fd.reason||'').trim()};
-   }else if(action==='finance-reverse-bill'){
-    data={bill_id:Number(fd.bill_id),reason:String(fd.reason||'').trim()};
-   }else if(action==='finance-close-period'){
-    data={entity_id:Number(fd.entity_id),year_month:fd.year_month,reason:String(fd.reason||'').trim()};
-   }
+   data=uLedgerActionData(action,fd,form.dataset.key||formRequestKey());
   }catch(err){notify(err.message,true);return;}
   if(btn)btn.disabled=true;
   try{
