@@ -130,7 +130,7 @@ def _bank_entity_lock(db,entity_id):
     return db.scalar(select(AccountingEntity).where(AccountingEntity.id==entity_id).with_for_update())
 
 
-MAX_AMOUNT=10**14
+from .number_input import LIMIT as MAX_AMOUNT
 
 def positive_minor(n):
     if type(n) is not int or not 0<n<MAX_AMOUNT:raise ValueError('Positive exact amount_paise integer required')
