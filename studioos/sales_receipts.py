@@ -37,6 +37,15 @@ def _iso(val: str, label: str) -> str:
     return s
 
 
+def _received_on(val) -> str:
+    """The date money came in: a real date, and not in the future (the same rule as supplier payments)."""
+    from .chart_of_accounts import local_today
+    day = _iso(val, 'Receipt date')
+    if day > local_today().isoformat():
+        raise ValueError('Receipt date cannot be in the future.')
+    return day
+
+
 def _reversed_subq(journal_col):
     return select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_col).exists()
 
@@ -114,7 +123,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         owed = invoice_outstanding(db, inv.id)
         if amt + tds > owed:
             raise ValueError(f'Receipt plus TDS exceeds what is still owed on invoice {inv.invoice_number} (₹{owed / 100:,.2f}).')
-        rdate = _iso(d.get('receipt_date'), 'Receipt date')
+        rdate = _received_on(d.get('receipt_date'))
         if rdate < inv.invoice_date:
             raise ValueError(f"The receipt date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}). "
                              'If the client paid before the invoice, record it as a client advance and apply it to the invoice.')
@@ -163,7 +172,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         amt = whole_number(d.get('amount_paise'), 'Advance amount (paise)')
         if amt <= 0:
             raise ValueError('Advance amount must be positive.')
-        rdate = _iso(d.get('receipt_date'), 'Receipt date')
+        rdate = _received_on(d.get('receipt_date'))
         assert_period_open(db, ent_id, rdate[:7])
         ref = str(d.get('reference') or '').strip()
         if not ref:
