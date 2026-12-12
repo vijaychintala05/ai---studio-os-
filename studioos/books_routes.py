@@ -322,7 +322,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
             used += _direct_bill_use('advance', adv.id)
             if adv.amount_paise > used:
                 unallocated.append({'id': adv.id, 'kind': 'bank', 'reference': adv.payment_reference,
-                                    'payment_date': adv.payment_date, 'remaining_paise': adv.amount_paise - used})
+                                    'payment_date': adv.payment_date, 'amount_paise': adv.amount_paise,
+                                    'remaining_paise': adv.amount_paise - used})
         for cadv in db.scalars(select(FinanceSupplierCashAdvance).where(
                 FinanceSupplierCashAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierCashAdvance.journal_id))):
             if allowed is not None and cadv.project_id not in allowed:
@@ -332,7 +333,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
             used += _direct_bill_use('cash_advance', cadv.id)
             if cadv.amount_paise > used:
                 unallocated.append({'id': cadv.id, 'kind': 'cash', 'reference': cadv.payment_reference,
-                                    'payment_date': cadv.payment_date, 'remaining_paise': cadv.amount_paise - used})
+                                    'payment_date': cadv.payment_date, 'amount_paise': cadv.amount_paise,
+                                    'remaining_paise': cadv.amount_paise - used})
         orders = db.scalars(select(FinancePurchaseOrder).where(
             FinancePurchaseOrder.supplier_id == party_id,
             FinancePurchaseOrder.project_id.in_([project['id'] for project in projects]),

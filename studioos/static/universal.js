@@ -123,7 +123,7 @@ function ledgerView(){
  `<section class="panel"><div class="panel-body">
   <div class="w-sub">Everyday accounting</div>
   <div class="row-actions"><button class="btn btn-secondary" data-u="load-companies">Refresh companies</button> ${isAdmin()?'<button class="btn btn-secondary" data-u="finance-po">Propose PO</button> <button class="btn btn-secondary" data-u="finance-bill">Propose supplier bill</button> <button class="btn btn-secondary" data-u="finance-allocate-advance">Allocate advance</button> <button class="btn btn-secondary" data-u="finance-statement">Import bank statement</button> <button class="btn btn-secondary" data-u="finance-reconcile">Match bank lines</button>':''}</div>
-  ${isAdmin()?`<details class="account-more section-gap"><summary>One-time company setup &amp; adjustments</summary><div class="row-actions mt-12"><button class="btn btn-primary btn-sm" data-u="setup-finance">Set up company &amp; bank</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-advances">Enable supplier advances</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-inventory">Enable inventory/GRNI</button> <button class="btn btn-secondary btn-sm" data-u="finance-grn">Record goods receipt</button> <button class="btn btn-secondary btn-sm" data-u="finance-inventory-bill">Post GRNI-matched bill</button> <button class="btn btn-secondary btn-sm" data-u="finance-issue">Issue project material</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-payment">Reverse payment</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-bill">Reverse bill</button> <button class="btn btn-secondary btn-sm" data-u="finance-close-period">Close accounting period</button></div></details>`:''}
+  ${isAdmin()?`<details class="account-more section-gap"><summary>One-time company setup &amp; adjustments</summary><div class="row-actions mt-12"><button class="btn btn-primary btn-sm" data-u="setup-finance">Set up company &amp; bank</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-advances">Enable supplier advances</button> <button class="btn btn-secondary btn-sm" data-u="finance-enable-inventory">Enable inventory/GRNI</button> <button class="btn btn-secondary btn-sm" data-u="finance-grn">Record goods receipt</button> <button class="btn btn-secondary btn-sm" data-u="finance-inventory-bill">Post GRNI-matched bill</button> <button class="btn btn-secondary btn-sm" data-u="finance-issue">Issue project material</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-payment">Reverse payment</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-advance-allocation">Undo applied advance</button> <button class="btn btn-secondary btn-sm" data-u="finance-reverse-bill">Reverse bill</button> <button class="btn btn-secondary btn-sm" data-u="finance-close-period">Close accounting period</button></div></details>`:''}
   <p class="muted mt-12">Every accounting entry needs an approved change request before posting to the ledger.</p>
   <div id="uFinanceContent">${uFinance===null?'<div class="loading" role="status">Loading companies…</div>':uFinance.length?uFinance.map(c=>`<article class="newtype-card"><h3>${esc(c.name)} (${esc(c.currency)})</h3><div class="money-action-groups">`+
    `<div class="money-action-group"><div class="money-action-group-label">Payments &amp; cash</div><div class="money-toolbar-group"><button type="button" class="btn btn-primary btn-sm" data-u="finance-pay-vendor" data-entity="${Number(c.id)}">Pay a supplier</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-pay-advance" data-entity="${Number(c.id)}">Pay a supplier advance</button>${isAdmin()?`<button type="button" class="btn btn-secondary btn-sm" data-u="finance-enable-cash" data-entity="${Number(c.id)}">Set up Cash in Hand</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-petty-cash-setup" data-entity="${Number(c.id)}">Assign petty cash</button><button type="button" class="btn btn-secondary btn-sm" data-u="finance-reverse-petty-cash">Reverse a petty cash top-up</button>`:''}</div></div>`+
@@ -647,7 +647,7 @@ document.addEventListener('click',async e=>{
   if(action==='finance-statement'||action==='finance-reconcile'){switchView('bankfeed');return;}
   // Stock actions start from a chosen purchase order on their own screen (findetail.js).
   if(['finance-enable-inventory','finance-grn','finance-inventory-bill','finance-issue'].includes(action)){switchView('findetail');return;}
-  if(['finance-bill','finance-allocate-advance','finance-reverse-payment','finance-reverse-bill','finance-close-period'].includes(action)){
+  if(['finance-bill','finance-allocate-advance','finance-reverse-payment','finance-reverse-advance-allocation','finance-reverse-bill','finance-close-period'].includes(action)){
    const output=document.getElementById('uLedgerOutput');
    if(!output)return;
    const companies=uFinance||[];
@@ -666,6 +666,9 @@ document.addEventListener('click',async e=>{
    }else if(action==='finance-reverse-payment'){
     title='Reverse a supplier payment';
     fieldsHtml=`<label class="field"><span>Payment type</span><select class="form-input" name="payment_kind"><option value="bank">Bank payment</option><option value="cash">Cash payment</option></select></label><label class="field"><span>Payment ID</span><input class="form-input" type="number" min="1" step="1" name="payment_id" required></label><label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Why this payment is being reversed"></textarea></label>`;
+   }else if(action==='finance-reverse-advance-allocation'){
+    title='Undo an advance applied to a bill';
+    fieldsHtml=`<p class="muted">The bill is owed again and the money goes back to the supplier's unused advance. Each advance lists where it was applied, with the number to use here.</p><label class="field"><span>Advance type</span><select class="form-input" name="advance_kind"><option value="bank">Bank advance</option><option value="cash">Cash advance</option></select></label><label class="field"><span>Applied advance number</span><input class="form-input" type="number" min="1" step="1" name="allocation_id" required></label><label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400" minlength="5" required placeholder="Why this advance should come off the bill"></textarea></label>`;
    }else if(action==='finance-reverse-bill'){
     title='Reverse a supplier bill';
     fieldsHtml=`<label class="field"><span>Bill ID</span><input class="form-input" type="number" min="1" step="1" name="bill_id" required></label><label class="field"><span>Reason</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Why this bill is being reversed"></textarea></label>`;
@@ -743,7 +746,7 @@ document.addEventListener('submit',async e=>{
   if(btn?.disabled)return;
   const action=form.dataset.ledgerAction,fd=Object.fromEntries(new FormData(form).entries());
   const kindMap={'finance-po':'finance_po','finance-bill':'finance_bill','finance-allocate-advance':'finance_allocate_advance',
-   'finance-reverse-payment':'finance_reverse_payment','finance-reverse-bill':'finance_reverse_bill','finance-close-period':'finance_close_period'};
+   'finance-reverse-payment':'finance_reverse_payment','finance-reverse-advance-allocation':'finance_reverse_advance_allocation','finance-reverse-bill':'finance_reverse_bill','finance-close-period':'finance_close_period'};
   const kind=kindMap[action];
   if(!kind)return;
   let data;
@@ -764,6 +767,9 @@ document.addEventListener('submit',async e=>{
    }else if(action==='finance-reverse-payment'){
     const idKey=fd.payment_kind==='cash'?'cash_payment_id':'payment_id';
     data={[idKey]:Number(fd.payment_id),reason:String(fd.reason||'').trim()};
+   }else if(action==='finance-reverse-advance-allocation'){
+    const idKey=fd.advance_kind==='cash'?'cash_allocation_id':'allocation_id';
+    data={[idKey]:Number(fd.allocation_id),reason:String(fd.reason||'').trim()};
    }else if(action==='finance-reverse-bill'){
     data={bill_id:Number(fd.bill_id),reason:String(fd.reason||'').trim()};
    }else if(action==='finance-close-period'){
