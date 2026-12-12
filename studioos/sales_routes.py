@@ -192,22 +192,26 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     } for cn in cn_rows]
 
     pending_drafts = []
-    for ticket, item in db.execute(
-        select(ApprovalTicket, ApprovalTicketItem)
-        .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
-        .where(
-            ApprovalTicketItem.status == 'pending',
-            ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')),
-        )
-        .order_by(ApprovalTicket.id.desc())
-        .limit(30)
-    ).all():
-        d = item.after_data or {}
-        if d.get('entity_id') == entity_id:
-            pending_drafts.append({
-                'ticket_id': ticket.id, 'kind': item.item_type,
-                'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
-            })
+    # The company is inside each draft's data, so drafts are read newest first until 30 for this company are found.
+    # Before, only the newest 30 drafts of every company were read, so a busy second company hid this one's drafts.
+    drafts_q = (select(ApprovalTicket, ApprovalTicketItem)
+                .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
+                .where(ApprovalTicketItem.status == 'pending',
+                       ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')))
+                .order_by(ApprovalTicket.id.desc(), ApprovalTicketItem.id.desc()))
+    offset = 0
+    while len(pending_drafts) < 30:
+        page = db.execute(drafts_q.offset(offset).limit(200)).all()
+        for ticket, item in page:
+            d = item.after_data or {}
+            if d.get('entity_id') == entity_id and len(pending_drafts) < 30:
+                pending_drafts.append({
+                    'ticket_id': ticket.id, 'kind': item.item_type,
+                    'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
+                })
+        if len(page) < 200:
+            break
+        offset += 200
 
     return {
         **base,
@@ -347,8 +351,9 @@ class InvoiceIn(BaseModel):
     expense_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
-def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dict:
-    lines = db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id).order_by(SalesInvoiceLine.id)).all()
+def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int], lines=None) -> dict:
+    if lines is None:
+        lines = db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id).order_by(SalesInvoiceLine.id)).all()
     ent = db.get(AccountingEntity, inv.entity_id)
     client = db.get(Party, inv.client_id)
     return {
@@ -372,19 +377,32 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dic
 
 @router.get('/invoices')
 def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
-    """M3-1: List posted client sales invoices."""
-    from .sales_receipts import invoice_outstanding
+    """M3-1: List posted client sales invoices. What is owed, the lines, companies and clients are read in a few
+    queries for the whole list, not several per invoice, so the Sales screen stays quick as invoices pile up."""
+    from collections import defaultdict
+    from .sales_receipts import _invoice_owed_expr
 
-    stmt = (select(SalesInvoice).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
+    stmt = (select(SalesInvoice, _invoice_owed_expr()).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
             .where(GLJournal.status == 'posted').order_by(SalesInvoice.id.desc()))
     allowed = visible_project_ids(db, user)
     if allowed is not None:
         stmt = stmt.where(SalesInvoice.project_id.in_(allowed))
     if entity_id is not None:
         stmt = stmt.where(SalesInvoice.entity_id == entity_id)
+    rows = db.execute(stmt).all()
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
-    return {'invoices': [{**_invoice_dict(db, inv, rev_ids), 'owed_paise': invoice_outstanding(db, inv.id)}
-                         for inv in db.scalars(stmt).all()]}
+    lines = defaultdict(list)
+    ids = [inv.id for inv, _ in rows]
+    for start in range(0, len(ids), 900):
+        for line in db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id.in_(ids[start:start + 900]))
+                               .order_by(SalesInvoiceLine.id)):
+            lines[line.invoice_id].append(line)
+    # Load every company and client on the list once and keep them held, so _invoice_dict finds them in the
+    # session without another query.
+    held = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
+            *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
+    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0))}
+                         for inv, owed in rows]}
 
 
 @router.post('/invoices')
