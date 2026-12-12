@@ -14,7 +14,8 @@ from .db import (AccountingEntity, FinanceReversal, GLAccount, GLJournal, GLLine
                  SalesReceipt, add_audit)
 from .sales_invoices import assert_period_open
 
-SALES_RECEIPT_TYPES = frozenset({'sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'})
+SALES_RECEIPT_TYPES = frozenset({'sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance',
+                                 'sales_reverse_advance_allocation'})
 SALES_RECEIPT_FIELDS = {
     'sales_receipt': {'invoice_id', 'deposit_account_id', 'tds_account_id', 'amount_paise',
                       'tds_paise', 'receipt_date', 'reference', 'idempotency_key'},
@@ -22,6 +23,7 @@ SALES_RECEIPT_FIELDS = {
     'sales_advance': {'entity_id', 'client_id', 'project_id', 'deposit_account_id',
                       'advance_account_id', 'amount_paise', 'receipt_date', 'reference', 'idempotency_key'},
     'sales_allocate_advance': {'advance_id', 'invoice_id', 'amount_paise', 'allocation_date', 'idempotency_key'},
+    'sales_reverse_advance_allocation': {'allocation_id', 'reason'},
 }
 
 
@@ -162,6 +164,19 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'idempotency_key': idem[:120],
         }
 
+    if typ == 'sales_reverse_advance_allocation':
+        alloc = db.get(SalesAdvanceAllocation, int(d.get('allocation_id') or 0))
+        if not alloc or not alloc.journal_id:
+            raise ValueError('Applied advance not found.')
+        if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == alloc.journal_id)):
+            raise ValueError('This applied advance has already been undone.')
+        reason = str(d.get('reason') or '').strip()
+        if len(reason) < 5:
+            raise ValueError('Give a short reason (at least 5 characters) for undoing the applied advance.')
+        inv = db.get(SalesInvoice, alloc.invoice_id)
+        assert_period_open(db, inv.entity_id, alloc.allocation_date[:7])
+        return {'allocation_id': alloc.id, 'invoice_id': inv.id, 'reason': reason[:300]}
+
     if typ == 'sales_allocate_advance':
         adv = db.get(SalesAdvance, int(d.get('advance_id') or 0))
         inv = db.get(SalesInvoice, int(d.get('invoice_id') or 0))
@@ -195,6 +210,8 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
         return {'summary': f"Client receipt ₹{clean['amount_paise'] / 100:,.2f} (TDS ₹{clean['tds_paise'] / 100:,.2f}) against invoice #{clean['invoice_id']}", 'lines': []}
     if typ == 'sales_reverse_receipt':
         return {'summary': f"Reverse receipt #{clean['receipt_id']} ({clean['reason']})", 'lines': []}
+    if typ == 'sales_reverse_advance_allocation':
+        return {'summary': f"Undo advance applied to invoice (allocation #{clean['allocation_id']}, {clean['reason']})", 'lines': []}
     if typ == 'sales_advance':
         return {'summary': f"Client advance / retainer ₹{clean['amount_paise'] / 100:,.2f} (ref {clean['reference']})", 'lines': []}
     return {'summary': f"Allocate ₹{clean['amount_paise'] / 100:,.2f} from advance #{clean['advance_id']} to invoice #{clean['invoice_id']}", 'lines': []}
@@ -251,6 +268,13 @@ def apply(db: Session, item, actor) -> dict:
         rj = _reverse_posted(db, rec.journal_id, clean['reason'], item.ticket_id)
         db.flush()
         return {'record_type': 'sales_reverse_receipt', 'id': rec.id, 'journal_id': rj.id}
+
+    if typ == 'sales_reverse_advance_allocation':
+        from .accounting_kernel import _reverse_posted
+        alloc = db.get(SalesAdvanceAllocation, clean['allocation_id'])
+        rj = _reverse_posted(db, alloc.journal_id, clean['reason'], item.ticket_id)
+        db.flush()
+        return {'record_type': 'sales_reverse_advance_allocation', 'id': alloc.id, 'journal_id': rj.id}
 
     if typ == 'sales_advance':
         adv = SalesAdvance(**clean, ticket_id=item.ticket_id)

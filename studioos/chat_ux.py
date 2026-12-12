@@ -49,6 +49,7 @@ ITEM_TITLES = {
     'sales_invoice': 'Client sales invoice', 'sales_reverse_invoice': 'Sales invoice reversal',
     'sales_receipt': 'Client receipt', 'sales_reverse_receipt': 'Client receipt reversal',
     'sales_advance': 'Client advance / retainer', 'sales_allocate_advance': 'Apply client advance to invoice',
+    'sales_reverse_advance_allocation': 'Undo client advance applied to invoice',
     'finance_vendor_credit': 'Supplier credit note', 'finance_reverse_vendor_credit': 'Supplier credit reversal',
     'sales_credit_note': 'Client credit note', 'sales_reverse_credit_note': 'Client credit note reversal',
     'finance_tax_setting': 'Company GST and TDS settings',

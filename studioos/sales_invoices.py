@@ -168,7 +168,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('This sales invoice has already been reversed.')
         from .sales_receipts import invoice_outstanding
         if invoice_outstanding(db, inv.id) < inv.total_paise:
-            raise ValueError('Reverse all receipts, advance allocations, and credit notes on this invoice before reversing it.')
+            raise ValueError('First reverse every receipt, applied advance and credit note on this invoice (Reverse buttons in its details), then reverse the invoice.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')

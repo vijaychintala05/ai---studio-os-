@@ -136,9 +136,10 @@ const viewer = rows('invoice');
 console.log(JSON.stringify({invoice, bill, viewer}));
 """)
     for page in (got['invoice'], got['bill']):
-        assert page.count('data-dp-undo=') == 2                         # the payment and the credit; not TDS, advance or a reversed row
         assert 'data-dp-undo="payment" data-id="9"' in page and 'data-dp-undo="credit" data-id="9"' in page
-        assert 'data-id="10"' not in page
+        assert 'data-id="10"' not in page and 'data-dp-undo="tds"' not in page    # never a reversed row or a TDS row
+    assert 'data-dp-undo="advance"' in got['invoice'] and got['invoice'].count('data-dp-undo=') == 3
+    assert 'data-dp-undo="advance"' not in got['bill'] and got['bill'].count('data-dp-undo=') == 2   # no undo request for a bill's advance yet
     assert 'data-dp-undo' not in got['viewer']
 
 
@@ -150,7 +151,7 @@ replies.reason = '  Entered twice by mistake  ';
 globalThis.dpClose = () => {};
 const btn = {disabled: false};
 (async () => {
-  for (const [kind, key] of [['invoice', 'payment'], ['invoice', 'credit'], ['bill', 'payment'], ['bill', 'credit']]) {
+  for (const [kind, key] of [['invoice', 'payment'], ['invoice', 'credit'], ['invoice', 'advance'], ['bill', 'payment'], ['bill', 'credit']]) {
     const u = DP_UNDO[kind][key];
     await dpAskReversal(btn, 'Why?', u.kind, {[u.key]: 9}, 'test', 'Reversal');
   }
@@ -165,6 +166,7 @@ const btn = {disabled: false};
     assert [(s['kind'], s['data']) for s in sent] == [
         ('sales_reverse_receipt', {'receipt_id': 9, 'reason': 'Entered twice by mistake'}),
         ('sales_reverse_credit_note', {'credit_note_id': 9, 'reason': 'Entered twice by mistake'}),
+        ('sales_reverse_advance_allocation', {'allocation_id': 9, 'reason': 'Entered twice by mistake'}),
         ('finance_reverse_direct_bill_payment', {'payment_id': 9, 'reason': 'Entered twice by mistake'}),
         ('finance_reverse_vendor_credit', {'vendor_credit_id': 9, 'reason': 'Entered twice by mistake'}),
         ('finance_reverse_direct_bill', {'bill_id': 4, 'reason': 'Entered twice by mistake'}),
@@ -183,7 +185,8 @@ const hist = (settled, rows = []) => ({rows, reversed_count: 0, total_paise: 500
 const paid = [{id: 3, kind: 'payment', reference: 'UTR-3', amount_paise: 2000, reversed: false}];
 const adv = [{id: 4, kind: 'advance', reference: 'advance #1', amount_paise: 2000, reversed: false}];
 const out = {};
-for (const [name, kind, h] of [['billOpen', 'bill', hist(0)], ['billPaid', 'bill', hist(2000, paid)], ['invAdvance', 'invoice', hist(2000, adv)]]) {
+for (const [name, kind, h] of [['billOpen', 'bill', hist(0)], ['billPaid', 'bill', hist(2000, paid)], ['billAdvance', 'bill', hist(2000, adv)],
+                               ['invAdvance', 'invoice', hist(2000, adv)]]) {
   const r = make(); const ctx = {kind, id: 4, showPayments: false, history: h};
   dpPaint(r, ctx); dpPaintActions(r, ctx);
   out[name] = {body: r.s['[data-dp-body]'].innerHTML, actions: r.s['[data-dp-actions]'].innerHTML};
@@ -193,4 +196,5 @@ console.log(JSON.stringify(out));
     assert 'Reverse bill' in got['billOpen']['actions']
     assert 'Reverse bill' not in got['billPaid']['actions'] and 'first reverse the payments' in got['billPaid']['actions']
     assert 'UTR-3' in got['billPaid']['body']                           # the list shows even with the PDF switch off
-    assert 'no reverse button yet' in got['invAdvance']['actions']
+    assert 'no reverse button yet' in got['billAdvance']['actions']
+    assert 'no reverse button yet' not in got['invAdvance']['actions'] and 'data-dp-undo="advance"' in got['invAdvance']['body']
