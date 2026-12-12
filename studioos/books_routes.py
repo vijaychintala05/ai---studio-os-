@@ -997,10 +997,29 @@ def create_tax_setting_draft(v: TaxSettingIn, user: User = Depends(permit(*FINAN
         raise HTTPException(422, str(exc))
 
 
+def _report_dates(date_from: str | None = None, date_to: str | None = None, as_of: str | None = None) -> None:
+    """Refuse report dates that would quietly give a wrong answer: a day that does not exist, or a From date after the
+    To date (which shows every account at zero, reading as "nothing happened")."""
+    days = {}
+    for label, value in (('From date', date_from), ('To date', date_to), ('As of date', as_of)):
+        if value in (None, ''):
+            continue
+        try:
+            day = date.fromisoformat(str(value))
+        except ValueError:
+            raise HTTPException(422, f'{label} must be a real day written as YYYY-MM-DD, like 2026-04-01.') from None
+        if day.isoformat() != str(value):
+            raise HTTPException(422, f'{label} must be a real day written as YYYY-MM-DD, like 2026-04-01.')
+        days[label] = day
+    if 'From date' in days and 'To date' in days and days['From date'] > days['To date']:
+        raise HTTPException(422, 'The From date is after the To date. Pick a From date on or before the To date.')
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Profit & Loss statement from posted GL lines (owner & accounts only)."""
+    _report_dates(date_from, date_to)
     from .financial_statements import profit_and_loss
     try:
         return profit_and_loss(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
@@ -1012,6 +1031,7 @@ def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | N
 def report_balance_sheet(entity_id: int, as_of: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Balance Sheet from posted GL lines (owner & accounts only)."""
+    _report_dates(as_of=as_of)
     from .financial_statements import balance_sheet
     try:
         return balance_sheet(db, entity_id, as_of=as_of)
@@ -1023,6 +1043,7 @@ def report_balance_sheet(entity_id: int, as_of: str | None = None,
 def report_cash_flow(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only)."""
+    _report_dates(date_from, date_to)
     from .financial_statements import cash_flow_statement
     try:
         return cash_flow_statement(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1253,6 +1274,7 @@ def report_budget_vs_actual(entity_id: int, year_month: str,
 def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Trial Balance with Opening, Period, and Closing Dr/Cr from posted GL lines."""
+    _report_dates(date_from, date_to)
     from .financial_statements import trial_balance_report
     try:
         return trial_balance_report(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1264,6 +1286,7 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
 def report_project_profitability(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Job-costing report: Revenue, COGS, Gross Profit, Operating Expenses, and Net Margin per project."""
+    _report_dates(date_from, date_to)
     from .financial_statements import project_profitability
     try:
         return project_profitability(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1275,6 +1298,7 @@ def report_project_profitability(entity_id: int, date_from: str | None = None, d
 def report_ap_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date, today or as of a day."""
+    _report_dates(as_of=as_of)
     try:
         return ap_ageing(db, entity_id, as_of=as_of)
     except ValueError as exc:
@@ -1285,6 +1309,7 @@ def report_ap_ageing(entity_id: int, as_of: str | None = None,
 def report_ar_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Receivable ageing across open client invoices."""
+    _report_dates(as_of=as_of)
     from .sales_receipts import ar_ageing
     try:
         return ar_ageing(db, entity_id, as_of=as_of)
@@ -1296,6 +1321,7 @@ def report_ar_ageing(entity_id: int, as_of: str | None = None,
 def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                            user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Sales by client: invoices dated in the range, less credit notes, and what is still owed on them."""
+    _report_dates(date_from, date_to)
     from .party_reports import sales_by_client
     try:
         return sales_by_client(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1309,6 +1335,7 @@ def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to
 def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Purchases by supplier: bills dated in the range, less supplier credits, and what is still owed on them."""
+    _report_dates(date_from, date_to)
     from .party_reports import purchases_by_supplier
     try:
         return purchases_by_supplier(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1322,6 +1349,7 @@ def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, d
 def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-1 outward supplies summary (B2B, B2C, Credit Notes)."""
+    _report_dates(date_from, date_to)
     from .tax_engine import gstr1_summary
     try:
         return gstr1_summary(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1333,6 +1361,7 @@ def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | No
 def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                   user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-3B output tax vs eligible ITC summary."""
+    _report_dates(date_from, date_to)
     from .tax_engine import gstr3b_summary
     try:
         return gstr3b_summary(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1344,6 +1373,7 @@ def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | N
 def report_tds_register(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Section-wise and vendor-wise TDS Payable register."""
+    _report_dates(date_from, date_to)
     from .tax_engine import tds_payable_register
     try:
         return tds_payable_register(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1357,6 +1387,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
                       year_month: str | None = Query(default=None, pattern=r'^[0-9]{4}-(0[1-9]|1[0-2])$'),
                       user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Export financial or tax reports as CSV for the accountant/CA."""
+    _report_dates(date_from, date_to, as_of)
     from .financial_statements import (balance_sheet, cash_flow_statement, profit_and_loss, project_profitability,
                                        report_to_csv, trial_balance_report)
     from .recurring_budgets import budget_vs_actual
