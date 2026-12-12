@@ -123,7 +123,8 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary" data-sense-new="account"${off}>+ New account</button>` +
     `<span class="money-action-sep" aria-hidden="true"></span>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="transfer" aria-pressed="${ap === 'transfer'}"${off}>Move money</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="journal" aria-pressed="${ap === 'journal'}"${off}>Manual journal</button></div>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="journal" aria-pressed="${ap === 'journal'}"${off}>Manual journal</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="entries"${off}>Past journals &amp; moves</button></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
   return head('Books', 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts from the Accounting ledger.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting ledger</button></div>') + bkCompanyProjects(h.projects_without_company, 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
@@ -471,6 +472,32 @@ function bkApplyOpeningMode(form) {
   form?.querySelectorAll('[name="jr_project"]').forEach(sel => { if (on) sel.value = ''; sel.disabled = on; });
 }
 
+/* Posted manual journals and money moves, so a wrong one can be reversed here rather than only by chat. */
+function bkJournalsTransfersHtml(d) {
+  const canReverse = BK_WRITE_ROLES.includes(state.user?.role);
+  const action = (x, kind, ref) => x.reversed ? '<span class="muted">Reversed</span>'
+    : x.bank_matched ? '<span class="muted">Matched to bank statement</span>'
+    : canReverse && x.can_reverse ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-reverse-entry data-kind="${kind}" data-id="${Number(x.id)}" data-ref="${esc(ref)}">Reverse</button>` : '';
+  const journals = (d?.manual_journals || []).map(x => `<tr><td>${esc(x.entry_date)}</td><td>${esc(x.company)}</td><td><span class="code-mono">${esc(x.reference || '—')}</span><div class="muted">${esc(x.narration)}</div></td><td class="num">${esc(bkRs(x.total_paise))}</td><td>${action(x, 'journal', x.reference || `journal #${Number(x.id)}`)}</td></tr>`).join('');
+  const transfers = (d?.transfers || []).map(x => `<tr><td>${esc(x.transfer_date)}</td><td>${esc(x.company)}</td><td>${esc(x.from_account)} → ${esc(x.to_account)}<div class="muted">${esc(x.reference || x.note || '')}</div></td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${action(x, 'transfer', x.reference || `money move #${Number(x.id)}`)}</td></tr>`).join('');
+  if (!journals && !transfers) return '<p class="muted">No manual journals or money moves posted yet.</p>';
+  const table = (title, head, rows) => rows ? `<h3 class="w-sub">${title}</h3><div class="w-table-wrap"><table class="w-table"><thead><tr>${head}<th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '';
+  return table('Manual journals', '<th>Date</th><th>Company</th><th>Reference</th>', journals) +
+    table('Money moves', '<th>Date</th><th>Company</th><th>From → To</th>', transfers);
+}
+
+function bkProposeEntryReversal(kind, id, reason) {
+  const journal = kind === 'journal';
+  return api('/api/universal/proposals', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: journal ? 'finance_reverse_manual_journal' : 'finance_reverse_transfer',
+      evidence: 'Reverse a posted entry from Books',
+      data: journal ? {manual_journal_id: Number(id), reason} : {transfer_id: Number(id), reason},
+    }),
+  });
+}
+
 /* Recorded expenses, like Zoho's Expenses list: reverse a wrong one or correct its amount; both drafts go for approval. */
 function bkExpensesHtml(d) {
   const rows = d?.expenses || [];
@@ -795,6 +822,23 @@ document.addEventListener('click', e => {
         } catch (err) {
           notify(err.message, true);
           undoAdvance.disabled = false;
+        }
+      });
+    return;
+  }
+  const reverseEntry = e.target.closest('[data-bk-reverse-entry]');
+  if (reverseEntry) {
+    const ref = reverseEntry.dataset.ref || 'this entry';
+    askText(`Why reverse ${ref}? A reversing entry is drafted for approval. Once it is approved, the amounts go back to where they were; the original entry and its reversal stay in the ledger history.`, '', 'Draft reversal')
+      .then(async reason => {
+        if (!reason || !String(reason).trim()) return;
+        reverseEntry.disabled = true;
+        try {
+          const res = await bkProposeEntryReversal(reverseEntry.dataset.kind, reverseEntry.dataset.id, String(reason).trim());
+          notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+        } catch (err) {
+          notify(err.message, true);
+          reverseEntry.disabled = false;
         }
       });
     return;

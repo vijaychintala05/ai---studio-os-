@@ -208,6 +208,17 @@ async function senseOpenAction(actionId) {
     }
     return;
   }
+  if (actionId === 'entries') {
+    openSenseDrawer('Past journals & money moves', 'Posted manual journals and transfers. Reverse a wrong one; both entries stay in the ledger.', '<div class="loading">Loading entries…</div>', '', 'entries');
+    try {
+      const d = await api('/api/books/journals-and-transfers');
+      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'entries') $('senseDrawerBody').innerHTML = bkJournalsTransfersHtml(d);
+    } catch (err) {
+      notify(err.message, true);
+      closeSenseDrawer();
+    }
+    return;
+  }
   if (actionId === 'expenses') {
     openSenseDrawer('Expenses', 'Recorded expenses, newest first. Reverse a wrong one or correct its amount; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
     try {
