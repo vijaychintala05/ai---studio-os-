@@ -132,8 +132,9 @@ def _bank_entity_lock(db,entity_id):
 
 from .number_input import LIMIT as MAX_AMOUNT
 
-def positive_minor(n):
-    if type(n) is not int or not 0<n<MAX_AMOUNT:raise ValueError('Positive exact amount_paise integer required')
+def positive_minor(n, label='The amount (paise)'):
+    """An exact positive whole number below the limit; the message names what was wrong in plain words."""
+    if type(n) is not int or not 0<n<MAX_AMOUNT:raise ValueError(f'{label} must be a positive whole number.')
     return n
 
 def required_text(x,label,maxlen=120):
@@ -491,8 +492,8 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
-        qty=positive_minor(d.get('quantity'))
-        rate=positive_minor(d.get('unit_cost_paise'))
+        qty=positive_minor(d.get('quantity'),'Quantity')
+        rate=positive_minor(d.get('unit_cost_paise'),'Unit cost (paise)')
         if qty*rate>=MAX_AMOUNT:raise ValueError('Goods receipt value exceeds financial limit')
         ref=required_text(d['receipt_reference'],'Goods receipt reference')
         idem=required_text(d['idempotency_key'],'Goods receipt idempotency key')
@@ -525,9 +526,9 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Only fully matched GRNI invoices supported; partial bills and discrepancies are blocked')
         if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
             raise ValueError('PO already invoiced')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.entity_id==po.entity_id,
-                      FinanceSupplierBill.supplier_id==po.supplier_id, FinanceSupplierBill.invoice_number==d['invoice_number'])):
-            raise ValueError('Duplicate supplier invoice')
+        from .doc_numbers import duplicate_bill_message
+        clash=duplicate_bill_message(db,po.entity_id,po.supplier_id,d['invoice_number'])
+        if clash:raise ValueError(clash)
         return
     if typ=='finance_material_issue':
         if set(d)!={'po_id','quantity','issue_reference','idempotency_key'}:
@@ -537,7 +538,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
-        qty=positive_minor(d.get('quantity'))
+        qty=positive_minor(d.get('quantity'),'Quantity')
         ref=required_text(d['issue_reference'],'Stock issue reference')
         idem=required_text(d['idempotency_key'],'Stock issue idempotency key')
         if db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.idempotency_key==idem)) or db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.po_id==po.id,FinanceMaterialIssue.issue_reference==ref)):
@@ -555,7 +556,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Exact signed paise amount required (outflow negative)')
         try:
             if not isinstance(d.get('booking_date'),str) or date.fromisoformat(d['booking_date']).isoformat()!=d['booking_date']:
-                raise ValueError('Invalid bank booking date')
+                raise ValueError('The bank booking date must be a real date written as YYYY-MM-DD.')
         except (TypeError,ValueError):raise ValueError('Bank booking date must be YYYY-MM-DD')
         ref=required_text(d['statement_reference'],'Unique bank statement transaction reference')
         doc=db.get(Document,d.get('evidence_document_id')) if type(d.get('evidence_document_id')) is int else None
@@ -763,9 +764,9 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Partial invoices, mismatches, taxes or inventory require the future matching engine; cannot post')
         if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
             raise ValueError('This PO is already fully invoiced; partial bills not enabled')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.entity_id==po.entity_id,
-                      FinanceSupplierBill.supplier_id==po.supplier_id,FinanceSupplierBill.invoice_number==d['invoice_number'])):
-            raise ValueError('Duplicate supplier invoice')
+        from .doc_numbers import duplicate_bill_message
+        clash=duplicate_bill_message(db,po.entity_id,po.supplier_id,d['invoice_number'])
+        if clash:raise ValueError(clash)
         _, _, expense, payable = _policy(db, po.entity_id)
         require_three_links(typ, entity_id=po.entity_id, party=db.get(Party, po.supplier_id),
                             source=payable, account=expense)

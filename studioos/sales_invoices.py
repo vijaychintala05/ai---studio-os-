@@ -73,9 +73,10 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         inv_no = str(d.get('invoice_number') or '').strip()
         if not inv_no or len(inv_no) > 80:
             raise ValueError('Invoice number is required (up to 80 characters).')
-        if db.scalar(select(SalesInvoice.id).where(
-                SalesInvoice.entity_id == ent_id, SalesInvoice.invoice_number == inv_no)):
-            raise ValueError(f'Duplicate invoice number {inv_no} in this company.')
+        from .doc_numbers import taken_number
+        taken = taken_number(db, SalesInvoice.invoice_number, inv_no, SalesInvoice.entity_id == ent_id)
+        if taken:   # our own numbers are never reused, even after a reversal
+            raise ValueError(f'Duplicate invoice number {taken} in this company.')
         inv_date = _iso(d.get('invoice_date'), 'Invoice date')
         due_date = _iso(d.get('due_date'), 'Due date')
         if due_date < inv_date:

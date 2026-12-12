@@ -342,15 +342,11 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     positive_minor(data.get('amount_paise'))
 
     # Enforce duplicate invoice number per vendor across BOTH PO bills and direct bills.
-    if (db.scalar(select(FinanceDirectBill.id).where(
-            FinanceDirectBill.entity_id == ent.id,
-            FinanceDirectBill.supplier_id == supplier.id,
-            FinanceDirectBill.invoice_number == inv))
-        or db.scalar(select(FinanceSupplierBill.id).where(
-            FinanceSupplierBill.entity_id == ent.id,
-            FinanceSupplierBill.supplier_id == supplier.id,
-            FinanceSupplierBill.invoice_number == inv))):
-        raise ValueError('Duplicate supplier invoice')
+    # Case and surrounding spaces are ignored; a reversed bill's number is free for the corrected bill.
+    from .doc_numbers import duplicate_bill_message
+    clash = duplicate_bill_message(db, ent.id, supplier.id, inv)
+    if clash:
+        raise ValueError(clash)
 
     lines = _clean_lines(db, ent.id, data.get('lines'), actor)
     taxable_total = sum(ln['amount_paise'] for ln in lines)

@@ -59,10 +59,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         nno = str(d.get('note_number') or '').strip()
         if not nno or len(nno) > 80:
             raise ValueError('Supplier credit number is required.')
-        if db.scalar(select(FinanceVendorCredit.id).where(
-                FinanceVendorCredit.entity_id == ent_id, FinanceVendorCredit.supplier_id == sup.id,
-                FinanceVendorCredit.note_number == nno)):
-            raise ValueError(f'Duplicate vendor credit number {nno} for this vendor.')
+        from .doc_numbers import not_reversed, taken_number
+        taken = taken_number(db, FinanceVendorCredit.note_number, nno, FinanceVendorCredit.entity_id == ent_id,
+                             FinanceVendorCredit.supplier_id == sup.id, not_reversed(FinanceVendorCredit.journal_id))
+        if taken:   # the supplier's own number: free again once the wrong credit has been reversed
+            raise ValueError(f'Duplicate vendor credit number {taken} for this vendor.')
         ndate = _iso(d.get('note_date'), 'Note date')
         assert_period_open(db, ent_id, ndate[:7])
         ap = _acc(db, ent_id, d.get('ap_account_id'), 'Accounts Payable')
@@ -137,9 +138,10 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         nno = str(d.get('note_number') or '').strip()
         if not nno or len(nno) > 80:
             raise ValueError('Credit note number is required.')
-        if db.scalar(select(SalesCreditNote.id).where(
-                SalesCreditNote.entity_id == ent_id, SalesCreditNote.note_number == nno)):
-            raise ValueError(f'Duplicate credit note number {nno} in this company.')
+        from .doc_numbers import taken_number
+        taken = taken_number(db, SalesCreditNote.note_number, nno, SalesCreditNote.entity_id == ent_id)
+        if taken:   # our own numbers are never reused, even after a reversal
+            raise ValueError(f'Duplicate credit note number {taken} in this company.')
         ndate = _iso(d.get('note_date'), 'Note date')
         if inv_id is not None and ndate < inv.invoice_date:
             raise ValueError(f"The credit note date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
