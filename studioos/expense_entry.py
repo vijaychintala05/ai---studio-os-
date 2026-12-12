@@ -189,9 +189,17 @@ def validate(db, data, actor):
         raise ValueError('Say whether this expense is billable to a client.')
     customer_id = data.get('customer_id')
     if customer_id is not None:
-        customer = db.get(Party, customer_id) if type(customer_id) is int else None
-        if customer is None or customer.kind != 'client' or customer.deleted_at is not None:
+        # The same client rule as invoices and quotes (BOOKS_PROJECTS_GAPS I1, I2).
+        from .project_links import client_record, project_client
+        if type(customer_id) is not int:
             raise ValueError('Choose an active client.')
+        try:
+            client_record(db, customer_id)
+        except ValueError:
+            raise ValueError('Choose an active client.') from None
+        project = db.get(Project, data['project_id']) if type(data.get('project_id')) is int else None
+        if project is not None:
+            project_client(db, project, customer_id)
     if billable and customer_id is None:
         raise ValueError('Choose the client to bill this expense to.')
     markup = data.get('markup_bps', 0)
@@ -313,6 +321,9 @@ def apply(db, item, approved_by, *, replacement=None):
                         source_id=item.id, ticket_id=item.ticket_id, debit_account=debit.id, credit_account=source.id,
                         amount=data['amount_paise'], project_id=data.get('project_id'),
                         supplier_id=vendor_id, policy_version=1, entry_date=data['date'])
+    if data.get('billable') and data.get('customer_id') is not None:
+        from .project_links import adopt_client
+        adopt_client(db, data.get('project_id'), data['customer_id'], getattr(approved_by, 'username', approved_by))
     row = FinanceExpense(
         id=item.id, entity_id=source.entity_id, journal_id=journal.id, date=data['date'],
         paid_through_id=source.id, expense_account_id=debit.id, vendor_id=vendor_id,

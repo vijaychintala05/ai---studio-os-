@@ -266,7 +266,7 @@ def visible_ticket_query(user):
         return query.where(ApprovalTicket.submitter_id == user.id)
     private = select(ApprovalTicketItem.id).where(
         ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-        ApprovalTicketItem.item_type == form_fields.PERSON_VALUES_TYPE,
+        ApprovalTicketItem.item_type.in_(form_fields.PRIVATE_TYPES),
     ).exists()
     return query.where(~private)
 
@@ -455,6 +455,19 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
         from .finance_review import refresh
         refresh(db,item)
     return ticket,item
+
+def _client_for_typed_name(db, item, name, phone=''):
+    """The contact for a client name typed on a project: the one with exactly that name, or a new client contact
+    that the same ticket creates (and can undo)."""
+    matches = matching_clients(db, name)
+    if matches:
+        return matches[0]
+    party = Party(kind='client', name=name.strip(), phone=phone or '')
+    db.add(party); db.flush()
+    db.add(TicketRecordLink(ticket_id=item.ticket_id, item_id=item.id, entity_type='party', entity_id=party.id))
+    db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type='party', entity_id=party.id, operation='create'))
+    return party
+
 
 def _find_project(db,reference):
     if isinstance(reference,int):
@@ -879,21 +892,32 @@ def apply_item(db:Session,item,actor):
         db.add(obj)
         # New named client becomes a separately linked, reversible party record.
         if 'client_id' not in d and d.get('client'):
-            matches = matching_clients(db, d['client'])
-            party = matches[0] if matches else None
-            if not party:
-                party=Party(kind='client',name=d['client'],phone=d.get('client_phone',''));db.add(party);db.flush()
-                db.add(TicketRecordLink(ticket_id=item.ticket_id,item_id=item.id,entity_type='party',entity_id=party.id))
-                db.add(TicketRecordEvent(ticket_id=item.ticket_id,item_id=item.id,entity_type='party',entity_id=party.id,operation='create'))
-            obj.client_id = party.id
+            obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone', '')).id
+        project_budget.sync_work_budget(db, obj, actor)   # the Work project budget is the approved budget (G1)
     elif typ=='update_project':
         obj=db.get(Project,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
+        before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
-            if k=='id':continue
-            setattr(obj,'budget_paise' if k=='amount_paise' else k,v)
+            if k in ('id','amount_paise'):continue
+            setattr(obj,k,v)
+        if 'amount_paise' in d:
+            # One budget: the approved figure, the legacy column and the Work project budget move together
+            # (BOOKS_PROJECTS_GAPS B1, B3, G1).
+            amount=d['amount_paise']
+            project_budget.set_approved_budget(db,obj,amount,actor,before=before_budget,
+                status=None if amount is None else d.get('budget_status'))
         if 'client_id' in d:
-            obj.client = client_record(db, d['client_id']).name if d['client_id'] is not None else d.get('client', '')
+            linked = client_record(db, d['client_id']) if d['client_id'] is not None else None
+            obj.client = linked.name if linked else d.get('client', '')
+            if linked and linked.phone and 'client_phone' not in d:
+                obj.client_phone = linked.phone
+        elif d.get('client') and obj.client_id is None:
+            # A typed client name is linked to a contact, exactly as when a project is created (BOOKS_PROJECTS_GAPS A4).
+            obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone') or obj.client_phone).id
+        if obj.client_id is not None:
+            from .project_links import link_portal_contacts
+            link_portal_contacts(db, obj)
     elif typ in ('create_client','create_vendor'):
         gstin = (d.get('gstin') or '').strip().upper()
         sc = (d.get('state_code') or '').strip() or (gstin[:2] if len(gstin) == 15 else '')
@@ -916,6 +940,11 @@ def apply_item(db:Session,item,actor):
         if not obj or obj.deleted_at or obj.kind!=typ.split('_')[1]:raise ValueError('Party no longer exists')
         for k,v in d.items():
             if k!='id':setattr(obj,k,v)
+        if typ=='update_client' and ('name' in d or 'phone' in d):
+            # The project keeps a copy of its client's name and phone for older screens; keep it equal (A3, H1).
+            for project in db.scalars(select(Project).where(Project.client_id==obj.id)):
+                project.client=obj.name
+                if 'phone' in d:project.client_phone=obj.phone or ''
     elif typ=='create_task':
         personal = task_panel.is_personal_task_data(d)
         project = None if personal else _find_project(db, d.get('project'))
@@ -1133,6 +1162,10 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return item.flags or []
     def display_values(item):
         data = item.after_data or {}
+        if item.item_type == form_fields.SALARY_TYPE:
+            ident = data.get('user_id')
+            person = db.get(User, ident) if type(ident) is int else None
+            return {'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type == form_fields.PERSON_VALUES_TYPE:
             ident = data.get('user_id')
             person = db.get(User, ident) if type(ident) is int else None

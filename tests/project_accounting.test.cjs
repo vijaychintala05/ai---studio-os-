@@ -39,7 +39,7 @@ test('Accounting displays the totals, loss and purchase order from the response'
   checkCard(accounting, 'PO Committed', '₹5000', 'Remaining ₹3000');
   checkCard(accounting, 'Supplier Bills', '₹2000', 'Owed ₹1500');
   checkCard(accounting, 'Client Invoiced', '₹1700', 'Collected ₹900');
-  checkCard(accounting, 'Net Project Profit', '₹-300', 'Gross ₹200', ' sense-neg');
+  checkCard(accounting, 'Net profit in Books (invoiced less costs)', '₹-300', 'Gross ₹200', ' sense-neg');
   assert.match(accounting, /DEMO-PO/);
 });
 
@@ -54,7 +54,7 @@ test('Empty project shows zero totals and has no purchase order rows', () => {
   checkCard(accounting, 'PO Committed', '₹0', 'Remaining ₹0');
   checkCard(accounting, 'Supplier Bills', '₹0', 'Owed ₹0');
   checkCard(accounting, 'Client Invoiced', '₹0', 'Collected ₹0');
-  checkCard(accounting, 'Net Project Profit', '₹0', 'Gross ₹0', ' sense-pos');
+  checkCard(accounting, 'Net profit in Books (invoiced less costs)', '₹0', 'Gross ₹0', ' sense-pos');
   assert.doesNotMatch(accounting, /PO PDF/);
   assert.match(overview, /Invoiced to client<\/dt><dd>₹0<\/dd><dt>Collected<\/dt><dd>₹0/);
 });

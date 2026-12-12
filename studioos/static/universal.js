@@ -22,34 +22,40 @@ function uLedgerLoading(label='Loading…'){
  output.scrollIntoView({behavior:'smooth',block:'nearest'});
  return output;
 }
+function uAdvanceStatus(a){
+ if(a.reversed)return 'Undone';
+ const applied=(a.applied_to_bills||[]).filter(x=>!x.reversed).map(x=>'bill #'+x.bill_id);
+ return applied.length?'Applied to '+applied.join(', '):'Unused';
+}
 function uAdvancesHtml(data){
  const list=Array.isArray(data)?data:(data?.advances||[]);
  if(!list.length)return '<p class="muted">No supplier advances recorded yet.</p>';
  const rows=list.map(a=>[
   '#'+(a.id??a.advance_id??''), a.supplier_name||(a.supplier_id?'Supplier #'+a.supplier_id:'—'),
   a.payment_date||a.date||'—', a.payment_reference||a.reference||'—',
-  uPaise(a.amount_paise??0), uPaise(a.remaining_paise??a.unallocated_paise??0),
+  uPaise(a.amount_paise??0), uPaise(a.reversed?0:(a.remaining_paise??a.unallocated_paise??0)), uAdvanceStatus(a),
  ]);
- return uLedgerTable('Supplier advances',['ID','Supplier','Date','Reference','Amount','Remaining'],rows);
+ return uLedgerTable('Supplier advances',['ID','Supplier','Date','Reference','Amount','Remaining','Status'],rows);
 }
 function uReversalsHtml(data){
  const list=Array.isArray(data)?data:(data?.reversals||[]);
  if(!list.length)return '<p class="muted">No reversals recorded yet.</p>';
  const rows=list.map(r=>[
-  '#'+(r.id??r.journal_id??''), String(r.kind||r.source_event||'Reversal').replaceAll('_',' '),
-  r.reversed_at||r.posted_date_utc||r.date||'—', r.reason||'—',
-  r.ticket_id?'#'+r.ticket_id:'—',
+  String(r.kind||r.source_event||'Reversal').replaceAll('_',' '),
+  r.entry_date||String(r.reversed_at||'').slice(0,10)||'—',
+  r.original_journal_id?'#'+r.original_journal_id:'—', r.reversing_journal_id?'#'+r.reversing_journal_id:'—',
+  r.reason||'—', r.ticket_id?'#'+r.ticket_id:'—',
  ]);
- return uLedgerTable('Reversals',['ID','Type','Date','Reason','Ticket'],rows);
+ return uLedgerTable('Reversals (newest first)',['What was reversed','Date','Original entry','Reversing entry','Reason','Ticket'],rows);
 }
 function uPeriodsHtml(data){
  const list=Array.isArray(data)?data:(data?.closed_periods||data?.periods||[]);
  if(!list.length)return '<p class="muted">No closed accounting periods yet.</p>';
  const rows=list.map(p=>[
-  p.year_month||p.period||'—', p.closed_at||p.created_at||'—', p.reason||'—',
+  p.year_month||p.period||'—', String(p.closed_at||p.created_at||'').slice(0,10)||'—',
   p.ticket_id?'#'+p.ticket_id:'—',
  ]);
- return uLedgerTable('Closed accounting periods',['Period','Closed on','Reason','Ticket'],rows);
+ return uLedgerTable('Closed accounting periods',['Period','Closed on','Ticket'],rows);
 }
 // Ledger correction forms pick the bill, payment or advance from a list instead of asking for typed numbers.
 const UL_PICK_ACTIONS=['finance-enable-advances','finance-bill','finance-allocate-advance','finance-reverse-payment','finance-reverse-advance-allocation','finance-reverse-bill','finance-close-period'];

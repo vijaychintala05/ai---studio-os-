@@ -22,8 +22,10 @@ MEMORY_REDACTIONS = {'CLIENT': '[client name]', 'EMAIL': '[email address]',
 
 
 def redact_words(message, projects, parties, contacts):
+    from .project_links import CLIENT_KINDS
+
     names = [project['client'] for project in projects]
-    names.extend(party['name'] for party in parties if party['kind'] in ('client', 'customer', 'both'))
+    names.extend(party['name'] for party in parties if party['kind'] in CLIENT_KINDS)
     names.extend(party.name for link, party in contacts if link.role == 'co-client')
     return PH.sub(lambda match: MEMORY_REDACTIONS[match[1]], Masker(names).mask(message))
 

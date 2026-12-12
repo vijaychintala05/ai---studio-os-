@@ -141,7 +141,8 @@ def reader_context(db: Session, user, rt, projects: list[dict], people: list[dic
             by_staff.setdefault(a['target_id'], []).append(a['alias'])
         elif a['kind'] == 'project':
             by_project.setdefault(a['target_id'], []).append(a['alias'])
-    contacts = select(Party).where(Party.kind == 'client', Party.deleted_at.is_(None))
+    from .project_links import CLIENT_KINDS
+    contacts = select(Party).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None))
     project_rows = select(Project).where(Project.deleted_at.is_(None))
     if permitted_parties is not None:
         contacts = contacts.where(Party.id.in_(permitted_parties or {-1}))

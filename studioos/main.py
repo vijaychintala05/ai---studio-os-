@@ -438,14 +438,27 @@ from .ai_experience_admin import router as ai_experience_router, model_for
 app.include_router(ai_experience_router)
 
 
-def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
+def create_project(db, name, client='', budget_paise=0, stage=None, actor='system'):
+    """Demo data only (seed.py). Makes a project the same shape as an approved one: a real stage, the approved budget,
+    and a linked client contact (BOOKS_PROJECTS_GAPS C3)."""
+    from .project_links import matching_clients
     if not name or len(str(name).strip()) < 2: raise ValueError('Project name is required')
     if any(x.name.casefold()==str(name).strip().casefold() for x in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()):
         raise ValueError('A project with that name already exists')
     if budget_paise is None: budget_paise = 0
     if int(budget_paise) < 0: raise ValueError('Budget cannot be negative')
-    p = Project(name=str(name).strip(),client=str(client or '').strip(),budget_paise=int(budget_paise),stage=stage)
+    stage = stage or project_budget.get_controls(db).get('default_project_stage', project_budget.PROJECT_STAGES[0])
+    client = str(client or '').strip()
+    party = None
+    if client:
+        found = matching_clients(db, client)
+        party = found[0] if found else Party(kind='client', name=client)
+        db.add(party); db.flush()
+    approved = int(budget_paise) or None
+    p = Project(name=str(name).strip(),client=client,client_id=party.id if party else None,budget_paise=int(budget_paise),
+                approved_budget_paise=approved,budget_status='approved' if approved else 'not_decided',stage=stage)
     db.add(p); db.flush()
+    project_budget.sync_work_budget(db, p, actor)   # the Work project budget is the approved budget (G1)
     add_audit(db,'create','project',p.id,f'Created project {p.name}',actor=actor)
     db.commit(); return p
 
@@ -1385,20 +1398,18 @@ def _portfolio_snapshot(db):
     out=[]
     for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)).all():
         a=by_project.get(p.id,empty)
-        approved = project_budget.effective_budget_paise(p)
-        if approved is None:
+        pos = project_budget.budget_position(p, a['known_costs_paise'])
+        if pos['approved_budget_paise'] is None:
             out.append({
                 **project_dict(p), **a,
                 'remaining': None, 'remaining_paise': None,
                 'over_budget': False, 'utilisation_pct': None,
             })
         else:
-            remaining = approved - a['known_costs_paise']
-            util = round((a['known_costs_paise'] * 100.0) / approved, 1) if approved > 0 else None
             out.append({
                 **project_dict(p), **a,
-                'remaining': money(remaining), 'remaining_paise': remaining,
-                'over_budget': a['known_costs_paise'] > approved, 'utilisation_pct': util,
+                'remaining': money(pos['remaining_paise']), 'remaining_paise': pos['remaining_paise'],
+                'over_budget': pos['over_budget'], 'utilisation_pct': pos['utilisation_pct'],
             })
     return out,total
 
@@ -1463,7 +1474,7 @@ def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
     projects=[p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all() if allowed is None or p.id in allowed]
     tasks=[t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None))).all() if task_visible(user, allowed, t)]
     b,a=_portfolio_snapshot(db) if user.role in FINANCE_READ else ([],{"actual":0,"commitments":0,"known_costs":0,"actual_paise":0,"commitments_paise":0,"known_costs_paise":0,"basis":"hidden"})
-    return {"projects":sum(p.stage.strip().casefold() not in {"completed","closed","cancelled"} for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(x.budget_paise for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(x.budget_paise for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
+    return {"projects":sum(not project_budget.is_closed_stage(p.stage) for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(project_budget.effective_budget_paise(x) or 0 for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(project_budget.effective_budget_paise(x) or 0 for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
 
 # Moved to documents_routes.py: the document list, file download and NAS index. Included here, at the
 # position of its first route, so the route registration order is unchanged.
@@ -1609,7 +1620,7 @@ def internal_summary(db):
     projects=db.scalars(select(Project).where(Project.deleted_at.is_(None))).all();tasks=db.scalars(select(Task).where(Task.deleted_at.is_(None))).all();b=budget_rows(db)
     return {'projects':len(projects),'open_tasks':sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),
             'budget_alerts':sum(x['over_budget'] for x in b),
-            'total_budget':money(sum(x.budget_paise for x in projects)),
+            'total_budget':money(sum(project_budget.effective_budget_paise(x) or 0 for x in projects)),
             'costs':cost_totals(db)}
 
 from .roles import INTENT_RULES
@@ -3493,8 +3504,8 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     ticket,item=_item_for_edit(db,v.item_id,user)
     if ticket.session_id!=session.id:raise HTTPException(404,'That draft is not in this conversation')
     if item.status!='pending':raise HTTPException(409,'This item has already been decided')
-    if item.item_type == form_fields.PERSON_VALUES_TYPE:
-        raise HTTPException(422, 'Review extra person details in the Inbox.')
+    if item.item_type in form_fields.PRIVATE_TYPES:
+        raise HTTPException(422, 'Review private staff details in the Inbox.')
     if item.item_type in ('finance_expense', 'finance_reimburse_staff') and v.field in ('request_key', 'site_expense', 'claim_id', 'receipt_intake_id'):
         raise HTTPException(422,'Keep the original expense reference.')
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS and v.field == 'idempotency_key':
@@ -4206,7 +4217,7 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
     item.flags=review_flags(db,item.item_type,item.after_data)+['Edited by reviewer; requires reapproval']
     ticket.status='in_review'
     audit_edit = f'Ticket #{ticket.id} item edited.'
-    if item.item_type != form_fields.PERSON_VALUES_TYPE:
+    if item.item_type not in form_fields.PRIVATE_TYPES:
         audit_edit += f' Previous proposal: {json.dumps(old,ensure_ascii=False)[:260]}'
     add_audit(db, 'edit_ticket_item', 'ticket_item', item.id, audit_edit, actor=user.username)
     changes=item_changes(db,item.item_type,old,item.after_data)
@@ -4310,7 +4321,9 @@ def export_data(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
       'format':'studioos-export-v2','currency':'INR','amount_unit':'paise',
       'exported_at':datetime.now(timezone.utc).isoformat(),
       'ledger':posted_ledger(db),
-      'projects':serialize(Project,['id','name','client','stage','budget_paise','created_at']),
+      'projects':serialize(Project,['id','name','client','client_id','company_id','stage','budget_paise','approved_budget_paise',
+                                    'budget_status','contract_value_paise','contract_status','project_code','cost_centre',
+                                    'location','client_phone','deleted_at','created_at']),
       'tasks':serialize(Task,['id','project_id','title','assignee','due_date','status','created_at']),
       'costs':serialize(Cost,['id','project_id','kind','title','vendor','amount_paise','status','created_at']),
       'payments':serialize(Payment,['id','project_id','cost_id','amount_paise','status','idempotency_key','created_at']),

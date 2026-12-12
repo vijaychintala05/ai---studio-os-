@@ -239,6 +239,7 @@
   "POST /api/books/bills/allocate",
   "POST /api/books/accounts",
   "POST /api/books/accounts/update",
+  "POST /api/books/parties/{party_id}/edit",
   "POST /api/books/vendors",
   "POST /api/books/clients",
   "GET /api/books/purchase-orders/{po_id}/pdf",
@@ -1292,6 +1293,19 @@
     "GET"
    ],
    "path": "/api/books/parties/{party_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "edit_party_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/parties/{party_id}/edit",
    "status_code": null
   },
   {

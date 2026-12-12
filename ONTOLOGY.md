@@ -333,7 +333,7 @@ must not add a further copy, and a report must say which one it counts.
 ## 7. Every table
 
 <!-- table-index:start -->
-176 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
+177 tables. Generated from the models by `python -m studioos.ontology_tables --write`; do not edit by hand. A table listed here but not described above is still part of StudioOS: describe it above when it holds business records.
 
 | Module | Tables |
 | --- | --- |
@@ -346,7 +346,7 @@ must not add a further copy, and a report must say which one it counts.
 | `studioos/projectchat.py` | `project_chat_messages` |
 | `studioos/snag_photos.py` | `snag_photos` |
 | `studioos/taxdata.py` | `tax_rules` |
-| `studioos/time_models.py` | `cost_rates`, `task_estimates`, `time_entries`, `time_entry_log`, `time_timers`, `work_holidays`, `work_leave` |
+| `studioos/time_models.py` | `cost_rates`, `staff_salaries`, `task_estimates`, `time_entries`, `time_entry_log`, `time_timers`, `work_holidays`, `work_leave` |
 | `studioos/viewspec_models.py` | `view_spec_versions`, `view_specs` |
 | `studioos/work_mgmt_models.py` | `boq_items`, `drawing_revisions`, `leave_requests`, `project_milestones`, `project_rfis` |
 | `studioos/work_models.py` | `project_baselines`, `project_stages`, `task_links`, `task_structure`, `work_deletions`, `work_templates`, `work_transition_log`, `work_workflows` |

@@ -457,9 +457,14 @@ function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span
   `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
   (x.two_factor?`<button class="btn btn-secondary btn-sm" data-action="user-reset-2fa" data-id="${Number(x.id)}">Reset two-factor</button>`:'')+`</div>`;}
+/* Owner decision: the salary on a person's profile gives their hourly cost (salary ÷ hours worked in a month). Only the
+   owner sees this screen; everyone else sees just the hourly cost on project time. */
+function salaryLine(x){const s=x.salary;
+ return `<div class="muted">${s?`Salary ${esc(inr(s.monthly_salary_paise/100))} a month · ${esc(inr(s.hourly_cost_paise/100))} an hour from ${esc(s.effective_from)} (${Number(s.monthly_hours)} hours a month)`:'No salary set'}</div>`+
+  `<button class="btn btn-secondary btn-sm" data-action="set-salary" data-id="${Number(x.id)}" data-name="${esc(x.display_name)}">Set salary</button>`;}
 function team(){const me=state.user||{};return head('Team & Roles','Create logins, control access and assign people to projects.','Add person','user')+
  (isAdmin()&&!me.two_factor?`<div class="notice warn">Your Admin account has no two-factor login yet. <button class="btn btn-secondary btn-sm" data-view="account">Set it up</button></div>`:'')+
- `<section class="panel"><div class="panel-head"><div><div class="panel-title">Team accounts</div><div class="panel-sub">Admin, managers and accounts see every project. Everyone else sees only projects you assign (Projects → People).</div></div></div><div class="table-wrap"><table class="data-table team-table"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Projects</th><th>Two-factor</th><th>Status</th><th>Actions</th></tr></thead><tbody>${state.users.map(x=>`<tr><td data-label="Name"><strong>${esc(x.display_name)}</strong>${x.custom_fields?.length?`<details><summary>Extra details</summary><dl class="change-values">${x.custom_fields.map(field=>`<dt>${esc(field.label)}</dt><dd>${esc(field.value)}</dd>`).join('')}</dl></details>`:''}</td><td data-label="Username">${esc(x.username)}</td><td data-label="Role">${pill(x.role.replaceAll('_',' '),'gray')}</td><td data-label="Projects">${x.sees_all_projects?'All projects':esc(projectNames(x.project_ids)||'None assigned')}</td><td data-label="Two-factor">${x.two_factor?pill('On','good'):pill('Off','gray')}</td><td data-label="Status">${x.active?'Active':pill('Deactivated','critical')}</td><td data-label="Actions">${userActions(x)}</td></tr>`).join('')}</tbody></table></div></section>`;}
+ `<section class="panel"><div class="panel-head"><div><div class="panel-title">Team accounts</div><div class="panel-sub">Admin, managers and accounts see every project. Everyone else sees only projects you assign (Projects → People).</div></div></div><div class="table-wrap"><table class="data-table team-table"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Projects</th><th>Two-factor</th><th>Status</th><th>Actions</th></tr></thead><tbody>${state.users.map(x=>`<tr><td data-label="Name"><strong>${esc(x.display_name)}</strong>${salaryLine(x)}${x.custom_fields?.length?`<details><summary>Extra details</summary><dl class="change-values">${x.custom_fields.map(field=>`<dt>${esc(field.label)}</dt><dd>${esc(field.value)}</dd>`).join('')}</dl></details>`:''}</td><td data-label="Username">${esc(x.username)}</td><td data-label="Role">${pill(x.role.replaceAll('_',' '),'gray')}</td><td data-label="Projects">${x.sees_all_projects?'All projects':esc(projectNames(x.project_ids)||'None assigned')}</td><td data-label="Two-factor">${x.two_factor?pill('On','good'):pill('Off','gray')}</td><td data-label="Status">${x.active?'Active':pill('Deactivated','critical')}</td><td data-label="Actions">${userActions(x)}</td></tr>`).join('')}</tbody></table></div></section>`;}
 function accountField(form,label,name,type='password',autocomplete='off',extra=''){return `<div class="field"><label for="${form}-${name}">${label}</label><input class="form-input" id="${form}-${name}" name="${name}" type="${type}" autocomplete="${autocomplete}" required ${extra}></div>`;}
 function codeField(form){return accountField(form,'6-digit code from your app (or a recovery code)','code','text','one-time-code','minlength="6" maxlength="40"');}
 function twoFactorBody(){const t=state.twoFactor||{},setup=state.twoFactorSetup,codes=state.recoveryCodes;
@@ -995,6 +1000,15 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
     await api(`/api/new-types/${id}/${action}`,{method:'POST',body:JSON.stringify({note:'Reviewed in design review UI'})});
    }
    state.newTypeDetail=await api('/api/new-types/'+id);await refresh();notify('New data type review updated; no database migration ran.');
+  }catch(err){notify(err.message,true);}return;
+ }
+ if(a==='set-salary'){
+  try{
+   const raw=await askText(`Monthly salary for ${b.dataset.name} (₹):`,'');if(raw===null)return;
+   const paise=rupeesToPaise(raw);if(!paise||paise<=0)throw new Error('Type the monthly salary in rupees, for example 45000.');
+   const from=await askText('Salary applies from (YYYY-MM-DD):',localTodayIso());if(from===null)return;
+   await api('/api/time/propose',{method:'POST',body:JSON.stringify({kind:'staff_salary_set',data:{user_id:Number(b.dataset.id),monthly_salary_paise:paise,effective_from:from.trim()}})});
+   notify('Salary sent to your Inbox. Approve it to set the hourly cost.');await refresh();
   }catch(err){notify(err.message,true);}return;
  }
  if(['project-members','reset-password','user-toggle','user-reset-2fa','dismiss-codes','cancel-2fa-setup'].includes(a)){

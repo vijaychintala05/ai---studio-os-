@@ -79,7 +79,7 @@ def test_budget_and_month_calculations_use_posted_paise_and_dates(admin):
     assert values['Fictional Courtyard · budget used'] == '2.85%'
     assert values['Fictional Courtyard · remaining after orders'] == '₹19.42'
     assert values['Imaginary Gallery · over budget after orders'] == '₹1.13'
-    assert values['Difference in posted expenses'] == '₹0.66'
+    assert values['Difference in costs so far'] == '₹0.66'
 
 
 def test_figures_table_upgrade_matches_fresh_schema(tmp_path):

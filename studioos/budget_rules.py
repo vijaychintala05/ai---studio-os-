@@ -8,7 +8,7 @@ from sqlalchemy import select
 from . import budget_core as core
 from .budget_models import BudgetBreach, WorkBudget
 from .db import ApprovalTicket, Config, GLAccount, GLLine, Project, Task, TicketRecordEvent, User, add_audit, now
-from .operating_totals import project_expense
+from .operating_totals import project_expense, staff_time_totals
 from .time_models import TimeEntry
 from .work_models import ProjectStage, TaskStructure
 
@@ -39,11 +39,12 @@ def actuals(db, project_id):
     """{'project': paise, 'stage': {id: paise}, 'task': {id: paise}} from approved entries only."""
     stage_of = _stage_of(db)
     expenses, basis = project_expense(db, project_id)
-    out = {'project': expenses, 'expense_basis': basis, 'stage': {}, 'task': {}}
+    # The project figure uses the same staff time reader as every other screen (BOOKS_PROJECTS_GAPS G2).
+    out = {'project': expenses + staff_time_totals(db, project_id).get(project_id, 0), 'expense_basis': basis,
+           'stage': {}, 'task': {}}
     rows = db.execute(select(TimeEntry, Task.project_id).join(Task, Task.id == TimeEntry.task_id)
                       .where(Task.project_id == project_id, TimeEntry.status == 'approved', TimeEntry.cost_paise.is_not(None))).all()
     for e, _ in rows:
-        out['project'] += e.cost_paise
         out['task'][e.task_id] = out['task'].get(e.task_id, 0) + e.cost_paise
         sid = stage_of.get(e.task_id)
         if sid:
@@ -65,13 +66,16 @@ def percent_for(db, project_id, scope, ref_id):
 def evaluate(db, project_id):
     act = actuals(db, project_id)
     out = []
+    from .project_budget import effective_budget_paise
+    approved = effective_budget_paise(db.get(Project, project_id))
     for b in current_budgets(db, project_id):
         actual = act['project'] if b.scope == 'project' else act[b.scope].get(b.ref_id, 0)
+        amount = approved if b.scope == 'project' and approved else b.amount_paise    # G1: one project budget figure
         progress = percent_for(db, project_id, b.scope, b.ref_id)
-        out.append({'budget_id': b.id, 'scope': b.scope, 'ref_id': b.ref_id, 'budget_paise': b.amount_paise,
+        out.append({'budget_id': b.id, 'scope': b.scope, 'ref_id': b.ref_id, 'budget_paise': amount,
                     'actual_paise': actual, 'percent_complete': progress,
                     'expense_basis': act['expense_basis'] if b.scope == 'project' else None,
-                    **core.health(b.amount_paise, actual, progress)})
+                    **core.health(amount, actual, progress)})
     return out
 
 
@@ -220,7 +224,21 @@ def _v_budget_setting(db, d):
 def apply(db, item, actor):
     validate(db, item)
     d, kind = item.after_data, item.item_type
-    if kind == 'budget_set':
+    if kind == 'budget_set' and d['scope'] == 'project':
+        # Owner decision (BOOKS_PROJECTS_GAPS G1): the Work project budget is the approved budget. Setting one sets both.
+        from .project_budget import set_approved_budget
+        project = db.get(Project, d['project_id'])
+        set_approved_budget(db, project, d['amount_paise'], actor)
+        row = next(b for b in current_budgets(db, project.id) if b.scope == 'project')
+        entity, op = 'work_budget', 'create'
+    elif kind == 'budget_retire' and db.get(WorkBudget, d['budget_id']).scope == 'project':
+        # Retiring the project budget leaves the approved budget not decided, so the two never disagree (G1).
+        from .project_budget import set_approved_budget
+        row = db.get(WorkBudget, d['budget_id'])
+        set_approved_budget(db, db.get(Project, row.project_id), None, actor)
+        row.retired_at = row.retired_at or now()
+        entity, op = 'work_budget', 'update'
+    elif kind == 'budget_set':
         scope, ref = d['scope'], 0 if d['scope'] == 'project' else d['ref_id']
         for old in db.scalars(select(WorkBudget).where(WorkBudget.project_id == d['project_id'], WorkBudget.scope == scope,
                                                        WorkBudget.ref_id == ref, WorkBudget.retired_at.is_(None))):

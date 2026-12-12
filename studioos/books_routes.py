@@ -26,6 +26,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .operating_totals import company_expense_totals, portfolio_totals
+from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
 from .security import FINANCE_WRITE, current_user, permit
@@ -256,9 +257,14 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     expenses = company_expense_totals(db)
     totals, _ = portfolio_totals(db)
     projects = defaultdict(list)
-    for project in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)):
+    allowed = visible_project_ids(db, user)          # the same project rule as every other list (BOOKS_PROJECTS_GAPS C2)
+    project_rows = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)
+    if allowed is not None:
+        project_rows = project_rows.where(Project.id.in_(allowed or [-1]))
+    for project in db.scalars(project_rows):
         projects[project.company_id].append({
-            'id': project.id, 'name': project.name, 'budget_paise': project.budget_paise,
+            'id': project.id, 'name': project.name, 'budget_paise': effective_budget_paise(project) or 0,
+            'budget_undecided': effective_budget_paise(project) is None,
             'cost_to_date_paise': totals.get(project.id, {}).get('actual_paise', 0),
         })
     banks = defaultdict(list)
@@ -1250,6 +1256,48 @@ class ZohoPartyIn(BaseModel):
     bank_masked_number: str = Field(default='', max_length=40)
     trade: str = Field(default='', max_length=120)
     request_key: str | None = Field(default=None, max_length=120)
+
+
+class PartyEditIn(BaseModel):
+    """Only the fields that changed. A client's new name and phone also show on its projects once approved."""
+    model_config = {'extra': 'forbid'}
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    phone: str | None = Field(default=None, max_length=20)
+    email: str | None = Field(default=None, max_length=120)
+    gst_treatment: str | None = Field(default=None, max_length=30)
+    gstin: str | None = Field(default=None, max_length=15)
+    pan: str | None = Field(default=None, max_length=10)
+    state_code: str | None = Field(default=None, max_length=2)
+    billing_address: str | None = Field(default=None, max_length=300)
+    payment_terms_days: int | None = Field(default=None, ge=0, le=365)
+    default_tds_section: str | None = Field(default=None, max_length=16)
+    bank_ifsc: str | None = Field(default=None, max_length=11)
+    bank_masked_number: str | None = Field(default=None, max_length=40)
+    trade: str | None = Field(default=None, max_length=120)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/parties/{party_id}/edit')
+def edit_party_draft(party_id: int, v: PartyEditIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a change to a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). A person approves it."""
+    from .main import _manual_draft
+    party = db.get(Party, party_id)
+    if not party or party.deleted_at:
+        raise HTTPException(404, 'Contact not found')
+    kind = 'update_client' if party.kind in CLIENT_KINDS else 'update_vendor'
+    changes = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    if kind == 'update_client':
+        changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_ifsc', 'bank_masked_number')}
+    changes = {k: val for k, val in changes.items() if getattr(party, k, None) != val}
+    if not changes:
+        raise HTTPException(422, 'Nothing has changed.')
+    # The checks need the whole record: a GSTIN can only be left out when the GST treatment allows it.
+    full = {'name': party.name, 'gst_treatment': party.gst_treatment, 'gstin': party.gstin, **changes, 'id': party.id}
+    try:
+        return _manual_draft(db, user, kind, full, evidence=f'Contact details of {party.name} edited in Books',
+                             request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
 
 
 @router.post('/vendors')

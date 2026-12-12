@@ -312,7 +312,7 @@ def staff_portal_status(project_id: int, user=Depends(permit(*CLIENT_LINK_ROLES)
             'domain_set': bool(domain),
             'can_manage': user.role == 'admin',          # only the owner changes the portal itself; a manager can send links
             'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active,
-                          'passkeys': have.get(c.id, 0)} for c in contacts]}
+                          'passkeys': have.get(c.id, 0), 'party_id': c.party_id} for c in contacts]}
 
 
 @router.put('/api/portal/{project_id}')
@@ -336,7 +336,7 @@ def staff_set_portal(project_id: int, v: PortalIn, user=Depends(permit('admin'))
 
 @router.post('/api/portal/{project_id}/contacts')
 def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
-    _project(db, project_id)
+    project = _project(db, project_id)
     phone_kind, phone = normalise_identifier(v.phone) if v.phone.strip() else ('', '')
     email_kind, email = normalise_identifier(v.email) if v.email.strip() else ('', '')
     if (v.phone.strip() and phone_kind != 'phone') or (v.email.strip() and email_kind != 'email'):
@@ -346,7 +346,9 @@ def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin'
     for col, val in ((ClientContact.phone, phone), (ClientContact.email, email)):
         if val and db.scalar(select(ClientContact).where(ClientContact.project_id == project_id, col == val, ClientContact.active.is_(True))):
             raise HTTPException(409, 'Someone on this project already uses that phone number or email')
-    c = ClientContact(project_id=project_id, name=v.name.strip(), phone=phone, email=email, created_by=user.username)
+    # A person at the project's client: tied to that client's contact in Books (BOOKS_PROJECTS_GAPS H2).
+    c = ClientContact(project_id=project_id, party_id=project.client_id, name=v.name.strip(), phone=phone, email=email,
+                      created_by=user.username)
     db.add(c); db.flush()
     add_audit(db, 'portal_contact_added', 'client_contact', c.id, f'Client contact {c.name} added to project {project_id}', actor=user.username)
     db.commit()
