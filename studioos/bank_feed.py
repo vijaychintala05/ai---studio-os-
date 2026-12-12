@@ -15,12 +15,12 @@ from sqlalchemy.orm import Session
 
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
-                 GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
+                 GLAccount, GLJournal, GLLine, Party, RegisteredBank)
 
 BANK_FEED_TYPES = frozenset({'finance_bank_rule', 'finance_unreconcile_bank'})
 BANK_FEED_FIELDS = {
     'finance_bank_rule': {'entity_id', 'bank_id', 'match_text', 'direction',
-                          'suggested_account_id', 'suggested_party_id', 'suggested_project_id', 'note'},
+                          'suggested_account_id', 'suggested_party_id', 'note'},
     'finance_unreconcile_bank': {'reconciliation_id', 'reason'},
 }
 DIRECTIONS = ('outflow', 'inflow', 'any')
@@ -267,14 +267,6 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if not party or party.deleted_at:
                 raise ValueError('Choose an active contact.')
             party_id = party.id
-        project_id = d.get('suggested_project_id')
-        if project_id is not None:
-            project = db.get(Project, int(project_id))
-            if not project or project.deleted_at:
-                raise ValueError('Choose an active project.')
-            if project.company_id != ent_id:
-                raise ValueError('That project belongs to a different company.')
-            project_id = project.id
         return {
             'entity_id': ent_id,
             'bank_id': bank_id,
@@ -282,7 +274,6 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'direction': direction,
             'suggested_account_id': acc.id,
             'suggested_party_id': party_id,
-            'suggested_project_id': project_id,
             'note': str(d.get('note') or '').strip()[:300],
         }
 
@@ -306,9 +297,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
     clean = validate(db, typ, d, actor)
     if typ == 'finance_bank_rule':
-        project = db.get(Project, clean['suggested_project_id']) if clean['suggested_project_id'] else None
-        on_project = f" on project {project.name}" if project else ''
-        return {'summary': f"Suggest account #{clean['suggested_account_id']}{on_project} when bank line contains '{clean['match_text']}' (never auto-posts)",
+        return {'summary': f"Suggest account #{clean['suggested_account_id']} when bank line contains '{clean['match_text']}' (never auto-posts)",
                 'lines': []}
     return {'summary': f"Un-match bank reconciliation #{clean['reconciliation_id']} ({clean['reason']})", 'lines': []}
 
@@ -324,7 +313,6 @@ def apply(db: Session, item, actor) -> dict:
             direction=clean['direction'],
             suggested_account_id=clean['suggested_account_id'],
             suggested_party_id=clean['suggested_party_id'],
-            suggested_project_id=clean['suggested_project_id'],
             note=clean['note'],
             active=True,
             ticket_id=item.ticket_id,
@@ -344,16 +332,6 @@ def apply(db: Session, item, actor) -> dict:
         return {'record_type': 'finance_unreconcile_bank', 'id': row.id}
 
     raise ValueError(f'Unknown bank feed item type: {typ}')
-
-
-def _rule_project(db: Session, rule) -> dict:
-    """The project a rule suggests, or none once that project is deleted. A finished project is still named, with its stage,
-    so the person sees it before using it."""
-    project = db.get(Project, rule.suggested_project_id) if rule.suggested_project_id else None
-    if not project or project.deleted_at:
-        return {'suggested_project_id': None, 'suggested_project_name': ''}
-    return {'suggested_project_id': project.id, 'suggested_project_name': project.name,
-            'suggested_project_stage': project.stage or ''}
 
 
 def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
@@ -423,7 +401,6 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
                     'match_text': r.match_text,
                     'suggested_account_id': r.suggested_account_id,
                     'suggested_party_id': r.suggested_party_id,
-                    **_rule_project(db, r),
                     'note': r.note,
                 }
                 break
@@ -455,7 +432,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
         'rules': [
             {'id': r.id, 'match_text': r.match_text, 'direction': r.direction,
              'suggested_account_id': r.suggested_account_id, 'suggested_party_id': r.suggested_party_id,
-             **_rule_project(db, r), 'note': r.note}
+             'note': r.note}
             for r in rules
         ],
         'reconciliations': bank_recs[:50],

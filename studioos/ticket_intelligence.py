@@ -118,7 +118,7 @@ def finished_project_flags(db,kind,data):
     from .project_budget import is_closed_stage
     if not isinstance(data,dict) or 'reverse' in kind or not (kind.startswith('finance_') or kind in ('record_cost','update_cost')):
         return []
-    ids={data.get('project_id'),data.get('suggested_project_id')}|{line.get('project_id') for line in data.get('lines') or [] if isinstance(line,dict)}
+    ids={data.get('project_id')}|{line.get('project_id') for line in data.get('lines') or [] if isinstance(line,dict)}
     projects=[db.get(Project,i) for i in ids if type(i) is int]
     if isinstance(data.get('project'),str) and data['project'].strip():
         projects+=db.scalars(select(Project).where(Project.name==data['project'].strip(),Project.deleted_at.is_(None))).all()

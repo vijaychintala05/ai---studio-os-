@@ -65,38 +65,3 @@ def test_the_project_page_and_reports_offer_the_cash_figures():
     assert 'Cash position (received less paid out)' in page and 'Owed to suppliers' in page and 'Petty cash spent' in page
     reports = open('studioos/static/reports.js', encoding='utf-8').read()
     assert "(tab === 'pnl' || tab === 'cf') && projectId" in reports
-
-
-def test_a_bank_rule_can_suggest_a_project_and_record_expense_uses_it(admin, tmp_path, monkeypatch):
-    from .test_m2_bill_form import _setup_company_and_vendor
-    from .test_v0910_inventory_reconciliation import evidence_doc
-
-    entity_id, _vendor, acc1, _, proj_id = _setup_company_and_vendor(admin)
-    bank_id = admin.get('/api/books/home').json()['companies'][0]['banks'][0]['id']
-    rule = {'entity_id': entity_id, 'bank_id': bank_id, 'match_text': 'SITE-FICT', 'direction': 'outflow',
-            'suggested_account_id': acc1, 'suggested_project_id': proj_id, 'note': 'Fictional site transfers'}
-
-    bad = write(admin, 'post', '/api/books/bank-rules', {**rule, 'suggested_project_id': 999_999})
-    assert bad.status_code == 422 and 'active project' in bad.text
-    r = write(admin, 'post', '/api/books/bank-rules', rule)
-    assert r.status_code == 200, r.text
-    ok(admin, r.json()['ticket_id'])
-
-    imp = write(admin, 'post', f'/api/books/bank-feed/{bank_id}/import-csv', {
-        'csv_text': 'Date,Reference,Debit,Credit\n2026-11-12,SITE-FICT transfer,250.00,\n',
-        'evidence_document_id': evidence_doc(tmp_path, monkeypatch)})
-    assert imp.status_code == 200, imp.text
-    ok(admin, imp.json()['ticket_id'])
-    feed = admin.get(f'/api/books/bank-feed/{bank_id}').json()
-    hit = feed['uncategorised'][0]['rule_suggestion']
-    assert hit['suggested_project_id'] == proj_id and hit['suggested_project_name']
-    assert feed['rules'][0]['suggested_project_id'] == proj_id
-
-    # A rule pointing at a finished project is flagged for the reviewer, like a cost would be.
-    ok(admin, propose(admin, 'update_project', {'id': proj_id, 'stage': 'Completed'})['ticket_id'])
-    r2 = write(admin, 'post', '/api/books/bank-rules', {**rule, 'match_text': 'SITE-FICT-2'})
-    flags = [f for item in admin.get(f"/api/tickets/{r2.json()['ticket_id']}").json()['items'] for f in (item.get('flags') or [])]
-    assert any('This project is finished' in f for f in flags), flags
-
-    js = open('studioos/static/bankfeed.js', encoding='utf-8').read()
-    assert 'name="suggested_project_id"' in js and 'openMoneyEntry(projectId' in js
