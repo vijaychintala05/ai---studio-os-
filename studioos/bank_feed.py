@@ -267,6 +267,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if not party or party.deleted_at:
                 raise ValueError('Choose an active contact.')
             party_id = party.id
+        same = db.scalars(select(FinanceBankRule).where(
+            FinanceBankRule.entity_id == ent_id, FinanceBankRule.active.is_(True))).all()
+        for rule in same:
+            if (rule.bank_id == bank_id and rule.direction == direction
+                    and rule.match_text.casefold() == match_text[:120].casefold()):
+                raise ValueError(f'A rule for "{rule.match_text}" already exists for this bank. It is listed under '
+                                 'Matching rules on the bank feed.')
         return {
             'entity_id': ent_id,
             'bank_id': bank_id,
@@ -430,7 +437,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
                  'masked_identifier': bank.masked_identifier},
         'uncategorised': uncategorised,
         'rules': [
-            {'id': r.id, 'match_text': r.match_text, 'direction': r.direction,
+            {'id': r.id, 'match_text': r.match_text, 'direction': r.direction, 'bank_id': r.bank_id,
              'suggested_account_id': r.suggested_account_id, 'suggested_party_id': r.suggested_party_id,
              'note': r.note}
             for r in rules

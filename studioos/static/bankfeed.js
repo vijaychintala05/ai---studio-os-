@@ -179,7 +179,28 @@ function bfRuleFormHtml(line) {
     `<button type="button" class="btn btn-secondary btn-sm" data-bf="rule-cancel">Cancel</button></div></form>`;
 }
 
+/* The approved matching rules for this bank. Before, a rule could be drafted but never seen again unless a line
+   happened to hit it, so people drafted the same rule twice or forgot what a rule suggested. */
+function bfRulesHtml(f) {
+  const rules = (f && f.rules) || [];
+  if (!rules.length) return '';
+  const dir = {inflow: 'Money in', outflow: 'Money out', any: 'Money in or out'};
+  const rows = rules.map(r => {
+    const account = bfAccounts().find(a => a.id === r.suggested_account_id);
+    return `<tr><td>${esc(r.match_text)}</td><td>${esc(dir[r.direction] || r.direction)}</td>` +
+      `<td>${esc(account ? account.code + ' ' + account.name : 'Account #' + r.suggested_account_id)}</td>` +
+      `<td>${r.bank_id ? 'This bank' : 'Every bank of this company'}</td><td>${esc(r.note || '')}</td></tr>`;
+  }).join('');
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Matching rules (${rules.length})</div>` +
+    `<div class="panel-sub">When a statement line's reference contains these words, the suggested account is shown. Rules never add or match anything by themselves.</div></div></div>` +
+    `<div class="panel-body"><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference contains</th><th>For</th><th>Suggests</th><th>Applies to</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div></div></section>`;
+}
+
 function bfFeedHtml() {
+  return bfFeedLinesHtml() + bfRulesHtml(state.bf.feed);
+}
+
+function bfFeedLinesHtml() {
   const f = state.bf.feed;
   if (!f) return '<div class="loading">Loading…</div>';
   const lines = f.uncategorised || [];
