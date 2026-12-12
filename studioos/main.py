@@ -2055,10 +2055,12 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     return item
 
 
-def _agent_reply(db, user, msg, provider, session, original_id):
+def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set, so the caller falls back.
 
-    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one."""
+    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one.
+    With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
+    extraction path: the same person, the same session, and only while their project access is unchanged."""
     from . import agent_chat
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, friendly_ai_error, resolve_credentials
@@ -2069,10 +2071,15 @@ def _agent_reply(db, user, msg, provider, session, original_id):
     def post(url, headers, body):
         return _metered_live_request(provider, model, body, lambda: _post_json(url, headers, body))
 
+    history = None
+    if memory_scope is not None:
+        history = context_for_model(db, session, user.id, memory_scope,
+                                    exclude=(original_id, *db.info.get('chat_revision', ())))
     sink = {}
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
-                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id)
+                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id,
+                                         history=history)
     except AgentError:
         return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [], None)
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
@@ -2461,7 +2468,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS):
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
-        agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+        agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
         if agent_reply is not None:
             agent_text, agent_blocks, agent_item = agent_reply
             return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
@@ -2816,7 +2823,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         else:
             from . import agent_chat
             if agent_chat.enabled(provider, msg) and not v.attachment_ids:
-                agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+                agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
                 if agent_reply is not None:
                     agent_text, agent_blocks, agent_item = agent_reply
                     return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)

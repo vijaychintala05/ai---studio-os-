@@ -170,7 +170,7 @@ Rules every action follows:
 | `purchase_and_boq_read` | read | admin, manager, accounts | BOQ balance of a project (ordered against planned, with the 8% allowance), the last three rates for an item, the open orders of a supplier and the orders not yet fully billed. Read-only; projects you may see only. |
 | `time_and_status_propose` | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
 | `time_workload_read` | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
-| `timer_and_work_propose` | draft | admin, architect, manager, site_engineer | Starts or stops a task timer and proposes work structure changes. |
+| `timer_and_work_propose` | draft | admin, architect, manager, site_engineer | Starts or stops a task timer, proposes work structure changes, and drafts project notes, task comments and new tasks from what the person says. |
 | `project_and_work_manage` | draft | admin, manager | Views project members, recycle bin, templates, transitions, and proposes project budgets. |
 | `project_members_admin` | draft | admin | Updates project members and runs administrative rhythm or waiting checks. |
 | `tickets_and_approvals_read` | read | any signed-in user | Lists waiting change requests and approval rights. Approving or rejecting uses the card confirm button only, never typed "yes". |
