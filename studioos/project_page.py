@@ -43,6 +43,26 @@ def _stages():
     return list(PROJECT_STAGES)
 
 
+def books_people(db, project, already_listed):
+    """The linked client, and suppliers with a purchase order, bill or expense on this project that are not already
+    listed as project contacts. Names only; amounts stay in Money."""
+    from sqlalchemy import union
+    from .db import FinanceDirectBill, FinanceDirectBillLine, FinanceExpense, FinancePurchaseOrder, GLLine, Party
+
+    client = db.get(Party, project.client_id) if project.client_id else None
+    ids = union(
+        select(FinancePurchaseOrder.supplier_id).where(FinancePurchaseOrder.project_id == project.id),
+        select(FinanceDirectBill.supplier_id).join(FinanceDirectBillLine, FinanceDirectBillLine.bill_id == FinanceDirectBill.id)
+        .where(FinanceDirectBillLine.project_id == project.id),
+        select(FinanceExpense.vendor_id).where(FinanceExpense.project_id == project.id, FinanceExpense.vendor_id.is_not(None)),
+        select(GLLine.supplier_id).where(GLLine.project_id == project.id, GLLine.supplier_id.is_not(None)),
+    ).subquery()
+    suppliers = db.scalars(select(Party).where(Party.id.in_(select(ids.c[0])), Party.deleted_at.is_(None),
+                                               Party.id.not_in(already_listed or {-1})).order_by(Party.name)).all()
+    return {'client': {'id': client.id, 'name': client.name} if client and not client.deleted_at else None,
+            'books_suppliers': [{'id': s.id, 'name': s.name} for s in suppliers]}
+
+
 def _today():
     from . import universal_engine as u
     return u._today()
@@ -219,6 +239,10 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                                  'open_tasks_by_person': [{'name': n, 'open': c} for n, c in sorted(by_name.items())],
                                  'contacts': [{'id': link.id, 'party_id': party.id, 'name': party.name, 'role': link.role}
                                               for link, party in active_contacts(db, [p.id])]}
+        from .roles import CONTACT_ROLES
+        if role in CONTACT_ROLES:
+            # The project's client and the suppliers Books has on it, so People matches Books (BOOKS_PROJECTS_GAPS A6, E2).
+            out['data']['people'].update(books_people(db, p, {party.id for _, party in active_contacts(db, [p.id])}))
         if not as_role and role in ('admin', 'manager'):
             out['data']['people']['contact_options'] = contact_options(db)
     return out

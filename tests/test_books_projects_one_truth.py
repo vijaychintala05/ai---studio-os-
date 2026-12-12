@@ -266,3 +266,91 @@ def test_the_client_kinds_are_written_once():
     found = [f'{path.name}:{n}' for path in root.glob('*.py') if path.name != 'project_links.py'
              for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1) if retyped.search(line)]
     assert not found, 'Import CLIENT_KINDS from project_links instead: ' + ', '.join(found)
+
+
+# D1, D2 ------------------------------------------------------------------------------------------------------
+def test_a_project_at_handover_and_closure_is_no_longer_active(admin):
+    pid = _new_project(admin, 'Fictional Closing Project', budget='')
+    before = admin.get('/api/summary').json()
+    ok(admin, propose(admin, 'update_project', {'id': pid, 'stage': 'Handover and closure'})['ticket_id'])
+    after = admin.get('/api/summary').json()
+    assert after['total_projects'] == before['total_projects']
+    assert after['projects'] == before['projects'] - 1
+
+
+# C1 ----------------------------------------------------------------------------------------------------------
+def test_books_pickers_list_projects_waiting_for_a_company():
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    if shutil.which('node') is None:
+        pytest.skip('node is not installed')
+    books = Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'books.js'
+    script = ("const state = {user: {role: 'admin'}}; const document = {addEventListener() {}};"
+              "const esc = v => String(v ?? ''); let render = () => {}; let switchView = () => {};\n"
+              + books.read_text(encoding='utf-8') +
+              "\nprocess.stdout.write(JSON.stringify(bkBillLineRow({accounts: [], projects: ["
+              "{id: 1, name: 'Fictional With Company', company_id: 7}, {id: 2, name: 'Fictional No Company', company_id: null}]}, 7)));")
+    html = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+    assert '<option value="1">Fictional With Company</option>' in html
+    assert 'Fictional No Company (no company yet)' in html and 'disabled' in html
+
+
+# A6, E2 ------------------------------------------------------------------------------------------------------
+def test_people_shows_the_client_and_the_suppliers_books_has_on_the_project(admin):
+    entity, pid, vid = _setup_with_chart(admin)
+    cid, _ = books_client(admin, 'Fictional First Client')
+    _invoice(admin, entity, cid, pid, 'ONE-PEOPLE-1', invoice_days_ago=0, due_in=30)
+    bill(admin, entity, vid, pid, 'ONE-PEOPLE-BILL', 100_000)
+    people = admin.get(f'/api/projects/{pid}/page').json()['data']['people']
+    assert people['client'] == {'id': cid, 'name': 'Fictional First Client'}
+    listed = [c['party_id'] for c in people['contacts']] + [s['id'] for s in people['books_suppliers']]
+    assert listed.count(vid) == 1, people
+    with SessionLocal() as db:
+        other = Party(kind='vendor', name='Fictional Order Only Supplier')
+        db.add(other); db.commit(); other_id = other.id
+    save(admin, books_propose(admin, 'finance_po', {'entity_id': entity, 'supplier_id': other_id, 'project_id': pid,
+                                                    'po_number': 'ONE-PEOPLE-PO', 'amount_paise': 100_000}))
+    people = admin.get(f'/api/projects/{pid}/page').json()['data']['people']
+    listed = [c['party_id'] for c in people['contacts']] + [s['id'] for s in people['books_suppliers']]
+    assert other_id in listed, people
+    supplier_page = admin.get(f'/api/books/parties/{vid}').json()
+    assert pid in [p['id'] for p in supplier_page['projects']]
+
+
+# A7 ----------------------------------------------------------------------------------------------------------
+def test_a_client_can_be_edited_from_books_and_projects_follow(admin):
+    entity, pid, vid = _setup_with_chart(admin)
+    cid, _ = books_client(admin, 'Fictional Edit Client')
+    _invoice(admin, entity, cid, pid, 'ONE-EDIT-1', invoice_days_ago=0, due_in=30)
+    r = write(admin, 'post', f'/api/books/parties/{cid}/edit', {'name': 'Fictional Edited Client', 'phone': '9123456780'})
+    assert r.status_code == 200, r.text
+    ok(admin, r.json()['ticket_id'])
+    assert admin.get(f'/api/books/parties/{cid}').json()['party']['name'] == 'Fictional Edited Client'
+    assert project_row(admin, pid)['client'] == 'Fictional Edited Client'
+    nothing = write(admin, 'post', f'/api/books/parties/{cid}/edit', {'name': 'Fictional Edited Client'})
+    assert nothing.status_code == 422
+    supplier = write(admin, 'post', f'/api/books/parties/{vid}/edit', {'bank_ifsc': 'HDFC0001234'})
+    assert supplier.status_code == 200, supplier.text
+    ok(admin, supplier.json()['ticket_id'])
+    assert admin.get(f'/api/books/parties/{vid}').json()['party']['bank_ifsc'] == 'HDFC0001234'
+
+
+# H2 ----------------------------------------------------------------------------------------------------------
+def test_portal_sign_ins_belong_to_the_projects_client(admin):
+    from studioos.client_portal_models import ClientContact
+
+    entity, pid, _ = _setup_with_chart(admin)
+    early = write(admin, 'post', f'/api/portal/{pid}/contacts', {'name': 'Fictional Early Person', 'phone': '9000000001', 'email': ''})
+    assert early.status_code == 200, early.text
+    cid, _ = books_client(admin, 'Fictional Portal Client')
+    _invoice(admin, entity, cid, pid, 'ONE-PORTAL-1', invoice_days_ago=0, due_in=30)
+    late = write(admin, 'post', f'/api/portal/{pid}/contacts', {'name': 'Fictional Later Person', 'phone': '9000000002', 'email': ''})
+    assert late.status_code == 200, late.text
+    with SessionLocal() as db:
+        links = dict(db.execute(select(ClientContact.name, ClientContact.party_id).where(ClientContact.project_id == pid)).all())
+    assert links == {'Fictional Early Person': cid, 'Fictional Later Person': cid}

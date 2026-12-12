@@ -139,5 +139,17 @@ def adopt_client(db, project_id, client_id, actor=''):
     project.client = client.name
     if not project.client_phone and client.phone:
         project.client_phone = client.phone
+    link_portal_contacts(db, project)
     add_audit(db, 'link_client', 'project', project.id,
               f'{client.name} became the client of {project.name} when they were first billed on it', actor=str(actor or ''))
+
+
+def link_portal_contacts(db, project):
+    """Client portal sign-ins of this project that are not yet tied to a contact belong to its client (H2)."""
+    from .client_portal_models import ClientContact
+
+    if project.client_id is None:
+        return
+    for contact in db.scalars(select(ClientContact).where(ClientContact.project_id == project.id,
+                                                          ClientContact.party_id.is_(None))):
+        contact.party_id = project.client_id

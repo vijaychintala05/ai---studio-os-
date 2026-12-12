@@ -151,8 +151,11 @@ function ppContacts(data) {
     form = `<form id="ppContactForm" class="section-gap">${fields}<div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-pp="contact-cancel">Cancel</button></div></form>`;
   }
   const add = options?.length ? '<button type="button" class="btn btn-secondary btn-sm" data-pp="contact-add" aria-label="Add project contact">Add</button>' : '';
-  return `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
-    (rows ? `<ul class="w-entries">${rows}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
+  const link = p => mayOpen ? `<button type="button" class="cx-link" data-bk="party" data-id="${Number(p.id)}">${esc(p.name)}</button>` : esc(p.name);
+  const client = data.client ? `<div class="w-sub section-gap">Client</div><ul class="w-entries"><li>${link(data.client)}</li></ul>` : '';
+  const books = (data.books_suppliers || []).map(p => `<li>${link(p)} ${pill('In Books', 'gray')}</li>`).join('');
+  return client + `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
+    (rows || books ? `<ul class="w-entries">${rows}${books}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
 }
 
 // What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.

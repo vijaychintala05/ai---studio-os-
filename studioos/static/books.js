@@ -232,11 +232,20 @@ function bkVendorFormHtml() {
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send vendor for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
+// Projects with no company are listed but cannot be chosen, so a project made in Projects is never missing from
+// Books without a reason (BOOKS_PROJECTS_GAPS C1). Shared by the Books and Sales forms.
+function bkWaitingProjects(projects) {
+  const waiting = (projects || []).filter(p => !p.company_id);
+  if (!waiting.length) return '';
+  return '<optgroup label="Choose a company on the project first">' +
+    waiting.map(p => `<option value="" disabled>${esc(p.name)} (no company yet)</option>`).join('') + '</optgroup>';
+}
+
 function bkBillLineRow(opts, entityId, projectLinked = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entityId));
   const accOpts = '<option value="">Choose an account</option>' + accs.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' · ' + a.name)}</option>`).join('');
   const available = (opts.projects || []).filter(p => p.company_id && (!projectLinked || p.company_id === entityId));
-  const projOpts = '<option value="">Office / no project</option>' + available.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
+  const projOpts = '<option value="">Office / no project</option>' + available.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-bill-line"><label class="g-field"><span>Account (Expense/COGS/Asset)</span><select name="line_account" class="form-input" required>${accOpts}</select></label>` +
     `<label class="g-field"><span>Project (optional)</span><select name="line_project" class="form-input">${projOpts}</select></label>` +
     `<label class="g-field"><span>Description</span><input name="line_desc" class="form-input" maxlength="250" placeholder="What was supplied"></label>` +
@@ -323,7 +332,7 @@ function bkSyncBillCompany(form, options) {
   const accounts = options.accounts.filter(row => row.entity_id === entityId);
   for (const field of selectors) {
     const selected = field.value;
-    field.innerHTML = '<option value="">Office / no project</option>'+projects.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.name)+'</option>').join('');
+    field.innerHTML = '<option value="">Office / no project</option>'+projects.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.name)+'</option>').join('')+bkWaitingProjects(options.projects);
     if (projects.some(row => String(row.id) === selected)) field.value = selected;
   }
   for (const field of form.querySelectorAll('[name="line_account"]')) {
@@ -409,7 +418,7 @@ function bkTransferFormHtml() {
 function bkJournalLineRow(opts, entId, side = 'debit', canRemove = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId));
   const accOpts = accs.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
-  const projOpts = '<option value="">No project</option>' + (opts.projects || []).filter(p => p.company_id === entId).map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
+  const projOpts = '<option value="">No project</option>' + (opts.projects || []).filter(p => p.company_id === entId).map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-jr-line">` +
     `<label class="g-field"><span>Account</span><select name="jr_account" class="form-input" required>${accOpts}</select></label>` +
     `<label class="g-field"><span>Side</span><select name="jr_side" class="form-input"><option value="debit"${side === 'debit' ? ' selected' : ''}>Debit</option><option value="credit"${side === 'credit' ? ' selected' : ''}>Credit</option></select></label>` +
@@ -553,10 +562,65 @@ function bkPartyView() {
       `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
     : '';
   return head(p.name, [p.kind, p.trade, p.phone].filter(Boolean).join(' · ')) + backBar +
-    `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div></div><div class="panel-body"><dl class="money-meta-grid">${metaItems}</dl></div></section>` +
+    `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div>${bkMayEditParty() && !state.bk.partyEdit ? '<button type="button" class="btn btn-secondary btn-sm" data-bk="party-edit">Edit details</button>' : ''}</div><div class="panel-body">${state.bk.partyEdit ? bkPartyEditForm(p) : `<dl class="money-meta-grid">${metaItems}</dl>`}</div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Projects</div></div><div class="panel-body">${projects ? `<ul>${projects}</ul>` : '<p class="muted">Not on any project you can see.</p>'}</div></section>` +
     clientSection + supplierSection;
 }
+
+// Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
+function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
+
+function bkPartyEditForm(p) {
+  const client = p.kind !== 'vendor';
+  const field = (name, label, value, extra = '') =>
+    `<label class="g-field"><span>${label}</span><input name="${name}" class="form-input" value="${esc(value ?? '')}"${extra}></label>`;
+  const treatments = ['unregistered', 'registered_regular', 'registered_composition', 'consumer', 'overseas'];
+  const gst = `<label class="g-field"><span>GST treatment</span><select name="gst_treatment" class="form-input">${treatments.map(t =>
+    `<option value="${t}"${t === p.gst_treatment ? ' selected' : ''}>${esc(t.replace(/_/g, ' '))}</option>`).join('')}</select></label>`;
+  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="form-grid">` +
+    field('name', 'Name', p.name, ' required minlength="2" maxlength="200"') + field('phone', 'Phone', p.phone, ' inputmode="tel" maxlength="20"') +
+    field('email', 'Email', p.email, ' type="email" maxlength="120"') + gst + field('gstin', 'GSTIN', p.gstin, ' maxlength="15"') +
+    field('pan', 'PAN', p.pan, ' maxlength="10"') + field('state_code', 'GST state code', p.state_code, ' maxlength="2" inputmode="numeric"') +
+    field('billing_address', 'Address', p.billing_address, ' maxlength="300"') +
+    field('payment_terms_days', 'Payment terms (days)', p.payment_terms_days, ' type="number" min="0" max="365"') +
+    (client ? '' : field('default_tds_section', 'Default TDS section', p.default_tds_section, ' maxlength="16"') +
+      field('bank_ifsc', 'Bank IFSC', p.bank_ifsc, ' maxlength="11"') + field('bank_masked_number', 'Bank account (last digits only)', p.bank_masked_number, ' maxlength="40"')) +
+    `</div>${client ? '<p class="muted">A new name or phone also shows on this client’s projects once approved.</p>' : ''}` +
+    '<div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>' +
+    '<button type="button" class="btn btn-secondary" data-bk="party-edit-cancel">Cancel</button></div></form>';
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-bk="party-edit"], [data-bk="party-edit-cancel"]');
+  if (!b) return;
+  state.bk.partyEdit = b.dataset.bk === 'party-edit';
+  render();
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('#bkPartyEditForm');
+  if (!form) return;
+  e.preventDefault();
+  const p = state.bk.party?.party;
+  if (!p) return;
+  const body = {request_key: form.dataset.requestKey || formRequestKey()};
+  form.dataset.requestKey = body.request_key;
+  for (const input of form.querySelectorAll('input, select')) {
+    const value = input.name === 'payment_terms_days' ? (input.value === '' ? null : Number(input.value)) : String(input.value).trim();
+    if (value !== (p[input.name] ?? (input.name === 'payment_terms_days' ? null : ''))) body[input.name] = value;
+  }
+  const button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  try {
+    await api(`/api/books/parties/${Number(form.dataset.party)}/edit`, {method: 'POST', body: JSON.stringify(body)});
+    state.bk.partyEdit = false;
+    notify(typeof draftSentMessage === 'function' ? draftSentMessage() : 'Change sent for approval.');
+    render();
+  } catch (err) {
+    notify(err.message, true);
+    if (button) button.disabled = false;
+  }
+});
 
 const BK_VIEWS = {books: ['Books', bkHomeView], party: ['Contact', bkPartyView]};
 const _bkRender = render;
@@ -570,7 +634,7 @@ render = function () {
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'books'));
 };
 
-function openParty(id) { state.bk.partyId = Number(id); state.bk.party = null; state.bk.loading = null; switchView('party'); }
+function openParty(id) { state.bk.partyId = Number(id); state.bk.party = null; state.bk.loading = null; state.bk.partyEdit = false; switchView('party'); }
 
 async function openBooksDue() {
   const session = state.session;
@@ -787,7 +851,7 @@ document.addEventListener('change', e => {
       const accounts = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
       const projects = (state.bk.journalOpts.projects || []).filter(p => Number(p.company_id) === entId);
       const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
-      const projOpts = '<option value="">No project</option>' + projects.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
+      const projOpts = '<option value="">No project</option>' + projects.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(state.bk.journalOpts.projects);
       jrForm.querySelectorAll('[name="jr_account"]').forEach(sel => { sel.innerHTML = accOpts; });
       jrForm.querySelectorAll('[name="jr_project"]').forEach(sel => { sel.innerHTML = projOpts; });
       return;

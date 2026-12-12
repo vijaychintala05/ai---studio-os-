@@ -918,6 +918,9 @@ def apply_item(db:Session,item,actor):
         elif d.get('client') and obj.client_id is None:
             # A typed client name is linked to a contact, exactly as when a project is created (BOOKS_PROJECTS_GAPS A4).
             obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone') or obj.client_phone).id
+        if obj.client_id is not None:
+            from .project_links import link_portal_contacts
+            link_portal_contacts(db, obj)
     elif typ in ('create_client','create_vendor'):
         gstin = (d.get('gstin') or '').strip().upper()
         sc = (d.get('state_code') or '').strip() or (gstin[:2] if len(gstin) == 15 else '')

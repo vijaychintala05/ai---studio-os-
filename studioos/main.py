@@ -438,13 +438,25 @@ from .ai_experience_admin import router as ai_experience_router, model_for
 app.include_router(ai_experience_router)
 
 
-def create_project(db, name, client='', budget_paise=0, stage='Planning', actor='system'):
+def create_project(db, name, client='', budget_paise=0, stage=None, actor='system'):
+    """Demo data only (seed.py). Makes a project the same shape as an approved one: a real stage, the approved budget,
+    and a linked client contact (BOOKS_PROJECTS_GAPS C3)."""
+    from .project_links import matching_clients
     if not name or len(str(name).strip()) < 2: raise ValueError('Project name is required')
     if any(x.name.casefold()==str(name).strip().casefold() for x in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()):
         raise ValueError('A project with that name already exists')
     if budget_paise is None: budget_paise = 0
     if int(budget_paise) < 0: raise ValueError('Budget cannot be negative')
-    p = Project(name=str(name).strip(),client=str(client or '').strip(),budget_paise=int(budget_paise),stage=stage)
+    stage = stage or project_budget.get_controls(db).get('default_project_stage', project_budget.PROJECT_STAGES[0])
+    client = str(client or '').strip()
+    party = None
+    if client:
+        found = matching_clients(db, client)
+        party = found[0] if found else Party(kind='client', name=client)
+        db.add(party); db.flush()
+    approved = int(budget_paise) or None
+    p = Project(name=str(name).strip(),client=client,client_id=party.id if party else None,budget_paise=int(budget_paise),
+                approved_budget_paise=approved,budget_status='approved' if approved else 'not_decided',stage=stage)
     db.add(p); db.flush()
     add_audit(db,'create','project',p.id,f'Created project {p.name}',actor=actor)
     db.commit(); return p
@@ -1461,7 +1473,7 @@ def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
     projects=[p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all() if allowed is None or p.id in allowed]
     tasks=[t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None))).all() if task_visible(user, allowed, t)]
     b,a=_portfolio_snapshot(db) if user.role in FINANCE_READ else ([],{"actual":0,"commitments":0,"known_costs":0,"actual_paise":0,"commitments_paise":0,"known_costs_paise":0,"basis":"hidden"})
-    return {"projects":sum(p.stage.strip().casefold() not in {"completed","closed","cancelled"} for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(project_budget.effective_budget_paise(x) or 0 for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(project_budget.effective_budget_paise(x) or 0 for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
+    return {"projects":sum(not project_budget.is_closed_stage(p.stage) for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(project_budget.effective_budget_paise(x) or 0 for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(project_budget.effective_budget_paise(x) or 0 for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
 
 # Moved to documents_routes.py: the document list, file download and NAS index. Included here, at the
 # position of its first route, so the route registration order is unchanged.

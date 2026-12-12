@@ -33,6 +33,15 @@ PROJECT_STAGES = (
     'Execution',
     'Handover and closure',
 )
+# A project in one of these stages is finished: it no longer counts as active (BOOKS_PROJECTS_GAPS D1, D2).
+# The last real stage, plus the words older projects used. Compare with is_closed_stage(), never with a literal.
+CLOSED_PROJECT_STAGES = ('Handover and closure', 'Completed', 'Closed', 'Cancelled')
+
+
+def is_closed_stage(stage) -> bool:
+    return str(stage or '').strip().casefold() in {s.casefold() for s in CLOSED_PROJECT_STAGES}
+
+
 SERVICE_TYPES = (
     'To be decided',
     'Architecture',
