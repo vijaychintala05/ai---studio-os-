@@ -208,6 +208,17 @@ async function senseOpenAction(actionId) {
     }
     return;
   }
+  if (actionId === 'expenses') {
+    openSenseDrawer('Expenses', 'Recorded expenses, newest first. Reverse a wrong one or correct its amount; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
+    try {
+      const d = await api('/api/books/expenses');
+      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
+    } catch (err) {
+      notify(err.message, true);
+      closeSenseDrawer();
+    }
+    return;
+  }
   if (actionId === 'transfer' || actionId === 'journal' || actionId === 'account') {
     const titles = {
       transfer: ['Move money', 'Transfer between two bank or cash accounts.'],
