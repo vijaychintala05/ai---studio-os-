@@ -93,7 +93,7 @@ function dpPaintActions(root, ctx) {
     ? `<details class="dp-pay"><summary>Record a payment</summary>` +
       `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
       (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
-      `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" required></label>` +
+      `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" min="${esc(h.doc_date || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
       `<label class="g-field"><span>${isBill ? 'Reference (UTR or cheque no.)' : 'Reference'}</span><input class="form-input" name="reference" maxlength="120" required></label>` +
       `<p class="muted">This sends the payment for approval. Nothing is recorded until it is approved.</p>` +
