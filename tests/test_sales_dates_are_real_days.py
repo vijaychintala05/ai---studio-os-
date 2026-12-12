@@ -33,3 +33,24 @@ def test_a_week_date_or_a_day_that_does_not_exist_is_refused_in_plain_words(admi
 
 def test_a_real_day_is_still_taken(admin, sales):
     assert _propose(admin, 'sales_invoice', _invoice(sales, 'INV-DAY-2', '2026-11-30')).status_code == 200
+
+
+def test_tax_rule_and_party_tax_dates_refuse_week_dates_and_compact_days():
+    import pytest
+    from studioos.taxdata_core import check_rule
+    for bad in ('2026-W14-3', '20260401'):
+        with pytest.raises(ValueError, match='Effective-from must be a date like 2026-04-01'):
+            check_rule('rate', 'gst_rate', '', {'rate_bps': 1800}, bad)
+
+
+def test_a_recurring_template_needs_a_real_first_draft_day(admin):
+    from studioos.db import SessionLocal
+    from studioos.recurring_budgets import validate
+    from tests.test_zoho_bookkeeping import _setup_with_chart
+    entity, _, _ = _setup_with_chart(admin)
+    import pytest
+    with SessionLocal() as db:
+        with pytest.raises(ValueError, match=f'Next run date {MESSAGE}'):
+            validate(db, 'finance_recurring_entry', {'entity_id': entity, 'entry_kind': 'manual_journal',
+                                                     'title': 'Fictional rent', 'next_run_date': '2026-W50-1',
+                                                     'payload_json': {'note': 'x'}})
