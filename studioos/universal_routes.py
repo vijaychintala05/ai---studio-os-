@@ -603,6 +603,10 @@ def supplier_advances(entity_id:int,user:User=Depends(current_user),db:Session=D
     if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
     allowed=visible_project_ids(db,user)
     result=[]
+    from .db import FinanceCashAdvanceAllocation
+    def applied(allocation, advance_id):
+        return [{'id': x.id, 'bill_id': x.bill_id, 'amount_paise': x.amount_paise, 'reversed': f._is_reversed(db, x.journal_id)}
+                for x in db.scalars(select(allocation).where(allocation.advance_id == advance_id).order_by(allocation.id))]
     for model, cash in ((FinanceSupplierAdvance, False), (FinanceSupplierCashAdvance, True)):
         query = select(model).where(model.entity_id == entity_id, model.journal_id.is_not(None))
         if allowed is not None:
@@ -612,6 +616,8 @@ def supplier_advances(entity_id:int,user:User=Depends(current_user),db:Session=D
                 'bank_id':None if cash else a.bank_id,'paid_through_id':a.paid_through_id if cash else None,
                 'kind':'cash' if cash else 'bank','amount_paise':a.amount_paise,'payment_date':a.payment_date,
                 'unallocated_paise':f.advance_remaining(db,a.id,cash=cash),'journal_id':a.journal_id,
+                'reversed':f._is_reversed(db,a.journal_id),
+                'applied_to_bills':applied(FinanceCashAdvanceAllocation if cash else FinanceAdvanceAllocation, a.id),
                 'bank_reconciled':None if cash else f._reconciled(db,a.journal_id)})
     result.sort(key=lambda a: a['journal_id'], reverse=True)
     return {'entity_id':entity_id,'currency':'INR','advances':result[:500],

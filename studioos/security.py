@@ -19,6 +19,7 @@ MIN_PASSWORD_LENGTH = 12
 MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
                     'finance_setup','finance_po','finance_bill','finance_payment',
                     'finance_reverse_payment','finance_reverse_bill','finance_close_period',
+                    'finance_reverse_advance_allocation','finance_reverse_advance',
                     'finance_enable_advances','finance_advance','finance_allocate_advance',
                     'finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
                     'finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',

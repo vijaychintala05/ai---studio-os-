@@ -1694,6 +1694,22 @@ def proposal_project_ids(db,kind,data):
         po = db.get(FinancePurchaseOrder, bill.po_id) if bill else None
         if po:
             ids.add(po.project_id)
+    if kind in ('finance_reverse_advance_allocation', 'finance_reverse_advance'):
+        from .db import (FinanceAdvanceAllocation, FinanceCashAdvanceAllocation, FinancePurchaseOrder,
+                         FinanceSupplierAdvance, FinanceSupplierBill, FinanceSupplierCashAdvance)
+
+        for model, key in ((FinanceAdvanceAllocation, 'allocation_id'), (FinanceCashAdvanceAllocation, 'cash_allocation_id'),
+                           (FinanceSupplierAdvance, 'advance_id'), (FinanceSupplierCashAdvance, 'cash_advance_id')):
+            row = db.get(model, data[key]) if type(data.get(key)) is int else None
+            if row is None:
+                continue
+            if hasattr(row, 'project_id'):
+                ids.add(row.project_id)
+            else:
+                bill = db.get(FinanceSupplierBill, row.bill_id)
+                po = db.get(FinancePurchaseOrder, bill.po_id) if bill else None
+                if po:
+                    ids.add(po.project_id)
     if kind == 'finance_direct_bill_payment' and type(data.get('bill_id')) is int:
         from .db import FinanceDirectBillLine
 

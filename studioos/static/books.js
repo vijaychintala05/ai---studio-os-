@@ -474,6 +474,30 @@ function bkPaymentActions(x, role) {
 }
 
 // A reversal is a new, approved entry: the payment stays on record and the bill is owed again.
+/* A supplier's advances that still have money to apply. An advance that was never applied can be undone from here;
+   one that was applied is undone bill by bill first. */
+function bkSupplierAdvances(d) {
+  const rows = d.unallocated_advances || [];
+  if (!rows.length) return '';
+  const canUndo = BK_WRITE_ROLES.includes(state.user?.role);
+  return `<div class="w-sub">Unused advances</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>Paid by</th><th class="num">Available</th><th>Actions</th></tr></thead><tbody>` +
+    rows.map(a => `<tr><td><span class="code-mono">${esc(a.reference)}</span></td><td>${esc(a.payment_date || '-')}</td><td>${a.kind === 'cash' ? 'Cash' : 'Bank'}</td>` +
+      `<td class="num">${esc(bkRs(a.remaining_paise))}</td><td>${canUndo && Number(a.remaining_paise) === Number(a.amount_paise)
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-undo-advance data-id="${Number(a.id)}" data-kind="${a.kind === 'cash' ? 'cash' : 'bank'}" data-ref="${esc(a.reference)}">Undo</button>` : ''}</td></tr>`).join('') +
+    '</tbody></table></div>';
+}
+
+function bkProposeAdvanceUndo(id, kind, reason) {
+  return api('/api/universal/proposals', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'finance_reverse_advance',
+      evidence: 'Undo an unused supplier advance from the supplier page',
+      data: {[kind === 'cash' ? 'cash_advance_id' : 'advance_id']: Number(id), reason},
+    }),
+  });
+}
+
 function bkProposePaymentReversal(paymentId, reason) {
   return api('/api/universal/proposals', {
     method: 'POST',
@@ -549,6 +573,7 @@ function bkPartyView() {
   const supplierSection = !isClient && d.amounts
     ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
       (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Due</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
+      bkSupplierAdvances(d) +
       '</div></section>' +
       `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
     : '';
@@ -595,6 +620,23 @@ switchView = function (view) {
 };
 
 document.addEventListener('click', e => {
+  const undoAdvance = e.target.closest('[data-bk-undo-advance]');
+  if (undoAdvance) {
+    const ref = undoAdvance.dataset.ref || 'this advance';
+    askText(`Why undo advance ${ref}? An undo is drafted for approval. Once it is approved, the advance leaves this list and the money goes back to the account it was paid from; the original entry and its undo stay in the ledger history.`, '', 'Draft undo')
+      .then(async reason => {
+        if (!reason || !String(reason).trim()) return;
+        undoAdvance.disabled = true;
+        try {
+          const res = await bkProposeAdvanceUndo(undoAdvance.dataset.id, undoAdvance.dataset.kind, String(reason).trim());
+          notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Undo #${res.ticket_id} sent for approval.`);
+        } catch (err) {
+          notify(err.message, true);
+          undoAdvance.disabled = false;
+        }
+      });
+    return;
+  }
   const reversePayment = e.target.closest('[data-bk="reverse-payment"]');
   if (reversePayment) {
     const ref = reversePayment.dataset.ref || 'this payment';

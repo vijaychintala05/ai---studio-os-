@@ -237,7 +237,7 @@ def outstanding(db,bill_id):
     if _is_reversed(db,bill.journal_id):return 0
     paid=sum(p.amount_paise for p in supplier_payments(db,bill_id) if not _is_reversed(db,p.journal_id))
     allocations = sum(db.scalar(select(func.coalesce(func.sum(model.amount_paise), 0))
-                      .where(model.bill_id == bill_id)) for model in ADVANCE_ALLOCATIONS)
+                      .where(model.bill_id == bill_id, ~_reversal_exists(model.journal_id))) for model in ADVANCE_ALLOCATIONS)
     return bill.amount_paise-paid-int(allocations)
 
 
@@ -324,6 +324,8 @@ def advance_remaining(db:Session,advance_id:int,*,cash=False):
     allocation = FinanceCashAdvanceAllocation if cash else FinanceAdvanceAllocation
     advance=db.get(model,advance_id)
     if not advance:return None
+    if _is_reversed(db, advance.journal_id):
+        return 0
     # An allocation whose journal was reversed no longer uses the advance; the money is free to apply again.
     used=db.scalar(select(func.coalesce(func.sum(allocation.amount_paise),0))
         .where(allocation.advance_id==advance_id,~_reversal_exists(allocation.journal_id))) or 0
@@ -347,8 +349,47 @@ def _advance_for_allocation(db, data):
 
 
 def _has_advance_allocations(db, bill_id):
-    return any(db.scalar(select(model.id).where(model.bill_id == bill_id).limit(1))
+    return any(db.scalar(select(model.id).where(model.bill_id == bill_id, ~_reversal_exists(model.journal_id)).limit(1))
                for model in ADVANCE_ALLOCATIONS)
+
+
+def _undo_reason(data):
+    reason = required_text(data.get('reason'), 'Reason', 400)
+    if len(reason) < 5:
+        raise ValueError('Give a reason of at least 5 characters.')
+    return reason
+
+
+def _allocation_to_undo(db, data):
+    """The advance applied to a purchase-order bill that a finance_reverse_advance_allocation request undoes."""
+    if set(data) == {'cash_allocation_id', 'reason'}:
+        model, key, cash = FinanceCashAdvanceAllocation, 'cash_allocation_id', True
+    elif set(data) == {'allocation_id', 'reason'}:
+        model, key, cash = FinanceAdvanceAllocation, 'allocation_id', False
+    else:
+        raise ValueError('Choose one applied advance and give a reason to undo it.')
+    alloc = db.get(model, data[key]) if type(data[key]) is int else None
+    if not alloc or not alloc.journal_id:
+        raise ValueError('Applied advance not found.')
+    if _is_reversed(db, alloc.journal_id):
+        raise ValueError('This applied advance has already been undone.')
+    return alloc, cash
+
+
+def _advance_to_undo(db, data):
+    """The supplier advance that a finance_reverse_advance request undoes."""
+    if set(data) == {'cash_advance_id', 'reason'}:
+        model, key, cash = FinanceSupplierCashAdvance, 'cash_advance_id', True
+    elif set(data) == {'advance_id', 'reason'}:
+        model, key, cash = FinanceSupplierAdvance, 'advance_id', False
+    else:
+        raise ValueError('Choose one supplier advance and give a reason to undo it.')
+    advance = db.get(model, data[key]) if type(data[key]) is int else None
+    if not advance or not advance.journal_id:
+        raise ValueError('Supplier advance not found.')
+    if _is_reversed(db, advance.journal_id):
+        raise ValueError('This advance has already been undone.')
+    return advance, cash
 
 
 def _cash_reference_used(db, account_id, reference):
@@ -872,10 +913,30 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
-        if _has_advance_allocations(db, bill.id):
-            raise ValueError('Allocated supplier advance blocks bill reversal until controlled allocation reversal is implemented')
         required_text(d['reason'],'Documented correction reason',400)
         _policy(db,bill.entity_id)
+        return
+    if typ=='finance_reverse_advance_allocation':
+        alloc, _ = _allocation_to_undo(db, d)
+        bill=db.get(FinanceSupplierBill,alloc.bill_id)
+        po=db.get(FinancePurchaseOrder,bill.po_id)
+        if actor:
+            from .access import require_project_access
+            require_project_access(db,actor,po.project_id)
+        _undo_reason(d)
+        _policy(db,bill.entity_id)
+        return
+    if typ=='finance_reverse_advance':
+        advance, cash = _advance_to_undo(db, d)
+        if actor:
+            from .access import require_project_access
+            require_project_access(db,actor,advance.project_id)
+        if not cash and _reconciled(db, advance.journal_id):
+            raise ValueError('Un-match this advance in Bank feed before undoing it.')
+        if advance_remaining(db, advance.id, cash=cash) != advance.amount_paise:
+            raise ValueError('Undo where this advance was applied first (the applied advance on each bill), then undo the advance.')
+        _undo_reason(d)
+        _policy(db,advance.entity_id)
         return
     if typ=='finance_reverse_bill':
         from .bill_payment_drafts import check_bill_reversal
@@ -892,7 +953,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
             if not _is_reversed(db,payment.journal_id):
                 raise ValueError('Reverse every payment before reversing the bill')
         if _has_advance_allocations(db, bill.id):
-            raise ValueError('Allocated supplier advance blocks bill reversal until controlled allocation reversal is implemented')
+            raise ValueError('Undo the advance applied to this bill first, then reverse the bill.')
         required_text(d['reason'],'Documented correction reason',400)
         _policy(db,bill.entity_id)
         return
@@ -1125,6 +1186,18 @@ def preview(db:Session,typ:str,d:dict,actor=None):
             'balanced':True,'bank_reconciled':False if event=='SUPPLIER_ADVANCE_PAID' else None,
             **({'warnings': supplier_payment_warnings(db, d, advance=True)} if event == SUPPLIER_CASH_ADVANCE_EVENT else {}),
             'note':'Supplier advance is an asset until allocated to an approved supplier bill'}
+    if typ in ('finance_reverse_advance_allocation','finance_reverse_advance'):
+        obj = _allocation_to_undo(db, d)[0] if typ=='finance_reverse_advance_allocation' else _advance_to_undo(db, d)[0]
+        entries=db.scalars(select(GLLine).where(GLLine.journal_id==obj.journal_id)).all()
+        note = ('The bill is owed again and the money goes back to the supplier\'s unused advance, ready to apply again.'
+                if typ=='finance_reverse_advance_allocation' else
+                'The advance is taken off the books and the money goes back to the account it was paid from. '
+                'The original entry stays on record.')
+        return {'event':'JOURNAL_REVERSAL','original_journal_id':obj.journal_id,'currency':'INR',
+                'journal_lines':[{'side':'credit' if x.side=='debit' else 'debit',
+                                  'account_code':db.get(GLAccount,x.account_id).code,'amount_paise':x.amount_paise}
+                                 for x in entries],
+                'amount_paise':obj.amount_paise,'requires_ticket_approval':True,'reason':d['reason'],'note':note}
     if typ in ('finance_reverse_payment','finance_reverse_bill'):
         obj=_payment_to_reverse(db,d) if typ=='finance_reverse_payment' else db.get(FinanceSupplierBill,d['bill_id'])
         journal=db.get(GLJournal,obj.journal_id)
@@ -1353,6 +1426,16 @@ def apply_item(db:Session,item,actor):
             raise ValueError('Unbalanced ledger prevents period closure')
         obj=ClosedAccountingPeriod(entity_id=d['entity_id'],year_month=d['year_month'],ticket_id=item.ticket_id)
         db.add(obj);db.flush();rid=obj.id;kind='closed_accounting_period'
+    elif typ in ('finance_reverse_advance_allocation','finance_reverse_advance'):
+        row = _allocation_to_undo(db, d)[0] if typ=='finance_reverse_advance_allocation' else _advance_to_undo(db, d)[0]
+        model = type(row)
+        entity_id = row.entity_id if typ=='finance_reverse_advance' else db.get(FinanceSupplierBill,row.bill_id).entity_id
+        db.scalar(select(AccountingEntity).where(AccountingEntity.id==entity_id).with_for_update())
+        original_obj=db.scalar(select(model).where(model.id==row.id).with_for_update())
+        db.info.pop('_period_locks', None)
+        validate_finance_item(db,typ,d)
+        obj=_reverse_posted(db,original_obj.journal_id,d['reason'],item.ticket_id)
+        rid=obj.id;kind='reversing_journal'
     elif typ in ('finance_reverse_payment','finance_reverse_bill'):
         is_payment=typ=='finance_reverse_payment'
         if is_payment:
@@ -1467,7 +1550,7 @@ def apply_item(db:Session,item,actor):
     else:raise ValueError('Unsupported financial event')
     add_audit(db,'finance_'+typ,kind,rid,f'Approved ticket #{item.ticket_id}; {typ}; journal via deterministic engine',actor=actor)
     return {'type':kind,'id':rid,'item_id':item.id,
-            'journal_id':obj.id if typ in ('finance_reverse_payment','finance_reverse_bill') else obj.journal_id if typ in ('finance_bill','finance_inventory_bill','finance_payment','finance_advance','finance_allocate_advance','finance_goods_receipt','finance_material_issue') else None}
+            'journal_id':obj.id if typ in ('finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance') else obj.journal_id if typ in ('finance_bill','finance_inventory_bill','finance_payment','finance_advance','finance_allocate_advance','finance_goods_receipt','finance_material_issue') else None}
 
 
 def trial_balance(db:Session,entity_id:int):

@@ -42,6 +42,8 @@ ITEM_TITLES = {
     'finance_direct_bill': 'Supplier bill', 'finance_reverse_direct_bill': 'Supplier bill reversal',
     'finance_direct_bill_payment': 'Bill payment', 'finance_reverse_direct_bill_payment': 'Bill payment reversal',
     'finance_reverse_direct_bill_allocation': 'Undo supplier advance applied to bill',
+    'finance_reverse_advance_allocation': 'Undo supplier advance applied to PO bill',
+    'finance_reverse_advance': 'Undo supplier advance',
     'finance_transfer': 'Bank or cash transfer', 'finance_reverse_transfer': 'Transfer reversal',
     'finance_manual_journal': 'Manual journal entry', 'finance_reverse_manual_journal': 'Manual journal reversal',
     'finance_bank_rule': 'Bank feed suggestion rule', 'finance_unreconcile_bank': 'Un-match bank statement line',
