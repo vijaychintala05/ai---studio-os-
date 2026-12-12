@@ -329,6 +329,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         for row in rows:
             bill = {key: row[key] for key in ('id', 'invoice_number', 'amount_paise', 'paid_paise',
                                              'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
+            # Purchase-order bills and direct bills are numbered separately; the page needs to know which this is.
+            bill['direct_bill'] = bool(row.get('direct_bill'))
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)
@@ -369,6 +371,32 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                 unallocated.append({'id': cadv.id, 'kind': 'cash', 'reference': cadv.payment_reference,
                                     'payment_date': cadv.payment_date, 'amount_paise': cadv.amount_paise,
                                     'remaining_paise': cadv.amount_paise - used})
+        # Supplier credits (credit notes from the supplier). Without this list a credit that is not tied to a
+        # bill could not be found or reversed anywhere in the app.
+        from .direct_bills import vendor_credit_remaining
+        credits = []
+        for vc in db.scalars(select(FinanceVendorCredit).where(
+                FinanceVendorCredit.supplier_id == party_id, FinanceVendorCredit.journal_id.is_not(None)
+        ).order_by(FinanceVendorCredit.note_date.desc(), FinanceVendorCredit.id.desc()).limit(50)):
+            if allowed is not None and vc.project_id not in allowed:
+                continue
+            is_reversed = bool(db.scalar(select(_reversed(vc.journal_id))))
+            linked_bill = db.get(FinanceDirectBill, vc.bill_id) if vc.bill_id else None
+            applied_to = sorted(set(db.scalars(select(FinanceDirectBill.invoice_number).join(
+                FinanceDirectBillAllocation, FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id).where(
+                FinanceDirectBillAllocation.source_kind == 'vendor_credit',
+                FinanceDirectBillAllocation.source_id == vc.id)).all()))
+            blocked = ''
+            if is_reversed:
+                blocked = 'Already reversed.'
+            elif applied_to:
+                blocked = 'Used against bill ' + ', '.join(applied_to) + ', so it cannot be reversed.'
+            credits.append({'id': vc.id, 'note_number': vc.note_number, 'note_date': vc.note_date,
+                            'total_paise': vc.total_paise, 'reason': vc.reason,
+                            'bill_number': linked_bill.invoice_number if linked_bill else None,
+                            'applied_to': applied_to,
+                            'unused_paise': 0 if is_reversed or vc.bill_id else vendor_credit_remaining(db, vc.id),
+                            'reversed': is_reversed, 'can_reverse': not blocked, 'blocked_reason': blocked})
         orders = db.scalars(select(FinancePurchaseOrder).where(
             FinancePurchaseOrder.supplier_id == party_id,
             FinancePurchaseOrder.project_id.in_([project['id'] for project in projects]),
@@ -379,6 +407,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                                   'attachments': payment_receipts.get((record_kind, p.id), [])}
                                  for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
+                    'credits': credits,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
                     'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise} for p in reversed(orders)]})
@@ -702,6 +731,49 @@ def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Sess
     return {'manual_journals': journals, 'transfers': transfers}
 
 
+@router.get('/expenses')
+def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
+    from .db import FinanceExpense, FinanceExpenseCategory
+    from .expense_billing import status_of
+    from .staff_reimbursements import active_payment
+    from .accounting_kernel import _reconciled
+    allowed = visible_project_ids(db, user)
+    query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
+             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(200))
+    if entity_id is not None:
+        query = query.where(FinanceExpense.entity_id == entity_id)
+    if allowed is not None:
+        query = query.where(FinanceExpense.project_id.in_(allowed))
+    rows = list(db.scalars(query))
+    names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    accounts = {a.id: (f'{a.code} {a.name}', a.kind) for a in db.scalars(select(GLAccount))}
+    categories = {c.id: c.name for c in db.scalars(select(FinanceExpenseCategory))}
+    party_ids = {r.vendor_id for r in rows if r.vendor_id}
+    parties = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(party_ids)))} if party_ids else {}
+    project_ids = {r.project_id for r in rows if r.project_id}
+    projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
+    out = []
+    for r in rows:
+        billing = status_of(db, r)
+        blocked = ''
+        if db.scalar(active_payment(r.id)) is not None:
+            blocked = 'Undo the staff payback first.'
+        elif billing == 'invoiced':
+            blocked = 'Reverse the client invoice that bills this expense first.'
+        elif _reconciled(db, r.journal_id):
+            blocked = 'Matched to the bank statement. Undo the match first.'
+        paid_name, paid_kind = accounts.get(r.paid_through_id, ('', ''))
+        out.append({'id': r.id, 'entity_id': r.entity_id, 'company': names.get(r.entity_id, ''), 'date': r.date,
+                    'vendor': parties.get(r.vendor_id) or r.no_vendor_name or '', 'note': r.note,
+                    'category': categories.get(r.category_id, ''), 'project': projects.get(r.project_id, ''),
+                    'paid_through': paid_name, 'staff_claim': paid_kind in ('payable', 'liability'),
+                    'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
+                    'reference_number': r.reference_number or '', 'billing': billing,
+                    'can_reverse': not blocked, 'blocked_reason': blocked})
+    return {'expenses': out}
+
+
 @router.get('/parties/{party_id}/statement.pdf')
 def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""
@@ -985,7 +1057,7 @@ def list_recurring_entries(entity_id: int | None = None, user: User = Depends(pe
         stmt = stmt.where(FinanceRecurringEntry.entity_id == entity_id)
     return {'entries': [
         {'id': e.id, 'entity_id': e.entity_id, 'entry_kind': e.entry_kind, 'title': e.title,
-         'cadence': e.cadence, 'next_run_date': e.next_run_date, 'payload_json': e.payload_json}
+         'cadence': e.cadence, 'next_run_date': due_period(db, e), 'starts_on': e.next_run_date, 'payload_json': e.payload_json}
         for e in db.scalars(stmt).all()
     ]}
 
@@ -1002,9 +1074,70 @@ def create_recurring_entry_draft(v: RecurringEntryIn, user: User = Depends(permi
         raise HTTPException(422, str(exc))
 
 
+# Which fields of each drafted entry carry its date, due date and number.
+RECURRING_FIELDS = {'direct_bill': ('bill_date', 'due_date', 'invoice_number'),
+                    'sales_invoice': ('invoice_date', 'due_date', 'invoice_number'),
+                    'manual_journal': ('entry_date', None, 'reference')}
+CADENCE_MONTHS = {'monthly': 1, 'quarterly': 3, 'yearly': 12}
+
+
+def next_period(day: str, cadence: str, steps: int = 1) -> str:
+    """The same day `steps` cadences later, held to the month's last day (31 Jan -> 28 Feb, and 31 Mar after that)."""
+    import calendar
+    d = date.fromisoformat(day)
+    months = d.month - 1 + CADENCE_MONTHS[cadence] * steps
+    year, month = d.year + months // 12, months % 12 + 1
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1])).isoformat()
+
+
+RECURRING_EVIDENCE = 'Generated draft from recurring template #{id} for '
+
+
+def recurring_drafts(db: Session, entry) -> list[tuple[str, str]]:
+    """(period, status) for each draft this template has generated so far."""
+    from .db import ApprovalTicketItem
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    prefix = RECURRING_EVIDENCE.format(id=entry.id)
+    pattern = prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    rows = db.execute(select(ChatMessage.content, ApprovalTicketItem.status)
+                      .join(ApprovalTicketItem, ApprovalTicketItem.source_message_id == ChatMessage.id)
+                      .where(ApprovalTicketItem.item_type == ENTRY_KIND_TO_ITEM[entry.entry_kind],
+                             ChatMessage.session_id.like('form-%'), ChatMessage.content.like(pattern, escape='\\'))).all()
+    return [(text[len(prefix):len(prefix) + 10], status) for text, status in rows]
+
+
+def due_period(db: Session, entry, drafts: list[tuple[str, str]] | None = None) -> str:
+    """The first period, from the template's start, with no live draft. A rejected draft frees its period again."""
+    live = {period for period, status in (recurring_drafts(db, entry) if drafts is None else drafts) if status != 'rejected'}
+    for step in range(600):   # counted from the start date, so a 31st stays the 31st after a short month
+        period = next_period(entry.next_run_date, entry.cadence, step)
+        if period not in live:
+            break
+    return period
+
+
+def recurring_payload(entry, period: str) -> dict:
+    """The template's entry dated for the period it is due, with a number of its own for that period."""
+    payload = dict(entry.payload_json or {})
+    date_key, due_key, number_key = RECURRING_FIELDS[entry.entry_kind]
+    old = payload.get(date_key)
+    if due_key and isinstance(old, str) and isinstance(payload.get(due_key), str):
+        try:
+            gap = date.fromisoformat(payload[due_key]) - date.fromisoformat(old)
+            payload[due_key] = (date.fromisoformat(period) + gap).isoformat()
+        except ValueError:
+            pass
+    payload[date_key] = period
+    number = str(payload.get(number_key) or '').strip()
+    if number and not number.endswith(period[:7]):
+        payload[number_key] = f'{number}-{period[:7]}'[:120]
+    return payload
+
+
 @router.post('/recurring/{entry_id}/generate-draft')
 def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly)."""
+    """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly).
+    The draft is dated for the first period with no draft yet, so the template moves on period by period."""
     from .db import FinanceRecurringEntry
     from .main import _manual_draft
     from .recurring_budgets import ENTRY_KIND_TO_ITEM
@@ -1012,14 +1145,18 @@ def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE
     if not entry or not entry.active:
         raise HTTPException(404, 'Recurring entry not found.')
     item_type = ENTRY_KIND_TO_ITEM[entry.entry_kind]
-    payload = dict(entry.payload_json or {})
+    drafts = recurring_drafts(db, entry)
+    period = due_period(db, entry, drafts)
+    tries = sum(1 for p, status in drafts if p == period and status == 'rejected')
+    payload = recurring_payload(entry, period)
     if item_type == 'finance_manual_journal' and 'idempotency_key' not in payload:
-        payload['idempotency_key'] = f'rec:{entry.id}:{uuid.uuid4().hex[:12]}'
+        payload['idempotency_key'] = f'rec:{entry.id}:{period}'
     try:
-        return _manual_draft(db, user, item_type, payload,
-                             evidence=f'Generated draft from recurring template: {entry.title}')
+        res = _manual_draft(db, user, item_type, payload, request_key=f'recurring:{entry.id}:{period}:{tries}',
+                            evidence=RECURRING_EVIDENCE.format(id=entry.id) + f'{period}: {entry.title}')
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+    return {**res, 'period': period, 'next_run_date': due_period(db, entry)}
 
 
 @router.post('/account-budgets')
