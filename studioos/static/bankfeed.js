@@ -8,7 +8,7 @@ Object.assign(state, {
   bf: {
     home: null, opts: null, docs: null, entityId: null, bankId: null,
     tab: 'feed', feed: null, statement: null, matched: null, book: null,
-    picked: {}, ruleFor: null, importOpen: false, csv: null, evidenceId: null, loading: false, gen: 0,
+    picked: {}, ruleFor: null, importOpen: false, csv: null, evidenceId: null, loading: false, gen: 0, brsAsOf: '',
   },
 });
 
@@ -74,7 +74,7 @@ async function bfLoadTab() {
     matched: `/api/finance-ledger/bank-reconciliations/${Number(bankId)}`,
     statement: `/api/finance-ledger/bank-statement-lines/${Number(bankId)}`,
     book: `/api/finance-ledger/bank-book/${Number(bankId)}`,
-    brs: `/api/books/banks/${Number(bankId)}/brs`,
+    brs: `/api/books/banks/${Number(bankId)}/brs` + (state.bf.brsAsOf ? `?as_of=${encodeURIComponent(state.bf.brsAsOf)}` : ''),
   }[tab];
   const result = await api(url);
   if (gen !== state.bf.gen) return;
@@ -274,9 +274,21 @@ function bfBrsHtml() {
     ['Deposits not yet cleared', r.uncleared_deposits_paise], ['Payments not yet cleared', r.uncleared_payments_paise],
     ['Bank credits not in the books', r.unrecorded_bank_credits_paise], ['Bank debits not in the books', r.unrecorded_bank_debits_paise],
     ['Adjusted book balance', r.adjusted_book_balance_paise, true], ['Adjusted bank balance', r.adjusted_bank_balance_paise, true]];
-  return `<div class="money-summary-bar"><span>As of <strong>${esc(r.as_of || 'today')}</strong></span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
+  // The entries behind each total, so the person can see what makes the difference (as Zoho's reconciliation does).
+  const items = [['Deposits not yet cleared', r.uncleared_deposits, 'In the books, not yet on the statement'],
+    ['Payments not yet cleared', r.uncleared_payments, 'In the books, not yet on the statement'],
+    ['Bank credits not in the books', r.unrecorded_bank_credits, 'On the statement, not yet in the books'],
+    ['Bank debits not in the books', r.unrecorded_bank_debits, 'On the statement, not yet in the books']]
+    .filter(([, list]) => Array.isArray(list) && list.length)
+    .map(([label, list, sub]) => `<details class="section-gap"><summary>${esc(label)} (${list.length})</summary><p class="muted">${esc(sub)}</p>` +
+      `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th class="num">Amount</th></tr></thead><tbody>` +
+      list.map(x => `<tr><td>${esc(x.date || '')}</td><td>${x.journal_id ? `Book entry #${Number(x.journal_id)}` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
+        `<td class="num">${money(x.amount_paise)}</td></tr>`).join('') + '</tbody></table></div></details>').join('');
+  return `<div class="money-summary-bar"><label class="g-field"><span>As of</span><input type="date" id="bfBrsAsOf" class="form-input" value="${esc(state.bf.brsAsOf || '')}" aria-label="Reconcile as of this date"></label>` +
+    `<span class="muted">${r.as_of ? `Showing ${esc(r.as_of)}` : 'Showing today'}</span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
     `<div class="sense-kpi-grid">${kpi('Difference', r.difference_paise)}</div>` +
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Amount</th></tr></thead><tbody>${lines.map(([label, value, emph]) => `<tr${emph ? ' class="money-row-emphasis"' : ''}><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>`;
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Amount</th></tr></thead><tbody>${lines.map(([label, value, emph]) => `<tr${emph ? ' class="money-row-emphasis"' : ''}><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>` +
+    items;
 }
 
 function bfView() {
@@ -400,6 +412,7 @@ document.addEventListener('change', e => {
     bfSwitch(bfLoadTab);
     return;
   }
+  if (t.id === 'bfBrsAsOf') { state.bf.brsAsOf = String(t.value || ''); state.bf.brs = null; bfSwitch(bfLoadTab); return; }
   if (t.id === 'bfEvidence') { state.bf.evidenceId = Number(t.value) || null; return; }
   if (t.id === 'bfBank') { state.bf.bankId = Number(t.value); bfReset(); bfSwitch(bfLoadTab); return; }
   if (t.dataset && t.dataset.bf === 'pick') {
