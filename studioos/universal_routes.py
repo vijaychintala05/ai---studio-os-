@@ -612,7 +612,9 @@ def supplier_advances(entity_id:int,user:User=Depends(current_user),db:Session=D
         if allowed is not None:
             query = query.where(model.project_id.in_(allowed))
         for a in db.scalars(query.order_by(model.journal_id.desc()).limit(500)):
-            result.append({'id':a.id,'supplier_id':a.supplier_id,'project_id':a.project_id,
+            supplier=db.get(Party,a.supplier_id)
+            result.append({'id':a.id,'supplier_id':a.supplier_id,'supplier_name':supplier.name if supplier else '',
+                'payment_reference':a.payment_reference,'project_id':a.project_id,
                 'bank_id':None if cash else a.bank_id,'paid_through_id':a.paid_through_id if cash else None,
                 'kind':'cash' if cash else 'bank','amount_paise':a.amount_paise,'payment_date':a.payment_date,
                 'unallocated_paise':f.advance_remaining(db,a.id,cash=cash),'journal_id':a.journal_id,
@@ -675,19 +677,31 @@ def project_posted_costs(project_id:int,user:User=Depends(current_user),db:Sessi
 @finance.get('/reversals/{entity_id}')
 def reversal_register(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
+    # Newest first, so the latest corrections are never hidden behind the 100-row cap.
     rows=db.execute(select(FinanceReversal,GLJournal)
          .join(GLJournal,FinanceReversal.original_journal_id==GLJournal.id)
-         .where(GLJournal.entity_id==entity_id).order_by(FinanceReversal.id).limit(100)).all()
-    return [{'original_journal_id':r.original_journal_id,'reversing_journal_id':r.reversal_journal_id,
-             'reason':r.reason,'ticket_id':r.ticket_id} for r,j in rows]
+         .where(GLJournal.entity_id==entity_id).order_by(FinanceReversal.id.desc()).limit(100)).all()
+    result=[]
+    for r,original in rows:
+        reversing=db.get(GLJournal,r.reversal_journal_id)
+        result.append({'id':r.id,'original_journal_id':r.original_journal_id,'reversing_journal_id':r.reversal_journal_id,
+             'kind':original.source_event,'entry_date':(reversing.entry_date if reversing else None) or
+                 (reversing.posted_at.date().isoformat() if reversing and reversing.posted_at else None),
+             'reversed_at':r.created_at.isoformat() if r.created_at else None,
+             'reason':r.reason,'ticket_id':r.ticket_id})
+    return result
 
 
 @finance.get('/closed-periods/{entity_id}')
 def closed_periods(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
-    return [{'period':p.year_month,'ticket_id':p.ticket_id} for p in db.scalars(
-         select(ClosedAccountingPeriod).where(ClosedAccountingPeriod.entity_id==entity_id).order_by(ClosedAccountingPeriod.year_month))]
+    rows=db.execute(select(ClosedAccountingPeriod,ApprovalTicket)
+         .join(ApprovalTicket,ApprovalTicket.id==ClosedAccountingPeriod.ticket_id,isouter=True)
+         .where(ClosedAccountingPeriod.entity_id==entity_id).order_by(ClosedAccountingPeriod.year_month)).all()
+    return [{'period':p.year_month,'ticket_id':p.ticket_id,
+             'closed_at':(t.committed_at or t.created_at).isoformat() if t else None} for p,t in rows]
 
 
 @finance.get('/inventory/po/{po_id}')
