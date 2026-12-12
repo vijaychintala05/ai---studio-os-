@@ -26,6 +26,15 @@ from .staff_reimbursements import PAYMENT_EVENT as STAFF_PAYMENT_EVENT
 _BANK_REVIEW_TYPES={'finance_bank_statement_line','finance_reconcile_bank'}
 BILL_DATE_FIELDS = ('bill_date', 'due_date', 'payment_terms_days')
 PAYMENT_DATE_FIELDS = ('payment_date',)
+
+
+def _not_before_bill(payment_date, bill):
+    """A supplier payment cannot be dated before the bill it pays, as a client receipt cannot precede its invoice.
+    Money paid before the bill is a supplier advance, applied to the bill once it comes."""
+    bill_date = getattr(bill, 'bill_date', None)
+    if bill_date and payment_date.isoformat() < bill_date:
+        raise ValueError(f"The payment date cannot be earlier than bill {bill.invoice_number}'s date ({bill_date}). "
+                         'If you paid before the bill, record it as a supplier advance and apply it to the bill.')
 SUPPLIER_CASH_PAYMENT_EVENT = 'SUPPLIER_CASH_PAYMENT_POSTED'
 SUPPLIER_CASH_ADVANCE_EVENT = 'SUPPLIER_CASH_ADVANCE_PAID'
 LEGACY_BALANCE_PAYMENT_EVENT = 'LEGACY_EXPENSE_BALANCE_PAID'
@@ -828,6 +837,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         payment_date = _calendar_date(d.get('payment_date'), 'Payment date')
+        _not_before_bill(payment_date, bill)
         gl, bank = _supplier_payment_source(db, bill.entity_id, d, actor)
         _check_dated_posting(db, bill.entity_id, 'bank' if bank else 'purchases', payment_date, 'Payment date')
         _, _, _, payable = _policy(db, bill.entity_id)

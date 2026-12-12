@@ -260,6 +260,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if amount > owed:
             raise ValueError(f'This is more than what is still owed (₹{owed / 100:,.2f}).')
         pdate = _calendar_date(data.get('payment_date'), 'Payment date')
+        from .accounting_kernel import _not_before_bill
+        _not_before_bill(pdate, bill)
         source, bank = _supplier_payment_source(db, bill.entity_id, {'paid_through_id': data.get('paid_through_id')}, actor)
         _check_dated_posting(db, bill.entity_id, 'bank' if bank else 'purchases', pdate, 'Payment date')
         ref = required_text(data.get('payment_reference'), 'Payment reference', 120)

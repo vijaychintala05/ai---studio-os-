@@ -82,6 +82,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             bill = db.get(FinanceDirectBill, int(bill_id))
             if not bill or bill.entity_id != ent_id or bill.supplier_id != sup.id or not bill.journal_id:
                 raise ValueError('Choose a posted direct bill for this company and supplier.')
+            if bill.bill_date and ndate < bill.bill_date:
+                raise ValueError(f"The supplier credit date cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}).")
             owed = direct_bill_outstanding(db, bill.id)
             if taxable + tax > owed:
                 raise ValueError(f'This credit is more than is still owed on bill {bill.invoice_number} '
