@@ -432,7 +432,7 @@ function salesForm(book) {
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
-      salesInput('date', 'Accepted on', today, 'date') + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
+      salesInput('date', 'Accepted on', today, 'date', ` required min="${esc(quote.quote_date || '')}"`) + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
   } else if (type === 'receipt') {
     const unpaidRows = (statement?.invoices || []).filter(row => row.owed_paise > 0);
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
