@@ -193,6 +193,14 @@ def _check_dated_posting(db, entity_id, area, day, label):
     _check_open(db, entity_id, iso)
 
 
+def payment_not_before_bill(day, bill):
+    """A supplier payment can't be dated before its bill (a client receipt can't be dated before its invoice).
+    Money paid before the bill is a supplier advance, applied to the bill once it comes."""
+    if bill.bill_date and day.isoformat() < str(bill.bill_date):
+        raise ValueError(f"The payment date cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}). "
+                         'If the supplier was paid before the bill, record it as a supplier advance and apply it to the bill.')
+
+
 def _check_bill_dates(db, entity_id, data):
     bill_date = _calendar_date(data.get('bill_date'), 'Bill date')
     due_date = _calendar_date(data.get('due_date'), 'Due date')
@@ -830,6 +838,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         payment_date = _calendar_date(d.get('payment_date'), 'Payment date')
         gl, bank = _supplier_payment_source(db, bill.entity_id, d, actor)
         _check_dated_posting(db, bill.entity_id, 'bank' if bank else 'purchases', payment_date, 'Payment date')
+        payment_not_before_bill(payment_date, bill)
         _, _, _, payable = _policy(db, bill.entity_id)
         require_three_links(typ, entity_id=bill.entity_id, party=db.get(Party, bill.supplier_id),
                             source=gl, account=payable)
