@@ -459,15 +459,7 @@ def saved_view_export(key:str,user:User=Depends(current_user),db:Session=Depends
     readable={field['name'] for field in u.readable_fields(rt,user)}
     columns=[name for name in view.definition['columns'] if name in readable]
     writer.writerow(['id','project_id',*columns])
-    def safe(value):
-        if isinstance(value,dict):
-            import json
-            value=json.dumps(value,sort_keys=True,ensure_ascii=False)
-        if value is None:return ''
-        result=str(value)
-        if result and result.lstrip().startswith(('=','+','-','@')) or result.startswith(('\t','\r','\n')):
-            return "'"+result
-        return result
+    from .csv_safe import spreadsheet_cell as safe   # formula guard that keeps negative numbers as numbers
     for row in rows:
         writer.writerow([row['id'],row['project_id'],*[safe(row['values'].get(k)) for k in columns]])
     return Response(out.getvalue(),media_type='text/csv; charset=utf-8',headers={

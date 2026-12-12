@@ -531,10 +531,7 @@ def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, 
     ]}
 
 
-def _csv_safe(value) -> str:
-    """A spreadsheet runs a cell that starts with = + - @ as a formula, so such text gets a leading apostrophe."""
-    text = str(value or '')
-    return "'" + text if text[:1] in ('=', '+', '-', '@', '\t', '\r') else text
+from .csv_safe import spreadsheet_cell   # noqa: E402  (one guard for every spreadsheet)
 
 
 @router.get('/tasks/export.csv')
@@ -545,7 +542,7 @@ def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=
     w = csv.writer(buf)
     w.writerow(['ID', 'Project', 'Title', 'Assignee', 'Due Date', 'Status'])
     for t in data:
-        w.writerow([t['id']] + [_csv_safe(t[k]) for k in ('project_name', 'title', 'assignee', 'due_date', 'status')])
+        w.writerow([t['id']] + [spreadsheet_cell(t[k]) for k in ('project_name', 'title', 'assignee', 'due_date', 'status')])
     return Response(
         content=buf.getvalue(),
         media_type='text/csv; charset=utf-8',

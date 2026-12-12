@@ -7,14 +7,14 @@ Bill ageing uses the ledger posting date. Older bills and payments may have an u
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field, StrictInt
-from sqlalchemy import and_, case, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, or_, select, true
+from sqlalchemy.orm import Session, aliased
 
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
@@ -89,25 +89,41 @@ def unmatched_payment_totals(db, entity_id=None):
     return {'count': count, 'paise': int(amount)}
 
 
-def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None):
-    """Every bill with what has been paid and what is still owed, and how old it is."""
+def _dated_by(as_of, journal_col, date_col=None):
+    """SQL condition: the entry is dated on or before as_of. It uses the entry's own date where it has one, else its
+    journal's entry date, else the day the journal was posted. Without as_of every entry counts."""
+    if not as_of:
+        return true()
+    cutoff = datetime.combine(date.fromisoformat(as_of) + timedelta(days=1), time.min, tzinfo=timezone.utc)
+    j = aliased(GLJournal)     # its own alias: the outer query may already join gl_journals
+    jdate = select(j.id).where(j.id == journal_col, or_(
+        j.entry_date <= as_of, and_(j.entry_date.is_(None), j.posted_at < cutoff))).exists()
+    if date_col is None:
+        return jdate
+    return or_(date_col <= as_of, and_(date_col.is_(None), jdate))
+
+
+def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None, as_of=None):
+    """Every bill with what has been paid and what is still owed, and how old it is. With as_of (YYYY-MM-DD), only bills
+    dated on or before that day, less only the payments, advances and credits dated on or before it: what was owed then."""
     bill, payment, advance = FinanceSupplierBill, FinanceSupplierPayment, FinanceAdvanceAllocation
     def paid_from(model):
         return select(func.coalesce(func.sum(model.amount_paise), 0)).where(
-            model.bill_id == bill.id, ~_reversed(model.journal_id)
+            model.bill_id == bill.id, ~_reversed(model.journal_id),
+            _dated_by(as_of, model.journal_id, getattr(model, 'payment_date', None)),
         ).scalar_subquery()
 
     paid = paid_from(payment) + paid_from(FinanceSupplierCashPayment)
     def allocated_from(model):
         return select(func.coalesce(func.sum(model.amount_paise), 0)).where(
-            model.bill_id == bill.id, ~_reversed(model.journal_id),
+            model.bill_id == bill.id, ~_reversed(model.journal_id), _dated_by(as_of, model.journal_id),
         ).scalar_subquery()
 
     allocated = allocated_from(advance) + allocated_from(FinanceCashAdvanceAllocation)
     stmt = select(bill, FinancePurchaseOrder.project_id, GLJournal.posted_at, paid, allocated,
                   _reversed(bill.journal_id)).join(FinancePurchaseOrder, FinancePurchaseOrder.id == bill.po_id).join(
         GLJournal, GLJournal.id == bill.journal_id
-    ).where(GLJournal.status == 'posted').order_by(bill.id)
+    ).where(GLJournal.status == 'posted', _dated_by(as_of, bill.journal_id, bill.bill_date)).order_by(bill.id)
     if entity_id is not None:
         stmt = stmt.where(FinanceSupplierBill.entity_id == entity_id)
     if supplier_id is not None:
@@ -129,21 +145,24 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     dpaid = select(func.coalesce(func.sum(FinanceDirectBillPayment.amount_paise), 0)).where(
         FinanceDirectBillPayment.bill_id == FinanceDirectBill.id,
         ~_reversed(FinanceDirectBillPayment.journal_id),
+        _dated_by(as_of, FinanceDirectBillPayment.journal_id, FinanceDirectBillPayment.payment_date),
     ).scalar_subquery()
     # Supplier credits tied to the bill and advances or credits applied to it settle it too, exactly as
     # direct_bill_outstanding counts them (the payment and allocation checks use that function).
     dcredit = select(func.coalesce(func.sum(FinanceVendorCredit.total_paise), 0)).where(
         FinanceVendorCredit.bill_id == FinanceDirectBill.id, FinanceVendorCredit.journal_id.is_not(None),
-        ~_reversed(FinanceVendorCredit.journal_id),
+        ~_reversed(FinanceVendorCredit.journal_id), *([FinanceVendorCredit.note_date <= as_of] if as_of else []),
     ).scalar_subquery()
     dalloc = select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
         FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id,
         or_(FinanceDirectBillAllocation.journal_id.is_(None), ~_reversed(FinanceDirectBillAllocation.journal_id)),
+        *([FinanceDirectBillAllocation.allocation_date <= as_of] if as_of else []),
     ).scalar_subquery()
     dstmt = select(FinanceDirectBill, GLJournal.posted_at, dpaid, dcredit + dalloc,
                    _reversed(FinanceDirectBill.journal_id)).join(
         GLJournal, GLJournal.id == FinanceDirectBill.journal_id
-    ).where(GLJournal.status == 'posted').order_by(FinanceDirectBill.id)
+    ).where(GLJournal.status == 'posted', *([FinanceDirectBill.bill_date <= as_of] if as_of else [])
+            ).order_by(FinanceDirectBill.id)
     if entity_id is not None:
         dstmt = dstmt.where(FinanceDirectBill.entity_id == entity_id)
     if supplier_id is not None:
@@ -200,12 +219,21 @@ def ageing(rows):
     return out
 
 
-def ap_ageing(db, entity_id, today=None):
-    """Payables ageing for one company: totals and one row per supplier, the twin of the receivables report."""
+def ap_ageing(db, entity_id, today=None, as_of=None):
+    """Payables ageing for one company: totals and one row per supplier, the twin of the receivables report. With as_of
+    (YYYY-MM-DD), what was owed to each supplier on that day, aged from that day."""
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
+    if as_of:
+        try:
+            as_of = date.fromisoformat(as_of).isoformat() if len(as_of) == 10 else None
+        except ValueError:
+            as_of = None
+        if not as_of:
+            raise ValueError('As-of date must be YYYY-MM-DD.')
+        today = date.fromisoformat(as_of)
     today = today or _today()
-    rows = bill_rows(db, today, entity_id)
+    rows = bill_rows(db, today, entity_id, as_of=as_of)
     by_supplier = {}
     for r in rows:
         if r['owed_paise'] <= 0:
@@ -988,10 +1016,11 @@ def report_project_profitability(entity_id: int, date_from: str | None = None, d
 
 
 @router.get('/reports/ap-ageing')
-def report_ap_ageing(entity_id: int, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
-    """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date."""
+def report_ap_ageing(entity_id: int, as_of: str | None = None,
+                     user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date, today or as of a day."""
     try:
-        return ap_ageing(db, entity_id)
+        return ap_ageing(db, entity_id, as_of=as_of)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
@@ -1093,7 +1122,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
         elif kind == 'ar-ageing':
             data = ar_ageing(db, entity_id, as_of=as_of or date_to)
         elif kind == 'ap-ageing':
-            data = ap_ageing(db, entity_id)
+            data = ap_ageing(db, entity_id, as_of=as_of or date_to)
         elif kind == 'budget-vs-actual':
             if not year_month:
                 raise HTTPException(422, 'Choose a budget month to export.')

@@ -71,9 +71,9 @@ function rpReportFilters(tab) {
   const query = new URLSearchParams({entity_id: String(entityId)});
   if (tab === 'bva') {
     query.set('year_month', month || new Date().toISOString().slice(0, 7));
-  } else if (tab === 'bs' || tab === 'ar') {
+  } else if (tab === 'bs' || tab === 'ar' || tab === 'ap') {
     if (dateTo) query.set('as_of', dateTo);
-  } else if (tab !== 'ap') {
+  } else {
     if (tab === 'pnl' && projectId) query.set('project_id', projectId);
     if (dateFrom) query.set('date_from', dateFrom);
     if (dateTo) query.set('date_to', dateTo);
@@ -380,7 +380,7 @@ function rpReportsView() {
     .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
   const csvAction = rpExportLink(tab);
   const needsFrom = !['bs', 'ar', 'ap', 'bva'].includes(tab);
-  const needsTo = !['ap', 'bva'].includes(tab);
+  const needsTo = tab !== 'bva';
   const presets = needsTo
     ? `<div class="row-actions section-gap" aria-label="Quick date ranges">` +
       [['this_month', 'This month'], ['last_month', 'Last month'], ['this_quarter', 'This quarter'], ['this_fy', 'This FY'], ['last_fy', 'Last FY'], ['all', 'All time']]
@@ -389,7 +389,7 @@ function rpReportsView() {
   const filters = `<label class="g-field"><span>Company</span><select id="rpCompany" class="form-input">${compOpts}</select></label>` +
     (tab === 'pnl' ? `<label class="g-field"><span>Project</span><select id="rpProject" class="form-input">${projOpts}</select></label>` : '') +
     (needsFrom ? `<label class="g-field"><span>From date</span><input type="date" id="rpFrom" class="form-input" max="9999-12-31" value="${esc(state.rp.dateFrom)}"></label>` : '') +
-    (needsTo ? `<label class="g-field"><span>${['bs', 'ar'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input" max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
+    (needsTo ? `<label class="g-field"><span>${['bs', 'ar', 'ap'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input" max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
   return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, what clients owe and what you owe, and Tax Registers.') +
