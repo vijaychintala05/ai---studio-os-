@@ -32,6 +32,8 @@
 /api/books/purchase-orders/{po_id}/pdf
 /api/books/recurring
 /api/books/reports/ap-ageing
+/api/books/reports/purchases-by-supplier
+/api/books/reports/sales-by-client
 /api/books/reports/ar-ageing
 /api/books/reports/balance-sheet
 /api/books/reports/budget-vs-actual

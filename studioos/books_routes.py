@@ -1004,6 +1004,32 @@ def report_ar_ageing(entity_id: int, as_of: str | None = None,
         raise HTTPException(404, str(exc))
 
 
+@router.get('/reports/sales-by-client')
+def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+                           user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Sales by client: invoices dated in the range, less credit notes, and what is still owed on them."""
+    from .party_reports import sales_by_client
+    try:
+        return sales_by_client(db, entity_id, date_from=date_from, date_to=date_to)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.get('/reports/purchases-by-supplier')
+def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+                                 user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Purchases by supplier: bills dated in the range, less supplier credits, and what is still owed on them."""
+    from .party_reports import purchases_by_supplier
+    try:
+        return purchases_by_supplier(db, entity_id, date_from=date_from, date_to=date_to)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @router.get('/reports/gstr1')
 def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -1047,9 +1073,11 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
                                        report_to_csv, trial_balance_report)
     from .recurring_budgets import budget_vs_actual
     from .sales_receipts import ar_ageing
+    from .party_reports import purchases_by_supplier, sales_by_client
     from .tax_engine import gstr1_summary, gstr3b_summary, tds_payable_register
 
     by_date_range = {
+        'sales-by-client': sales_by_client, 'purchases-by-supplier': purchases_by_supplier,
         'trial-balance': trial_balance_report, 'project-profitability': project_profitability,
         'cash-flow': cash_flow_statement, 'gstr1': gstr1_summary, 'gstr3b': gstr3b_summary,
         'tds': tds_payable_register, 'tds-register': tds_payable_register,
@@ -1072,7 +1100,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
         else:
             raise HTTPException(422, f'Unsupported CSV export kind: {kind}')
         body = report_to_csv(kind, data)
-    except ValueError as exc:
+    except (ValueError, LookupError) as exc:
         raise HTTPException(404, str(exc))
     return Response(content=body, media_type='text/csv; charset=utf-8',
                     headers={'Content-Disposition': f'attachment; filename="studioos-{kind}-{entity_id}.csv"'})

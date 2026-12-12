@@ -221,6 +221,8 @@
   "GET /api/books/reports/project-profitability",
   "GET /api/books/reports/ap-ageing",
   "GET /api/books/reports/ar-ageing",
+  "GET /api/books/reports/sales-by-client",
+  "GET /api/books/reports/purchases-by-supplier",
   "GET /api/books/reports/gstr1",
   "GET /api/books/reports/gstr3b",
   "GET /api/books/reports/tds-register",
@@ -536,7 +538,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 471,
+ "route_count": 473,
  "routes": [
   {
    "dependencies": [],
@@ -1528,6 +1530,32 @@
     "GET"
    ],
    "path": "/api/books/reports/project-profitability",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_purchases_by_supplier",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/purchases-by-supplier",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_sales_by_client",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/sales-by-client",
    "status_code": null
   },
   {

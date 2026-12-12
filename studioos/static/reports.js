@@ -58,6 +58,8 @@ const RP_REPORT_PATHS = {
   cf: '/api/books/reports/cash-flow',
   ar: '/api/books/reports/ar-ageing',
   ap: '/api/books/reports/ap-ageing',
+  sbc: '/api/books/reports/sales-by-client',
+  pbs: '/api/books/reports/purchases-by-supplier',
   gstr1: '/api/books/reports/gstr1',
   gstr3b: '/api/books/reports/gstr3b',
   tds: '/api/books/reports/tds-register',
@@ -241,6 +243,28 @@ function rpAgeingHtml(d, tab) {
       : `<p class="muted">No open ${isAr ? 'client invoices' : 'supplier bills'}.</p>`);
 }
 
+// Sales by client (sbc) or purchases by supplier (pbs): one row per party for documents dated in the range.
+function rpPartyTotalsHtml(d, tab) {
+  const isSales = tab === 'sbc';
+  const cols = isSales
+    ? [['invoice_count', 'Invoices', false], ['before_tax_paise', 'Before tax', true], ['tax_paise', 'Tax', true], ['total_paise', 'Invoiced', true],
+       ['credit_notes_paise', 'Credit notes', true], ['net_paise', 'Net sales', true], ['owed_paise', 'Still owed', true]]
+    : [['bill_count', 'Bills', false], ['billed_paise', 'Billed', true], ['supplier_credits_paise', 'Supplier credits', true],
+       ['net_paise', 'Net purchases', true], ['owed_paise', 'Still owed', true]];
+  const t = d.totals || {};
+  const cell = (x, [k, , money]) => `<td class="num">${esc(money ? bkRs(x[k]) : String(Number(x[k] || 0)))}</td>`;
+  const name = x => isSales
+    ? `<button type="button" class="cx-link" data-rp-client="${Number(x.client_id)}">${esc(x.client_name)}</button>`
+    : `<button type="button" class="cx-link" data-bk="party" data-id="${Number(x.supplier_id)}">${esc(x.supplier_name)}</button>`;
+  const rows = (d.rows || []).map(x => `<tr><td>${name(x)}</td>${cols.map(c => cell(x, c)).join('')}</tr>`).join('');
+  const foot = `<tfoot><tr><th>Totals</th>${cols.map(([k, , money]) => `<th class="num">${esc(money ? bkRs(t[k]) : String(Number(t[k] || 0)))}</th>`).join('')}</tr></tfoot>`;
+  const tile = (value, label) => `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(value || 0))}</div><div class="v-tile-label">${esc(label)}</div></div>`;
+  const tiles = `<div class="v-tiles">${tile(t.net_paise, isSales ? 'Net sales' : 'Net purchases')}${tile(isSales ? t.credit_notes_paise : t.supplier_credits_paise, isSales ? 'Credit notes' : 'Supplier credits')}${tile(t.owed_paise, 'Still owed on these')}</div>`;
+  const range = d.date_from || d.date_to ? `from ${esc(d.date_from || 'the start')} to ${esc(d.date_to || 'today')}` : 'for all dates';
+  return tiles + `<p class="muted">${isSales ? 'Invoices' : 'Bills'} dated ${range}, less ${isSales ? 'credit notes' : 'supplier credits'} in the same dates. Reversed documents are left out.</p>` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${isSales ? 'Client' : 'Supplier'}</th>${cols.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>${foot}</table></div>`;
+}
+
 function rpBodyHtml() {
   if (state.rp.reportLoading) return '<div class="loading" role="status">Loading report…</div>';
   if (state.rp.reportError) return `<p class="notice fail" role="alert">${esc(state.rp.reportError)}</p>`;
@@ -305,6 +329,7 @@ function rpBodyHtml() {
     return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th class="num">Income</th><th class="num">COGS</th><th class="num">Gross Profit</th><th class="num">OpEx</th><th class="num">Net Profit</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No project entries.</p>';
   }
   if (state.rp.tab === 'ar' || state.rp.tab === 'ap') return rpAgeingHtml(d, state.rp.tab);
+  if (state.rp.tab === 'sbc' || state.rp.tab === 'pbs') return rpPartyTotalsHtml(d, state.rp.tab);
   if (state.rp.tab === 'gstr1') {
     const t = d.totals || {};
     const table = (title, list, number, date) => `<div class="w-sub">${esc(title)}</div>` + ((list || []).length
@@ -351,7 +376,7 @@ function rpReportsView() {
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
-  const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
+  const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
     .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
   const csvAction = rpExportLink(tab);
   const needsFrom = !['bs', 'ar', 'ap', 'bva'].includes(tab);
