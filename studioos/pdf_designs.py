@@ -681,6 +681,11 @@ def _cs_a(d, look):
         text = [P(inv['invoice_number'], look, 'Helvetica-Bold', 14), P(f"{state}  /  invoice total {num(inv['total_paise'])}", look, 'Helvetica-Bold' if past else 'Helvetica', 9.5,
                                                                          PAST_DUE if past else MUTED)]
         story += [keep([columns([[tile], text, [gap(14), P(rs(inv['owed_paise']), look, 'Helvetica-Bold', 15, INK, 2)]], [74, CW - 74 - 170, 170]), gap(10)])]
+    if d.get('payments'):
+        story += [Rule(LINE, 0.6), gap(8), Label('Payments received')]
+        for pay in d['payments']:
+            story += [gap(6), columns([[P(f"{pay['reference']}  /  {pretty_date(pay.get('receipt_date'))}  /  invoice {pay.get('invoice_number') or ''}", look, 'Helvetica-Bold', 11)],
+                                       [P(rs(pay['amount_paise'] + (pay.get('tds_paise') or 0)), look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.62, CW * 0.38])]
     if d.get('advances'):
         story += [Rule(LINE, 0.6), gap(8), Label('Unused retainer')]
         for adv in d['advances']:
@@ -706,9 +711,16 @@ def _cs_b(d, look):
                                 [CW * 0.62, CW * 0.38])], 130)
     story = [band, gap(34), *_party(look, 'Client', client['name'], f"GSTIN {client['gstin']}" if client.get('gstin') else '', size=13), gap(16), Label('Invoices', look.text), gap(6)]
     invs = d.get('invoices') or []
-    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']), num(i['owed_paise'])] for i in invs]
+    # A reversed invoice stays on the statement, marked, so a 0.00 still owed is not read as an invoice the client paid.
+    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']),
+                                                                    'Reversed' if i.get('reversed') else num(i['owed_paise'])] for i in invs]
     story += [grid(rows, [95, 85, 85, 125, 125], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if invs else P('No invoices recorded.', look, size=9.5, color=MUTED), gap(8),
               columns([[P('Total open receivable', look, size=10.5)], [P(rs(d.get('receivable_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    if d.get('payments'):
+        story += [gap(16), Label('Payments received', look.text), gap(6),
+                  grid([['Reference', 'Date', 'Invoice', 'Amount']] + [[p['reference'], pretty_date(p.get('receipt_date')), p.get('invoice_number') or '',
+                                                                       num(p['amount_paise'] + (p.get('tds_paise') or 0))] for p in d['payments']],
+                       [140, 110, 130, 135], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7)]
     if d.get('advances'):
         story += [gap(16), Label('Retainers', look.text), gap(6),
                   grid([['Reference', 'Received', 'Original', 'Still available']] + [[a['reference'], pretty_date(a.get('receipt_date')), num(a['amount_paise']), num(a['remaining_paise'])] for a in d['advances']],
