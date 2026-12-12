@@ -544,6 +544,16 @@ def staff_claims(entity_id: int, user: User = Depends(current_user), db: Session
         raise HTTPException(403, 'Only the money team can see staff claims.')
     return open_claims(db, entity_id=entity_id)
 
+@finance.get('/staff-payments/{entity_id}')
+def staff_payments(entity_id: int, user: User = Depends(current_user), db: Session = Depends(_db)):
+    from .staff_reimbursements import paid_claims
+
+    if user.role not in FINANCE_READ:
+        raise HTTPException(403, 'Only the money team can see staff paybacks.')
+    if db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Company not found')
+    return paid_claims(db, entity_id)
+
 @finance.post('/legacy-expenses/{entity_id}/preview')
 def legacy_expenses_preview(entity_id: int, user: User = Depends(current_user)):
     if user.role not in ('admin', 'accounts'):
