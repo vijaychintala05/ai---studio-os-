@@ -516,6 +516,35 @@ function bkSupplierAdvances(d) {
     '</tbody></table></div>';
 }
 
+/* Credits a supplier gave (credit notes for returns or overcharges). A credit that is not used against a bill can be
+   reversed from here; one that was used says why it cannot be. */
+function bkSupplierCredits(d) {
+  const rows = d.credits || [];
+  if (!rows.length) return '';
+  const canReverse = BK_WRITE_ROLES.includes(state.user?.role);
+  const status = c => c.reversed ? 'Reversed'
+    : c.bill_number ? `Against bill ${esc(c.bill_number)}`
+    : (c.applied_to || []).length ? `Used against bill ${esc(c.applied_to.join(', '))}`
+    : 'Not used yet';
+  return `<div class="w-sub">Supplier credits</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th><th class="num">Unused</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
+    rows.map(c => `<tr><td><span class="code-mono">${esc(c.note_number)}</span>${c.reason ? `<div class="muted">${esc(c.reason)}</div>` : ''}</td><td>${esc(c.note_date || '-')}</td>` +
+      `<td class="num">${esc(bkRs(c.total_paise))}</td><td class="num">${esc(bkRs(c.unused_paise || 0))}</td><td>${status(c)}</td><td>${canReverse && c.can_reverse
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-reverse-credit data-id="${Number(c.id)}" data-ref="${esc(c.note_number)}">Reverse</button>`
+        : (!c.reversed && c.blocked_reason ? `<span class="muted">${esc(c.blocked_reason)}</span>` : '')}</td></tr>`).join('') +
+    '</tbody></table></div>';
+}
+
+function bkProposeCreditReversal(id, reason) {
+  return api('/api/universal/proposals', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'finance_reverse_vendor_credit',
+      evidence: 'Reverse a supplier credit from the supplier page',
+      data: {vendor_credit_id: Number(id), reason},
+    }),
+  });
+}
+
 function bkProposeAdvanceUndo(id, kind, reason) {
   return api('/api/universal/proposals', {
     method: 'POST',
@@ -607,6 +636,7 @@ function bkPartyView() {
     ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
       (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Due</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
       bkSupplierAdvances(d) +
+      bkSupplierCredits(d) +
       '</div></section>' +
       `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
     : '';
@@ -708,6 +738,26 @@ switchView = function (view) {
 };
 
 document.addEventListener('click', e => {
+  const reverseCredit = e.target.closest('[data-bk-reverse-credit]');
+  if (reverseCredit) {
+    const ref = reverseCredit.dataset.ref || 'this credit';
+    askText(`Why reverse supplier credit ${ref}? A reversal is drafted for approval. Once it is approved, the supplier is owed this amount again; the credit and its reversal stay in the ledger history.`, '', 'Draft reversal')
+      .then(async reason => {
+        const text = String(reason || '').trim();
+        if (!text) return;
+        if (text.length < 5) { notify('Give a short reason (at least 5 characters).', true); return; }
+        reverseCredit.disabled = true;
+        try {
+          const res = await bkProposeCreditReversal(reverseCredit.dataset.id, text);
+          notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
+          if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Credit reversal ready');
+        } catch (err) {
+          notify(err.message, true);
+          reverseCredit.disabled = false;
+        }
+      });
+    return;
+  }
   const undoAdvance = e.target.closest('[data-bk-undo-advance]');
   if (undoAdvance) {
     const ref = undoAdvance.dataset.ref || 'this advance';

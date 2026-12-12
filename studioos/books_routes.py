@@ -371,6 +371,32 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                 unallocated.append({'id': cadv.id, 'kind': 'cash', 'reference': cadv.payment_reference,
                                     'payment_date': cadv.payment_date, 'amount_paise': cadv.amount_paise,
                                     'remaining_paise': cadv.amount_paise - used})
+        # Supplier credits (credit notes from the supplier). Without this list a credit that is not tied to a
+        # bill could not be found or reversed anywhere in the app.
+        from .direct_bills import vendor_credit_remaining
+        credits = []
+        for vc in db.scalars(select(FinanceVendorCredit).where(
+                FinanceVendorCredit.supplier_id == party_id, FinanceVendorCredit.journal_id.is_not(None)
+        ).order_by(FinanceVendorCredit.note_date.desc(), FinanceVendorCredit.id.desc()).limit(50)):
+            if allowed is not None and vc.project_id not in allowed:
+                continue
+            is_reversed = bool(db.scalar(select(_reversed(vc.journal_id))))
+            linked_bill = db.get(FinanceDirectBill, vc.bill_id) if vc.bill_id else None
+            applied_to = sorted(set(db.scalars(select(FinanceDirectBill.invoice_number).join(
+                FinanceDirectBillAllocation, FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id).where(
+                FinanceDirectBillAllocation.source_kind == 'vendor_credit',
+                FinanceDirectBillAllocation.source_id == vc.id)).all()))
+            blocked = ''
+            if is_reversed:
+                blocked = 'Already reversed.'
+            elif applied_to:
+                blocked = 'Used against bill ' + ', '.join(applied_to) + ', so it cannot be reversed.'
+            credits.append({'id': vc.id, 'note_number': vc.note_number, 'note_date': vc.note_date,
+                            'total_paise': vc.total_paise, 'reason': vc.reason,
+                            'bill_number': linked_bill.invoice_number if linked_bill else None,
+                            'applied_to': applied_to,
+                            'unused_paise': 0 if is_reversed or vc.bill_id else vendor_credit_remaining(db, vc.id),
+                            'reversed': is_reversed, 'can_reverse': not blocked, 'blocked_reason': blocked})
         orders = db.scalars(select(FinancePurchaseOrder).where(
             FinancePurchaseOrder.supplier_id == party_id,
             FinancePurchaseOrder.project_id.in_([project['id'] for project in projects]),
@@ -381,6 +407,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                                   'attachments': payment_receipts.get((record_kind, p.id), [])}
                                  for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
+                    'credits': credits,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
                     'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise} for p in reversed(orders)]})
