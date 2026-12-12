@@ -313,17 +313,23 @@ def _advance_policy(db:Session,entity_id:int):
     return policy,account
 
 
+def _reversal_exists(journal_col):
+    return select(FinanceReversal.id).where(FinanceReversal.original_journal_id==journal_col).exists()
+
+
 def advance_remaining(db:Session,advance_id:int,*,cash=False):
     from .db import FinanceDirectBillAllocation
     model = FinanceSupplierCashAdvance if cash else FinanceSupplierAdvance
     allocation = FinanceCashAdvanceAllocation if cash else FinanceAdvanceAllocation
     advance=db.get(model,advance_id)
     if not advance:return None
+    # An allocation whose journal was reversed no longer uses the advance; the money is free to apply again.
     used=db.scalar(select(func.coalesce(func.sum(allocation.amount_paise),0))
-        .where(allocation.advance_id==advance_id)) or 0
+        .where(allocation.advance_id==advance_id,~_reversal_exists(allocation.journal_id))) or 0
     direct_used=db.scalar(select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise),0))
         .where(FinanceDirectBillAllocation.source_kind==('cash_advance' if cash else 'advance'),
-               FinanceDirectBillAllocation.source_id==advance_id)) or 0
+               FinanceDirectBillAllocation.source_id==advance_id,
+               ~_reversal_exists(FinanceDirectBillAllocation.journal_id))) or 0
     return advance.amount_paise-int(used)-int(direct_used)
 
 
@@ -656,7 +662,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import validate as rb_validate
         return rb_validate(db, typ, d, actor)
-    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill'):
+    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import validate
         return validate(db, typ, d, actor)
     if typ == 'finance_expense_category':
@@ -1035,7 +1041,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import preview as rb_preview
         return rb_preview(db, typ, d, actor)
-    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill'):
+    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import preview as direct_bill_preview
         return direct_bill_preview(db, typ, d, actor)
     if typ == 'finance_expense_category':
@@ -1175,7 +1181,7 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import apply as rb_apply
         return rb_apply(db, item, actor)
-    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill'):
+    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import apply
         return apply(db, item, actor)
     if typ == 'finance_expense_category':
