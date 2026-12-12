@@ -92,7 +92,7 @@ function dpPaintActions(root, ctx) {
   const pay = Number(h.owed_paise) > 0
     ? `<details class="dp-pay"><summary>Record a payment</summary>` +
       `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required value="${(Number(h.owed_paise) / 100).toFixed(2)}" placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
-      (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00" data-dp-tds></label>`) +
+      (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
       `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
       `<label class="g-field"><span>${isBill ? 'Reference (UTR or cheque no.)' : 'Reference'}</span><input class="form-input" name="reference" maxlength="120" required></label>` +
@@ -267,7 +267,7 @@ function dpTdsChanged(form, owedPaise) {
 }
 
 document.addEventListener('input', e => {
-  const tds = e.target.closest('[data-dp-tds]');
+  const tds = e.target.closest('[data-dp-pay] input[name="tds"]');
   const root = tds && tds.closest('#dpSheet');
   if (!root || !root.dpCtx) return;
   dpTdsChanged(tds.form, root.dpCtx.history.owed_paise);

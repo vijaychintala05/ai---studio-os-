@@ -14,8 +14,8 @@ dpPaintActions(root, {kind: 'bill', id: 4, history: {owed_paise: 50000, settled_
 console.log(JSON.stringify({invoice, bill: box.innerHTML}));
 """)
     assert 'name="amount" inputmode="decimal" required value="12345.50"' in got['invoice']
-    assert 'data-dp-tds' in got['invoice']
-    assert 'value="500.00"' in got['bill'] and 'data-dp-tds' not in got['bill']
+    assert 'name="tds"' in got['invoice']
+    assert 'value="500.00"' in got['bill'] and 'name="tds"' not in got['bill']
 
 
 @needs_node
