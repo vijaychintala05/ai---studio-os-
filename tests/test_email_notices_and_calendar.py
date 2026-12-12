@@ -280,3 +280,59 @@ def test_long_lines_are_folded_and_text_is_escaped():
     joined = folded.replace('\r\n ', '')
     assert '\\;' in joined and '\\,' in joined and '\\\\' in joined
     assert line  # the raw text above would break a calendar reader; the escaped one does not
+
+
+def test_each_email_also_comes_as_a_card_that_loads_nothing_from_outside(monkeypatch):
+    monkeypatch.setenv('STUDIOOS_APP_URL', 'https://app.example.test')
+    mail = improve_core.FakeSender()
+    with SessionLocal() as db:
+        u = person(db, 'fictional_card', email='card@example.test')
+        notifications.send(db, [u.id], kind='t1', urgency='urgent', title='You have overdue tasks <b>now</b>',
+                           body='Fix shutter; Check <script>alert(1)</script> grout', link='/#tasks', at=ist(11))
+        db.commit()
+        email_notices.deliver_due(db, mail=mail, at=ist(11, 5))
+    html = mail.sent[0]['html']
+    assert html.startswith('<!DOCTYPE html>') and 'Urgent' in html and 'Open in StudioOS' in html
+    assert '<script>' not in html and '&lt;script&gt;' in html and '<b>now</b>' not in html
+    assert 'href="https://app.example.test/#tasks"' in html
+    assert 'src=' not in html and 'url(' not in html and '<link' not in html and '<img' not in html
+    assert html.count('href=') == 1   # the one button, nothing else to click
+    assert '- Fix shutter' in mail.sent[0]['text']   # the plain-text version lists the same items
+
+
+def test_a_site_engineer_sees_the_safe_tasks_and_only_the_money_ones_are_hidden():
+    mail = improve_core.FakeSender()
+    body = 'Check waterproofing; Pay tile vendor Rs 45,000 advance; Fix shutter; A; B and 3 more'
+    with SessionLocal() as db:
+        site = person(db, 'fictional_site2', role='site_engineer', email='site2@example.test')
+        books = person(db, 'fictional_books2', role='accounts', email='books2@example.test')
+        notifications.send(db, [site.id, books.id], kind='t1', urgency='needs_action', title='You have tasks due today',
+                           body=body, at=ist(11))
+        db.commit()
+        email_notices.deliver_due(db, mail=mail, at=ist(11, 5))
+    got = {m['to']: m for m in mail.sent}
+    site_mail, books_mail = got['site2@example.test'], got['books2@example.test']
+    for part in ('text', 'html'):
+        assert 'Check waterproofing' in site_mail[part] and 'Fix shutter' in site_mail[part]
+        assert '45,000' not in site_mail[part] and 'tile vendor' not in site_mail[part]
+        assert 'and 4 more in StudioOS' in site_mail[part]          # 1 hidden + 3 only counted
+        assert 'Rs 45,000' in books_mail[part] and 'and 3 more in StudioOS' in books_mail[part]
+    assert 'Needs your action' in site_mail['html']
+
+
+def test_the_card_has_no_button_without_a_safe_app_address(monkeypatch):
+    monkeypatch.delenv('STUDIOOS_APP_URL', raising=False)
+    mail = improve_core.FakeSender()
+    with SessionLocal() as db:
+        u = person(db, 'fictional_nobutton', email='nobutton@example.test')
+        notifications.send(db, [u.id], kind='t1', urgency='normal', title='A draft is ready', at=ist(11))
+        db.commit()
+        email_notices.deliver_due(db, mail=improve_core.FakeSender(), at=ist(11, 5))
+        email_notices.set_mode(db, u, 'all')
+        db.commit()
+    with SessionLocal() as db:
+        notifications.send(db, [u.id], kind='t2', urgency='normal', title='Another draft', at=ist(11))
+        db.commit()
+        email_notices.deliver_due(db, mail=mail, at=ist(11, 6))
+    html = mail.sent[-1]['html']
+    assert 'href=' not in html and 'Open StudioOS to see it.' in html and 'For your information' in html
