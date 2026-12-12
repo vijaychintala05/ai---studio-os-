@@ -119,8 +119,6 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- ready: Package 2 (Sales) ----------------------------------------------------------------------------------
     (r'^GET /api/sales/(summary|options)$', READY, 'sales_summary'),
     (r'^GET /api/sales/quotes$', READY, 'sales_quotes_list'),
-    # Payments received across all clients: a list to read on the Receipts screen, so chat links to it.
-    (r'^GET /api/sales/payments-received$', LINK, 'sales'),
     (r'^GET /api/sales/unbilled-expenses$', LINK, 'sales'),
     (r'^GET /api/sales/clients/\{client_id\}/statement$', READY, 'open_client_statement'),
     (r'^POST /api/sales/quotes(/\{quote_id\}/accept)?$', READY, 'draft_sales_quote'),
