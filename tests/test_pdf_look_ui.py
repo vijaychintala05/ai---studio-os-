@@ -122,3 +122,75 @@ def test_details_sheet_keeps_keyboard_and_screen_reader_users_inside():
     assert "e.key !== 'Tab'" in js and 'e.shiftKey' in js                  # focus trap
     assert 'role="status" aria-live="polite" data-dp-status' in js         # spoken summary on load and on toggle
     assert 'role="switch"' in js and 'aria-modal="true"' in js
+
+
+@needs_node
+def test_details_sheet_offers_to_reverse_each_payment_and_credit():
+    """The server can reverse receipts, client credit notes, bill payments and supplier credits; the sheet now offers it."""
+    got = run(['docpreview.js'], r"""
+const row = (kind, extra = {}) => ({id: 9, kind, reference: 'R-9', date: '2026-01-02', amount_paise: 1000, reversed: false, ...extra});
+const rows = kind => dpRows({rows: [row('payment'), row('tds'), row('credit'), row('advance'), row('payment', {id: 10, reversed: true})], reversed_count: 1}, kind);
+const invoice = rows('invoice'), bill = rows('bill');
+state.user.role = 'viewer';
+const viewer = rows('invoice');
+console.log(JSON.stringify({invoice, bill, viewer}));
+""")
+    for page in (got['invoice'], got['bill']):
+        assert page.count('data-dp-undo=') == 2                         # the payment and the credit; not TDS, advance or a reversed row
+        assert 'data-dp-undo="payment" data-id="9"' in page and 'data-dp-undo="credit" data-id="9"' in page
+        assert 'data-id="10"' not in page
+    assert 'data-dp-undo' not in got['viewer']
+
+
+@needs_node
+def test_reversing_from_the_details_sheet_sends_the_right_request_for_approval():
+    got = run(['docpreview.js'], r"""
+replies['/api/universal/proposals'] = {ticket_id: 21};
+replies.reason = '  Entered twice by mistake  ';
+globalThis.dpClose = () => {};
+const btn = {disabled: false};
+(async () => {
+  for (const [kind, key] of [['invoice', 'payment'], ['invoice', 'credit'], ['bill', 'payment'], ['bill', 'credit']]) {
+    const u = DP_UNDO[kind][key];
+    await dpAskReversal(btn, 'Why?', u.kind, {[u.key]: 9}, 'test', 'Reversal');
+  }
+  await dpAskReversal(btn, 'Why?', 'finance_reverse_direct_bill', {bill_id: 4}, 'test', 'Bill reversal');
+  replies.reason = '';
+  await dpAskReversal(btn, 'Why?', 'sales_reverse_receipt', {receipt_id: 9}, 'test', 'Reversal');
+  console.log(JSON.stringify({sent: calls.filter(c => c[0] === '/api/universal/proposals').map(c => c[2]),
+                              notes: calls.filter(c => c[0] === 'notify').map(c => c[1])}));
+})();
+""")
+    sent = got['sent']
+    assert [(s['kind'], s['data']) for s in sent] == [
+        ('sales_reverse_receipt', {'receipt_id': 9, 'reason': 'Entered twice by mistake'}),
+        ('sales_reverse_credit_note', {'credit_note_id': 9, 'reason': 'Entered twice by mistake'}),
+        ('finance_reverse_direct_bill_payment', {'payment_id': 9, 'reason': 'Entered twice by mistake'}),
+        ('finance_reverse_vendor_credit', {'vendor_credit_id': 9, 'reason': 'Entered twice by mistake'}),
+        ('finance_reverse_direct_bill', {'bill_id': 4, 'reason': 'Entered twice by mistake'}),
+    ]                                                                   # an empty reason sends nothing
+    assert 'Bill reversal #21 sent for approval.' in got['notes']
+
+
+@needs_node
+def test_details_sheet_shows_history_always_and_offers_bill_reversal_only_when_nothing_is_settled():
+    got = run(['docpreview.js'], r"""
+const slot = () => ({innerHTML: '', textContent: '', href: ''});
+const make = () => { const s = {'[data-dp-body]': slot(), '[data-dp-status]': slot(), '[data-dp-pdf]': slot(), '[data-dp-actions]': slot()};
+                     return {s, querySelector: q => s[q]}; };
+const hist = (settled, rows = []) => ({rows, reversed_count: 0, total_paise: 5000, settled_paise: settled, owed_paise: 5000 - settled,
+                                      part_payment_count: 0, payment_count: rows.length, accounts: [], share: {}});
+const paid = [{id: 3, kind: 'payment', reference: 'UTR-3', amount_paise: 2000, reversed: false}];
+const adv = [{id: 4, kind: 'advance', reference: 'advance #1', amount_paise: 2000, reversed: false}];
+const out = {};
+for (const [name, kind, h] of [['billOpen', 'bill', hist(0)], ['billPaid', 'bill', hist(2000, paid)], ['invAdvance', 'invoice', hist(2000, adv)]]) {
+  const r = make(); const ctx = {kind, id: 4, showPayments: false, history: h};
+  dpPaint(r, ctx); dpPaintActions(r, ctx);
+  out[name] = {body: r.s['[data-dp-body]'].innerHTML, actions: r.s['[data-dp-actions]'].innerHTML};
+}
+console.log(JSON.stringify(out));
+""")
+    assert 'Reverse bill' in got['billOpen']['actions']
+    assert 'Reverse bill' not in got['billPaid']['actions'] and 'first reverse the payments' in got['billPaid']['actions']
+    assert 'UTR-3' in got['billPaid']['body']                           # the list shows even with the PDF switch off
+    assert 'no reverse button yet' in got['invAdvance']['actions']
