@@ -109,6 +109,24 @@ def start_check_flags(db, data, existing=None):
 
 
 def review_flags(db,kind,data,exclude_id=None):
+    return _kind_flags(db,kind,data,exclude_id)+finished_project_flags(db,kind,data)
+
+
+def finished_project_flags(db,kind,data):
+    """Projects and Cash (BOOKS_PROJECTS_GAPS): a new cost or payment on a finished project gets a warning. It does not
+    block; the reviewer checks that the money belongs to that project. Uses the one list of finished stages."""
+    from .project_budget import is_closed_stage
+    if not isinstance(data,dict) or 'reverse' in kind or not (kind.startswith('finance_') or kind in ('record_cost','update_cost')):
+        return []
+    ids={data.get('project_id')}|{line.get('project_id') for line in data.get('lines') or [] if isinstance(line,dict)}
+    projects=[db.get(Project,i) for i in ids if type(i) is int]
+    if isinstance(data.get('project'),str) and data['project'].strip():
+        projects+=db.scalars(select(Project).where(Project.name==data['project'].strip(),Project.deleted_at.is_(None))).all()
+    return [f'This project is finished ({p.name}: {p.stage}). Check this cost belongs to it.'
+            for p in dict.fromkeys(projects) if p is not None and not p.deleted_at and is_closed_stage(p.stage)]
+
+
+def _kind_flags(db,kind,data,exclude_id=None):
     if kind == 'finance_expense':
         from .expense_entry import warnings
         return warnings(db, data)

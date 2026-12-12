@@ -187,11 +187,12 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
     }
 
 
-def cash_flow_statement(db: Session, entity_id: int, *, date_from: str | None = None,
+def cash_flow_statement(db: Session, entity_id: int, *, project_id: int | None = None, date_from: str | None = None,
                         date_to: str | None = None) -> dict:
+    """Cash in and out of the company's bank and cash accounts; with a project, only the lines tagged to it."""
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
-    rows = _posted_lines(db, entity_id, date_from=date_from, date_to=date_to)
+    rows = _posted_lines(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
     by_event = defaultdict(int)
     inflow = outflow = 0
     for r in rows:
@@ -204,7 +205,7 @@ def cash_flow_statement(db: Session, entity_id: int, *, date_from: str | None = 
             outflow += r.amount_paise
             by_event[r.source_event] -= r.amount_paise
     return {
-        'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
+        'entity_id': entity_id, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to,
         'inflow_paise': inflow, 'outflow_paise': outflow,
         'net_cash_change_paise': inflow - outflow,
         'by_event': [{'event_type': k, 'net_paise': v} for k, v in sorted(by_event.items())],
@@ -396,6 +397,7 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
 
     from .operating_totals import amounts, portfolio_totals
     from .project_budget import budget_position, effective_budget_paise
+    from .project_cash import project_cash
 
     # Same readers as the project page and Budget screen (BOOKS_PROJECTS_GAPS B2, G5).
     budget = effective_budget_paise(proj)
@@ -426,6 +428,7 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         'po_remaining_paise': sum(p['remaining_paise'] for p in po_rows),
         'purchase_orders': po_rows,
         'pnl': pnl,
+        'cash': project_cash(db, proj),
     }
 
 

@@ -81,6 +81,26 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
     items.append({'key': 'recurring_due', 'label': 'Recurring entries due this month', 'status': 'attention' if due_templates else 'ok',
                   'detail': f'{due_templates} template(s) due; each makes a draft for approval.' if due_templates else 'None due.', 'view': 'books'})
 
+    # Projects and Cash (BOOKS_PROJECTS_GAPS): spending with no project, and loose cash left on a project.
+    from .db import Project
+    from .project_cash import loose_cash, project_cash, spending_without_project
+
+    untagged = spending_without_project(db, entity_id, date_to=end)
+    items.append({'key': 'spending_without_project', 'label': 'Bank and cash spending with no project',
+                  'status': 'attention' if untagged['count'] else 'ok',
+                  'detail': (f"{untagged['count']} payment line(s), {_rs(untagged['total_paise'])}. Office costs can stay without a "
+                             'project; check the rest.') if untagged['count'] else 'Every bank and cash expense names a project.',
+                  'view': 'ledger'})
+    loose = []
+    for project in db.scalars(select(Project).where(Project.company_id == entity_id, Project.deleted_at.is_(None))
+                              .order_by(Project.name)):
+        lines = loose_cash(project_cash(db, project))
+        if lines:
+            loose.append(f"{project.name}: {'; '.join(lines)}")
+    items.append({'key': 'project_loose_cash', 'label': 'Loose cash on projects', 'status': 'attention' if loose else 'ok',
+                  'detail': ' | '.join(loose[:5]) + (f' | and {len(loose) - 5} more' if len(loose) > 5 else '') if loose
+                  else 'No unsettled advances or unpaid staff claims on any project.', 'view': 'projects'})
+
     tb = trial_balance(db, entity_id)
     balanced = tb['total_debit_paise'] == tb['total_credit_paise']
     items.append({'key': 'books_balance', 'label': 'Debits equal credits', 'status': 'ok' if balanced else 'attention',

@@ -74,7 +74,7 @@ function rpReportFilters(tab) {
   } else if (tab === 'bs' || tab === 'ar' || tab === 'ap') {
     if (dateTo) query.set('as_of', dateTo);
   } else {
-    if (tab === 'pnl' && projectId) query.set('project_id', projectId);
+    if ((tab === 'pnl' || tab === 'cf') && projectId) query.set('project_id', projectId);
     if (dateFrom) query.set('date_from', dateFrom);
     if (dateTo) query.set('date_to', dateTo);
   }
@@ -387,7 +387,7 @@ function rpReportsView() {
         .map(([k, l]) => `<button type="button" class="btn btn-secondary btn-sm" data-rp-preset="${k}">${esc(l)}</button>`).join(' ') + `</div>`
     : '';
   const filters = `<label class="g-field"><span>Company</span><select id="rpCompany" class="form-input">${compOpts}</select></label>` +
-    (tab === 'pnl' ? `<label class="g-field"><span>Project</span><select id="rpProject" class="form-input">${projOpts}</select></label>` : '') +
+    (tab === 'pnl' || tab === 'cf' ? `<label class="g-field"><span>Project</span><select id="rpProject" class="form-input">${projOpts}</select></label>` : '') +
     (needsFrom ? `<label class="g-field"><span>From date</span><input type="date" id="rpFrom" class="form-input" max="9999-12-31" value="${esc(state.rp.dateFrom)}"></label>` : '') +
     (needsTo ? `<label class="g-field"><span>${['bs', 'ar', 'ap'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input" max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
