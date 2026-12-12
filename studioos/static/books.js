@@ -117,6 +117,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="paid"${off}>Payments made</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
     `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
     `<span class="money-action-sep" aria-hidden="true"></span>` +
@@ -592,6 +593,48 @@ function bkFilterAllBills(root) {
     if (ok) shown += 1;
   });
   const none = root.querySelector('#bkBillsNone');
+  if (none) none.hidden = shown > 0;
+}
+
+/* Every payment made to a supplier, like Zoho's Payments Made list. Until now a payment could only be found on its
+   supplier's page. Search by supplier, bill number or reference; reversing stays on the supplier's page. */
+function bkPaymentsMadeHtml(d) {
+  const rows = d?.payments || [];
+  if (!rows.length) return '<p class="muted">No payments to suppliers posted yet.</p>';
+  const search = `<label class="form-label" for="bkPaidSearch">Search supplier, bill number or reference</label>` +
+    `<input type="search" id="bkPaidSearch" class="form-input" data-bk-paid-search autocomplete="off">`;
+  const body = rows.map(p => {
+    const kind = encodeURIComponent(p.pdf_kind || '');
+    const links = p.pdf_kind
+      ? `<div class="money-row-actions"><a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(p.id)}/pdf?kind=${kind}" target="_blank" rel="noopener">Voucher PDF</a>` +
+        `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(p.id)}/remittance.pdf?kind=${kind}" target="_blank" rel="noopener">Remittance advice</a></div>`
+      : '';
+    const find = `${p.supplier_name} ${p.bill_number} ${p.reference || ''}`.toLowerCase();
+    const who = p.supplier_id
+      ? `<button type="button" class="link-btn" data-sense-open-party="${Number(p.supplier_id)}">${esc(p.supplier_name || 'Supplier')}</button>`
+      : esc(p.supplier_name || 'Supplier');
+    const ref = p.reference ? ` · Ref <span class="code-mono">${esc(p.reference)}</span>` : '';
+    const matched = p.matched ? ` ${pill('Matched to bank', 'good')}` : '';
+    return `<tr data-bk-paid-row data-find="${esc(find)}"><td>${esc(p.payment_date || '')}</td>` +
+      `<td>${who}<div class="muted">Bill <span class="code-mono">${esc(p.bill_number)}</span>${ref}</div></td>` +
+      `<td>${esc(p.paid_through)}${matched}</td><td class="num">${esc(bkRs(p.amount_paise))}</td><td>${links}</td></tr>`;
+  }).join('');
+  return `<p>Total paid: <strong>${esc(bkRs(d.total_paise))}</strong> across ${rows.length} payments.</p>` + search +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
+    `<p class="muted" id="bkPaidNone" hidden>No payments match.</p>` +
+    `<p class="muted">To reverse a payment, open the supplier and use Reverse payment there.</p>`;
+}
+
+function bkFilterPaymentsMade(root) {
+  if (!root) return;
+  const words = (root.querySelector('[data-bk-paid-search]')?.value || '').trim().toLowerCase();
+  let shown = 0;
+  root.querySelectorAll('[data-bk-paid-row]').forEach(tr => {
+    const ok = !words || tr.dataset.find.includes(words);
+    tr.hidden = !ok;
+    if (ok) shown += 1;
+  });
+  const none = root.querySelector('#bkPaidNone');
   if (none) none.hidden = shown > 0;
 }
 
@@ -1120,6 +1163,7 @@ document.addEventListener('click', e => {
 
 document.addEventListener('input', e => {
   if (e.target.matches?.('[data-bk-bills-search]')) { bkFilterAllBills(e.target.parentElement); return; }
+  if (e.target.matches?.('[data-bk-paid-search]')) { bkFilterPaymentsMade(e.target.parentElement); return; }
   const jrForm = e.target.closest('#bkJournalForm');
   if (jrForm && e.target.name === 'jr_amount') { bkUpdateJournalBalance(jrForm); return; }
   const payForm = e.target.closest('#bkPaySelectedForm');

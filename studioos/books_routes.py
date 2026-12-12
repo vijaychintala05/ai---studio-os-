@@ -603,6 +603,30 @@ def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depend
     return {'today': today.isoformat(), 'bills': out[:500], 'counts': counts, 'total': len(out)}
 
 
+@router.get('/payments-made')
+def payments_made(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every posted payment to a supplier, newest first, like Zoho's Payments Made list. Until now a payment could
+    only be found on its supplier's own page. Reversed payments are left out, as on the supplier page."""
+    today = _today()
+    rows = bill_rows(db, today, allowed_projects=visible_project_ids(db, user))
+    bills = {(bool(r.get('direct_bill')), r['id']): r for r in rows}
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_({r['supplier_id'] for r in rows} or {-1})))}
+    out = []
+    for p, company, matched in supplier_payment_rows(db, rows, limit=500, truncate=True):
+        direct = isinstance(p, FinanceDirectBillPayment)
+        cash = isinstance(p, FinanceSupplierCashPayment)
+        record_kind = ('supplier_cash_payment' if cash else 'direct_bill_payment' if direct else 'supplier_payment')
+        bill = bills.get((direct, p.bill_id), {})
+        out.append({'id': p.id, 'bill_id': p.bill_id, 'bill_number': bill.get('invoice_number', ''),
+                    'direct': direct, 'supplier_id': bill.get('supplier_id'),
+                    'supplier_name': names.get(bill.get('supplier_id'), ''), 'company': company,
+                    'amount_paise': p.amount_paise, 'reference': p.payment_reference,
+                    'payment_date': p.payment_date,
+                    'paid_through': 'Cash' if cash or (direct and not p.bank_id) else 'Bank',
+                    'matched': bool(matched) and not cash, 'pdf_kind': PAYMENT_PDF_KIND[record_kind]})
+    return {'today': today.isoformat(), 'payments': out, 'total_paise': sum(x['amount_paise'] for x in out)}
+
+
 @router.post('/pay-selected')
 def pay_selected_bills(v: PaySelectedIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-2: Create one multi-item approval ticket to pay selected supplier bills from one bank or cash source."""

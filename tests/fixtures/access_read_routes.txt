@@ -19,6 +19,7 @@
 /api/books/bill-options
 /api/books/bills-due
 /api/books/bills-list
+/api/books/payments-made
 /api/books/bills/{bill_id}/copy-template
 /api/books/bills/{bill_id}/payment-history
 /api/books/bills/{bill_id}/pdf
