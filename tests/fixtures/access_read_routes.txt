@@ -22,6 +22,7 @@
 /api/books/bills/{bill_id}/payment-history
 /api/books/bills/{bill_id}/pdf
 /api/books/home
+/api/books/expenses
 /api/books/journal-options
 /api/books/month-end
 /api/books/parties/{party_id}
