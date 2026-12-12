@@ -554,6 +554,39 @@ def bills_due(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(
             'due_later': due_later, 'paying_accounts': paying}
 
 
+@router.get('/bills-list')
+def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every posted supplier bill, paid or not, newest first, with a plain status, like Zoho's Bills list.
+    Bills due only shows what is still owed; this is where a paid or reversed bill can be found again."""
+    today = _today()
+    rows = bill_rows(db, today, allowed_projects=visible_project_ids(db, user))
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_({r['supplier_id'] for r in rows} or {-1})))}
+    companies = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    out = []
+    for r in rows:
+        if r['reversed']:
+            status = 'Reversed'
+        elif r['owed_paise'] <= 0:
+            status = 'Paid'
+        elif r['days_overdue'] > 0:
+            status = 'Overdue'
+        elif r['owed_paise'] < r['amount_paise']:
+            status = 'Partly paid'
+        else:
+            status = 'Open'
+        out.append({'kind': 'direct_bill' if r.get('direct_bill') else 'po_bill', 'id': r['id'],
+                    'supplier_id': r['supplier_id'], 'supplier_name': names.get(r['supplier_id'], ''),
+                    'company': companies.get(r['entity_id'], ''), 'invoice_number': r['invoice_number'],
+                    'bill_date': r.get('bill_date'), 'due_date': r.get('due_date'),
+                    'amount_paise': r['amount_paise'], 'owed_paise': r['owed_paise'],
+                    'days_overdue': r['days_overdue'], 'status': status})
+    out.sort(key=lambda x: (x['bill_date'] or '', x['id']), reverse=True)
+    counts = {}
+    for x in out:
+        counts[x['status']] = counts.get(x['status'], 0) + 1
+    return {'today': today.isoformat(), 'bills': out[:500], 'counts': counts, 'total': len(out)}
+
+
 @router.post('/pay-selected')
 def pay_selected_bills(v: PaySelectedIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-2: Create one multi-item approval ticket to pay selected supplier bills from one bank or cash source."""
