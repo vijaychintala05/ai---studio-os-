@@ -385,12 +385,20 @@ def test_salary_on_the_profile_gives_the_hourly_cost_and_only_the_owner_sees_it(
     assert person['salary'] == {'monthly_salary_paise': 20_800_000, 'monthly_hours': 208,
                                 'hourly_cost_paise': 100_000, 'effective_from': '2020-01-01'}
 
+    from .test_v018_time_app import propose as time_propose
+    manual = time_propose(team['manager'], 'rate_set', {'user_id': team['site_id'], 'rate_paise_per_hour': 5_000,
+                                                        'effective_from': '2022-01-01'})
+    assert manual.status_code == 400 and 'salary' in manual.text          # pay history is the one source of the rate
     time_save(admin, admin, 'time_setting', {'key': 'work_monthly_hours', 'value': 160})   # the owner can change it
     r = _salary(admin, admin, team['site_id'], 16_000_000, start='2021-01-01')
     ok(admin, r.json()['ticket_id'])
     rates = {x['effective_from']: x['rate_paise_per_hour'] for x in admin.get('/api/time/rates').json()
              if x['user_id'] == team['site_id']}
-    assert rates == {'2020-01-01': 100_000, '2021-01-01': 100_000}
+    assert rates == {'2020-01-01': 100_000, '2021-01-01': 100_000}          # a raise adds a row; history stays
+    with SessionLocal() as db:
+        from studioos.time_models import StaffSalary
+        assert [r.monthly_salary_paise for r in db.scalars(select(StaffSalary).where(
+            StaffSalary.user_id == team['site_id']).order_by(StaffSalary.effective_from))] == [20_800_000, 16_000_000]
 
 
 def test_salary_screen_and_settings_offer_the_salary(admin):

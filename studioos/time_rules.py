@@ -258,6 +258,9 @@ def _validate_rate_set(db, item, d):
     _need_roles(_actor(db, item), MANAGE_ROLES)
     if not db.get(User, _int(d, 'user_id')):
         raise ValueError('That person does not exist')
+    if db.scalar(select(func.count()).select_from(StaffSalary).where(StaffSalary.user_id == d['user_id'])):
+        # One source: once a person has a pay history, their hourly cost comes only from it.
+        raise ValueError("This person's hourly cost comes from their salary. Ask the owner to add a new salary instead")
     core.validate_rate(d.get('rate_paise_per_hour'), d.get('effective_from'))
     if db.scalar(select(func.count()).select_from(CostRate).where(CostRate.user_id == d['user_id'],
                                                                   CostRate.effective_from == d['effective_from'])):
