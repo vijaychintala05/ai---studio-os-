@@ -140,7 +140,6 @@ def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
 @router.get('/summary')
 def sales_summary(entity_id: int, include_details: bool = False, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     from .db import ApprovalTicket, ApprovalTicketItem
-    from .sales_receipts import advance_remaining
 
     if db.get(AccountingEntity, entity_id) is None:
         raise HTTPException(404, 'Company not found.')
@@ -159,9 +158,16 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
         SalesAdvance.journal_id.is_not(None), ~select(FinanceReversal.id).where(
             FinanceReversal.original_journal_id == SalesAdvance.journal_id).exists())).all()
 
+    # What each retainer has already been applied to, in one query for all of them (same rule as advance_remaining).
+    from .db import SalesAdvanceAllocation
+    from .sales_receipts import _reversed_subq
+    used = dict(db.execute(select(SalesAdvanceAllocation.advance_id, func.sum(SalesAdvanceAllocation.amount_paise))
+                           .where(SalesAdvanceAllocation.advance_id.in_([a.id for a in advances] or [-1]),
+                                  ~_reversed_subq(SalesAdvanceAllocation.journal_id))
+                           .group_by(SalesAdvanceAllocation.advance_id)).all())
     base = {
         'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-        'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances),
+        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0)) for a in advances),
     }
     if not include_details:
         return base
@@ -186,22 +192,26 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     } for cn in cn_rows]
 
     pending_drafts = []
-    for ticket, item in db.execute(
-        select(ApprovalTicket, ApprovalTicketItem)
-        .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
-        .where(
-            ApprovalTicketItem.status == 'pending',
-            ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')),
-        )
-        .order_by(ApprovalTicket.id.desc())
-        .limit(30)
-    ).all():
-        d = item.after_data or {}
-        if d.get('entity_id') == entity_id:
-            pending_drafts.append({
-                'ticket_id': ticket.id, 'kind': item.item_type,
-                'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
-            })
+    # The company is inside each draft's data, so drafts are read newest first until 30 for this company are found.
+    # Before, only the newest 30 drafts of every company were read, so a busy second company hid this one's drafts.
+    drafts_q = (select(ApprovalTicket, ApprovalTicketItem)
+                .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
+                .where(ApprovalTicketItem.status == 'pending',
+                       ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')))
+                .order_by(ApprovalTicket.id.desc(), ApprovalTicketItem.id.desc()))
+    offset = 0
+    while len(pending_drafts) < 30:
+        page = db.execute(drafts_q.offset(offset).limit(200)).all()
+        for ticket, item in page:
+            d = item.after_data or {}
+            if d.get('entity_id') == entity_id and len(pending_drafts) < 30:
+                pending_drafts.append({
+                    'ticket_id': ticket.id, 'kind': item.item_type,
+                    'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
+                })
+        if len(page) < 200:
+            break
+        offset += 200
 
     return {
         **base,
@@ -251,8 +261,15 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
     if entity_id is not None:
         stmt = stmt.where(SalesQuote.entity_id == entity_id)
     quotes = db.scalars(stmt).all()
-    acc_map = {a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance)).all()}
     quote_ids = [q.id for q in quotes]
+    # Acceptances and lines are read for the listed quotes in a few queries, not one per quote, so the Sales
+    # screen stays quick as quotes pile up (and another company's acceptances are never read).
+    acc_map, lines_map = {}, {}
+    for start in range(0, len(quote_ids), 900):
+        chunk = quote_ids[start:start + 900]
+        acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
+        for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
+            lines_map.setdefault(line.quote_id, []).append(line)
     inv_map = {}
     if quote_ids:
         rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
@@ -261,7 +278,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
                 inv_map[inv.quote_id] = inv
     out = []
     for q in quotes:
-        lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
+        lines = lines_map.get(q.id, [])
         acc = acc_map.get(q.id)
         linked_inv = inv_map.get(q.id)
         out.append({
@@ -334,8 +351,9 @@ class InvoiceIn(BaseModel):
     expense_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
-def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dict:
-    lines = db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id).order_by(SalesInvoiceLine.id)).all()
+def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int], lines=None) -> dict:
+    if lines is None:
+        lines = db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id).order_by(SalesInvoiceLine.id)).all()
     ent = db.get(AccountingEntity, inv.entity_id)
     client = db.get(Party, inv.client_id)
     return {
@@ -359,19 +377,32 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dic
 
 @router.get('/invoices')
 def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
-    """M3-1: List posted client sales invoices."""
-    from .sales_receipts import invoice_outstanding
+    """M3-1: List posted client sales invoices. What is owed, the lines, companies and clients are read in a few
+    queries for the whole list, not several per invoice, so the Sales screen stays quick as invoices pile up."""
+    from collections import defaultdict
+    from .sales_receipts import _invoice_owed_expr
 
-    stmt = (select(SalesInvoice).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
+    stmt = (select(SalesInvoice, _invoice_owed_expr()).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
             .where(GLJournal.status == 'posted').order_by(SalesInvoice.id.desc()))
     allowed = visible_project_ids(db, user)
     if allowed is not None:
         stmt = stmt.where(SalesInvoice.project_id.in_(allowed))
     if entity_id is not None:
         stmt = stmt.where(SalesInvoice.entity_id == entity_id)
+    rows = db.execute(stmt).all()
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
-    return {'invoices': [{**_invoice_dict(db, inv, rev_ids), 'owed_paise': invoice_outstanding(db, inv.id)}
-                         for inv in db.scalars(stmt).all()]}
+    lines = defaultdict(list)
+    ids = [inv.id for inv, _ in rows]
+    for start in range(0, len(ids), 900):
+        for line in db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id.in_(ids[start:start + 900]))
+                               .order_by(SalesInvoiceLine.id)):
+            lines[line.invoice_id].append(line)
+    # Load every company and client on the list once and keep them held, so _invoice_dict finds them in the
+    # session without another query.
+    held = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
+            *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
+    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0))}
+                         for inv, owed in rows]}
 
 
 @router.post('/invoices')
@@ -465,6 +496,38 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ
             'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': invoice_outstanding(db, inv.id),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
     return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
+
+
+@router.get('/payments-received')
+def payments_received(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """Every client payment and retainer this company received, across all clients, newest first (Zoho's
+    Payments Received list). Before, a payment could only be found by first picking the right client."""
+    if db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Company not found.')
+    allowed = visible_project_ids(db, user)
+    rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
+    rec_q = (select(SalesReceipt, SalesInvoice).join(SalesInvoice, SalesInvoice.id == SalesReceipt.invoice_id)
+             .where(SalesInvoice.entity_id == entity_id, SalesReceipt.journal_id.is_not(None)))
+    adv_q = select(SalesAdvance).where(SalesAdvance.entity_id == entity_id, SalesAdvance.journal_id.is_not(None))
+    if allowed is not None:
+        rec_q = rec_q.where(SalesInvoice.project_id.in_(allowed))
+        adv_q = adv_q.where(SalesAdvance.project_id.in_(allowed))
+    receipts = db.execute(rec_q).all()
+    advances = db.scalars(adv_q).all()
+    client_ids = {inv.client_id for _, inv in receipts} | {a.client_id for a in advances}
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(client_ids or {-1})))}
+    rows = [{'kind': 'payment', 'id': rec.id, 'date': rec.receipt_date, 'client_id': inv.client_id,
+             'client_name': names.get(inv.client_id, ''), 'reference': rec.reference,
+             'invoice_id': inv.id, 'invoice_number': inv.invoice_number, 'amount_paise': rec.amount_paise,
+             'tds_paise': rec.tds_paise, 'reversed': rec.journal_id in rev_ids} for rec, inv in receipts]
+    rows += [{'kind': 'retainer', 'id': a.id, 'date': a.receipt_date, 'client_id': a.client_id,
+              'client_name': names.get(a.client_id, ''), 'reference': a.reference, 'invoice_id': None,
+              'invoice_number': '', 'amount_paise': a.amount_paise, 'tds_paise': 0,
+              'reversed': a.journal_id in rev_ids} for a in advances]
+    rows.sort(key=lambda r: (r['date'], r['kind'] == 'payment', r['id']), reverse=True)
+    live = [r for r in rows if not r['reversed']]
+    return {'payments': rows[:500], 'total': len(rows),
+            'received_paise': sum(r['amount_paise'] for r in live), 'tds_paise': sum(r['tds_paise'] for r in live)}
 
 
 @router.get('/credit-notes/{note_id}/pdf')
