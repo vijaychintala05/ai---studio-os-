@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 86
+LATEST_VERSION = 87
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -177,6 +177,7 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
     needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     needed_columns.setdefault('finance_po_lines', set()).add('boq_item_id')
+    needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -553,6 +554,12 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 86, 'Email notices and private calendar links', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=86)"))
+        # v87: a bank rule may suggest the project a matching bank line belongs to. Additive: one nullable column, no data touched.
+        add_column('finance_bank_rules', 'suggested_project_id', 'INTEGER REFERENCES projects(id)')
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_finance_bank_rules_suggested_project_id ON finance_bank_rules(suggested_project_id)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 87, 'Bank rules can suggest a project', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=87)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 
