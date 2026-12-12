@@ -690,6 +690,49 @@ def create_manual_journal_draft(v: ManualJournalIn, user: User = Depends(permit(
         raise HTTPException(422, str(exc))
 
 
+@router.get('/expenses')
+def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
+    from .db import FinanceExpense, FinanceExpenseCategory
+    from .expense_billing import status_of
+    from .staff_reimbursements import active_payment
+    from .accounting_kernel import _reconciled
+    allowed = visible_project_ids(db, user)
+    query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
+             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(200))
+    if entity_id is not None:
+        query = query.where(FinanceExpense.entity_id == entity_id)
+    if allowed is not None:
+        query = query.where(FinanceExpense.project_id.in_(allowed))
+    rows = list(db.scalars(query))
+    names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    accounts = {a.id: (f'{a.code} {a.name}', a.kind) for a in db.scalars(select(GLAccount))}
+    categories = {c.id: c.name for c in db.scalars(select(FinanceExpenseCategory))}
+    party_ids = {r.vendor_id for r in rows if r.vendor_id}
+    parties = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(party_ids)))} if party_ids else {}
+    project_ids = {r.project_id for r in rows if r.project_id}
+    projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
+    out = []
+    for r in rows:
+        billing = status_of(db, r)
+        blocked = ''
+        if db.scalar(active_payment(r.id)) is not None:
+            blocked = 'Undo the staff payback first.'
+        elif billing == 'invoiced':
+            blocked = 'Reverse the client invoice that bills this expense first.'
+        elif _reconciled(db, r.journal_id):
+            blocked = 'Matched to the bank statement. Undo the match first.'
+        paid_name, paid_kind = accounts.get(r.paid_through_id, ('', ''))
+        out.append({'id': r.id, 'entity_id': r.entity_id, 'company': names.get(r.entity_id, ''), 'date': r.date,
+                    'vendor': parties.get(r.vendor_id) or r.no_vendor_name or '', 'note': r.note,
+                    'category': categories.get(r.category_id, ''), 'project': projects.get(r.project_id, ''),
+                    'paid_through': paid_name, 'staff_claim': paid_kind in ('payable', 'liability'),
+                    'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
+                    'reference_number': r.reference_number or '', 'billing': billing,
+                    'can_reverse': not blocked, 'blocked_reason': blocked})
+    return {'expenses': out}
+
+
 @router.get('/parties/{party_id}/statement.pdf')
 def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""

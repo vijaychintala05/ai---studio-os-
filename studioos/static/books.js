@@ -115,6 +115,7 @@ function bkHomeView() {
   const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
     `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
     `<span class="money-action-sep" aria-hidden="true"></span>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="vendor" aria-pressed="${ap === 'vendor'}"${off}>+ New supplier</button>` +
@@ -470,6 +471,29 @@ function bkApplyOpeningMode(form) {
   form?.querySelectorAll('[name="jr_project"]').forEach(sel => { if (on) sel.value = ''; sel.disabled = on; });
 }
 
+/* Recorded expenses, like Zoho's Expenses list: reverse a wrong one or correct its amount; both drafts go for approval. */
+function bkExpensesHtml(d) {
+  const rows = d?.expenses || [];
+  if (!rows.length) return '<p class="muted">No expenses recorded yet.</p>';
+  const canWrite = BK_WRITE_ROLES.includes(state.user?.role);
+  const body = rows.map(x => {
+    const ref = `${x.vendor || x.note || 'expense'} on ${x.date}`;
+    const btn = (act, label) => `<button type="button" class="btn btn-secondary btn-sm" data-bk-expense-action="${act}" data-id="${Number(x.id)}" data-paise="${Number(x.amount_paise)}" data-ref="${esc(ref)}">${label}</button>`;
+    const actions = !canWrite ? '' : x.can_reverse ? `<div class="money-row-actions">${btn('amount', 'Change amount')}${btn('reverse', 'Reverse')}</div>`
+      : `<span class="muted">${esc(x.blocked_reason)}</span>`;
+    const sub = [x.note, x.project, x.category].filter(Boolean).map(esc).join(' · ');
+    return `<tr><td>${esc(x.date)}</td><td>${esc(x.vendor || '—')}<div class="muted">${sub}</div></td><td>${esc(x.paid_through)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
+  }).join('');
+  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function bkProposeExpenseChange(kind, data) {
+  return api('/api/finance-ledger/proposals', {
+    method: 'POST',
+    body: JSON.stringify({kind, data, evidence: 'Expense changed from the Books expenses list'}),
+  });
+}
+
 function bkManualJournalFormHtml() {
   const opts = state.bk.journalOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading accounts…</div></div></section>';
@@ -773,6 +797,39 @@ document.addEventListener('click', e => {
           undoAdvance.disabled = false;
         }
       });
+    return;
+  }
+  const expenseAction = e.target.closest('[data-bk-expense-action]');
+  if (expenseAction && !expenseAction.disabled) {
+    const id = Number(expenseAction.dataset.id), before = Number(expenseAction.dataset.paise);
+    const ref = expenseAction.dataset.ref || 'this expense';
+    (async () => {
+      let data, kind;
+      if (expenseAction.dataset.bkExpenseAction === 'amount') {
+        const raw = await askText(`What should the amount for ${ref} be, in rupees? The old entry is reversed and a corrected one is drafted for approval.`, (before / 100).toFixed(2), 'Next');
+        if (typeof raw !== 'string') return;
+        const amount = bkParsePaise(raw);
+        if (!amount) { notify('Enter an amount in rupees, like 1250.50.', true); return; }
+        if (amount === before) { notify('That is the same amount.', true); return; }
+        const reason = await askText(`Why change ${ref}?`, '', 'Draft correction');
+        if (!reason || !String(reason).trim()) return;
+        kind = 'finance_correct_expense';
+        data = {expense_id: id, before_amount_paise: before, amount_paise: amount, reason: String(reason).trim()};
+      } else {
+        const reason = await askText(`Why reverse ${ref}? A reversing entry is drafted for approval; the expense and its reversal stay in the ledger history.`, '', 'Draft reversal');
+        if (!reason || !String(reason).trim()) return;
+        kind = 'finance_reverse_expense';
+        data = {expense_id: id, reason: String(reason).trim()};
+      }
+      expenseAction.disabled = true;
+      try {
+        const res = await bkProposeExpenseChange(kind, data);
+        notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+      } catch (err) {
+        notify(err.message, true);
+        expenseAction.disabled = false;
+      }
+    })();
     return;
   }
   const reversePayment = e.target.closest('[data-bk="reverse-payment"]');
