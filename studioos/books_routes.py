@@ -135,7 +135,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     out = []
     for b, project_id, posted_at, paid_paise, allocated_paise, reversed_bill in db.execute(stmt):
         owed = 0 if reversed_bill else b.amount_paise - int(paid_paise) - int(allocated_paise)
-        age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id, 'po_id': b.po_id, 'invoice_number': b.invoice_number,
                     'project_id': project_id, 'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
@@ -176,7 +176,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         dstmt = dstmt.where(~hidden_line)
     for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
-        age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number,
@@ -185,6 +185,18 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
                     'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
                     'days_overdue': late})
     return out
+
+
+def _bill_age(today, bill_date, posted_at) -> int:
+    """How many days old a bill is, counted from the bill's own date like Zoho Books, not from the day it was
+    approved; a bill keyed in weeks late is as old as its date says. Falls back to the posting day."""
+    try:
+        start = date.fromisoformat(str(bill_date)[:10]) if bill_date else None
+    except ValueError:
+        start = None
+    if start is None and posted_at:
+        start = posted_at.date()
+    return max(0, (today - start).days) if start else 0
 
 
 def supplier_payment_rows(db, bills, limit, truncate=False):
