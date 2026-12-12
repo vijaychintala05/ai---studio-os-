@@ -264,6 +264,7 @@
   "GET /api/sales/invoices/{invoice_id}/pdf",
   "GET /api/sales/invoices/{invoice_id}/payment-history",
   "GET /api/sales/receipts/{receipt_id}/pdf",
+  "GET /api/sales/payments-received",
   "GET /api/sales/credit-notes/{note_id}/pdf",
   "GET /api/sales/quotes/{quote_id}/pdf",
   "POST /api/sales/receipts",
@@ -552,7 +553,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 485,
+ "route_count": 486,
  "routes": [
   {
    "dependencies": [],
@@ -4271,6 +4272,19 @@
     "GET"
    ],
    "path": "/api/sales/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "payments_received",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/payments-received",
    "status_code": null
   },
   {

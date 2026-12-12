@@ -110,6 +110,8 @@ def test_sales_screen_reader_only_lists_posted_invoices():
         def scalars(self, statement):
             statements.append(str(statement.compile(compile_kwargs={'literal_binds': True})))
             return EmptyRows()
+        # The list reads each invoice with what is owed in one query, so it runs its statement through execute.
+        execute = scalars
     assert sales_routes.list_invoices(entity_id=None, user=SimpleNamespace(role='admin'), db=FakeDB()) == {'invoices': []}
     assert any("gl_journals.status = 'posted'" in statement for statement in statements)
 
