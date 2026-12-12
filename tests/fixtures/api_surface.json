@@ -219,6 +219,7 @@
   "GET /api/books/reports/budget-vs-actual",
   "GET /api/books/reports/trial-balance",
   "GET /api/books/reports/project-profitability",
+  "GET /api/books/reports/ap-ageing",
   "GET /api/books/reports/ar-ageing",
   "GET /api/books/reports/gstr1",
   "GET /api/books/reports/gstr3b",
@@ -535,7 +536,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 470,
+ "route_count": 471,
  "routes": [
   {
    "dependencies": [],
@@ -1397,6 +1398,19 @@
     "POST"
    ],
    "path": "/api/books/recurring/{entry_id}/generate-draft",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_ap_ageing",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/ap-ageing",
    "status_code": null
   },
   {

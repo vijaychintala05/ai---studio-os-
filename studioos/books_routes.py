@@ -35,7 +35,7 @@ router = APIRouter(prefix='/api/books', tags=['Books'])
 from .roles import BOOKS_ROLES
 from .roles import AMOUNT_ROLES
 from .roles import CONTACT_ROLES
-AGEING = (('current', 0, 30), ('days_31_60', 31, 60), ('days_61_90', 61, 90), ('over_90', 91, 10 ** 6))
+from .ageing import ageing_bucket, days_overdue, due_day, empty_ageing
 
 
 def _today():
@@ -119,10 +119,12 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     for b, project_id, posted_at, paid_paise, allocated_paise, reversed_bill in db.execute(stmt):
         owed = 0 if reversed_bill else b.amount_paise - int(paid_paise) - int(allocated_paise)
         age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id, 'po_id': b.po_id, 'invoice_number': b.invoice_number,
                     'project_id': project_id, 'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
                     **{field: getattr(b, field) for field in BILL_DATE_FIELDS},
-                    'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age})
+                    'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
+                    'days_overdue': late})
     # Include posted direct multi-line bills (M2-1) and their payments (M2-2).
     dpaid = select(func.coalesce(func.sum(FinanceDirectBillPayment.amount_paise), 0)).where(
         FinanceDirectBillPayment.bill_id == FinanceDirectBill.id,
@@ -155,11 +157,13 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
         age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number,
                     'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
                     **{field: getattr(b, field) for field in BILL_DATE_FIELDS},
-                    'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age})
+                    'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
+                    'days_overdue': late})
     return out
 
 
@@ -188,14 +192,34 @@ def supplier_payment_rows(db, bills, limit, truncate=False):
 
 
 def ageing(rows):
-    out = {k: 0 for k, _, _ in AGEING}
+    """Unpaid bill balances by how late they are against their due date."""
+    out = empty_ageing()
     for r in rows:
         if r['owed_paise'] > 0:
-            for k, lo, hi in AGEING:
-                if lo <= r['age_days'] <= hi:
-                    out[k] += r['owed_paise']
-                    break
+            out[ageing_bucket(r['days_overdue'])] += r['owed_paise']
     return out
+
+
+def ap_ageing(db, entity_id, today=None):
+    """Payables ageing for one company: totals and one row per supplier, the twin of the receivables report."""
+    if not db.get(AccountingEntity, entity_id):
+        raise ValueError('Company not found.')
+    today = today or _today()
+    rows = bill_rows(db, today, entity_id)
+    by_supplier = {}
+    for r in rows:
+        if r['owed_paise'] <= 0:
+            continue
+        rec = by_supplier.setdefault(r['supplier_id'], {'supplier_id': r['supplier_id'], **empty_ageing(), 'total_paise': 0})
+        rec[ageing_bucket(r['days_overdue'])] += r['owed_paise']
+        rec['total_paise'] += r['owed_paise']
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(by_supplier) or [-1])))}
+    for sid, rec in by_supplier.items():
+        rec['supplier_name'] = names.get(sid) or f'Supplier #{sid}'
+    totals = ageing(rows)
+    return {'entity_id': entity_id, 'as_of': today.isoformat(), 'ageing': totals,
+            'total_payable_paise': sum(totals.values()),
+            'by_supplier': sorted(by_supplier.values(), key=lambda x: -x['total_paise'])}
 
 
 @router.get('/home')
@@ -212,6 +236,11 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     banks = defaultdict(list)
     for entity_id, bank_id, name, masked, balance in bank_balance_rows(db):
         banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance)})
+    from .sales_receipts import open_invoice_balances
+    receivable = defaultdict(lambda: [0, 0])
+    for inv, owed in open_invoice_balances(db):
+        receivable[inv.entity_id][0] += owed
+        receivable[inv.entity_id][1] += 1
     companies = []
     for ent in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id)):
         rows = bill_rows(db, today, ent.id)
@@ -222,11 +251,12 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
                 by_supplier[r['supplier_id']] = by_supplier.get(r['supplier_id'], 0) + r['owed_paise']
         names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(by_supplier) or [-1])))}
         companies.append({'entity_id': ent.id, 'name': ent.name, 'payable_paise': sum(r['owed_paise'] for r in rows), 'open_bills': sum(1 for r in rows if r['owed_paise'] > 0),
+                          'receivable_paise': receivable[ent.id][0], 'open_invoices': receivable[ent.id][1],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
                           'ageing': ageing(rows), 'banks': banks[ent.id], 'closed_months': list(closed),
                           'unmatched_payments': unmatched_payment_totals(db, ent.id),
                           'owed_by_supplier': sorted(({'party_id': k, 'name': names.get(k, ''), 'owed_paise': v} for k, v in by_supplier.items()), key=lambda x: -x['owed_paise'])[:10]})
-    return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Balances are aged from the day they were posted to the ledger.'}
+    return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}
 
 
 @router.get('/parties/{party_id}')
@@ -264,7 +294,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         public_bills = []
         for row in rows:
             bill = {key: row[key] for key in ('id', 'invoice_number', 'amount_paise', 'paid_paise',
-                                             'owed_paise', 'age_days', *BILL_DATE_FIELDS)}
+                                             'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)
@@ -954,6 +984,15 @@ def report_project_profitability(entity_id: int, date_from: str | None = None, d
         raise HTTPException(404, str(exc))
 
 
+@router.get('/reports/ap-ageing')
+def report_ap_ageing(entity_id: int, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date."""
+    try:
+        return ap_ageing(db, entity_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
 @router.get('/reports/ar-ageing')
 def report_ar_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -1022,6 +1061,8 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
             data = balance_sheet(db, entity_id, as_of=as_of or date_to)
         elif kind == 'ar-ageing':
             data = ar_ageing(db, entity_id, as_of=as_of or date_to)
+        elif kind == 'ap-ageing':
+            data = ap_ageing(db, entity_id)
         elif kind == 'budget-vs-actual':
             if not year_month:
                 raise HTTPException(422, 'Choose a budget month to export.')

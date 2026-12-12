@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from .project_links import project_client, project_for_company
@@ -37,20 +37,33 @@ def _reversed_subq(journal_col):
     return select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_col).exists()
 
 
-def invoice_outstanding(db: Session, invoice_id: int) -> int:
-    inv = db.get(SalesInvoice, invoice_id)
-    if not inv or not inv.journal_id:
-        return 0
-    if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
-        return 0
-    rec_sum = int(db.scalar(select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
-        SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id))) or 0)
-    alloc_sum = int(db.scalar(select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
-        SalesAdvanceAllocation.invoice_id == inv.id, ~_reversed_subq(SalesAdvanceAllocation.journal_id))) or 0)
-    cn_sum = int(db.scalar(select(func.coalesce(func.sum(SalesCreditNote.total_paise), 0)).where(
+def _invoice_owed_expr():
+    """What is still owed on a SalesInvoice row: total less unreversed receipts (with client TDS), advances
+    applied and linked credit notes; nothing once the invoice itself is reversed. The one formula every
+    receivable screen, report and posting check uses."""
+    inv = SalesInvoice
+    received = select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
+        SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id)).scalar_subquery()
+    applied = select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
+        SalesAdvanceAllocation.invoice_id == inv.id, ~_reversed_subq(SalesAdvanceAllocation.journal_id)).scalar_subquery()
+    credited = select(func.coalesce(func.sum(SalesCreditNote.total_paise), 0)).where(
         SalesCreditNote.invoice_id == inv.id, SalesCreditNote.journal_id.is_not(None),
-        ~_reversed_subq(SalesCreditNote.journal_id))) or 0)
-    return max(0, inv.total_paise - rec_sum - alloc_sum - cn_sum)
+        ~_reversed_subq(SalesCreditNote.journal_id)).scalar_subquery()
+    return case((_reversed_subq(inv.journal_id), 0), else_=inv.total_paise - received - applied - credited)
+
+
+def invoice_outstanding(db: Session, invoice_id: int) -> int:
+    owed = db.scalar(select(_invoice_owed_expr()).where(SalesInvoice.id == invoice_id,
+                                                        SalesInvoice.journal_id.is_not(None)))
+    return max(0, int(owed or 0))
+
+
+def open_invoice_balances(db: Session, entity_id: int | None = None) -> list[tuple[SalesInvoice, int]]:
+    """Every posted invoice that still has money owed on it, with that amount, in one query."""
+    stmt = select(SalesInvoice, _invoice_owed_expr()).where(SalesInvoice.journal_id.is_not(None)).order_by(SalesInvoice.id)
+    if entity_id is not None:
+        stmt = stmt.where(SalesInvoice.entity_id == entity_id)
+    return [(inv, int(owed)) for inv, owed in db.execute(stmt) if int(owed or 0) > 0]
 
 
 def advance_remaining(db: Session, advance_id: int) -> int:
@@ -319,28 +332,25 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
 
 
 def ar_ageing(db: Session, entity_id: int, *, as_of: str | None = None) -> dict:
-    """Accounts Receivable ageing buckets (0-30, 31-60, 61-90, 90+ days) across open client invoices."""
+    """Accounts Receivable ageing across open client invoices: not due yet, then 0-30, 31-60, 61-90 and 90+
+    days past the due date."""
+    from .ageing import ageing_bucket, days_overdue, due_day, empty_ageing
     from .chart_of_accounts import local_today
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
     ref_day = date.fromisoformat(as_of) if as_of else local_today()
     parties = {p.id: p for p in db.scalars(select(Party)).all()}
-    buckets = {'current': 0, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 0}
+    buckets = empty_ageing()
     by_client: dict[int, dict] = {}
-    for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.entity_id == entity_id, SalesInvoice.journal_id.is_not(None))).all():
+    for inv, owed in open_invoice_balances(db, entity_id):
         if as_of and inv.invoice_date > as_of:
             continue
-        owed = invoice_outstanding(db, inv.id)
-        if owed <= 0:
-            continue
-        due = date.fromisoformat(inv.due_date or inv.invoice_date)
-        age = max(0, (ref_day - due).days)
-        key = 'current' if age <= 30 else 'days_31_60' if age <= 60 else 'days_61_90' if age <= 90 else 'over_90'
+        key = ageing_bucket(days_overdue(ref_day, due_day(inv.due_date, inv.invoice_date)))
         buckets[key] += owed
         cl = parties.get(inv.client_id)
         rec = by_client.setdefault(inv.client_id, {
             'client_id': inv.client_id, 'client_name': cl.name if cl else f'Client #{inv.client_id}',
-            'current': 0, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 0, 'total_paise': 0,
+            **empty_ageing(), 'total_paise': 0,
         })
         rec[key] += owed
         rec['total_paise'] += owed

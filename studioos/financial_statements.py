@@ -433,12 +433,14 @@ def report_to_csv(kind: str, data: dict) -> str:
         for label, key in (('Money In', 'inflow_paise'), ('Money Out', 'outflow_paise'),
                            ('Net Cash Change', 'net_cash_change_paise')):
             w.writerow([label, rs(data[key])])
-    elif kind == 'ar-ageing':
-        buckets = ('current', 'days_31_60', 'days_61_90', 'over_90')
-        w.writerow(['Client', '0–30 days (INR)', '31–60 days (INR)', '61–90 days (INR)', 'Over 90 days (INR)', 'Total (INR)'])
-        for row in data['by_client']:
-            w.writerow([row['client_name'], *(rs(row[key]) for key in buckets), rs(row['total_paise'])])
-        w.writerow(['Total', *(rs(data['ageing'][key]) for key in buckets), rs(data['total_receivable_paise'])])
+    elif kind in ('ar-ageing', 'ap-ageing'):
+        from .ageing import AGEING_BUCKETS
+        party, rows, name, total = (('Client', 'by_client', 'client_name', 'total_receivable_paise') if kind == 'ar-ageing'
+                                    else ('Supplier', 'by_supplier', 'supplier_name', 'total_payable_paise'))
+        w.writerow([party, *(f'{label} (INR)' for _, label in AGEING_BUCKETS), 'Total (INR)'])
+        for row in data[rows]:
+            w.writerow([row[name], *(rs(row[key]) for key, _ in AGEING_BUCKETS), rs(row['total_paise'])])
+        w.writerow(['Total', *(rs(data['ageing'][key]) for key, _ in AGEING_BUCKETS), rs(data[total])])
     elif kind == 'gstr1':
         components = ('cgst_paise', 'sgst_paise', 'igst_paise')
         w.writerow(['Supply Type', 'Document Number', 'Document Date', 'Client', 'GSTIN',

@@ -3,13 +3,22 @@ roles that may see them; contacts only for roles and projects that may see them.
 import re
 from pathlib import Path
 
+from datetime import date
+
+from studioos.ageing import ageing_bucket, days_overdue, empty_ageing
+from studioos.chart_of_accounts import local_today
 from tests.conftest import write
 from tests.test_bank_file_performance import measure_request
 from tests.test_v018_time_app import staff
 from tests.test_v0913_finance_assurance import _start
-from tests.test_v098_universal_accounting import propose, save
+from tests.test_v098_universal_accounting import FICTIONAL_BILL_DATES, propose, save
 
 STATIC = Path(__file__).resolve().parent.parent / 'studioos' / 'static'
+
+
+def fixture_bucket():
+    """The ageing column the fixture bill's due date falls in today."""
+    return ageing_bucket(days_overdue(local_today(), date.fromisoformat(FICTIONAL_BILL_DATES['due_date'])))
 
 
 def books(admin):
@@ -25,7 +34,7 @@ def test_books_home_matches_the_ledger_to_the_paisa(admin):
     home = admin.get('/api/books/home').json()
     c = next(x for x in home['companies'] if x['entity_id'] == entity)
     assert c['payable_paise'] == 3_000_000 and c['open_bills'] == 1
-    assert c['ageing'] == {'current': 3_000_000, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 0}     # posted today
+    assert c['ageing'] == {**empty_ageing(), fixture_bucket(): 3_000_000}                         # aged from its due date
     assert c['banks'][0]['balance_paise'] == -2_000_000                                                # the payment left the bank
     assert c['unmatched_payments'] == {'count': 1, 'paise': 2_000_000}
     assert c['owed_by_supplier'][0]['party_id'] == supplier and c['owed_by_supplier'][0]['owed_paise'] == 3_000_000
@@ -105,7 +114,7 @@ def test_the_party_page_shows_bills_payments_and_what_is_owed(admin):
     assert d['amounts'] is True and d['owed_paise'] == 3_000_000 and d['party']['kind'] == 'vendor'
     assert [b['owed_paise'] for b in d['bills']] == [3_000_000] and d['bills'][0]['paid_paise'] == 2_000_000
     assert d['payments'][0]['amount_paise'] == 2_000_000 and d['payments'][0]['matched'] is False
-    assert pid in [p['id'] for p in d['projects']] and d['ageing']['current'] == 3_000_000
+    assert pid in [p['id'] for p in d['projects']] and d['ageing'][fixture_bucket()] == 3_000_000
     assert admin.get('/api/books/parties/999999').status_code == 404
 
 

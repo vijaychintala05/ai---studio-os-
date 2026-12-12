@@ -134,7 +134,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/site-expenses$', READY, 'site_expense_draft'),
     # ---- ready: Package 4 (Reports & tax) --------------------------------------------------------------------------
     (r'^GET /api/books/reports/(pnl|trial-balance)$', READY, 'books_reports'),
-    (r'^GET /api/books/reports/(ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|tds-register)$', LINK, 'reports'),
+    (r'^GET /api/books/reports/(ap-ageing|ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|tds-register)$', LINK, 'reports'),
     (r'^GET /api/period/(holds|tax-profiles)$', LINK, 'reports'),
     (r'^GET /api/(period/(check|locks)|tax-rules(/resolve)?)$', READY, 'period_and_tax_read'),
     (r'^POST /api/(period|tax-rules)/propose$', READY, 'period_and_tax_draft'),
