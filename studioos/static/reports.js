@@ -389,7 +389,7 @@ function rpReportsView() {
   const filters = `<label class="g-field"><span>Company</span><select id="rpCompany" class="form-input">${compOpts}</select></label>` +
     (tab === 'pnl' ? `<label class="g-field"><span>Project</span><select id="rpProject" class="form-input">${projOpts}</select></label>` : '') +
     (needsFrom ? `<label class="g-field"><span>From date</span><input type="date" id="rpFrom" class="form-input" max="9999-12-31" value="${esc(state.rp.dateFrom)}"></label>` : '') +
-    (needsTo ? `<label class="g-field"><span>${['bs', 'ar', 'ap'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input" max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
+    (needsTo ? `<label class="g-field"><span>${['bs', 'ar', 'ap'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input"${needsFrom && state.rp.dateFrom ? ` min="${esc(state.rp.dateFrom)}"` : ''} max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
   return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, what clients owe and what you owe, and Tax Registers.') +
