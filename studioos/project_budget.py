@@ -23,6 +23,7 @@ from .db import (
     ProjectBudgetRevision,
     SalesInvoice,
     add_audit,
+    now,
 )
 
 PROJECT_STAGES = (
@@ -159,6 +160,47 @@ def effective_budget_paise(project: Project | None) -> int | None:
     if (project.budget_status or 'not_decided') != 'not_decided' and project.budget_paise:
         return int(project.budget_paise)
     return None
+
+
+def set_approved_budget(db: Session, project: Project, amount: int | None, actor: str, *, status: str | None = None,
+                        before: int | None | object = ...) -> None:
+    """The one way an approved budget changes outside an invoice revision (BOOKS_PROJECTS_GAPS B1, B3, G1).
+    The legacy column, the status, the audit row and the Work project budget all move with it."""
+    from .money_format import inr
+
+    before = effective_budget_paise(project) if before is ... else before
+    project.approved_budget_paise = amount
+    project.budget_paise = amount or 0
+    project.budget_status = status or ('not_decided' if amount is None else ('revised' if before is not None else 'approved'))
+    if amount != before:
+        was = 'not decided' if before is None else inr(before)
+        add_audit(db, 'budget_change', 'project', project.id,
+                  f'Approved budget of {project.name} changed from {was} to {"not decided" if amount is None else inr(amount)}',
+                  actor=actor)
+    sync_work_budget(db, project, actor)
+
+
+def sync_work_budget(db: Session, project: Project, actor: str):
+    """Owner decision (BOOKS_PROJECTS_GAPS G1): the Work budget for the whole project is the approved budget, one figure.
+    Called wherever the approved budget changes; returns the current project-scope Work budget row, if any."""
+    from .budget_models import WorkBudget
+
+    db.flush()
+    target = effective_budget_paise(project)
+    current = db.scalars(select(WorkBudget).where(WorkBudget.project_id == project.id, WorkBudget.scope == 'project',
+                                                  WorkBudget.retired_at.is_(None))).all()
+    if target is not None and target > 0 and len(current) == 1 and current[0].amount_paise == target:
+        return current[0]
+    for row in current:
+        row.retired_at = now()
+    if target is None or target <= 0:
+        return None
+    row = WorkBudget(project_id=project.id, scope='project', ref_id=0, amount_paise=target, set_by=actor)
+    db.add(row)
+    db.flush()
+    from .budget_rules import log_breaches
+    log_breaches(db, project.id)
+    return row
 
 
 def budget_position(project: Project | None, known_costs_paise: int) -> dict:
@@ -316,6 +358,7 @@ def apply_budget_from_invoice(db: Session, item, actor: str) -> dict:
         proj.contract_value_paise = int(inv.total_paise or clean['pretax_paise'])
         proj.contract_status = 'finalised'
     db.flush()
+    sync_work_budget(db, proj, actor)
     add_audit(
         db,
         'project_budget_derived',

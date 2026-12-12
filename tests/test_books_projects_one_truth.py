@@ -11,6 +11,7 @@ from .conftest import write
 from .test_books_ageing_due_date import _day, _invoice
 from .test_v098_universal_accounting import propose as books_propose, save
 from .test_zoho_bookkeeping import _acc_by_code, _setup_with_chart
+from .test_v018_time_app import team  # noqa: F401  (a fixture)
 
 
 def ok(admin, ticket_id):
@@ -354,3 +355,100 @@ def test_portal_sign_ins_belong_to_the_projects_client(admin):
     with SessionLocal() as db:
         links = dict(db.execute(select(ClientContact.name, ClientContact.party_id).where(ClientContact.project_id == pid)).all())
     assert links == {'Fictional Early Person': cid, 'Fictional Later Person': cid}
+
+
+# Owner decisions after the audit: salary gives the hourly cost; staff time is a project cost; one project budget ------
+def _salary(owner, proposer, person_id, monthly_paise, start='2020-01-01'):
+    from .test_v018_time_app import propose as time_propose
+    return time_propose(proposer, 'staff_salary_set',
+                        {'user_id': person_id, 'monthly_salary_paise': monthly_paise, 'effective_from': start})
+
+
+def test_salary_on_the_profile_gives_the_hourly_cost_and_only_the_owner_sees_it(admin, team):
+    from .test_v018_time_app import save as time_save
+
+    assert admin.get('/api/time/settings').json()['work_monthly_hours'] == 208     # 26 days of 8 hours
+    refused = _salary(admin, team['manager'], team['site_id'], 20_800_000)
+    assert refused.status_code == 400 and 'role' in refused.text                    # only the owner sets a salary
+    r = _salary(admin, admin, team['site_id'], 20_800_000)                          # ₹2,08,000 a month
+    assert r.status_code == 200, r.text
+    ticket = r.json()['ticket_id']
+    assert all(t['id'] != ticket for t in team['manager'].get('/api/tickets').json())
+    assert team['manager'].get(f'/api/tickets/{ticket}').status_code in (403, 404)
+    ok(admin, ticket)
+
+    rates = [x for x in team['manager'].get('/api/time/rates').json() if x['user_id'] == team['site_id']]
+    assert [(x['rate_paise_per_hour'], x['effective_from']) for x in rates] == [(100_000, '2020-01-01')]   # ₹1,000 an hour
+    assert 'salary' not in str(team['manager'].get('/api/time/rates').json())
+    assert team['manager'].get('/api/users').status_code == 403
+    person = next(u for u in admin.get('/api/users').json() if u['id'] == team['site_id'])
+    assert person['salary'] == {'monthly_salary_paise': 20_800_000, 'monthly_hours': 208,
+                                'hourly_cost_paise': 100_000, 'effective_from': '2020-01-01'}
+
+    time_save(admin, admin, 'time_setting', {'key': 'work_monthly_hours', 'value': 160})   # the owner can change it
+    r = _salary(admin, admin, team['site_id'], 16_000_000, start='2021-01-01')
+    ok(admin, r.json()['ticket_id'])
+    rates = {x['effective_from']: x['rate_paise_per_hour'] for x in admin.get('/api/time/rates').json()
+             if x['user_id'] == team['site_id']}
+    assert rates == {'2020-01-01': 100_000, '2021-01-01': 100_000}
+
+
+def test_salary_screen_and_settings_offer_the_salary(admin):
+    app_js = open('studioos/static/app.js', encoding='utf-8').read()
+    assert "kind:'staff_salary_set'" in app_js and 'salaryLine(x)' in app_js
+    assert "'work_monthly_hours'" in open('studioos/static/timework.js', encoding='utf-8').read()
+    assert "'staff_salary_set'" in open('studioos/static/approvalrules.js', encoding='utf-8').read()
+
+
+def test_staff_time_is_a_project_cost_in_books_and_every_screen(admin, team):
+    from .conftest import approved_form
+    from .test_v018_time_app import save as time_save, workday
+
+    entity, pid, _ = _setup_with_chart(admin)
+    task = approved_form(admin, 'post', '/api/tasks', {'project_id': pid, 'title': 'Fictional drawings'}).json()
+    ok(admin, _salary(admin, admin, team['manager_id'], 20_800_000).json()['ticket_id'])      # ₹1,000 an hour
+    before = admin.get(f'/api/books/reports/project-profitability?entity_id={entity}').json()
+    time_save(admin, team['manager'], 'time_log', {'task_id': task['id'], 'work_date': workday(), 'minutes': 180})
+    eid = team['manager'].get('/api/time/entries').json()[0]['id']
+    time_save(admin, team['manager'], 'time_submit', {'entry_id': eid})
+    time_save(admin, admin, 'time_approve', {'entry_id': eid})
+    staff = 300_000                                                                    # 3 hours at ₹1,000
+
+    m = money(admin, pid)
+    assert (m['staff_time_cost_paise'], m['cost_to_date_paise']) == (staff, m['posted_cost_paise'] + staff)
+    accounting = admin.get(f'/api/books/projects/{pid}/accounting').json()
+    assert accounting['staff_time_paise'] == staff and accounting['known_costs_paise'] == m['known_costs_paise']
+    assert any(x['code'] == 'STAFF-TIME' and x['amount_paise'] == staff for x in accounting['pnl']['operating_expenses'])
+    pnl = admin.get(f'/api/books/reports/pnl?entity_id={entity}&project_id={pid}').json()
+    assert pnl['staff_time_paise'] == staff and pnl['net_profit_paise'] == accounting['pnl']['net_profit_paise']
+    work = admin.get(f'/api/budgets/project/{pid}/money').json()
+    assert work['approved_time_paise'] == staff
+    budgets = next(b for b in admin.get('/api/budgets').json() if b['id'] == pid)
+    assert budgets['actual_paise'] == m['cost_to_date_paise']
+
+    after = admin.get(f'/api/books/reports/project-profitability?entity_id={entity}').json()
+    row = next(r for r in after['rows'] if r['project_id'] == pid)
+    assert row['staff_time_paise'] == staff
+    office = next(r for r in after['rows'] if r['project_id'] is None)
+    assert office['staff_time_paise'] == -staff                     # the company total still equals the ledger
+    assert after['total_net_profit_paise'] == before['total_net_profit_paise']
+
+
+def test_the_work_project_budget_is_the_approved_budget(admin):
+    from .test_v021_budget_app import save as budget_save
+
+    pid = _new_project(admin, 'Fictional One Budget House', budget='50000')
+
+    def work_project_budget():
+        rows = [b for b in admin.get(f'/api/budgets/project/{pid}').json()['budgets'] if b['scope'] == 'project']
+        return [b['budget_paise'] for b in rows]
+
+    assert work_project_budget() == [5_000_000]
+    ok(admin, propose(admin, 'update_project', {'id': pid, 'amount_paise': 7_000_000})['ticket_id'])
+    assert work_project_budget() == [7_000_000]
+    budget_save(admin, 'budget_set', {'project_id': pid, 'scope': 'project', 'amount_paise': 6_000_000})
+    assert work_project_budget() == [6_000_000] and money(admin, pid)['approved_budget_paise'] == 6_000_000
+    assert project_row(admin, pid)['approved_budget_paise'] == 6_000_000
+    row = next(b for b in admin.get(f'/api/budgets/project/{pid}').json()['budgets'] if b['scope'] == 'project')
+    budget_save(admin, 'budget_retire', {'budget_id': row['budget_id']})
+    assert work_project_budget() == [] and money(admin, pid)['budget_undecided'] is True

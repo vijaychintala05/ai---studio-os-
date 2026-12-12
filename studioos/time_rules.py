@@ -13,11 +13,12 @@ from sqlalchemy import func, select
 from . import time_rules_core as core
 from .access import can_access_project, can_access_task
 from .db import ApprovalTicket, Config, Task, TicketRecordEvent, User, add_audit, now
-from .time_models import CostRate, TaskEstimate, TimeEntry, TimeEntryLog, WorkHoliday, WorkLeave
+from .form_fields import SALARY_TYPE
+from .time_models import CostRate, StaffSalary, TaskEstimate, TimeEntry, TimeEntryLog, WorkHoliday, WorkLeave
 from .work_mgmt_models import LeaveRequest
 
 TIME_TYPES = {'time_log', 'time_edit', 'time_submit', 'time_approve', 'time_reject', 'time_send_back', 'leave_record',
-              'leave_cancel', 'holiday_add', 'holiday_remove', 'rate_set', 'task_estimate', 'time_setting'}
+              'leave_cancel', 'holiday_add', 'holiday_remove', 'rate_set', 'task_estimate', 'time_setting', SALARY_TYPE}
 
 TIME_FIELDS = {
     'time_log': {'task_id', 'activity', 'work_date', 'minutes', 'note', 'source'},
@@ -29,12 +30,14 @@ TIME_FIELDS = {
     'rate_set': {'user_id', 'rate_paise_per_hour', 'effective_from'},
     'task_estimate': {'task_id', 'minutes'},
     'time_setting': {'key', 'value'},
+    SALARY_TYPE: {'user_id', 'monthly_salary_paise', 'effective_from'},
 }
 
 SETTINGS = {   # key: (default, low, high)
     'time_daily_limit_minutes': (core.DEFAULT_DAILY_LIMIT_MINUTES, 60, 1440),
     'time_weekly_limit_minutes': (core.DEFAULT_WEEKLY_LIMIT_MINUTES, 60, 10080),
     'work_daily_capacity_minutes': (core.DEFAULT_DAILY_CAPACITY_MINUTES, 60, 1440),
+    'work_monthly_hours': (core.DEFAULT_MONTHLY_HOURS, 1, 744),    # hours a person works in a month, for salary costs
 }
 from .roles import RATE_ROLES       # everyone else never sees a rate or a cost
 from .roles import MANAGE_ROLES
@@ -261,6 +264,35 @@ def _validate_rate_set(db, item, d):
         raise ValueError('A rate with that effective date already exists; use a later date')
 
 
+def _salary_rate(db, d):
+    """The hourly cost a salary gives, at today's hours-in-a-month setting."""
+    hours = setting(db, 'work_monthly_hours')
+    return core.hourly_cost_from_salary(d.get('monthly_salary_paise'), hours), hours
+
+
+def _validate_staff_salary_set(db, item, d):
+    _need_roles(_actor(db, item), ('admin',))      # owner decision: only the owner sets or sees a salary
+    if not db.get(User, _int(d, 'user_id')):
+        raise ValueError('That person does not exist')
+    rate, _ = _salary_rate(db, d)
+    core.validate_rate(rate, d.get('effective_from'))
+    if db.scalar(select(func.count()).select_from(CostRate).where(CostRate.user_id == d['user_id'],
+                                                                  CostRate.effective_from == d['effective_from'])):
+        raise ValueError('A rate with that effective date already exists; use a later date')
+
+
+def salary_of(db, user_id, on=None):
+    """The salary in force for a person (owner only): the latest one on or before the date, else None."""
+    day = on or studio_today().isoformat()
+    row = db.scalars(select(StaffSalary).where(StaffSalary.user_id == user_id, StaffSalary.effective_from <= day)
+                     .order_by(StaffSalary.effective_from.desc(), StaffSalary.id.desc())).first()
+    if row is None:
+        return None
+    return {'monthly_salary_paise': row.monthly_salary_paise, 'monthly_hours': row.monthly_hours,
+            'hourly_cost_paise': core.hourly_cost_from_salary(row.monthly_salary_paise, row.monthly_hours),
+            'effective_from': row.effective_from}
+
+
 def _validate_task_estimate(db, item, d):
     actor = _actor(db, item)
     _need_roles(actor, ('admin', 'manager', 'architect'))
@@ -391,6 +423,18 @@ def _apply_rate_set(db, item, d, actor):
     db.add(row)
     db.flush()
     return 'cost_rate', row.id, 'create'
+
+
+def _apply_staff_salary_set(db, item, d, actor):
+    rate, hours = _salary_rate(db, d)
+    cost = CostRate(user_id=d['user_id'], rate_paise_per_hour=rate, effective_from=d['effective_from'], created_by=actor)
+    db.add(cost)
+    db.flush()
+    row = StaffSalary(user_id=d['user_id'], monthly_salary_paise=d['monthly_salary_paise'], monthly_hours=hours,
+                      effective_from=d['effective_from'], cost_rate_id=cost.id, created_by=actor)
+    db.add(row)
+    db.flush()
+    return 'staff_salary', row.id, 'create'
 
 
 def _apply_task_estimate(db, item, d, actor):

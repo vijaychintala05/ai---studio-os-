@@ -198,13 +198,13 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         reports = db.scalars(select(SiteReport).where(SiteReport.project_id == p.id, SiteReport.deleted_at.is_(None)).order_by(SiteReport.id.desc()).limit(5)).all()
         out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or r.created_at.date().isoformat()} for r in reports]}
     if 'money' in allowed:
-        from .operating_totals import portfolio_totals, amounts, project_expense
+        from .operating_totals import portfolio_totals, amounts
         from .money_rules import books_configured
-        actual, basis = project_expense(db, p.id)
         by_p, _ = portfolio_totals(db, p.id)
         totals = by_p.get(p.id, amounts(0, 0))
-        committed = int(totals.get('commitments_paise', 0))
-        known = int(totals.get('known_costs_paise', actual + committed))
+        actual, basis = totals['actual_paise'], totals['basis']     # posted Books costs plus approved staff time (E3)
+        committed = int(totals['commitments_paise'])
+        known = int(totals['known_costs_paise'])
         util_pct = project_budget.budget_position(p, known)['utilisation_pct']
         exp_profit = (p.contract_value_paise - known) if p.contract_value_paise is not None else None
         out['data']['money'] = {
@@ -217,6 +217,8 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
             'cost_to_date_paise': actual,
+            'posted_cost_paise': totals['posted_paise'],
+            'staff_time_cost_paise': totals['staff_time_paise'],
             'committed_paise': committed,
             'known_costs_paise': known,
             'utilisation_pct': util_pct,

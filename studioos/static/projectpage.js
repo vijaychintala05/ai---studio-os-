@@ -97,7 +97,7 @@ function ppSection(key, d) {
     const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
       `<div class="pp-fin-tile"><small>Client contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong><small>Books ${esc(ppRs(d.posted_cost_paise || 0))} · staff time ${esc(ppRs(d.staff_time_cost_paise || 0))}</small></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Contract less known costs</small><strong>${esc(profitLabel)}</strong><small>Recorded and committed costs only. Not a profit forecast.</small></div>` +
@@ -109,7 +109,7 @@ function ppSection(key, d) {
       `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div>`;
     const poRows = (acc.purchase_orders || []).map(po =>
       `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`

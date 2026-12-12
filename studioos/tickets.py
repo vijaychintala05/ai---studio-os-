@@ -264,7 +264,7 @@ def visible_ticket_query(user):
         return query.where(ApprovalTicket.submitter_id == user.id)
     private = select(ApprovalTicketItem.id).where(
         ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-        ApprovalTicketItem.item_type == form_fields.PERSON_VALUES_TYPE,
+        ApprovalTicketItem.item_type.in_(form_fields.PRIVATE_TYPES),
     ).exists()
     return query.where(~private)
 
@@ -891,6 +891,7 @@ def apply_item(db:Session,item,actor):
         # New named client becomes a separately linked, reversible party record.
         if 'client_id' not in d and d.get('client'):
             obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone', '')).id
+        project_budget.sync_work_budget(db, obj, actor)   # the Work project budget is the approved budget (G1)
     elif typ=='update_project':
         obj=db.get(Project,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
@@ -899,17 +900,11 @@ def apply_item(db:Session,item,actor):
             if k in ('id','amount_paise'):continue
             setattr(obj,k,v)
         if 'amount_paise' in d:
-            # One budget: the approved figure and the legacy column move together (BOOKS_PROJECTS_GAPS B1, B3).
+            # One budget: the approved figure, the legacy column and the Work project budget move together
+            # (BOOKS_PROJECTS_GAPS B1, B3, G1).
             amount=d['amount_paise']
-            obj.approved_budget_paise=amount
-            obj.budget_paise=amount or 0
-            if amount is None:obj.budget_status='not_decided'
-            elif 'budget_status' not in d:obj.budget_status='revised' if before_budget is not None else 'approved'
-            if amount!=before_budget:
-                from .money_format import inr
-                was='not decided' if before_budget is None else inr(before_budget)
-                add_audit(db,'budget_change','project',obj.id,
-                          f'Approved budget of {obj.name} changed from {was} to {"not decided" if amount is None else inr(amount)}',actor=actor)
+            project_budget.set_approved_budget(db,obj,amount,actor,before=before_budget,
+                status=None if amount is None else d.get('budget_status'))
         if 'client_id' in d:
             linked = client_record(db, d['client_id']) if d['client_id'] is not None else None
             obj.client = linked.name if linked else d.get('client', '')
@@ -1165,6 +1160,10 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
         return item.flags or []
     def display_values(item):
         data = item.after_data or {}
+        if item.item_type == form_fields.SALARY_TYPE:
+            ident = data.get('user_id')
+            person = db.get(User, ident) if type(ident) is int else None
+            return {'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type == form_fields.PERSON_VALUES_TYPE:
             ident = data.get('user_id')
             person = db.get(User, ident) if type(ident) is int else None

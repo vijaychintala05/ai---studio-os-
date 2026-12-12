@@ -92,9 +92,9 @@ def _budgets(db, projects, project_totals):
 def _budget_values(budget, posted, open_orders, prefix=''):
     balance = budget - posted - open_orders
     return (_money(prefix + 'approved budget', budget),
-            _money(prefix + 'posted expenses', posted),
+            _money(prefix + 'costs so far (Books and staff time)', posted),
             _money(prefix + 'open purchase orders', open_orders),
-            # Same rule as the Budget screen: posted expenses plus open orders, against the approved budget.
+            # Same rule as the Budget screen: costs so far (posted Books costs and approved staff time) plus open orders.
             Value(prefix + 'budget used', _percent(posted + open_orders, budget) if budget > 0 else 'No approved budget'),
             _money(prefix + ('remaining after orders' if balance >= 0 else 'over budget after orders'), abs(balance))
             if budget > 0 else Value(prefix + 'remaining after orders', 'No approved budget'))
@@ -136,7 +136,8 @@ def calculate(db, user, args):
         title = f'Expenses for {start:%B %Y}' + (f' · {primary.name}' if primary else '')
         return Figures(title, (_money('Net posted expenses', total),), BOOKS_SOURCE,
                        'Includes reversing entries posted in the month. Open orders are separate.')
-    note = 'Budget used compares posted expenses with the approved budget. The balance also accounts for open purchase orders.'
+    note = ('Budget used compares costs so far (posted Books costs and approved staff time) with the approved budget. '
+            'The balance also accounts for open purchase orders.')
     if kind == 'compare':
         other = _named(projects, args.get('compare_with'))
         if primary is None or primary.id == other.id:
@@ -146,7 +147,7 @@ def calculate(db, user, args):
         values = (
             *_budget_values(*first, prefix=f'{primary.name} · '),
             *_budget_values(*second, prefix=f'{other.name} · '),
-            _money('Difference in posted expenses', abs(first[1] - second[1])),
+            _money('Difference in costs so far', abs(first[1] - second[1])),
         )
         return Figures('Project budget comparison', values, BUDGET_SOURCE, note)
     if kind != 'budget':
@@ -184,7 +185,7 @@ def record_values(records, masked_records):
     """Link fallback prompt placeholders to the exact figures from each record."""
     values = {}
     for project, masked in zip(records.get('projects', []), masked_records.get('projects', []), strict=True):
-        for field, label in (('budget', 'approved budget'), ('spent', 'posted expenses')):
+        for field, label in (('budget', 'approved budget'), ('spent', 'costs so far')):
             reference = masked.get(field)
             if isinstance(reference, str) and re.fullmatch(r'\[AMOUNT_\d+\]', reference):
                 values.setdefault(reference, []).append(Value(f'{project["name"]} · {label}', project[field]))
@@ -206,6 +207,6 @@ def guard_answer(extracted, original_message, known_values):
     if refs:
         values = tuple(value for ref in refs for value in known_values[ref])
         figures = Figures('Verified project figures', values, BUDGET_SOURCE,
-                          'These amounts come from the approved project budgets and posted expenses.')
+                          'These amounts come from the approved project budgets, posted Books costs and approved staff time.')
         return {**extracted, 'reply': figures.sentence(), 'figures': [figures.card()]}
     return extracted

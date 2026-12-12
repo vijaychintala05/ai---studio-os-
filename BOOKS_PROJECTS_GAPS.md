@@ -107,7 +107,9 @@ Every fixed gap has a test in `tests/test_books_projects_one_truth.py` that crea
 | F1, F2 | Fixed | Undo is refused for a client, supplier or project still linked to any record or waiting draft. |
 | G6 | Fixed | The export includes the client and company links, the approved budget, contract fields, code, cost centre, location, phone and deleted date. |
 | G7 (new) | Fixed | The Work money view labelled the budget as contract value and showed no invoiced or received figures. It now shows all four from their real sources. |
-| E3, G1, G2 | **Waiting for an owner decision** | Does staff time count as project cost in Books? Should the Work project budget always equal the approved budget? |
+| E3, G2 | Fixed (owner decision: staff time is a project cost) | Approved staff time is counted by one reader (`operating_totals.staff_time_totals`) and is part of "costs so far" on the project page, the Budget screen, the Work budgets, the chat, the AI tools, Books' project accounting and the project P&L (as a "Staff time (approved hours)" line). The Project profitability report has a Staff time column. Office / Overhead gives the same amount back, so the company total still equals the ledger. Staff time is not posted as journals, because salaries are already booked when they are paid. |
+| G1 | Fixed (owner decision: one project budget) | The Work budget for the whole project is the approved budget. Changing either one changes both (`project_budget.set_approved_budget` and `sync_work_budget`), and retiring the Work project budget leaves the approved budget not decided. |
+| New: salary | Built (owner decision) | The owner sets a monthly salary on each person (Team screen → "Set salary"). Once approved, it adds the hourly cost rate: salary ÷ hours worked in a month (a setting, default 26 days × 8 hours = 208). Only the owner sees salaries. Salary drafts are hidden from managers, and everyone else sees only the hourly cost. Salaries are kept in a new `staff_salaries` table (an additive schema change). |
 
 ## Suggested order of fixes (updated)
 

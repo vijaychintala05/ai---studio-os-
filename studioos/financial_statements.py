@@ -70,6 +70,10 @@ def _group_by_type(items: list[dict]) -> list[dict]:
     return out
 
 
+STAFF_TIME_CODE = 'STAFF-TIME'
+STAFF_TIME_NAME = 'Staff time (approved hours)'
+
+
 def profit_and_loss(db: Session, entity_id: int, *, project_id: int | None = None,
                     date_from: str | None = None, date_to: str | None = None) -> dict:
     if not db.get(AccountingEntity, entity_id):
@@ -103,6 +107,19 @@ def profit_and_loss(db: Session, entity_id: int, *, project_id: int | None = Non
     tot_cogs = sum(x['amount_paise'] for x in cogs)
     tot_opex = sum(x['amount_paise'] for x in opex)
     tot_exp = sum(x['amount_paise'] for x in expenses)
+    staff = 0
+    if project_id is not None:
+        # Owner decision (BOOKS_PROJECTS_GAPS E3): a project's P&L counts its approved staff time. The company P&L does
+        # not, because salaries are already there when they are paid; adding them again would count them twice.
+        from .operating_totals import staff_time_totals
+        staff = staff_time_totals(db, project_id, company_id=entity_id, date_from=date_from, date_to=date_to).get(project_id, 0)
+        if staff:
+            line = {'account_id': None, 'code': STAFF_TIME_CODE, 'name': STAFF_TIME_NAME, 'account_type': 'staff_time',
+                    'parent_id': None, 'amount_paise': staff}
+            expenses.append(dict(line))
+            opex.append(dict(line))
+            tot_opex += staff
+            tot_exp += staff
     gross_profit = tot_inc - tot_cogs
     return {
         'entity_id': entity_id, 'project_id': project_id,
@@ -114,6 +131,7 @@ def profit_and_loss(db: Session, entity_id: int, *, project_id: int | None = Non
         'gross_profit_paise': gross_profit,
         'total_operating_expense_paise': tot_opex,
         'total_expense_paise': tot_exp,
+        'staff_time_paise': staff,
         'net_profit_paise': tot_inc - tot_exp,
     }
 
@@ -285,17 +303,33 @@ def project_profitability(db: Session, entity_id: int, *, date_from: str | None 
                 rec['cogs_paise'] += delta
             else:
                 rec['operating_expense_paise'] += delta
+    # Owner decision (BOOKS_PROJECTS_GAPS E3): each project carries its approved staff time. Office / Overhead gives the
+    # same amount back (the salaries were booked there when paid), so the company total still equals the ledger.
+    from .operating_totals import staff_time_totals
+    staff = staff_time_totals(db, company_id=entity_id, date_from=date_from, date_to=date_to)
+
+    def blank(pid):
+        return {'project_id': pid,
+                'project_name': projects.get(pid, 'Office / Overhead') if pid is not None else 'Office / Overhead',
+                'income_paise': 0, 'cogs_paise': 0, 'operating_expense_paise': 0}
+    for pid, paise in staff.items():
+        if paise:
+            by_proj.setdefault(pid, blank(pid))
+            by_proj.setdefault(None, blank(None))
+    charged = sum(staff.values())
     out = []
     for rec in sorted(by_proj.values(), key=lambda x: (x['project_id'] is None, x['project_name'])):
+        time_cost = -charged if rec['project_id'] is None else staff.get(rec['project_id'], 0)
         gross = rec['income_paise'] - rec['cogs_paise']
-        net = gross - rec['operating_expense_paise']
-        out.append({**rec, 'gross_profit_paise': gross, 'net_profit_paise': net})
+        net = gross - rec['operating_expense_paise'] - time_cost
+        out.append({**rec, 'staff_time_paise': time_cost, 'gross_profit_paise': gross, 'net_profit_paise': net})
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
         'rows': out,
         'total_income_paise': sum(x['income_paise'] for x in out),
         'total_cogs_paise': sum(x['cogs_paise'] for x in out),
         'total_operating_expense_paise': sum(x['operating_expense_paise'] for x in out),
+        'total_staff_time_paise': sum(x['staff_time_paise'] for x in out),
         'total_net_profit_paise': sum(x['net_profit_paise'] for x in out),
     }
 
@@ -320,10 +354,14 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
     if entity_id is not None:
         pnl = profit_and_loss(db, entity_id, project_id=proj.id)
     else:
-        pnl = {'income': [], 'cogs': [], 'operating_expenses': [],
+        from .operating_totals import staff_time_totals
+        staff = staff_time_totals(db, proj.id).get(proj.id, 0)    # no company: no ledger, but staff time is still a cost
+        lines = [{'account_id': None, 'code': STAFF_TIME_CODE, 'name': STAFF_TIME_NAME, 'account_type': 'staff_time',
+                  'parent_id': None, 'amount_paise': staff}] if staff else []
+        pnl = {'income': [], 'expenses': [dict(x) for x in lines], 'cogs': [], 'operating_expenses': lines,
                'total_income_paise': 0, 'total_cogs_paise': 0,
-               'gross_profit_paise': 0, 'total_operating_expense_paise': 0,
-               'total_expense_paise': 0, 'net_profit_paise': 0}
+               'gross_profit_paise': 0, 'total_operating_expense_paise': staff,
+               'total_expense_paise': staff, 'staff_time_paise': staff, 'net_profit_paise': -staff}
 
     # Purchase Orders committed vs billed
     pos = db.scalars(select(FinancePurchaseOrder).where(
@@ -375,6 +413,7 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         'budget_paise': budget,
         'budget_undecided': budget is None,
         'actual_cost_paise': spent,
+        'staff_time_paise': pnl['staff_time_paise'],
         'known_costs_paise': known,
         'budget_remaining_paise': position['remaining_paise'],
         'over_budget': position['over_budget'],
@@ -445,10 +484,10 @@ def report_to_csv(kind: str, data: dict) -> str:
         if data.get('rows') and data.get('totals'):
             w.writerow(['', 'Totals', '', *(rs(data['totals'][key]) for key in amount_keys)])
     elif kind == 'project-profitability':
-        w.writerow(['Project', 'Income', 'COGS', 'Gross Profit', 'Operating Expenses', 'Net Profit'])
+        w.writerow(['Project', 'Income', 'COGS', 'Gross Profit', 'Operating Expenses', 'Staff Time', 'Net Profit'])
         for r in data.get('rows', []):
-            w.writerow([r['project_name'], rs(r['income_paise']), rs(r['cogs_paise']),
-                        rs(r['gross_profit_paise']), rs(r['operating_expense_paise']), rs(r['net_profit_paise'])])
+            w.writerow([r['project_name'], rs(r['income_paise']), rs(r['cogs_paise']), rs(r['gross_profit_paise']),
+                        rs(r['operating_expense_paise']), rs(r.get('staff_time_paise', 0)), rs(r['net_profit_paise'])])
     elif kind in ('tds', 'tds-register'):
         w.writerow(['Bill Date', 'Invoice No', 'Vendor', 'GSTIN', 'TDS Section', 'Taxable (INR)', 'TDS Deducted (INR)'])
         for r in data.get('rows', []):

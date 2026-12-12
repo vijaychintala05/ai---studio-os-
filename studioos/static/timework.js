@@ -5,7 +5,7 @@
 
 const TW_STATUS = {draft: ['Not submitted', 'warn'], submitted: ['Waiting for a manager', 'warn'], approved: ['Approved', 'good'], rejected: ['Rejected', 'critical']};
 const TW_LEAVE = [['leave', 'Leave'], ['sick', 'Sick'], ['holiday', 'Holiday'], ['other', 'Other']];
-const TW_SETTINGS = [['time_daily_limit_minutes', 'Most time a day (minutes)'], ['time_weekly_limit_minutes', 'Most time a week (minutes)'], ['work_daily_capacity_minutes', 'Working time a day (minutes)']];
+const TW_SETTINGS = [['time_daily_limit_minutes', 'Most time a day (minutes)'], ['time_weekly_limit_minutes', 'Most time a week (minutes)'], ['work_daily_capacity_minutes', 'Working time a day (minutes)'], ['work_monthly_hours', 'Hours worked in a month (salary ÷ this = hourly cost)']];
 const TW_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const twPerson = id => ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);

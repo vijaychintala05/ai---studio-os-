@@ -13,11 +13,35 @@ MIGRATED_EXPENSE_EVENT = 'LEGACY_EXPENSE_MIGRATED'
 _NET_DEBIT = case((GLLine.side == 'debit', GLLine.amount_paise), else_=-GLLine.amount_paise)
 
 
-def amounts(actual: int, commitments: int):
+def amounts(posted: int, commitments: int, staff_time: int = 0):
+    """Owner decision (BOOKS_PROJECTS_GAPS E3): approved staff time is a project cost on every screen.
+    `actual_paise` is posted Books cost plus approved staff time; both parts are given too."""
+    actual = posted + staff_time
     known = actual + commitments
     return {'actual': round(actual / 100, 2), 'commitments': round(commitments / 100, 2),
-            'known_costs': round(known / 100, 2), 'actual_paise': actual,
+            'known_costs': round(known / 100, 2), 'actual_paise': actual, 'posted_paise': posted,
+            'staff_time_paise': staff_time,
             'commitments_paise': commitments, 'known_costs_paise': known, 'basis': 'posted_books'}
+
+
+def staff_time_totals(db, project_id=None, *, company_id=None, date_from=None, date_to=None):
+    """The one reader of staff time cost: approved time entries on a project's tasks, at the rate kept on each entry.
+    Dates are inclusive work dates, the same as the Books reports."""
+    from .db import Project, Task
+    from .time_models import TimeEntry
+
+    query = (select(Task.project_id, func.sum(TimeEntry.cost_paise)).join(Task, Task.id == TimeEntry.task_id)
+             .where(TimeEntry.status == 'approved', TimeEntry.cost_paise.is_not(None), Task.project_id.is_not(None))
+             .group_by(Task.project_id))
+    if project_id is not None:
+        query = query.where(Task.project_id == project_id)
+    if company_id is not None:
+        query = query.join(Project, Project.id == Task.project_id).where(Project.company_id == company_id)
+    if date_from:
+        query = query.where(TimeEntry.work_date >= date_from)
+    if date_to:
+        query = query.where(TimeEntry.work_date <= date_to)
+    return {pid: int(total or 0) for pid, total in db.execute(query)}
 
 
 def _posted_expenses(*columns):
@@ -41,6 +65,7 @@ def _posted_expense_totals(db, project_id):
 
 
 def project_expense(db, project_id):
+    """Posted Books cost only. Screens that show a project's cost use `portfolio_totals`, which adds staff time."""
     return _posted_expense_totals(db, project_id).get(project_id, 0), 'posted_books'
 
 
@@ -119,5 +144,7 @@ def portfolio_totals(db, project_id=None):
     """Net posted expenses and approved orders with an amount still to bill."""
     posted = _posted_expense_totals(db, project_id)
     orders = _outstanding_orders(db, project_id)
-    projects = {pid: amounts(posted.get(pid, 0), orders.get(pid, 0)) for pid in posted.keys() | orders.keys()}
-    return projects, amounts(sum(posted.values()), sum(orders.values()))
+    staff = staff_time_totals(db, project_id)
+    projects = {pid: amounts(posted.get(pid, 0), orders.get(pid, 0), staff.get(pid, 0))
+                for pid in posted.keys() | orders.keys() | staff.keys()}
+    return projects, amounts(sum(posted.values()), sum(orders.values()), sum(staff.values()))

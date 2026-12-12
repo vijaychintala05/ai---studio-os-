@@ -458,6 +458,7 @@ def create_project(db, name, client='', budget_paise=0, stage=None, actor='syste
     p = Project(name=str(name).strip(),client=client,client_id=party.id if party else None,budget_paise=int(budget_paise),
                 approved_budget_paise=approved,budget_status='approved' if approved else 'not_decided',stage=stage)
     db.add(p); db.flush()
+    project_budget.sync_work_budget(db, p, actor)   # the Work project budget is the approved budget (G1)
     add_audit(db,'create','project',p.id,f'Created project {p.name}',actor=actor)
     db.commit(); return p
 
@@ -3487,8 +3488,8 @@ def chat_answer(v:AnswerIn,user:User=Depends(current_user),db:Session=Depends(ge
     ticket,item=_item_for_edit(db,v.item_id,user)
     if ticket.session_id!=session.id:raise HTTPException(404,'That draft is not in this conversation')
     if item.status!='pending':raise HTTPException(409,'This item has already been decided')
-    if item.item_type == form_fields.PERSON_VALUES_TYPE:
-        raise HTTPException(422, 'Review extra person details in the Inbox.')
+    if item.item_type in form_fields.PRIVATE_TYPES:
+        raise HTTPException(422, 'Review private staff details in the Inbox.')
     if item.item_type in ('finance_expense', 'finance_reimburse_staff') and v.field in ('request_key', 'site_expense', 'claim_id', 'receipt_intake_id'):
         raise HTTPException(422,'Keep the original expense reference.')
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS and v.field == 'idempotency_key':
@@ -4200,7 +4201,7 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
     item.flags=review_flags(db,item.item_type,item.after_data)+['Edited by reviewer; requires reapproval']
     ticket.status='in_review'
     audit_edit = f'Ticket #{ticket.id} item edited.'
-    if item.item_type != form_fields.PERSON_VALUES_TYPE:
+    if item.item_type not in form_fields.PRIVATE_TYPES:
         audit_edit += f' Previous proposal: {json.dumps(old,ensure_ascii=False)[:260]}'
     add_audit(db, 'edit_ticket_item', 'ticket_item', item.id, audit_edit, actor=user.username)
     changes=item_changes(db,item.item_type,old,item.after_data)

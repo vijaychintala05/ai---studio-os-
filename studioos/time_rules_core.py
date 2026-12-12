@@ -128,6 +128,18 @@ def cost_paise(minutes, rate_paise_per_hour):
     return (minutes * rate_paise_per_hour + 30) // 60
 
 
+DEFAULT_MONTHLY_HOURS = 208   # owner decision: 26 working days of 8 hours; a setting the owner can change
+
+
+def hourly_cost_from_salary(monthly_salary_paise, monthly_hours):
+    """Whole paise per hour, rounded half up: the monthly salary spread over the hours worked in a month."""
+    if type(monthly_salary_paise) is not int or not 0 < monthly_salary_paise <= 1_000_000_000:
+        raise ValueError('A monthly salary is whole paise, above zero')
+    if type(monthly_hours) is not int or monthly_hours <= 0:
+        raise ValueError('The hours worked in a month must be above zero')
+    return (monthly_salary_paise + monthly_hours // 2) // monthly_hours
+
+
 def validate_rate(paise, effective_from):
     if type(paise) is not int or not 0 < paise <= 10_000_000:
         raise ValueError('A rate is whole paise per hour, above zero')
