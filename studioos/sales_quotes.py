@@ -138,6 +138,8 @@ def apply(db: Session, item, actor) -> dict:
             SalesQuote.entity_id == clean['entity_id'],
             SalesQuote.quote_number == clean['quote_number'],
         )) or 0)
+        from .project_links import adopt_client
+        adopt_client(db, clean['project_id'], clean['client_id'], getattr(actor, 'username', actor))
         q = SalesQuote(
             entity_id=clean['entity_id'],
             client_id=clean['client_id'],

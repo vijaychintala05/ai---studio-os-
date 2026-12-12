@@ -106,6 +106,8 @@ def project_for_company(db, project_id, company_id, actor=None):
 
 
 def project_client(db, project, client_id):
+    """The client for a Books entry on this project. Once a project has a client, only that client can be billed on it.
+    A project with no linked client takes the first one billed (see adopt_client), so it never has two."""
     linked = project.client_id if project is not None else None
     if client_id is None:
         client_id = linked
@@ -113,4 +115,27 @@ def project_client(db, project, client_id):
     if linked is not None and client.id != linked:
         expected = db.get(Party, linked)
         raise ValueError(f"This project's client is {expected.name}. Choose that client or leave the project blank.")
+    typed = (project.client or '').strip() if project is not None and linked is None else ''
+    if typed and typed.casefold() != client.name.strip().casefold():
+        raise ValueError(f"This project's client is written as {typed}. Link that client on the project first "
+                         '(Change company or client), then bill them.')
     return client
+
+
+def adopt_client(db, project_id, client_id, actor=''):
+    """Called when an approved Books entry bills a client on a project: a project with no linked client gets that
+    client, so Projects and Books name the same client (BOOKS_PROJECTS_GAPS A1, A2)."""
+    from .db import add_audit
+
+    if project_id is None or client_id is None:
+        return
+    project = db.get(Project, project_id)
+    if project is None or project.client_id is not None:
+        return
+    client = client_record(db, client_id)
+    project.client_id = client.id
+    project.client = client.name
+    if not project.client_phone and client.phone:
+        project.client_phone = client.phone
+    add_audit(db, 'link_client', 'project', project.id,
+              f'{client.name} became the client of {project.name} when they were first billed on it', actor=str(actor or ''))

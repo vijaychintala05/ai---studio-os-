@@ -193,3 +193,34 @@ def test_over_budget_means_the_same_in_the_budget_screen_chat_and_connector(admi
     work = admin.get(f'/api/budgets/project/{pid}/money').json()
     assert work['approved_budget_paise'] == 500_000
     assert work['contract_value_paise'] == admin.get(f'/api/projects/{pid}/page').json()['project']['contract_value_paise']
+
+
+# A1, A2, I1 --------------------------------------------------------------------------------------------------
+def test_the_first_client_billed_becomes_the_projects_client(admin):
+    entity, pid, _ = _setup_with_chart(admin)
+    cid, _ = books_client(admin, 'Fictional First Client')
+    other, _ = books_client(admin, 'Zeta Independent Owners')
+    assert project_row(admin, pid)['client_id'] is None
+    _invoice(admin, entity, cid, pid, 'ONE-LINK-1', invoice_days_ago=0, due_in=30)
+    row = project_row(admin, pid)
+    assert row['client_id'] == cid and row['client'] == 'Fictional First Client'
+    assert admin.get(f'/api/projects/{pid}/page').json()['project']['client_name'] == 'Fictional First Client'
+
+    # A second, different client can no longer be billed on the same project.
+    import pytest
+    with pytest.raises(AssertionError, match="client is Fictional First Client"):
+        _invoice(admin, entity, other, pid, 'ONE-LINK-2', invoice_days_ago=0, due_in=30)
+
+
+def test_a_billable_expense_follows_the_projects_client(admin):
+    from .test_finance_expense import expense_data
+
+    entity, pid, _ = _setup_with_chart(admin)
+    cid, _ = books_client(admin, 'Fictional First Client')
+    other, _ = books_client(admin, 'Zeta Independent Owners')
+    _invoice(admin, entity, cid, pid, 'ONE-BILLABLE-1', invoice_days_ago=0, due_in=30)
+    data = expense_data(admin, entity, project_id=pid, amount_paise=50_000, note='Fictional courier',
+                        date=_day(0), request_key='fictional-billable-mismatch-1')
+    data.update(billable=True, customer_id=other)
+    r = write(admin, 'post', '/api/universal/proposals', {'kind': 'finance_expense', 'data': data, 'evidence': 'Fictional'})
+    assert r.status_code in (400, 422) and 'Fictional First Client' in r.text, r.text

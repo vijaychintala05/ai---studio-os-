@@ -327,6 +327,8 @@ def apply(db: Session, item, actor) -> dict:
         return {'record_type': 'sales_reverse_advance', 'id': adv.id, 'journal_id': rj.id}
 
     if typ == 'sales_advance':
+        from .project_links import adopt_client
+        adopt_client(db, clean.get('project_id'), clean.get('client_id'), getattr(actor, 'username', actor))
         adv = SalesAdvance(**clean, ticket_id=item.ticket_id)
         db.add(adv)
         db.flush()

@@ -201,6 +201,8 @@ def apply(db: Session, item, actor) -> dict:
         clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_invoice':
         period_rules.check_document_date(db, clean['entity_id'], 'books', clean['invoice_date'])
+        from .project_links import adopt_client
+        adopt_client(db, clean['project_id'], clean['client_id'], getattr(actor, 'username', actor))
         inv = SalesInvoice(
             entity_id=clean['entity_id'], client_id=clean['client_id'],
             project_id=clean['project_id'], quote_id=clean['quote_id'],
