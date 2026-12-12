@@ -81,6 +81,7 @@
 /api/finance-ledger/purchase-path/{entity_id}
 /api/finance-ledger/reversals/{entity_id}
 /api/finance-ledger/staff-claims/{entity_id}
+/api/finance-ledger/staff-payments/{entity_id}
 /api/finance-ledger/standards/{entity_id}
 /api/finance-ledger/text-entries/{entity_id}
 /api/finance-ledger/trial-balance/{entity_id}
