@@ -461,7 +461,8 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), GLAccount.active.is_(True),
         GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name))]
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
-            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body)}
+            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),
+            'doc_date': inv.invoice_date}   # the receipt form's earliest date: a receipt can't predate its invoice
 
 
 def _entity_look(db: Session, entity_id: int, doc_type: str = ''):

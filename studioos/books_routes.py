@@ -1696,6 +1696,7 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
     from .expense_images import for_record
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': bill.entity_id,
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(vendor, subject, body),
+            'doc_date': bill.bill_date,   # the pay form's earliest date: a payment can't be dated before its bill
             'attachments': for_record(db, 'direct_bill', bill.id)}
 
 
