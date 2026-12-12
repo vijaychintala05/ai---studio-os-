@@ -6,7 +6,6 @@ Guarantees Balance Sheet identity: Assets == Liabilities + Equity + Net Profit.
 from __future__ import annotations
 
 import csv
-import re
 from collections import defaultdict
 from io import StringIO
 
@@ -430,15 +429,7 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
     }
 
 
-_PLAIN_NUMBER = re.compile(r'-?\d+(\.\d+)?')
-
-
-def _csv_cell(value):
-    """A spreadsheet runs a cell that starts with = + - @ (or a tab or return) as a formula. Names in a report are typed
-    by people, so such text gets a leading apostrophe. A plain number such as -12.00 is left as it is."""
-    if not isinstance(value, str) or value[:1] not in ('=', '+', '-', '@', '\t', '\r') or _PLAIN_NUMBER.fullmatch(value):
-        return value
-    return "'" + value
+from .csv_safe import spreadsheet_cell
 
 
 class _SafeWriter:
@@ -446,7 +437,7 @@ class _SafeWriter:
         self._w = csv.writer(buf)
 
     def writerow(self, row):
-        self._w.writerow([_csv_cell(v) for v in row])
+        self._w.writerow([spreadsheet_cell(v) for v in row])
 
 
 def report_to_csv(kind: str, data: dict) -> str:

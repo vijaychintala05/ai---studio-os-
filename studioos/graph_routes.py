@@ -145,9 +145,7 @@ def export_report(key: str, user: User = Depends(current_user), db: Session = De
     buf = io.StringIO()
     w = csv.writer(buf)
 
-    def safe(x):   # spreadsheet formula injection guard
-        x = str(x)
-        return "'" + x if x[:1] in ('=', '+', '-', '@') else x
+    from .csv_safe import spreadsheet_cell as safe   # formula guard that keeps negative numbers as numbers
     if out['mode'] == 'figure':
         w.writerow([f['label'] for f in out['figures']])
         w.writerow([safe(f['value']) for f in out['figures']])

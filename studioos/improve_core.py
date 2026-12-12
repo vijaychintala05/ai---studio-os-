@@ -192,10 +192,10 @@ class FakeSender:
     def configured(self):
         return True
 
-    def send(self, to: str, subject: str, text: str):
+    def send(self, to: str, subject: str, text: str, html: str | None = None, headers: dict | None = None):
         if not self.ok:
             raise OSError('fictional delivery failure')
-        self.sent.append({'to': to, 'subject': subject, 'text': text})
+        self.sent.append({'to': to, 'subject': subject, 'text': text, 'html': html, 'headers': headers or {}})
 
 
 class SmtpSender:
@@ -215,13 +215,21 @@ class SmtpSender:
     def configured(self):
         return bool(self.host and self.sender)
 
-    def send(self, to, subject, text):
+    def send(self, to, subject, text, html=None, headers=None):
+        """Plain text always; with html, the same email also carries a card version that mail apps show instead.
+        headers adds X-StudioOS-* lines (ids and fixed words) that a program can filter on; anything else is dropped."""
         import smtplib
         import ssl
         from email.message import EmailMessage
         m = EmailMessage()
         m['From'], m['To'], m['Subject'] = self.sender, to, subject
+        for key, value in (headers or {}).items():
+            value = str(value)
+            if re.fullmatch(r'X-StudioOS-[A-Za-z]{1,30}', key) and re.fullmatch(r'[A-Za-z0-9_,.:-]{1,200}', value):
+                m[key] = value
         m.set_content(text)
+        if html:
+            m.add_alternative(html, subtype='html')
         with smtplib.SMTP(self.host, self.port, timeout=20) as s:
             s.starttls(context=ssl.create_default_context())
             if self.user:
@@ -233,7 +241,7 @@ class NoSender:
     def configured(self):
         return False
 
-    def send(self, to, subject, text):
+    def send(self, to, subject, text, html=None, headers=None):
         raise OSError('Not set up')
 
 
