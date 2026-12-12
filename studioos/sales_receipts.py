@@ -16,7 +16,7 @@ from .db import (AccountingEntity, FinanceReversal, GLAccount, GLJournal, GLLine
 from .sales_invoices import assert_period_open
 
 SALES_RECEIPT_TYPES = frozenset({'sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance',
-                                 'sales_reverse_advance_allocation'})
+                                 'sales_reverse_advance_allocation', 'sales_reverse_advance'})
 SALES_RECEIPT_FIELDS = {
     'sales_receipt': {'invoice_id', 'deposit_account_id', 'tds_account_id', 'amount_paise',
                       'tds_paise', 'receipt_date', 'reference', 'idempotency_key'},
@@ -25,6 +25,7 @@ SALES_RECEIPT_FIELDS = {
                       'advance_account_id', 'amount_paise', 'receipt_date', 'reference', 'idempotency_key'},
     'sales_allocate_advance': {'advance_id', 'invoice_id', 'amount_paise', 'allocation_date', 'idempotency_key'},
     'sales_reverse_advance_allocation': {'allocation_id', 'reason'},
+    'sales_reverse_advance': {'advance_id', 'reason'},
 }
 
 
@@ -192,6 +193,26 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         assert_period_open(db, inv.entity_id, alloc.allocation_date[:7])
         return {'allocation_id': alloc.id, 'invoice_id': inv.id, 'reason': reason[:300]}
 
+    if typ == 'sales_reverse_advance':
+        adv_id = d.get('advance_id')
+        adv = db.get(SalesAdvance, adv_id) if type(adv_id) is int else None
+        if not adv or not adv.journal_id:
+            raise ValueError('Client retainer not found.')
+        if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == adv.journal_id)):
+            raise ValueError('This retainer has already been undone.')
+        applied = db.scalar(select(SalesInvoice.invoice_number).join(
+            SalesAdvanceAllocation, SalesAdvanceAllocation.invoice_id == SalesInvoice.id).where(
+            SalesAdvanceAllocation.advance_id == adv.id, SalesAdvanceAllocation.journal_id.is_not(None),
+            ~_reversed_subq(SalesAdvanceAllocation.journal_id)).order_by(SalesAdvanceAllocation.id).limit(1))
+        if applied:
+            raise ValueError(f'This retainer has been applied to invoice {applied}. Undo that first '
+                             "(Reverse button in the invoice's payment history), then undo the retainer.")
+        reason = str(d.get('reason') or '').strip()
+        if len(reason) < 5:
+            raise ValueError('Give a short reason (at least 5 characters) for undoing the retainer.')
+        assert_period_open(db, adv.entity_id, adv.receipt_date[:7])
+        return {'advance_id': adv.id, 'entity_id': adv.entity_id, 'reason': reason[:300]}
+
     if typ == 'sales_allocate_advance':
         adv = db.get(SalesAdvance, int(d.get('advance_id') or 0))
         inv = db.get(SalesInvoice, int(d.get('invoice_id') or 0))
@@ -231,6 +252,9 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
         return {'summary': f"Reverse receipt #{clean['receipt_id']} ({clean['reason']})", 'lines': []}
     if typ == 'sales_reverse_advance_allocation':
         return {'summary': f"Undo advance applied to invoice (allocation #{clean['allocation_id']}, {clean['reason']})", 'lines': []}
+    if typ == 'sales_reverse_advance':
+        adv = db.get(SalesAdvance, clean['advance_id'])
+        return {'summary': f"Undo client retainer {adv.reference} of ₹{adv.amount_paise / 100:,.2f} ({clean['reason']})", 'lines': []}
     if typ == 'sales_advance':
         return {'summary': f"Client advance / retainer ₹{clean['amount_paise'] / 100:,.2f} (ref {clean['reference']})", 'lines': []}
     return {'summary': f"Allocate ₹{clean['amount_paise'] / 100:,.2f} from advance #{clean['advance_id']} to invoice #{clean['invoice_id']}", 'lines': []}
@@ -295,6 +319,13 @@ def apply(db: Session, item, actor) -> dict:
         db.flush()
         return {'record_type': 'sales_reverse_advance_allocation', 'id': alloc.id, 'journal_id': rj.id}
 
+    if typ == 'sales_reverse_advance':
+        from .accounting_kernel import _reverse_posted
+        adv = db.get(SalesAdvance, clean['advance_id'])
+        rj = _reverse_posted(db, adv.journal_id, clean['reason'], item.ticket_id)
+        db.flush()
+        return {'record_type': 'sales_reverse_advance', 'id': adv.id, 'journal_id': rj.id}
+
     if typ == 'sales_advance':
         adv = SalesAdvance(**clean, ticket_id=item.ticket_id)
         db.add(adv)
@@ -343,7 +374,8 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
     if not client or client.deleted_at:
         raise ValueError('Client not found.')
     inv_stmt = select(SalesInvoice).where(SalesInvoice.client_id == client_id).order_by(SalesInvoice.id)
-    adv_stmt = select(SalesAdvance).where(SalesAdvance.client_id == client_id).order_by(SalesAdvance.id)
+    adv_stmt = (select(SalesAdvance).where(SalesAdvance.client_id == client_id, ~_reversed_subq(SalesAdvance.journal_id))
+                .order_by(SalesAdvance.id))                       # an undone retainer never reached the client's account
     if entity_id is not None:
         inv_stmt = inv_stmt.where(SalesInvoice.entity_id == entity_id)
         adv_stmt = adv_stmt.where(SalesAdvance.entity_id == entity_id)

@@ -258,7 +258,9 @@ function salesStatement(book) {
   const canApply = statement.invoices.some(row => row.owed_paise > 0);
   const advances = filteredAdvances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
-    <td>${canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : ''}</td></tr>`);
+    <td>${[canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : '',
+      // A retainer with nothing applied yet can be undone; one already applied is undone from the invoice first.
+      row.remaining_paise === row.amount_paise ? salesButton('undo-retainer', 'Undo', row.id) : ''].filter(Boolean).join(' ')}</td></tr>`);
   const dateFilter = `<div class="money-inline-filter"><label class="g-field"><span>From</span><input type="date" class="form-input" name="stmt_from" value="${esc(book.stmtFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" class="form-input" name="stmt_to" value="${esc(book.stmtTo || '')}"></label></div>`;
   const hasActivity = statement.invoices.length > 0 || statement.advances.length > 0 || (statement.credit_notes || []).length > 0;
   const pdfLink = hasActivity ? `<a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a>` : '';
@@ -334,10 +336,11 @@ function salesRenumberLines(form) {
 const SALES_FORM_TITLES = {
   quote: 'New quote', revise: 'Revise quote', accept: 'Mark quote accepted', invoice: 'New tax invoice',
   credit: 'Credit note', receipt: 'Record client payment', advance: 'Record client retainer', apply: 'Apply retainer',
+  'undo-retainer': 'Undo client retainer',
 };
 const SALES_MESSAGES = {
   quote: 'Quote', revise: 'Quote revision', accept: 'Quote acceptance', invoice: 'Invoice',
-  credit: 'Credit note', receipt: 'Payment', advance: 'Retainer', apply: 'Retainer allocation',
+  credit: 'Credit note', receipt: 'Payment', advance: 'Retainer', apply: 'Retainer allocation', 'undo-retainer': 'Retainer undo',
 };
 
 function salesForm(book) {
@@ -409,6 +412,11 @@ function salesForm(book) {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Available to apply <strong>${esc(salesMoney(advance.remaining_paise))}</strong></p>` +
       invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date');
+  } else if (type === 'undo-retainer') {
+    const advance = statement.advances.find(row => row.id === id);
+    fields = `<p>Undo retainer <strong>${esc(advance.reference)}</strong> of ${esc(salesMoney(advance.amount_paise))} received on ${esc(advance.receipt_date)}. ` +
+      'Once approved, it comes off the bank and off the client\'s unused retainers. Nothing is deleted; a reversing entry is added.</p>' +
+      salesInput('reason', 'Reason', '', 'text', ' required minlength="5" maxlength="300"');
   } else {
     const vendor = book.form.vendor;
     const saved = book.form.saved || {};
@@ -664,6 +672,8 @@ function salesDraft(form, book) {
       lines, note: value('note'), request_key: key,
       ...(expenseIds.length ? {expense_ids: expenseIds} : {})}];
   }
+  if (type === 'undo-retainer') return ['/api/universal/proposals', {kind: 'sales_reverse_advance',
+    data: {advance_id: book.form.id, reason: value('reason')}, evidence: 'Client retainer undone from the customer statement'}];
   const amount = salesReadAmount(data, 'amount');
   if (type === 'credit') {
     const tax = salesReadAmount(data, 'tax', true);
@@ -960,7 +970,7 @@ document.addEventListener('submit', async event => {
   errorBox.hidden = true;
   try {
     const [endpoint, data] = salesDraft(form, book);
-    const result = await api('/api/sales/' + endpoint, {method: 'POST', body: JSON.stringify(data)});
+    const result = await api(endpoint.startsWith('/') ? endpoint : '/api/sales/' + endpoint, {method: 'POST', body: JSON.stringify(data)});
     if (!active()) return;
     book.form = null;
     book.loaded = false;
