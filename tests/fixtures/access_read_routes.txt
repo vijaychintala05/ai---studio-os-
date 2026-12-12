@@ -33,6 +33,7 @@
 /api/books/projects/{project_id}/accounting
 /api/books/purchase-orders/{po_id}/pdf
 /api/books/recurring
+/api/books/recurring/sources
 /api/books/reports/ap-ageing
 /api/books/reports/purchases-by-supplier
 /api/books/reports/sales-by-client

@@ -450,10 +450,10 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>Title</span><input name="title" class="form-input" required minlength="2" maxlength="120" placeholder="e.g. Monthly office rent"></label>` +
     `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +
     `<label class="g-field"><span>Cadence</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
-    `<label class="g-field"><span>Next run date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(new Date().toISOString().slice(0, 10))}"></label>` +
-    `<label class="g-field"><span>Amount (₹)</span><input name="amount" class="form-input" inputmode="decimal" required placeholder="25000.00"></label>` +
-    `<label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="250" placeholder="Optional template note"></label>` +
-    `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send template for approval</button></div></form>` +
+    `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(new Date().toISOString().slice(0, 10))}"></label>` +
+    `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" required><option value="">Loading…</option></select></label>` +
+    `</div><p class="muted">Each draft copies the saved entry's supplier or client, lines and tax, dated for its own period.</p>` +
+    `<div class="section-gap"><button type="submit" class="btn btn-primary">Send template for approval</button></div></form>` +
     `</div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Set monthly account budget</div></div><div class="panel-body">` +
     `<form id="rpBudgetForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
@@ -497,6 +497,36 @@ async function rpLoadBudgetAccounts(form) {
   }
 }
 
+const rpRecurringRequests = new WeakMap();
+async function rpLoadRecurringSources(form) {
+  const entityId = Number(form.elements.entity_id.value);
+  const kind = form.elements.entry_kind.value;
+  const picker = form.elements.copy_from_id;
+  const submit = form.querySelector('button[type="submit"]');
+  const request = Symbol();
+  rpRecurringRequests.set(form, request);
+  const isCurrent = () => form.isConnected && rpRecurringRequests.get(form) === request;
+  picker.disabled = true;
+  submit.disabled = true;
+  picker.innerHTML = entityId
+    ? '<option value="">Loading saved entries…</option>'
+    : '<option value="">Set up a company first</option>';
+  if (!entityId) return;
+  try {
+    const res = await api(`/api/books/recurring/sources?entity_id=${entityId}&entry_kind=${encodeURIComponent(kind)}`);
+    if (!isCurrent()) return;
+    const sources = res.sources || [];
+    picker.innerHTML = sources.length
+      ? '<option value="">Choose the entry to repeat</option>' + sources.map(src => `<option value="${Number(src.id)}">${esc(src.label)}</option>`).join('')
+      : '<option value="">Save one of these first, then repeat it here</option>';
+    picker.disabled = submit.disabled = !sources.length;
+  } catch (error) {
+    if (!isCurrent()) return;
+    picker.innerHTML = '<option value="">Saved entries could not be loaded</option>';
+    notify(error.message, true);
+  }
+}
+
 const RP_VIEWS = {reports: ['Financial Reports', rpReportsView], taxtools: ['Tax & Recurring', rpTaxToolsView]};
 const _rpRender = render;
 render = function () {
@@ -508,6 +538,8 @@ render = function () {
   $('breadcrumb').textContent = v[0];
   const budgetForm = $('rpBudgetForm');
   if (budgetForm) rpLoadBudgetAccounts(budgetForm);
+  const recurringForm = $('rpRecurringForm');
+  if (recurringForm) rpLoadRecurringSources(recurringForm);
 };
 
 document.addEventListener('click', async e => {
@@ -606,6 +638,11 @@ document.addEventListener('change', async e => {
     }
     return;
   }
+  const rcf = e.target.closest('#rpRecurringForm');
+  if (rcf && ['entity_id', 'entry_kind'].includes(e.target.name)) {
+    await rpLoadRecurringSources(rcf);
+    return;
+  }
   const bf = e.target.closest('#rpBudgetForm');
   if (bf && state.rp.opts) {
     if (e.target.name === 'entity_id') {
@@ -622,9 +659,8 @@ document.addEventListener('submit', async e => {
     e.preventDefault();
     const btn = rf.querySelector('button[type="submit"]');
     if (btn?.disabled) return;
-    let amountPaise;
-    try { amountPaise = bkParsePaise(rf.amount.value); } catch { amountPaise = 0; }
-    if (!Number.isFinite(amountPaise) || amountPaise <= 0) { notify('Enter a positive template amount in rupees.', true); return; }
+    const copyFromId = Number(rf.copy_from_id.value);
+    if (!copyFromId) { notify('Choose the saved entry to repeat.', true); return; }
     if (btn) btn.disabled = true;
     try {
       const entityId = Number(rf.entity_id.value);
@@ -636,7 +672,7 @@ document.addEventListener('submit', async e => {
           title: rf.title.value.trim(),
           cadence: rf.cadence.value,
           next_run_date: rf.next_run_date.value,
-          payload_json: {entity_id: entityId, amount_paise: amountPaise, note: rf.note.value.trim()},
+          copy_from_id: copyFromId,
           request_key: rf.dataset.requestKey,
         }),
       });

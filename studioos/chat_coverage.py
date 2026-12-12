@@ -130,6 +130,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/projects/\{project_id\}/accounting$', READY, 'books_project_accounting'),
     (r'^POST /api/books/(manual-journals|transfers|accounts(/update)?|account-budgets|recurring|bills/allocate|bank-unreconcile)$', READY, 'books_journal_or_transfer_draft'),
     (r'^GET /api/books/parties/\{party_id\}$', LINK, 'books'),
+    (r'^GET /api/books/recurring/sources$', LINK, 'books'),   # saved entries a recurring template can repeat
     (r'^POST /api/books/parties/\{party_id\}/edit$', LINK, 'books'),   # edit a client or supplier on the Books screen
     (r'^GET /api/books/journals-and-transfers$', LINK, 'books'),   # past journals and money moves, reversed on the Books screen
     (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen

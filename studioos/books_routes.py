@@ -1034,7 +1034,8 @@ class RecurringEntryIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     cadence: str = Field(default='monthly', max_length=20)
     next_run_date: str = Field(min_length=10, max_length=10)
-    payload_json: dict
+    payload_json: dict | None = None
+    copy_from_id: StrictInt | None = None      # an existing bill, invoice or journal of this kind to repeat
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -1062,12 +1063,76 @@ def list_recurring_entries(entity_id: int | None = None, user: User = Depends(pe
     ]}
 
 
+RECURRING_SOURCES = {'direct_bill': (FinanceDirectBill, 'invoice_number', 'bill_date', 'amount_paise', 'Bill'),
+                     'sales_invoice': ('SalesInvoice', 'invoice_number', 'invoice_date', 'total_paise', 'Invoice'),
+                     'manual_journal': ('FinanceManualJournal', 'reference', 'entry_date', 'total_paise', 'Journal')}
+ONE_OFF_KEYS = ('idempotency_key', 'request_key', 'quote_id', 'expense_ids', 'po_id', 'attachment_id', 'document_id')
+
+
+def _source_model(kind: str):
+    from . import db as models
+    model = RECURRING_SOURCES[kind][0]
+    return getattr(models, model) if isinstance(model, str) else model
+
+
+def _source_hidden(db: Session, journal_id, allowed) -> bool:
+    """True when the record's journal touches a project this person cannot see."""
+    if allowed is None or journal_id is None:
+        return False
+    pids = set(db.scalars(select(GLLine.project_id).where(GLLine.journal_id == journal_id, GLLine.project_id.is_not(None))))
+    return bool(pids - set(allowed))
+
+
+def recurring_source_payload(db: Session, kind: str, record_id: int, entity_id: int, user: User) -> dict:
+    """The saved entry's own approved details, minus what belongs to that one entry, ready to repeat."""
+    from .db import ApprovalTicketItem
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    model, number_key = _source_model(kind), RECURRING_SOURCES[kind][1]
+    row = db.get(model, record_id)
+    if not row or row.entity_id != entity_id or row.journal_id is None or _source_hidden(db, row.journal_id, visible_project_ids(db, user)):
+        raise ValueError('Choose a saved entry of this type in this company to repeat.')
+    items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == row.ticket_id,
+                                                        ApprovalTicketItem.item_type == ENTRY_KIND_TO_ITEM[kind],
+                                                        ApprovalTicketItem.status.in_(('approved', 'committed')))).all()
+    if len(items) > 1:
+        items = [i for i in items if str((i.after_data or {}).get(number_key) or '') == str(getattr(row, number_key) or '')]
+    if len(items) != 1:
+        raise ValueError('This entry\'s details could not be found. Fill the template by hand instead.')
+    payload = {k: v for k, v in dict(items[0].after_data or {}).items() if k not in ONE_OFF_KEYS}
+    payload['entity_id'] = entity_id
+    return payload
+
+
+@router.get('/recurring/sources')
+def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Saved bills, invoices or journals of one company that a recurring template can copy, newest first."""
+    if entry_kind not in RECURRING_SOURCES:
+        raise HTTPException(422, 'Entry kind must be direct_bill, sales_invoice, or manual_journal.')
+    model, number_key, date_key, amount_key, word = RECURRING_SOURCES[entry_kind]
+    model = _source_model(entry_kind)
+    allowed = visible_project_ids(db, user)
+    rows = db.scalars(select(model).where(model.entity_id == entity_id, model.journal_id.is_not(None))
+                      .order_by(model.id.desc()).limit(100)).all()
+    out = []
+    for r in rows:
+        if _source_hidden(db, r.journal_id, allowed):
+            continue
+        number = getattr(r, number_key) or f'#{r.id}'
+        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · Rs {getattr(r, amount_key) / 100:,.2f}'})
+    return {'sources': out[:50]}
+
+
 @router.post('/recurring')
 def create_recurring_entry_draft(v: RecurringEntryIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """M3-6: Draft a recurring entry template for approval (never auto-posts)."""
+    """M3-6: Draft a recurring entry template for approval (never auto-posts).
+    copy_from_id repeats a saved bill, invoice or journal, so the template holds everything a draft needs."""
     from .main import _manual_draft
-    payload = v.model_dump(exclude={'request_key'})
+    payload = v.model_dump(exclude={'request_key', 'copy_from_id'})
     try:
+        if v.copy_from_id is not None:
+            if v.entry_kind not in RECURRING_SOURCES:
+                raise ValueError('Entry kind must be direct_bill, sales_invoice, or manual_journal.')
+            payload['payload_json'] = recurring_source_payload(db, v.entry_kind, v.copy_from_id, v.entity_id, user)
         return _manual_draft(db, user, 'finance_recurring_entry', payload,
                              evidence='Recurring template drafted in Books', request_key=v.request_key)
     except ValueError as exc:
