@@ -140,7 +140,6 @@ def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
 @router.get('/summary')
 def sales_summary(entity_id: int, include_details: bool = False, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     from .db import ApprovalTicket, ApprovalTicketItem
-    from .sales_receipts import advance_remaining
 
     if db.get(AccountingEntity, entity_id) is None:
         raise HTTPException(404, 'Company not found.')
@@ -159,9 +158,16 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
         SalesAdvance.journal_id.is_not(None), ~select(FinanceReversal.id).where(
             FinanceReversal.original_journal_id == SalesAdvance.journal_id).exists())).all()
 
+    # What each retainer has already been applied to, in one query for all of them (same rule as advance_remaining).
+    from .db import SalesAdvanceAllocation
+    from .sales_receipts import _reversed_subq
+    used = dict(db.execute(select(SalesAdvanceAllocation.advance_id, func.sum(SalesAdvanceAllocation.amount_paise))
+                           .where(SalesAdvanceAllocation.advance_id.in_([a.id for a in advances] or [-1]),
+                                  ~_reversed_subq(SalesAdvanceAllocation.journal_id))
+                           .group_by(SalesAdvanceAllocation.advance_id)).all())
     base = {
         'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-        'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances),
+        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0)) for a in advances),
     }
     if not include_details:
         return base
@@ -251,8 +257,15 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
     if entity_id is not None:
         stmt = stmt.where(SalesQuote.entity_id == entity_id)
     quotes = db.scalars(stmt).all()
-    acc_map = {a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance)).all()}
     quote_ids = [q.id for q in quotes]
+    # Acceptances and lines are read for the listed quotes in a few queries, not one per quote, so the Sales
+    # screen stays quick as quotes pile up (and another company's acceptances are never read).
+    acc_map, lines_map = {}, {}
+    for start in range(0, len(quote_ids), 900):
+        chunk = quote_ids[start:start + 900]
+        acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
+        for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
+            lines_map.setdefault(line.quote_id, []).append(line)
     inv_map = {}
     if quote_ids:
         rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
@@ -261,7 +274,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
                 inv_map[inv.quote_id] = inv
     out = []
     for q in quotes:
-        lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
+        lines = lines_map.get(q.id, [])
         acc = acc_map.get(q.id)
         linked_inv = inv_map.get(q.id)
         out.append({
