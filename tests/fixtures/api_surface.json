@@ -1262,7 +1262,7 @@
    "dependencies": [
     "current_user",
     "get_db",
-    "permit.<locals>.authorize[('admin', 'accounts')]"
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
    ],
    "handler": "journals_and_transfers",
    "methods": [

@@ -91,3 +91,8 @@ process.stdout.write(JSON.stringify({html, readOnly, empty: bkJournalsTransfersH
     assert 'Reversed' in html
     assert 'data-bk-reverse-entry' not in out['readOnly']
     assert 'No manual journals or money moves' in out['empty']
+
+
+def test_a_manager_who_can_draft_reversals_can_see_the_list(admin):
+    manager, _ = staff(admin, 'fictional.jt.manager', 'manager')
+    assert manager.get('/api/books/journals-and-transfers').status_code == 200

@@ -662,7 +662,7 @@ def create_manual_journal_draft(v: ManualJournalIn, user: User = Depends(permit(
 
 
 @router.get('/journals-and-transfers')
-def journals_and_transfers(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Posted manual journals and money moves, newest first, so a wrong one can be reversed from Books."""
     from .db import FinanceManualJournal, FinanceTransfer
     allowed = visible_project_ids(db, user)
