@@ -519,9 +519,14 @@ const BK_WRITE_ROLES = ['admin', 'manager', 'accounts'];
 
 // Actions on one row of a supplier's payments: the voucher, and for a direct bill payment, a reversal.
 function bkPaymentActions(x, role) {
-  const pdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf" target="_blank" rel="noopener">Voucher PDF</a> <a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/remittance.pdf" target="_blank" rel="noopener">Remittance advice</a>` : '';
-  const reverse = x.id && x.direct && BK_WRITE_ROLES.includes(role)
-    ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="reverse-payment" data-id="${Number(x.id)}" data-ref="${esc(x.reference)}">Reverse payment</button>`
+  // Direct, bank and cash payments are numbered separately, so the links say which kind this payment is.
+  // A row that does not say its kind gets no buttons, so a link can never open another payment with the same number.
+  const payKind = x.pdf_kind || (x.direct ? 'direct' : '');
+  if (!x.id || !payKind) return '';
+  const kind = encodeURIComponent(payKind);
+  const pdf = x.id ? `<a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/pdf?kind=${kind}" target="_blank" rel="noopener">Voucher PDF</a> <a class="btn btn-secondary btn-sm" href="/api/books/payments/${Number(x.id)}/remittance.pdf?kind=${kind}" target="_blank" rel="noopener">Remittance advice</a>` : '';
+  const reverse = x.id && BK_WRITE_ROLES.includes(role)
+    ? `<button type="button" class="btn btn-secondary btn-sm" data-bk="reverse-payment" data-id="${Number(x.id)}" data-pay-kind="${esc(payKind)}" data-ref="${esc(x.reference)}">Reverse payment</button>`
     : '';
   return [pdf, reverse].filter(Boolean).join(' ');
 }
@@ -580,14 +585,15 @@ function bkProposeAdvanceUndo(id, kind, reason) {
   });
 }
 
-function bkProposePaymentReversal(paymentId, reason) {
+function bkProposePaymentReversal(paymentId, reason, payKind = 'direct') {
+  // A direct-bill payment and a purchase-order bill payment (bank or cash) are reversed by different entries.
+  const id = Number(paymentId);
+  const kind = payKind === 'direct' ? 'finance_reverse_direct_bill_payment' : 'finance_reverse_payment';
+  const data = payKind === 'direct' ? {payment_id: id, reason}
+    : payKind === 'po_cash' ? {cash_payment_id: id, reason} : {payment_id: id, reason};
   return api('/api/universal/proposals', {
     method: 'POST',
-    body: JSON.stringify({
-      kind: 'finance_reverse_direct_bill_payment',
-      evidence: 'Reverse a supplier payment from the supplier page',
-      data: {payment_id: Number(paymentId), reason},
-    }),
+    body: JSON.stringify({kind, evidence: 'Reverse a supplier payment from the supplier page', data}),
   });
 }
 
@@ -840,7 +846,7 @@ document.addEventListener('click', e => {
         if (!reason || !String(reason).trim()) return;
         reversePayment.disabled = true;
         try {
-          const res = await bkProposePaymentReversal(reversePayment.dataset.id, String(reason).trim());
+          const res = await bkProposePaymentReversal(reversePayment.dataset.id, String(reason).trim(), reversePayment.dataset.payKind || 'direct');
           notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Reversal #${res.ticket_id} sent for approval.`);
         } catch (err) {
           notify(err.message, true);

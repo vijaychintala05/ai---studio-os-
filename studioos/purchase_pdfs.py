@@ -116,7 +116,8 @@ def _voucher_data(db: Session, payment_id: int, kind: str) -> tuple[dict, int]:
         pdate, ref, amt, jid, tid = pay.payment_date, pay.payment_reference, pay.amount_paise, pay.journal_id, pay.ticket_id
         bill_total, bill_balance = bill.amount_paise, direct_bill_outstanding(db, bill.id)
     else:
-        pay = db.get(FinanceSupplierPayment, payment_id) or db.get(FinanceSupplierCashPayment, payment_id)
+        # Bank (po) and cash (po_cash) payments are numbered separately; looking in both could open the wrong one.
+        pay = db.get(FinanceSupplierCashPayment if kind == 'po_cash' else FinanceSupplierPayment, payment_id)
         if pay is None or not pay.journal_id:
             raise ValueError('Posted supplier payment not found.')
         bill = db.get(FinanceSupplierBill, pay.bill_id)
