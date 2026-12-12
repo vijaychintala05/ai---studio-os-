@@ -1420,6 +1420,32 @@ class NotificationPush(Base):
     pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     reached: Mapped[bool] = mapped_column(Boolean, default=False)
 
+class NotificationEmailChoice(Base):
+    """One person's choice of which notices also come by email: off, important (Needs-action and Urgent) or all.
+    No row means the default (important)."""
+    __tablename__ = 'notification_email_choices'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(20), default='important')
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class NotificationEmail(Base):
+    """Append-only: what happened when a notice was looked at for email (sent, not wanted, or could not be sent),
+    so a notice is never emailed twice. Holds no address and no message text."""
+    __tablename__ = 'notification_emails'
+    event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
+    handled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    outcome: Mapped[str] = mapped_column(String(40), default='')
+
+class CalendarFeed(Base):
+    """One person's private calendar link. Only a fingerprint (SHA-256) of the secret part of the link is kept,
+    so the link cannot be read back from the database; making a new link replaces the old one."""
+    __tablename__ = 'calendar_feeds'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
 class FinanceReversal(Base):
     """Append-only link between original and balanced corrective GL journals."""
     __tablename__ = 'finance_reversals'

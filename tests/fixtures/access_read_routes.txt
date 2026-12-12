@@ -257,4 +257,7 @@
 /api/notifications/mine
 /api/notifications/push/status
 /api/notifications/quiet-hours
+/api/notifications/email
+/api/notifications/calendar
+/cal/{token}.ics
 /health/ready

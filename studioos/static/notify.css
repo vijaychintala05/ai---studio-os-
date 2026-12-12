@@ -12,3 +12,9 @@
 .notify-item.is-urgent .notify-title::before{content:"Urgent · ";color:#B3261E}
 .notify-body{display:block;font-size:13px;opacity:.75;margin-top:2px}
 .notify-empty{padding:16px 4px;opacity:.7;font-size:14px}
+.notify-more{margin-bottom:10px;font-size:14px}
+.notify-more>summary{cursor:pointer;padding:4px 0;min-height:32px}
+.notify-field{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.notify-field select{flex:1;min-height:36px}
+.notify-link{display:block;width:100%;box-sizing:border-box;margin:0 0 8px;font-size:12px;min-height:36px}
+.notify-setup .btn+.btn{margin-left:6px}

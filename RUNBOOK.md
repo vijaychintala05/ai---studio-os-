@@ -237,6 +237,34 @@ One-time setup, done by you on the server (an agent never touches the settings f
 Phone alerts are used for Needs-action and Urgent notices. Normal notices stay in the bell list. Quiet hours (9 pm to 7 am by default) hold everything except Urgent. The alert on the lock screen shows only the notice title; the details are fetched inside the app after you sign in.
 The server must be able to reach Apple's push service (`web.push.apple.com`), Google's (`fcm.googleapis.com`) and Mozilla's (`updates.push.services.mozilla.com`).
 
+## Email notices
+Email notices are the same notices as the bell and phone alerts, also sent by email. Each person chooses under the bell,
+**Email and calendar**: **No email**, **Only things that need me** (Needs-action and Urgent, the default) or **Every notice**.
+1. Email uses the mail settings that already exist for emailed summaries, in the server's settings file (the env file), never in
+   the app: `STUDIOOS_SMTP_HOST`, `STUDIOOS_SMTP_PORT` (587), `STUDIOOS_SMTP_USER`, `STUDIOOS_SMTP_PASSWORD`, `STUDIOOS_SMTP_FROM`.
+   compose.yaml already passes them to StudioOS. Any mail service that offers SMTP works, for example Google Workspace or Gmail
+   (with an app password made for StudioOS, not your normal password) or Zoho Mail. Keep the password private like any other.
+2. Set `STUDIOOS_APP_URL` to the staff address, for example `https://app.sensestudios.in`, so emails can link to StudioOS and
+   calendar links use the right address. Restart StudioOS.
+3. Each person needs an email address on their StudioOS account. Open the bell, then **Email and calendar**, then
+   **Send me a test email**.
+Rules: quiet hours hold email like phone alerts (Urgent still goes at once); a notice is emailed once and never more than a
+day late; a site engineer (or anyone whose role may not see amounts) never gets an amount by email: the email says to open
+StudioOS instead.
+
+## Calendar link (tasks in Google Calendar)
+Each person can put their own open StudioOS tasks that have a due date into Google Calendar (or Apple or Outlook Calendar).
+Open the bell, then **Email and calendar**, then **Get my calendar link**, and copy the link. In Google Calendar on a computer:
+next to **Other calendars** press **+**, choose **From URL**, paste the link, then **Add calendar**. Google reads the link by
+itself, usually every few hours, so a change in StudioOS takes a while to show. It is one-way: StudioOS stays the record.
+- The link is private: anyone who has it can see that person's task names. **Make a new link** stops the old one at once;
+  **Switch off** stops it completely. An inactive person's link stops working.
+- Google's servers read the link without signing in, so the address `/cal/` must stay reachable from the internet. If you
+  later put Cloudflare Access in front of the staff address, add a bypass rule for the path `/cal/` only.
+- A full two-way Google Calendar connection (StudioOS writing events straight into Google, or reading your free time) would need
+  a Google Cloud project with the Calendar API, an OAuth consent screen and a client ID and secret kept in the settings file.
+  It is not built; the link above covers tasks with due dates without any of that.
+
 ## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
 Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
 1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).
