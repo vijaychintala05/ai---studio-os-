@@ -647,24 +647,44 @@ def allocate_sales_advance_draft(v: SalesAdvanceAllocateIn, user: User = Depends
         raise HTTPException(422, str(exc))
 
 
+def _statement_period(date_from: str | None, date_to: str | None) -> None:
+    from datetime import date as _date
+    for label, day in (('From', date_from), ('To', date_to)):
+        if day:
+            try:
+                ok = len(day) == 10 and _date.fromisoformat(day).isoformat() == day
+            except ValueError:
+                ok = False
+            if not ok:
+                raise HTTPException(422, f'The {label} date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, 'The From date must be on or before the To date.')
+
+
 @router.get('/clients/{client_id}/statement')
-def get_customer_statement(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
-    """M3-2: Customer statement showing invoices, open receivable, and unallocated retainers."""
+def get_customer_statement(client_id: int, entity_id: int | None = None, date_from: str | None = None,
+                           date_to: str | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """M3-2: Customer statement showing invoices, open receivable, and unallocated retainers, plus the client's
+    account for a period: the balance at the start, each item with the balance after it, and the balance at the end."""
     from .sales_receipts import customer_statement
+    _statement_period(date_from, date_to)
     try:
-        return customer_statement(db, client_id, entity_id=entity_id)
+        return customer_statement(db, client_id, entity_id=entity_id, date_from=date_from or None, date_to=date_to or None)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
 
 @router.get('/clients/{client_id}/statement.pdf')
-def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)),
+def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, date_from: str | None = None,
+                               date_to: str | None = None, user: User = Depends(permit(*FINANCE_READ)),
                                db: Session = Depends(get_db)):
-    """A4 client statement of account (same figures as the Customer statement screen)."""
+    """A4 client statement of account (same figures as the Customer statement screen), with the account for the
+    period when From or To is given."""
     from .pdf_templates import render_client_statement
     from .sales_receipts import customer_statement
+    _statement_period(date_from, date_to)
     try:
-        data = customer_statement(db, client_id, entity_id=entity_id)
+        data = customer_statement(db, client_id, entity_id=entity_id, date_from=date_from or None, date_to=date_to or None)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     company = entity_id or db.scalar(select(SalesInvoice.entity_id).where(SalesInvoice.client_id == client_id).limit(1))
