@@ -9,6 +9,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, FinanceDirectBill, FinanceReversal, FinanceVendorCredit, GLAccount,
                  GLJournal, GLLine, Party, SalesCreditNote, SalesInvoice, add_audit)
@@ -66,8 +67,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         assert_period_open(db, ent_id, ndate[:7])
         ap = _acc(db, ent_id, d.get('ap_account_id'), 'Accounts Payable')
         exp = _acc(db, ent_id, d.get('expense_account_id'), 'Expense account')
-        taxable = int(d.get('taxable_paise') or 0)
-        tax = int(d.get('tax_paise') or 0)
+        taxable = whole_number(d.get('taxable_paise'), 'Taxable amount (paise)')
+        tax = whole_number(d.get('tax_paise'), 'Tax (paise)')
         if taxable <= 0 or tax < 0:
             raise ValueError('Taxable amount must be positive and tax cannot be negative.')
         tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Input GST').id if tax > 0 else None
@@ -143,8 +144,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         assert_period_open(db, ent_id, ndate[:7])
         ar = _acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
         inc = _acc(db, ent_id, d.get('income_account_id'), 'Income account')
-        taxable = int(d.get('taxable_paise') or 0)
-        tax = int(d.get('tax_paise') or 0)
+        taxable = whole_number(d.get('taxable_paise'), 'Taxable amount (paise)')
+        tax = whole_number(d.get('tax_paise'), 'Tax (paise)')
         if taxable <= 0 or tax < 0:
             raise ValueError('Taxable amount must be positive and tax cannot be negative.')
         tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Output GST').id if tax > 0 else None

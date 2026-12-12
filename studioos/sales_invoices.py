@@ -10,6 +10,7 @@ from io import BytesIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, ClosedAccountingPeriod, FinanceReversal, GLAccount, GLJournal, GLLine,
                  SalesInvoice, SalesInvoiceLine, SalesQuote, SalesQuoteAcceptance, add_audit)
@@ -96,9 +97,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             desc = str(ln.get('description') or '').strip()
             if not desc:
                 raise ValueError(f'Line {idx}: description is required.')
-            qty = int(ln.get('quantity') or 0)
-            rate = int(ln.get('rate_paise') or 0)
-            bps = int(ln.get('tax_rate_bps') or 0)
+            qty = whole_number(ln.get('quantity'), f'Line {idx}: quantity')
+            rate = whole_number(ln.get('rate_paise'), f'Line {idx}: rate (paise)')
+            bps = whole_number(ln.get('tax_rate_bps'), f'Line {idx}: tax rate (basis points)')
             if qty <= 0 or rate <= 0:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             if not (0 <= bps <= 2800):

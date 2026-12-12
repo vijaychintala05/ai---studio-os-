@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, FinanceReversal, GLAccount, GLJournal, GLLine,
                  Party, SalesAdvance, SalesAdvanceAllocation, SalesCreditNote, SalesInvoice,
@@ -99,8 +100,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         dep = db.get(GLAccount, int(d.get('deposit_account_id') or 0))
         if not dep or dep.entity_id != inv.entity_id or dep.kind not in ('bank', 'cash') or not dep.active:
             raise ValueError('Choose an active bank or cash account in this company.')
-        amt = int(d.get('amount_paise') or 0)
-        tds = int(d.get('tds_paise') or 0)
+        amt = whole_number(d.get('amount_paise'), 'Amount received (paise)')
+        tds = whole_number(d.get('tds_paise'), 'TDS (paise)')
         if amt <= 0 or tds < 0:
             raise ValueError('Receipt amount must be positive and TDS cannot be negative.')
         tds_acc_id = None
@@ -155,7 +156,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         adv_acc = db.get(GLAccount, int(d.get('advance_account_id') or 0))
         if not adv_acc or adv_acc.entity_id != ent_id or not adv_acc.active or not adv_acc.posting_allowed:
             raise ValueError('Choose an active Client Advances liability account.')
-        amt = int(d.get('amount_paise') or 0)
+        amt = whole_number(d.get('amount_paise'), 'Advance amount (paise)')
         if amt <= 0:
             raise ValueError('Advance amount must be positive.')
         rdate = _iso(d.get('receipt_date'), 'Receipt date')
@@ -195,7 +196,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Choose a posted client advance and posted sales invoice.')
         if adv.entity_id != inv.entity_id or adv.client_id != inv.client_id:
             raise ValueError('Advance and invoice must belong to the same company and client.')
-        amt = int(d.get('amount_paise') or 0)
+        amt = whole_number(d.get('amount_paise'), 'Amount to apply (paise)')
         if amt <= 0:
             raise ValueError('Allocation amount must be positive.')
         rem = advance_remaining(db, adv.id)

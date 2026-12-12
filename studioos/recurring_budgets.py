@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, FinanceAccountBudget, FinanceRecurringEntry,
                  GLAccount, GLJournal, GLLine)
@@ -78,8 +79,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         ym = str(d.get('year_month') or '').strip()
         if len(ym) != 7 or ym[4] != '-':
             raise ValueError('Month must be YYYY-MM.')
-        date.fromisoformat(f'{ym}-01')
-        budget = int(d.get('budget_paise') or 0)
+        try:
+            date.fromisoformat(f'{ym}-01')
+        except ValueError:
+            raise ValueError('Month must be YYYY-MM.') from None
+        budget = whole_number(d.get('budget_paise'), 'Budget amount (paise)')
         if budget <= 0:
             raise ValueError('Budget amount must be positive.')
         return {
