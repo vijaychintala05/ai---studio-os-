@@ -30,11 +30,8 @@ SALES_RECEIPT_FIELDS = {
 
 
 def _iso(val: str, label: str) -> str:
-    s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    from .sales_invoices import iso_day
+    return iso_day(val, label)
 
 
 def _reversed_subq(journal_col):
