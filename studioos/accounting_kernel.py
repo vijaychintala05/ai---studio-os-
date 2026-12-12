@@ -644,7 +644,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
         from .sales_invoices import validate as si_validate
         return si_validate(db, typ, d, actor)
-    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'):
+    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance', 'sales_reverse_advance_allocation'):
         from .sales_receipts import validate as sr_validate
         return sr_validate(db, typ, d, actor)
     if typ in ('finance_vendor_credit', 'finance_reverse_vendor_credit', 'sales_credit_note', 'sales_reverse_credit_note'):
@@ -1023,7 +1023,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
         from .sales_invoices import preview as si_preview
         return si_preview(db, typ, d, actor)
-    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'):
+    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance', 'sales_reverse_advance_allocation'):
         from .sales_receipts import preview as sr_preview
         return sr_preview(db, typ, d, actor)
     if typ in ('finance_vendor_credit', 'finance_reverse_vendor_credit', 'sales_credit_note', 'sales_reverse_credit_note'):
@@ -1163,7 +1163,7 @@ def apply_item(db:Session,item,actor):
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
         from .sales_invoices import apply as si_apply
         return si_apply(db, item, actor)
-    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'):
+    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance', 'sales_reverse_advance_allocation'):
         from .sales_receipts import apply as sr_apply
         return sr_apply(db, item, actor)
     if typ in ('finance_vendor_credit', 'finance_reverse_vendor_credit', 'sales_credit_note', 'sales_reverse_credit_note'):

@@ -32,7 +32,7 @@ MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_a
                     'finance_transfer','finance_reverse_transfer','finance_manual_journal','finance_reverse_manual_journal',
                     'finance_bank_rule','finance_unreconcile_bank','finance_attach_document',
                     'sales_quote','sales_accept_quote','sales_invoice','sales_reverse_invoice',
-                    'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance',
+                    'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance','sales_reverse_advance_allocation',
                     'finance_vendor_credit','finance_reverse_vendor_credit','sales_credit_note','sales_reverse_credit_note',
                     'finance_tax_setting','finance_recurring_entry','finance_account_budget')
 
