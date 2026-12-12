@@ -292,6 +292,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if amount > owed:
             raise ValueError(f'Allocation exceeds bill balance owed (₹{owed / 100:,.2f}).')
         adate = _calendar_date(data.get('allocation_date'), 'Allocation date')
+        if adate.isoformat() < bill.bill_date:
+            raise ValueError(f"The date applied cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}).")
         _check_dated_posting(db, bill.entity_id, 'purchases', adate, 'Allocation date')
         ikey = required_text(data.get('idempotency_key'), 'Idempotency key', 120)
         if db.scalar(select(FinanceDirectBillAllocation.id).where(FinanceDirectBillAllocation.idempotency_key == ikey)):
@@ -302,6 +304,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             vc = db.get(FinanceVendorCredit, sid)
             if vc is None or not vc.journal_id or vc.entity_id != bill.entity_id or vc.supplier_id != bill.supplier_id:
                 raise ValueError('Choose a posted supplier credit for the same company and supplier.')
+            if adate.isoformat() < vc.note_date:
+                raise ValueError(f'The date applied cannot be earlier than the supplier credit date ({vc.note_date}).')
             rem = vendor_credit_remaining(db, vc.id)
             if amount > rem:
                 raise ValueError(f'Allocation exceeds remaining vendor credit (₹{rem / 100:,.2f}).')
@@ -311,6 +315,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             adv = db.get(model, sid)
             if adv is None or not adv.journal_id or adv.entity_id != bill.entity_id or adv.supplier_id != bill.supplier_id:
                 raise ValueError('Choose a posted supplier advance for the same company and supplier.')
+            if adv.payment_date and adate.isoformat() < adv.payment_date:
+                raise ValueError(f'The date applied cannot be earlier than the date the advance was paid ({adv.payment_date}).')
             rem = advance_remaining(db, adv.id, cash=is_cash)
             if rem is None or amount > rem:
                 raise ValueError(f'Allocation exceeds remaining supplier advance (₹{(rem or 0) / 100:,.2f}).')

@@ -3,14 +3,14 @@
 leaves it out tells the client they owe more than the books say."""
 from __future__ import annotations
 
-from .test_books_ageing_due_date import _invoice
+from .test_books_ageing_due_date import _day, _invoice
 from .test_v098_universal_accounting import propose, save
 from .test_zoho_bookkeeping import _acc_by_code, _client, _setup_with_chart
 
 
-def _credit_note(admin, entity, cid, pid, number, taxable, tax, invoice_id=None):
+def _credit_note(admin, entity, cid, pid, number, taxable, tax, invoice_id=None, note_date='2026-03-20'):
     data = {'entity_id': entity, 'client_id': cid, 'project_id': pid, 'note_number': number,
-            'note_date': '2026-03-20', 'ar_account_id': _acc_by_code(entity, 'TDS_RECEIVABLE').id,
+            'note_date': note_date, 'ar_account_id': _acc_by_code(entity, 'TDS_RECEIVABLE').id,
             'income_account_id': _acc_by_code(entity, 'TURNKEY_REVENUE').id,
             'tax_account_id': _acc_by_code(entity, 'OUTPUT_CGST').id,
             'taxable_paise': taxable, 'tax_paise': tax, 'reason': 'Fictional goodwill credit'}
@@ -46,7 +46,8 @@ def test_a_credit_note_tied_to_an_invoice_is_not_counted_twice(admin):
     owed = _invoice(admin, entity, cid, pid, 'CN-STMT-INV2', invoice_days_ago=0, due_in=30)
     with SessionLocal() as db:
         inv_id = db.scalar(select(SalesInvoice.id).where(SalesInvoice.invoice_number == 'CN-STMT-INV2'))
-    _credit_note(admin, entity, cid, pid, 'CN-STMT-LINKED', 100_000, 18_000, invoice_id=inv_id)
+    _credit_note(admin, entity, cid, pid, 'CN-STMT-LINKED', 100_000, 18_000, invoice_id=inv_id,
+                 note_date=_day(0))                                  # on or after the invoice it reduces
 
     statement = admin.get(f'/api/sales/clients/{cid}/statement?entity_id={entity}').json()
     assert statement['receivable_paise'] == owed - 118_000            # already off the invoice
