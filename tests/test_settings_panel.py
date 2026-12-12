@@ -56,6 +56,16 @@ def test_every_setting_is_described_once_with_plain_words():
             assert s.edit == C.SERVER, s.key                   # a password or key is never typed on a screen
 
 
+def test_every_server_name_is_one_the_app_reads():
+    """A setting shown with a server-file name must be a name StudioOS really reads, so the Admin is not sent to a dead name."""
+    from pathlib import Path
+    code = '\n'.join(p.read_text(encoding='utf-8') for p in (Path(__file__).resolve().parents[1] / 'studioos').rglob('*.py')
+                     if p.name != 'settings_catalog.py')
+    for s in C.SETTINGS:
+        if s.env:
+            assert s.env in code, (s.key, s.env)
+
+
 def test_screen_settings_link_to_screens_the_menu_knows():
     from pathlib import Path
     nav = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'nav.js').read_text(encoding='utf-8')
@@ -268,7 +278,8 @@ def test_screen_lists_groups_finds_and_saves():
 """)
     page = got['page']
     assert 'All settings' in page and 'Hour the daily jobs run' in page and 'Changed &quot;Hour the daily jobs run&quot;' in page
-    assert 'data-view="pdflook"' in page and 'Ask to change' in page and 'Set in the server' in page
+    assert 'data-view="pdflook"' in page and 'Ask to change' in page and 'Set in the server file as <code>STUDIOOS_TIMEZONE</code>' in page
+    assert 'aria-label="Save Hour the daily jobs run"' in page and 'class="as-row"' in page
     assert 'Invoice number prefix' in got['found'] and 'Hour the daily jobs run' not in got['found']
     assert got['sent'] == ['/api/settings/all/expense_no_vendor_limit', 'PUT', {'value': 350050}]
     assert got['refused'] == [['notify', got['refused'][0][1], True]] and 'rupees' in got['refused'][0][1]

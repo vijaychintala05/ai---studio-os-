@@ -427,7 +427,7 @@ def display(spec: Setting, v) -> str:
 def describe(spec: Setting, db=None) -> dict:
     """One setting as the All settings screen shows it. Secrets show only whether they are set."""
     out = {'key': spec.key, 'group': spec.group, 'label': spec.label, 'help': spec.help, 'kind': spec.kind,
-           'edit': spec.edit, 'note': spec.note, 'unit': spec.unit}
+           'edit': spec.edit, 'note': spec.note, 'unit': spec.unit, 'env': spec.env or None}   # the name, never its value
     if spec.edit == SCREEN:
         return {**out, 'view': spec.view}
     if spec.secret:
