@@ -356,6 +356,11 @@ per message, each metered against the daily cost cap. A failed or refused answer
 With `STUDIOOS_AGENT_DRAFTS=true` as well, every message goes to the agent and it may propose one change per message
 through the same validations as the forms. The server creates one pending ticket and the chat shows it on the
 Approve card; nothing is saved until a person approves, and the two-person rule still applies.
+The draft tools also need `STUDIOOS_CHAT_CARDS=true`; without it the agent can answer but cannot propose changes.
+Besides the form drafts, the agent can draft a project note (saved as a site report), a comment on a task, or a new
+task, so a fact that fits no form is still kept for approval. Each is offered only to roles that may propose it
+(`roles.INTENT_RULES`). The agent also receives the conversation's last few turns (`context_manager`, same person,
+same conversation, only while their project access is unchanged), masked like the message.
 Both have only been exercised with scripted replies. Run a live check on a fictional environment before enabling
 them for real use. Set both to `false` to return to the existing chat.
 
