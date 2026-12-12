@@ -239,6 +239,8 @@ def apply(db: Session, item, actor) -> dict:
         return {'record_type': 'finance_reverse_vendor_credit', 'id': vc.id, 'journal_id': rjid}
 
     if typ == 'sales_credit_note':
+        from .project_links import adopt_client
+        adopt_client(db, clean.get('project_id'), clean.get('client_id'), getattr(actor, 'username', actor))
         cn = SalesCreditNote(**clean, ticket_id=item.ticket_id)
         db.add(cn)
         db.flush()

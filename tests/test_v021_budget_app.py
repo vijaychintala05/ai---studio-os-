@@ -32,6 +32,11 @@ def approved_time(admin, team, task_id, minutes, rate=60000):
     return eid
 
 
+def task_budget(data):
+    """The project also has a Work budget for the whole project: it is the approved budget (BOOKS_PROJECTS_GAPS G1)."""
+    return next(b for b in data['budgets'] if b['scope'] == 'task')
+
+
 def test_budgets_must_add_up(admin):
     p, (a, b, _) = project_with_tasks(admin)
     save(admin, 'budget_set', {'project_id': p['id'], 'scope': 'project', 'amount_paise': 1_000_000})
@@ -53,11 +58,11 @@ def test_actual_counts_approved_time_only_and_forecast_and_breach(admin, team):
     p, (a, _, __) = project_with_tasks(admin)
     save(admin, 'budget_set', {'project_id': p['id'], 'scope': 'task', 'ref_id': a['id'], 'amount_paise': 100_000})
     eid = approved_time(admin, team, a['id'], 120)
-    row = admin.get(f"/api/budgets/project/{p['id']}").json()['budgets'][0]
+    row = task_budget(admin.get(f"/api/budgets/project/{p['id']}").json())
     assert row['actual_paise'] == 0                                         # submitted, not approved: does not count
     save_time(admin, team['manager'], 'time_approve', {'entry_id': eid})
     data = admin.get(f"/api/budgets/project/{p['id']}").json()
-    row = data['budgets'][0]
+    row = task_budget(data)
     assert row['actual_paise'] == 120_000 and row['tag'] == 'overrun' and 'calculated_at' in data
     assert len(data['breaches']) == 1 and data['breaches'][0]['open'] is True
     money = admin.get(f"/api/budgets/project/{p['id']}/money").json()

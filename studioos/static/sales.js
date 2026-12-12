@@ -355,7 +355,7 @@ function salesForm(book) {
   const client = (selected = book.clientId, locked = false) => salesSelect('client_id', 'Client',
     salesOption('', 'Choose a client', selected) + salesOptions(options.clients, selected), true, locked);
   const project = (selected, locked = false) => salesSelect('project_id', 'Project',
-    salesOption('', 'No project', selected) + salesOptions(options.projects.filter(row => row.company_id), selected), false, locked);
+    salesOption('', 'No project', selected) + salesOptions(options.projects.filter(row => row.company_id), selected) + bkWaitingProjects(options.projects), false, locked);
   const deposit = () => salesSelect('deposit_account_id', 'Received into',
     salesOption('', 'Choose a bank or cash account', null) + salesOptions(company.deposit_accounts));
   const invoicePicker = rows => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', null) +

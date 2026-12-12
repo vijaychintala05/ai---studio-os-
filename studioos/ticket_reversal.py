@@ -2,11 +2,49 @@
 import hashlib,json
 from sqlalchemy import select,inspect
 from .db import (ApprovalTicket,ApprovalTicketItem,TicketRecordLink,TicketRecordEvent,Project,Task,SiteReport,Party,FlexibleRecord,
-    FinancePurchaseOrder, GLLine, ProjectParty, SalesQuote, SchemaDesign,SchemaSuggestion,NewTypeInbox,RecordType,User,add_audit,now)
+    SchemaDesign,SchemaSuggestion,NewTypeInbox,RecordType,User,add_audit,now)
 from .finance_helpers import BOOKS_ENTRY_MESSAGE
 
 
-TIME_UNDO_BLOCKED={'view_create','view_change','view_rollback','tax_rule_add','tax_rule_retire','budget_set','budget_retire','budget_ack','budget_setting','period_area_lock','period_area_reopen','legal_hold_place','legal_hold_release','party_tax_profile','time_log','time_edit','time_submit','time_approve','time_reject','time_send_back','leave_record','leave_cancel','holiday_add','holiday_remove','rate_set','task_estimate','time_setting'}   # v0.18: corrected by the review steps, never hidden
+# Rows that point at a project or contact. Any live one blocks undoing it (BOOKS_PROJECTS_GAPS F1, F2), so nothing in
+# Projects or Books is left pointing at a hidden record. Read from the tables themselves, so a new table is covered.
+_PLAIN = {'tasks': 'tasks', 'site_reports': 'site reports', 'documents': 'files', 'gl_lines': 'posted Books entries',
+          'sales_invoices': 'sales invoices', 'sales_quotes': 'quotes', 'finance_purchase_orders': 'purchase orders',
+          'finance_direct_bills': 'supplier bills', 'finance_direct_bill_lines': 'supplier bills',
+          'finance_expenses': 'expenses', 'projects': 'projects', 'project_parties': 'project contacts',
+          'work_budgets': 'work budgets', 'project_members': 'team members', 'client_contacts': 'client portal contacts'}
+
+
+def still_linked(db, entity_type, entity_id, undoing=frozenset()):
+    """Plain names of saved records that still point at this project ('project') or contact ('party').
+    Rows that this same undo hides are not counted."""
+    from .db import Base
+    target = 'projects' if entity_type == 'project' else 'parties'
+    found = []
+    for table in Base.metadata.sorted_tables:
+        for column in table.columns:
+            if not any(fk.column.table.name == target for fk in column.foreign_keys):
+                continue
+            query = select(table.c[list(table.primary_key.columns)[0].name] if table.primary_key.columns else column).where(column == entity_id)
+            for gone in ('deleted_at', 'removed_at', 'retired_at'):
+                if gone in table.c:
+                    query = query.where(table.c[gone].is_(None))
+            if table.name == 'work_budgets':
+                # The Work budget for the whole project mirrors the project's own approved budget (BOOKS_PROJECTS_GAPS
+                # G1): it is part of the project, not a record that points at it. Undo retires it with the project.
+                query = query.where(table.c.scope != 'project')
+            ids = set(db.scalars(query.limit(50)))
+            own = {'projects': 'project', 'parties': 'party'}.get(table.name)
+            if own:
+                ids -= {i for t, i in undoing if t == own}
+            if ids:
+                found.append(_PLAIN.get(table.name, table.name.replace('_', ' ')))
+    # A draft still waiting for approval does not block an undo: every draft is checked again when it is approved, and
+    # one that names a hidden project or contact is refused then, so it can never point at the hidden record.
+    return list(dict.fromkeys(found))
+
+
+TIME_UNDO_BLOCKED={'view_create','view_change','view_rollback','tax_rule_add','tax_rule_retire','budget_set','budget_retire','budget_ack','budget_setting','period_area_lock','period_area_reopen','legal_hold_place','legal_hold_release','party_tax_profile','time_log','time_edit','time_submit','time_approve','time_reject','time_send_back','leave_record','leave_cancel','holiday_add','holiday_remove','rate_set','task_estimate','time_setting','staff_salary_set'}   # v0.18: corrected by the review steps, never hidden
 
 
 def plan(db,ticket_id):
@@ -44,17 +82,13 @@ def plan(db,ticket_id):
             if obj.status!='approved_design_only':raise ValueError('Schema design was already revoked or is missing')
         elif link.entity_type!='schema_suggestion':
             if getattr(obj,'deleted_at',None):raise ValueError('One or more records were already reversed')
-            if link.entity_type=='project':
-                active = [select(model.id).where(model.project_id == obj.id, model.deleted_at.is_(None))
-                          for model in (Task, SiteReport, FlexibleRecord)]
-                books = [select(model.id).where(model.project_id == obj.id)
-                         for model in (GLLine, FinancePurchaseOrder, SalesQuote, ProjectParty)]
-                if any(db.scalar(select(query.exists())) for query in active + books):
-                    raise ValueError('Cannot reverse a project linked to work or Books entries.')
-            if link.entity_type == 'party' and db.scalar(select(select(ProjectParty.id).where(
-                ProjectParty.party_id == obj.id, ProjectParty.removed_at.is_(None),
-            ).exists())):
-                raise ValueError('Remove this contact from its projects before undoing its creation.')
+            if link.entity_type in ('project','party'):
+                undoing={(l.entity_type,l.entity_id) for l in links}
+                still=still_linked(db,link.entity_type,obj.id,undoing)
+                if still:
+                    what='project' if link.entity_type=='project' else 'contact'
+                    raise ValueError(f'Cannot reverse a {what} linked to work or Books entries ({", ".join(still[:4])}). '
+                                     'Remove or reverse those first, so nothing points to a hidden record.')
         entries.append((link,obj))
     material=[[link.entity_type,link.entity_id,{c.key:getattr(obj,c.key)for c in inspect(obj).mapper.column_attrs}]for link,obj in entries]
     digest=hashlib.sha256(json.dumps(material,sort_keys=True,default=str,separators=(',',':')).encode()).hexdigest()
@@ -81,7 +115,12 @@ def apply(db,item,actor):
             built=db.scalar(select(RecordType).where(RecordType.source_inbox_id==obj.inbox_id,RecordType.status=='active'))
             if built:built.status='retired'
         elif link.entity_type=='schema_suggestion':obj.status='withdrawn'
-        else:obj.deleted_at=now()
+        else:
+            obj.deleted_at=now()
+            if link.entity_type=='project':
+                from .budget_models import WorkBudget
+                for mirror in db.scalars(select(WorkBudget).where(WorkBudget.project_id==obj.id,WorkBudget.scope=='project',WorkBudget.retired_at.is_(None))):
+                    mirror.retired_at=now()   # the Work project budget is the project's own approved budget (G1)
         db.add(TicketRecordEvent(ticket_id=item.ticket_id,item_id=item.id,entity_type=link.entity_type,entity_id=link.entity_id,operation='soft_reverse'))
         add_audit(db,'reverse_ticket',link.entity_type,link.entity_id,f'Approved ticket #{item.ticket_id} undid save #{ticket.id}: '+reason,actor=actor)
     ticket.status='reversed';ticket.reversed_at=now()

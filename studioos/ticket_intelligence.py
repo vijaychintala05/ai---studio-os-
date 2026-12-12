@@ -128,12 +128,14 @@ def review_flags(db,kind,data,exclude_id=None):
             if score>=.78: flags.append(f'POSSIBLE DUPLICATE PROJECT: #{p.id} {p.name} ({score:.0%} similarity)')
         client=data.get('client')
         if client:
-            known={p.client for p in db.scalars(select(Project)).all() if p.client and not p.deleted_at}
-            known|={p.name for p in db.scalars(select(Party).where(Party.kind=='client',Party.deleted_at.is_(None))).all()}
+            from .project_links import CLIENT_KINDS
+            known={p.client for p in db.scalars(select(Project)).all() if p.client and not p.deleted_at and p.client_id is None}
+            known|={p.name for p in db.scalars(select(Party).where(Party.kind.in_(CLIENT_KINDS),Party.deleted_at.is_(None))).all()}
             for existing in known:
                 score=similarity(client,existing)
                 if score>=SIMILAR_CLIENT:
-                    flags.append(('possible_duplicate_client' if score==1 else 'near_match_existing_client')+f': {existing} ({score:.0%})')
+                    flags.append(('possible_duplicate_client' if score==1 else 'near_match_existing_client')+f': {existing} ({score:.0%})'
+                                 +('' if score==1 else '. Approving adds a new client. If it is the same one, choose them from contacts instead.'))
         for p in db.scalars(select(Project)).all():
             if p.deleted_at:continue
             if data.get('client_phone') and p.client_phone==data['client_phone']:

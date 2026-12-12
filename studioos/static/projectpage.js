@@ -97,7 +97,7 @@ function ppSection(key, d) {
     const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
       `<div class="pp-fin-tile"><small>Client contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong><small>Books ${esc(ppRs(d.posted_cost_paise || 0))} · staff time ${esc(ppRs(d.staff_time_cost_paise || 0))}</small></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
       `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Contract less known costs</small><strong>${esc(profitLabel)}</strong><small>Recorded and committed costs only. Not a profit forecast.</small></div>` +
@@ -109,7 +109,7 @@ function ppSection(key, d) {
       `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Net Project Profit</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div>`;
     const poRows = (acc.purchase_orders || []).map(po =>
       `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
@@ -151,8 +151,11 @@ function ppContacts(data) {
     form = `<form id="ppContactForm" class="section-gap">${fields}<div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-pp="contact-cancel">Cancel</button></div></form>`;
   }
   const add = options?.length ? '<button type="button" class="btn btn-secondary btn-sm" data-pp="contact-add" aria-label="Add project contact">Add</button>' : '';
-  return `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
-    (rows ? `<ul class="w-entries">${rows}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
+  const link = p => mayOpen ? `<button type="button" class="cx-link" data-bk="party" data-id="${Number(p.id)}">${esc(p.name)}</button>` : esc(p.name);
+  const client = data.client ? `<div class="w-sub section-gap">Client</div><ul class="w-entries"><li>${link(data.client)}</li></ul>` : '';
+  const books = (data.books_suppliers || []).map(p => `<li>${link(p)} ${pill('In Books', 'gray')}</li>`).join('');
+  return client + `<div class="row-actions section-gap"><div class="w-sub">Suppliers &amp; consultants</div>${add}</div>` +
+    (rows || books ? `<ul class="w-entries">${rows}${books}</ul>` : '<p class="muted">No contacts linked.</p>') + form;
 }
 
 // What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.
@@ -249,14 +252,17 @@ function ppView() {
     `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact('Location', esc(p.location || ''))}${fact('Manager', esc(p.manager || ''))}` +
     `${fact('Target end', p.end_date ? esc(plDate(p.end_date)) : '')}${fact('Code', esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
     `<div class="pp-edit">${canEdit ? '<button type="button" class="pp-back" data-pp="links">Change company or client</button>' : ''}` +
-    `${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit location or contract value</button>' : ''}</div></div></div>`;
+    `${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit location, budget or contract value</button>' : ''}</div></div></div>`;
   const editor = canEdit && state.pp.editLinks ? '<section class="panel section-gap"><form class="panel-body" id="ppLinksForm"><div class="form-grid">'+
     projectOwnerFields(state.projectFormOptions, p)+'</div><div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button>'+
     '<button type="button" class="btn btn-secondary" data-pp="links-cancel">Cancel</button></div></form></section>' : '';
-  const curBudget = d.data?.money?.budget_paise != null ? (Number(d.data.money.budget_paise) / 100).toFixed(2) : '';
+  const rupees = paise => paise != null ? (Number(paise) / 100).toFixed(2) : '';
+  const curBudget = rupees(d.data?.money?.approved_budget_paise);
+  const curContract = rupees(d.data?.money?.contract_value_paise);
   const detailsEditor = canEditDetails && state.pp.editDetails ? '<section class="panel section-gap"><form class="panel-body" id="ppDetailsForm"><div class="form-grid">'+
     '<label class="g-field"><span>Location</span><input name="location" class="form-input" maxlength="200" value="'+esc(p.location || '')+'" placeholder="City or site address"></label>'+
-    '<label class="g-field"><span>Contract value (₹)</span><input name="budget" class="form-input" inputmode="decimal" value="'+esc(curBudget)+'" placeholder="Leave blank to keep current"></label>'+
+    (d.data?.money ? '<label class="g-field"><span>Approved budget (₹)</span><input name="budget" class="form-input" inputmode="decimal" value="'+esc(curBudget)+'" data-was="'+esc(curBudget)+'" placeholder="Not decided yet"></label>'+
+    '<label class="g-field"><span>Client contract value (₹)</span><input name="contract_value" class="form-input" inputmode="decimal" value="'+esc(curContract)+'" data-was="'+esc(curContract)+'" placeholder="Not decided yet"></label>' : '')+
     '</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>'+
     '<button type="button" class="btn btn-secondary" data-pp="details-cancel">Cancel</button></div></form></section>' : '';
   return top + editor + detailsEditor + tabBar + bodyPanel;
@@ -365,20 +371,26 @@ document.addEventListener('submit', async e => {
     const projectId = state.pp.id;
     const values = Object.fromEntries(new FormData(e.target));
     const data = {id: projectId, location: String(values.location || '').trim()};
-    const rawBudget = String(values.budget || '').replace(/,/g, '').trim();
-    if (rawBudget !== '') {
-      const budgetPaise = Math.round(Number(rawBudget) * 100);
-      if (!Number.isFinite(budgetPaise) || budgetPaise < 0) {
+    // Budget and contract value are two different numbers; each is sent only when it was changed.
+    const amounts = [['budget', 'amount_paise', 'budget'], ['contract_value', 'contract_value_paise', 'client contract value']];
+    for (const [field, key, words] of amounts) {
+      const input = e.target.elements[field];
+      if (!input) continue;
+      const raw = String(input.value || '').replace(/,/g, '').trim();
+      if (raw === String(input.dataset.was || '')) continue;
+      const paise = raw === '' ? null : Math.round(Number(raw) * 100);
+      if (paise !== null && (!Number.isFinite(paise) || paise < 0)) {
         if (button) button.disabled = false;
-        notify('Enter a valid contract value in rupees.', true);
+        notify(`Enter a valid ${words} in rupees.`, true);
         return;
       }
-      data.amount_paise = budgetPaise;
+      data[key] = paise;
+      if (key === 'contract_value_paise' && (paise === null || !input.dataset.was)) data.contract_status = paise === null ? 'not_decided' : 'estimated';
     }
     try {
       await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({
         kind: 'update_project', data,
-        evidence: 'Project location or contract value updated on the project page',
+        evidence: 'Project location, budget or contract value updated on the project page',
       })});
       if (state.pp.id === projectId) state.pp.editDetails = false;
       await refresh();

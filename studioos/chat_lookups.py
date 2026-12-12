@@ -13,6 +13,7 @@ from .db import Party, Project, SessionLocal, User
 from .mcp_routes import TOOLS, WRITE_TOOLS
 from .party_access import visible_party_ids
 from .security import FINANCE_READ
+from .project_links import CLIENT_KINDS
 
 READ_TOOLS = (
     'list_projects', 'get_project_status', 'get_budget_summary', 'list_open_tasks',
@@ -65,7 +66,7 @@ def _remember_clients(db, user, masker):
     projects = select(Project.client).where(Project.deleted_at.is_(None))
     if allowed is not None:
         projects = projects.where(Project.id.in_(allowed))
-    parties = select(Party.name).where(Party.deleted_at.is_(None), Party.kind.in_(('client', 'customer', 'both')))
+    parties = select(Party.name).where(Party.deleted_at.is_(None), Party.kind.in_(CLIENT_KINDS))
     visible = visible_party_ids(db, user, allowed)
     if visible is not None:
         parties = parties.where(Party.id.in_(visible))

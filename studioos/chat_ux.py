@@ -9,6 +9,7 @@ import re
 
 ITEM_TITLES = {
     'person_custom_fields': 'Extra person details',
+    'staff_salary_set': 'Set a salary',
     'finance_po': 'Purchase order', 'finance_payment': 'Bill payment',
     'finance_expense_category': 'Set the default account for an expense category',
     'finance_expense_category_retire': 'Retire an expense category',

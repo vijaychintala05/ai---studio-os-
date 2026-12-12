@@ -50,14 +50,15 @@ def active(rows, key, moment):
 
 def _finance_alerts(db, user, today):
     allowed = visible_project_ids(db, user)
-    projects = select(Project.id, Project.name, Project.budget_paise).where(
-        Project.deleted_at.is_(None), Project.budget_paise > 0,
-    )
+    from .project_budget import budget_position
+
+    projects = select(Project).where(Project.deleted_at.is_(None))
     if allowed is not None:
         projects = projects.where(Project.id.in_(allowed))
     totals = portfolio_totals(db)[0]
-    over = [name for ident, name, budget in db.execute(projects.order_by(Project.name))
-            if totals.get(ident, {}).get('actual_paise', 0) > budget]
+    # Same rule as the Budget screen: known costs (posted plus still on order) above the approved budget.
+    over = [p.name for p in db.scalars(projects.order_by(Project.name))
+            if budget_position(p, totals.get(p.id, {}).get('known_costs_paise', 0))['over_budget']]
     start = (today - timedelta(days=30)).isoformat()
     missing = (select(func.count()).select_from(FinanceExpense).join(GLJournal, GLJournal.id == FinanceExpense.journal_id)
                .where(GLJournal.status == 'posted', FinanceExpense.date >= start, FinanceExpense.date <= today.isoformat(),

@@ -9,7 +9,7 @@ from .db import (
     FinancePurchaseOrder, FinanceReversal, GLAccount, GLJournal, GLLine, Party, Project,
     ProjectParty, SalesCreditNote, SalesInvoice, SalesQuote, add_audit, now,
 )
-from .project_links import CLIENT_KINDS
+from .project_links import CLIENT_KINDS, VENDOR_KINDS
 
 
 ADD = 'add_project_party'
@@ -54,7 +54,7 @@ def answer_contacts(db, user, message):
 
 def contact_options(db):
     return [{'id': party.id, 'name': party.name, 'roles': [
-        role for role in ROLES if party.kind in (CLIENT_KINDS if role == 'co-client' else ('vendor', 'both'))
+        role for role in ROLES if party.kind in (CLIENT_KINDS if role == 'co-client' else VENDOR_KINDS)
     ]} for party in db.scalars(select(Party).where(
         Party.deleted_at.is_(None), Party.kind.in_((*CLIENT_KINDS, 'vendor')),
     ).order_by(Party.name, Party.id))]
@@ -153,7 +153,7 @@ def validate(db, kind, data, *, lock=False):
         raise ValueError('Choose a project contact role.')
     ident = data['party_id']
     party = db.get(Party, ident) if type(ident) is int else None
-    kinds = CLIENT_KINDS if role == 'co-client' else ('vendor', 'both')
+    kinds = CLIENT_KINDS if role == 'co-client' else VENDOR_KINDS
     if party is None or party.deleted_at is not None or party.kind not in kinds:
         raise ValueError('Choose an active contact that matches this role.')
     if active_link(db, project.id, party.id, role) is not None:

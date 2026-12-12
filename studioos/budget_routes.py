@@ -53,15 +53,20 @@ def project_budgets(project_id: int, user: User = Depends(permit(*rules.READ_ROL
 
 @router.get('/project/{project_id}/money')
 def money_view(project_id: int, user: User = Depends(permit(*rules.READ_ROLES)), db: Session = Depends(get_db)):
-    """Contract value beside cost to date. Invoiced and received are not shown: there is no client invoicing in the
-    project tracker, and reading them from the books waits for the accountant (see HELD_FOR_OWNER.md)."""
+    """Contract value, approved budget, cost to date, approved staff time, and what the client was invoiced and paid.
+    Every figure comes from the reader the project page and Books use (BOOKS_PROJECTS_GAPS G7)."""
+    from .financial_statements import project_accounting_summary
+    from .project_budget import effective_budget_paise
+
     p = _project(db, project_id)
     actual = rules.actuals(db, project_id)
     approved_time = sum(actual['task'].values())
-    return {'calculated_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'contract_value_paise': p.budget_paise,
+    sales = project_accounting_summary(db, p.id)
+    return {'calculated_at': dt.datetime.now(dt.timezone.utc).isoformat(),
+            'contract_value_paise': p.contract_value_paise, 'approved_budget_paise': effective_budget_paise(p),
             'cost_to_date_paise': actual['project'] - approved_time, 'expense_basis': actual['expense_basis'],
             'approved_time_paise': approved_time,
-            'invoiced_paise': None, 'received_paise': None}
+            'invoiced_paise': sales['invoiced_paise'], 'received_paise': sales['collected_paise']}
 
 
 @router.post('/propose')
