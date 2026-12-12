@@ -722,6 +722,11 @@ def _cs_b(d, look):
     return build_pdf(story, look, f"Statement {today.strftime('%b %Y')}", f"Statement {client['name']}", top_first=40, deco_first=_band_deco(look, 170))
 
 
+def _owed_or_reversed(bill):
+    """A reversed bill owes nothing because it was undone, not paid, so the statement says Reversed."""
+    return '(Reversed)' if bill.get('reversed') else num(bill.get('owed_paise', 0))
+
+
 def vendor_statement(d, look):
     return _two(d, look, _vs_a, _vs_b)
 
@@ -752,7 +757,7 @@ def _vs_a(d, look):
                        [Label('Ageing of outstanding amounts (days)', look.text), gap(6), bars]], [CW - 270, 270]), gap(18), Label('Open bills', look.text), gap(6)]
     bills = d.get('bills') or []
     story += [grid([['Bill', 'Due', 'Amount', 'Paid', 'Still owed']] + [[b.get('invoice_number'), pretty_date(b.get('due_date')), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)),
-                                                                         num(b.get('owed_paise', 0))] for b in bills], [120, 90, 105, 100, 100], look, ['l', 'l', 'r', 'r', 'r'],
+                                                                         _owed_or_reversed(b)] for b in bills], [120, 90, 105, 100, 100], look, ['l', 'l', 'r', 'r', 'r'],
                    head_fill=look.t1, bold_last=True, row_pad=7) if bills else P('No bills recorded.', look, size=9.5, color=MUTED), gap(16), Label('Recent payments', look.text), gap(6)]
     pays = d.get('payments') or []
     story += [grid([['Reference', 'Date', 'Method', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), str(p.get('kind') or 'bank').title(), num(p.get('amount_paise', 0))] for p in pays],
@@ -768,12 +773,12 @@ def _vs_b(d, look):
              P(ids, look, size=8.5, color=MUTED), Rule(look.colour, 1.2, space=5), gap(8)]
     bills, pays = d.get('bills') or [], d.get('payments') or []
     lw, rw = 245, CW - 245 - 20
-    lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), num(b.get('owed_paise', 0))] for b in bills],
+    lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), _owed_or_reversed(b)] for b in bills],
               [70, 62, 55, 58], look, ['l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if bills else P('No bills recorded.', look, size=9.5, color=MUTED)
     rt = grid([['Payment', 'Date', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), num(p.get('amount_paise', 0))] for p in pays],
               [78, 80, rw - 158], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)
     if max(len(bills), len(pays)) > 8:     # too long for two columns: stack the lists
-        lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), num(b.get('owed_paise', 0))] for b in bills],
+        lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), _owed_or_reversed(b)] for b in bills],
                   [195, 110, 105, 105], look, ['l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if bills else lt
         rt = grid([['Payment', 'Date', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), num(p.get('amount_paise', 0))] for p in pays],
                   [195, 150, 170], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if pays else rt
