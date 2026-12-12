@@ -31,6 +31,7 @@
 /api/books/projects/{project_id}/accounting
 /api/books/purchase-orders/{po_id}/pdf
 /api/books/recurring
+/api/books/reports/ap-ageing
 /api/books/reports/ar-ageing
 /api/books/reports/balance-sheet
 /api/books/reports/budget-vs-actual

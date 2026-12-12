@@ -196,7 +196,7 @@ def sample_data(doc_type: str) -> dict:
     if doc_type == 'vendor_statement':
         return {'as_of': '2026-04-30', 'party': {'name': 'Alder Millworks', 'kind': 'vendor', 'gstin': '29LMNOP5678Q1Z4', 'pan': 'LMNOP5678Q', 'phone': '9000000000'},
                 'owed_paise': 41800 * r, 'unallocated_advance_paise': 0,
-                'ageing': {'current': 26800 * r, 'days_31_60': 15000 * r, 'days_61_90': 0, 'over_90': 0},
+                'ageing': {'not_due': 26800 * r, 'current': 15000 * r, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 0},
                 'bills': [{'invoice_number': 'SB-042', 'bill_date': '2026-04-03', 'due_date': '2026-05-03', 'amount_paise': 46800 * r, 'paid_paise': 20000 * r, 'owed_paise': 26800 * r},
                           {'invoice_number': 'SB-019', 'bill_date': '2026-03-12', 'due_date': '2026-04-11', 'amount_paise': 15000 * r, 'paid_paise': 0, 'owed_paise': 15000 * r}],
                 'payments': [{'reference': 'TXN-1001', 'payment_date': '2026-04-10', 'kind': 'bank', 'amount_paise': 20000 * r}]}

@@ -716,7 +716,8 @@ def vendor_statement(d, look):
 
 def _ageing(d):
     a = d.get('ageing') or {}
-    return [('0-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)), ('61-90', a.get('days_61_90', 0)), ('91+', a.get('over_90', 0))]
+    return [('Not due', a.get('not_due', 0)), ('0-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
+            ('61-90', a.get('days_61_90', 0)), ('91+', a.get('over_90', 0))]
 
 
 def _vs_ids(d):
@@ -767,8 +768,8 @@ def _vs_b(d, look):
         story += [Label('Open bills', look.text), gap(6), lt, gap(14), Label('Recent payments', look.text), gap(6), rt, gap(20)]
     else:
         story += [columns([[Label('Open bills', look.text), gap(6), lt], [Label('Recent payments', look.text), gap(6), rt]], [lw + 20, rw]), gap(20)]
-    story += [ Label('Balance by age in days', look.text), gap(6),
-              columns([[P(k, look, 'Helvetica-Bold', 9), gap(4), P(num(a), look, 'Helvetica-Bold', 13)] for k, a in _ageing(d)], [CW / 4] * 4), gap(16),
+    story += [ Label('Balance by days past due', look.text), gap(6),
+              columns([[P(k, look, 'Helvetica-Bold', 9), gap(4), P(num(a), look, 'Helvetica-Bold', 13)] for k, a in _ageing(d)], [CW / 5] * 5), gap(16),
               box([columns([[P('TOTAL OWED', look, 'Helvetica-Bold', 9, look.text)], [P(rs(d.get('owed_paise', 0)), look, 'Helvetica-Bold', 20, look.text, 2)]], [CW * 0.4, CW * 0.6 - 32])],
                   CW, fill=look.t1, pad=(16, 12)), gap(10),
               P(f"Unused advance: {rs(d.get('unallocated_advance_paise', 0))}.  Please check each payment against your own records.", look, size=9.5, color=MUTED)]

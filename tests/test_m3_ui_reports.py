@@ -41,7 +41,7 @@ def test_each_financial_report_exports_its_own_csv(admin):
     for kind, heading in {
         'pnl': 'Section', 'balance-sheet': 'Section', 'trial-balance': 'Code',
         'project-profitability': 'Project', 'tds-register': 'Bill Date', 'cash-flow': 'Activity',
-        'ar-ageing': 'Client', 'gstr1': 'Supply Type', 'gstr3b': 'Measure', 'budget-vs-actual': 'Code',
+        'ar-ageing': 'Client', 'ap-ageing': 'Supplier', 'gstr1': 'Supply Type', 'gstr3b': 'Measure', 'budget-vs-actual': 'Code',
     }.items():
         response = download(kind, year_month='2026-11', date_from='2026-11-01', date_to='2026-11-30')
         assert response.status_code == 200, (kind, response.text)

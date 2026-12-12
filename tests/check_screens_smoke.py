@@ -34,7 +34,7 @@ ORIGIN = 'https://studioos.test'
 ROLES = ('admin', 'manager', 'accounts', 'architect', 'site_engineer', 'viewer')
 REPORT_EXPORTS = {
     'pnl': 'pnl', 'bs': 'balance-sheet', 'tb': 'trial-balance', 'proj': 'project-profitability',
-    'cf': 'cash-flow', 'ar': 'ar-ageing', 'gstr1': 'gstr1', 'gstr3b': 'gstr3b',
+    'cf': 'cash-flow', 'ar': 'ar-ageing', 'ap': 'ap-ageing', 'gstr1': 'gstr1', 'gstr3b': 'gstr3b',
     'tds': 'tds-register', 'bva': 'budget-vs-actual',
 }
 FORM_FAILURES: set[str] = set()

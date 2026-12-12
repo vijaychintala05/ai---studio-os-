@@ -57,6 +57,7 @@ const RP_REPORT_PATHS = {
   proj: '/api/books/reports/project-profitability',
   cf: '/api/books/reports/cash-flow',
   ar: '/api/books/reports/ar-ageing',
+  ap: '/api/books/reports/ap-ageing',
   gstr1: '/api/books/reports/gstr1',
   gstr3b: '/api/books/reports/gstr3b',
   tds: '/api/books/reports/tds-register',
@@ -70,7 +71,7 @@ function rpReportFilters(tab) {
     query.set('year_month', month || new Date().toISOString().slice(0, 7));
   } else if (tab === 'bs' || tab === 'ar') {
     if (dateTo) query.set('as_of', dateTo);
-  } else {
+  } else if (tab !== 'ap') {
     if (tab === 'pnl' && projectId) query.set('project_id', projectId);
     if (dateFrom) query.set('date_from', dateFrom);
     if (dateTo) query.set('date_to', dateTo);
@@ -208,10 +209,36 @@ function rpHasData(tab, data) {
     case 'bs': return Boolean(data.assets?.length || data.liabilities?.length || data.equity?.length);
     case 'cf': return Boolean(data.by_event?.length);
     case 'ar': return Boolean(data.by_client?.length);
+    case 'ap': return Boolean(data.by_supplier?.length);
     case 'gstr1': return Boolean(data.b2b?.length || data.b2c?.length || data.credit_notes?.length);
     case 'gstr3b': return Boolean(data.has_activity);
     default: return Boolean(data.rows?.length);
   }
+}
+
+// Receivables (ar) or payables (ap) ageing: what is owed, by days past the due date, one row per client or supplier.
+const RP_AGE_COLS = [['not_due', 'Not due yet'], ['current', '0-30 days late'], ['days_31_60', '31-60 days late'], ['days_61_90', '61-90 days late'], ['over_90', '90+ days late']];
+
+function rpAgeingHtml(d, tab) {
+  const isAr = tab === 'ar';
+  const a = d.ageing || {};
+  const list = (isAr ? d.by_client : d.by_supplier) || [];
+  const total = isAr ? d.total_receivable_paise : d.total_payable_paise;
+  const late = RP_AGE_COLS.slice(1).reduce((sum, [k]) => sum + Number(a[k] || 0), 0);
+  const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
+  const nameCell = x => isAr
+    ? (x.client_id ? `<button type="button" class="cx-link" data-rp-client="${Number(x.client_id)}">${esc(x.client_name)}</button>` : esc(x.client_name))
+    : `<button type="button" class="cx-link" data-bk="party" data-id="${Number(x.supplier_id)}">${esc(x.supplier_name)}</button>`;
+  const cells = x => RP_AGE_COLS.map(([k]) => `<td class="num">${esc(bkRs(x[k]))}</td>`).join('');
+  const rows = list.map(x => `<tr><td>${nameCell(x)}</td>${cells(x)}<td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('');
+  const foot = `<tfoot><tr><th>Totals</th>${RP_AGE_COLS.map(([k]) => `<th class="num">${esc(bkRs(sum(k)))}</th>`).join('')}<th class="num">${esc(bkRs(sum('total_paise')))}</th></tr></tfoot>`;
+  const tile = (value, label, alert = false) => `<div class="v-tile${alert ? ' is-alert' : ''}"><div class="v-tile-value">${esc(bkRs(value || 0))}</div><div class="v-tile-label">${esc(label)}</div></div>`;
+  const tiles = `<div class="v-tiles">${tile(total, isAr ? 'Clients owe you' : 'You owe suppliers')}${tile(a.not_due, 'Not due yet')}${tile(late, 'Overdue', late > 0)}${tile(a.over_90, '90+ days late', Number(a.over_90 || 0) > 0)}</div>`;
+  const heads = RP_AGE_COLS.map(([, l]) => `<th class="num">${esc(l)}</th>`).join('');
+  const who = isAr ? 'Client' : 'Supplier';
+  return tiles + `<p class="muted">Aged from each ${isAr ? 'invoice' : 'bill'}'s due date, as of ${esc(d.as_of || '')}.</p>` +
+    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>${who}</th>${heads}<th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>`
+      : `<p class="muted">No open ${isAr ? 'client invoices' : 'supplier bills'}.</p>`);
 }
 
 function rpBodyHtml() {
@@ -277,18 +304,7 @@ function rpBodyHtml() {
     const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('income_paise')))}</th><th class="num">${esc(bkRs(sum('cogs_paise')))}</th><th class="num">${esc(bkRs(sum('gross_profit_paise')))}</th><th class="num">${esc(bkRs(sum('operating_expense_paise')))}</th><th class="num">${esc(bkRs(sum('net_profit_paise')))}</th></tr></tfoot>`;
     return rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Project</th><th class="num">Income</th><th class="num">COGS</th><th class="num">Gross Profit</th><th class="num">OpEx</th><th class="num">Net Profit</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No project entries.</p>';
   }
-  if (state.rp.tab === 'ar') {
-    const a = d.ageing || {};
-    const list = d.by_client || [];
-    const sum = k => list.reduce((s, x) => s + Number(x[k] || 0), 0);
-    const rows = list.map(x => {
-      const cLabel = x.client_id ? `<button type="button" class="cx-link" data-rp-client="${Number(x.client_id)}">${esc(x.client_name)}</button>` : esc(x.client_name);
-      return `<tr><td>${cLabel}</td><td class="num">${esc(bkRs(x.current))}</td><td class="num">${esc(bkRs(x.days_31_60))}</td><td class="num">${esc(bkRs(x.days_61_90))}</td><td class="num">${esc(bkRs(x.over_90))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`;
-    }).join('');
-    const foot = `<tfoot><tr><th>Totals</th><th class="num">${esc(bkRs(sum('current')))}</th><th class="num">${esc(bkRs(sum('days_31_60')))}</th><th class="num">${esc(bkRs(sum('days_61_90')))}</th><th class="num">${esc(bkRs(sum('over_90')))}</th><th class="num">${esc(bkRs(sum('total_paise')))}</th></tr></tfoot>`;
-    return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.total_receivable_paise || 0))}</div><div class="v-tile-label">Total Receivable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(a.current || 0))}</div><div class="v-tile-label">0-30 days</div></div><div class="v-tile${Number(a.over_90 || 0) > 0 ? ' is-alert' : ''}"><div class="v-tile-value">${esc(bkRs(a.over_90 || 0))}</div><div class="v-tile-label">90+ days</div></div></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Client</th><th class="num">0-30d</th><th class="num">31-60d</th><th class="num">61-90d</th><th class="num">90+d</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody>${foot}</table></div>` : '<p class="muted">No open client invoices.</p>');
-  }
+  if (state.rp.tab === 'ar' || state.rp.tab === 'ap') return rpAgeingHtml(d, state.rp.tab);
   if (state.rp.tab === 'gstr1') {
     const t = d.totals || {};
     const table = (title, list, number, date) => `<div class="w-sub">${esc(title)}</div>` + ((list || []).length
@@ -335,11 +351,11 @@ function rpReportsView() {
   const compOpts = opts.companies.map(c => `<option value="${Number(c.id)}"${c.id === state.rp.entityId ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
   const companyProjects = opts.projects.filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
   const projOpts = '<option value="">All projects</option>' + companyProjects.map(p => `<option value="${Number(p.id)}"${String(p.id) === state.rp.projectId ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
-  const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'AR Ageing'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
+  const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
     .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
   const csvAction = rpExportLink(tab);
-  const needsFrom = !['bs', 'ar', 'bva'].includes(tab);
-  const needsTo = tab !== 'bva';
+  const needsFrom = !['bs', 'ar', 'ap', 'bva'].includes(tab);
+  const needsTo = !['ap', 'bva'].includes(tab);
   const presets = needsTo
     ? `<div class="row-actions section-gap" aria-label="Quick date ranges">` +
       [['this_month', 'This month'], ['last_month', 'Last month'], ['this_quarter', 'This quarter'], ['this_fy', 'This FY'], ['last_fy', 'Last FY'], ['all', 'All time']]
@@ -351,7 +367,7 @@ function rpReportsView() {
     (needsTo ? `<label class="g-field"><span>${['bs', 'ar'].includes(tab) ? 'As of date' : 'To date'}</span><input type="date" id="rpTo" class="form-input" max="9999-12-31" value="${esc(state.rp.dateTo)}"></label>` : '') +
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
-  return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, AR Ageing, and Tax Registers.') +
+  return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, what clients owe and what you owe, and Tax Registers.') +
     `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${presets}` +
     `<div class="money-toolbar section-gap"><div class="sense-filter-bar" role="tablist" aria-label="Report type">${tabs}</div>` +
     `<div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button>${csvAction}` +
