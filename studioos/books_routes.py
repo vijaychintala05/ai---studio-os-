@@ -310,7 +310,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         def _direct_bill_use(source_kind, source_id):
             return int(db.scalar(select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
                 FinanceDirectBillAllocation.source_kind == source_kind,
-                FinanceDirectBillAllocation.source_id == source_id)) or 0)
+                FinanceDirectBillAllocation.source_id == source_id,
+                ~_reversed(FinanceDirectBillAllocation.journal_id))) or 0)
         unallocated = []
         for adv in db.scalars(select(FinanceSupplierAdvance).where(
                 FinanceSupplierAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierAdvance.journal_id))):

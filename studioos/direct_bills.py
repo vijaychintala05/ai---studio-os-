@@ -19,7 +19,7 @@ from .security import FINANCE_WRITE
 DIRECT_BILL_TYPES = {
     'finance_direct_bill', 'finance_reverse_direct_bill',
     'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment',
-    'finance_allocate_direct_bill',
+    'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation',
 }
 DIRECT_BILL_FIELDS = {
     'finance_direct_bill': {
@@ -36,6 +36,7 @@ DIRECT_BILL_FIELDS = {
     'finance_allocate_direct_bill': {
         'bill_id', 'source_kind', 'source_id', 'amount_paise', 'allocation_date', 'idempotency_key',
     },
+    'finance_reverse_direct_bill_allocation': {'allocation_id', 'reason'},
 }
 DIRECT_BILL_EVENT = 'DIRECT_BILL_POSTED'
 DIRECT_BILL_PAYMENT_EVENT = 'DIRECT_BILL_PAYMENT_POSTED'
@@ -213,7 +214,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             raise ValueError('Posted supplier bill required.')
         check_bill_reversal(db, 'finance_direct_bill_payment', bill.id)
         if direct_bill_outstanding(db, bill.id) < bill.amount_paise:
-            raise ValueError('Reverse every payment before reversing the bill.')
+            raise ValueError('Reverse every payment, applied advance and supplier credit on this bill first (Reverse buttons in its details), then reverse the bill.')
         required_text(data.get('reason'), 'Reversal reason', 400)
         return bill
     if kind == 'finance_reverse_direct_bill_payment':
@@ -228,6 +229,23 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             raise ValueError('Un-match this payment in Bank feed before reversing it.')
         required_text(data.get('reason'), 'Reversal reason', 400)
         return pay
+    if kind == 'finance_reverse_direct_bill_allocation':
+        if set(data) != {'allocation_id', 'reason'}:
+            raise ValueError('Choose an applied advance and give a reason to undo it.')
+        aid = data.get('allocation_id')
+        alloc = db.get(FinanceDirectBillAllocation, aid) if type(aid) is int else None
+        if alloc is None:
+            raise ValueError('Applied advance not found.')
+        if alloc.journal_id is None:
+            raise ValueError('A supplier credit applied to a bill cannot be undone here yet.')
+        if _is_reversed(db, alloc.journal_id):
+            raise ValueError('This applied advance has already been undone.')
+        reason = required_text(data.get('reason'), 'Reason', 400)
+        if len(reason) < 5:
+            raise ValueError('Give a reason of at least 5 characters.')
+        _check_dated_posting(db, alloc.entity_id, 'purchases', _calendar_date(alloc.allocation_date, 'Allocation date'),
+                             'Allocation date')
+        return alloc
     if kind == 'finance_direct_bill_payment':
         required = {'bill_id', 'paid_through_id', 'amount_paise', 'payment_reference', 'payment_date', 'idempotency_key'}
         if not required <= set(data):
@@ -403,6 +421,15 @@ def preview(db: Session, kind: str, data: dict, actor=None) -> dict:
     if kind == 'finance_reverse_direct_bill_payment':
         pay = validate(db, kind, data, actor)
         return {'type': kind, 'payment_id': pay.id, 'amount_paise': pay.amount_paise, 'reason': data['reason']}
+    if kind == 'finance_reverse_direct_bill_allocation':
+        alloc = validate(db, kind, data, actor)
+        bill = db.get(FinanceDirectBill, alloc.bill_id)
+        return {'type': kind, 'allocation_id': alloc.id, 'bill_id': alloc.bill_id,
+                'invoice_number': bill.invoice_number if bill else None, 'amount_paise': alloc.amount_paise,
+                'summary': f'Undo ₹{alloc.amount_paise / 100:,.2f} of supplier advance applied to bill '
+                           f'{bill.invoice_number if bill else alloc.bill_id}; the bill is owed again and the money '
+                           'goes back to the unused advance.',
+                'reason': data['reason']}
     if kind == 'finance_direct_bill_payment':
         bill, _, payable, supplier, source, _, pdate, ref, _ = validate(db, kind, data, actor)
         return {'type': kind, 'bill_id': bill.id, 'invoice_number': bill.invoice_number,
@@ -463,6 +490,19 @@ def apply(db: Session, item, actor: str) -> dict:
         rev = _reverse_posted(db, pay.journal_id, data['reason'], item.ticket_id)
         add_audit(db, 'finance_reverse_direct_bill_payment', 'direct_bill_payment', pay.id,
                   f'Reversed direct bill payment {pay.payment_reference} (journal #{rev.id})', actor=actor)
+        return {'type': 'reversing_journal', 'id': rev.id, 'item_id': item.id}
+    if kind == 'finance_reverse_direct_bill_allocation':
+        alloc_ref = db.get(FinanceDirectBillAllocation, data.get('allocation_id')) if type(data.get('allocation_id')) is int else None
+        if alloc_ref is None:
+            raise ValueError('Applied advance not found.')
+        db.scalar(select(AccountingEntity).where(AccountingEntity.id == alloc_ref.entity_id).with_for_update())
+        alloc = db.scalar(select(FinanceDirectBillAllocation).where(FinanceDirectBillAllocation.id == alloc_ref.id).with_for_update())
+        db.info.pop('_period_locks', None)
+        validate(db, kind, data)
+        rev = _reverse_posted(db, alloc.journal_id, data['reason'], item.ticket_id)
+        add_audit(db, 'finance_reverse_direct_bill_allocation', 'direct_bill_allocation', alloc.id,
+                  f'Undid ₹{alloc.amount_paise / 100:,.2f} of supplier advance applied to bill #{alloc.bill_id} '
+                  f'(journal #{rev.id})', actor=actor)
         return {'type': 'reversing_journal', 'id': rev.id, 'item_id': item.id}
     if kind == 'finance_direct_bill_payment':
         bill_ref = db.get(FinanceDirectBill, data.get('bill_id')) if type(data.get('bill_id')) is int else None
