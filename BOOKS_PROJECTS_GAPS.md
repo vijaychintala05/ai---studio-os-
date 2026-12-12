@@ -135,7 +135,7 @@ Status after the Projects and Cash pass (one reader: `studioos/project_cash.py`)
 |---|---|---|
 | 1 | Built | Project page "Cash on this project": received, paid out, cash position, from the posted bank and cash lines tagged to the project (the same figures as the Cash Flow report filtered to the project). |
 | 2 | Built | `cash_flow_statement(..., project_id=)`, the Reports Cash Flow tab project filter, and its CSV export. |
-| 3 | Partly | Month-end lists "Bank and cash spending with no project" for review. A bank rule that suggests a project is not built: it needs a new column on bank rules, which is a schema change for the owner to approve. |
+| 3 | Built | A bank rule can name a project (new nullable column `finance_bank_rules.suggested_project_id`, schema v87, additive). The bank feed shows it, and "Record expense" from that line opens with the project filled in. It only suggests, like the rest of the rule. A project from another company is refused; a finished one is flagged. Month-end also lists "Bank and cash spending with no project" for review. |
 | 4 | Built, shown not counted | "Advanced to suppliers, not yet set against a bill" shows under Cash on the project page. It is not added to known costs, because the order it pays for is already counted there and adding both would count it twice. |
 | 5 | Partly | Each project shows petty cash spent and staff claims still unpaid. The Cash-page breakdown of each person's petty cash by project is not built. |
 | 6 | Built (warning) | A new cost, bill, expense or payment on a project in a finished stage gets a review flag on the ticket. It can still be approved, because late bills on finished work are normal. |

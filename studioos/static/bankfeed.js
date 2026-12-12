@@ -165,14 +165,27 @@ function bfSuggestionHtml(line, s) {
     `${pill(exact ? 'Exact' : 'Close', exact ? 'good' : 'warn')} <span class="muted">${why}</span></label></li>`;
 }
 
+function bfProjects() {
+  // Projects of this bank's company, so a rule never points at another company's project.
+  return (state.projects || []).filter(p => Number(p.company_id) === Number(state.bf.entityId));
+}
+
+function bfRuleProjectText(rule) {
+  if (!rule || !rule.suggested_project_id) return '';
+  return ` on project ${esc(rule.suggested_project_name)}` + (rule.suggested_project_stage ? ` (${esc(rule.suggested_project_stage)})` : '');
+}
+
 function bfRuleFormHtml(line) {
   const accounts = bfAccounts().map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
   const direction = line.signed_amount_paise > 0 ? 'inflow' : 'outflow';
+  const projects = '<option value="">No project (office cost)</option>' + bfProjects()
+    .map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
   return `<form class="g-form section-gap" data-bf="rule-form" data-line="${Number(line.id)}">` +
     `<label class="g-field"><span>When the reference contains</span><input name="match_text" class="form-input" minlength="2" maxlength="120" required value="${esc(line.statement_reference)}"></label>` +
     `<label class="g-field"><span>For</span><select name="direction" class="form-input">` +
     `<option value="any">Money in or out</option><option value="inflow"${direction === 'inflow' ? ' selected' : ''}>Money in</option><option value="outflow"${direction === 'outflow' ? ' selected' : ''}>Money out</option></select></label>` +
     `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" required>${accounts}</select></label>` +
+    `<label class="g-field"><span>Suggest this project (optional)</span><select name="suggested_project_id" class="form-input">${projects}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="300"></label>` +
     `<p class="muted">A rule only suggests. It never adds or matches anything by itself.</p>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary btn-sm">Draft rule for approval</button>` +
@@ -196,7 +209,7 @@ function bfFeedHtml() {
     const account = rule && bfAccounts().find(a => a.id === rule.suggested_account_id);
     return `<li class="panel section-gap"><div class="panel-body">` +
       `<div class="bf-line-head"><div class="bf-line-meta"><span class="code-mono">${esc(line.booking_date)}</span><span class="bf-line-ref">${esc(line.statement_reference)}</span></div>${bfAmountHtml(line.signed_amount_paise)}</div>` +
-      (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}.</p>` : '') +
+      (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}${bfRuleProjectText(rule)}.</p>` : '') +
       (suggestions.length
         ? `<ul class="bf-list">${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
@@ -318,6 +331,8 @@ async function bfDraftRule(form) {
   const body = {entity_id: state.bf.entityId, bank_id: state.bf.bankId, match_text: String(data.get('match_text') || '').trim(),
     direction: String(data.get('direction') || 'any'), suggested_account_id: Number(data.get('suggested_account_id') || 0),
     note: String(data.get('note') || '').trim(), request_key: bfKey()};
+  const projectId = Number(data.get('suggested_project_id') || 0);
+  if (projectId) body.suggested_project_id = projectId;
   if (body.match_text.length < 2 || !body.suggested_account_id) { notify('Give the words to look for and the account to suggest.', true); return; }
   const r = await api('/api/books/bank-rules', {method: 'POST', body: JSON.stringify(body)});
   notify(`Rule drafted as change request #${r.ticket_id}. It starts suggesting once approved.`);
@@ -344,7 +359,9 @@ document.addEventListener('click', e => {
   if (action === 'record-expense') {
     const line = (state.bf.feed?.uncategorised || []).find(l => Number(l.id) === Number(t.dataset.line));
     if (line && typeof openMoneyEntry === 'function') {
-      openMoneyEntry(null, {
+      const projectId = Number(line.rule_suggestion?.suggested_project_id || 0) || null;
+      openMoneyEntry(projectId, {
+        ...(projectId ? {project_id: String(projectId)} : {}),
         date: line.booking_date || '',
         amount: (Math.abs(Number(line.signed_amount_paise || 0)) / 100).toFixed(2),
         reference: String(line.statement_reference || '').slice(0, 80),
