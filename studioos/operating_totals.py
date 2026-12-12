@@ -5,7 +5,7 @@ from sqlalchemy import String, case, cast, func, select
 
 from .db import (
     AccountingPolicy, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment,
-    FinancePurchaseOrder, FinanceReversal, FinanceSupplierBill,
+    FinancePurchaseOrder, FinanceReversal,
     GLAccount, GLJournal, GLLine,
 )
 
@@ -101,23 +101,17 @@ def migration_totals(db, project_id=None):
 
 
 def _outstanding_orders(db, project_id):
+    """Approved orders still to bill. "Billed" is the one reader Books uses (`direct_bills.po_billed_paise`): old
+    full-PO bills and direct bills made against the order both count, so a billed order is never counted twice."""
+    from .direct_bills import po_billed_paise
+
     orders = select(FinancePurchaseOrder.id, FinancePurchaseOrder.project_id,
                     FinancePurchaseOrder.amount_paise).where(FinancePurchaseOrder.status == 'approved')
     if project_id is not None:
         orders = orders.where(FinancePurchaseOrder.project_id == project_id)
-    selected = orders.subquery()
-    billed = (select(FinanceSupplierBill.po_id, func.sum(FinanceSupplierBill.amount_paise).label('total'))
-              .join(selected, selected.c.id == FinanceSupplierBill.po_id)
-              .join(GLJournal, GLJournal.id == FinanceSupplierBill.journal_id)
-              .where(GLJournal.status == 'posted',
-                     GLJournal.id.not_in(select(FinanceReversal.original_journal_id)))
-              .group_by(FinanceSupplierBill.po_id).subquery())
     totals = defaultdict(int)
-    for pid, ordered, due in db.execute(
-        select(selected.c.project_id, selected.c.amount_paise, billed.c.total)
-        .outerjoin(billed, billed.c.po_id == selected.c.id)
-    ):
-        totals[pid] += max(0, ordered - int(due or 0))
+    for po_id, pid, ordered in db.execute(orders):
+        totals[pid] += max(0, ordered - po_billed_paise(db, po_id))
     return totals
 
 

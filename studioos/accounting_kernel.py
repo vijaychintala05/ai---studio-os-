@@ -503,7 +503,8 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Mixed unit costs require a dedicated valuation policy; cannot guess')
         if sum(r.total_paise for r in receipts)+qty*rate>po.amount_paise:
             raise ValueError('Goods receipts exceed purchase order commitment')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
+        from .direct_bills import po_billed_paise
+        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)) or po_billed_paise(db,po.id):
             raise ValueError('Cannot add receipt after supplier invoice was posted')
         return
     if typ=='finance_inventory_bill':
@@ -523,7 +524,8 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         positive_minor(d.get('amount_paise'))
         if d['amount_paise']!=po.amount_paise or _stock(db,po.id)['received_value_paise']!=d['amount_paise']:
             raise ValueError('Only fully matched GRNI invoices supported; partial bills and discrepancies are blocked')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
+        from .direct_bills import po_billed_paise
+        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)) or po_billed_paise(db,po.id):
             raise ValueError('PO already invoiced')
         if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.entity_id==po.entity_id,
                       FinanceSupplierBill.supplier_id==po.supplier_id, FinanceSupplierBill.invoice_number==d['invoice_number'])):
@@ -761,8 +763,11 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if _received(db,po.id):raise ValueError('Inventory receipt exists; use the GRNI-matched inventory invoice type')
         if d['amount_paise']!=po.amount_paise:
             raise ValueError('Partial invoices, mismatches, taxes or inventory require the future matching engine; cannot post')
+        from .direct_bills import po_billed_paise
         if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
             raise ValueError('This PO is already fully invoiced; partial bills not enabled')
+        if po_billed_paise(db,po.id):
+            raise ValueError('Part of this PO is already billed. Enter the rest as a supplier bill against the PO.')
         if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.entity_id==po.entity_id,
                       FinanceSupplierBill.supplier_id==po.supplier_id,FinanceSupplierBill.invoice_number==d['invoice_number'])):
             raise ValueError('Duplicate supplier invoice')

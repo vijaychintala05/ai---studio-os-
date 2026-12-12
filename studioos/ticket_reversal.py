@@ -2,8 +2,56 @@
 import hashlib,json
 from sqlalchemy import select,inspect
 from .db import (ApprovalTicket,ApprovalTicketItem,TicketRecordLink,TicketRecordEvent,Project,Task,SiteReport,Party,FlexibleRecord,
-    FinancePurchaseOrder, GLLine, ProjectParty, SalesQuote, SchemaDesign,SchemaSuggestion,NewTypeInbox,RecordType,User,add_audit,now)
+    SchemaDesign,SchemaSuggestion,NewTypeInbox,RecordType,User,add_audit,now)
 from .finance_helpers import BOOKS_ENTRY_MESSAGE
+
+
+# Rows that point at a project or contact. Any live one blocks undoing it (BOOKS_PROJECTS_GAPS F1, F2), so nothing in
+# Projects or Books is left pointing at a hidden record. Read from the tables themselves, so a new table is covered.
+_PLAIN = {'tasks': 'tasks', 'site_reports': 'site reports', 'documents': 'files', 'gl_lines': 'posted Books entries',
+          'sales_invoices': 'sales invoices', 'sales_quotes': 'quotes', 'finance_purchase_orders': 'purchase orders',
+          'finance_direct_bills': 'supplier bills', 'finance_direct_bill_lines': 'supplier bills',
+          'finance_expenses': 'expenses', 'projects': 'projects', 'project_parties': 'project contacts',
+          'work_budgets': 'work budgets', 'project_members': 'team members', 'client_contacts': 'client portal contacts'}
+_ID_KEYS = {'project': ('project_id', 'project'), 'party': ('client_id', 'supplier_id', 'vendor_id', 'customer_id', 'party_id')}
+
+
+def still_linked(db, entity_type, entity_id, undoing=frozenset()):
+    """Plain names of what still points at this project ('project') or contact ('party'), including drafts waiting
+    for approval. Rows that this same undo hides are not counted."""
+    from .db import Base
+    target = 'projects' if entity_type == 'project' else 'parties'
+    found = []
+    for table in Base.metadata.sorted_tables:
+        for column in table.columns:
+            if not any(fk.column.table.name == target for fk in column.foreign_keys):
+                continue
+            query = select(table.c[list(table.primary_key.columns)[0].name] if table.primary_key.columns else column).where(column == entity_id)
+            for gone in ('deleted_at', 'removed_at', 'retired_at'):
+                if gone in table.c:
+                    query = query.where(table.c[gone].is_(None))
+            ids = set(db.scalars(query.limit(50)))
+            own = {'projects': 'project', 'parties': 'party'}.get(table.name)
+            if own:
+                ids -= {i for t, i in undoing if t == own}
+            if ids:
+                found.append(_PLAIN.get(table.name, table.name.replace('_', ' ')))
+    keys = _ID_KEYS[entity_type]
+    edits = ('update_project',) if entity_type == 'project' else ('update_client', 'update_vendor')
+    name = ''
+    if entity_type == 'project':
+        project = db.get(Project, entity_id)
+        name = (project.name if project else '').strip().casefold()
+    for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.status == 'pending')):
+        data = item.after_data or {}
+        if any(type(data.get(k)) is int and data.get(k) == entity_id for k in keys) or (
+                item.item_type in edits and data.get('id') == entity_id) or (
+                name and isinstance(data.get('project'), str) and data['project'].strip().casefold() == name) or (
+                entity_type == 'project' and any(isinstance(line, dict) and line.get('project_id') == entity_id
+                                                 for line in data.get('lines') or [])):
+            found.append('drafts waiting for approval')
+            break
+    return list(dict.fromkeys(found))
 
 
 TIME_UNDO_BLOCKED={'view_create','view_change','view_rollback','tax_rule_add','tax_rule_retire','budget_set','budget_retire','budget_ack','budget_setting','period_area_lock','period_area_reopen','legal_hold_place','legal_hold_release','party_tax_profile','time_log','time_edit','time_submit','time_approve','time_reject','time_send_back','leave_record','leave_cancel','holiday_add','holiday_remove','rate_set','task_estimate','time_setting'}   # v0.18: corrected by the review steps, never hidden
@@ -44,17 +92,13 @@ def plan(db,ticket_id):
             if obj.status!='approved_design_only':raise ValueError('Schema design was already revoked or is missing')
         elif link.entity_type!='schema_suggestion':
             if getattr(obj,'deleted_at',None):raise ValueError('One or more records were already reversed')
-            if link.entity_type=='project':
-                active = [select(model.id).where(model.project_id == obj.id, model.deleted_at.is_(None))
-                          for model in (Task, SiteReport, FlexibleRecord)]
-                books = [select(model.id).where(model.project_id == obj.id)
-                         for model in (GLLine, FinancePurchaseOrder, SalesQuote, ProjectParty)]
-                if any(db.scalar(select(query.exists())) for query in active + books):
-                    raise ValueError('Cannot reverse a project linked to work or Books entries.')
-            if link.entity_type == 'party' and db.scalar(select(select(ProjectParty.id).where(
-                ProjectParty.party_id == obj.id, ProjectParty.removed_at.is_(None),
-            ).exists())):
-                raise ValueError('Remove this contact from its projects before undoing its creation.')
+            if link.entity_type in ('project','party'):
+                undoing={(l.entity_type,l.entity_id) for l in links}
+                still=still_linked(db,link.entity_type,obj.id,undoing)
+                if still:
+                    what='project' if link.entity_type=='project' else 'contact'
+                    raise ValueError(f'Cannot reverse a {what} linked to work or Books entries ({", ".join(still[:4])}). '
+                                     'Remove or reverse those first, so nothing points to a hidden record.')
         entries.append((link,obj))
     material=[[link.entity_type,link.entity_id,{c.key:getattr(obj,c.key)for c in inspect(obj).mapper.column_attrs}]for link,obj in entries]
     digest=hashlib.sha256(json.dumps(material,sort_keys=True,default=str,separators=(',',':')).encode()).hexdigest()
