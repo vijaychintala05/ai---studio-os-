@@ -467,6 +467,38 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ
     return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
 
 
+@router.get('/payments-received')
+def payments_received(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """Every client payment and retainer this company received, across all clients, newest first (Zoho's
+    Payments Received list). Before, a payment could only be found by first picking the right client."""
+    if db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Company not found.')
+    allowed = visible_project_ids(db, user)
+    rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
+    rec_q = (select(SalesReceipt, SalesInvoice).join(SalesInvoice, SalesInvoice.id == SalesReceipt.invoice_id)
+             .where(SalesInvoice.entity_id == entity_id, SalesReceipt.journal_id.is_not(None)))
+    adv_q = select(SalesAdvance).where(SalesAdvance.entity_id == entity_id, SalesAdvance.journal_id.is_not(None))
+    if allowed is not None:
+        rec_q = rec_q.where(SalesInvoice.project_id.in_(allowed))
+        adv_q = adv_q.where(SalesAdvance.project_id.in_(allowed))
+    receipts = db.execute(rec_q).all()
+    advances = db.scalars(adv_q).all()
+    client_ids = {inv.client_id for _, inv in receipts} | {a.client_id for a in advances}
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(client_ids or {-1})))}
+    rows = [{'kind': 'payment', 'id': rec.id, 'date': rec.receipt_date, 'client_id': inv.client_id,
+             'client_name': names.get(inv.client_id, ''), 'reference': rec.reference,
+             'invoice_id': inv.id, 'invoice_number': inv.invoice_number, 'amount_paise': rec.amount_paise,
+             'tds_paise': rec.tds_paise, 'reversed': rec.journal_id in rev_ids} for rec, inv in receipts]
+    rows += [{'kind': 'retainer', 'id': a.id, 'date': a.receipt_date, 'client_id': a.client_id,
+              'client_name': names.get(a.client_id, ''), 'reference': a.reference, 'invoice_id': None,
+              'invoice_number': '', 'amount_paise': a.amount_paise, 'tds_paise': 0,
+              'reversed': a.journal_id in rev_ids} for a in advances]
+    rows.sort(key=lambda r: (r['date'], r['kind'] == 'payment', r['id']), reverse=True)
+    live = [r for r in rows if not r['reversed']]
+    return {'payments': rows[:500], 'total': len(rows),
+            'received_paise': sum(r['amount_paise'] for r in live), 'tds_paise': sum(r['tds_paise'] for r in live)}
+
+
 @router.get('/credit-notes/{note_id}/pdf')
 def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 credit note for one posted client credit note."""
