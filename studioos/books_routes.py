@@ -1399,6 +1399,14 @@ def bank_brs(bank_id: int, as_of: str | None = None,
              user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Formal Bank Reconciliation Statement (Book Balance vs Statement Balance)."""
     from .bank_feed import bank_reconciliation_statement
+    if as_of:
+        # Dates are compared as text below, so a badly written one (2026-4-1) would quietly give a wrong statement.
+        try:
+            if len(as_of) != 10:
+                raise ValueError
+            date.fromisoformat(as_of)
+        except ValueError:
+            raise HTTPException(422, 'The As of date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
     try:
         return bank_reconciliation_statement(db, bank_id, as_of=as_of)
     except ValueError as exc:
