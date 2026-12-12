@@ -62,6 +62,27 @@ def open_claims(db, *, entity_id=None, user_id=None):
     ]
 
 
+def paid_claims(db, entity_id):
+    """Paybacks that still stand, newest first, so a wrong one can be undone from the staff claims screen."""
+    from .accounting_kernel import _reconciled
+
+    reversed_ = select(FinanceReversal.id).where(
+        FinanceReversal.original_journal_id == FinanceStaffReimbursement.journal_id).exists()
+    query = (select(FinanceStaffReimbursement, FinanceExpense, User.display_name, User.username, GLAccount)
+             .join(FinanceExpense, FinanceExpense.id == FinanceStaffReimbursement.claim_id)
+             .join(User, User.id == FinanceExpense.submitted_by_id)
+             .join(GLAccount, GLAccount.id == FinanceStaffReimbursement.paid_through_id)
+             .where(FinanceExpense.entity_id == entity_id, ~reversed_)
+             .order_by(FinanceStaffReimbursement.payment_date.desc(), FinanceStaffReimbursement.id.desc())
+             .limit(200))
+    return [
+        {'id': pay.id, 'claim_id': claim.id, 'staff': display or username, 'note': claim.note,
+         'amount_paise': claim.amount_paise, 'payment_date': pay.payment_date,
+         'paid_through': f'{account.code} {account.name}', 'bank_matched': bool(_reconciled(db, pay.journal_id))}
+        for pay, claim, display, username, account in db.execute(query)
+    ]
+
+
 def amount_owed(db, user_id):
     net = case((GLLine.side == 'credit', GLLine.amount_paise), else_=-GLLine.amount_paise)
     value = db.scalar(select(func.sum(net)).join(FinanceStaffAccount, FinanceStaffAccount.account_id == GLLine.account_id)
