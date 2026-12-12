@@ -158,6 +158,8 @@
 /api/search
 /api/settings
 /api/settings/ai-experience
+/api/settings/all
+/api/settings/all/history
 /api/settings/pdf-branding
 /api/settings/pdf-branding/preview.pdf
 /api/site-expenses/options

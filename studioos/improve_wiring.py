@@ -381,7 +381,10 @@ def _release_lock(holder: str) -> None:
 def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
     """One scheduler pass: run every due job (local time from STUDIOOS_TZ_OFFSET_MINUTES, default IST)."""
     offset = _env_int('STUDIOOS_TZ_OFFSET_MINUTES', 330, lo=-720, hi=840)
-    jobs_hour = _env_int('STUDIOOS_JOBS_HOUR', 7, lo=0, hi=23)
+    from .settings_catalog import saved_value
+    jobs_hour = saved_value('jobs_hour')
+    if jobs_hour is None:
+        jobs_hour = _env_int('STUDIOOS_JOBS_HOUR', 7, lo=0, hi=23)
     local_now = local_now or (now() + dt.timedelta(minutes=offset)).replace(tzinfo=None)
     with SessionLocal() as db:
         if not _take_lock(db, holder):
