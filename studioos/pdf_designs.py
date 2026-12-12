@@ -726,6 +726,24 @@ def vendor_statement(d, look):
     return _two(d, look, _vs_a, _vs_b)
 
 
+def _vs_account(d, look):
+    """For a supplier statement asked for a period: what was owed when it began, each bill, payment and credit with
+    the balance after it, and what was owed at its end, like Zoho's statement of account."""
+    acc = d.get('account') or {}
+    if not (acc.get('date_from') or acc.get('date_to')):
+        return []
+    start = f"Opening balance on {pretty_date(acc['date_from'])}" if acc.get('date_from') else 'Opening balance'
+    end = f"Closing balance on {pretty_date(acc['date_to'])}" if acc.get('date_to') else 'Closing balance'
+    kinds = {'bill': 'Bill', 'payment': 'Payment', 'advance_applied': 'Advance applied', 'supplier_credit': 'Supplier credit'}
+    rows = [['Date', 'Item', 'Billed', 'Paid or credited', 'Balance'], ['', start, '', '', num(acc.get('opening_balance_paise', 0))]]
+    rows += [[pretty_date(r.get('date')), f"{kinds.get(r['kind'], r['kind'])} {r.get('reference') or ''}".strip(),
+              num(r['charge_paise']) if r['charge_paise'] else '', num(r['credit_paise']) if r['credit_paise'] else '',
+              num(r['balance_paise'])] for r in acc.get('activity') or []]
+    rows.append(['', end, '', '', num(acc.get('closing_balance_paise', 0))])
+    return [gap(16), Label('Account for this period', look.text), gap(6),
+            grid(rows, [80, 150, 95, 95, 95], look, ['l', 'l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=6)]
+
+
 def _ageing(d):
     a = d.get('ageing') or {}
     return [('Not due', a.get('not_due', 0)), ('0-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
@@ -757,6 +775,7 @@ def _vs_a(d, look):
     pays = d.get('payments') or []
     story += [grid([['Reference', 'Date', 'Method', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), str(p.get('kind') or 'bank').title(), num(p.get('amount_paise', 0))] for p in pays],
                    [150, 110, 130, 125], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)]
+    story += _vs_account(d, look)
     return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
 
 
@@ -785,4 +804,5 @@ def _vs_b(d, look):
               box([columns([[P('TOTAL OWED', look, 'Helvetica-Bold', 9, look.text)], [P(rs(d.get('owed_paise', 0)), look, 'Helvetica-Bold', 20, look.text, 2)]], [CW * 0.4, CW * 0.6 - 32])],
                   CW, fill=look.t1, pad=(16, 12)), gap(10),
               P(f"Unused advance: {rs(d.get('unallocated_advance_paise', 0))}.  Please check each payment against your own records.", look, size=9.5, color=MUTED)]
+    story += _vs_account(d, look)
     return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")

@@ -18,7 +18,15 @@ function bkDueText(b) {
 }
 
 function bkLoadHome() { return api('/api/books/home'); }
-function bkLoadParty(id) { return api(`/api/books/parties/${Number(id)}`); }
+// The contact page for the chosen period, so a supplier's statement of account covers it.
+function bkPartyUrl(id, suffix = '') {
+  const params = new URLSearchParams();
+  if (state.bk.partyFrom) params.set('date_from', state.bk.partyFrom);
+  if (state.bk.partyTo) params.set('date_to', state.bk.partyTo);
+  const query = params.toString();
+  return `/api/books/parties/${Number(id)}${suffix}${query ? '?' + query : ''}`;
+}
+function bkLoadParty(id) { return api(bkPartyUrl(id)); }
 
 async function bkLoad(view, partyId = null) {
   const book = state.bk;
@@ -739,7 +747,8 @@ function bkPartyView() {
       `</div></section>`
     : '';
   const supplierSection = !isClient && d.amounts
-    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/books/parties/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
+    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="${esc(bkPartyUrl(p.id, '/statement.pdf'))}" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
+      bkSupplierAccount(d.account) +
       (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Due</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
       bkSupplierAdvances(d) +
       bkSupplierCredits(d) +
@@ -750,6 +759,25 @@ function bkPartyView() {
     `<section class="panel"><div class="panel-head"><div class="panel-title">Contact</div>${bkMayEditParty() && !state.bk.partyEdit ? '<button type="button" class="btn btn-secondary btn-sm" data-bk="party-edit">Edit details</button>' : ''}</div><div class="panel-body">${state.bk.partyEdit ? bkPartyEditForm(p) : `<dl class="money-meta-grid">${metaItems}</dl>`}</div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Projects</div></div><div class="panel-body">${projects ? `<ul>${projects}</ul>` : '<p class="muted">Not on any project you can see.</p>'}</div></section>` +
     clientSection + supplierSection;
+}
+
+// Zoho's statement of account for a supplier: what was owed when the period began, each bill, payment and credit with
+// the balance after it, and what was owed at the end.
+function bkSupplierAccount(acc) {
+  if (!acc) return '';
+  const label = {bill: 'Bill', payment: 'Payment', advance_applied: 'Advance applied', supplier_credit: 'Supplier credit'};
+  const money = paise => paise ? esc(bkRs(paise)) : '';
+  const from = state.bk.partyFrom || '';
+  const to = state.bk.partyTo || '';
+  const rows = [`<tr><th scope="row" colspan="5">${from ? `Opening balance on ${esc(from)}` : 'Opening balance'}</th><td class="num">${esc(bkRs(acc.opening_balance_paise))}</td></tr>`,
+    ...acc.activity.map(r => `<tr><td>${esc(r.date)}</td><th scope="row">${esc(label[r.kind] || r.kind)} ${esc(r.reference || '')}</th><td>${esc(r.detail || '')}</td>
+      <td class="num">${money(r.charge_paise)}</td><td class="num">${money(r.credit_paise)}</td><td class="num">${esc(bkRs(r.balance_paise))}</td></tr>`),
+    `<tr><th scope="row" colspan="5">${to ? `Closing balance on ${esc(to)}` : 'Closing balance'}</th><td class="num"><strong>${esc(bkRs(acc.closing_balance_paise))}</strong></td></tr>`];
+  return `<div class="w-sub">Account for this period</div>
+    <div class="money-inline-filter"><label class="g-field"><span>From</span><input type="date" class="form-input" id="bkPartyFrom" value="${esc(from)}"></label>
+    <label class="g-field"><span>To</span><input type="date" class="form-input" id="bkPartyTo" value="${esc(to)}"></label></div>` +
+    (acc.activity.length ? '' : '<p class="muted">Nothing was billed, paid or credited in this period.</p>') +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Item</th><th>Details</th><th class="num">Billed</th><th class="num">Paid or credited</th><th class="num">Balance</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
 }
 
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
@@ -819,7 +847,7 @@ render = function () {
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'books'));
 };
 
-function openParty(id) { state.bk.partyId = Number(id); state.bk.party = null; state.bk.loading = null; state.bk.partyEdit = false; switchView('party'); }
+function openParty(id) { Object.assign(state.bk, {partyId: Number(id), party: null, loading: null, partyEdit: false, partyFrom: '', partyTo: ''}); switchView('party'); }
 
 async function openBooksDue() {
   const session = state.session;
@@ -1102,6 +1130,16 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'bkPartyFrom' || e.target.id === 'bkPartyTo') {
+    state.bk[e.target.id === 'bkPartyFrom' ? 'partyFrom' : 'partyTo'] = e.target.value;
+    if (state.bk.partyFrom && state.bk.partyTo && state.bk.partyFrom > state.bk.partyTo) {
+      notify('The From date must be on or before the To date.', true);
+      return;
+    }
+    Object.assign(state.bk, {party: null, loading: null});
+    render();
+    return;
+  }
   if (e.target.id === 'bkDueCompany') {
     state.bk.dueCompanyId = Number(e.target.value);
     render();
