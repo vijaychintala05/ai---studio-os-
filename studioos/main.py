@@ -1385,20 +1385,18 @@ def _portfolio_snapshot(db):
     out=[]
     for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)).all():
         a=by_project.get(p.id,empty)
-        approved = project_budget.effective_budget_paise(p)
-        if approved is None:
+        pos = project_budget.budget_position(p, a['known_costs_paise'])
+        if pos['approved_budget_paise'] is None:
             out.append({
                 **project_dict(p), **a,
                 'remaining': None, 'remaining_paise': None,
                 'over_budget': False, 'utilisation_pct': None,
             })
         else:
-            remaining = approved - a['known_costs_paise']
-            util = round((a['known_costs_paise'] * 100.0) / approved, 1) if approved > 0 else None
             out.append({
                 **project_dict(p), **a,
-                'remaining': money(remaining), 'remaining_paise': remaining,
-                'over_budget': a['known_costs_paise'] > approved, 'utilisation_pct': util,
+                'remaining': money(pos['remaining_paise']), 'remaining_paise': pos['remaining_paise'],
+                'over_budget': pos['over_budget'], 'utilisation_pct': pos['utilisation_pct'],
             })
     return out,total
 
@@ -1463,7 +1461,7 @@ def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
     projects=[p for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all() if allowed is None or p.id in allowed]
     tasks=[t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None))).all() if task_visible(user, allowed, t)]
     b,a=_portfolio_snapshot(db) if user.role in FINANCE_READ else ([],{"actual":0,"commitments":0,"known_costs":0,"actual_paise":0,"commitments_paise":0,"known_costs_paise":0,"basis":"hidden"})
-    return {"projects":sum(p.stage.strip().casefold() not in {"completed","closed","cancelled"} for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(x.budget_paise for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(x.budget_paise for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
+    return {"projects":sum(p.stage.strip().casefold() not in {"completed","closed","cancelled"} for p in projects),"total_projects":len(projects),"open_tasks":sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),"budget_alerts":sum(x['over_budget'] for x in b),"total_budget":money(sum(project_budget.effective_budget_paise(x) or 0 for x in projects)) if user.role in FINANCE_READ else 0,"total_budget_paise":sum(project_budget.effective_budget_paise(x) or 0 for x in projects) if user.role in FINANCE_READ else 0,"costs":a,"recent_activity":audit_rows(db)[:7] if user.role in FINANCE_READ else [],"project_budgets":b}
 
 # Moved to documents_routes.py: the document list, file download and NAS index. Included here, at the
 # position of its first route, so the route registration order is unchanged.
@@ -1609,7 +1607,7 @@ def internal_summary(db):
     projects=db.scalars(select(Project).where(Project.deleted_at.is_(None))).all();tasks=db.scalars(select(Task).where(Task.deleted_at.is_(None))).all();b=budget_rows(db)
     return {'projects':len(projects),'open_tasks':sum(t.status not in CLOSED_TASK_STATUSES for t in tasks),
             'budget_alerts':sum(x['over_budget'] for x in b),
-            'total_budget':money(sum(x.budget_paise for x in projects)),
+            'total_budget':money(sum(project_budget.effective_budget_paise(x) or 0 for x in projects)),
             'costs':cost_totals(db)}
 
 from .roles import INTENT_RULES
@@ -4294,7 +4292,9 @@ def export_data(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
       'format':'studioos-export-v2','currency':'INR','amount_unit':'paise',
       'exported_at':datetime.now(timezone.utc).isoformat(),
       'ledger':posted_ledger(db),
-      'projects':serialize(Project,['id','name','client','stage','budget_paise','created_at']),
+      'projects':serialize(Project,['id','name','client','client_id','company_id','stage','budget_paise','approved_budget_paise',
+                                    'budget_status','contract_value_paise','contract_status','project_code','cost_centre',
+                                    'location','client_phone','deleted_at','created_at']),
       'tasks':serialize(Task,['id','project_id','title','assignee','due_date','status','created_at']),
       'costs':serialize(Cost,['id','project_id','kind','title','vendor','amount_paise','status','created_at']),
       'payments':serialize(Payment,['id','project_id','cost_id','amount_paise','status','idempotency_key','created_at']),

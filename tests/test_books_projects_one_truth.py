@@ -113,3 +113,83 @@ def test_a_project_with_files_or_a_draft_waiting_cannot_be_undone(admin):
     propose(admin, 'update_project', {'id': pid2, 'location': 'Fictional Nagar'})
     undo = write(admin, 'post', f'/api/tickets/{other.json()["ticket_id"]}/reverse', {'reason': 'Fictional: entered twice'})
     assert undo.status_code == 409 and 'drafts waiting' in undo.text, undo.text
+
+
+# B1, B3 ------------------------------------------------------------------------------------------------------
+def _new_project(admin, name, **extra):
+    made = write(admin, 'post', '/api/projects', {'name': name, **extra})
+    assert made.status_code == 200, made.text
+    ok(admin, made.json()['ticket_id'])
+    with SessionLocal() as db:
+        return db.scalar(select(Project.id).where(Project.name == name))
+
+
+def test_a_budget_change_shows_the_same_on_every_screen(admin):
+    entity, _, _ = _setup_with_chart(admin)
+    pid = _new_project(admin, 'Fictional Budget Project', budget='500000', company_id=entity)
+    ok(admin, propose(admin, 'update_project', {'id': pid, 'amount_paise': 90_000_000})['ticket_id'])
+    page = admin.get(f'/api/projects/{pid}/page').json()
+    budgets = next(b for b in admin.get('/api/budgets').json() if b['id'] == pid)
+    home = admin.get('/api/books/home').json()
+    books = next(p for c in home['companies'] for p in c['projects'] if p['id'] == pid)
+    assert page['project']['approved_budget_paise'] == budgets['approved_budget_paise'] == books['budget_paise'] == 90_000_000
+    assert page['project']['budget_status'] == 'revised'
+    from studioos.db import Audit
+    with SessionLocal() as db:
+        notes = db.scalars(select(Audit.description).where(Audit.action == 'budget_change', Audit.entity_id == pid)).all()
+    assert notes and 'changed from' in notes[-1]
+
+
+def test_the_project_page_form_keeps_budget_and_contract_value_apart():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'projectpage.js').read_text(encoding='utf-8')
+    assert 'Approved budget (₹)' in js and 'Client contract value (₹)' in js
+    assert "'contract_value_paise'" in js and 'approved_budget_paise' in js
+    assert '<span>Contract value (₹)</span><input name="budget"' not in js
+
+
+# B2, G3, G4, G5 ----------------------------------------------------------------------------------------------
+def test_only_one_reader_reads_the_raw_project_budget_column():
+    """A project's budget is read through project_budget.effective_budget_paise (or budget_position), never
+    straight from Project.budget_paise, so every screen, chat answer and report shows the same figure."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / 'studioos'
+    pattern = re.compile(r'(?<!approved_)(?<!new_)(?<!previous_)\b(\w+)\.budget_paise\b(?!\s*=[^=])')
+    # Other tables that also have a budget_paise column: a Work budget breach and a recurring budget.
+    other_tables = {('budget_routes.py', 'b'), ('business_notices.py', 'breach'), ('recurring_budgets.py', 'b')}
+    found = []
+    for path in sorted(root.glob('*.py')):
+        if path.name == 'project_budget.py':
+            continue
+        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            for match in pattern.finditer(line):
+                if (path.name, match.group(1)) not in other_tables:
+                    found.append(f'{path.name}:{number}: {line.strip()}')
+    assert not found, 'Read the budget with effective_budget_paise():\n' + '\n'.join(found)
+
+
+def test_over_budget_means_the_same_in_the_budget_screen_chat_and_connector(admin):
+    from studioos.chat_alerts import _finance_alerts
+    from studioos.chart_of_accounts import local_today
+    from studioos.db import User
+
+    entity, pid, vid = _setup_with_chart(admin)
+    ok(admin, propose(admin, 'update_project', {'id': pid, 'amount_paise': 500_000})['ticket_id'])
+    # Nothing posted yet, but an order larger than the budget: over budget on known costs.
+    save(admin, books_propose(admin, 'finance_po', {'entity_id': entity, 'supplier_id': vid, 'project_id': pid,
+                                                    'po_number': 'ONE-PO-OVER', 'amount_paise': 900_000}))
+    screen = next(b for b in admin.get('/api/budgets').json() if b['id'] == pid)
+    assert screen['over_budget'] is True and screen['remaining_paise'] == -400_000
+    with SessionLocal() as db:
+        owner = db.scalar(select(User).where(User.role == 'admin'))
+        over, _ = _finance_alerts(db, owner, local_today())
+        name = db.get(Project, pid).name
+    assert name in over
+    accounting = admin.get(f'/api/books/projects/{pid}/accounting').json()
+    assert accounting['budget_remaining_paise'] == screen['remaining_paise'] and accounting['over_budget'] is True
+    work = admin.get(f'/api/budgets/project/{pid}/money').json()
+    assert work['approved_budget_paise'] == 500_000
+    assert work['contract_value_paise'] == admin.get(f'/api/projects/{pid}/page').json()['project']['contract_value_paise']

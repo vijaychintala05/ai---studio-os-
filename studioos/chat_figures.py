@@ -82,7 +82,9 @@ def _budgets(db, projects, project_totals):
         cost_rows = [portfolio_totals(db, row.id)[1] for row in projects]
     else:
         cost_rows = [project_totals.get(row.id, {}) for row in projects]
-    return (sum(row.budget_paise for row in projects),
+    from .project_budget import effective_budget_paise
+
+    return (sum(effective_budget_paise(row) or 0 for row in projects),
             sum(row.get('actual_paise', 0) for row in cost_rows),
             sum(row.get('commitments_paise', 0) for row in cost_rows))
 
@@ -92,8 +94,10 @@ def _budget_values(budget, posted, open_orders, prefix=''):
     return (_money(prefix + 'approved budget', budget),
             _money(prefix + 'posted expenses', posted),
             _money(prefix + 'open purchase orders', open_orders),
-            Value(prefix + 'budget used', _percent(posted, budget) if budget > 0 else 'No approved budget'),
-            _money(prefix + ('remaining after orders' if balance >= 0 else 'over budget after orders'), abs(balance)))
+            # Same rule as the Budget screen: posted expenses plus open orders, against the approved budget.
+            Value(prefix + 'budget used', _percent(posted + open_orders, budget) if budget > 0 else 'No approved budget'),
+            _money(prefix + ('remaining after orders' if balance >= 0 else 'over budget after orders'), abs(balance))
+            if budget > 0 else Value(prefix + 'remaining after orders', 'No approved budget'))
 
 
 def _month_dates(value):

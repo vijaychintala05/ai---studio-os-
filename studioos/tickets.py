@@ -887,9 +887,22 @@ def apply_item(db:Session,item,actor):
     elif typ=='update_project':
         obj=db.get(Project,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
+        before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
-            if k=='id':continue
-            setattr(obj,'budget_paise' if k=='amount_paise' else k,v)
+            if k in ('id','amount_paise'):continue
+            setattr(obj,k,v)
+        if 'amount_paise' in d:
+            # One budget: the approved figure and the legacy column move together (BOOKS_PROJECTS_GAPS B1, B3).
+            amount=d['amount_paise']
+            obj.approved_budget_paise=amount
+            obj.budget_paise=amount or 0
+            if amount is None:obj.budget_status='not_decided'
+            elif 'budget_status' not in d:obj.budget_status='revised' if before_budget is not None else 'approved'
+            if amount!=before_budget:
+                from .money_format import inr
+                was='not decided' if before_budget is None else inr(before_budget)
+                add_audit(db,'budget_change','project',obj.id,
+                          f'Approved budget of {obj.name} changed from {was} to {"not decided" if amount is None else inr(amount)}',actor=actor)
         if 'client_id' in d:
             obj.client = client_record(db, d['client_id']).name if d['client_id'] is not None else d.get('client', '')
     elif typ in ('create_client','create_vendor'):

@@ -152,6 +152,17 @@ def effective_budget_paise(project: Project | None) -> int | None:
     return None
 
 
+def budget_position(project: Project | None, known_costs_paise: int) -> dict:
+    """The one rule for "remaining" and "over budget" (BOOKS_PROJECTS_GAPS B2, G3, G5): known costs (posted expenses plus
+    orders still to bill) against the approved budget. An undecided budget is never over and has nothing remaining."""
+    approved = effective_budget_paise(project)
+    known = int(known_costs_paise or 0)
+    if approved is None:
+        return {'approved_budget_paise': None, 'remaining_paise': None, 'over_budget': False, 'utilisation_pct': None}
+    return {'approved_budget_paise': approved, 'remaining_paise': approved - known, 'over_budget': known > approved,
+            'utilisation_pct': round(known * 100.0 / approved, 1) if approved > 0 else None}
+
+
 def no_budget_reminder(db: Session, project_id: int | None) -> str | None:
     """Advisory reminder when an expense/bill/PO is logged for a project with no approved budget."""
     if project_id is None:

@@ -26,6 +26,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .operating_totals import company_expense_totals, portfolio_totals
+from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
 from .security import FINANCE_WRITE, current_user, permit
@@ -230,7 +231,8 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     projects = defaultdict(list)
     for project in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)):
         projects[project.company_id].append({
-            'id': project.id, 'name': project.name, 'budget_paise': project.budget_paise,
+            'id': project.id, 'name': project.name, 'budget_paise': effective_budget_paise(project) or 0,
+            'budget_undecided': effective_budget_paise(project) is None,
             'cost_to_date_paise': totals.get(project.id, {}).get('actual_paise', 0),
         })
     banks = defaultdict(list)

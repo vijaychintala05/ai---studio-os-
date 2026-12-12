@@ -185,7 +185,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         totals = by_p.get(p.id, amounts(0, 0))
         committed = int(totals.get('commitments_paise', 0))
         known = int(totals.get('known_costs_paise', actual + committed))
-        util_pct = round((known * 100.0) / approved_budget, 1) if (approved_budget and approved_budget > 0) else None
+        util_pct = project_budget.budget_position(p, known)['utilisation_pct']
         exp_profit = (p.contract_value_paise - known) if p.contract_value_paise is not None else None
         out['data']['money'] = {
             'budget_paise': approved_budget if approved_budget is not None else 0,

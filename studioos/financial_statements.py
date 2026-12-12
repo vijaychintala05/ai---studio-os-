@@ -357,8 +357,14 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
             bill_total += b.amount_paise
             bill_owed += direct_bill_outstanding(db, b.id)
 
-    budget = int(proj.budget_paise or 0)
+    from .operating_totals import amounts, portfolio_totals
+    from .project_budget import budget_position, effective_budget_paise
+
+    # Same readers as the project page and Budget screen (BOOKS_PROJECTS_GAPS B2, G5).
+    budget = effective_budget_paise(proj)
     spent = pnl['total_expense_paise']
+    known = portfolio_totals(db, proj.id)[0].get(proj.id, amounts(0, 0))['known_costs_paise']
+    position = budget_position(proj, known)
     return {
         'project': {
             'id': proj.id, 'name': proj.name, 'stage': proj.stage,
@@ -367,8 +373,11 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
             'client_id': proj.client_id, 'client_name': client.name if client else proj.client,
         },
         'budget_paise': budget,
+        'budget_undecided': budget is None,
         'actual_cost_paise': spent,
-        'budget_remaining_paise': budget - spent,
+        'known_costs_paise': known,
+        'budget_remaining_paise': position['remaining_paise'],
+        'over_budget': position['over_budget'],
         'invoiced_paise': inv_total,
         'collected_paise': inv_total - inv_owed,
         'receivable_paise': inv_owed,
