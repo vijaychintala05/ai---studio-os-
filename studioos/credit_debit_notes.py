@@ -76,9 +76,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Reason is required.')
         bill_id = d.get('bill_id')
         if bill_id is not None:
+            from .direct_bills import direct_bill_outstanding
             bill = db.get(FinanceDirectBill, int(bill_id))
             if not bill or bill.entity_id != ent_id or bill.supplier_id != sup.id or not bill.journal_id:
                 raise ValueError('Choose a posted direct bill for this company and supplier.')
+            owed = direct_bill_outstanding(db, bill.id)
+            if taxable + tax > owed:
+                raise ValueError(f'This credit is more than is still owed on bill {bill.invoice_number} '
+                                 f'(₹{owed / 100:,.2f}). Record it without a bill, or lower the amount.')
             bill_id = bill.id
         return {
             'entity_id': ent_id, 'supplier_id': sup.id, 'bill_id': bill_id, 'project_id': proj_id,
@@ -94,6 +99,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Posted supplier credit not found.')
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == vc.journal_id)):
             raise ValueError('This supplier credit has already been reversed.')
+        from .db import FinanceDirectBillAllocation
+        applied = db.scalars(select(FinanceDirectBill.invoice_number).join(
+            FinanceDirectBillAllocation, FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id).where(
+            FinanceDirectBillAllocation.source_kind == 'vendor_credit',
+            FinanceDirectBillAllocation.source_id == vc.id)).all()
+        if applied:
+            raise ValueError('This supplier credit is applied to bill ' + ', '.join(sorted(set(applied))) +
+                             ', so it cannot be reversed. Record a new supplier bill or payment to correct it instead.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing.')
@@ -135,6 +148,12 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if taxable <= 0 or tax < 0:
             raise ValueError('Taxable amount must be positive and tax cannot be negative.')
         tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Output GST').id if tax > 0 else None
+        if inv_id is not None:
+            from .sales_receipts import invoice_outstanding
+            owed = invoice_outstanding(db, inv_id)
+            if taxable + tax > owed:
+                raise ValueError(f'This credit note is more than is still owed on invoice {inv.invoice_number} '
+                                 f'(₹{owed / 100:,.2f}). Record it without an invoice, or lower the amount.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 3:
             raise ValueError('Reason is required.')
