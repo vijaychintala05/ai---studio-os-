@@ -39,18 +39,25 @@ def _reversed_subq(journal_col):
     return select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_col).exists()
 
 
-def _invoice_owed_expr():
+def _invoice_owed_expr(as_of: str | None = None):
     """What is still owed on a SalesInvoice row: total less unreversed receipts (with client TDS), advances
     applied and linked credit notes; nothing once the invoice itself is reversed. The one formula every
-    receivable screen, report and posting check uses."""
+    receivable screen, report and posting check uses. With as_of (YYYY-MM-DD), only receipts, applied
+    advances and credit notes dated on or before that day count, so it gives what was owed on that day. A
+    reversal carries its original's date, so a reversed item counts as never posted on any day."""
     inv = SalesInvoice
-    received = select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
-        SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id)).scalar_subquery()
-    applied = select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
-        SalesAdvanceAllocation.invoice_id == inv.id, ~_reversed_subq(SalesAdvanceAllocation.journal_id)).scalar_subquery()
-    credited = select(func.coalesce(func.sum(SalesCreditNote.total_paise), 0)).where(
+    received_q = select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
+        SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id))
+    applied_q = select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
+        SalesAdvanceAllocation.invoice_id == inv.id, ~_reversed_subq(SalesAdvanceAllocation.journal_id))
+    credited_q = select(func.coalesce(func.sum(SalesCreditNote.total_paise), 0)).where(
         SalesCreditNote.invoice_id == inv.id, SalesCreditNote.journal_id.is_not(None),
-        ~_reversed_subq(SalesCreditNote.journal_id)).scalar_subquery()
+        ~_reversed_subq(SalesCreditNote.journal_id))
+    if as_of:
+        received_q = received_q.where(SalesReceipt.receipt_date <= as_of)
+        applied_q = applied_q.where(SalesAdvanceAllocation.allocation_date <= as_of)
+        credited_q = credited_q.where(SalesCreditNote.note_date <= as_of)
+    received, applied, credited = (q.scalar_subquery() for q in (received_q, applied_q, credited_q))
     return case((_reversed_subq(inv.journal_id), 0), else_=inv.total_paise - received - applied - credited)
 
 
@@ -60,11 +67,15 @@ def invoice_outstanding(db: Session, invoice_id: int) -> int:
     return max(0, int(owed or 0))
 
 
-def open_invoice_balances(db: Session, entity_id: int | None = None) -> list[tuple[SalesInvoice, int]]:
-    """Every posted invoice that still has money owed on it, with that amount, in one query."""
-    stmt = select(SalesInvoice, _invoice_owed_expr()).where(SalesInvoice.journal_id.is_not(None)).order_by(SalesInvoice.id)
+def open_invoice_balances(db: Session, entity_id: int | None = None, *,
+                          as_of: str | None = None) -> list[tuple[SalesInvoice, int]]:
+    """Every posted invoice that still has money owed on it, with that amount, in one query. With as_of,
+    only invoices dated on or before that day, with what was owed on that day."""
+    stmt = select(SalesInvoice, _invoice_owed_expr(as_of)).where(SalesInvoice.journal_id.is_not(None)).order_by(SalesInvoice.id)
     if entity_id is not None:
         stmt = stmt.where(SalesInvoice.entity_id == entity_id)
+    if as_of:
+        stmt = stmt.where(SalesInvoice.invoice_date <= as_of)
     return [(inv, int(owed)) for inv, owed in db.execute(stmt) if int(owed or 0) > 0]
 
 
@@ -375,13 +386,16 @@ def ar_ageing(db: Session, entity_id: int, *, as_of: str | None = None) -> dict:
     from .chart_of_accounts import local_today
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
+    if as_of:
+        try:
+            as_of = _iso(as_of, 'As-of date')
+        except ValueError:
+            raise ValueError('As-of date must be YYYY-MM-DD.') from None
     ref_day = date.fromisoformat(as_of) if as_of else local_today()
     parties = {p.id: p for p in db.scalars(select(Party)).all()}
     buckets = empty_ageing()
     by_client: dict[int, dict] = {}
-    for inv, owed in open_invoice_balances(db, entity_id):
-        if as_of and inv.invoice_date > as_of:
-            continue
+    for inv, owed in open_invoice_balances(db, entity_id, as_of=as_of):
         key = ageing_bucket(days_overdue(ref_day, due_day(inv.due_date, inv.invoice_date)))
         buckets[key] += owed
         cl = parties.get(inv.client_id)
