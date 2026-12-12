@@ -67,6 +67,7 @@ StudioOS should have one source of truth: a project or client created or changed
 | G4 | **More places read the raw `budget_paise` rather than the approved budget.** These are the chat budget totals (`chat_figures._budgets`), the chat over-budget alert, the AI's "more than the budget" warning on an expense (`agent_runtime`), the MCP connector (labelled `approved_budget`), Books' project accounting view (`project_accounting_summary`) and the data export (`/api/export`). This adds to B2. | From the code. |
 | G5 | **Books' project accounting view has a different "budget remaining" from the project page.** Books subtracts posted cost only. The project page and Budget screen subtract posted cost plus open orders. | From the code. |
 | G6 | **The data export (`/api/export`) leaves out the project links.** Projects are exported with the typed client text and the raw budget only. There is no `client_id`, `company_id`, approved budget, contract value or project code, so a restore from it can't rebuild which client and company a project belongs to. | From the code. |
+| G7 | **The Work money view mislabels the budget as contract value.** `budget_routes.money_view` returned the budget under the contract-value name, and returned invoiced and received as empty. | Found while fixing (`budget_routes.py`). |
 
 ## H. A project's client contact details
 
@@ -81,6 +82,32 @@ StudioOS should have one source of truth: a project or client created or changed
 |---|-----|----------|
 | I1 | **A billable expense on project P can be marked to bill client Y even when P belongs to client X.** `expense_entry` checks only that the customer is an active client. It doesn't use `project_client()`, which invoices, quotes and advances use. | From the code (`expense_entry.py` lines 190 to 194). |
 | I2 | **Billable expenses accept only contacts of type `client`.** They don't use `CLIENT_KINDS`. This is the same issue as A8. | From the code. |
+
+## Status after the fixes (branch `claude/cool-gates-19qz9m`)
+
+Every fixed gap has a test in `tests/test_books_projects_one_truth.py` that creates the record in one area and reads it in the other.
+
+| # | Status | What changed |
+|---|--------|--------------|
+| A1, A2, I1 | Fixed | The first invoice, quote, advance, credit note or billable expense on a project with no client links that client to the project (`project_links.adopt_client`). A second, different client is refused. |
+| A3, A4, H1 | Fixed | Picking a client copies its name and phone onto the project. A typed client name is linked to a contact, using an exact match or a new contact. Renaming a client updates its projects. |
+| A5 | Fixed | A near-match name is flagged in plain words: "Approving adds a new client. If it is the same one, choose them from contacts instead." |
+| A6, E2 | Fixed | People shows the project's client and every supplier with a PO, bill, expense or journal line on the project, marked "In Books". **Correction:** bills already added their supplier as a contact, so E2 only affected POs, expenses and journals. |
+| A7 | Fixed | Clients and suppliers have "Edit details" in Books. The change goes through an approval ticket. |
+| A8, I2 | Fixed | One list of client kinds and one list of supplier kinds (`project_links.CLIENT_KINDS` / `VENDOR_KINDS`), imported everywhere. |
+| B1, B3 | Fixed | The project form has separate "Approved budget" and "Client contract value" fields. A budget change sets the approved budget and its status, and writes a `budget_change` audit row. Revision history lives in the audit log and the ticket: `project_budget_revisions` needs a source invoice, so manual revisions can't go there without a schema change. |
+| B2, G3, G4, G5 | Fixed | One budget reader (`effective_budget_paise`) and one over-budget/remaining rule (`project_budget.budget_position`), based on posted cost plus open orders. A test stops new direct reads of `budget_paise`. |
+| B4 | Fixed | The KPI is now labelled "Net profit in Books (invoiced less costs)". |
+| B5 | **Not a gap** | The project page already shows invoiced and collected (from Books' project accounting) for finance roles. The first audit missed this. |
+| C1 | Fixed | Books pickers show company-less projects, disabled, under "Choose a company on the project first". |
+| C2 | Fixed | Books home lists only the projects the user may see. |
+| C3 | Fixed | The seed path uses the same default stage, approved budget and linked client as the ticket path. |
+| D1, D2 | Fixed | One list of finished stages (`project_budget.CLOSED_PROJECT_STAGES`). The Home count of active projects leaves out "Handover and closure". |
+| E1 | Fixed | Open orders subtract every bill against the PO (`po_billed_paise`). Partly billed POs can't also be billed in full or receipted again. |
+| F1, F2 | Fixed | Undo is refused for a client, supplier or project still linked to any record or waiting draft. |
+| G6 | Fixed | The export includes the client and company links, the approved budget, contract fields, code, cost centre, location, phone and deleted date. |
+| G7 (new) | Fixed | The Work money view labelled the budget as contract value and showed no invoiced or received figures. It now shows all four from their real sources. |
+| E3, G1, G2 | **Waiting for an owner decision** | Does staff time count as project cost in Books? Should the Work project budget always equal the approved budget? |
 
 ## Suggested order of fixes (updated)
 
@@ -97,3 +124,18 @@ StudioOS should have one source of truth: a project or client created or changed
 11. **E3, G6, A5, A8, I2, C2, C3 and B4.** Labour in Books (an owner decision), the export, and clean-up and labelling.
 
 Each fix needs a test that fails before it: create the record in one area, read it in the other, and check that both agree.
+
+## Next: where Projects and Cash should work together better
+
+These are suggestions only. Nothing below has been built.
+
+1. **Project cash position.** The project page shows invoiced, collected and costs, but not what has actually been *paid out* to suppliers, staff and site cash. Add "Paid out" and "Cash position (collected less paid)" from the posted bank and cash lines tagged to the project, so a project can be in profit on paper but short of cash, and the screen says so.
+2. **Cash Flow report by project.** `cash_flow_statement` works only for a whole company. Add a project filter, so the owner can see where cash went for one project.
+3. **Bank lines with no project.** Bank statement lines and bank rules have no project. When a bank line is matched to a bill or invoice the project follows, but an unmatched charge (for example a site transfer) is never tied to a project. Let the bank rule suggest a project, and list "Bank and cash spending with no project" on Books home for review.
+4. **Site cash advances still open.** A supplier cash advance carries a project, but the project page doesn't show advances that haven't been settled yet. Show "Cash advanced, not yet settled" under Money, and count it in the known costs the same way open orders are counted.
+5. **Petty cash and staff claims per project.** Petty cash top-ups go to a person, not a project, so the site team's cash on hand can't be seen per project. Show, on each project, the petty cash spent and the staff claims still unpaid. On Cash, show which projects each person's petty cash went to.
+6. **Spending on finished projects.** Expenses, bills and cash payments can still be made against a project in "Handover and closure", "Completed", "Closed" or "Cancelled". Use the one finished-stages list (`CLOSED_PROJECT_STAGES`) to warn, or ask for a reason, on any new cost on a finished project.
+7. **Client advances against the project.** Client advances carry a project, but the project page shows only invoices collected. Show "Advance received, not yet used on an invoice". Also warn when an advance comes in from a client other than the project's client, using the same rule as A2.
+8. **Supplier payable per project.** Supplier payments follow the bill, so a project's "owed to suppliers" can be worked out but isn't shown. Add it next to "owed by the client" so both sides of the project's cash are on one screen.
+9. **Cash warnings use the project.** `paid_through.cash_warnings` already takes a project. Only site expenses pass it today. Supplier bill payments (`accounting_kernel`) and old payables (`legacy_payables`) don't. Pass it everywhere, so the warning about large or repeated cash payments counts per project as well as per supplier.
+10. **Month-end check per project.** Before a month is closed, list projects with unmatched bank lines, unsettled cash advances or unpaid staff claims, so no project's month closes with loose cash.
