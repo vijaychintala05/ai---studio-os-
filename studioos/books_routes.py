@@ -331,6 +331,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                                              'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
             # Purchase-order bills and direct bills are numbered separately; the page needs to know which this is.
             bill['direct_bill'] = bool(row.get('direct_bill'))
+            # A reversed bill shows owed 0; the page and statement must say Reversed, not read it as paid.
+            bill['reversed'] = bool(row.get('reversed'))
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)

@@ -10,6 +10,7 @@ const BK_AGE = {not_due: 'Not due yet', current: '0 to 30 days late', days_31_60
 
 // Where an unpaid bill stands against its due date, in words.
 function bkDueText(b) {
+  if (b.reversed) return 'Reversed';               // undone, not paid
   if (Number(b.owed_paise) <= 0) return 'Paid';
   const late = Number(b.days_overdue);
   if (!Number.isFinite(late)) return `${Number(b.age_days)} d old`;
