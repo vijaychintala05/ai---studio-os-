@@ -221,6 +221,7 @@
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
   "GET /api/books/recurring",
+  "GET /api/books/recurring/sources",
   "POST /api/books/recurring",
   "POST /api/books/recurring/{entry_id}/generate-draft",
   "POST /api/books/account-budgets",
@@ -548,7 +549,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 481,
+ "route_count": 482,
  "routes": [
   {
    "dependencies": [],
@@ -1410,6 +1411,19 @@
     "POST"
    ],
    "path": "/api/books/recurring",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "recurring_sources",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/recurring/sources",
    "status_code": null
   },
   {

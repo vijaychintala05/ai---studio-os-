@@ -56,8 +56,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             client = project_client(db, project, payload.get('client_id'))
             payload = {**payload, 'client_id': client.id}
         lines = payload.get('lines', [])
-        if not isinstance(lines, list):
-            raise ValueError('Add valid lines to the recurring template.')
+        if not isinstance(lines, list) or not lines:
+            raise ValueError('Add the lines to repeat. The easiest way is to copy a saved bill, invoice or journal.')
         for line in lines:
             if isinstance(line, dict):
                 project_for_company(db, line.get('project_id'), ent_id, actor)
