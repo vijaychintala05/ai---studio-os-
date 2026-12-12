@@ -444,6 +444,23 @@ function bkUpdateJournalBalance(form) {
   });
 }
 
+// Opening balances are the journal lines as signed amounts: debits positive, credits negative, one line per account.
+function bkOpeningBalances(lines) {
+  const seen = new Set();
+  return lines.map(line => {
+    if (line.project_id) throw new Error('Opening balances belong to the company, not a project. Clear the project on each line.');
+    if (seen.has(line.account_id)) throw new Error('Use each account once in opening balances.');
+    seen.add(line.account_id);
+    return {account_id: line.account_id, signed_paise: line.side === 'credit' ? -line.amount_paise : line.amount_paise};
+  });
+}
+
+// In opening mode the project column is cleared and switched off, because opening balances have no project.
+function bkApplyOpeningMode(form) {
+  const on = Boolean(form?.opening?.checked);
+  form?.querySelectorAll('[name="jr_project"]').forEach(sel => { if (on) sel.value = ''; sel.disabled = on; });
+}
+
 function bkManualJournalFormHtml() {
   const opts = state.bk.journalOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading accounts…</div></div></section>';
@@ -455,7 +472,10 @@ function bkManualJournalFormHtml() {
     `<label class="g-field"><span>Date</span><input type="date" name="entry_date" class="form-input" required value="${esc(opts.today || '')}"></label>` +
     `<label class="g-field"><span>Reference</span><input name="reference" class="form-input" maxlength="120" placeholder="JV-001"></label>` +
     `<label class="g-field"><span>Narration</span><input name="narration" class="form-input" maxlength="400" required placeholder="Reason for entry"></label>` +
-    `</div><div id="bkJournalLines">${bkJournalLineRow(opts, entId, 'debit', false)}${bkJournalLineRow(opts, entId, 'credit', false)}</div>` +
+    `</div>` + (opts.companies.some(c => c.opening_allowed)
+      ? `<label class="bk-opening-toggle"${opts.companies[0]?.opening_allowed ? '' : ' hidden'}><input type="checkbox" name="opening"> Opening balances: what each account held on the date above, when you start keeping books here. Allowed once, before the first entry.</label>`
+      : '') +
+    `<div id="bkJournalLines">${bkJournalLineRow(opts, entId, 'debit', false)}${bkJournalLineRow(opts, entId, 'credit', false)}</div>` +
     `<div class="money-balance-bar" id="bkJournalBalance" aria-live="polite">Debits: ₹0.00 · Credits: ₹0.00 · Enter debit and credit amounts</div>` +
     `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bk="add-jr-line">+ Add line</button>` +
     `<button type="submit" class="btn btn-primary" disabled>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
@@ -727,6 +747,7 @@ document.addEventListener('click', e => {
     const box = document.getElementById('bkJournalLines');
     if (box) {
       box.insertAdjacentHTML('beforeend', bkJournalLineRow(state.bk.journalOpts, entId, 'debit', true));
+      bkApplyOpeningMode(form);
       bkUpdateJournalBalance(form);
     }
     return;
@@ -824,14 +845,21 @@ document.addEventListener('change', e => {
   const jrForm = e.target.closest('#bkJournalForm');
   if (jrForm) {
     if (e.target.name === 'jr_side') { bkUpdateJournalBalance(jrForm); return; }
+    if (e.target.name === 'opening') { bkApplyOpeningMode(jrForm); return; }
     if (e.target.name === 'entity_id' && state.bk.journalOpts) {
       const entId = Number(jrForm.entity_id.value);
+      const toggle = jrForm.querySelector('.bk-opening-toggle');
+      if (toggle) {
+        toggle.hidden = !(state.bk.journalOpts.companies || []).find(c => Number(c.id) === entId)?.opening_allowed;
+        if (toggle.hidden && jrForm.opening) jrForm.opening.checked = false;
+      }
       const accounts = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
       const projects = (state.bk.journalOpts.projects || []).filter(p => Number(p.company_id) === entId);
       const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
       const projOpts = '<option value="">No project</option>' + projects.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
       jrForm.querySelectorAll('[name="jr_account"]').forEach(sel => { sel.innerHTML = accOpts; });
       jrForm.querySelectorAll('[name="jr_project"]').forEach(sel => { sel.innerHTML = projOpts; });
+      bkApplyOpeningMode(jrForm);
       return;
     }
   }
@@ -918,6 +946,28 @@ document.addEventListener('submit', async e => {
       return;
     }
     const btn = jrForm.querySelector('button[type="submit"]');
+    if (jrForm.opening?.checked) {
+      let balances;
+      try { balances = bkOpeningBalances(lines); } catch (err) { notify(err.message, true); return; }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({
+          kind: 'finance_opening_balances',
+          data: {entity_id: Number(jrForm.entity_id.value), as_of: jrForm.entry_date.value, balances},
+          evidence: 'Opening balances entered in Books' + (jrForm.narration.value.trim() ? ': ' + jrForm.narration.value.trim() : ''),
+        })});
+        notify(`Opening balances #${res.ticket_id} sent for approval.`);
+        state.bk.activePanel = null;
+        state.bk.journalOpts = null;
+        if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Opening balances ready');
+        refresh();
+      } catch (err) {
+        notify(err.message, true);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
     if (btn) btn.disabled = true;
     try {
       const res = await api('/api/books/manual-journals', {

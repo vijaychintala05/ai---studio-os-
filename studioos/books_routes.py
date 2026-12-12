@@ -612,7 +612,12 @@ class ManualJournalIn(BaseModel):
 @router.get('/journal-options')
 def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-3: Active posting accounts and bank/cash accounts for transfers and manual journals."""
-    companies = [{'id': e.id, 'name': e.name} for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
+    from .chart_of_accounts import installed
+    # Opening balances go in once, before the company's first entry, and only after its chart is installed.
+    companies = [{'id': e.id, 'name': e.name,
+                  'opening_allowed': installed(db, e.id) is not None
+                  and db.scalar(select(GLJournal.id).where(GLJournal.entity_id == e.id).limit(1)) is None}
+                 for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
                 for a in db.scalars(select(GLAccount).where(
                     GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)
