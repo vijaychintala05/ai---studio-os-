@@ -141,6 +141,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 SalesCreditNote.entity_id == ent_id, SalesCreditNote.note_number == nno)):
             raise ValueError(f'Duplicate credit note number {nno} in this company.')
         ndate = _iso(d.get('note_date'), 'Note date')
+        if inv_id is not None and ndate < inv.invoice_date:
+            raise ValueError(f"The credit note date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
         assert_period_open(db, ent_id, ndate[:7])
         ar = _acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
         inc = _acc(db, ent_id, d.get('income_account_id'), 'Income account')

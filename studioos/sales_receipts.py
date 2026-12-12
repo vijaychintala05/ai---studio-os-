@@ -114,6 +114,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if amt + tds > owed:
             raise ValueError(f'Receipt plus TDS exceeds what is still owed on invoice {inv.invoice_number} (₹{owed / 100:,.2f}).')
         rdate = _iso(d.get('receipt_date'), 'Receipt date')
+        if rdate < inv.invoice_date:
+            raise ValueError(f"The receipt date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}). "
+                             'If the client paid before the invoice, record it as a client advance and apply it to the invoice.')
         assert_period_open(db, inv.entity_id, rdate[:7])
         ref = str(d.get('reference') or '').strip()
         if not ref:
@@ -206,6 +209,10 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if amt > owed:
             raise ValueError(f'Allocation exceeds remaining invoice balance (₹{owed / 100:,.2f}).')
         adate = _iso(d.get('allocation_date'), 'Allocation date')
+        if adate < inv.invoice_date:
+            raise ValueError(f"The date applied cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
+        if adate < adv.receipt_date:
+            raise ValueError(f'The date applied cannot be earlier than the date the advance was received ({adv.receipt_date}).')
         assert_period_open(db, inv.entity_id, adate[:7])
         idem = str(d.get('idempotency_key') or '').strip()
         if not idem or db.scalar(select(SalesAdvanceAllocation.id).where(SalesAdvanceAllocation.idempotency_key == idem)):
