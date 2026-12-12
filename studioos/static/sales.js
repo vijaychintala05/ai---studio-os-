@@ -66,13 +66,9 @@ async function salesLoad(book, view) {
       ]);
       if (!current()) return;
       Object.assign(book, {quotes: quotes.quotes, invoices: invoices.invoices, summary});
-    } else {
-      // Every payment and retainer the company received, so one can be found without first picking the client.
-      const [received, statement] = await Promise.all([api('/api/sales/payments-received' + entity),
-        book.clientId ? api(`/api/sales/clients/${book.clientId}/statement` + entity) : null]);
-      if (!current()) return;
-      book.received = received;
-      if (statement) book.statement = statement;
+    } else if (book.clientId) {
+      const statement = await api(`/api/sales/clients/${book.clientId}/statement` + entity);
+      if (current()) book.statement = statement;
     }
   } catch (error) {
     if (current()) book.error = error.message;
@@ -252,7 +248,7 @@ function salesStatement(book) {
     salesOption('', 'Choose a client', book.clientId) + salesOptions(book.options.clients, book.clientId), false);
   if (book.statementLoading) return salesPanel('Customer statement', clientPicker + '<div class="loading" role="status">Loading customer statement…</div>');
   if (book.statementError) return salesPanel('Customer statement', clientPicker + `<p role="alert">${esc(book.statementError)}</p>`);
-  if (!statement) return salesPanel('Customer statement', clientPicker) + salesReceivedList(book);
+  if (!statement) return salesPanel('Customer statement', clientPicker);
   const inRange = d => (!book.stmtFrom || String(d || '') >= book.stmtFrom) && (!book.stmtTo || String(d || '') <= book.stmtTo);
   const filteredInvoices = statement.invoices.filter(row => inRange(row.invoice_date));
   const filteredAdvances = statement.advances.filter(row => inRange(row.receipt_date));
@@ -283,28 +279,6 @@ function salesStatement(book) {
     + '<h3 class="w-sub">Payments received</h3>' + salesTable(['Reference', 'Date', 'Invoice', 'Amount', 'TDS', ''], payments, 'No payments in this date range.')
     + (creditNotes.length ? '<h3 class="w-sub">Credit notes not tied to an invoice</h3>' + salesTable(['Credit note', 'Date', 'Reason', 'Amount'], creditNotes, '') : '')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers in this date range.'));
-}
-
-// Zoho's Payments Received: every client payment and retainer for the company, newest first, with search.
-function salesReceivedList(book) {
-  const data = book.received;
-  if (!data) return '';
-  const rows = data.payments.map(row => {
-    const what = row.kind === 'retainer' ? 'Retainer' : `Invoice ${row.invoice_number}`;
-    const tds = row.tds_paise ? ` <span class="muted">+ TDS ${esc(salesMoney(row.tds_paise))}</span>` : '';
-    const pdf = row.kind === 'payment'
-      ? `<a class="btn btn-secondary" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a>` : '';
-    const find = [row.client_name, row.reference, what, row.date].join(' ').toLowerCase();
-    return `<tr data-sales-received-row data-find="${esc(find)}"><td>${esc(row.date)}</td>
-      <th scope="row"><button type="button" class="link-btn" data-sales-action="statement-for" data-id="${Number(row.client_id)}">${esc(row.client_name)}</button></th>
-      <td>${esc(what)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</td><td>${esc(row.reference)}</td>
-      <td class="num">${esc(salesMoney(row.amount_paise))}${tds}</td><td>${pdf}</td></tr>`;
-  });
-  const more = data.total > data.payments.length ? `<p class="muted">Showing the newest ${data.payments.length} of ${data.total}.</p>` : '';
-  const search = rows.length ? `<input class="form-input money-search-input" type="search" name="sales_received_search" placeholder="Search by client, reference or invoice…" aria-label="Search payments received">` : '';
-  return salesPanel('Payments received', `<p class="muted">Received so far: ${esc(salesMoney(data.received_paise))}${data.tds_paise ? `, plus ${esc(salesMoney(data.tds_paise))} TDS held by clients` : ''}. Pick a client to see their statement.</p>` +
-    search + salesTable(['Date', 'Client', 'For', 'Reference', 'Amount', 'PDF'], rows, 'No client payments or retainers yet.') + more +
-    '<p class="muted" data-sales-received-none hidden>No payments match your search.</p>');
 }
 
 function salesView(view) {
@@ -865,14 +839,6 @@ document.addEventListener('click', event => {
     salesPreview(form, book);
     return;
   }
-  if (action === 'statement-for') {
-    const select = document.querySelector('[name="statement_client"]');
-    if (select) {
-      select.value = String(Number(button.dataset.id) || '');
-      select.dispatchEvent(new Event('change', {bubbles: true}));
-    }
-    return;
-  }
   if (action === 'company-setup') {
     if (typeof openBooksCompanySetup === 'function') openBooksCompanySetup();
     return;
@@ -1021,17 +987,6 @@ document.addEventListener('input', event => {
     book.q = event.target.value;
     const tbl = document.querySelector('[data-sales-table]');
     if (tbl) tbl.innerHTML = salesRegisterTableHtml(book);
-    return;
-  }
-  if (event.target.name === 'sales_received_search') {
-    const words = event.target.value.trim().toLowerCase();
-    let shown = 0;
-    document.querySelectorAll('[data-sales-received-row]').forEach(row => {
-      row.hidden = Boolean(words) && !row.dataset.find.includes(words);
-      if (!row.hidden) shown += 1;
-    });
-    const none = document.querySelector('[data-sales-received-none]');
-    if (none) none.hidden = shown > 0;
     return;
   }
   const form = event.target.closest('[data-sales-form]');
