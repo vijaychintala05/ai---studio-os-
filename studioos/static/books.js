@@ -115,6 +115,7 @@ function bkHomeView() {
   const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
+    `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
     `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
     `<span class="money-action-sep" aria-hidden="true"></span>` +
@@ -514,6 +515,54 @@ function bkExpensesHtml(d) {
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
+/* Every supplier bill, paid or not, like Zoho's Bills list. Bills due & Pay lists only what is owed; this is where a
+   paid, part-paid or reversed bill can be found again. Filter by status or search by supplier or bill number. */
+const BK_BILL_STATUS_TONE = {Overdue: 'critical', Open: 'warn', 'Partly paid': 'warn', Paid: 'good', Reversed: ''};
+function bkAllBillsHtml(d) {
+  const rows = d?.bills || [];
+  if (!rows.length) return '<p class="muted">No supplier bills posted yet.</p>';
+  const counts = d.counts || {};
+  const order = ['Overdue', 'Open', 'Partly paid', 'Paid', 'Reversed'].filter(k => counts[k]);
+  const pills = `<div class="sense-books-bar" role="group" aria-label="Filter bills by status">` +
+    `<button type="button" class="sense-filter-pill active" data-bk-bills-filter="" aria-pressed="true">All (${Number(d.total || rows.length)})</button>` +
+    order.map(k => `<button type="button" class="sense-filter-pill" data-bk-bills-filter="${esc(k)}" aria-pressed="false">${esc(k)} (${Number(counts[k])})</button>`).join('') + `</div>`;
+  const search = `<label class="form-label" for="bkBillsSearch">Search supplier or bill number</label>` +
+    `<input type="search" id="bkBillsSearch" class="form-input" data-bk-bills-search autocomplete="off">`;
+  const body = rows.map(b => {
+    const due = b.due_date ? `Due ${esc(b.due_date)}` : 'No due date';
+    const late = b.status === 'Overdue' && b.days_overdue > 0 ? ` · ${Number(b.days_overdue)} days late` : '';
+    const acts = b.kind === 'direct_bill'
+      ? `<div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="bill" data-dp-id="${Number(b.id)}" data-dp-title="${esc(b.invoice_number)}">Details</button><a class="btn btn-secondary btn-sm" href="/api/books/bills/${Number(b.id)}/pdf" target="_blank" rel="noopener">PDF</a></div>`
+      : '<span class="muted">From a purchase order</span>';
+    const find = `${b.supplier_name} ${b.invoice_number}`.toLowerCase();
+    return `<tr data-bk-bill-row data-status="${esc(b.status)}" data-find="${esc(find)}"><td>${esc(b.bill_date || '')}</td>` +
+      `<td><button type="button" class="link-btn" data-sense-open-party="${Number(b.supplier_id)}">${esc(b.supplier_name || 'Supplier')}</button>` +
+      `<div class="muted"><span class="code-mono">${esc(b.invoice_number)}</span> · ${due}${late}</div></td>` +
+      `<td>${pill(b.status, BK_BILL_STATUS_TONE[b.status] || '')}</td><td class="num">${esc(bkRs(b.amount_paise))}</td>` +
+      `<td class="num">${esc(bkRs(b.owed_paise))}</td><td>${acts}</td></tr>`;
+  }).join('');
+  const more = Number(d.total) > rows.length ? `<p class="muted">Showing the newest ${rows.length} of ${Number(d.total)} bills.</p>` : '';
+  return pills + search + `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Bill date</th><th>Supplier and bill</th><th>Status</th><th class="num">Amount</th><th class="num">Still owed</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
+    `<p class="muted" id="bkBillsNone" hidden>No bills match.</p>` + more;
+}
+
+/* Show only the bills that match the chosen status and the search words. Rows are hidden, not redrawn, so the
+   search box keeps its focus while typing. */
+function bkFilterAllBills(root) {
+  if (!root) return;
+  const active = root.querySelector('[data-bk-bills-filter].active');
+  const status = active ? active.dataset.bkBillsFilter : '';
+  const words = (root.querySelector('[data-bk-bills-search]')?.value || '').trim().toLowerCase();
+  let shown = 0;
+  root.querySelectorAll('[data-bk-bill-row]').forEach(tr => {
+    const ok = (!status || tr.dataset.status === status) && (!words || tr.dataset.find.includes(words));
+    tr.hidden = !ok;
+    if (ok) shown += 1;
+  });
+  const none = root.querySelector('#bkBillsNone');
+  if (none) none.hidden = shown > 0;
+}
+
 function bkProposeExpenseChange(kind, data) {
   return api('/api/finance-ledger/proposals', {
     method: 'POST',
@@ -832,6 +881,17 @@ document.addEventListener('click', e => {
       });
     return;
   }
+  const billsFilter = e.target.closest('[data-bk-bills-filter]');
+  if (billsFilter) {
+    const bar = billsFilter.parentElement;
+    bar.querySelectorAll('[data-bk-bills-filter]').forEach(b => {
+      const on = b === billsFilter;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    bkFilterAllBills(bar.parentElement);
+    return;
+  }
   const reverseEntry = e.target.closest('[data-bk-reverse-entry]');
   if (reverseEntry) {
     const ref = reverseEntry.dataset.ref || 'this entry';
@@ -1027,6 +1087,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.matches?.('[data-bk-bills-search]')) { bkFilterAllBills(e.target.parentElement); return; }
   const jrForm = e.target.closest('#bkJournalForm');
   if (jrForm && e.target.name === 'jr_amount') { bkUpdateJournalBalance(jrForm); return; }
   const payForm = e.target.closest('#bkPaySelectedForm');
