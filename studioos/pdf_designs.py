@@ -646,7 +646,8 @@ def _asof(d):
     try:
         return _date.fromisoformat(str(d.get('as_of') or '')[:10])
     except ValueError:
-        return _date.today()
+        from .chart_of_accounts import local_today
+        return local_today()
 
 
 def _statement_head(look, title, number, style, who, sub, width=CW):
@@ -728,7 +729,7 @@ def vendor_statement(d, look):
 
 def _ageing(d):
     a = d.get('ageing') or {}
-    return [('Not due', a.get('not_due', 0)), ('0-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
+    return [('Not due', a.get('not_due', 0)), ('1-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
             ('61-90', a.get('days_61_90', 0)), ('91+', a.get('over_90', 0))]
 
 

@@ -6,7 +6,7 @@
 Object.assign(state, {bk: {home: null, party: null, partyId: null, activePanel: null, billOpts: null, billPrefillVendor: null, dueData: null, dueCompanyId: null, dueFilterVendor: null, journalOpts: null}});
 
 const bkRs = p => inr(Number(p || 0) / 100);
-const BK_AGE = {not_due: 'Not due yet', current: '0 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
+const BK_AGE = {not_due: 'Not due yet', current: '1 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
 
 // Where an unpaid bill stands against its due date, in words.
 function bkDueText(b) {

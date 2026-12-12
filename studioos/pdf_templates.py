@@ -54,6 +54,12 @@ def pretty_date(value) -> str:
         return text or '-'
 
 
+def _firm_today() -> date:
+    """The firm's calendar day, so a PDF made just after midnight in India does not use yesterday's UTC date."""
+    from .chart_of_accounts import local_today
+    return local_today()
+
+
 def document_status(total_paise: int, owed_paise: int, due_date: str | None, *, reversed_: bool = False,
                     today: date | None = None) -> str:
     """The words on the status badge, in the order a reader cares about."""
@@ -62,7 +68,7 @@ def document_status(total_paise: int, owed_paise: int, due_date: str | None, *, 
     if owed_paise <= 0:
         return 'PAID'
     try:
-        late = bool(due_date) and date.fromisoformat(due_date) < (today or date.today())
+        late = bool(due_date) and date.fromisoformat(due_date) < (today or _firm_today())
     except ValueError:
         late = False
     if late:
@@ -161,7 +167,7 @@ def _sample_history(total: int, parts: list[int]) -> dict:
 def sample_data(doc_type: str) -> dict:
     """Fictional figures (all in paise) that agree with each other across every document."""
     r = 100
-    today = date.today()
+    today = _firm_today()
     soon, back = (today + timedelta(days=8)).isoformat(), (today - timedelta(days=6)).isoformat()
     if doc_type == 'sales_invoice':
         lines = [{'description': 'Concept design', 'sac_hsn': '998321', 'quantity': 1, 'rate_paise': 30000 * r, 'taxable_paise': 30000 * r,

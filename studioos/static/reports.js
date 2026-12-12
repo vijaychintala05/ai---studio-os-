@@ -219,7 +219,7 @@ function rpHasData(tab, data) {
 }
 
 // Receivables (ar) or payables (ap) ageing: what is owed, by days past the due date, one row per client or supplier.
-const RP_AGE_COLS = [['not_due', 'Not due yet'], ['current', '0-30 days late'], ['days_31_60', '31-60 days late'], ['days_61_90', '61-90 days late'], ['over_90', '90+ days late']];
+const RP_AGE_COLS = [['not_due', 'Not due yet'], ['current', '1-30 days late'], ['days_31_60', '31-60 days late'], ['days_61_90', '61-90 days late'], ['over_90', '90+ days late']];
 
 function rpAgeingHtml(d, tab) {
   const isAr = tab === 'ar';
