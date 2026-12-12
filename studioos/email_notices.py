@@ -209,7 +209,7 @@ def compose(event: NotificationEvent, user: User, db: Session | None = None,
     books = [t for t in tasks if t.get('type', 'task') != 'task']
     plain = [t for t in tasks if t.get('type', 'task') == 'task']
     if tasks:
-        shown = [t['title'] for t in tasks]
+        shown = [books_details.short_line(t) if t in books else t['title'] for t in tasks]
         notes = [f'and {more} more in StudioOS'] if more else []
     else:
         shown, hidden, extra = items_for(user, event.body)

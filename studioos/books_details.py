@@ -212,12 +212,19 @@ def meta_line(item: dict) -> str:
         bits.append(f'{item["amount"]} {item["amount_label"]}'.strip())
     if item['status']:
         bits.append(item['status'][:1].upper() + item['status'][1:])
-    bits.append(item['ref'])
+    if not item['title'].startswith(item['ref']):
+        bits.append(item['ref'])
     return ' · '.join(bits)
 
 
+def short_line(item: dict) -> str:
+    """The record's name with its amount and how late it is, for the list at the top of an email."""
+    extra = [x for x in (item['amount'], item['due_note']) if x]
+    return item['title'] + (f' ({", ".join(extra)})' if extra else '')
+
+
 def text_lines(item: dict) -> list[str]:
-    lines = [f'{item["ref"]}: {item["title"]}']
+    lines = [item['title'] if item['title'].startswith(item['ref']) else f'{item["ref"]}: {item["title"]}']
     if item['party']:
         lines.append(f'  {item["party_role"].capitalize() or "Party"}: {item["party"]}')
     if item['project']:

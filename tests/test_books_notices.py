@@ -81,7 +81,8 @@ def test_invoice_notices_list_each_invoice_for_money_roles_only(admin):
         accounts = db.get(User, ids['accounts'])
         event = next(e for e in late if e.recipient_id == accounts.id)
         subject, text, html, headers = email_notices.compose(event, accounts, db, today=today)
-        assert 'Invoice INV-FIC-LATE to Fictional Residency Client' in text
+        assert '\nInvoice INV-FIC-LATE to Fictional Residency Client (₹1,180, 10 days late)\n' in text
+        assert '\nInvoice INV-FIC-LATE to Fictional Residency Client\n  Client:' in text
         assert '  Client: Fictional Residency Client' in text
         assert f'  Due: {late_due} (10 days late)' in text
         assert '  Amount still to collect: ₹1,180' in text
