@@ -648,6 +648,35 @@ def payable_register(entity_id:int,user:User=Depends(current_user),db:Session=De
             'basis': 'Unpaid amounts on posted supplier bills in your projects'}
 
 
+@finance.get('/supplier-payments/{entity_id}')
+def supplier_payment_register(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """Payments on purchase-order bills that can still be reversed, newest first, so a reversal is picked, not typed."""
+    from .db import FinanceSupplierCashPayment
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
+    allowed=visible_project_ids(db,user)
+    rows=[]
+    for model,cash in ((FinanceSupplierPayment,False),(FinanceSupplierCashPayment,True)):
+        query=(select(model,FinanceSupplierBill,FinancePurchaseOrder)
+               .join(FinanceSupplierBill,FinanceSupplierBill.id==model.bill_id)
+               .join(FinancePurchaseOrder,FinancePurchaseOrder.id==FinanceSupplierBill.po_id)
+               .where(FinanceSupplierBill.entity_id==entity_id,model.journal_id.is_not(None)))
+        if allowed is not None:
+            query=query.where(FinancePurchaseOrder.project_id.in_(allowed or [-1]))
+        for payment,bill,po in db.execute(query.order_by(model.id.desc()).limit(200)):
+            if f._is_reversed(db,payment.journal_id):
+                continue
+            supplier=db.get(Party,bill.supplier_id)
+            rows.append({'id':payment.id,'kind':'cash' if cash else 'bank','bill_id':bill.id,
+                'invoice_number':bill.invoice_number,'po_number':po.po_number,
+                'supplier_name':supplier.name if supplier else '','amount_paise':payment.amount_paise,
+                'payment_date':payment.payment_date,'payment_reference':payment.payment_reference,
+                'bank_reconciled':False if cash else bool(payment.bank_reconciled or f._reconciled(db,payment.journal_id)),
+                'journal_id':payment.journal_id})
+    rows.sort(key=lambda r:r['journal_id'],reverse=True)
+    return {'entity_id':entity_id,'currency':'INR','payments':rows[:200]}
+
+
 @finance.get('/project-costs/{project_id}')
 def project_posted_costs(project_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     from .operating_totals import project_expense

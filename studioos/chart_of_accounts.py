@@ -521,7 +521,7 @@ def opening_plan(db: Session, d: dict) -> list[dict]:
             raise ValueError('Opening account is inactive, nonpostable or belongs to another company')
         # The bill subledger cannot be invented by an opening GL entry. Text-path
         # supplier balances use their reviewed individual creditor accounts.
-        if account['kind']=='payable':raise ValueError('Opening AP control needs a supported bill subledger; use reviewed supplier accounts on the text path')
+        if account['kind']=='payable':raise ValueError('Accounts Payable cannot take an opening balance, because each unpaid supplier bill must be on record. Enter unpaid supplier bills as bills after the opening date.')
         plan.append({'account_id':aid,'account':account['name'],'side':'debit' if amount>0 else 'credit','amount_paise':abs(amount)})
     if sum(v['signed_paise']for v in balances)!=0:raise ValueError('Opening debits and credits do not balance')
     return plan
