@@ -441,6 +441,20 @@ def report_to_csv(kind: str, data: dict) -> str:
         for row in data[rows]:
             w.writerow([row[name], *(rs(row[key]) for key, _ in AGEING_BUCKETS), rs(row['total_paise'])])
         w.writerow(['Total', *(rs(data['ageing'][key]) for key, _ in AGEING_BUCKETS), rs(data[total])])
+    elif kind == 'sales-by-client':
+        cols = (('Invoices', 'invoice_count', False), ('Before tax (INR)', 'before_tax_paise', True), ('Tax (INR)', 'tax_paise', True),
+                ('Invoiced (INR)', 'total_paise', True), ('Credit notes (INR)', 'credit_notes_paise', True),
+                ('Net sales (INR)', 'net_paise', True), ('Still owed (INR)', 'owed_paise', True))
+        w.writerow(['Client', *(label for label, _, _ in cols)])
+        for row in [*data['rows'], {'client_name': 'Total', **data['totals']}]:
+            w.writerow([row['client_name'], *(rs(row[k]) if money else row[k] for _, k, money in cols)])
+    elif kind == 'purchases-by-supplier':
+        cols = (('Bills', 'bill_count', False), ('Billed (INR)', 'billed_paise', True),
+                ('Supplier credits (INR)', 'supplier_credits_paise', True), ('Net purchases (INR)', 'net_paise', True),
+                ('Still owed (INR)', 'owed_paise', True))
+        w.writerow(['Supplier', *(label for label, _, _ in cols)])
+        for row in [*data['rows'], {'supplier_name': 'Total', **data['totals']}]:
+            w.writerow([row['supplier_name'], *(rs(row[k]) if money else row[k] for _, k, money in cols)])
     elif kind == 'gstr1':
         components = ('cgst_paise', 'sgst_paise', 'igst_paise')
         w.writerow(['Supply Type', 'Document Number', 'Document Date', 'Client', 'GSTIN',
