@@ -944,7 +944,7 @@ def list_recurring_entries(entity_id: int | None = None, user: User = Depends(pe
         stmt = stmt.where(FinanceRecurringEntry.entity_id == entity_id)
     return {'entries': [
         {'id': e.id, 'entity_id': e.entity_id, 'entry_kind': e.entry_kind, 'title': e.title,
-         'cadence': e.cadence, 'next_run_date': e.next_run_date, 'payload_json': e.payload_json}
+         'cadence': e.cadence, 'next_run_date': due_period(db, e), 'starts_on': e.next_run_date, 'payload_json': e.payload_json}
         for e in db.scalars(stmt).all()
     ]}
 
@@ -961,9 +961,70 @@ def create_recurring_entry_draft(v: RecurringEntryIn, user: User = Depends(permi
         raise HTTPException(422, str(exc))
 
 
+# Which fields of each drafted entry carry its date, due date and number.
+RECURRING_FIELDS = {'direct_bill': ('bill_date', 'due_date', 'invoice_number'),
+                    'sales_invoice': ('invoice_date', 'due_date', 'invoice_number'),
+                    'manual_journal': ('entry_date', None, 'reference')}
+CADENCE_MONTHS = {'monthly': 1, 'quarterly': 3, 'yearly': 12}
+
+
+def next_period(day: str, cadence: str, steps: int = 1) -> str:
+    """The same day `steps` cadences later, held to the month's last day (31 Jan -> 28 Feb, and 31 Mar after that)."""
+    import calendar
+    d = date.fromisoformat(day)
+    months = d.month - 1 + CADENCE_MONTHS[cadence] * steps
+    year, month = d.year + months // 12, months % 12 + 1
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1])).isoformat()
+
+
+RECURRING_EVIDENCE = 'Generated draft from recurring template #{id} for '
+
+
+def recurring_drafts(db: Session, entry) -> list[tuple[str, str]]:
+    """(period, status) for each draft this template has generated so far."""
+    from .db import ApprovalTicketItem
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    prefix = RECURRING_EVIDENCE.format(id=entry.id)
+    pattern = prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    rows = db.execute(select(ChatMessage.content, ApprovalTicketItem.status)
+                      .join(ApprovalTicketItem, ApprovalTicketItem.source_message_id == ChatMessage.id)
+                      .where(ApprovalTicketItem.item_type == ENTRY_KIND_TO_ITEM[entry.entry_kind],
+                             ChatMessage.session_id.like('form-%'), ChatMessage.content.like(pattern, escape='\\'))).all()
+    return [(text[len(prefix):len(prefix) + 10], status) for text, status in rows]
+
+
+def due_period(db: Session, entry, drafts: list[tuple[str, str]] | None = None) -> str:
+    """The first period, from the template's start, with no live draft. A rejected draft frees its period again."""
+    live = {period for period, status in (recurring_drafts(db, entry) if drafts is None else drafts) if status != 'rejected'}
+    for step in range(600):   # counted from the start date, so a 31st stays the 31st after a short month
+        period = next_period(entry.next_run_date, entry.cadence, step)
+        if period not in live:
+            break
+    return period
+
+
+def recurring_payload(entry, period: str) -> dict:
+    """The template's entry dated for the period it is due, with a number of its own for that period."""
+    payload = dict(entry.payload_json or {})
+    date_key, due_key, number_key = RECURRING_FIELDS[entry.entry_kind]
+    old = payload.get(date_key)
+    if due_key and isinstance(old, str) and isinstance(payload.get(due_key), str):
+        try:
+            gap = date.fromisoformat(payload[due_key]) - date.fromisoformat(old)
+            payload[due_key] = (date.fromisoformat(period) + gap).isoformat()
+        except ValueError:
+            pass
+    payload[date_key] = period
+    number = str(payload.get(number_key) or '').strip()
+    if number and not number.endswith(period[:7]):
+        payload[number_key] = f'{number}-{period[:7]}'[:120]
+    return payload
+
+
 @router.post('/recurring/{entry_id}/generate-draft')
 def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly)."""
+    """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly).
+    The draft is dated for the first period with no draft yet, so the template moves on period by period."""
     from .db import FinanceRecurringEntry
     from .main import _manual_draft
     from .recurring_budgets import ENTRY_KIND_TO_ITEM
@@ -971,14 +1032,18 @@ def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE
     if not entry or not entry.active:
         raise HTTPException(404, 'Recurring entry not found.')
     item_type = ENTRY_KIND_TO_ITEM[entry.entry_kind]
-    payload = dict(entry.payload_json or {})
+    drafts = recurring_drafts(db, entry)
+    period = due_period(db, entry, drafts)
+    tries = sum(1 for p, status in drafts if p == period and status == 'rejected')
+    payload = recurring_payload(entry, period)
     if item_type == 'finance_manual_journal' and 'idempotency_key' not in payload:
-        payload['idempotency_key'] = f'rec:{entry.id}:{uuid.uuid4().hex[:12]}'
+        payload['idempotency_key'] = f'rec:{entry.id}:{period}'
     try:
-        return _manual_draft(db, user, item_type, payload,
-                             evidence=f'Generated draft from recurring template: {entry.title}')
+        res = _manual_draft(db, user, item_type, payload, request_key=f'recurring:{entry.id}:{period}:{tries}',
+                            evidence=RECURRING_EVIDENCE.format(id=entry.id) + f'{period}: {entry.title}')
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+    return {**res, 'period': period, 'next_run_date': due_period(db, entry)}
 
 
 @router.post('/account-budgets')
