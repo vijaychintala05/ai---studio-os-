@@ -55,8 +55,8 @@ class MemorySender:
     def configured(self) -> bool:
         return True
 
-    def send(self, to: str, subject: str, text: str, html: str | None = None) -> None:
-        OUTBOX.append({'to': to, 'subject': subject, 'text': text, 'html': html})
+    def send(self, to: str, subject: str, text: str, html: str | None = None, headers: dict | None = None) -> None:
+        OUTBOX.append({'to': to, 'subject': subject, 'text': text, 'html': html, 'headers': headers or {}})
 
 
 def _testing() -> bool:
@@ -162,24 +162,86 @@ def _button(event: NotificationEvent) -> str:
     return f'{base}{link}' if base else ''
 
 
-def compose(event: NotificationEvent, user: User) -> tuple[str, str, str]:
-    """(subject, plain text, HTML card) for one notice, both versions built from the same checked text."""
-    from . import email_design
-    subject = f'StudioOS: {event.title}'
-    name = user.display_name or user.username
-    shown, hidden, extra = items_for(user, event.body)
-    notes = _notes(shown, hidden, extra, bool((event.body or '').strip()))
-    url = _button(event)
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+
+def _local(when: dt.datetime | None) -> dt.datetime:
+    when = when or now()
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.timezone.utc)
+    return when.astimezone(IST)
+
+
+def json_ld(data: dict) -> str:
+    """A JSON-LD block that is safe inside HTML: <, > and & are written as \\u escapes, so nothing can end the block."""
+    import json
+    text = json.dumps(data, ensure_ascii=True, separators=(',', ':'))
+    text = text.replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+    return f'<script type="application/ld+json">{text}</script>'
+
+
+def headers_for(event: NotificationEvent, tasks: list[dict]) -> dict:
+    """Mail headers a program can filter on without reading the body. Values are ids and fixed words only."""
+    from . import notice_details
+    out = {'X-StudioOS-Notice': str(event.id), 'X-StudioOS-Type': notice_details.kind_of(event),
+           'X-StudioOS-Urgency': event.urgency if event.urgency in ('normal', 'needs_action', 'urgent') else 'normal'}
+    if tasks:
+        out['X-StudioOS-Tasks'] = ','.join(str(t['id']) for t in tasks)
+    return out
+
+
+def compose(event: NotificationEvent, user: User, db: Session | None = None,
+            today: dt.date | None = None) -> tuple[str, str, str, dict]:
+    """(subject, plain text, HTML card, mail headers) for one notice, all built from the same checked facts.
+    With db, a notice about tasks also carries each task's facts (see notice_details): reference, project, due date,
+    status, priority and who it is assigned to, plus what to do, so an assistant reading the email can follow it."""
+    from . import email_design, notice_details
+    sent_at = _local(event.deliver_at)
+    today = today or sent_at.date()
     label = email_design.badge(event.urgency)[0]
+    subject = f'[StudioOS] {label}: {event.title}'
+    name = user.display_name or user.username
+    tasks, more = notice_details.task_items(db, event, user, today) if db is not None else ([], 0)
+    if tasks:
+        shown = [t['title'] for t in tasks]
+        notes = [f'and {more} more in StudioOS'] if more else []
+    else:
+        shown, hidden, extra = items_for(user, event.body)
+        notes = _notes(shown, hidden, extra, bool((event.body or '').strip()))
+    url = _button(event)
+    action = notice_details.action_for(event)
     lines = [f'Hello {name},', '', f'{event.title} ({label})']
     if shown or notes:
         lines.append('')
         lines += [f'- {t}' for t in shown] if len(shown) > 1 else shown
         lines += notes
-    lines += ['', f'Open StudioOS: {url}' if url else 'Open StudioOS to see it.', '', '--', SETTINGS_NOTE]
-    html = email_design.card(greeting=f'Hello {name},', urgency=event.urgency, title=event.title, items=shown,
-                             notes=notes, button_url=url, footer=SETTINGS_NOTE)
-    return subject, '\n'.join(lines), html
+    lines += ['', f'What to do: {action}', '', f'Open StudioOS: {url}' if url else 'Open StudioOS to see it.']
+    lines += ['', '--', 'Details (the same facts in a fixed form, for you or an assistant reading this email)',
+              f'Notice: #{event.id}, {notice_details.kind_name(event)}', f'Urgency: {label}',
+              f'Sent: {sent_at.strftime("%Y-%m-%d %H:%M")} India time', f'For: {name}']
+    for t in tasks:
+        lines += notice_details.text_lines(t)
+    if more and tasks:
+        lines.append(f'More: {more} more in StudioOS (not listed here)')
+    lines += ['', '--', SETTINGS_NOTE]
+    data = {'@context': 'https://schema.org', '@type': 'EmailMessage', 'name': event.title, 'description': action,
+            'identifier': f'studioos-notice-{event.id}', 'dateCreated': sent_at.isoformat(timespec='minutes'),
+            'publisher': {'@type': 'Organization', 'name': 'StudioOS'},
+            'about': [{'@type': 'Action', 'identifier': f'studioos-task-{t["id"]}', 'name': t['title'],
+                       'actionStatus': 'https://schema.org/PotentialActionStatus',
+                       **({'endTime': t['due']} if t['due'] else {}),
+                       **({'agent': {'@type': 'Person', 'name': t['assignee']}} if t['assignee'] else {}),
+                       'description': notice_details.meta_line(t)} for t in tasks],
+            'studioos': {'notice_id': event.id, 'notice_type': notice_details.kind_of(event), 'urgency': event.urgency,
+                         'what_to_do': action, 'more_in_studioos': more if tasks else 0,
+                         'tasks': [{k: t[k] for k in ('id', 'title', 'project', 'project_id', 'due', 'due_note',
+                                                      'status', 'priority', 'assignee')} for t in tasks]}}
+    if url:
+        data['potentialAction'] = {'@type': 'ViewAction', 'name': 'Open in StudioOS', 'url': url}
+    items = [(t['title'], notice_details.meta_line(t)) for t in tasks] if tasks else shown
+    html = email_design.card(greeting=f'Hello {name},', urgency=event.urgency, title=event.title, items=items,
+                             notes=notes, button_url=url, footer=SETTINGS_NOTE, action=action, data=json_ld(data))
+    return subject, '\n'.join(lines), html, headers_for(event, tasks)
 
 
 def _record(db: Session, event_id: int, when: dt.datetime, sent: bool, outcome: str) -> None:
@@ -210,9 +272,9 @@ def deliver_due(db: Session, mail=None, at: dt.datetime | None = None) -> int:
         if not address_ok(user.email):
             _record(db, event.id, when, False, 'no email address')
             continue
-        subject, text, html = compose(event, user)
+        subject, text, html, headers = compose(event, user, db, today=_local(when).date())
         try:
-            mail.send(Address(addr_spec=user.email.strip()).addr_spec, subject, text, html=html)
+            mail.send(Address(addr_spec=user.email.strip()).addr_spec, subject, text, html=html, headers=headers)
         except Exception:   # one bad address or a mail server hiccup must not stop the others
             log.warning('StudioOS could not email notice %s', event.id)
             _record(db, event.id, when, False, 'could not send')

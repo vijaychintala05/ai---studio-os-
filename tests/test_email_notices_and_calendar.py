@@ -75,7 +75,7 @@ def test_by_default_only_needs_action_and_urgent_are_emailed_and_only_once():
         assert email_notices.deliver_due(db, mail=mail, at=ist(11, 5)) == 1
         assert email_notices.deliver_due(db, mail=mail, at=ist(11, 10)) == 0   # never twice
         assert [m['to'] for m in mail.sent] == ['asha@example.test']
-        assert mail.sent[0]['subject'] == 'StudioOS: You have overdue tasks'
+        assert mail.sent[0]['subject'] == '[StudioOS] Urgent: You have overdue tasks'
         assert 'Fix the false ceiling' in mail.sent[0]['text']
         assert outcome(db, normal) == (False, 'not wanted by email') and outcome(db, urgent) == (True, 'sent')
 
@@ -232,7 +232,7 @@ def test_a_calendar_link_shows_only_my_open_dated_tasks_on_projects_i_may_see(ad
         assert 'SUMMARY:Check tiling\\, bathroom 2' in text
         assert f'DTSTART;VALUE=DATE:{(today + dt.timedelta(days=3)).strftime("%Y%m%d")}' in text
         assert 'SUMMARY:Overdue: Fix the gate latch' in text
-        assert 'DESCRIPTION:Project: Fictional Lake House' in text
+        assert 'in StudioOS\\nProject: Fictional Lake House\\nDue: ' in text and 'Status: open' in text
         for hidden in ('Finished job', 'No date yet', 'Someone else', 'Hidden project work', 'Fictional Hill Villa', '25,000', 'Rs '):
             assert hidden not in text, hidden
         assert text.count('BEGIN:VEVENT') == 3   # tiling, the hidden-amount task, the overdue one
@@ -336,3 +336,77 @@ def test_the_card_has_no_button_without_a_safe_app_address(monkeypatch):
         email_notices.deliver_due(db, mail=mail, at=ist(11, 6))
     html = mail.sent[-1]['html']
     assert 'href=' not in html and 'Open StudioOS to see it.' in html and 'For your information' in html
+
+
+def _task_notice_setup(db, suffix):
+    from studioos.db import Project, ProjectMember
+    site = person(db, f'fictional_ai_site{suffix}', role='site_engineer', email=f'aisite{suffix}@example.test')
+    books = person(db, f'fictional_ai_books{suffix}', role='accounts', email=f'aibooks{suffix}@example.test')
+    project = Project(name=f'Fictional Lotus Flat {suffix}')
+    db.add(project)
+    db.flush()
+    db.add(ProjectMember(project_id=project.id, user_id=site.id))
+    day = '2026-12-04'
+    water = Task(project_id=project.id, title='Check bathroom waterproofing', assignee=site.display_name, due_date=day, priority='high')
+    money = Task(project_id=project.id, title='Pay tile vendor Rs 45,000 advance', assignee=site.display_name, due_date=day)
+    release = Task(project_id=project.id, title='Release Rs 1,20,000 to carpenter', assignee=books.display_name, due_date=day)
+    db.add_all([water, money, release])
+    db.flush()
+    for u in (site, books):
+        notifications.send(db, [u.id], kind=f'task_today:{day}', urgency='needs_action', title='You have tasks due today',
+                           body='(list)', link='/', at=ist(11))
+    db.commit()
+    return site, books, project, water, money, release
+
+
+def test_a_task_email_carries_the_facts_an_assistant_needs(monkeypatch):
+    import json, re
+    monkeypatch.setenv('STUDIOOS_APP_URL', 'https://app.example.test')
+    mail = improve_core.FakeSender()
+    with SessionLocal() as db:
+        site, books, project, water, money, release = _task_notice_setup(db, 'a')
+        email_notices.deliver_due(db, mail=mail, at=ist(11, 5))
+    got = {m['to']: m for m in mail.sent}
+    s, b = got['aisitea@example.test'], got['aibooksa@example.test']
+    assert s['subject'] == '[StudioOS] Needs your action: You have tasks due today'
+    text = s['text']
+    for line in (f'Task #{water.id}: Check bathroom waterproofing', f'  Project: {project.name}',
+                 '  Due: 2026-12-04 (due today)', '  Status: open', '  Priority: high',
+                 'What to do: Finish these tasks today', 'Notice: #', 'Urgency: Needs your action',
+                 'More: 1 more in StudioOS'):
+        assert line in text, line
+    assert s['headers'] == {'X-StudioOS-Notice': s['headers']['X-StudioOS-Notice'], 'X-StudioOS-Type': 'task_today',
+                            'X-StudioOS-Urgency': 'needs_action', 'X-StudioOS-Tasks': str(water.id)}
+    data = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', s['html']).group(1))
+    assert data['@type'] == 'EmailMessage' and data['potentialAction']['url'] == 'https://app.example.test/'
+    assert [t['id'] for t in data['studioos']['tasks']] == [water.id] and data['studioos']['more_in_studioos'] == 1
+    assert data['about'][0]['endTime'] == '2026-12-04'
+    # the amount task never reaches the site engineer, in any part of the email
+    for part in (s['text'], s['html'], json.dumps(s['headers'])):
+        assert '45,000' not in part and 'tile vendor' not in part
+    assert str(money.id) not in s['headers']['X-StudioOS-Tasks'].split(',')
+    # the accounts person may see amounts
+    assert 'Release Rs 1,20,000 to carpenter' in b['text'] and 'Rs 1,20,000' in b['html']
+
+
+def test_the_data_block_cannot_break_out_of_the_email(monkeypatch):
+    mail = improve_core.FakeSender()
+    with SessionLocal() as db:
+        u = person(db, 'fictional_ld', email='ld@example.test')
+        notifications.send(db, [u.id], kind='t1', urgency='urgent', title='Bad </script><img src=x> title', at=ist(11))
+        db.commit()
+        email_notices.deliver_due(db, mail=mail, at=ist(11, 5))
+    html = mail.sent[0]['html']
+    assert html.count('</script>') == 1 and '<img' not in html and '\\u003c/script\\u003e' in html
+
+
+def test_calendar_events_carry_the_task_facts_and_a_checked_link(monkeypatch):
+    monkeypatch.setenv('STUDIOOS_APP_URL', 'https://app.example.test')
+    with SessionLocal() as db:
+        site, books, project, water, money, release = _task_notice_setup(db, 'c')
+        text = calendar_feed.feed_text(db, site, dt.date(2026, 12, 5), base_url=email_notices.app_url()).replace('\r\n ', '')
+    assert f'Task #{water.id} in StudioOS\\nProject: {project.name}\\nDue: 2026-12-04 (1 day late)' in text
+    assert 'Priority: high' in text and f'Assigned to: {site.display_name}' in text and 'What to do: Finish it' in text
+    assert 'CATEGORIES:StudioOS,Task,Overdue' in text
+    assert 'URL:https://app.example.test/' in text
+    assert '45,000' not in text and 'tile vendor' not in text
