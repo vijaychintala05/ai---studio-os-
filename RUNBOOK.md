@@ -248,9 +248,17 @@ Email notices are the same notices as the bell and phone alerts, also sent by em
    calendar links use the right address. Restart StudioOS.
 3. Each person needs an email address on their StudioOS account. Open the bell, then **Email and calendar**, then
    **Send me a test email**.
+Each email arrives as a card in StudioOS colours: a label (Urgent, Needs your action or For your information), the notice,
+each task on its own row and an **Open in StudioOS** button. It also carries a plain-text copy for older mail apps. The card
+loads nothing from the internet (no pictures, fonts or tracking), so it looks the same everywhere.
+So that an AI assistant reading the mailbox or calendar can tell what is happening, every email also carries the same facts
+in fixed forms: a "Details" block at the end (notice number and type, urgency, and for each task its number, project, due
+date, status, priority and who it is assigned to), a "What to do" line, `X-StudioOS-Notice`, `-Type`, `-Urgency` and `-Tasks`
+mail headers, and a schema.org JSON-LD block in the card. Each calendar event's notes carry the same task facts, what to do
+and a link back. The subject reads `[StudioOS] Urgent: ...`, `[StudioOS] Needs your action: ...` and so on.
 Rules: quiet hours hold email like phone alerts (Urgent still goes at once); a notice is emailed once and never more than a
-day late; a site engineer (or anyone whose role may not see amounts) never gets an amount by email: the email says to open
-StudioOS instead.
+day late; a site engineer (or anyone whose role may not see amounts) never gets an amount by email: a task with an amount is
+left out of their email and counted as "and 1 more in StudioOS", and the other tasks still show.
 
 ## Calendar link (tasks in Google Calendar)
 Each person can put their own open StudioOS tasks that have a due date into Google Calendar (or Apple or Outlook Calendar).

@@ -13,8 +13,10 @@ Without those settings email is reported as "not set up" and notices stay in the
 Rules every email keeps:
 - It goes only to the person the notice is for, at the email saved on their StudioOS account.
 - Quiet hours apply: a notice held until the morning is emailed in the morning.
-- Amounts never reach someone who may not see them: if the notice's details hold an amount and the person's role is not
-  in AMOUNT_ROLES (roles.py), the details are left out and the email says to open StudioOS. Titles never hold amounts.
+- Amounts never reach someone who may not see them: a notice's details are split into its items (task notices list
+  their tasks separated by "; "), and any item that holds an amount is left out for a person whose role is not in
+  AMOUNT_ROLES (roles.py); the email says how many more there are to see in StudioOS. Titles never hold amounts.
+- Each email has a plain-text version and a card version (email_design.py), built from the same checked text.
 - A notice is emailed at most once. A notice older than a day is never emailed late.
 - During tests nothing is sent: every email goes to OUTBOX in memory.
 """
@@ -53,8 +55,8 @@ class MemorySender:
     def configured(self) -> bool:
         return True
 
-    def send(self, to: str, subject: str, text: str) -> None:
-        OUTBOX.append({'to': to, 'subject': subject, 'text': text})
+    def send(self, to: str, subject: str, text: str, html: str | None = None, headers: dict | None = None) -> None:
+        OUTBOX.append({'to': to, 'subject': subject, 'text': text, 'html': html, 'headers': headers or {}})
 
 
 def _testing() -> bool:
@@ -115,29 +117,131 @@ def app_url() -> str:
     return url if re.fullmatch(r'https?://[A-Za-z0-9.-]+(?::\d{1,5})?', url) else ''
 
 
+_MORE = re.compile(r'^(.*\S)\s+and (\d+) more$')
+SETTINGS_NOTE = ('You get this email because of your StudioOS notice settings. '
+                 'To change them, open StudioOS, tap the bell, and choose under "Email me".')
+
+
+def items_for(user: User, body: str) -> tuple[list[str], int, int]:
+    """(items this person may read, items hidden because they hold an amount, items only counted in the notice).
+    Task notices list their tasks as "a; b; c and 2 more"; any other notice is one item."""
+    text = (body or '').strip()
+    if not text:
+        return [], 0, 0
+    parts = [p.strip() for p in text.split('; ') if p.strip()]
+    extra = 0
+    found = _MORE.match(parts[-1]) if len(parts) > 1 else None   # only a list ends in "and N more"
+    if found:
+        parts[-1], extra = found.group(1), int(found.group(2))
+    if user.role in AMOUNT_ROLES:
+        return parts, 0, extra
+    shown = [p for p in parts if not core.has_amount(p)]
+    return shown, len(parts) - len(shown), extra
+
+
 def details_for(user: User, body: str) -> str:
     """The notice's details as this person may read them in an email: amounts only for roles that may see amounts."""
-    text = (body or '').strip()
-    if text and user.role not in AMOUNT_ROLES and core.has_amount(text):
+    shown, hidden, extra = items_for(user, body)
+    if not shown:
         return ''
-    return text
+    text = '; '.join(shown)
+    more = hidden + extra
+    return text + (f' and {more} more' if more else '')
 
 
-def compose(event: NotificationEvent, user: User) -> tuple[str, str]:
-    """(subject, plain text) for one notice. Plain text only: nothing in the email runs or loads from elsewhere."""
-    subject = f'StudioOS: {event.title}'
-    lines = [f'Hello {user.display_name or user.username},', '', event.title]
-    details = details_for(user, event.body)
-    if details:
-        lines += ['', details]
-    elif (event.body or '').strip():
-        lines += ['', 'Open StudioOS to see the details.']
+def _notes(shown: list[str], hidden: int, extra: int, had_body: bool) -> list[str]:
+    if had_body and not shown:
+        return ['Open StudioOS to see the details.']
+    more = hidden + extra
+    return [f'and {more} more in StudioOS'] if more else []
+
+
+def _button(event: NotificationEvent) -> str:
     base = app_url()
     link = event.link if (event.link or '').startswith('/') and not (event.link or '').startswith('//') else '/'
-    lines += ['', f'Open StudioOS: {base}{link}' if base else 'Open StudioOS to see it.']
-    lines += ['', '--', 'You get this email because of your StudioOS notice settings. '
-              'To change them, open StudioOS, tap the bell, and choose under "Email me".']
-    return subject, '\n'.join(lines)
+    return f'{base}{link}' if base else ''
+
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+
+def _local(when: dt.datetime | None) -> dt.datetime:
+    when = when or now()
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.timezone.utc)
+    return when.astimezone(IST)
+
+
+def json_ld(data: dict) -> str:
+    """A JSON-LD block that is safe inside HTML: <, > and & are written as \\u escapes, so nothing can end the block."""
+    import json
+    text = json.dumps(data, ensure_ascii=True, separators=(',', ':'))
+    text = text.replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
+    return f'<script type="application/ld+json">{text}</script>'
+
+
+def headers_for(event: NotificationEvent, tasks: list[dict]) -> dict:
+    """Mail headers a program can filter on without reading the body. Values are ids and fixed words only."""
+    from . import notice_details
+    out = {'X-StudioOS-Notice': str(event.id), 'X-StudioOS-Type': notice_details.kind_of(event),
+           'X-StudioOS-Urgency': event.urgency if event.urgency in ('normal', 'needs_action', 'urgent') else 'normal'}
+    if tasks:
+        out['X-StudioOS-Tasks'] = ','.join(str(t['id']) for t in tasks)
+    return out
+
+
+def compose(event: NotificationEvent, user: User, db: Session | None = None,
+            today: dt.date | None = None) -> tuple[str, str, str, dict]:
+    """(subject, plain text, HTML card, mail headers) for one notice, all built from the same checked facts.
+    With db, a notice about tasks also carries each task's facts (see notice_details): reference, project, due date,
+    status, priority and who it is assigned to, plus what to do, so an assistant reading the email can follow it."""
+    from . import email_design, notice_details
+    sent_at = _local(event.deliver_at)
+    today = today or sent_at.date()
+    label = email_design.badge(event.urgency)[0]
+    subject = f'[StudioOS] {label}: {event.title}'
+    name = user.display_name or user.username
+    tasks, more = notice_details.task_items(db, event, user, today) if db is not None else ([], 0)
+    if tasks:
+        shown = [t['title'] for t in tasks]
+        notes = [f'and {more} more in StudioOS'] if more else []
+    else:
+        shown, hidden, extra = items_for(user, event.body)
+        notes = _notes(shown, hidden, extra, bool((event.body or '').strip()))
+    url = _button(event)
+    action = notice_details.action_for(event)
+    lines = [f'Hello {name},', '', f'{event.title} ({label})']
+    if shown or notes:
+        lines.append('')
+        lines += [f'- {t}' for t in shown] if len(shown) > 1 else shown
+        lines += notes
+    lines += ['', f'What to do: {action}', '', f'Open StudioOS: {url}' if url else 'Open StudioOS to see it.']
+    lines += ['', '--', 'Details (the same facts in a fixed form, for you or an assistant reading this email)',
+              f'Notice: #{event.id}, {notice_details.kind_name(event)}', f'Urgency: {label}',
+              f'Sent: {sent_at.strftime("%Y-%m-%d %H:%M")} India time', f'For: {name}']
+    for t in tasks:
+        lines += notice_details.text_lines(t)
+    if more and tasks:
+        lines.append(f'More: {more} more in StudioOS (not listed here)')
+    lines += ['', '--', SETTINGS_NOTE]
+    data = {'@context': 'https://schema.org', '@type': 'EmailMessage', 'name': event.title, 'description': action,
+            'identifier': f'studioos-notice-{event.id}', 'dateCreated': sent_at.isoformat(timespec='minutes'),
+            'publisher': {'@type': 'Organization', 'name': 'StudioOS'},
+            'about': [{'@type': 'Action', 'identifier': f'studioos-task-{t["id"]}', 'name': t['title'],
+                       'actionStatus': 'https://schema.org/PotentialActionStatus',
+                       **({'endTime': t['due']} if t['due'] else {}),
+                       **({'agent': {'@type': 'Person', 'name': t['assignee']}} if t['assignee'] else {}),
+                       'description': notice_details.meta_line(t)} for t in tasks],
+            'studioos': {'notice_id': event.id, 'notice_type': notice_details.kind_of(event), 'urgency': event.urgency,
+                         'what_to_do': action, 'more_in_studioos': more if tasks else 0,
+                         'tasks': [{k: t[k] for k in ('id', 'title', 'project', 'project_id', 'due', 'due_note',
+                                                      'status', 'priority', 'assignee')} for t in tasks]}}
+    if url:
+        data['potentialAction'] = {'@type': 'ViewAction', 'name': 'Open in StudioOS', 'url': url}
+    items = [(t['title'], notice_details.meta_line(t)) for t in tasks] if tasks else shown
+    html = email_design.card(greeting=f'Hello {name},', urgency=event.urgency, title=event.title, items=items,
+                             notes=notes, button_url=url, footer=SETTINGS_NOTE, action=action, data=json_ld(data))
+    return subject, '\n'.join(lines), html, headers_for(event, tasks)
 
 
 def _record(db: Session, event_id: int, when: dt.datetime, sent: bool, outcome: str) -> None:
@@ -168,9 +272,9 @@ def deliver_due(db: Session, mail=None, at: dt.datetime | None = None) -> int:
         if not address_ok(user.email):
             _record(db, event.id, when, False, 'no email address')
             continue
-        subject, text = compose(event, user)
+        subject, text, html, headers = compose(event, user, db, today=_local(when).date())
         try:
-            mail.send(Address(addr_spec=user.email.strip()).addr_spec, subject, text)
+            mail.send(Address(addr_spec=user.email.strip()).addr_spec, subject, text, html=html, headers=headers)
         except Exception:   # one bad address or a mail server hiccup must not stop the others
             log.warning('StudioOS could not email notice %s', event.id)
             _record(db, event.id, when, False, 'could not send')
@@ -188,7 +292,12 @@ def send_test(user: User, mail=None) -> None:
         raise LookupError('Email is not set up on this StudioOS yet. Ask the owner to add the mail server settings (see RUNBOOK).')
     if not address_ok(user.email):
         raise ValueError('Add your email address to your StudioOS profile first.')
-    base = app_url()
-    mail.send(user.email.strip(), 'StudioOS: test email',
-              f'Hello {user.display_name or user.username},\n\nEmail notices from StudioOS reach you.'
-              + (f'\n\nOpen StudioOS: {base}/' if base else ''))
+    from . import email_design
+    name = user.display_name or user.username
+    url = f'{app_url()}/' if app_url() else ''
+    title = 'Email notices reach you'
+    text = f'Hello {name},\n\nEmail notices from StudioOS reach you.' + (f'\n\nOpen StudioOS: {url}' if url else '')
+    html = email_design.card(greeting=f'Hello {name},', urgency='normal', title=title,
+                             items=['This is how StudioOS notices will look in your email.'], notes=[], button_url=url,
+                             footer=SETTINGS_NOTE)
+    mail.send(user.email.strip(), 'StudioOS: test email', text, html=html)

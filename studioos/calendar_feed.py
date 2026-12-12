@@ -103,10 +103,13 @@ def person_tasks(db: Session, user: User, today: dt.date) -> list[dict]:
         due = _due(task.due_date)
         if due is None or due < today - dt.timedelta(days=PAST_DAYS):
             continue
-        title = (task.title or '').strip() or 'Task'
-        if user.role not in AMOUNT_ROLES and core.has_amount(title):
-            title = 'StudioOS task (open StudioOS for the name)'
-        out.append({'id': task.id, 'title': title, 'project': project or 'Personal', 'due': due})
+        from . import notice_details
+        item = notice_details.describe(task, project, today)
+        if user.role not in AMOUNT_ROLES and core.has_amount(item['title']):
+            item['title'] = 'StudioOS task (open StudioOS for the name)'
+        if user.role not in AMOUNT_ROLES and core.has_amount(item['project']):
+            item['project'] = 'A project (open StudioOS for the name)'
+        out.append({**item, 'due': due})
         if len(out) >= MAX_EVENTS:
             break
     return out
@@ -133,7 +136,23 @@ def _fold(line: str) -> str:
     return '\r\n '.join(parts)
 
 
-def feed_text(db: Session, user: User, today: dt.date, at: dt.datetime | None = None) -> str:
+def describe_event(item: dict, overdue: bool, base_url: str = '') -> str:
+    """The event's notes: the same fixed 'Name: value' lines as the emails, so a person or an AI assistant reading the
+    calendar can tell which task it is, where it stands and what to do."""
+    lines = [f'{item["ref"]} in StudioOS', f'Project: {item["project"]}', f'Due: {item["due"].isoformat()}'
+             + (f' ({item["due_note"]})' if item.get('due_note') else ''), f'Status: {item["status"]}']
+    if item.get('priority'):
+        lines.append(f'Priority: {item["priority"]}')
+    if item.get('assignee'):
+        lines.append(f'Assigned to: {item["assignee"]}')
+    lines.append('What to do: ' + ('Finish it, or agree a new due date and change it in StudioOS.' if overdue
+                                   else 'Finish it by the due date, or change the date in StudioOS.'))
+    if base_url:
+        lines.append(f'Open StudioOS: {base_url}/')
+    return '\n'.join(lines)
+
+
+def feed_text(db: Session, user: User, today: dt.date, at: dt.datetime | None = None, base_url: str = '') -> str:
     stamp = (at or now()).astimezone(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//StudioOS//Tasks//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
              'X-WR-CALNAME:StudioOS tasks', 'X-WR-TIMEZONE:Asia/Kolkata', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
@@ -145,7 +164,10 @@ def feed_text(db: Session, user: User, today: dt.date, at: dt.datetime | None = 
         lines += ['BEGIN:VEVENT', f'UID:studioos-task-{item["id"]}@studioos', f'DTSTAMP:{stamp}',
                   f'DTSTART;VALUE=DATE:{day.strftime("%Y%m%d")}',
                   f'DTEND;VALUE=DATE:{(day + dt.timedelta(days=1)).strftime("%Y%m%d")}',
-                  f'SUMMARY:{_escape(summary)}', f'DESCRIPTION:{_escape("Project: " + item["project"])}',
-                  'TRANSP:TRANSPARENT', 'END:VEVENT']
+                  f'SUMMARY:{_escape(summary)}', f'DESCRIPTION:{_escape(describe_event(item, overdue, base_url))}',
+                  'CATEGORIES:StudioOS,Task' + (',Overdue' if overdue else '')]
+        if base_url:
+            lines.append(f'URL:{base_url}/')
+        lines += ['TRANSP:TRANSPARENT', 'END:VEVENT']
     lines.append('END:VCALENDAR')
     return '\r\n'.join(_fold(line) for line in lines) + '\r\n'
