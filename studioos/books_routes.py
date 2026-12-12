@@ -1244,6 +1244,12 @@ def report_budget_vs_actual(entity_id: int, year_month: str,
     """M3-6: Account-level Budget vs. Actual report from posted GL lines."""
     from .recurring_budgets import budget_vs_actual
     try:
+        if len(year_month) != 7:
+            raise ValueError
+        date.fromisoformat(year_month + '-01')
+    except ValueError:
+        raise HTTPException(422, 'The month must be written as YYYY-MM, like 2026-08.')
+    try:
         return budget_vs_actual(db, entity_id, year_month)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
