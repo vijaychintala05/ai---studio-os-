@@ -259,6 +259,14 @@ and a link back. The subject reads `[StudioOS] Urgent: ...`, `[StudioOS] Needs y
 Rules: quiet hours hold email like phone alerts (Urgent still goes at once); a notice is emailed once and never more than a
 day late; a site engineer (or anyone whose role may not see amounts) never gets an amount by email: a task with an amount is
 left out of their email and counted as "and 1 more in StudioOS", and the other tasks still show.
+Books notices go only to Admin, Accounts and Manager (the roles that see amounts); a reversal goes to Admin and Accounts.
+They are: client invoices past due, and due within 3 days (each morning); supplier bills past due (Urgent) and due within
+3 days (each morning); a client payment recorded (For your information, so only "Every notice" emails it); a Books entry
+reversed, with its reason; drafts waiting for approval (each morning, Admin and Manager); bank lines to match; a budget
+passed; last month not closed. Their emails list each invoice, bill, payment, reversal or draft with its number, client or
+supplier, project, due date and days late, the amount still owed and its status, read from Books when the email is written,
+so a bill paid in the meantime drops out. The `X-StudioOS-Records` header names them (for example `invoice:12,invoice:14`) and
+the JSON-LD block describes invoices and bills as schema.org `Invoice` (due date, amount due in INR, client or supplier).
 
 ## Calendar link (tasks in Google Calendar)
 Each person can put their own open StudioOS tasks that have a due date into Google Calendar (or Apple or Outlook Calendar).

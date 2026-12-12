@@ -185,8 +185,12 @@ def headers_for(event: NotificationEvent, tasks: list[dict]) -> dict:
     from . import notice_details
     out = {'X-StudioOS-Notice': str(event.id), 'X-StudioOS-Type': notice_details.kind_of(event),
            'X-StudioOS-Urgency': event.urgency if event.urgency in ('normal', 'needs_action', 'urgent') else 'normal'}
-    if tasks:
-        out['X-StudioOS-Tasks'] = ','.join(str(t['id']) for t in tasks)
+    task_ids = [str(t['id']) for t in tasks if t.get('type', 'task') == 'task']
+    records = [f'{t["type"]}:{t["id"]}' for t in tasks if t.get('type', 'task') != 'task']
+    if task_ids:
+        out['X-StudioOS-Tasks'] = ','.join(task_ids)
+    if records:
+        out['X-StudioOS-Records'] = ','.join(records)
     return out
 
 
@@ -195,15 +199,17 @@ def compose(event: NotificationEvent, user: User, db: Session | None = None,
     """(subject, plain text, HTML card, mail headers) for one notice, all built from the same checked facts.
     With db, a notice about tasks also carries each task's facts (see notice_details): reference, project, due date,
     status, priority and who it is assigned to, plus what to do, so an assistant reading the email can follow it."""
-    from . import email_design, notice_details
+    from . import books_details, email_design, notice_details
     sent_at = _local(event.deliver_at)
     today = today or sent_at.date()
     label = email_design.badge(event.urgency)[0]
     subject = f'[StudioOS] {label}: {event.title}'
     name = user.display_name or user.username
-    tasks, more = notice_details.task_items(db, event, user, today) if db is not None else ([], 0)
+    tasks, more = notice_details.notice_items(db, event, user, today) if db is not None else ([], 0)
+    books = [t for t in tasks if t.get('type', 'task') != 'task']
+    plain = [t for t in tasks if t.get('type', 'task') == 'task']
     if tasks:
-        shown = [t['title'] for t in tasks]
+        shown = [books_details.short_line(t) if t in books else t['title'] for t in tasks]
         notes = [f'and {more} more in StudioOS'] if more else []
     else:
         shown, hidden, extra = items_for(user, event.body)
@@ -231,11 +237,15 @@ def compose(event: NotificationEvent, user: User, db: Session | None = None,
                        'actionStatus': 'https://schema.org/PotentialActionStatus',
                        **({'endTime': t['due']} if t['due'] else {}),
                        **({'agent': {'@type': 'Person', 'name': t['assignee']}} if t['assignee'] else {}),
-                       'description': notice_details.meta_line(t)} for t in tasks],
+                       'description': notice_details.meta_line(t)} for t in plain]
+                     + [books_details.json_ld(t) for t in books],
             'studioos': {'notice_id': event.id, 'notice_type': notice_details.kind_of(event), 'urgency': event.urgency,
                          'what_to_do': action, 'more_in_studioos': more if tasks else 0,
                          'tasks': [{k: t[k] for k in ('id', 'title', 'project', 'project_id', 'due', 'due_note',
-                                                      'status', 'priority', 'assignee')} for t in tasks]}}
+                                                      'status', 'priority', 'assignee')} for t in plain],
+                         'records': [{k: t[k] for k in ('type', 'id', 'ref', 'title', 'party', 'party_role', 'project',
+                                                        'project_id', 'due', 'due_note', 'amount_paise', 'amount',
+                                                        'amount_label', 'status', 'note')} for t in books]}}
     if url:
         data['potentialAction'] = {'@type': 'ViewAction', 'name': 'Open in StudioOS', 'url': url}
     items = [(t['title'], notice_details.meta_line(t)) for t in tasks] if tasks else shown
