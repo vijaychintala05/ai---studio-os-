@@ -199,7 +199,7 @@ function salesRegisterTableHtml(book) {
       <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
-      <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
+      <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button>${salesInvoiceIsUnpaid(invoice) ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="pay-invoice" data-id="${Number(invoice.id)}">Record payment</button>` : ''}<a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
   });
   return salesTable(
     ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'Actions'],
@@ -360,9 +360,9 @@ function salesForm(book) {
     salesOption('', 'No project', selected) + salesOptions(options.projects.filter(row => row.company_id), selected) + bkWaitingProjects(options.projects), false, locked);
   const deposit = () => salesSelect('deposit_account_id', 'Received into',
     salesOption('', 'Choose a bank or cash account', null) + salesOptions(company.deposit_accounts));
-  const invoicePicker = rows => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', null) +
+  const invoicePicker = (rows, selected = null) => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', selected) +
     rows.filter(row => row.owed_paise > 0).map(row =>
-      salesOption(row.id, `${row.invoice_number} · ${salesMoney(row.owed_paise)} due`, null)).join(''));
+      salesOption(row.id, `${row.invoice_number} · ${salesMoney(row.owed_paise)} due`, selected)).join(''));
   let fields;
   let items = '';
   if (['quote', 'revise', 'invoice'].includes(type)) {
@@ -403,8 +403,10 @@ function salesForm(book) {
       salesInput('date', 'Accepted on', today, 'date') + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
   } else if (type === 'receipt') {
     const unpaidRows = (statement?.invoices || []).filter(row => row.owed_paise > 0);
-    fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
-      salesAmount('amount', 'Received from client (₹)') + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
+    // Opened from an invoice's Record payment button: that invoice is chosen and its balance filled in, as in Zoho.
+    const chosen = unpaidRows.find(row => row.id === book.form.invoiceId);
+    fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
+      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : '') + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
       deposit() + salesInput('date', 'Payment date', today, 'date') +
       salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
   } else if (type === 'advance') {
@@ -831,6 +833,17 @@ document.addEventListener('click', event => {
       form.querySelector('[data-sales-action="add-line"]').focus();
     }
     salesPreview(form, book);
+    return;
+  }
+  if (action === 'pay-invoice') {
+    // Record a payment straight from an unpaid invoice: open the payment form on the Receipts screen with this
+    // invoice's client and the invoice already chosen, instead of picking both again there.
+    const invoice = (book.invoices || []).find(row => row.id === Number(button.dataset.id));
+    if (!invoice) return;
+    book.clientId = invoice.client_id;            // kept by the view switch, so the Receipts screen loads this client
+    switchView('receipts');
+    book.form = {type: 'receipt', id: null, invoiceId: invoice.id, key: formRequestKey()};   // the switch clears forms
+    render();
     return;
   }
   if (action === 'company-setup') {
