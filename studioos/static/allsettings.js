@@ -10,7 +10,7 @@
 const AS_URL = '/api/settings/all';
 const AS_SOURCE = {saved: 'Saved here', server: 'Server file', default: 'Default'};
 
-/* Plain text that a setting matches when someone searches. Exposed for the node test. */
+/* Plain text that a setting matches when someone searches. */
 function asMatches(setting, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
@@ -140,5 +140,3 @@ gkScreen('allsettings', {
   change: {},
   submit: {'as-save': asSave, 'as-request': asRequest, 'as-find': form => { state.gk.ui.asQuery = String(form.elements.q.value || '').trim(); }},
 });
-
-if (typeof module !== 'undefined') module.exports = {asMatches, asTyped};
