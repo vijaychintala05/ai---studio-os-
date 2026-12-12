@@ -179,9 +179,11 @@ function salesRegisterTableHtml(book) {
       <td>${esc(n.client_name)}</td><td>${esc(n.invoice_number || '—')}</td><td>${esc(n.note_date)}</td>
       <td class="num">${esc(salesMoney(n.total_paise))}</td>
       <td>${n.reversed ? pill('Reversed', '') : pill('Posted', 'success')}</td>
-      <td><a href="/api/sales/credit-notes/${Number(n.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a></td></tr>`);
+      <td><div class="money-row-actions"><a href="/api/sales/credit-notes/${Number(n.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a>` +
+      (n.reversed ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-sales-reverse-credit="${Number(n.id)}" data-ref="${esc(n.note_number)}">Reverse</button>`) +
+      `</div></td></tr>`);
     return salesTable(
-      ['Credit note', 'Client', 'Against invoice', 'Date', 'Total', 'Status', 'PDF'],
+      ['Credit note', 'Client', 'Against invoice', 'Date', 'Total', 'Status', 'Actions'],
       rows, notes.length ? 'No credit notes match your search or filter.' : 'No posted credit notes for this company yet.');
   }
   const rows = book.invoices.filter(invoice => {
@@ -771,7 +773,36 @@ refresh = async function () {
   return salesPreviousRefresh();
 };
 
+/* A credit note is undone by a reversing entry that goes for approval; the original stays in the history.
+   The Credit notes tab is the only place to reach a credit note that is not tied to an invoice. */
+async function salesReverseCreditNote(button) {
+  const reason = await askText(`Why reverse credit note ${button.dataset.ref || ''}? This drafts an approval request. Once approved, the client owes this amount again; the credit note and its reversal stay in the history.`, '', 'Draft reversal');
+  if (typeof reason !== 'string' || reason.trim().length < 5) {
+    if (typeof reason === 'string') notify('Give a reason of at least 5 characters.', true);
+    return;
+  }
+  button.disabled = true;
+  try {
+    const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({
+      kind: 'sales_reverse_credit_note', evidence: 'Reverse credit note from the Credit notes tab',
+      data: {credit_note_id: Number(button.dataset.salesReverseCredit), reason: reason.trim()},
+    })});
+    notify(`Credit note reversal #${res.ticket_id} sent for approval.`);
+    if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Credit note reversal ready');
+    Object.assign(salesBook(), {loaded: false, request: null});
+    refresh();
+  } catch (err) {
+    notify(err.message, true);
+    if (button.isConnected) button.disabled = false;
+  }
+}
+
 document.addEventListener('click', event => {
+  const reverseCredit = event.target.closest('[data-sales-reverse-credit]');
+  if (reverseCredit && SALES_VIEWS[state.view] && hasFinance()) {
+    salesReverseCreditNote(reverseCredit);
+    return;
+  }
   const filterBtn = event.target.closest('[data-sales-filter]');
   if (filterBtn && SALES_VIEWS[state.view] && hasFinance()) {
     const book = salesBook();
