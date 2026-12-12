@@ -28,14 +28,16 @@ const inr = value => `Rs ${value}`;
 state.bk.billOpts = {companies: [{id: 1, name: 'Fictional Company'}], vendors: [], documents: [], accounts: [], projects: [], today: '2026-11-01'};
 const bill = bkBillFormHtml();
 state.bk.partyId = 7;
-state.bk.party = {party: {id: 7, name: 'Fictional Supplier', kind: 'vendor'}, amounts: true, ageing: {}, projects: [], payments: [{id: 42, reference: 'FICT', amount_paise: 100, kind: 'cash'}]};
+state.bk.party = {party: {id: 7, name: 'Fictional Supplier', kind: 'vendor'}, amounts: true, ageing: {}, projects: [], payments: [{id: 42, reference: 'FICT', amount_paise: 100, kind: 'cash', pdf_kind: 'po_cash'}]};
 console.log(JSON.stringify([bill, bkPartyView()]));
 """
     result = subprocess.run(['node', '-'], input=script, capture_output=True, text=True, encoding='utf-8', timeout=20)
     assert result.returncode == 0, result.stderr
     bill, party = json.loads(result.stdout)
     assert 'New supplier bill' in bill
-    assert 'href="/api/books/payments/42/pdf"' in party
+    # The party page now says which kind each payment is (direct, PO bank or PO cash are numbered separately),
+    # so the voucher link names it and opens the right payment.
+    assert 'href="/api/books/payments/42/pdf?kind=po_cash"' in party
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
