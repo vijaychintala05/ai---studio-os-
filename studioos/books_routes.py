@@ -404,6 +404,8 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         out.update({'bills': public_bills,
                     'payments': [{'id': p.id, 'bill_id': p.bill_id, 'amount_paise': p.amount_paise, 'reference': p.payment_reference, 'payment_date': p.payment_date, 'matched': matched, 'kind': kind,
                                   'direct': isinstance(p, FinanceDirectBillPayment),
+                                  # Direct, bank and cash payments are numbered separately: the PDF links need the kind.
+                                  'pdf_kind': PAYMENT_PDF_KIND[record_kind],
                                   'attachments': payment_receipts.get((record_kind, p.id), [])}
                                  for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
@@ -1664,10 +1666,13 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
             'attachments': for_record(db, 'direct_bill', bill.id)}
 
 
+PAYMENT_PDF_KIND = {'direct_bill_payment': 'direct', 'supplier_payment': 'po', 'supplier_cash_payment': 'po_cash'}
+
+
 def _payment_access(db: Session, user: User, payment_id: int, kind: str) -> None:
     """Same project rule for the voucher and the remittance advice: you need access to the project the payment is for."""
-    if kind not in ('direct', 'po'):
-        raise HTTPException(422, 'Payment kind must be direct or po.')
+    if kind not in ('direct', 'po', 'po_cash'):
+        raise HTTPException(422, 'Payment kind must be direct, po or po_cash.')
     allowed = visible_project_ids(db, user)
     if allowed is None:
         return
@@ -1679,7 +1684,8 @@ def _payment_access(db: Session, user: User, payment_id: int, kind: str) -> None
         if any(p not in allowed for p in pids):
             raise HTTPException(403, 'You do not have access to a project on this payment.')
     else:
-        pay = db.get(FinanceSupplierPayment, payment_id) or db.get(FinanceSupplierCashPayment, payment_id)
+        # Bank and cash payments on purchase-order bills are numbered separately, so the kind says which one this is.
+        pay = db.get(FinanceSupplierCashPayment if kind == 'po_cash' else FinanceSupplierPayment, payment_id)
         if pay is None or not pay.journal_id:
             raise HTTPException(404, 'Posted supplier payment not found.')
         bill = db.get(FinanceSupplierBill, pay.bill_id)
