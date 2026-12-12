@@ -13,12 +13,11 @@ _PLAIN = {'tasks': 'tasks', 'site_reports': 'site reports', 'documents': 'files'
           'finance_direct_bills': 'supplier bills', 'finance_direct_bill_lines': 'supplier bills',
           'finance_expenses': 'expenses', 'projects': 'projects', 'project_parties': 'project contacts',
           'work_budgets': 'work budgets', 'project_members': 'team members', 'client_contacts': 'client portal contacts'}
-_ID_KEYS = {'project': ('project_id', 'project'), 'party': ('client_id', 'supplier_id', 'vendor_id', 'customer_id', 'party_id')}
 
 
 def still_linked(db, entity_type, entity_id, undoing=frozenset()):
-    """Plain names of what still points at this project ('project') or contact ('party'), including drafts waiting
-    for approval. Rows that this same undo hides are not counted."""
+    """Plain names of saved records that still point at this project ('project') or contact ('party').
+    Rows that this same undo hides are not counted."""
     from .db import Base
     target = 'projects' if entity_type == 'project' else 'parties'
     found = []
@@ -40,21 +39,8 @@ def still_linked(db, entity_type, entity_id, undoing=frozenset()):
                 ids -= {i for t, i in undoing if t == own}
             if ids:
                 found.append(_PLAIN.get(table.name, table.name.replace('_', ' ')))
-    keys = _ID_KEYS[entity_type]
-    edits = ('update_project',) if entity_type == 'project' else ('update_client', 'update_vendor')
-    name = ''
-    if entity_type == 'project':
-        project = db.get(Project, entity_id)
-        name = (project.name if project else '').strip().casefold()
-    for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.status == 'pending')):
-        data = item.after_data or {}
-        if any(type(data.get(k)) is int and data.get(k) == entity_id for k in keys) or (
-                item.item_type in edits and data.get('id') == entity_id) or (
-                name and isinstance(data.get('project'), str) and data['project'].strip().casefold() == name) or (
-                entity_type == 'project' and any(isinstance(line, dict) and line.get('project_id') == entity_id
-                                                 for line in data.get('lines') or [])):
-            found.append('drafts waiting for approval')
-            break
+    # A draft still waiting for approval does not block an undo: every draft is checked again when it is approved, and
+    # one that names a hidden project or contact is refused then, so it can never point at the hidden record.
     return list(dict.fromkeys(found))
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from studioos.db import FinancePurchaseOrder, Party, Project, SessionLocal
+from studioos.db import FinancePurchaseOrder, Party, Project, SessionLocal, TicketRecordLink
 
 from .conftest import write
 from .test_books_ageing_due_date import _day, _invoice
@@ -95,7 +95,7 @@ def test_a_client_with_nothing_linked_can_still_be_undone(admin):
     assert admin.get(f'/api/books/parties/{cid}').status_code == 404
 
 
-def test_a_project_with_files_or_a_draft_waiting_cannot_be_undone(admin):
+def test_a_project_with_files_cannot_be_undone_and_a_waiting_draft_cannot_revive_it(admin):
     from studioos.db import Document
 
     made = write(admin, 'post', '/api/projects', {'name': 'Fictional Undo Project', 'budget': ''})
@@ -107,13 +107,31 @@ def test_a_project_with_files_or_a_draft_waiting_cannot_be_undone(admin):
     undo = write(admin, 'post', f'/api/tickets/{made.json()["ticket_id"]}/reverse', {'reason': 'Fictional: entered twice'})
     assert undo.status_code == 409 and 'files' in undo.text, undo.text
 
+    # A draft still waiting does not block the undo, because approving it afterwards is refused: nothing can be saved
+    # that points at the hidden project or client.
+    client_id, _ = books_client(admin, 'Fictional Waiting Client')
     other = write(admin, 'post', '/api/projects', {'name': 'Fictional Draft Project', 'budget': ''})
     ok(admin, other.json()['ticket_id'])
     with SessionLocal() as db:
         pid2 = db.scalar(select(Project.id).where(Project.name == 'Fictional Draft Project'))
-    propose(admin, 'update_project', {'id': pid2, 'location': 'Fictional Nagar'})
+    waiting = propose(admin, 'update_project', {'id': pid2, 'location': 'Fictional Nagar'})
     undo = write(admin, 'post', f'/api/tickets/{other.json()["ticket_id"]}/reverse', {'reason': 'Fictional: entered twice'})
-    assert undo.status_code == 409 and 'drafts waiting' in undo.text, undo.text
+    assert undo.status_code == 200, undo.text
+    ok(admin, undo.json()['ticket_id'])
+    late = write(admin, 'post', f'/api/tickets/{waiting["ticket_id"]}/approve-and-save', {'confirmed': ['duplicate', 'amount']})
+    assert late.status_code in (409, 422), late.text                     # refused: the project is gone
+    with SessionLocal() as db:
+        assert db.get(Project, pid2).location != 'Fictional Nagar'
+
+    waiting = propose(admin, 'create_project', {'name': 'Fictional Later Project', 'client_id': client_id})
+    with SessionLocal() as db:
+        ticket = db.scalar(select(TicketRecordLink.ticket_id).where(TicketRecordLink.entity_type == 'party',
+                                                                     TicketRecordLink.entity_id == client_id))
+    undo = write(admin, 'post', f'/api/tickets/{ticket}/reverse', {'reason': 'Fictional: entered twice'})
+    assert undo.status_code == 200, undo.text
+    ok(admin, undo.json()['ticket_id'])
+    late = write(admin, 'post', f'/api/tickets/{waiting["ticket_id"]}/approve-and-save', {'confirmed': ['duplicate', 'amount']})
+    assert late.status_code != 200 and 'Choose a client' in late.text, late.text
 
 
 # B1, B3 ------------------------------------------------------------------------------------------------------
