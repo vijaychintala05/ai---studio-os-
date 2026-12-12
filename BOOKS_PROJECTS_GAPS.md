@@ -1,4 +1,4 @@
-# Books and Projects: where they disagree (audit, 12 Dec 2026)
+# Books and Projects: where they disagree (audit, 12 Dec 2026; second, deeper pass added sections E to I)
 
 StudioOS should have one source of truth: a project or client created or changed in one place must look the same everywhere. This audit lists every place where Books and Projects currently show different answers about the same thing.
 
@@ -42,15 +42,58 @@ StudioOS should have one source of truth: a project or client created or changed
 | D1 | **The Home count of active projects never drops.** `/api/summary` leaves out stages named `completed`, `closed` or `cancelled`, but the real final stage is "Handover and closure". | Confirmed: after moving a project to "Handover and closure", Home still counted 2 of 2 as active. |
 | D2 | **The list of finished stages is typed out in that one spot.** It should come from `project_budget.PROJECT_STAGES`, in the same way `CLOSED_TASK_STATUSES` does for tasks. | From the code. |
 
-## Suggested order of fixes
+## E. Supplier costs and purchase orders
 
-1. **B1 and B3.** Make the project page form edit `contract_value_paise`, and send budget changes through the budget revision ticket. Make `update_project` refuse `amount_paise`, or have it keep both columns and history in step.
-2. **B2.** Have Books home and `/api/summary` read `effective_budget_paise()`. Add a single-source test so nothing else reads `budget_paise` directly.
-3. **A1 and A2.** When a project with no client is first invoiced or quoted, propose linking that client in the same ticket. Once the project has a client, the existing rule in `project_client()` applies.
-4. **A3 and A4.** Treat `client_id` as the one source. Every reader takes the name through `project_link_values()`, including search (join `Party`), budgets, MCP, the task panel and AI context. Typed client names in `update_project` get the same contact-matching path as `create_project`. Never rename the `client` column (the database rule); keep it as a fallback for old rows.
-5. **D1 and D2.** Add `CLOSED_PROJECT_STAGES` next to `PROJECT_STAGES` and import it everywhere it's needed.
-6. **C1.** Show company-less projects in the Books pickers, with "choose a company first" next to them, instead of hiding them.
-7. **B5, A6 and A7.** Add invoiced, received and owed to the project's Money section, using the same reader Books uses. Show the client in People. Add an edit form for clients and suppliers in Books.
-8. **A5, A8, C2, C3 and B4.** Clean-up and labelling.
+| # | Gap | Evidence |
+|---|-----|----------|
+| E1 | **A purchase order billed through the current bill form is counted twice in the project's costs.** `operating_totals._outstanding_orders` (used by the project page, the Budget screen, Books home and the chat) subtracts only old-style PO bills (`FinanceSupplierBill`). It ignores direct bills that carry a `po_id`, and the New supplier bill form makes direct bills. So the bill is counted once as a cost, and the full PO is still counted as committed. Books' own project accounting view (`po_billed_paise`) counts both kinds of bill and says nothing is left on the PO. | Confirmed: ₹10,000 PO, then a ₹10,000 bill against it. Project page: cost ₹10,000, committed ₹10,000, known costs ₹20,000. `/api/books/projects/{id}/accounting`: PO remaining ₹0. |
+| E2 | **The project page's People section leaves out suppliers that have POs or bills on the project.** Books' supplier page lists the project for them (`contact_projects`), but the project page shows only suppliers added by hand as contacts. | From the code (`project_page.py`, `project_parties.contact_projects`). |
+| E3 | **Staff time cost never reaches Books.** Approved time entries carry `cost_paise`, and the Work budgets treat it as actual cost. No time module ever posts a journal, so Books' profit and loss, project profitability, the project page and the Budget screen all leave labour out. | From the code: no `time_*.py` file writes a `GLJournal`. |
+
+## F. Undoing a client, supplier or project
+
+| # | Gap | Evidence |
+|---|-----|----------|
+| F1 | **A client or supplier can be undone after Books entries have used them.** `ticket_reversal.plan` blocks undoing a contact only while it is linked to a project as a contact (`ProjectParty`). It doesn't check invoices, bills, expenses, ledger lines or `Project.client_id`. Once undone, Books can't open their page and they disappear from the sales forms, so no payment can be recorded against what they owe. The receivables report still lists the amount they owe. | Confirmed: undo of a client with an unpaid invoice was approved. Their page now returns 404, they are missing from the sales form options, and the receivables report still lists them. |
+| F2 | **Undoing a project checks only some linked records.** It is blocked by tasks, site reports, flexible records, ledger lines, POs, quotes and project contacts. Nothing stops it when the project has documents, Work budgets, milestones, bill-of-quantity items, RFIs, drawing revisions, a client portal and portal contacts, team members, project chat, or Books drafts still waiting for approval. Those are hidden along with the project. | From the code (`ticket_reversal.py`). |
+
+## G. Other places that read money a different way
+
+| # | Gap | Evidence |
+|---|-----|----------|
+| G1 | **There are two "project budgets".** `Project.approved_budget_paise` is used by Projects, the Budget screen and Books. A separate `WorkBudget` with scope project is used by the Work budgets, their health checks and breach alerts. Nothing keeps them equal, and the check that stage and task budgets add up uses only the `WorkBudget` figure. | From the code (`budget_models.py`, `budget_rules.py`). |
+| G2 | **"Actual cost" has two meanings.** The Work budgets add approved time cost (`budget_rules.actuals`). The project page, the Budget screen, Books and the chat don't. A project can show *Overrun* in Work and *within budget* on its project page. | From the code. |
+| G3 | **"Over budget" has two meanings.** The Budget screen and Home alerts use known costs (posted plus still on order) above the approved budget. The chat alert (`chat_alerts._finance_alerts`) uses posted cost only, against the raw `budget_paise`. | From the code. |
+| G4 | **More places read the raw `budget_paise` rather than the approved budget.** These are the chat budget totals (`chat_figures._budgets`), the chat over-budget alert, the AI's "more than the budget" warning on an expense (`agent_runtime`), the MCP connector (labelled `approved_budget`), Books' project accounting view (`project_accounting_summary`) and the data export (`/api/export`). This adds to B2. | From the code. |
+| G5 | **Books' project accounting view has a different "budget remaining" from the project page.** Books subtracts posted cost only. The project page and Budget screen subtract posted cost plus open orders. | From the code. |
+| G6 | **The data export (`/api/export`) leaves out the project links.** Projects are exported with the typed client text and the raw budget only. There is no `client_id`, `company_id`, approved budget, contract value or project code, so a restore from it can't rebuild which client and company a project belongs to. | From the code. |
+
+## H. A project's client contact details
+
+| # | Gap | Evidence |
+|---|-----|----------|
+| H1 | **The client's phone is stored twice: `Project.client_phone` and `Party.phone`.** Changing either leaves the other unchanged. The task panel's client reviewer takes the project's copy, while Books takes the contact's. | From the code (`task_panel.py` around line 771). |
+| H2 | **Client portal contacts are a third, separate list.** `ClientContact.party_id` exists but is never filled in (`staff_add_contact`). The people who can sign in to the portal are never matched to the project's client in Books, and their phone or email is never checked against that client's details. | From the code (`client_portal_routes.py`). |
+
+## I. Billable expenses
+
+| # | Gap | Evidence |
+|---|-----|----------|
+| I1 | **A billable expense on project P can be marked to bill client Y even when P belongs to client X.** `expense_entry` checks only that the customer is an active client. It doesn't use `project_client()`, which invoices, quotes and advances use. | From the code (`expense_entry.py` lines 190 to 194). |
+| I2 | **Billable expenses accept only contacts of type `client`.** They don't use `CLIENT_KINDS`. This is the same issue as A8. | From the code. |
+
+## Suggested order of fixes (updated)
+
+1. **E1.** Make `_outstanding_orders` subtract direct bills with a `po_id`, by reusing `po_billed_paise` so there is one reader. This doubles costs on every PO billed through the current form.
+2. **F1 and F2.** Block undoing a contact that has any Books entry or project link, and block undoing a project that has any linked record. Undo should not hide money that is still owed.
+3. **B1 and B3.** Make the project page form edit `contract_value_paise`. Send budget changes only through the budget revision ticket.
+4. **B2, G3, G4 and G5.** Use one budget reader (`effective_budget_paise`) and one definition of over budget and remaining. Add a single-source test so nothing reads `Project.budget_paise` directly.
+5. **A1, A2 and I1.** When a project with no client is first billed (invoice, quote, advance or billable expense), link that client to it. Use `project_client()` everywhere a client and a project are chosen together.
+6. **A3, A4 and H1.** Make the linked contact the one source for the client's name and phone. Keep the old columns only as a fallback for old rows, because the database rule forbids dropping columns.
+7. **G1 and G2.** Decide whether the Work project budget *is* the approved budget, and keep them equal or drop one from the screens. Decide whether time cost counts as actual cost, and say so on every screen that shows a cost.
+8. **D1 and D2.** One list of finished project stages.
+9. **C1.** Show company-less projects in the Books pickers, with "choose a company first" next to them.
+10. **B5, A6, E2, A7 and H2.** Add invoiced, received and owed to the project page. Show the client and active suppliers under People. Add an edit form for clients and suppliers. Link portal contacts to the client.
+11. **E3, G6, A5, A8, I2, C2, C3 and B4.** Labour in Books (an owner decision), the export, and clean-up and labelling.
 
 Each fix needs a test that fails before it: create the record in one area, read it in the other, and check that both agree.
