@@ -53,7 +53,7 @@ def run():
         page.evaluate("v=>switchView(v)", finance_view)
         page.locator('[data-u="load-companies"]').click()
         page.locator('[data-u="integrity"]').first.click()
-        assert page.get_by_text('Ledger assurance: FAIL').count()==1
+        assert page.get_by_text('Books check: needs a look').count()==1
         assert page.locator('#uLedgerOutput img').count()==0
         assert page.get_by_text('₹30000.00').count()>0
         integrity_no_overflow=page.evaluate('document.documentElement.scrollWidth<=window.innerWidth')

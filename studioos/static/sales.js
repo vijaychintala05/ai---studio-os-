@@ -146,7 +146,8 @@ function salesQuoteStatus(quote, group, today) {
   if (quote.accepted) return {key: 'accepted', label: 'Accepted', tone: 'success', active};
   if (!active) return {key: 'earlier', label: 'Earlier version', tone: '', active};
   if (quote.valid_until && today && quote.valid_until < today) return {key: 'expired', label: 'Expired', tone: 'warn', active};
-  return {key: 'draft', label: 'Draft', tone: '', active};
+  // Approved and waiting for the client's answer. "Draft" read as not yet approved.
+  return {key: 'open', label: 'Open', tone: '', active};
 }
 
 const salesInvoiceIsUnpaid = invoice => !invoice.reversed && invoice.owed_paise > 0;
@@ -261,7 +262,7 @@ function salesRegister(book) {
     </div>
     <div class="money-toolbar-group">${salesCreateButtons(book.tab)}</div></div>`;
   const filterChoices = book.tab === 'quotes'
-    ? [['all', 'All'], ['draft', 'Draft'], ['accepted', 'Accepted'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
+    ? [['all', 'All'], ['open', 'Open'], ['accepted', 'Accepted'], ['invoiced', 'Invoiced'], ['expired', 'Expired']]
     : book.tab === 'credits'
     ? [['all', 'All'], ['posted', 'Posted'], ['reversed', 'Reversed']]
     : [['all', 'All'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['part_paid', 'Part-paid'], ['paid', 'Paid'], ['reversed', 'Reversed']];
@@ -270,7 +271,7 @@ function salesRegister(book) {
     `<div class="sense-filter-bar" role="group" aria-label="Filter by status">` +
     filterChoices.map(([k, l]) => `<button type="button" class="sense-filter-pill${filt === k ? ' active' : ''}" data-sales-filter="${k}" aria-pressed="${filt === k}">${esc(l)}</button>`).join('') + `</div></div>`;
   const panelTitle = book.tab === 'quotes' ? 'Quotes' : book.tab === 'credits' ? 'Credit notes' : 'Invoices';
-  return stats + pendingBanner + tabs + salesPanel(panelTitle, controls + `<div data-sales-table>${salesRegisterTableHtml(book)}</div>`);
+  return stats + salesSetupNotice(book) + pendingBanner + tabs + salesPanel(panelTitle, controls + `<div data-sales-table>${salesRegisterTableHtml(book)}</div>`);
 }
 
 function salesStatement(book) {
@@ -426,7 +427,8 @@ function salesForm(book) {
   const company = salesCompany(book);
   const quote = book.quotes?.find(row => row.id === id);
   const cloneQuote = book.form.cloneQuoteId ? book.quotes?.find(row => row.id === book.form.cloneQuoteId) : null;
-  const copy = book.form.copyId ? book.invoices?.find(row => row.id === book.form.copyId) : null;   // "Copy as new": client, project and items start from that invoice
+  const copy = book.form.kept ||   // what was typed before an approval reloaded the screen
+    (book.form.copyId ? book.invoices?.find(row => row.id === book.form.copyId) : null);   // "Copy as new": client, project and items start from that invoice
   const nextNums = book.summary?.next_numbers || {};
   const today = options.today;
   const client = (selected = book.clientId, locked = false) => salesSelect('client_id', 'Client',
@@ -467,14 +469,14 @@ function salesForm(book) {
         .map(([code, name]) => salesOption(code, `${name} (${code})`, initialSiteState)).join('');
       fields += salesSelect('site_state', 'Site state', stateOptions);
     }
-    fields += `<label class="field"><span>Notes &amp; Terms (optional)</span><textarea class="form-input" name="note" rows="2" maxlength="400">${esc(quote?.note ?? cloneQuote?.note ?? copy?.note ?? '')}</textarea></label>`;
+    fields += `<label class="field"><span>Notes &amp; Terms (optional)</span><textarea class="form-input" name="note" rows="2" maxlength="400">${esc(book.form.kept?.note ?? quote?.note ?? cloneQuote?.note ?? copy?.note ?? '')}</textarea></label>`;
     const clientHintText = chosenClient
       ? (chosenClient.state_code && SALES_STATES[chosenClient.state_code] ? `Client state: ${SALES_STATES[chosenClient.state_code]} (${chosenClient.state_code})` : 'Client has no GST state code on file.')
       : '';
     fields += `<p class="muted" data-sales-client-hint${clientHintText ? '' : ' hidden'}>${esc(clientHintText)}</p>`;
     if (linked && !quote.accepted) fields += `<p class="muted" data-sales-accept-note>Approving this invoice also marks quote ${esc(quote.quote_number)} accepted on the invoice date.</p>`;
     items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
-      <div data-sales-lines>${(quote?.lines || cloneQuote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
+      <div data-sales-lines>${(book.form.kept?.lines || quote?.lines || cloneQuote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
@@ -751,16 +753,77 @@ function salesSyncClientHint(form, book, autoSetState = false) {
     form.elements.site_state.value = c.state_code;
   }
 }
-function salesNeedAccount(id, label) {
+function salesNeedAccount(id, label, client = null) {
   if (!id && label === 'sales income') {
     // The line's SAC or HSN code picks the income account; the company default exists only when it has a single income account.
-    throw new Error('No income account matches this line. Enter its SAC or HSN code (9954... for turnkey work, 998391 for design fees), or set a single default income account in Chart of accounts.');
+    const error = new Error('No income account matches this line. Enter its SAC or HSN code (9954... for turnkey work, 998391 for design fees), or set a single default income account in Chart of accounts.');
+    error.accountMissing = true;
+    throw error;
   }
   if (!id && label === 'accounts receivable') {
-    throw new Error('This company has no accounts receivable account yet. Add one under Money > Ledger & setup > Chart of accounts > + New account (type Accounts Receivable), then try again.');
+    // Clients each get their own account under Sundry Debtors. With a client picked, offer to open it from here
+    // instead of a trip to the chart; without one, say where the account is added.
+    const error = new Error(client
+      ? `${client.name} has no client account in Books yet. Open one, approve it, then send this again.`
+      : 'This company has no accounts receivable account yet. Add one under Money > Accounting & setup > Chart of accounts > + New account (type Accounts Receivable), then try again.');
+    error.accountMissing = true;
+    error.openClientAccount = client || null;
+    throw error;
   }
-  if (!id) throw new Error(`Ask Accounts to set up the ${label} account for this company.`);
+  if (!id) {
+    const error = new Error(`Ask Accounts to set up the ${label} account for this company.`);
+    error.accountMissing = true;
+    throw error;
+  }
   return id;
+}
+
+// Keep what was typed on the form, so approving something else from this screen does not empty it.
+function salesKeepForm(form) {
+  const top = name => (form.querySelector(`[name="${name}"]`)?.value ?? '').trim();
+  const lines = [...form.querySelectorAll('[data-sales-line]')].map(row => {
+    const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
+    const rate = rupeesToPaise(value('rate'));
+    return {description: value('description'), sac_hsn: value('sac_hsn'), quantity: Number(value('quantity')) || 1,
+      rate_paise: Number.isSafeInteger(rate) && rate > 0 ? rate : 0, discount_pct: value('discount_pct'),
+      tax_rate_bps: Math.round(Number(value('gst') || 18) * 100),
+      income_account_id: Number(value('line_income_account_id')) || null};
+  });
+  const site = top('site_state');
+  return {client_id: Number(top('client_id')) || null, project_id: Number(top('project_id')) || null,
+    note: top('note'), place_of_supply: site ? `(${site})` : '', lines};
+}
+
+// One click from the invoice form: send the client's own account (under Sundry Debtors) for approval.
+async function salesOpenClientAccount(button, form, book) {
+  const client = (book.options?.clients || []).find(row => row.id === Number(button.dataset.id));
+  const company = salesFormCompany(book, form);
+  if (!client || !company) return;
+  const box = form.querySelector('[data-sales-error]');
+  button.disabled = true;
+  if (book.form) book.form.kept = salesKeepForm(form);
+  try {
+    const result = await api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({
+      kind: 'finance_open_account',
+      data: {entity_id: company.id, name: client.name, account_type: 'accounts_receivable'},
+      evidence: `Client account for ${client.name}, opened from a sales form`})});
+    if (box) box.textContent = `Approve the client account for ${client.name}, then send this again.`;
+    notify(`Client account for ${client.name} sent for approval.`);
+    if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(result.ticket_id, `Client account for ${client.name} ready for approval`);
+  } catch (error) {
+    button.disabled = false;
+    if (box) box.textContent = error.message;
+  }
+}
+
+// A company set up without a chart of accounts has no income or GST accounts, so its first invoice cannot be sent.
+function salesSetupNotice(book) {
+  const company = (book.options?.companies || []).find(row => row.id === book.companyId);
+  if (!company || company.income_accounts?.length) return '';
+  const head = '<div class="notice section-gap" role="status" data-sales-setup-notice><strong>Before your first invoice, add income and GST accounts.</strong> ';
+  if (typeof isAdmin === 'function' && !isAdmin()) return head + 'Ask the owner to install the chart of accounts.</div>';
+  return head + 'Install the Indian interiors chart of accounts once, then come back here. ' +
+    '<button type="button" class="btn btn-primary btn-sm" data-view="chart">Set up accounts</button></div>';
 }
 
 function salesDraft(form, book) {
@@ -772,7 +835,8 @@ function salesDraft(form, book) {
   const id = name => Number(value(name)) || null;
   const date = value('date');
   const shared = {entity_id: company.id, client_id: id('client_id'), project_id: id('project_id')};
-  const receivable = client => salesNeedAccount(company.client_accounts[client] || accounts.receivable, 'accounts receivable');
+  const receivable = client => salesNeedAccount(company.client_accounts[client] || accounts.receivable, 'accounts receivable',
+    (book.options.clients || []).find(row => row.id === client) || null);
   const payable = vendor => salesNeedAccount(company.vendor_accounts[vendor] || accounts.payable, 'accounts payable');
   const key = form.dataset.key;
   if (type === 'accept') return [`quotes/${book.form.id}/accept`, {accepted_date: date, note: value('note'), request_key: key}];
@@ -998,6 +1062,10 @@ document.addEventListener('click', event => {
     salesPreview(form, book);
     return;
   }
+  if (action === 'open-client-account' && form) {
+    salesOpenClientAccount(button, form, book);
+    return;
+  }
   if (action === 'pay-invoice') {
     // Record a payment straight from an unpaid invoice: open the payment form on the Receipts screen with this
     // invoice's client and the invoice already chosen, instead of picking both again there.
@@ -1211,6 +1279,15 @@ document.addEventListener('submit', async event => {
   submit.disabled = true;
   errorBox.hidden = true;
   try {
+    if (!book.options) book.options = await api('/api/sales/options');
+    try {
+      salesDraft(form, book);
+    } catch (error) {
+      // An account opened or a chart installed since this screen loaded is not in the saved choices yet: load them once more.
+      if (!error.accountMissing) throw error;
+      book.options = await api('/api/sales/options');
+      if (!active()) return;
+    }
     const [endpoint, data] = salesDraft(form, book);
     const result = await api(endpoint.startsWith('/') ? endpoint : '/api/sales/' + endpoint, {method: 'POST', body: JSON.stringify(data)});
     if (!active()) return;
@@ -1224,6 +1301,10 @@ document.addEventListener('submit', async event => {
   } catch (error) {
     if (!active()) return;
     errorBox.textContent = error.message;
+    const client = error.openClientAccount;
+    if (client) {
+      errorBox.insertAdjacentHTML('beforeend', ` <button type="button" class="btn btn-secondary btn-sm" data-sales-action="open-client-account" data-id="${Number(client.id)}">Open account for ${esc(client.name)}</button>`);
+    }
     errorBox.hidden = false;
   } finally {
     submit.disabled = false;

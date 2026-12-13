@@ -1173,7 +1173,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
             return _no('viewing the ledger')
         choice = 'a bank' if ambiguous[1] == 'bank_book' else 'an account'
         return _reply(f"Is that a company or {choice}? Ask 'show {capability['phrase']}' and I will ask for the details.",
-                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     report_request = parse_report_request(msg)
     if report_request:
         return run_ai_action(db, user, report_request[0], report_request[1], source_id)

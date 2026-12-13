@@ -66,6 +66,9 @@ def offline_parse(message, projects, parties=None, costs=None, budget_lines=None
         return {"intent":"query_projects","data":{}}
     if re.search(r"(?:budget|financial|total spend|cost summary|costs for|expenses for|spent on|how much spent)", low) and not re.search(r"(?:create|set|new project|start project)", low):
         return {"intent":"query_budget","data":{"project":project}}
+    # The chat's own "What's pending?" chip: open tasks and waiting approvals together.
+    if re.fullmatch(r"\s*(?:what(?:'s|’s| is)\s+(?:still\s+)?pending|anything pending|show (?:everything )?pending|show pending tasks and approvals)\s*[?.!]*\s*", low):
+        return {"intent":"query_tasks","data":{"project":"","assignee":"","with_approvals":True}}
     if re.search(r"(?:what approvals|pending approvals|approvals waiting|waiting for approval)", low):
         return {"intent":"query_approvals","data":{}}
     if re.search(r"(?:which tasks|show tasks|pending tasks|overdue tasks|list tasks|tasks assigned to)", low):

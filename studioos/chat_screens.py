@@ -10,7 +10,7 @@ _SCREENS = {
     'myclaims': ('My claims', STAFF_WRITE_ROLES),
     'tickets': ('Change requests', STAFF_WRITE_ROLES),
     'books': ('Books & cash', BOOKS_ROLES),
-    'ledger': ('Ledger & setup', MONEY_READ_ROLES),
+    'ledger': ('Accounting & setup', MONEY_READ_ROLES),
     'sales': ('Sales & receipts', MONEY_READ_ROLES),
     'receipts': ('Receipts & retainers', MONEY_READ_ROLES),
     'reports': ('Reports & tax', BOOKS_ROLES),
