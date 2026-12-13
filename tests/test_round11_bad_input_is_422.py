@@ -33,3 +33,20 @@ def test_real_validation_messages_are_kept(admin):
     r = _post(admin, 'finance_reverse_vendor_credit', {'entity_id': entity, 'vendor_credit_id': 999999, 'reason': 'x'})
     assert r.status_code == 422
     assert r.json()['detail'] == 'Posted supplier credit not found.'
+
+
+def test_database_range_errors_are_plain_too(admin, monkeypatch):
+    """PostgreSQL refuses an id past its integer range with a DataError (SQLite with OverflowError); it is a
+    wrong value, not a server fault, and the session is rolled back so the next request still works."""
+    from sqlalchemy.exc import DataError
+    from studioos import universal_routes
+
+    def boom(*_a, **_k):
+        raise DataError('SELECT', {}, Exception('integer out of range'))
+    entity, _pid, _vid = _setup_with_chart(admin)
+    monkeypatch.setattr(universal_routes.f, 'validate_finance_item', boom)
+    r = _post(admin, 'finance_reverse_vendor_credit', {'entity_id': entity, 'vendor_credit_id': 1, 'reason': 'x'})
+    assert r.status_code == 422 and r.json()['detail'] == universal_routes.WRONG_TYPE_MESSAGE, r.text
+    monkeypatch.undo()
+    r = _post(admin, 'finance_reverse_vendor_credit', {'entity_id': entity, 'vendor_credit_id': 999999, 'reason': 'x'})
+    assert r.status_code == 422 and r.json()['detail'] == 'Posted supplier credit not found.'

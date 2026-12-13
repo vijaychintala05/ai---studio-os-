@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select,func
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from .db import (SessionLocal, User, ChatSession, ChatMessage, ApprovalTicket, ApprovalTicketItem, RecordType,
     FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision,
@@ -142,7 +143,9 @@ def _proposal(db,user,body):
         try:
             if body.kind in CHART_TYPES:chart_of_accounts.validate(db,body.kind,body.data,None,actor=user)
             else:f.validate_finance_item(db,body.kind,body.data,actor=user)
-        except (ValueError,TypeError,OverflowError) as ex:raise HTTPException(422,_plain_error(ex))
+        except (ValueError,TypeError,OverflowError,DataError) as ex:
+            # PostgreSQL refuses an id past its integer range (DataError) and then needs a rollback; SQLite says OverflowError.
+            db.rollback();raise HTTPException(422,_plain_error(ex))
     # A fresh, immutable source message and ticket; AI/pasted text is evidence ONLY.
     session=ChatSession(id=str(uuid.uuid4()),user_id=user.id,pending=None)
     db.add(session);db.flush()
@@ -151,7 +154,7 @@ def _proposal(db,user,body):
     try:
         ticket,item=add_proposal(db,session,body.kind,body.data,message.id,provider='rules')
         validate_item(db,item)
-    except (ValueError,TypeError,OverflowError) as ex:
+    except (ValueError,TypeError,OverflowError,DataError) as ex:
         db.rollback();raise HTTPException(422,_plain_error(ex))
     item.flags=list(dict.fromkeys((item.flags or [])+['Backend verification at final commit; proposal only; Admin must approve']))
     add_audit(db,'propose_universal_action','approval_ticket',ticket.id,
@@ -170,7 +173,7 @@ _PYTHON_CONVERSION=('invalid literal for int()','invalid literal for float()','c
 
 def _plain_error(ex):
     """A validator's own message, or plain words when Python failed to convert a value (round 11)."""
-    if isinstance(ex,(TypeError,OverflowError)):return WRONG_TYPE_MESSAGE
+    if isinstance(ex,(TypeError,OverflowError,DataError)):return WRONG_TYPE_MESSAGE
     text=str(ex)
     return WRONG_TYPE_MESSAGE if text.startswith(_PYTHON_CONVERSION) else text
 
