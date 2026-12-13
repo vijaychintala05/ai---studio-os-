@@ -92,6 +92,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
         if receivable_default is None and ar_fallback_rows:
             ar_fallback_rows.sort(key=lambda a: (str(a.get('code') or ''), int(a['id'])))
             receivable_default = ar_fallback_rows[0]['id']
+        banks = [a.id for a in accounts if a.kind == 'bank']
         defaults = {
             'receivable': receivable_default,
             'design_income': design,
@@ -104,6 +105,8 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'tds_receivable': _named_account(accounts, ('asset',), ('TDS_RECEIVABLE',), ('tds receivable',)),
             'client_advance': _named_account(accounts, ('liability',), ('CLIENT_ADVANCES',), ('client advances', 'advances from clients')),
             'payable': policy.payable_account_id if policy and policy.payable_account_id in ids else None,
+            # With one bank account, a receipt starts there; with several (or only cash) the person picks.
+            'deposit': banks[0] if len(banks) == 1 else None,
             'expense': policy.expense_account_id if policy and policy.expense_account_id in ids else None,
         }
         ts = tax_settings.get(entity.id)
