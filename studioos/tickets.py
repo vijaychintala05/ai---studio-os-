@@ -1155,6 +1155,11 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 if rem and rem not in out_flags:
                     out_flags.append(rem)
             return out_flags
+        if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
+            from .sales_invoices import quote_acceptance_note
+            note = quote_acceptance_note(db, item.after_data or {})
+            if note:
+                return [*(item.flags or []), note]
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)

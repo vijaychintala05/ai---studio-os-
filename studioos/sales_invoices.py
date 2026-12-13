@@ -84,12 +84,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         client = project_client(db, project, d.get('client_id'))
         client_id = client.id
         quote_id = d.get('quote_id')
+        accept_quote = False
         if quote_id is not None:
             q = db.get(SalesQuote, int(quote_id))
             if not q or (q.entity_id, q.client_id, q.project_id) != (ent_id, client_id, proj_id):
-                raise ValueError('Choose an accepted quote for this company, client, and project.')
-            if not db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)):
-                raise ValueError('Approve acceptance of the quote before turning it into an invoice.')
+                raise ValueError('Choose a quote for this company, client, and project.')
+            # A quote that is not accepted yet is accepted by approving its invoice, on the invoice date, so a sale
+            # needs one approval fewer. The acceptance's own checks run once the invoice date is known (below).
+            accept_quote = not db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id))
             # One quote, one invoice (the Quotes list shows it as Invoiced). Approval checks again, so a second draft
             # made before the first posted cannot bill the same quote twice. A reversed invoice frees the quote.
             billed = db.scalar(select(SalesInvoice.invoice_number).where(
@@ -107,6 +109,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if taken:   # our own numbers are never reused, even after a reversal
             raise ValueError(f'Duplicate invoice number {taken} in this company.')
         inv_date = _iso(d.get('invoice_date'), 'Invoice date')
+        if accept_quote:
+            from .sales_quotes import validate as _validate_quote
+            _validate_quote(db, 'sales_accept_quote', {'quote_id': quote_id, 'accepted_date': inv_date}, actor)
         due_date = _iso(d.get('due_date'), 'Due date')
         if due_date < inv_date:
             raise ValueError('Due date cannot be earlier than invoice date.')
@@ -188,6 +193,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'rounding_paise': rounding_paise, 'total_paise': total_paise,
             'note': str(d.get('note') or '').strip()[:400],
             'expense_ids': [e.id for e in billed],
+            'accept_quote': accept_quote,
         }
 
     if typ == 'sales_reverse_invoice':
@@ -244,6 +250,10 @@ def apply(db: Session, item, actor) -> dict:
         )
         db.add(inv)
         db.flush()
+        if clean.get('accept_quote'):
+            db.add(SalesQuoteAcceptance(quote_id=clean['quote_id'], accepted_date=clean['invoice_date'],
+                                        note=f"Accepted when invoice {clean['invoice_number']} was approved",
+                                        ticket_id=item.ticket_id))
         for ln in clean['lines']:
             db.add(SalesInvoiceLine(invoice_id=inv.id, **ln))
         if clean['expense_ids']:
@@ -307,3 +317,12 @@ def render_sales_invoice_pdf(data: dict, brand: dict | None = None, history: dic
     """A4 GST Tax Invoice in the saved brand. `history` (from pdf_branding.invoice_payment_history) adds the payments block."""
     from .pdf_templates import Look, render_invoice
     return render_invoice(data, Look(brand, data.get('company_name') or '', data.get('company_gstin') or '', 'sales_invoice'), history)
+
+
+def quote_acceptance_note(db: Session, data: dict) -> str | None:
+    """The line a reviewer sees when approving this invoice will also mark its quote accepted."""
+    qid = data.get('quote_id')
+    if type(qid) is not int or db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == qid)):
+        return None
+    q = db.get(SalesQuote, qid)
+    return f'Approving this invoice also marks quote {q.quote_number} accepted on the invoice date.' if q else None
