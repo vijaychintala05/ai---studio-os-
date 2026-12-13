@@ -359,6 +359,19 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     supply_type = str(data.get('supply_type') or 'intra').strip().lower()
     if supply_type not in ('intra', 'inter'):
         raise ValueError('Supply type must be intra or inter.')
+    sup_state = (supplier.gstin or '').strip()[:2]
+    if tax_total > 0 and sup_state.isdigit():
+        # The supplier's GSTIN says which state it bills from: the same state as the company charges CGST and SGST,
+        # another state charges IGST. The wrong split puts the credit under the wrong tax in GSTR-3B (Zoho sets it the
+        # same way, from the supplier's state).
+        from .expense_lines import company_state
+        from .gst_states import place_label
+        home = company_state(db, ent.id)
+        if (sup_state == home) != (supply_type == 'intra'):
+            raise ValueError(f"{supplier.name}'s GSTIN is from {place_label(sup_state)}, "
+                             + ("the company's own state, so the bill carries CGST and SGST (supply type intra)."
+                                if sup_state == home else
+                                "another state, so the bill carries IGST (supply type inter)."))
     if supply_type == 'intra':
         cgst_paise = tax_total // 2
         sgst_paise = tax_total - cgst_paise

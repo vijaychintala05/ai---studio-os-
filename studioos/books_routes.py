@@ -498,7 +498,10 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
     """Options for the New supplier bill form: companies, vendors, expense/asset/inventory accounts, POs, projects, and recent files."""
     from .direct_bills import ALLOWED_BILL_LINE_KINDS, po_billed_paise
     allowed = visible_project_ids(db, user)
-    companies = [{'id': e.id, 'name': e.name} for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
+    from .expense_lines import company_state
+    # state_code lets the form pick CGST + SGST or IGST from the supplier's GSTIN, as the server checks.
+    companies = [{'id': e.id, 'name': e.name, 'state_code': company_state(db, e.id)}
+                 for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     vendors = [{'id': p.id, 'name': p.name, 'gstin': p.gstin, 'pan': p.pan,
                 'gst_treatment': p.gst_treatment, 'state_code': p.state_code,
                 'payment_terms_days': p.payment_terms_days, 'default_tds_section': p.default_tds_section}

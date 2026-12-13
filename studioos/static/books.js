@@ -299,6 +299,15 @@ function bkApplyBillCopy() {
   notify(`Copied from bill ${tpl.copied_from}. Enter the new invoice number and dates, then send it for approval.`);
 }
 
+// A registered supplier's GSTIN starts with its state: the company's own state means CGST + SGST, another means IGST.
+function bkSyncBillSupplyType(form, opts) {
+  const v = (opts.vendors || []).find(x => Number(x.id) === Number(form.supplier_id?.value));
+  const company = (opts.companies || []).find(c => Number(c.id) === Number(form.entity_id?.value));
+  const supState = String(v?.gstin || '').trim().slice(0, 2);
+  if (!form.supply_type || !company?.state_code || !/^\d{2}$/.test(supState)) return;
+  form.supply_type.value = supState === company.state_code ? 'intra' : 'inter';
+}
+
 function bkBillFormHtml() {
   const opts = state.bk.billOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading bill form…</div></div></section>';
@@ -1533,8 +1542,10 @@ document.addEventListener('change', e => {
       bkAutoCalcTds(form);
     }
     bkSyncBillCompany(form, state.bk.billOpts);
+    bkSyncBillSupplyType(form, state.bk.billOpts);
     return;
   }
+  if (e.target.name === 'entity_id' && state.bk.billOpts) bkSyncBillSupplyType(form, state.bk.billOpts);
   if (e.target.name === 'po_id' && state.bk.billOpts) {
     const po = (state.bk.billOpts.purchase_orders || []).find(p => Number(p.id) === Number(form.po_id.value));
     if (po) {

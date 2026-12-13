@@ -115,3 +115,25 @@ def test_an_expense_without_a_registered_supplier_cannot_claim_gst(admin):
                           'tax_bps': 1800}]}
     res = draft(admin, 'finance_expense', payload)
     assert res.status_code == 422 and 'GSTIN' in res.text, res.text
+
+
+def test_a_bill_from_another_state_carries_igst(admin):
+    """A Maharashtra supplier's bill entered as CGST + SGST put the credit under the wrong taxes in GSTR-3B."""
+    from studioos.db import Party
+    entity_id, _, acc1, _, proj_id = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        for code, name in (('INPUT_CGST', 'Input CGST'), ('INPUT_SGST', 'Input SGST'), ('INPUT_IGST', 'Input IGST')):
+            db.add(GLAccount(entity_id=entity_id, code=code, name=name, kind='input_tax', active=True, posting_allowed=True))
+        mh = Party(kind='vendor', name='Fictional Mumbai Hardware', gstin='27AABCM1234F1Z5')
+        db.add(mh)
+        db.commit()
+        mh_id = mh.id
+    base = {'entity_id': entity_id, 'supplier_id': mh_id, 'invoice_number': 'FICT-R14-MH1',
+            'bill_date': '2026-11-10', 'due_date': '2026-12-10', 'payment_terms_days': 30, 'supply_type': 'intra',
+            'lines': [{'account_id': acc1, 'project_id': proj_id, 'description': 'Fictional hinges',
+                       'amount_paise': 100_000, 'tax_rate_bps': 1800}], 'amount_paise': 118_000}
+    res = write(admin, 'post', '/api/books/bills', base)
+    assert res.status_code == 422 and 'IGST' in res.text, res.text
+    assert write(admin, 'post', '/api/books/bills', {**base, 'supply_type': 'inter'}).status_code == 200
+    opts = admin.get('/api/books/bill-options').json()
+    assert next(c for c in opts['companies'] if c['id'] == entity_id)['state_code'] == '29'
