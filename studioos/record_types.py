@@ -14,6 +14,7 @@ import re
 import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from .db import (RecordType, NewTypeInbox, ApprovalTicket, ApprovalTicketItem, ChatSession, ChatMessage,
                  Project, FlexibleRecord, TicketRecordLink, add_audit, now)
 from .field_spec import validate_record
@@ -256,7 +257,7 @@ def waiting_overview(db: Session, user, project_names=()) -> dict:
         samples = []
         for m in members[:3]:
             data, _, project = prefill(design, (m.raw_payload or {}).get('text', ''), project_names,
-                                       today=(m.created_at.date() if m.created_at else None))
+                                       today=(_firm_date(m.created_at) if m.created_at else None))
             samples.append({'entry_id': m.id, 'project': project, 'values': {f['name']: display(f, data.get(f['name'])) for f in user_fields(design)}})
         unanswered = [{'id': q['id'], 'text': q['text']} for q in (request.questions or []) if q['id'] not in (request.answers or {})]
         out.append({
@@ -301,7 +302,7 @@ def backfill(db: Session, actor, project_names=(), keys=None) -> list[dict]:
         members, prepared = [], {}
         for e in candidates:
             raw = (e.raw_payload or {}).get('text', '')
-            data, evidence, project = prefill(rt.design, raw, project_names, today=(e.created_at.date() if e.created_at else None))
+            data, evidence, project = prefill(rt.design, raw, project_names, today=(_firm_date(e.created_at) if e.created_at else None))
             if not data:
                 # A description of the kind of information, not an entry of it.
                 review = dict(e.match_review or {})

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import rhythm_core as core
 from .access import can_access_project, visible_project_ids
 from .db import Document, FlexibleRecord, Project, ProjectMember, SiteReport, Task, User
@@ -104,7 +105,7 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
         for i in ids:
             rows[i]['last_report'] = ''
         for r in db.scalars(select(SiteReport).where(SiteReport.project_id.in_(ids or [-1]), SiteReport.deleted_at.is_(None))):
-            day = r.report_date or r.created_at.date().isoformat()
+            day = r.report_date or _firm_date(r.created_at).isoformat()
             rows[r.project_id]['last_report'] = max(day, rows[r.project_id]['last_report'])
     return {'today': today.isoformat(), 'stages': list(PROJECT_STAGES), 'projects': list(rows.values())}
 
@@ -196,7 +197,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                                                               'due': (r.data or {}).get('due_date', ''), 'photos': photos.get(r.id, [])} for r in shown]}
     if 'site' in allowed:
         reports = db.scalars(select(SiteReport).where(SiteReport.project_id == p.id, SiteReport.deleted_at.is_(None)).order_by(SiteReport.id.desc()).limit(5)).all()
-        out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or r.created_at.date().isoformat()} for r in reports]}
+        out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or _firm_date(r.created_at).isoformat()} for r in reports]}
     if 'money' in allowed:
         from .operating_totals import portfolio_totals, amounts
         from .money_rules import books_configured

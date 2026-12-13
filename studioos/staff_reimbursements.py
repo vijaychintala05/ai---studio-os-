@@ -1,6 +1,7 @@
 """Book an approved staff claim and settle it through an approved paying account."""
 from sqlalchemy import case, func, select
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from .access import can_access_project
 from .db import (
     AccountingEntity, FinanceExpense, FinanceReversal, FinanceStaffAccount, FinanceStaffReimbursement,
@@ -114,7 +115,7 @@ def my_claims_history(db, user_id):
             continue
         entry = {
             'ticket_id': ticket.id,
-            'date': str(data.get('date') or (ticket.created_at.date().isoformat() if ticket.created_at else '')),
+            'date': str(data.get('date') or (_firm_date(ticket.created_at).isoformat() if ticket.created_at else '')),
             'amount_paise': int(data.get('amount_paise') or 0),
             'note': str(data.get('note') or ''),
             'status': item.status,
