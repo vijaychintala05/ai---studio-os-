@@ -639,6 +639,8 @@ def test_every_chat_report_has_a_behavioral_regression(capability, request, monk
         ('books_ledger_query', 'staff_claims'): (test_staff_claims_use_finance_reader, False),
         ('books_ledger_query', 'reversals'): (test_reversals_use_finance_reader, False),
         ('books_ledger_query', 'parties'): (lambda admin, _: test_party_balance_through_chat_matches_the_contact_screen(admin), True),
+        ('books_ledger_query', 'account_page'): (lambda admin, _: __import__('tests.test_chart_chat_step12', fromlist=['x']).test_account_page_read_in_chat(admin), True),
+        ('books_ledger_query', 'watchlist'): (lambda admin, _: __import__('tests.test_chart_chat_step12', fromlist=['x']).test_watchlist_read_in_chat(admin), True),
         ('books_reports', 'pnl'): (test_profit_report_respects_named_company, True),
         ('books_reports', 'trial_balance'): (test_books_trial_balance_company_followup, True),
     }

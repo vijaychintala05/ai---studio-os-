@@ -192,8 +192,8 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 <!-- chat-coverage:start -->
 | Label | Routes | Meaning |
 | --- | --- | --- |
-| `ready` | 70 | Chat can do it today. |
-| `link` | 119 | Sensitive screen: chat gives a link, never a change. |
+| `ready` | 72 | Chat can do it today. |
+| `link` | 117 | Sensitive screen: chat gives a link, never a change. |
 | `unsupported` | 206 | This operation is not implemented as a chat answer or proposal. |
 | `never` | 120 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
@@ -252,6 +252,22 @@ undocumented. Open question for the owner: `form_fields.PRIORITIES` (Low, Medium
 `task_panel.PRIORITIES` (Low, Medium, High, Critical) disagree; the agent accepts both until one is chosen.
 
 ---
+
+## 3d. The chart of accounts (plan: `CHART_OF_ACCOUNTS_PLAN.md`)
+
+An account is an append-only history: `gl_accounts` holds the identity and `gl_account_profiles` holds the newest place, name, code, type and purposes (the newest row wins). Whether an account may be posted to is decided in one place, `chart_rules.account_is_postable`. Every change is an approval-ticket item of the types in `chart_of_accounts.CHART_TYPES`; chat reads the account page and watched accounts (`books_ledger_query`: `account_page`, `watchlist`) and never changes an account.
+
+| Concept | Where it lives | Rule |
+| --- | --- | --- |
+| Account type and purpose | `chart_rules.ACCOUNT_TYPES`, `ACCOUNT_PURPOSES` | A locked purpose (for example payable, bank, cash, tax) cannot be re-typed. |
+| Where an account is used | `chart_usage.where_used` | The only source of the reasons an account cannot be made inactive. |
+| Default accounts | `finance_default_accounts` (`chart_rules.default_account`) | Read by the posting paths; a change affects later entries only. |
+| Code rules | `finance_chart_settings` | Series, auto numbering and require-a-code apply to new accounts only. |
+| Move entries and merge | `chart_moves`, `finance_entry_moves` | A correcting journal per moved line; the original stays untouched; a line moves once. |
+| Opening balances | `chart_of_accounts.opening_plan` | One live opening at a time; a difference goes to Opening Balance Adjustments. |
+| Lock area `accounts` | `period_core.AREAS` | Covers manual journals, text entries, moves and openings. |
+| Trial balance | `financial_statements.trial_balance_report` | The only trial balance; the kernel's reads it. |
+| Account watchlist | `finance_account_watches` | A personal preference; no ticket. |
 
 ## 4. Shared categories (Taxonomy rules)
 

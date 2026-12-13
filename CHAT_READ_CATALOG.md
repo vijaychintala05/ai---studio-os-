@@ -13,7 +13,8 @@ is added, the reader must enforce it before exposing these types.
 
 | Type | Rows and allowed fields |
 | --- | --- |
-| Account | Accounts for allowed companies: company, code, name and kind. |
+| Account | Accounts for allowed companies: company, code, name and kind. The account page read adds the breadcrumb, purposes, what the account is used for, sub-account count and last change; balances only for roles in `AMOUNT_ROLES`. |
+| Watched accounts | The asking person's own watchlist: code, name, active flag and (for amount roles) balance. |
 | Journal | Journals for allowed companies: company, status and source event. |
 | Supplier bill | Posted, unreversed bills visible through the Books reader: company, supplier, bill identifiers and dates, and outstanding amount. Bills involving hidden projects must be excluded. |
 | Supplier payment | Posted, unreversed payments for visible bills: company, masked reference, date and amount. |

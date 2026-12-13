@@ -22,13 +22,15 @@ _REPORTS = (
     ('ledger_reports', 'project_costs', 'project costs', 'projects', '/api/finance-ledger/project-costs/{project_id}', ('project',)),
     ('books_ledger_query', 'staff_claims', 'staff claims', 'ledger', '/api/finance-ledger/staff-claims/{entity_id}', ()),
     ('books_ledger_query', 'reversals', 'reversals', 'ledger', '/api/finance-ledger/reversals/{entity_id}', ()),
+    ('books_ledger_query', 'account_page', 'account page', 'chart', '/api/finance-ledger/account/{entity_id}/{account_id}', ('account',)),
+    ('books_ledger_query', 'watchlist', 'watched accounts', 'chart', '/api/finance-ledger/watchlist', ()),
     ('books_ledger_query', 'parties', 'party balance', 'books', '/api/books/parties/{party_id}', ('party',)),
 )
 
 
 def _entry(report, phrase, view, route, extra, *, status='chat', roles=MONEY_READ_ROLES):
     fields = [{'name': 'report', 'required': True}]
-    if report not in ('project_costs', 'parties'):
+    if report not in ('project_costs', 'parties', 'watchlist'):
         fields.append({'name': 'company', 'required': False, 'when': 'more than one company'})
     fields.extend({'name': field.rstrip('?'), 'required': not field.endswith('?')} for field in extra)
     return {'status': status, 'view': view, 'route': route, 'roles': roles,
