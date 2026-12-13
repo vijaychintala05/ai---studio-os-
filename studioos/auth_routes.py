@@ -479,8 +479,12 @@ def get_users(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .time_rules import salary_of
 
     custom = person_values(db)
+    from .people_rules import jobs_in_force
+    jobs = jobs_in_force(db)   # People owns the job: the designation and department in force today, not as first saved
     # Owner only (this route is Admin only): the salary in force and the hourly cost it gives.
-    return [{**user_dict(u), **record_details(u, PERSON_FIELDS), 'project_ids':sorted(members.get(u.id,[])),
+    return [{**user_dict(u), **record_details(u, PERSON_FIELDS),
+             'designation': jobs[u.id]['designation'], 'department': jobs[u.id]['department'],
+             'project_ids':sorted(members.get(u.id,[])),
              'sees_all_projects':sees_all_projects(u), 'custom_fields': custom.get(u.id, []),
              'salary': salary_of(db, u.id)}
             for u in db.scalars(select(User).order_by(User.username)).all()]

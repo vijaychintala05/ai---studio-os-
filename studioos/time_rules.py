@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 
 from . import time_rules_core as core
 from .access import can_access_project, can_access_task
@@ -26,11 +26,11 @@ TIME_FIELDS = {
     'time_submit': {'entry_id'}, 'time_approve': {'entry_id'},
     'time_reject': {'entry_id', 'reason'}, 'time_send_back': {'entry_id', 'reason'},
     'leave_record': {'user_id', 'start_date', 'end_date', 'kind', 'note'}, 'leave_cancel': {'leave_id', 'source'},
-    'holiday_add': {'date', 'name'}, 'holiday_remove': {'holiday_id'},
+    'holiday_add': {'date', 'name', 'state', 'half_day'}, 'holiday_remove': {'holiday_id'},
     'rate_set': {'user_id', 'rate_paise_per_hour', 'effective_from'},
     'task_estimate': {'task_id', 'minutes'},
     'time_setting': {'key', 'value'},
-    SALARY_TYPE: {'user_id', 'monthly_salary_paise', 'effective_from'},
+    SALARY_TYPE: {'user_id', 'monthly_salary_paise', 'effective_from', 'reason'},
 }
 
 SETTINGS = {   # key: (default, low, high)
@@ -74,8 +74,16 @@ def week_off(db):
     return days if all(0 <= d <= 6 for d in days) else set(core.DEFAULT_WEEKLY_OFF)
 
 
-def holiday_dates(db):
-    return set(db.scalars(select(WorkHoliday.holiday_date).where(WorkHoliday.retired_at.is_(None))))
+def holiday_dates(db, user_id=None):
+    """Full days off on the work calendar. With a person: the firm-wide holidays and those of the state they work in
+    (people_rules.current_job). Without one: the firm-wide holidays only. A half day is a working day here."""
+    q = select(WorkHoliday.holiday_date, WorkHoliday.state).where(WorkHoliday.retired_at.is_(None),
+                                                                 WorkHoliday.half_day.isnot(True))
+    state = None
+    if user_id is not None:
+        from .people_rules import work_state_of
+        state = work_state_of(db, user_id)
+    return {day for day, where in db.execute(q) if where is None or where == state}
 
 
 def leave_dates(db, user_id):
@@ -144,7 +152,7 @@ def _check_log(db, user, *, task_id, activity, work_date, minutes, exclude_id=No
     monday, sunday = core.week_bounds(d)
     core.check_new_entry(
         work_date=work_date, minutes=minutes, today=studio_today(), has_task=task_id is not None, activity=activity,
-        off_weekdays=week_off(db), holidays=holiday_dates(db), leave_days=leave_dates(db, user.id),
+        off_weekdays=week_off(db), holidays=holiday_dates(db, user.id), leave_days=leave_dates(db, user.id),
         minutes_that_day=_minutes(db, user.id, work_date, work_date, exclude_id),
         minutes_that_week=_minutes(db, user.id, monday.isoformat(), sunday.isoformat(), exclude_id),
         daily_limit=setting(db, 'time_daily_limit_minutes'), weekly_limit=setting(db, 'time_weekly_limit_minutes'))
@@ -243,7 +251,17 @@ def _validate_holiday_add(db, item, d):
     core.parse_date(d.get('date'), 'Holiday date')
     if not isinstance(d.get('name'), str) or not 2 <= len(d['name'].strip()) <= 120:
         raise ValueError('A holiday needs a name')
-    if d['date'] in holiday_dates(db):
+    state = d.get('state') or None
+    if state is not None:
+        from .people_rules import firm_states
+        if state not in firm_states(db):
+            raise ValueError("A state holiday is for one of the states you employ people in. Add the state under People, Work calendar first")
+    if 'half_day' in d and type(d['half_day']) is not bool:
+        raise ValueError('half_day is yes or no')
+    taken = db.scalar(select(func.count()).select_from(WorkHoliday).where(
+        WorkHoliday.retired_at.is_(None), WorkHoliday.holiday_date == d['date'],
+        (WorkHoliday.state.is_(None) | (WorkHoliday.state == state)) if state else true()))
+    if taken:
         raise ValueError('That date is already a holiday')
 
 
@@ -282,6 +300,8 @@ def _validate_staff_salary_set(db, item, d):
     if db.scalar(select(func.count()).select_from(CostRate).where(CostRate.user_id == d['user_id'],
                                                                   CostRate.effective_from == d['effective_from'])):
         raise ValueError('A rate with that effective date already exists; use a later date')
+    if d.get('reason') is not None and (not isinstance(d['reason'], str) or len(d['reason']) > 300):
+        raise ValueError('The reason for a pay change is at most 300 characters')
 
 
 def salary_of(db, user_id, on=None):
@@ -409,7 +429,8 @@ def _apply_leave_cancel(db, item, d, actor):
 
 
 def _apply_holiday_add(db, item, d, actor):
-    row = WorkHoliday(holiday_date=d['date'], name=d['name'].strip(), created_by=actor)
+    row = WorkHoliday(holiday_date=d['date'], name=d['name'].strip(), created_by=actor, state=d.get('state') or None,
+                      half_day=bool(d.get('half_day')))
     db.add(row)
     db.flush()
     return 'work_holiday', row.id, 'create'
@@ -434,7 +455,8 @@ def _apply_staff_salary_set(db, item, d, actor):
     db.add(cost)
     db.flush()
     row = StaffSalary(user_id=d['user_id'], monthly_salary_paise=d['monthly_salary_paise'], monthly_hours=hours,
-                      effective_from=d['effective_from'], cost_rate_id=cost.id, created_by=actor)
+                      effective_from=d['effective_from'], cost_rate_id=cost.id, created_by=actor,
+                      reason=(d.get('reason') or '').strip() or None)
     db.add(row)
     db.flush()
     return 'staff_salary', row.id, 'create'

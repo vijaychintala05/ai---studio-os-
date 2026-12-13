@@ -74,6 +74,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/my-work(/.*)?$', LINK, 'mywork'),
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^\w+ /api/users.*$', LINK, 'team'),
+    (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
+    (r'^\w+ /api/people(/.*)?$', LINK, 'people'),
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
     (r'^GET /api/system/.*$', LINK, 'safety'),
