@@ -573,7 +573,7 @@ def test_report_date_filters_keep_focus_and_hide_empty_balanced_badge(admin, bro
         page.keyboard.type('2026', delay=30)
         expect(start).to_have_value('2026-11-01')
         start.press('Enter')
-        expect(page.get_by_role('cell', name='4000 Design Fees')).to_be_visible()
+        expect(page.get_by_role('cell', name='Design Fees', exact=True)).to_be_visible()
         assert original.evaluate('(input) => input.isConnected')
         query = parse_qs(urlsplit(page.get_by_role('link', name='Export CSV').get_attribute('href')).query)
         assert query['date_from'] == ['2026-11-01']
