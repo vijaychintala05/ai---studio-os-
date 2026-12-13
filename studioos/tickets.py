@@ -483,6 +483,22 @@ def payment_request_key(item):
     return (item.after_data or {}).get('idempotency_key')or f'ticket-{item.ticket_id}-item-{item.id}'
 
 
+def _site_report_date_ok(value):
+    """A site report may be written for today or an earlier day, never a later one. Blank means the day it is saved."""
+    if value in (None, ''):
+        return
+    from datetime import date as _date
+    from .chart_of_accounts import local_today
+    try:
+        day = _date.fromisoformat(value) if isinstance(value, str) and len(value) == 10 else None
+    except ValueError:
+        day = None
+    if day is None:
+        raise ValueError('Enter the report date as a calendar date.')
+    if day > local_today():
+        raise ValueError('A site report cannot be dated after today.')
+
+
 def _project_dates_in_order(db, d, kind):
     """A project's target end date cannot be before its start date. An edit is checked with the dates it leaves in place."""
     project = db.get(Project, d.get('id')) if kind == 'update_project' and type(d.get('id')) is int else None
@@ -786,7 +802,8 @@ def validate_item(db:Session,item):
                 task_panel.validate_task_data(db, d, is_update=True, existing_task=existing)
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
-            if not isinstance(d.get('note'),str) or len(d['note'].strip())<2:raise ValueError('Site note required')
+            if not isinstance(d.get('note'),str) or len(d['note'].strip())<2:raise ValueError('Write what happened on site before saving the report.')
+            _site_report_date_ok(d.get('date'))
     elif kind == 'task_comment':
         task = db.get(Task, d['id']) if type(d.get('id')) is int else None
         project = _find_project(db, d.get('project'))

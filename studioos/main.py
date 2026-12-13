@@ -340,6 +340,7 @@ class SiteExpenseIn(BaseModel):
 class SiteIn(BaseModel):
     project_id: int
     note: str = Field(min_length=2,max_length=10000)
+    date: str | None = Field(default=None,max_length=10)   # the day the report is for (YYYY-MM-DD); blank means the day it is saved
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
     direct_save: bool = False
 
@@ -1386,7 +1387,7 @@ app.include_router(costs_router)
 def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     names={p.id:p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None))).all()}
     allowed=visible_project_ids(db,user)
-    stmt=select(SiteReport).where(SiteReport.deleted_at.is_(None))
+    stmt=select(SiteReport).where(SiteReport.deleted_at.is_(None),SiteReport.project_id.in_(list(names) or [-1]))   # a deleted project's reports go with it
     if allowed is not None: stmt=stmt.where(SiteReport.project_id.in_(allowed or {-1}))
     rows=list(db.scalars(stmt.order_by(SiteReport.id.desc()).limit(50)).all())
     if include is not None and all(x.id!=include for x in rows):
@@ -1399,7 +1400,10 @@ def get_site_reports(include:int|None=None,user:User=Depends(current_user),db:Se
 def post_site_report(v:SiteIn,user:User=Depends(permit('admin','manager','site_engineer')),db:Session=Depends(get_db)):
     if not resolve_project(db,v.project_id): raise HTTPException(400,'Project not found')
     require_project_access(db,user,v.project_id)
-    drafted = _manual_draft(db,user,'site_update',{'project':v.project_id,'note':v.note},request_key=v.request_key)
+    data={'project':v.project_id,'note':v.note}
+    if v.date: data['date']=v.date.strip()
+    try: drafted = _manual_draft(db,user,'site_update',data,request_key=v.request_key)
+    except ValueError as e: raise HTTPException(422,str(e))   # a plain message, never a server error, for a bad date or a blank note
     return _maybe_direct_save(db, user, 'site_update', drafted, direct_save=v.direct_save, note='Saved directly from Site reports screen')
 
 def _portfolio_snapshot(db):
