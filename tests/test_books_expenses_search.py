@@ -33,7 +33,7 @@ def test_expenses_list_says_when_it_was_cut(admin, monkeypatch):
 
 @needs_node
 def test_expenses_screen_searches_totals_and_shows_billing_and_reference():
-    script = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; "
+    script = ("const esc = s => String(s ?? ''); const bkDay = d => String(d ?? ''); const bkRs = n => 'Rs ' + n; "
               "const BK_WRITE_ROLES = ['admin']; const state = {user: {role: 'admin'}};\n") + _js('bkExpensesHtml') + _js('bkFilterExpenses') + r"""
 const rows = [{id: 3, date: '2026-08-31', company: 'Fictional A', vendor: 'Fictional Paints', note: 'Primer', project: 'Fictional Villa',
                paid_through: '1001 Cash', amount_paise: 12345, can_reverse: true, blocked_reason: '', billing: 'unbilled', reference_number: 'FX-77'},
