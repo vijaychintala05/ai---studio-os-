@@ -114,7 +114,20 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         supply_type = str(d.get('supply_type') or 'intra').strip().lower()
         if supply_type not in ('intra', 'inter'):
             raise ValueError('Supply type must be intra or inter.')
-        place_of_supply = str(d.get('place_of_supply') or 'Karnataka (29)').strip()[:40]
+        place_of_supply = str(d.get('place_of_supply') or '').strip()[:40]
+        from .expense_lines import company_state
+        home = company_state(db, ent_id)
+        if not place_of_supply:   # no place given: the supply is in the company's own state
+            if supply_type != 'intra':
+                raise ValueError('Choose the place of supply (the state where the work is done) for an inter-state invoice.')
+            from .gst_states import place_label
+            place_of_supply = place_label(home)
+        code = re.search(r'\((\d{2})\)', place_of_supply)
+        if code and (code.group(1) == home) != (supply_type == 'intra'):
+            raise ValueError(f'Place of supply {place_of_supply} is '
+                             + ('in this company\'s own state, so charge CGST and SGST (supply type intra).'
+                                if code.group(1) == home else
+                                'in another state, so charge IGST (supply type inter).'))
         ar_acc = _posting_acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
 
         raw_lines = d.get('lines') or []

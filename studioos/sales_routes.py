@@ -340,7 +340,7 @@ class InvoiceIn(BaseModel):
     invoice_number: str = Field(min_length=1, max_length=80)
     invoice_date: str = Field(min_length=10, max_length=10)
     due_date: str = Field(min_length=10, max_length=10)
-    place_of_supply: str = Field(default='Karnataka (29)', max_length=40)
+    place_of_supply: str = Field(default='', max_length=40)
     supply_type: str = Field(default='intra', max_length=10)
     ar_account_id: int
     cgst_account_id: int | None = None
