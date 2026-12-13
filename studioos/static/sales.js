@@ -497,7 +497,7 @@ function salesForm(book) {
   } else if (type === 'apply') {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Available to apply <strong>${esc(salesMoney(advance.remaining_paise))}</strong></p>` +
-      invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date', ` required max="${esc(today || '')}"`);
+      invoicePicker(statement.invoices.filter(row => !row.reversed && row.owed_paise > 0)) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date', ` required max="${esc(today || '')}"`);
   } else if (type === 'refund-retainer' || type === 'refund-credit') {
     // Money paid back to the client out of an unused retainer or an unused credit note (Zoho's Refund).
     const fromRetainer = type === 'refund-retainer';
@@ -514,7 +514,9 @@ function salesForm(book) {
     const note = (statement.credit_notes || []).find(row => row.id === id);
     fields = `<p>Credit note <strong>${esc(note.note_number)}</strong> has <strong>${esc(salesMoney(note.remaining_paise))}</strong> unused. ` +
       'Applying it lowers what the client owes on the invoice; the client\'s total balance does not change.</p>' +
-      invoicePicker(statement.invoices.filter(row => !row.reversed)) + salesAmount('amount', 'Amount to apply (₹)') +
+      // Only unpaid invoices in the note's own receivable account: applying posts no ledger entry.
+      invoicePicker(statement.invoices.filter(row => !row.reversed && row.owed_paise > 0 &&
+        (note.ar_account_id == null || row.ar_account_id === note.ar_account_id))) + salesAmount('amount', 'Amount to apply (₹)') +
       salesInput('date', 'Apply on', today, 'date', ` required min="${esc(note.note_date || '')}" max="${esc(today || '')}"`);
   } else if (type === 'undo-refund') {
     const refund = (statement.refunds || []).find(row => row.id === id);

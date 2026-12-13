@@ -358,6 +358,14 @@ def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f'Credit note {cn.note_number} is already tied to an invoice.')
         if cn.entity_id != inv.entity_id or cn.client_id != inv.client_id:
             raise ValueError('The credit note and the invoice must be for the same company and client.')
+        if cn.ar_account_id != inv.ar_account_id:
+            # Applying posts no ledger entry, so both must sit in the same receivable account, or the client's
+            # account would still show the invoice owed while the invoice reads paid.
+            names = {a.id: a.name for a in db.scalars(select(GLAccount).where(
+                GLAccount.id.in_([cn.ar_account_id, inv.ar_account_id])))}
+            raise ValueError(f'Credit note {cn.note_number} went to {names.get(cn.ar_account_id, "another account")} but '
+                             f'invoice {inv.invoice_number} went to {names.get(inv.ar_account_id, "another account")}. '
+                             'Only a credit note in the same receivable account as the invoice can be applied to it.')
         _project_access(db, actor, inv.project_id)
         amount = whole_number(d.get('amount_paise'), 'Amount to apply (paise)')
         if amount <= 0:
@@ -368,7 +376,7 @@ def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         owed = invoice_outstanding(db, inv.id)
         if amount > owed:
             raise ValueError(f'This is more than is still owed on invoice {inv.invoice_number} (₹{owed / 100:,.2f}).')
-        day = _day(d.get('allocation_date'), 'Date applied')
+        day = _not_future(_day(d.get('allocation_date'), 'Date applied'), 'Date applied')
         if day < inv.invoice_date:
             raise ValueError(f"The date applied cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
         if day < cn.note_date:

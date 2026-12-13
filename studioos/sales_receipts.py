@@ -542,7 +542,7 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
         invoices.append({
             'id': inv.id, 'invoice_number': inv.invoice_number, 'invoice_date': inv.invoice_date,
             'due_date': inv.due_date, 'total_paise': inv.total_paise, 'owed_paise': owed,
-            'reversed': inv.id in reversed_ids,
+            'reversed': inv.id in reversed_ids, 'ar_account_id': inv.ar_account_id,
         })
     # Payments received against these invoices, like Zoho's Payments Received for one customer. A reversed payment
     # never reached the client's account, so it is left out.
@@ -573,7 +573,7 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
     from .books_extras import credit_note_remaining
     from .db import SalesClientRefund
     credit_notes = [{'id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
-                     'total_paise': cn.total_paise, 'reason': cn.reason,
+                     'total_paise': cn.total_paise, 'reason': cn.reason, 'ar_account_id': cn.ar_account_id,
                      'remaining_paise': credit_note_remaining(db, cn.id)} for cn in db.scalars(cn_stmt)]
     unapplied_credit = sum(cn['remaining_paise'] for cn in credit_notes)
     rf_stmt = (select(SalesClientRefund).where(SalesClientRefund.client_id == client_id,

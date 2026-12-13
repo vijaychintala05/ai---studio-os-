@@ -723,6 +723,22 @@ def validate_item(db:Session,item):
         sc = str(d.get('state_code') or '').strip()
         if sc and (len(sc) != 2 or not sc.isdigit()):
             raise ValueError('State code must be a 2-digit GST state code (for example 29)')
+        before = (item.before_data or {}) if kind.startswith('update_') else {}
+        if any(k in d and str(d.get(k) or '').strip().upper() != str(before.get(k) or '').strip().upper()
+               for k in ('gstin', 'pan', 'state_code')):
+            # A GSTIN holds the state code (its first 2 characters) and the PAN (characters 3 to 12). GST and TDS
+            # use the state code and PAN, so they must agree with it. An edit is checked with what it leaves in place.
+            merged = {**before, **d}
+            m_gstin = str(merged.get('gstin') or '').strip().upper()
+            if len(m_gstin) == 15:
+                m_sc = str(merged.get('state_code') or '').strip()
+                if m_sc and m_sc != m_gstin[:2]:
+                    raise ValueError(f'The GSTIN starts with {m_gstin[:2]}, so the state code must be {m_gstin[:2]}, not {m_sc}. '
+                                     'Correct whichever one is wrong.')
+                m_pan = str(merged.get('pan') or '').strip().upper()
+                if m_pan and m_pan != m_gstin[2:12]:
+                    raise ValueError(f'The PAN must be {m_gstin[2:12]}, the same as characters 3 to 12 of the GSTIN. '
+                                     'Correct whichever one is wrong.')
         if 'payment_terms_days' in d and d['payment_terms_days'] is not None:
             if type(d['payment_terms_days']) is not int or not (0 <= d['payment_terms_days'] <= 365):
                 raise ValueError('Payment terms must be between 0 and 365 days')
@@ -940,7 +956,9 @@ def apply_item(db:Session,item,actor):
         sc = (d.get('state_code') or '').strip() or (gstin[:2] if len(gstin) == 15 else '')
         obj=Party(
             kind=typ.split('_')[1], name=d['name'].strip(), phone=d.get('phone','') or '',
-            email=(d.get('email') or '').strip(), gstin=gstin, pan=(d.get('pan') or '').strip().upper(),
+            email=(d.get('email') or '').strip(), gstin=gstin,
+            # A GSTIN holds the PAN, so a registered party has its PAN for TDS and Form 26Q without typing it twice.
+            pan=(d.get('pan') or '').strip().upper() or (gstin[2:12] if len(gstin) == 15 else ''),
             gst_treatment=(d.get('gst_treatment') or ('registered_regular' if gstin else 'unregistered')).strip().lower(),
             state_code=sc, billing_address=(d.get('billing_address') or '').strip()[:300],
             shipping_address=(d.get('shipping_address') or '').strip()[:300],
@@ -956,7 +974,10 @@ def apply_item(db:Session,item,actor):
         obj=db.get(Party,d['id'])
         if not obj or obj.deleted_at or obj.kind!=typ.split('_')[1]:raise ValueError('Party no longer exists')
         for k,v in d.items():
+            if k in ('gstin','pan','bank_ifsc') and isinstance(v,str):v=v.strip().upper()
             if k!='id':setattr(obj,k,v)
+        if 'gstin' in d and len(obj.gstin or '')==15 and not (obj.pan or '').strip():
+            obj.pan=obj.gstin[2:12]
         if typ=='update_client' and ('name' in d or 'phone' in d):
             # The project keeps a copy of its client's name and phone for older screens; keep it equal (A3, H1).
             for project in db.scalars(select(Project).where(Project.client_id==obj.id)):

@@ -143,6 +143,15 @@ def compute_tds(section: str, taxable_paise: int, *, tds_deductor_active: bool =
     }
 
 
+def _party_pan(party) -> str:
+    """A supplier's PAN as typed, or read from characters 3 to 12 of their GSTIN when only that was entered."""
+    if party is None:
+        return ''
+    pan = (getattr(party, 'pan', '') or '').strip().upper()
+    gstin = (getattr(party, 'gstin', '') or '').strip().upper()
+    return pan or (gstin[2:12] if len(gstin) == 15 else '')
+
+
 def preview_tax_calculation(payload: dict) -> dict:
     """Unified deterministic preview for GST + PoS + §170 rounding + ITC + RCM + TDS."""
     pos = resolve_place_of_supply(
@@ -405,7 +414,7 @@ def tds_payable_register(db: Session, entity_id: int, *, date_from: str | None =
             'supplier_id': bill.supplier_id, 'supplier_name': sup.name if sup else f'Vendor #{bill.supplier_id}',
             'gstin': (sup.gstin or '').strip() if sup else '',
             # Form 26Q is filed against each supplier's PAN; without one the TDS cannot be credited to them.
-            'pan': (getattr(sup, 'pan', '') or '').strip().upper() if sup else '',
+            'pan': _party_pan(sup),
             'tds_section': sec, 'taxable_paise': bill.taxable_paise or bill.amount_paise,
             'tds_paise': bill.tds_paise,
         })
