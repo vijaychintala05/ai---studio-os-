@@ -30,6 +30,11 @@ NOTE_FIELDS = {
 }
 
 
+def _gst_acc(acc, side, label):
+    from .tax_engine import check_gst_account
+    return check_gst_account(acc, side, label)
+
+
 def _iso(val: str, label: str) -> str:
     from .sales_invoices import iso_day
     return iso_day(val, label)
@@ -56,7 +61,7 @@ def _sgst_acc(db: Session, ent_id: int, d: dict, tax: int, tax_acc_id: int | Non
     """v88: the account for the SGST half when the note's GST is split into CGST and SGST, or None for one account."""
     if tax <= 0 or d.get('sgst_account_id') in (None, ''):
         return None
-    acc = _acc(db, ent_id, d.get('sgst_account_id'), label)
+    acc = _gst_acc(_acc(db, ent_id, d.get('sgst_account_id'), label), 'input' if label.startswith('Input') else 'output', label)
     if acc.id == tax_acc_id:
         raise ValueError('Choose different accounts for CGST and SGST, or leave the SGST account empty to post the '
                          'GST to one account.')
@@ -133,11 +138,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         assert_dated_open(db, ent_id, ndate, 'purchases')
         ap = _acc(db, ent_id, d.get('ap_account_id'), 'Accounts Payable')
         exp = _acc(db, ent_id, d.get('expense_account_id'), 'Expense account')
+        if exp.kind not in ('expense', 'asset', 'inventory'):   # the same accounts a bill line can use
+            raise ValueError(f'{exp.name} cannot take a supplier credit. Choose the expense or asset account the bill used.')
         taxable = whole_number(d.get('taxable_paise'), 'Taxable amount (paise)')
         tax = whole_number(d.get('tax_paise'), 'Tax (paise)')
         if taxable <= 0 or tax < 0:
             raise ValueError('Taxable amount must be positive and tax cannot be negative.')
-        tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Input GST').id if tax > 0 else None
+        tax_acc_id = _gst_acc(_acc(db, ent_id, d.get('tax_account_id'), 'Input GST'), 'input', 'Input GST').id if tax > 0 else None
         sgst_acc_id = _sgst_acc(db, ent_id, d, tax, tax_acc_id, 'Input SGST')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 3:
@@ -225,6 +232,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         assert_dated_open(db, ent_id, ndate, 'sales')
         ar = _acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
         inc = _acc(db, ent_id, d.get('income_account_id'), 'Income account')
+        if inc.kind not in ('income', 'revenue'):
+            raise ValueError(f'{inc.name} is not an income account. Choose the income account the invoice used.')
         taxable = whole_number(d.get('taxable_paise'), 'Taxable amount (paise)')
         tax = whole_number(d.get('tax_paise'), 'Tax (paise)')
         if taxable <= 0 or tax < 0:
@@ -237,7 +246,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 d = {**d, 'tax_account_id': cgst_acc, 'sgst_account_id': sgst_acc}
             elif igst_acc:
                 d = {**d, 'tax_account_id': igst_acc}
-        tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Output GST').id if tax > 0 else None
+        tax_acc_id = _gst_acc(_acc(db, ent_id, d.get('tax_account_id'), 'Output GST'), 'output', 'Output GST').id if tax > 0 else None
         sgst_acc_id = _sgst_acc(db, ent_id, d, tax, tax_acc_id, 'Output SGST')
         if inv_id is not None:
             from .sales_receipts import invoice_outstanding

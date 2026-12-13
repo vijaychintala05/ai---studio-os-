@@ -369,6 +369,10 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     tds_paise = data.get('tds_paise') or 0
     if type(tds_paise) is not int or tds_paise < 0 or tds_paise >= taxable_total + tax_total:
         raise ValueError('TDS amount must be a non-negative integer less than the gross bill total.')
+    if tds_paise > taxable_total:
+        # TDS is worked out on the bill value before GST, so it can never be more than that value.
+        raise ValueError(f'TDS of ₹{tds_paise / 100:,.2f} is more than the ₹{taxable_total / 100:,.2f} bill value before GST. '
+                         'TDS is deducted on the value before GST; check the TDS amount.')
     tds_section = str(data.get('tds_section') or '').strip().upper()[:16]
     if tds_paise > 0 and not tds_section:
         tds_section = '194C'
