@@ -360,9 +360,11 @@ function rpBodyHtml() {
       `</tbody></table></div>`;
   }
   if (state.rp.tab === 'tds') {
-    const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
+    const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
+    const noPan = d.suppliers_without_pan || [];
     return `<div class="money-summary-bar"><span>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></span></div>` +
-      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
+      (noPan.length ? `<p class="muted">Add the PAN for ${esc(noPan.join(', '))}. The TDS return (Form 26Q) needs each supplier's PAN to credit the TDS to them.</p>` : '') +
+      (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>PAN</th><th>Section</th><th class="num">Taxable</th><th class="num">TDS</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No TDS deducted in this period.</p>');
   }
   if (state.rp.tab === 'cf') {
     const rows = (d.by_event || []).map(x => `<tr><td>${esc(rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');

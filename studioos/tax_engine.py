@@ -404,6 +404,8 @@ def tds_payable_register(db: Session, entity_id: int, *, date_from: str | None =
             'bill_id': bill.id, 'invoice_number': bill.invoice_number, 'bill_date': bill.bill_date,
             'supplier_id': bill.supplier_id, 'supplier_name': sup.name if sup else f'Vendor #{bill.supplier_id}',
             'gstin': (sup.gstin or '').strip() if sup else '',
+            # Form 26Q is filed against each supplier's PAN; without one the TDS cannot be credited to them.
+            'pan': (getattr(sup, 'pan', '') or '').strip().upper() if sup else '',
             'tds_section': sec, 'taxable_paise': bill.taxable_paise or bill.amount_paise,
             'tds_paise': bill.tds_paise,
         })
@@ -411,4 +413,5 @@ def tds_payable_register(db: Session, entity_id: int, *, date_from: str | None =
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
         'rows': rows, 'by_section_paise': by_section,
         'total_tds_paise': sum(r['tds_paise'] for r in rows),
+        'suppliers_without_pan': sorted({r['supplier_name'] for r in rows if not r['pan']}),
     }

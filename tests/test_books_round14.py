@@ -159,3 +159,29 @@ def test_an_expense_from_another_state_uses_that_state_as_place_of_supply(admin)
     res = draft(admin, 'finance_expense', payload)
     assert res.status_code == 422 and 'Maharashtra (27)' in res.text, res.text
     assert draft(admin, 'finance_expense', {**payload, 'place_of_supply': '27'}).status_code == 200
+
+
+def test_tds_register_shows_each_suppliers_pan(admin):
+    """Form 26Q is filed against the supplier's PAN; the register left it out, so a missing PAN went unseen."""
+    from studioos.db import Party
+    entity_id, _, acc1, _, proj_id = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        withpan = Party(kind='vendor', name='Fictional Design Consultant', pan='ABCPD1234F')
+        nopan = Party(kind='vendor', name='Fictional Site Contractor')
+        tds = GLAccount(entity_id=entity_id, code='TDS_PAYABLE', name='TDS Payable', kind='liability',
+                        active=True, posting_allowed=True)
+        db.add_all([withpan, nopan, tds])
+        db.commit()
+        ids = (withpan.id, nopan.id)
+    for n, sid in enumerate(ids):
+        _approve(admin, write(admin, 'post', '/api/books/bills', {
+            'entity_id': entity_id, 'supplier_id': sid, 'invoice_number': f'FICT-R14-TDS{n}',
+            'bill_date': '2026-11-10', 'due_date': '2026-12-10', 'payment_terms_days': 30,
+            'lines': [{'account_id': acc1, 'project_id': proj_id, 'description': 'Fictional work', 'amount_paise': 100_000}],
+            'tds_section': '194C', 'tds_paise': 1_000, 'amount_paise': 99_000}))
+    reg = admin.get(f'/api/books/reports/tds-register?entity_id={entity_id}').json()
+    assert {r['supplier_name']: r['pan'] for r in reg['rows']} == {
+        'Fictional Design Consultant': 'ABCPD1234F', 'Fictional Site Contractor': ''}
+    assert reg['suppliers_without_pan'] == ['Fictional Site Contractor']
+    csv = admin.get(f'/api/books/reports/export.csv?kind=tds-register&entity_id={entity_id}').text
+    assert 'PAN' in csv.splitlines()[0] and 'ABCPD1234F' in csv
