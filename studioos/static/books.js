@@ -842,6 +842,18 @@ function bkPartyBillRow(b) {
   return `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span><div class="muted">${invoiceDate}${due}</div>${b.attachments?.length ? approvalFiles(b) : ''}</td><td class="num">${esc(bkRs(b.amount_paise))}</td><td class="num">${esc(bkRs(b.paid_paise))}</td><td class="num">${esc(bkRs(b.owed_paise))}</td><td class="num">${esc(bkDueText(b))}</td><td>${pdf}</td></tr>`;
 }
 
+/* One invoice on a client's contact page. A reversed invoice owes nothing, so without its mark it would read as paid. */
+function bkClientInvoiceRow(inv) {
+  const owed = Number(inv.owed_paise) || 0;
+  const status = inv.reversed ? pill('Reversed', 'gray')
+    : owed <= 0 ? pill('Paid', 'good')
+    : owed < Number(inv.total_paise) ? pill('Part-paid', 'warn') : pill('Unpaid', 'warn');
+  return `<tr><td><span class="code-mono">${esc(inv.invoice_number)}</span></td><td>${esc(inv.invoice_date)}</td><td>${esc(inv.due_date)}</td>` +
+    `<td class="num">${esc(bkRs(inv.total_paise))}</td><td class="num">${inv.reversed ? '-' : esc(bkRs(owed))}</td><td>${status}</td>` +
+    `<td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(inv.id)}" data-dp-title="${esc(inv.invoice_number)}">Details</button>` +
+    `<a class="btn btn-secondary btn-sm" href="/api/sales/invoices/${Number(inv.id)}/pdf" target="_blank" rel="noopener">PDF</a></div></td></tr>`;
+}
+
 function bkPartyView() {
   if (!state.bk.partyId) return head('Contact', 'Choose a contact.') + empty('☎', 'No contact chosen', 'Open one from Books or from search.');
   if (!state.bk.party || state.bk.party.party.id !== state.bk.partyId) {
@@ -887,10 +899,13 @@ function bkPartyView() {
     ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Client receivables &amp; invoices</div><div class="panel-sub">${esc(bkRs(cs?.receivable_paise || 0))} open receivable${cs?.unallocated_advance_paise ? ` · ${esc(bkRs(cs.unallocated_advance_paise))} unallocated retainers` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">` +
       `<div class="v-tiles section-gap"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.receivable_paise || 0))}</div><div class="v-tile-label">Open receivable</div></div>${cs?.unapplied_credit_paise ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs.unapplied_credit_paise))}</div><div class="v-tile-label">Credit notes not on an invoice</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs.balance_due_paise))}</div><div class="v-tile-label">Balance after credit notes</div></div>` : ''}<div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.unallocated_advance_paise || 0))}</div><div class="v-tile-label">Unallocated retainers</div></div></div>` +
       (cs?.invoices?.length
-        ? `<div class="w-sub">Invoices</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Due date</th><th class="num">Total</th><th class="num">Still owed</th></tr></thead><tbody>${cs.invoices.map(inv => `<tr><td><span class="code-mono">${esc(inv.invoice_number)}</span></td><td>${esc(inv.invoice_date)}</td><td>${esc(inv.due_date)}</td><td class="num">${esc(bkRs(inv.total_paise))}</td><td class="num">${esc(bkRs(inv.owed_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="w-sub">Invoices</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Due date</th><th class="num">Total</th><th class="num">Still owed</th><th>Status</th><th>Actions</th></tr></thead><tbody>${cs.invoices.map(bkClientInvoiceRow).join('')}</tbody></table></div>`
         : '<p class="muted">No client invoices yet.</p>') +
+      (cs?.payments?.length
+        ? `<div class="w-sub">Payments received</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>Invoice</th><th class="num">Amount</th><th class="num">TDS</th></tr></thead><tbody>${cs.payments.map(pay => `<tr><td>${esc(pay.reference || '-')}</td><td>${esc(pay.receipt_date)}</td><td><span class="code-mono">${esc(pay.invoice_number)}</span></td><td class="num">${esc(bkRs(pay.amount_paise))}</td><td class="num">${pay.tds_paise ? esc(bkRs(pay.tds_paise)) : '-'}</td></tr>`).join('')}</tbody></table></div>`
+        : '') +
       (cs?.credit_notes?.length
-        ? `<div class="w-sub">Credit notes not tied to an invoice</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th></tr></thead><tbody>${cs.credit_notes.map(cn => `<tr><td><span class="code-mono">${esc(cn.note_number)}</span></td><td>${esc(cn.note_date)}</td><td class="num">${esc(bkRs(cn.total_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="w-sub">Credit notes not tied to an invoice</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th><th>Actions</th></tr></thead><tbody>${cs.credit_notes.map(cn => `<tr><td><span class="code-mono">${esc(cn.note_number)}</span>${cn.reason ? `<div class="muted">${esc(cn.reason)}</div>` : ''}</td><td>${esc(cn.note_date)}</td><td class="num">${esc(bkRs(cn.total_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/sales/credit-notes/${Number(cn.id)}/pdf" target="_blank" rel="noopener">PDF</a></td></tr>`).join('')}</tbody></table></div>`
         : '') +
       (cs?.advances?.length
         ? `<div class="w-sub">Retainers</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th class="num">Available</th></tr></thead><tbody>${cs.advances.map(adv => `<tr><td>${esc(adv.reference)}</td><td>${esc(adv.receipt_date)}</td><td class="num">${esc(bkRs(adv.remaining_paise))}</td></tr>`).join('')}</tbody></table></div>`
