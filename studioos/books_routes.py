@@ -762,7 +762,12 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
                 ).order_by(GLAccount.code))]
     projects = [{'id': row.id, 'name': row.name, 'company_id': row.company_id}
                 for row in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name))]
-    return {'companies': companies, 'accounts': accounts, 'projects': projects, 'today': _today().isoformat()}
+    # A journal line can name the supplier or client it is about, as in Zoho's Contact column.
+    parties = [{'id': p.id, 'name': p.name, 'kind': p.kind}
+               for p in db.scalars(select(Party).where(Party.deleted_at.is_(None), Party.kind.in_(('vendor', *CLIENT_KINDS)))
+                                   .order_by(Party.name))]
+    return {'companies': companies, 'accounts': accounts, 'projects': projects, 'parties': parties,
+            'today': _today().isoformat()}
 
 
 @router.post('/transfers')

@@ -1031,7 +1031,8 @@ def _post(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
 
 def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
                 lines:list,ticket_id:int,policy_version:int,supplier_id:int | None=None,
-                entry_date:str | None=None,party_id:int | None=None):
+                entry_date:str | None=None,party_id:int | None=None,
+                line_parties:dict[int,int] | None=None):
     """v0.9.14: the same checks as _post for an entry with more than two lines (a purchase
     with CGST and SGST, an invoice with output GST). lines = [(account_id, side, paise, project_id)].
     Lines come from an approved posting recipe, never from model output; on PostgreSQL the
@@ -1058,7 +1059,10 @@ def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_i
                 policy_version=policy_version,ticket_id=ticket_id,entry_date=entry_date,status='posted')
     db.add(j);db.flush()
     eff_party = party_id if party_id is not None else supplier_id
-    db.add_all([GLLine(journal_id=j.id,account_id=a,side=s,amount_paise=n,project_id=p,supplier_id=supplier_id,party_id=eff_party) for a,s,n,p in lines])
+    # line_parties: a contact on one line only (a manual journal against a supplier's balance), by account.
+    per_line=line_parties or {}
+    db.add_all([GLLine(journal_id=j.id,account_id=a,side=s,amount_paise=n,project_id=p,
+                       supplier_id=per_line.get(a,supplier_id),party_id=per_line.get(a,eff_party)) for a,s,n,p in lines])
     db.flush()
     return j
 

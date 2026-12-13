@@ -14,6 +14,7 @@ from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTax
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
 from .deps import get_db
 from .project_links import CLIENT_KINDS
+from .settings_catalog import value as settings_value
 from .security import FINANCE_READ, FINANCE_WRITE, permit
 from .universal_engine import _today
 
@@ -125,6 +126,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
 
 
 def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
+    """The next free number, for example INV/2026-27/004. The prefix is set in Settings > All settings."""
     stem = f'{prefix}/{fy}/'
     seq = 1
     for num in existing:
@@ -224,9 +226,9 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     return {
         **base,
         'next_numbers': {
-            'quote': _next_doc_number('QT', fy, quote_nums),
-            'invoice': _next_doc_number('INV', fy, inv_nums),
-            'credit_note': _next_doc_number('CN', fy, cn_nums),
+            'quote': _next_doc_number(settings_value('doc_prefix_quote', db), fy, quote_nums),
+            'invoice': _next_doc_number(settings_value('doc_prefix_invoice', db), fy, inv_nums),
+            'credit_note': _next_doc_number(settings_value('doc_prefix_credit_note', db), fy, cn_nums),
         },
         'credit_notes': credit_notes,
         'pending_drafts': pending_drafts,
@@ -346,7 +348,7 @@ class InvoiceIn(BaseModel):
     invoice_number: str = Field(min_length=1, max_length=80)
     invoice_date: str = Field(min_length=10, max_length=10)
     due_date: str = Field(min_length=10, max_length=10)
-    place_of_supply: str = Field(default='Karnataka (29)', max_length=40)
+    place_of_supply: str = Field(default='', max_length=40)
     supply_type: str = Field(default='intra', max_length=10)
     ar_account_id: int
     cgst_account_id: int | None = None

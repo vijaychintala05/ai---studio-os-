@@ -352,10 +352,13 @@ function rpBodyHtml() {
   }
   if (state.rp.tab === 'cf') {
     const rows = (d.by_event || []).map(x => `<tr><td>${esc(rpEventLabel(x.event_type))}</td><td class="num">${esc(bkRs(x.net_paise))}</td></tr>`).join('');
+    // Money moved between the studio's own bank and cash accounts is not money in or out, so it is left out here.
     return `<div class="v-tiles">` +
+      `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.opening_cash_paise || 0))}</div><div class="v-tile-label">Cash at start</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.inflow_paise))}</div><div class="v-tile-label">Money In</div></div>` +
       `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.outflow_paise))}</div><div class="v-tile-label">Money Out</div></div>` +
-      `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.net_cash_change_paise))}</div><div class="v-tile-label">Net Cash Change</div></div></div>` +
+      `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.closing_cash_paise ?? d.net_cash_change_paise))}</div><div class="v-tile-label">Cash at end</div></div></div>` +
+      '<p class="muted">Transfers between your own bank and cash accounts, and entries undone within these dates, are not counted as money in or out.</p>' +
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th class="num">Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
   }
   const rows = (d.rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.budget_paise))}</td><td class="num">${esc(bkRs(x.actual_paise))}</td>` +

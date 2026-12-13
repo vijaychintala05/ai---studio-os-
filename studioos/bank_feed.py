@@ -31,6 +31,14 @@ def _parse_rupees_to_paise(raw: str) -> int:
     clean = re.sub(r'(?i)\b(?:rs\.?|inr)', '', str(raw or '').replace(',', '').replace('₹', '')).strip()
     if not clean or clean in ('-', '--'):
         return 0
+    # Indian statements often write the direction after the amount: "1,250.00 Cr" is money in, "500.00 Dr" money out.
+    marked = re.fullmatch(r'(?i)(.*?)\s*(?<![a-z])(cr|dr)\.?', clean)
+    if marked and marked.group(1):
+        body = marked.group(1).strip()
+        if body[:1] in '+-(':
+            raise ValueError(f'Invalid amount in CSV: {raw!r} (it has both a sign and Cr or Dr)')
+        paise = _parse_rupees_to_paise(body)
+        return -paise if marked.group(2).lower() == 'dr' else paise
     neg = clean.startswith('-') or (clean.startswith('(') and clean.endswith(')'))
     if clean[0] in '+-':
         clean = clean[1:].strip()
@@ -45,9 +53,12 @@ def _parse_rupees_to_paise(raw: str) -> int:
 
 def _parse_indian_date(raw: str, row_num: int) -> str:
     s = str(raw or '').strip()
+    # Some banks add the time of the transaction ("15/11/2026 10:30:00"); the day is what matters.
+    s = re.sub(r'(?i)[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*[ap]m)?$', '', s).strip()
     if len(s) == 10 and s[4] == '-' and s[7] == '-':
         return date.fromisoformat(s).isoformat()
-    for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%d/%m/%y', '%d-%m-%y', '%d-%b-%Y', '%d %b %Y', '%d-%b-%y', '%d %b %y', '%d/%b/%Y', '%Y/%m/%d'):
+    for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%d/%m/%y', '%d-%m-%y', '%d-%b-%Y', '%d %b %Y', '%d-%b-%y', '%d %b %y', '%d/%b/%Y', '%Y/%m/%d',
+                '%d.%m.%Y', '%d.%m.%y', '%d %B %Y', '%d-%B-%Y', '%d %B, %Y'):
         try:
             return datetime.strptime(s, fmt).date().isoformat()
         except ValueError:
@@ -57,11 +68,12 @@ def _parse_indian_date(raw: str, row_num: int) -> str:
 
 CSV_COLUMNS = {
     'date': ('date', 'booking_date', 'txn date', 'transaction date', 'value date', 'posting date'),
-    'reference': ('reference', 'statement_reference', 'utr', 'ref', 'narration', 'description', 'particulars', 'chq./ref.no.'),
+    'reference': ('reference', 'statement_reference', 'utr', 'ref', 'narration', 'description', 'particulars',
+                  'transaction remarks', 'remarks', 'chq./ref.no.'),
     'amount': ('signed_amount', 'amount'),
     'amount_paise': ('signed_amount_paise',),
-    'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'debit amount', 'dr'),
-    'credit': ('credit', 'deposit', 'deposit amt.', 'credit amount', 'cr'),
+    'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'withdrawal amount', 'withdrawals', 'debit amount', 'dr'),
+    'credit': ('credit', 'deposit', 'deposit amt.', 'deposit amount', 'deposits', 'credit amount', 'cr'),
 }
 
 
@@ -87,8 +99,16 @@ def _csv_rows(csv_text):
     return headers, rows[header_index + 1:], header_index + 2
 
 
+def _header_key(name):
+    """'Withdrawal Amount (INR )' and 'withdrawal amount' are the same column."""
+    key = re.sub(r'\(\s*(?:inr|rs\.?|₹)\s*\)', '', str(name).casefold())
+    return re.sub(r'\s+', ' ', key).strip()
+
+
 def _suggest_columns(headers):
-    by_name = {value.casefold(): value for value in headers}
+    by_name = {}
+    for value in headers:
+        by_name.setdefault(_header_key(value), value)
     result = {}
     for field, aliases in CSV_COLUMNS.items():
         if match := next((by_name[name] for name in aliases if name in by_name), None):

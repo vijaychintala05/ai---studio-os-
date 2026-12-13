@@ -276,6 +276,9 @@ def _metered_live_request(provider, model, body, call):
 
 def max_output_tokens():
     """One configured output ceiling for every provider (STUDIOOS_MAX_OUTPUT_TOKENS)."""
+    from .settings_catalog import saved_value
+    saved=saved_value('ai_max_output_tokens')
+    if saved is not None:return saved
     raw=os.environ.get('STUDIOOS_MAX_OUTPUT_TOKENS','1800').strip()
     try:value=int(raw)
     except ValueError:raise RuntimeError('STUDIOOS_MAX_OUTPUT_TOKENS must be a whole number') from None
@@ -624,7 +627,9 @@ def _provider_usage(provider, response):
 
 
 def _claude_system(model, prompt):
-    if os.getenv('STUDIOOS_CLAUDE_PROMPT_CACHE', '').casefold() != 'true':
+    from .settings_catalog import saved_value
+    cache_on = saved_value('ai_prompt_cache')
+    if not (cache_on if cache_on is not None else os.getenv('STUDIOOS_CLAUDE_PROMPT_CACHE', '').casefold() == 'true'):
         return prompt
     from .ai_usage import model_prices
 

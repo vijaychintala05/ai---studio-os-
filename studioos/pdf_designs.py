@@ -119,6 +119,12 @@ def _invoice_facts(d):
     return total, owed, status, rows
 
 
+def _total_in_words(total, look):
+    """'Total in words', as on Indian tax invoices: Indian Rupees One Lakh Eighteen Thousand Only."""
+    from .money_words import rupees_in_words
+    return [gap(8), Label('Total in words', look.text), gap(3), P(rupees_in_words(total), look, 'Helvetica-Bold', 9.5)]
+
+
 def _invoice_a(d, look, history):
     total, owed, status, lines = _invoice_facts(d)
     left = [BrandHeader(look, 'fill', width=CW - 232), gap(30), _title(look, 'Tax invoice'), gap(2),
@@ -142,6 +148,7 @@ def _invoice_a(d, look, history):
     tot += [(k, v) for k, v in _settled(history, total, owed)]
     tot.append(('Balance due', rs(owed), 'bar'))
     story += _beside(_payments_list(history, look, 235 if not _tall(history) else CW), [totals(tot, look, 250)], CW - 260, 260, _tall(history))
+    story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
     pay = [Rule(look.colour, 0.8, (3, 3)), Label('How to pay', look.text), gap(6),
@@ -175,6 +182,7 @@ def _invoice_b(d, look, history):
     tot += _settled(history, total, owed)
     tot.append(('Balance due', rs(owed), 'rule'))
     story += _beside(_payments_list(history, look, 235 if not _tall(history) else CW), [totals(tot, look, 250)], CW - 260, 260, _tall(history))
+    story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
     story += [gap(14), *_bank_line(look), _sign_off(look)]

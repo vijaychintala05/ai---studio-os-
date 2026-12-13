@@ -45,6 +45,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 SalesQuoteAcceptance.quote_id.in_(existing_ids)))
             if acc:
                 raise ValueError(f'Quote {qno} is already accepted and cannot be revised.')
+            # A revision stays with its client and project; the same number for someone else would be filed as a
+            # new version of their quote and replace it on the Quotes list.
+            first = db.get(SalesQuote, min(existing_ids))
+            if first.client_id != client.id:
+                raise ValueError(f'Quote number {qno} is already used for another client. Choose a new quote number.')
+            if proj_id is not None and first.project_id is not None and first.project_id != proj_id:
+                raise ValueError(f'Quote {qno} is for another project. Choose a new quote number for this project.')
         qdate = _iso(d.get('quote_date'), 'Quote date')
         valid_until = _iso(d.get('valid_until'), 'Valid until date')
         if valid_until < qdate:
@@ -111,6 +118,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         adate = _iso(d.get('accepted_date'), 'Accepted date')
         if adate < q.quote_date:
             raise ValueError(f'Accepted date cannot be earlier than the quote date ({q.quote_date}).')
+        from .chart_of_accounts import local_today
+        if adate > local_today().isoformat():
+            raise ValueError('Accepted date cannot be in the future. Record the acceptance on the day the client accepts.')
         return {'quote_id': q.id, 'accepted_date': adate, 'note': str(d.get('note') or '').strip()[:300]}
 
     raise ValueError(f'Unknown sales quote item type: {typ}')

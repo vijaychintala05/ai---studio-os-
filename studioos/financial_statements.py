@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 from collections import defaultdict
+from datetime import date, timedelta
 from io import StringIO
 
 from sqlalchemy import select
@@ -33,7 +34,7 @@ def _posted_lines(db: Session, entity_id: int, *, project_id: int | None = None,
     stmt = (
         select(GLAccount.id, GLAccount.code, GLAccount.name, GLAccount.kind,
                GLJournal.source_event, GLJournal.entry_date, GLJournal.posted_at,
-               GLLine.side, GLLine.amount_paise, GLLine.project_id)
+               GLLine.side, GLLine.amount_paise, GLLine.project_id, GLJournal.id.label('journal_id'))
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted')
@@ -189,24 +190,44 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
 
 def cash_flow_statement(db: Session, entity_id: int, *, date_from: str | None = None,
                         date_to: str | None = None) -> dict:
+    """Money in and out of the bank and cash accounts. Each entry counts once, by its net effect on them, so
+    money moved between the studio's own accounts is left out, as are an entry and its undo inside the period."""
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
-    rows = _posted_lines(db, entity_id, date_from=date_from, date_to=date_to)
+    from .db import FinanceReversal
+    cash_kinds = ('bank', 'cash')
+    net_by_journal: dict[int, int] = defaultdict(int)
+    event_of: dict[int, str] = {}
+    for r in _posted_lines(db, entity_id, date_from=date_from, date_to=date_to):
+        if (r.kind or '').lower() not in cash_kinds:
+            continue
+        net_by_journal[r.journal_id] += r.amount_paise if r.side == 'debit' else -r.amount_paise
+        event_of[r.journal_id] = r.source_event
+    for original, reversal in db.execute(select(FinanceReversal.original_journal_id, FinanceReversal.reversal_journal_id)):
+        if original in net_by_journal and reversal in net_by_journal:
+            net_by_journal.pop(original)
+            net_by_journal.pop(reversal)
     by_event = defaultdict(int)
     inflow = outflow = 0
-    for r in rows:
-        if (r.kind or '').lower() not in ('bank', 'cash'):
+    for jid, net in net_by_journal.items():
+        if not net:
             continue
-        if r.side == 'debit':
-            inflow += r.amount_paise
-            by_event[r.source_event] += r.amount_paise
+        if net > 0:
+            inflow += net
         else:
-            outflow += r.amount_paise
-            by_event[r.source_event] -= r.amount_paise
+            outflow -= net
+        by_event[event_of[jid]] += net
+    opening = 0
+    if date_from:
+        before = (date.fromisoformat(date_from) - timedelta(days=1)).isoformat()
+        opening = sum((r.amount_paise if r.side == 'debit' else -r.amount_paise)
+                      for r in _posted_lines(db, entity_id, date_to=before) if (r.kind or '').lower() in cash_kinds)
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
+        'opening_cash_paise': opening,
         'inflow_paise': inflow, 'outflow_paise': outflow,
         'net_cash_change_paise': inflow - outflow,
+        'closing_cash_paise': opening + inflow - outflow,
         'by_event': [{'event_type': k, 'net_paise': v} for k, v in sorted(by_event.items())],
     }
 
@@ -489,9 +510,11 @@ def report_to_csv(kind: str, data: dict) -> str:
         for row in data['by_event']:
             label = row['event_type'].replace('_', ' ').capitalize()
             w.writerow([label, rs(row['net_paise'])])
-        for label, key in (('Money In', 'inflow_paise'), ('Money Out', 'outflow_paise'),
-                           ('Net Cash Change', 'net_cash_change_paise')):
-            w.writerow([label, rs(data[key])])
+        for label, key in (('Cash at start', 'opening_cash_paise'), ('Money In', 'inflow_paise'),
+                           ('Money Out', 'outflow_paise'), ('Net Cash Change', 'net_cash_change_paise'),
+                           ('Cash at end', 'closing_cash_paise')):
+            if key in data:
+                w.writerow([label, rs(data[key])])
     elif kind in ('ar-ageing', 'ap-ageing'):
         from .ageing import AGEING_BUCKETS
         party, rows, name, total = (('Client', 'by_client', 'client_name', 'total_receivable_paise') if kind == 'ar-ageing'

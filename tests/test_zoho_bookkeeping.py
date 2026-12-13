@@ -307,7 +307,9 @@ def test_sales_credit_note_ar_ageing_gstr1_and_indian_bank_csv_brs(admin):
 
     g1 = admin.get(f'/api/books/reports/gstr1?entity_id={entity}').json()
     assert len(g1['b2b']) == 1 and len(g1['credit_notes']) == 1
-    assert g1['totals']['cgst_paise'] == 900_000
+    # The credit note's ₹1,800 of tax was posted to Output CGST, so GSTR-1's CGST total is lower by that much,
+    # matching the ledger and GSTR-3B (it used to stay at 900,000 and overstate the tax).
+    assert g1['totals']['cgst_paise'] == 720_000 and g1['totals']['sgst_paise'] == 900_000
 
     # Flexible Indian bank CSV parser (preface lines + DD/MM/YYYY + DD-MMM-YYYY)
     csv_sample = (

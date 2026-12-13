@@ -14,11 +14,17 @@ LIMIT_REPLY = 'I reached the lookup limit. Try asking about one project or using
 
 
 def enabled(provider, model):
-    return (provider == 'groq' and model in MODELS
-            and os.getenv('STUDIOOS_CHAT_TOOLS', 'true').strip().casefold() == 'true')
+    from .settings_catalog import saved_value
+    saved = saved_value('chat_tools')
+    on = saved if saved is not None else os.getenv('STUDIOOS_CHAT_TOOLS', 'true').strip().casefold() == 'true'
+    return provider == 'groq' and model in MODELS and on
 
 
 def _round_limit():
+    from .settings_catalog import saved_value
+    saved = saved_value('chat_max_tool_rounds')
+    if saved is not None:
+        return saved
     raw = os.getenv('STUDIOOS_MAX_TOOL_ROUNDS', '4').strip()
     if not re.fullmatch(r'[1-8]', raw):
         raise RuntimeError(f'The chat lookup limit must be a whole number from 1 to {MAX_ROUNDS}.')
