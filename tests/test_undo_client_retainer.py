@@ -108,7 +108,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const ctx = vm.createContext({assert, esc: t => String(t ?? ''), pill: t => t, state: {}, render() {}, refresh() {}, switchView() {},
+const ctx = vm.createContext({assert, URLSearchParams, esc: t => String(t ?? ''), pill: t => t, state: {}, render() {}, refresh() {}, switchView() {},
   document: {addEventListener() {}, querySelector() { return null; }}});
 vm.runInContext(fs.readFileSync(path.join(process.argv[2], 'sales.js'), 'utf8'), ctx);
 vm.runInContext(String.raw`

@@ -2,7 +2,6 @@
   "note": "Current write routes without a page caller. Audit gaps remain pending an owner decision. Remove an entry when the page calls its route or when the route is removed.",
   "routes": {
     "PATCH /api/costs/{cost_id}/recognize": "Retired tracker compatibility response. Use Books for supplier bills.",
-    "POST /api/books/bills/allocate": "No page control currently applies a supplier advance or credit to a direct bill.",
     "POST /api/costs": "Retired tracker compatibility response. Record new expenses in Books.",
     "POST /api/costs/{cost_id}/approve": "Retired tracker compatibility response. Review new expenses through Books change requests.",
     "POST /api/costs/{cost_id}/reject": "Retired tracker compatibility response. Review new expenses through Books change requests.",

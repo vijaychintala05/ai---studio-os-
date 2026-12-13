@@ -6,7 +6,7 @@
 Object.assign(state, {bk: {home: null, party: null, partyId: null, activePanel: null, billOpts: null, billPrefillVendor: null, dueData: null, dueCompanyId: null, dueFilterVendor: null, journalOpts: null}});
 
 const bkRs = p => inr(Number(p || 0) / 100);
-const BK_AGE = {not_due: 'Not due yet', current: '0 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
+const BK_AGE = {not_due: 'Not due yet', current: '1 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
 
 // Where an unpaid bill stands against its due date, in words.
 function bkDueText(b) {
@@ -683,16 +683,98 @@ function bkPaymentActions(x, role) {
 }
 
 // A reversal is a new, approved entry: the payment stays on record and the bill is owed again.
+/* Supplier advances and supplier credits are applied to a supplier's own bills (direct bills only: a bill from a
+   purchase order is paid against its order). Applying one is a draft: the bill's balance drops once it is approved. */
+function bkOpenDirectBills(d) {
+  return (d.bills || []).filter(b => b.direct_bill && b.id && Number(b.owed_paise) > 0);
+}
+
+function bkApplyButton(kind, id, ref, remaining, date) {
+  return `<button type="button" class="btn btn-secondary btn-sm" data-bk-apply-source data-kind="${esc(kind)}" data-id="${Number(id)}"` +
+    ` data-ref="${esc(ref || '')}" data-remaining="${Number(remaining) || 0}" data-date="${esc(date || '')}">Apply to a bill</button>`;
+}
+
+function bkApplyPanel(d) {
+  const src = state.bk.applySource;
+  if (!src) return '';
+  const bills = bkOpenDirectBills(d);
+  if (!bills.length) return '';
+  const noun = src.kind === 'vendor_credit' ? 'supplier credit' : 'advance';
+  const first = bills[0];
+  const amount = Math.min(Number(src.remaining) || 0, Number(first.owed_paise) || 0);
+  const floor = [src.date, first.bill_date].filter(Boolean).sort().pop() || '';
+  const day = [d.today, floor].filter(Boolean).sort().pop() || '';
+  const options = bills.map(b => `<option value="${Number(b.id)}" data-owed="${Number(b.owed_paise)}" data-date="${esc(b.bill_date || '')}">` +
+    `${esc(b.invoice_number)} · ${esc(bkRs(b.owed_paise))} owed</option>`).join('');
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Apply ${esc(noun)} ${esc(src.ref)} to a bill</div>` +
+    `<div class="panel-sub">${esc(bkRs(src.remaining))} available. The bill's balance drops once this is approved.</div></div>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-bk="apply-cancel">Close</button></div><div class="panel-body">` +
+    `<form id="bkApplySourceForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
+    `<label class="g-field"><span>Bill</span><select name="bill_id" class="form-input" required>${options}</select></label>` +
+    `<label class="g-field"><span>Amount (₹)</span><input name="amount" class="form-input" inputmode="decimal" required value="${(amount / 100).toFixed(2)}"></label>` +
+    `<label class="g-field"><span>Date applied</span><input type="date" name="allocation_date" class="form-input" required value="${esc(day)}" min="${esc(floor)}"></label>` +
+    `</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>` +
+    `<button type="button" class="btn btn-secondary" data-bk="apply-cancel">Cancel</button></div></form></div></section>`;
+}
+
+document.addEventListener('click', e => {
+  const open = e.target.closest('[data-bk-apply-source]');
+  const cancel = e.target.closest('[data-bk="apply-cancel"]');
+  if (!open && !cancel) return;
+  state.bk.applySource = open ? {kind: open.dataset.kind, id: Number(open.dataset.id), ref: open.dataset.ref || '',
+    remaining: Number(open.dataset.remaining) || 0, date: open.dataset.date || ''} : null;
+  render();
+});
+
+// Choosing another bill moves the amount and the earliest allowed date to fit that bill.
+document.addEventListener('change', e => {
+  const select = e.target.closest('#bkApplySourceForm select[name="bill_id"]');
+  if (!select) return;
+  const form = select.form, src = state.bk.applySource, opt = select.selectedOptions[0];
+  if (!src || !opt) return;
+  form.amount.value = (Math.min(src.remaining, Number(opt.dataset.owed) || 0) / 100).toFixed(2);
+  const floor = [src.date, opt.dataset.date].filter(Boolean).sort().pop() || '';
+  form.allocation_date.min = floor;
+  if (floor && form.allocation_date.value < floor) form.allocation_date.value = floor;
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('#bkApplySourceForm');
+  if (!form) return;
+  e.preventDefault();
+  const src = state.bk.applySource;
+  if (!src) return;
+  const amount = bkParsePaise(form.amount.value);
+  if (amount <= 0 || amount > src.remaining) { notify(`Enter an amount up to ${bkRs(src.remaining)}.`, true); return; }
+  const button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  form.dataset.requestKey = form.dataset.requestKey || formRequestKey();
+  try {
+    const res = await api('/api/books/bills/allocate', {method: 'POST', body: JSON.stringify({
+      bill_id: Number(form.bill_id.value), source_kind: src.kind, source_id: src.id, amount_paise: amount,
+      allocation_date: form.allocation_date.value, request_key: form.dataset.requestKey})});
+    state.bk.applySource = null;
+    notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Sent for approval (ticket #${res.ticket_id}).`);
+    render();
+    if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Applied credit ready');
+  } catch (err) {
+    notify(err.message, true);
+    if (button) button.disabled = false;
+  }
+});
+
 /* A supplier's advances that still have money to apply. An advance that was never applied can be undone from here;
    one that was applied is undone bill by bill first. */
 function bkSupplierAdvances(d) {
   const rows = d.unallocated_advances || [];
   if (!rows.length) return '';
   const canUndo = BK_WRITE_ROLES.includes(state.user?.role);
+  const canApply = bkOpenDirectBills(d).length > 0;
   return `<div class="w-sub">Unused advances</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>Paid by</th><th class="num">Available</th><th>Actions</th></tr></thead><tbody>` +
     rows.map(a => `<tr><td><span class="code-mono">${esc(a.reference)}</span></td><td>${esc(a.payment_date || '-')}</td><td>${a.kind === 'cash' ? 'Cash' : 'Bank'}</td>` +
-      `<td class="num">${esc(bkRs(a.remaining_paise))}</td><td>${canUndo && Number(a.remaining_paise) === Number(a.amount_paise)
-        ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-undo-advance data-id="${Number(a.id)}" data-kind="${a.kind === 'cash' ? 'cash' : 'bank'}" data-ref="${esc(a.reference)}">Undo</button>` : ''}</td></tr>`).join('') +
+      `<td class="num">${esc(bkRs(a.remaining_paise))}</td><td><div class="money-row-actions">${canUndo && canApply
+        ? bkApplyButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a.id, a.reference, a.remaining_paise, a.payment_date) : ''}${canUndo && Number(a.remaining_paise) === Number(a.amount_paise)
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-undo-advance data-id="${Number(a.id)}" data-kind="${a.kind === 'cash' ? 'cash' : 'bank'}" data-ref="${esc(a.reference)}">Undo</button>` : ''}</div></td></tr>`).join('') +
     '</tbody></table></div>';
 }
 
@@ -702,15 +784,17 @@ function bkSupplierCredits(d) {
   const rows = d.credits || [];
   if (!rows.length) return '';
   const canReverse = BK_WRITE_ROLES.includes(state.user?.role);
+  const canApply = canReverse && bkOpenDirectBills(d).length > 0;
   const status = c => c.reversed ? 'Reversed'
     : c.bill_number ? `Against bill ${esc(c.bill_number)}`
     : (c.applied_to || []).length ? `Used against bill ${esc(c.applied_to.join(', '))}`
     : 'Not used yet';
   return `<div class="w-sub">Supplier credits</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th><th class="num">Unused</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
     rows.map(c => `<tr><td><span class="code-mono">${esc(c.note_number)}</span>${c.reason ? `<div class="muted">${esc(c.reason)}</div>` : ''}</td><td>${esc(c.note_date || '-')}</td>` +
-      `<td class="num">${esc(bkRs(c.total_paise))}</td><td class="num">${esc(bkRs(c.unused_paise || 0))}</td><td>${status(c)}</td><td>${canReverse && c.can_reverse
+      `<td class="num">${esc(bkRs(c.total_paise))}</td><td class="num">${esc(bkRs(c.unused_paise || 0))}</td><td>${status(c)}</td><td><div class="money-row-actions">${canApply && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
+        ? bkApplyButton('vendor_credit', c.id, c.note_number, c.unused_paise, c.note_date) : ''}${canReverse && c.can_reverse
         ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-reverse-credit data-id="${Number(c.id)}" data-ref="${esc(c.note_number)}">Reverse</button>`
-        : (!c.reversed && c.blocked_reason ? `<span class="muted">${esc(c.blocked_reason)}</span>` : '')}</td></tr>`).join('') +
+        : (!c.reversed && c.blocked_reason ? `<span class="muted">${esc(c.blocked_reason)}</span>` : '')}</div></td></tr>`).join('') +
     '</tbody></table></div>';
 }
 
@@ -758,6 +842,18 @@ function bkPartyBillRow(b) {
   return `<tr><td><span class="code-mono">${esc(b.invoice_number)}</span><div class="muted">${invoiceDate}${due}</div>${b.attachments?.length ? approvalFiles(b) : ''}</td><td class="num">${esc(bkRs(b.amount_paise))}</td><td class="num">${esc(bkRs(b.paid_paise))}</td><td class="num">${esc(bkRs(b.owed_paise))}</td><td class="num">${esc(bkDueText(b))}</td><td>${pdf}</td></tr>`;
 }
 
+/* One invoice on a client's contact page. A reversed invoice owes nothing, so without its mark it would read as paid. */
+function bkClientInvoiceRow(inv) {
+  const owed = Number(inv.owed_paise) || 0;
+  const status = inv.reversed ? pill('Reversed', 'gray')
+    : owed <= 0 ? pill('Paid', 'good')
+    : owed < Number(inv.total_paise) ? pill('Part-paid', 'warn') : pill('Unpaid', 'warn');
+  return `<tr><td><span class="code-mono">${esc(inv.invoice_number)}</span></td><td>${esc(inv.invoice_date)}</td><td>${esc(inv.due_date)}</td>` +
+    `<td class="num">${esc(bkRs(inv.total_paise))}</td><td class="num">${inv.reversed ? '-' : esc(bkRs(owed))}</td><td>${status}</td>` +
+    `<td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(inv.id)}" data-dp-title="${esc(inv.invoice_number)}">Details</button>` +
+    `<a class="btn btn-secondary btn-sm" href="/api/sales/invoices/${Number(inv.id)}/pdf" target="_blank" rel="noopener">PDF</a></div></td></tr>`;
+}
+
 function bkPartyView() {
   if (!state.bk.partyId) return head('Contact', 'Choose a contact.') + empty('☎', 'No contact chosen', 'Open one from Books or from search.');
   if (!state.bk.party || state.bk.party.party.id !== state.bk.partyId) {
@@ -803,10 +899,13 @@ function bkPartyView() {
     ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Client receivables &amp; invoices</div><div class="panel-sub">${esc(bkRs(cs?.receivable_paise || 0))} open receivable${cs?.unallocated_advance_paise ? ` · ${esc(bkRs(cs.unallocated_advance_paise))} unallocated retainers` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">` +
       `<div class="v-tiles section-gap"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.receivable_paise || 0))}</div><div class="v-tile-label">Open receivable</div></div>${cs?.unapplied_credit_paise ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs.unapplied_credit_paise))}</div><div class="v-tile-label">Credit notes not on an invoice</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs.balance_due_paise))}</div><div class="v-tile-label">Balance after credit notes</div></div>` : ''}<div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.unallocated_advance_paise || 0))}</div><div class="v-tile-label">Unallocated retainers</div></div></div>` +
       (cs?.invoices?.length
-        ? `<div class="w-sub">Invoices</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Due date</th><th class="num">Total</th><th class="num">Still owed</th></tr></thead><tbody>${cs.invoices.map(inv => `<tr><td><span class="code-mono">${esc(inv.invoice_number)}</span></td><td>${esc(inv.invoice_date)}</td><td>${esc(inv.due_date)}</td><td class="num">${esc(bkRs(inv.total_paise))}</td><td class="num">${esc(bkRs(inv.owed_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="w-sub">Invoices</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Due date</th><th class="num">Total</th><th class="num">Still owed</th><th>Status</th><th>Actions</th></tr></thead><tbody>${cs.invoices.map(bkClientInvoiceRow).join('')}</tbody></table></div>`
         : '<p class="muted">No client invoices yet.</p>') +
+      (cs?.payments?.length
+        ? `<div class="w-sub">Payments received</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>Invoice</th><th class="num">Amount</th><th class="num">TDS</th></tr></thead><tbody>${cs.payments.map(pay => `<tr><td>${esc(pay.reference || '-')}</td><td>${esc(pay.receipt_date)}</td><td><span class="code-mono">${esc(pay.invoice_number)}</span></td><td class="num">${esc(bkRs(pay.amount_paise))}</td><td class="num">${pay.tds_paise ? esc(bkRs(pay.tds_paise)) : '-'}</td></tr>`).join('')}</tbody></table></div>`
+        : '') +
       (cs?.credit_notes?.length
-        ? `<div class="w-sub">Credit notes not tied to an invoice</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th></tr></thead><tbody>${cs.credit_notes.map(cn => `<tr><td><span class="code-mono">${esc(cn.note_number)}</span></td><td>${esc(cn.note_date)}</td><td class="num">${esc(bkRs(cn.total_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        ? `<div class="w-sub">Credit notes not tied to an invoice</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th><th>Actions</th></tr></thead><tbody>${cs.credit_notes.map(cn => `<tr><td><span class="code-mono">${esc(cn.note_number)}</span>${cn.reason ? `<div class="muted">${esc(cn.reason)}</div>` : ''}</td><td>${esc(cn.note_date)}</td><td class="num">${esc(bkRs(cn.total_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/sales/credit-notes/${Number(cn.id)}/pdf" target="_blank" rel="noopener">PDF</a></td></tr>`).join('')}</tbody></table></div>`
         : '') +
       (cs?.advances?.length
         ? `<div class="w-sub">Retainers</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th class="num">Available</th></tr></thead><tbody>${cs.advances.map(adv => `<tr><td>${esc(adv.reference)}</td><td>${esc(adv.receipt_date)}</td><td class="num">${esc(bkRs(adv.remaining_paise))}</td></tr>`).join('')}</tbody></table></div>`
@@ -818,6 +917,7 @@ function bkPartyView() {
       (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Due</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
       bkSupplierAdvances(d) +
       bkSupplierCredits(d) +
+      bkApplyPanel(d) +
       '</div></section>' +
       `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
     : '';
@@ -894,7 +994,7 @@ render = function () {
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'books'));
 };
 
-function openParty(id) { state.bk.partyId = Number(id); state.bk.party = null; state.bk.loading = null; state.bk.partyEdit = false; switchView('party'); }
+function openParty(id) { state.bk.partyId = Number(id); state.bk.party = null; state.bk.loading = null; state.bk.partyEdit = false; state.bk.applySource = null; switchView('party'); }
 
 async function openBooksDue() {
   const session = state.session;
