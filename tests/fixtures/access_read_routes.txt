@@ -277,3 +277,4 @@
 /cal/{token}.ics
 /health/ready
 /api/finance-ledger/watchlist
+/api/books/accounts/export.csv

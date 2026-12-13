@@ -17,6 +17,8 @@
   "GET /api/finance-ledger/watchlist": "The Home watch list card and the account page star get their screen in plan step 11; remove this line then.",
   "PUT /api/finance-ledger/account/{entity_id}/{account_id}/watch": "The Home watch list card and the account page star get their screen in plan step 11; remove this line then.",
   "POST /api/books/accounts/move-entries": "The Move entries and Merge screens come in plan step 11; remove this line then.",
-  "POST /api/books/accounts/merge": "The Move entries and Merge screens come in plan step 11; remove this line then."
+  "POST /api/books/accounts/merge": "The Move entries and Merge screens come in plan step 11; remove this line then.",
+  "POST /api/books/accounts/bulk": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then.",
+  "POST /api/books/accounts/bulk/preview": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then."
  }
 }

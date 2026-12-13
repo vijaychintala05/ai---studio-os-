@@ -30,7 +30,7 @@ from .operating_totals import company_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
-from .roles import CHART_EDIT_ROLES
+from .roles import CHART_EDIT_ROLES, MONEY_READ_ROLES
 from .security import FINANCE_WRITE, current_user, permit
 
 router = APIRouter(prefix='/api/books', tags=['Books'])
@@ -1744,6 +1744,104 @@ def merge_accounts_draft(v: MergeAccountsIn, user: User = Depends(permit(*CHART_
         return _manual_draft(db, user, 'finance_merge_accounts', payload, evidence='Merge accounts', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+class BulkAccountsIn(BaseModel):
+    entity_id: int
+    account_ids: list[int] = Field(min_length=1, max_length=200)
+    action: str = Field(max_length=20)
+    value: int | str | None = None
+
+
+class ImportAccountsIn(BaseModel):
+    entity_id: int
+    csv_text: str = Field(max_length=1_100_000)
+    columns: dict[str, str] | None = None
+    evidence_document_id: int | None = None
+
+
+def _multi_item_ticket(db, user, kind, payloads, note):
+    """One ticket holding one item for each payload; the first refused item cancels the whole draft."""
+    from .tickets import add_proposal, validate_item
+    sess = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
+    db.add(sess)
+    db.flush()
+    msg = ChatMessage(session_id=sess.id, user_id=user.id, speaker='user', content=note)
+    db.add(msg)
+    db.flush()
+    ticket = None
+    try:
+        for p in payloads:
+            ticket, item = add_proposal(db, sess, kind, p, msg.id, provider='form')
+            validate_item(db, item)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return ticket
+
+
+@router.post('/accounts/bulk/preview')
+def bulk_accounts_preview(v: BulkAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .chart_bulk import bulk_preview
+    try:
+        return bulk_preview(db, v.entity_id, v.account_ids, v.action, v.value, actor=user)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/accounts/bulk')
+def bulk_accounts_draft(v: BulkAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """One ticket with one item per account. If any account is refused, nothing is drafted."""
+    from .chart_bulk import bulk_preview, bulk_payloads
+    try:
+        preview = bulk_preview(db, v.entity_id, v.account_ids, v.action, v.value, actor=user)
+        if preview['cannot_change']:
+            first = next(r for r in preview['accounts'] if not r['ok'])
+            raise ValueError(f'{preview["cannot_change"]} of {len(v.account_ids)} accounts cannot be changed. For example "{first["name"]}": {first["reason"]}')
+        payloads = bulk_payloads(v.entity_id, v.account_ids, v.action, v.value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    ticket = _multi_item_ticket(db, user, 'finance_update_account', payloads, f'Bulk change of {len(payloads)} accounts: {v.action}')
+    return {'ticket_id': ticket.id, 'changed_count': len(payloads), 'status': ticket.status}
+
+
+@router.get('/accounts/export.csv')
+def export_accounts_csv(entity_id: int, view: str = 'all', user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
+    from fastapi.responses import Response
+    from .chart_bulk import export_csv
+    try:
+        text = export_csv(db, entity_id, view, amounts=user.role in AMOUNT_ROLES)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return Response(text, media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="chart-of-accounts.csv"'})
+
+
+@router.post('/accounts/import/preview')
+def import_accounts_preview(v: ImportAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .chart_bulk import import_preview
+    try:
+        out = import_preview(db, v.entity_id, v.csv_text, v.columns, actor=user)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    out.pop('payloads')
+    return out
+
+
+@router.post('/accounts/import/draft')
+def import_accounts_draft(v: ImportAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """One ticket for every new account in the file. Import never creates a balance or a journal."""
+    from .chart_bulk import import_preview
+    try:
+        out = import_preview(db, v.entity_id, v.csv_text, v.columns, actor=user)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if out['counts']['error']:
+        raise HTTPException(422, f'{out["counts"]["error"]} rows have a problem. Fix them or remove them from the file first.')
+    if not out['payloads']:
+        raise HTTPException(422, 'There is nothing new in this file')
+    ticket = _multi_item_ticket(db, user, 'finance_open_account', out['payloads'], f'Import of {len(out["payloads"])} accounts')
+    return {'ticket_id': ticket.id, 'new_count': len(out['payloads']), 'skipped_count': out['counts']['same name'], 'status': ticket.status}
 
 
 class ZohoPartyIn(BaseModel):
