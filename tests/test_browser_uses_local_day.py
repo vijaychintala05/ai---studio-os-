@@ -54,12 +54,14 @@ def test_the_overdue_filter_counts_from_the_users_own_day():
 
 
 def test_no_screen_builds_today_or_this_month_from_the_utc_day():
-    """A date box or a "today" built with toISOString() starts on the UTC day. Use localTodayIso() or localMonthIso()."""
+    """A date box or a "today" built with toISOString() starts on the UTC day. Use localTodayIso() or localMonthIso(),
+    with the UTC day only as a fallback for a script that runs without app.js."""
     bad = re.compile(r"new Date\(\)\.toISOString\(\)\.slice\(0, ?(7|10)\)")
     found = []
     for path in sorted(STATIC.glob('*.js')):
         for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
-            for m in bad.finditer(line):
+            if 'typeof localTodayIso' in line or 'typeof localMonthIso' in line:
+                continue   # a fallback for a script run without app.js, which uses the local helper first
+            if bad.search(line):
                 found.append(f'{path.name}:{n}')
-    # monthend.js keeps one only as a fallback for when app.js has not loaded.
-    assert found == ['monthend.js:5'], found
+    assert found == [], found
