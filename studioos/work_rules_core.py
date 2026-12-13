@@ -76,24 +76,28 @@ def validate_new_link(active_links, predecessor, successor, kind, *, max_links=M
             raise ValueError('That link would make a loop: the later task already leads back to the earlier one')
 
 
+# A deleted earlier task no longer holds anything up: its links stay (so a restore brings them back), but nobody can finish it.
+NOT_WAITING = tuple(CLOSED_TASK_STATUSES) + ('deleted',)
+
+
 def blocking_open_predecessors(task_id, active_links, status_of):
     """Hard predecessors of task_id that are not yet closed. status_of: {task_id: status}."""
     return sorted(link['predecessor_id'] for link in active_links
                   if link['successor_id'] == task_id and link['kind'] == 'hard'
-                  and status_of.get(link['predecessor_id'], 'open') not in CLOSED_TASK_STATUSES)
+                  and status_of.get(link['predecessor_id'], 'open') not in NOT_WAITING)
 
 
 def warning_open_predecessors(task_id, active_links, status_of):
     return sorted(link['predecessor_id'] for link in active_links
                   if link['successor_id'] == task_id and link['kind'] == 'soft'
-                  and status_of.get(link['predecessor_id'], 'open') not in CLOSED_TASK_STATUSES)
+                  and status_of.get(link['predecessor_id'], 'open') not in NOT_WAITING)
 
 
-def check_can_close(task_id, active_links, status_of):
+def check_can_close(task_id, active_links, status_of, titles=None):
     open_ids = blocking_open_predecessors(task_id, active_links, status_of)
     if open_ids:
-        raise ValueError('Task cannot be closed while these earlier tasks it depends on are still open: '
-                         + ', '.join(f'#{i}' for i in open_ids))
+        names = [f'"{(titles or {}).get(i)}"' if (titles or {}).get(i) else f'task {i}' for i in open_ids]
+        raise ValueError('This task cannot be closed while earlier tasks it depends on are still open: ' + ', '.join(names))
 
 
 def check_can_start(task_id, start_date, active_links, due_of, status_of):
@@ -105,7 +109,7 @@ def check_can_start(task_id, start_date, active_links, due_of, status_of):
     for link in active_links:
         if link['successor_id'] != task_id or link['kind'] != 'hard':
             continue
-        if status_of.get(link['predecessor_id'], 'open') in CLOSED_TASK_STATUSES:
+        if status_of.get(link['predecessor_id'], 'open') in NOT_WAITING:
             continue
         due = due_of.get(link['predecessor_id'], '')
         if due:
@@ -113,8 +117,8 @@ def check_can_start(task_id, start_date, active_links, due_of, status_of):
             latest = d if latest is None or d > latest else latest
     if latest is not None and start < latest:
         shift = (latest - start).days + 1
-        raise ValueError(f'This task cannot start before the earlier task it depends on is due ({latest.isoformat()}); '
-                         f'move the start by {shift} day(s)')
+        raise ValueError(f'This task cannot start before the earlier task it depends on is due ({latest.day} {latest.strftime("%b %Y")}). '
+                         f"Move the start by {shift} day{'s' if shift != 1 else ''}.")
     return 0
 
 

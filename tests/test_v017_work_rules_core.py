@@ -41,7 +41,7 @@ def test_hard_blocks_close_soft_only_warns():
     status = {1: 'open', 2: 'open', 3: 'open'}
     assert c.blocking_open_predecessors(3, links, status) == [1]
     assert c.warning_open_predecessors(3, links, status) == [2]
-    with pytest.raises(ValueError, match='#1'):
+    with pytest.raises(ValueError, match='still open: task 1'):
         c.check_can_close(3, links, status)
     status[1] = 'done'
     c.check_can_close(3, links, status)

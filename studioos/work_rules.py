@@ -111,7 +111,8 @@ def check_task_update(db, data):
     ids = {data['id']} | {l['predecessor_id'] for l in links} | {l['successor_id'] for l in links}
     status, due = _status_due_maps(db, ids)
     if new_status in core.CLOSED_TASK_STATUSES:
-        core.check_can_close(data['id'], links, status)
+        titles = {t.id: t.title for t in db.scalars(select(Task).where(Task.id.in_(list(ids))))}
+        core.check_can_close(data['id'], links, status, titles)
     if 'due_date' in data and data.get('due_date'):
         s = db.get(TaskStructure, data['id'])
         if s and s.start_date and s.start_date > data['due_date']:
