@@ -73,7 +73,7 @@ def _js(name):
 
 @needs_node
 def test_books_lists_journals_and_transfers_with_reverse_buttons():
-    script = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; "
+    script = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; const bkDay = d => String(d ?? ''); "
               "const BK_WRITE_ROLES = ['admin']; const state = {user: {role: 'admin'}};\n") + _js('bkJournalsTransfersHtml') + r"""
 const html = bkJournalsTransfersHtml({
   manual_journals: [{id: 4, company: 'Fictional A', entry_date: '2026-11-16', reference: 'FICT-MJ-1', narration: 'Adj', total_paise: 40000, reversed: false, can_reverse: true},

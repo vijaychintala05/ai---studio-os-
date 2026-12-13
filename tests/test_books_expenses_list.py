@@ -60,7 +60,7 @@ def _js(name):
 
 @needs_node
 def test_expenses_screen_offers_reverse_and_change_amount():
-    script = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; "
+    script = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; const bkDay = d => String(d ?? ''); "
               "const BK_WRITE_ROLES = ['admin']; const state = {user: {role: 'admin'}};\n") + _js('bkExpensesHtml') + r"""
 const rows = [{id: 3, date: '2026-08-31', company: 'Fictional A', vendor: 'Fictional Paints', note: 'Primer', project: 'Fictional Villa',
                paid_through: '1001 Cash', amount_paise: 12345, can_reverse: true, blocked_reason: ''},

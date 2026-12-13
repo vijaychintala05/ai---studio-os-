@@ -815,15 +815,25 @@ def bank_book(bank_id:int,user:User=Depends(current_user),db:Session=Depends(_db
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     bank=db.get(RegisteredBank,bank_id)
     if not bank:raise HTTPException(404,'Bank not found')
+    # A match that was later un-matched no longer counts as matched.
+    from .bank_feed import entry_kind_label
+    from .db import FinanceBankUnreconcile
+    from .financial_statements import _effective_date
+    undone = select(FinanceBankUnreconcile.reconciliation_id)
+    matched = set(db.scalars(select(FinanceBankReconciliation.journal_id)
+                             .where(FinanceBankReconciliation.id.not_in(undone))).all())
     lines = db.execute(
-        select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, FinanceBankReconciliation.id.label('match_id'))
-        .outerjoin(FinanceBankReconciliation, FinanceBankReconciliation.journal_id == GLLine.journal_id)
+        select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
+               GLJournal.source_event)
+        .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLLine.account_id == bank.gl_account_id)
         .order_by(GLLine.journal_id, GLLine.id)
     ).all()
     return {'bank':bank.display_name,'currency':'INR',
             'movements':[{'journal_id':line.journal_id,'side':line.side,'amount_paise':line.amount_paise,
-                          'bank_reconciled':line.match_id is not None} for line in lines],
+                          'date':_effective_date(line.entry_date, line.posted_at) or None,
+                          'what':entry_kind_label(line.source_event),
+                          'bank_reconciled':line.journal_id in matched} for line in lines],
             'book_net_paise':sum(line.amount_paise if line.side=='debit' else -line.amount_paise for line in lines),
             'note':'Bank reconciliation requires an independent statement line and a separately approved exact bank-GL match; book entry alone is not bank evidence'}
 

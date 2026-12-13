@@ -1,4 +1,5 @@
 'use strict';
+const rpDay = typeof dayText === 'function' ? dayText : day => String(day ?? '');   // dates as people read them (app.js)
 /* StudioOS M3 Financial Reports (Profit & Loss, Balance Sheet, Cash Flow, Budget vs. Actual)
    and Tax Helper, Recurring Templates (draft-only), and Account Budgets screens.
    Strict CSP: zero inline styles or handlers. Owner & accounts only. */
@@ -364,7 +365,7 @@ function rpBodyHtml() {
       (d.gst_paid_paise ? `<p class="muted">GST paid or set off by journal in these dates: ${esc(bkRs(d.gst_paid_paise))}. It is a payment of tax already counted, so it is not in the figures above.</p>` : '');
   }
   if (state.rp.tab === 'tds') {
-    const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
+    const rows = (d.rows || []).map(x => `<tr><td>${esc(rpDay(x.bill_date))}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
     const noPan = d.suppliers_without_pan || [];
     return `<div class="money-summary-bar"><span>Total TDS Payable: <strong>${esc(bkRs(d.total_tds_paise || 0))}</strong></span></div>` +
       (noPan.length ? `<p class="muted">Add the PAN for ${esc(noPan.join(', '))}. The TDS return (Form 26Q) needs each supplier's PAN to credit the TDS to them.</p>` : '') +
@@ -447,8 +448,8 @@ function rpTaxToolsView() {
       `</div><p class="muted">${esc(tp.place_of_supply.rule)}${tp.itc ? ' · ' + esc(tp.itc.reason) : ''}</p></div>`
     : '';
 
-  const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(r.next_run_date)}</td>` +
-    `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(r.next_run_date)}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
+  const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(rpDay(r.next_run_date))}</td>` +
+    `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(rpDay(r.next_run_date))}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
   return head('Tax & Recurring', 'GST & TDS preview calculator, company tax settings, draft-only recurring entries, and monthly account budgets.') +
@@ -790,7 +791,7 @@ document.addEventListener('submit', async e => {
         }),
       });
       ts.dataset.requestKey = formRequestKey();
-      notify(`Tax settings draft #${res.ticket_id} sent for approval.`);
+      notify('Tax settings sent for approval. They are not saved yet. Find them in Inbox → Waiting.');
     } catch (err) {
       notify(err.message, true);
     } finally {
@@ -815,7 +816,7 @@ document.addEventListener('submit', async e => {
         }),
       });
       bf.dataset.requestKey = formRequestKey();
-      notify(`Monthly budget draft #${res.ticket_id} sent for approval.`);
+      notify('Monthly budget sent for approval. It is not saved yet. Find it in Inbox → Waiting.');
     } catch (err) {
       notify(err.message, true);
     } finally {

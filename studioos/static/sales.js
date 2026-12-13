@@ -1,4 +1,5 @@
 'use strict';
+const salesDay = typeof dayText === 'function' ? dayText : day => String(day ?? '');   // dates as people read them (app.js)
 
 const SALES_VIEWS = {sales: 'Sales', receipts: 'Receipts & retainers'};
 const SALES_STATES = {
@@ -103,7 +104,7 @@ function salesAccountHtml(book, account) {
   const start = book.stmtFrom ? `Opening balance on ${esc(book.stmtFrom)}` : 'Opening balance';
   const end = book.stmtTo ? `Closing balance on ${esc(book.stmtTo)}` : 'Closing balance';
   const rows = [`<tr><th scope="row" colspan="5">${start}</th><td class="num">${esc(salesMoney(account.opening_balance_paise))}</td></tr>`,
-    ...account.activity.map(row => `<tr><td>${esc(row.date)}</td><th scope="row">${esc(label[row.kind] || row.kind)} ${esc(row.reference || '')}</th>
+    ...account.activity.map(row => `<tr><td>${esc(salesDay(row.date))}</td><th scope="row">${esc(label[row.kind] || row.kind)} ${esc(row.reference || '')}</th>
       <td>${esc(row.detail || '')}</td><td class="num">${money(row.charge_paise)}</td><td class="num">${money(row.credit_paise)}</td>
       <td class="num">${esc(salesMoney(row.balance_paise))}</td></tr>`),
     `<tr><th scope="row" colspan="5">${end}</th><td class="num"><strong>${esc(salesMoney(account.closing_balance_paise))}</strong></td></tr>`];
@@ -208,7 +209,7 @@ function salesRegisterTableHtml(book) {
       if (!q) return true;
       return String(n.note_number || '').toLowerCase().includes(q) || String(n.client_name || '').toLowerCase().includes(q) || String(n.invoice_number || '').toLowerCase().includes(q);
     }).map(n => `<tr><th scope="row">${esc(n.note_number)}</th>
-      <td>${esc(n.client_name)}</td><td>${esc(n.invoice_number || '—')}</td><td>${esc(n.note_date)}</td>
+      <td>${esc(n.client_name)}</td><td>${esc(n.invoice_number || '—')}</td><td>${esc(salesDay(n.note_date))}</td>
       <td class="num">${esc(salesMoney(n.total_paise))}</td>
       <td>${n.reversed ? pill('Reversed', '') : pill('Posted', 'success')}</td>
       <td><div class="money-row-actions"><a href="/api/sales/credit-notes/${Number(n.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a>` +
@@ -228,7 +229,7 @@ function salesRegisterTableHtml(book) {
   }).map(invoice => {
     const st = salesInvoiceStatus(invoice, today);
     return `<tr><th scope="row">${esc(invoice.invoice_number)}</th>
-      <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
+      <td>${esc(invoice.client_name)}</td><td>${esc(salesDay(invoice.invoice_date))}</td><td>${esc(salesDay(invoice.due_date))}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
       <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button>${salesInvoiceIsUnpaid(invoice) ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="pay-invoice" data-id="${Number(invoice.id)}">Record payment</button>` : ''}<a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
@@ -289,7 +290,7 @@ function salesStatement(book) {
   const unused = row => Number(row.remaining_paise ?? row.total_paise);
   // A credit note not tied to an invoice can be applied to one later or paid back to the client (Zoho's Apply to invoices and Refund).
   const creditNotes = (statement.credit_notes || []).filter(row => inRange(row.note_date)).map(row => `<tr><th scope="row">${esc(row.note_number)}</th>
-    <td>${esc(row.note_date)}</td><td>${esc(row.reason || '')}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
+    <td>${esc(salesDay(row.note_date))}</td><td>${esc(row.reason || '')}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
     <td class="num">${esc(salesMoney(unused(row)))}</td>
     <td>${[canApplyCredit && unused(row) > 0 ? salesButton('apply-credit', 'Apply to invoice', row.id) : '',
       unused(row) > 0 ? salesButton('refund-credit', 'Refund', row.id) : ''].filter(Boolean).join(' ')}</td></tr>`);
@@ -297,18 +298,18 @@ function salesStatement(book) {
     ? `Retainer ${(statement.advances.find(a => a.id === row.source_id) || {}).reference || ''}`
     : `Credit note ${((statement.credit_notes || []).find(c => c.id === row.source_id) || {}).note_number || ''}`;
   const refunds = (statement.refunds || []).filter(row => inRange(row.refund_date)).map(row => `<tr><th scope="row">${esc(row.reference)}</th>
-    <td>${esc(row.refund_date)}</td><td>${esc(refundSource(row).trim())}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
+    <td>${esc(salesDay(row.refund_date))}</td><td>${esc(refundSource(row).trim())}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
     <td>${salesButton('undo-refund', 'Undo', row.id)}</td></tr>`);
   // A reversed invoice stays on the list, marked, so it is not mistaken for one the client paid.
   const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</th>
-    <td>${esc(row.invoice_date)}</td><td>${esc(row.due_date)}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
+    <td>${esc(salesDay(row.invoice_date))}</td><td>${esc(salesDay(row.due_date))}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
     <td class="num">${row.reversed ? 'Not owed' : esc(salesMoney(row.owed_paise))}</td></tr>`);
   const payments = (statement.payments || []).filter(row => inRange(row.receipt_date)).map(row => `<tr><th scope="row">${esc(row.reference)}</th>
-    <td>${esc(row.receipt_date)}</td><td>${esc(row.invoice_number)}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
+    <td>${esc(salesDay(row.receipt_date))}</td><td>${esc(row.invoice_number)}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
     <td class="num">${row.tds_paise ? esc(salesMoney(row.tds_paise)) : '-'}</td>
     <td><a class="btn btn-secondary btn-sm" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a></td></tr>`);
   const canApply = statement.invoices.some(row => row.owed_paise > 0);
-  const advances = filteredAdvances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
+  const advances = filteredAdvances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(salesDay(row.receipt_date))}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
     <td>${[canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : '',
       row.remaining_paise > 0 ? salesButton('refund-retainer', 'Refund', row.id) : '',
@@ -337,7 +338,7 @@ function salesReceivedList(book) {
     const pdf = row.kind === 'payment'
       ? `<a class="btn btn-secondary" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a>` : '';
     const find = [row.client_name, row.reference, what, row.date].join(' ').toLowerCase();
-    return `<tr data-sales-received-row data-find="${esc(find)}"><td>${esc(row.date)}</td>
+    return `<tr data-sales-received-row data-find="${esc(find)}"><td>${esc(salesDay(row.date))}</td>
       <th scope="row"><button type="button" class="link-btn" data-sales-action="statement-for" data-id="${Number(row.client_id)}">${esc(row.client_name)}</button></th>
       <td>${esc(what)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</td><td>${esc(row.reference)}</td>
       <td class="num">${esc(salesMoney(row.amount_paise))}${tds}</td><td>${pdf}</td></tr>`;
@@ -415,6 +416,7 @@ const SALES_FORM_TITLES = {
   'undo-retainer': 'Undo client retainer', 'refund-retainer': 'Refund retainer to client',
   'refund-credit': 'Refund credit note to client', 'apply-credit': 'Apply credit note to an invoice', 'undo-refund': 'Undo client refund',
 };
+const SALES_SENT = 'sent for approval. It is not saved yet. Find it in Inbox → Waiting.';
 const SALES_MESSAGES = {
   quote: 'Quote', revise: 'Quote revision', accept: 'Quote acceptance', invoice: 'Invoice',
   credit: 'Credit note', receipt: 'Payment', advance: 'Retainer', apply: 'Retainer allocation', 'undo-retainer': 'Retainer undo',
@@ -520,12 +522,12 @@ function salesForm(book) {
       salesInput('date', 'Apply on', today, 'date', ` required min="${esc(note.note_date || '')}" max="${esc(today || '')}"`);
   } else if (type === 'undo-refund') {
     const refund = (statement.refunds || []).find(row => row.id === id);
-    fields = `<p>Undo refund <strong>${esc(refund.reference)}</strong> of ${esc(salesMoney(refund.amount_paise))} paid on ${esc(refund.refund_date)}. ` +
+    fields = `<p>Undo refund <strong>${esc(refund.reference)}</strong> of ${esc(salesMoney(refund.amount_paise))} paid on ${esc(salesDay(refund.refund_date))}. ` +
       'Once approved, the money is back on the client\'s unused retainer or credit note. Nothing is deleted; a reversing entry is added.</p>' +
       salesInput('reason', 'Reason', '', 'text', ' required minlength="5" maxlength="300"');
   } else if (type === 'undo-retainer') {
     const advance = statement.advances.find(row => row.id === id);
-    fields = `<p>Undo retainer <strong>${esc(advance.reference)}</strong> of ${esc(salesMoney(advance.amount_paise))} received on ${esc(advance.receipt_date)}. ` +
+    fields = `<p>Undo retainer <strong>${esc(advance.reference)}</strong> of ${esc(salesMoney(advance.amount_paise))} received on ${esc(salesDay(advance.receipt_date))}. ` +
       'Once approved, it comes off the bank and off the client\'s unused retainers. Nothing is deleted; a reversing entry is added.</p>' +
       salesInput('reason', 'Reason', '', 'text', ' required minlength="5" maxlength="300"');
   } else {
@@ -937,7 +939,7 @@ async function salesLoadBillable(form, book) {
     book.billable = result.expenses;
     box.innerHTML = result.expenses.length ? `<fieldset class="sales-billable"><legend>Billable expenses for this client</legend>
       <p class="muted">Tick an expense to add it to this invoice with its mark-up. Each one can be billed once.</p>
-      ${result.expenses.map(e => `<label class="checkbox-row"><input type="checkbox" name="bill_expense" value="${Number(e.id)}"> <span>${esc(e.date)} · ${esc(e.description)}${e.vendor ? ' · ' + esc(e.vendor) : ''}${e.project ? ' · ' + esc(e.project) : ''} · <strong>${esc(salesMoney(e.billable_paise))}</strong>${e.markup_bps ? ` (cost plus ${e.markup_bps / 100}% mark-up)` : ''}</span></label>`).join('')}
+      ${result.expenses.map(e => `<label class="checkbox-row"><input type="checkbox" name="bill_expense" value="${Number(e.id)}"> <span>${esc(salesDay(e.date))} · ${esc(e.description)}${e.vendor ? ' · ' + esc(e.vendor) : ''}${e.project ? ' · ' + esc(e.project) : ''} · <strong>${esc(salesMoney(e.billable_paise))}</strong>${e.markup_bps ? ` (cost plus ${e.markup_bps / 100}% mark-up)` : ''}</span></label>`).join('')}
       </fieldset>` : '';
   } catch (error) {
     if (form.isConnected) {
@@ -1018,7 +1020,7 @@ async function salesReverseCreditNote(button) {
       kind: 'sales_reverse_credit_note', evidence: 'Reverse credit note from the Credit notes tab',
       data: {credit_note_id: Number(button.dataset.salesReverseCredit), reason: reason.trim()},
     })});
-    notify(`Credit note reversal #${res.ticket_id} sent for approval.`);
+    notify(`Credit note reversal ${SALES_SENT}`);
     if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Credit note reversal ready');
     Object.assign(salesBook(), {loaded: false, request: null});
     refresh();
@@ -1295,7 +1297,7 @@ document.addEventListener('submit', async event => {
     if (!active()) return;
     book.form = null;
     book.loaded = false;
-    notify(`${SALES_MESSAGES[form.dataset.salesForm]} draft #${result.ticket_id} sent for approval.`);
+    notify(`${SALES_MESSAGES[form.dataset.salesForm]} ${SALES_SENT}`);
     render();
     refresh();
     // The person who may approve it can do so right here, so an accepted quote can become an invoice without a trip to the Inbox.
