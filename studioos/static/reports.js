@@ -362,7 +362,7 @@ function rpBodyHtml() {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th class="num">Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
   }
   const rows = (d.rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.budget_paise))}</td><td class="num">${esc(bkRs(x.actual_paise))}</td>` +
-    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td>` +
+    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${pill(x.status || (x.over_budget ? 'Over budget' : 'On track'), x.over_budget ? 'critical' : x.status === 'Below target' ? 'warn' : 'good')}</td>` +
     // v88: take a month's budget off (Zoho lets you delete one); it only drafts an approval request.
     `<td><button type="button" class="btn btn-secondary btn-sm" data-rp-clear-budget="${Number(x.account_id)}" data-rp-budget-month="${esc(d.year_month || '')}" data-rp-budget-name="${esc(x.name)}">Remove</button></td></tr>`).join('');
   return rows
@@ -428,7 +428,7 @@ function rpTaxToolsView() {
     : '';
 
   const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(r.next_run_date)}</td>` +
-    `<td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>` +
+    `<td><div class="money-row-actions">${r.due === false ? `<span class="muted">Due on ${esc(r.next_run_date)}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}` +
     `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
   return head('Tax & Recurring', 'GST & TDS preview calculator, company tax settings, draft-only recurring entries, and monthly account budgets.') +
@@ -632,6 +632,8 @@ document.addEventListener('click', async e => {
     try {
       const res = await api(`/api/books/recurring/${Number(genRec.dataset.id)}/generate-draft`, {method: 'POST', body: '{}'});
       notify(`Draft change request #${res.ticket_id} generated and sent to Inbox for approval.`);
+      const rec = await api('/api/books/recurring').catch(() => null);   // the template moves on to its next period
+      if (rec) { state.rp.recurring = rec.entries || []; render(); }
     } catch (err) {
       notify(err.message, true);
     } finally {

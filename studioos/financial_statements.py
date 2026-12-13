@@ -561,7 +561,7 @@ def report_to_csv(kind: str, data: dict) -> str:
         w.writerow(['Code', 'Account', 'Budget (INR)', 'Actual (INR)', 'Variance (INR)', 'Status'])
         for row in data['rows']:
             w.writerow([row['code'], row['name'], rs(row['budget_paise']), rs(row['actual_paise']),
-                        rs(row['variance_paise']), 'Over budget' if row['over_budget'] else 'On track'])
+                        rs(row['variance_paise']), row['status']])
     else:
         raise ValueError(f'Unsupported CSV export report: {kind}')
     return buf.getvalue()

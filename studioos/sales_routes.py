@@ -227,6 +227,14 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
             break
         offset += 200
 
+    # A number on a draft still waiting for approval is taken too: suggesting it again made the second draft fail
+    # at approval with "Duplicate invoice number" (Zoho reserves a number as soon as the draft is saved).
+    for item_type, key, taken in (('sales_quote', 'quote_number', quote_nums), ('sales_invoice', 'invoice_number', inv_nums),
+                                  ('sales_credit_note', 'note_number', cn_nums)):
+        for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+                ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == item_type)):
+            if isinstance(d, dict) and d.get('entity_id') == entity_id and d.get(key):
+                taken.add(str(d[key]).strip())
     return {
         **base,
         'next_numbers': {

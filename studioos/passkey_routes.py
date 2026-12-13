@@ -82,7 +82,7 @@ def _too_many_failures(db, ip) -> bool:
     since = now() - timedelta(minutes=LOGIN_WINDOW_MINUTES)
     count = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.key_type == FAIL_KEY, LoginAttempt.key == ip, LoginAttempt.created_at >= since)) or 0
-    return count >= _limit('STUDIOOS_LOGIN_MAX_PER_IP', 30)
+    return count >= _limit('STUDIOOS_LOGIN_MAX_PER_IP', 30, db)
 
 
 def _fail(db, ip):

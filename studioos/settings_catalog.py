@@ -7,7 +7,7 @@ Where a value comes from, in order:
   2. the server: the server's settings file (an STUDIOOS_* environment variable), as before this screen existed;
   3. the default written below.
 A few settings are a ceiling set on the server: the screen can lower them, never raise them (the daily AI spending
-limit). Passwords, keys, the paid-AI master switch and everything about signing in stay on the server and are only
+limit). Passwords, keys, the paid-AI master switch, two-factor and passkey-only sign-in stay on the server and are only
 shown as "set" or "not set" (or their plain value, when it is not a secret). Nothing here is a business record:
 changing a setting never changes a project, a task or an entry in the books.
 """
@@ -32,7 +32,7 @@ GROUPS = (
     ('notices', 'Email and notices', 'Where notices go and when the daily jobs run.'),
     ('connections', 'Outside connections', 'Other AI tools, the website enquiry form and the client portal.'),
     ('backups', 'Backups and safety copies', 'How often copies are made and how many are kept.'),
-    ('security', 'Sign-in and security', 'How people sign in. Changed only on the server for now.'),
+    ('security', 'Sign-in and security', 'Time limits and wrong-password pauses. Passwords, two-factor and passkey switches stay on the server.'),
     ('server', 'Server setup', 'Addresses, folders and the time zone the server runs in.'),
 )
 GROUP_IDS = tuple(g[0] for g in GROUPS)
@@ -200,20 +200,27 @@ SETTINGS: tuple[Setting, ...] = (
        env='STUDIOOS_KEEP_DAILY', default=14),
     _s('data_safety', 'backups', 'Backups and restore', 'Backup health, restore drills and recovery.', edit=SCREEN, view='safety'),
 
-    # ---- Sign-in and security (server only until the owner decides otherwise)
+    # ---- Sign-in and security. Time limits and wrong-password pauses can be changed here, inside safe bounds.
+    # Two-factor, passkey-only sign-in and every secret stay on the server: a mistake there could lock everyone out,
+    # and the production start-up check already insists on two-factor for the Admin.
     _s('idle_minutes', 'security', 'Sign out after no activity', 'Minutes of no activity before a person is signed out.',
-       kind='int', env='STUDIOOS_IDLE_MINUTES', default=30, unit='minutes'),
-    _s('login_max_per_user', 'security', 'Wrong passwords before a pause', 'Per person.', kind='int',
-       env='STUDIOOS_LOGIN_MAX_PER_USER', default=6),
-    _s('login_max_per_ip', 'security', 'Wrong passwords from one address', 'Per network address.', kind='int',
-       env='STUDIOOS_LOGIN_MAX_PER_IP', default=30),
+       kind='int', edit=PANEL, env='STUDIOOS_IDLE_MINUTES', default=30, low=5, high=720, unit='minutes'),
+    _s('login_max_per_user', 'security', 'Wrong passwords before a pause', 'Wrong passwords or codes one person may '
+       'enter before sign-in pauses for them.', kind='int', edit=PANEL, env='STUDIOOS_LOGIN_MAX_PER_USER', default=6,
+       low=3, high=20),
+    _s('login_max_per_ip', 'security', 'Wrong passwords from one address', 'Wrong passwords or codes from one network '
+       'address before sign-in pauses there. Everyone in one office often shares an address, so keep this well above '
+       'the per-person limit.', kind='int', edit=PANEL, env='STUDIOOS_LOGIN_MAX_PER_IP', default=30, low=10, high=200),
     _s('require_admin_2fa', 'security', 'Admin must use two-factor sign-in', 'The Admin needs a code from an authenticator app as well as the password.', kind='bool',
-       env='STUDIOOS_REQUIRE_ADMIN_2FA', default=False),
-    _s('passwordless', 'security', 'Passkey sign-in', 'Staff may sign in with a passkey.', env='STUDIOOS_PASSWORDLESS', default=''),
-    _s('portal_session_hours', 'security', 'Client portal sign-in lasts', 'How long a client stays signed in to their project portal.', kind='int', env='STUDIOOS_PORTAL_SESSION_HOURS',
-       default=8, unit='hours'),
-    _s('portal_idle_minutes', 'security', 'Client portal signs out after', 'A client who does nothing for this long is signed out.', kind='int', env='STUDIOOS_PORTAL_IDLE_MINUTES',
-       default=120, unit='minutes'),
+       env='STUDIOOS_REQUIRE_ADMIN_2FA', default=False,
+       note='Kept on the server: StudioOS will not start with real data unless it is on, so this screen could only weaken it.'),
+    _s('passwordless', 'security', 'Passkey sign-in', 'Staff may sign in with a passkey.', env='STUDIOOS_PASSWORDLESS', default='',
+       note='Kept on the server: switching to passkey-only before everyone has a passkey would lock people out, so start-up checks it first.'),
+    _s('portal_session_hours', 'security', 'Client portal sign-in lasts', 'How long a client stays signed in to their project portal. '
+       'Applies to the next sign-in.', kind='int', edit=PANEL, env='STUDIOOS_PORTAL_SESSION_HOURS',
+       default=8, low=1, high=72, unit='hours'),
+    _s('portal_idle_minutes', 'security', 'Client portal signs out after', 'A client who does nothing for this long is signed out.', kind='int', edit=PANEL, env='STUDIOOS_PORTAL_IDLE_MINUTES',
+       default=120, low=10, high=720, unit='minutes'),
     _s('team', 'security', 'People and roles', 'Who can use StudioOS and what each role may do.', edit=SCREEN, view='team'),
     _s('admin_password', 'security', 'First Admin password', 'Kept on the server.', env='STUDIOOS_ADMIN_PASSWORD', secret=True),
     _s('two_factor_key', 'security', 'Two-factor key file', 'Kept on the server.', env='STUDIOOS_2FA_KEY_FILE', secret=True),
@@ -323,6 +330,23 @@ def saved_value(key: str, db=None):
 
     Code that already reads the server file keeps doing so (and keeps its own checks); it asks this first."""
     return _saved(BY_KEY[key], db)
+
+
+_BY_ENV = None
+
+
+def saved_for_env(env_name: str, db):
+    """The value saved on the All settings screen for the setting read from this server-file name, or None.
+
+    For code that reads a limit by its STUDIOOS_* name. Needs the caller's own database session, so a request never
+    opens a second connection just to read a setting."""
+    global _BY_ENV
+    if _BY_ENV is None:
+        _BY_ENV = {spec.env: spec for spec in SETTINGS if spec.env}
+    spec = _BY_ENV.get(env_name)
+    if spec is None or db is None:
+        return None
+    return _saved(spec, db)
 
 
 def source_and_value(key: str, db=None) -> tuple[str, object]:

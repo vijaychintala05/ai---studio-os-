@@ -137,9 +137,17 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if not tacc or tacc.entity_id != inv.entity_id or not tacc.active or not tacc.posting_allowed:
                 raise ValueError('Choose an active TDS Receivable account when TDS is deducted.')
             tds_acc_id = tacc.id
+        if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
+            raise ValueError(f'Invoice {inv.invoice_number} has been reversed, so nothing is owed on it. '
+                             'Record money for a new invoice, or as a client retainer.')
         owed = invoice_outstanding(db, inv.id)
         if amt + tds > owed:
-            raise ValueError(f'Receipt plus TDS exceeds what is still owed on invoice {inv.invoice_number} (₹{owed / 100:,.2f}).')
+            if owed == 0:
+                raise ValueError(f'Invoice {inv.invoice_number} is already fully paid. Record this money with + Record client '
+                                 "retainer; the retainer can then go on the client's next invoice.")
+            raise ValueError(f'Receipt plus TDS is ₹{(amt + tds - owed) / 100:,.2f} more than the ₹{owed / 100:,.2f} still owed on '
+                             f'invoice {inv.invoice_number}. Record ₹{owed / 100:,.2f} here and the rest with + Record client '
+                             "retainer; the retainer can then go on the client's next invoice.")
         rdate = _received_on(d.get('receipt_date'))
         if rdate < inv.invoice_date:
             raise ValueError(f"The receipt date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}). "

@@ -53,4 +53,6 @@ def test_acceptance_cannot_be_dated_before_the_quote(admin):
 
 def test_accept_form_date_starts_at_the_quote_date():
     js = Path('studioos/static/sales.js').read_text()
-    assert "salesInput('date', 'Accepted on', today, 'date', ` required min=\"${esc(quote.quote_date || '')}\"`)" in js
+    # Round 11: the date also stops at today, since an acceptance cannot be recorded ahead of time.
+    assert ("salesInput('date', 'Accepted on', today, 'date', ` required min=\"${esc(quote.quote_date || '')}\" "
+            "max=\"${esc(today || '')}\"`)") in js

@@ -181,13 +181,27 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
     if not bank:
         raise ValueError('Bank account not found.')
     # Active reconciliations (excluding unreconciled ones)
+    # A match counts on a date only once both sides of it exist by then: a payment booked on the 1st and seen in the
+    # bank on the 3rd is still an uncleared payment on the 2nd, and the same holds the other way round.
     unrec_ids = set(db.scalars(select(FinanceBankUnreconcile.reconciliation_id)).all())
     reconciled_stmt_ids = set()
     reconciled_journal_ids = set()
-    for rec in db.scalars(select(FinanceBankReconciliation)).all():
-        if rec.id not in unrec_ids:
-            reconciled_stmt_ids.add(rec.statement_line_id)
-            reconciled_journal_ids.add(rec.journal_id)
+    matches = db.execute(
+        select(FinanceBankReconciliation.id, FinanceBankReconciliation.statement_line_id,
+               FinanceBankReconciliation.journal_id, FinanceBankStatementLine.booking_date,
+               GLJournal.entry_date, GLJournal.posted_at)
+        .join(FinanceBankStatementLine, FinanceBankStatementLine.id == FinanceBankReconciliation.statement_line_id)
+        .join(GLJournal, GLJournal.id == FinanceBankReconciliation.journal_id)
+        .where(FinanceBankStatementLine.bank_id == bank.id)
+    ).all()
+    for rec_id, line_id, journal_id, line_day, entry_day, posted_at in matches:
+        if rec_id in unrec_ids:
+            continue
+        journal_day = entry_day or (posted_at.date().isoformat() if posted_at else '')
+        if as_of and (line_day > as_of or (journal_day and journal_day > as_of)):
+            continue
+        reconciled_stmt_ids.add(line_id)
+        reconciled_journal_ids.add(journal_id)
 
     # Book GL lines on this bank's GL account
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
