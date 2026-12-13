@@ -132,6 +132,9 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
     latest = {}
     for b in budgets:
         latest[b.account_id] = b
+    # v88: a budget removed after it was set no longer shows. Setting one again later brings it back.
+    from .books_extras import budget_cleared
+    latest = {aid: b for aid, b in latest.items() if not budget_cleared(db, entity_id, aid, year_month)}
 
     # Posted GL actuals for budgeted accounts in this month
     rows = db.execute(

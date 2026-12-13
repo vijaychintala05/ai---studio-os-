@@ -18,6 +18,7 @@ from .sales_receipts import SALES_RECEIPT_FIELDS, SALES_RECEIPT_TYPES
 from .credit_debit_notes import NOTE_FIELDS, NOTE_TYPES
 from .tax_engine import TAX_SETTING_FIELDS, TAX_SETTING_TYPES
 from .recurring_budgets import RECURRING_BUDGET_FIELDS, RECURRING_BUDGET_TYPES
+from .books_extras import BOOKS_EXTRA_FIELDS, BOOKS_EXTRA_TYPES
 from .expense_entry import CORRECTION_FIELDS, EXPENSE_FIELDS, display_values as expense_display
 from .expense_categories import CATEGORY_FIELDS, CATEGORY_TYPE, RETIRE_FIELDS as CATEGORY_RETIRE_FIELDS, RETIRE_TYPE as CATEGORY_RETIRE_TYPE
 from .document_categories import DOC_CATEGORY_FIELDS, DOC_CATEGORY_TYPE
@@ -54,7 +55,7 @@ UNIVERSAL_TYPES={'metadata_summary','metadata_import','intake_file_accept','meta
 FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
              'finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
-             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
+             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
@@ -128,6 +129,7 @@ ALLOWED_FIELDS={
  **NOTE_FIELDS,
  **TAX_SETTING_FIELDS,
  **RECURRING_BUDGET_FIELDS,
+ **BOOKS_EXTRA_FIELDS,
  'finance_expense':EXPENSE_FIELDS,
  'finance_reverse_expense':{'expense_id','reason'},
  'finance_correct_expense':CORRECTION_FIELDS,
@@ -564,6 +566,10 @@ def validate_item(db:Session,item):
     if item.item_type in RECURRING_BUDGET_TYPES:
         from .recurring_budgets import validate as validate_rb
         validate_rb(db, item.item_type, item.after_data or {})
+        return
+    if item.item_type in BOOKS_EXTRA_TYPES:
+        from .books_extras import validate as validate_bx
+        validate_bx(db, item.item_type, item.after_data or {})
         return
     if item.item_type in DIRECT_BILL_TYPES:
         from .direct_bills import submitter as bill_submitter, validate as validate_direct_bill
@@ -1155,6 +1161,11 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 if rem and rem not in out_flags:
                     out_flags.append(rem)
             return out_flags
+        if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
+            from .sales_invoices import quote_acceptance_note
+            note = quote_acceptance_note(db, item.after_data or {})
+            if note:
+                return [*(item.flags or []), note]
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)

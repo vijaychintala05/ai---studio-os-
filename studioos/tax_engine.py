@@ -280,15 +280,17 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         })
         tot_taxable -= cn.taxable_paise
         # The note's tax comes off the column of the tax account it was posted to, as in the ledger and GSTR-3B.
-        if cn.tax_paise and cn.tax_account_id:
-            acc = db.get(GLAccount, cn.tax_account_id)
+        # A note split into CGST and SGST (v88) takes each half off its own column.
+        from .credit_debit_notes import tax_parts
+        for acc_id, amt in tax_parts(cn):
+            acc = db.get(GLAccount, acc_id)
             bucket = _gst_bucket(acc.code if acc else '', acc.name if acc else '')
             if bucket == 'cgst_paise':
-                tot_cgst -= cn.tax_paise
+                tot_cgst -= amt
             elif bucket == 'sgst_paise':
-                tot_sgst -= cn.tax_paise
+                tot_sgst -= amt
             else:
-                tot_igst -= cn.tax_paise
+                tot_igst -= amt
 
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,

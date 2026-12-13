@@ -37,6 +37,7 @@ from .roles import BOOKS_ROLES
 from .roles import AMOUNT_ROLES
 from .roles import CONTACT_ROLES
 from .ageing import ageing_bucket, days_overdue, due_day, empty_ageing
+from .books_extras import live_direct_bill_allocation, recurring_entry_running, recurring_entry_stopped, supplier_refunded
 
 
 def _today():
@@ -155,8 +156,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         ~_reversed(FinanceVendorCredit.journal_id), *([FinanceVendorCredit.note_date <= as_of] if as_of else []),
     ).scalar_subquery()
     dalloc = select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-        FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id,
-        or_(FinanceDirectBillAllocation.journal_id.is_(None), ~_reversed(FinanceDirectBillAllocation.journal_id)),
+        FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id, live_direct_bill_allocation(),
         *([FinanceDirectBillAllocation.allocation_date <= as_of] if as_of else []),
     ).scalar_subquery()
     dstmt = select(FinanceDirectBill, GLJournal.posted_at, dpaid, dcredit + dalloc,
@@ -378,35 +378,19 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                 'direct_bill_payment' if isinstance(p, FinanceDirectBillPayment) else 'supplier_payment')
                for p, _, matched in payment_rows]
         payment_receipts = for_records(db, [(kind, payment.id) for payment, _, _, kind in pay])
-        # Unallocated supplier advances (bank + cash, M2-4). Part of an advance may be applied to a direct bill.
-        def _direct_bill_use(source_kind, source_id):
-            return int(db.scalar(select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-                FinanceDirectBillAllocation.source_kind == source_kind,
-                FinanceDirectBillAllocation.source_id == source_id,
-                ~_reversed(FinanceDirectBillAllocation.journal_id))) or 0)
+        # Unallocated supplier advances (bank + cash, M2-4). Part of an advance may be applied to a bill or, since
+        # v87, refunded by the supplier; advance_remaining counts all of it, the same figure the posting checks use.
+        from .accounting_kernel import advance_remaining
         unallocated = []
-        for adv in db.scalars(select(FinanceSupplierAdvance).where(
-                FinanceSupplierAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierAdvance.journal_id))):
-            if allowed is not None and adv.project_id not in allowed:
-                continue
-            used = int(db.scalar(select(func.coalesce(func.sum(FinanceAdvanceAllocation.amount_paise), 0)).where(
-                FinanceAdvanceAllocation.advance_id == adv.id, ~_reversed(FinanceAdvanceAllocation.journal_id))) or 0)
-            used += _direct_bill_use('advance', adv.id)
-            if adv.amount_paise > used:
-                unallocated.append({'id': adv.id, 'kind': 'bank', 'reference': adv.payment_reference,
-                                    'payment_date': adv.payment_date, 'amount_paise': adv.amount_paise,
-                                    'remaining_paise': adv.amount_paise - used})
-        for cadv in db.scalars(select(FinanceSupplierCashAdvance).where(
-                FinanceSupplierCashAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierCashAdvance.journal_id))):
-            if allowed is not None and cadv.project_id not in allowed:
-                continue
-            used = int(db.scalar(select(func.coalesce(func.sum(FinanceCashAdvanceAllocation.amount_paise), 0)).where(
-                FinanceCashAdvanceAllocation.advance_id == cadv.id, ~_reversed(FinanceCashAdvanceAllocation.journal_id))) or 0)
-            used += _direct_bill_use('cash_advance', cadv.id)
-            if cadv.amount_paise > used:
-                unallocated.append({'id': cadv.id, 'kind': 'cash', 'reference': cadv.payment_reference,
-                                    'payment_date': cadv.payment_date, 'amount_paise': cadv.amount_paise,
-                                    'remaining_paise': cadv.amount_paise - used})
+        for model, kind in ((FinanceSupplierAdvance, 'bank'), (FinanceSupplierCashAdvance, 'cash')):
+            for adv in db.scalars(select(model).where(model.supplier_id == party_id, ~_reversed(model.journal_id))):
+                if allowed is not None and adv.project_id not in allowed:
+                    continue
+                rem = int(advance_remaining(db, adv.id, cash=kind == 'cash') or 0)
+                if rem > 0:
+                    unallocated.append({'id': adv.id, 'kind': kind, 'reference': adv.payment_reference, 'entity_id': adv.entity_id,
+                                        'payment_date': adv.payment_date, 'amount_paise': adv.amount_paise,
+                                        'remaining_paise': rem})
         # Supplier credits (credit notes from the supplier). Without this list a credit that is not tied to a
         # bill could not be found or reversed anywhere in the app.
         from .direct_bills import vendor_credit_remaining
@@ -421,18 +405,39 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
             applied_to = sorted(set(db.scalars(select(FinanceDirectBill.invoice_number).join(
                 FinanceDirectBillAllocation, FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id).where(
                 FinanceDirectBillAllocation.source_kind == 'vendor_credit',
-                FinanceDirectBillAllocation.source_id == vc.id)).all()))
+                FinanceDirectBillAllocation.source_id == vc.id, live_direct_bill_allocation())).all()))
             blocked = ''
             if is_reversed:
                 blocked = 'Already reversed.'
             elif applied_to:
-                blocked = 'Used against bill ' + ', '.join(applied_to) + ', so it cannot be reversed.'
-            credits.append({'id': vc.id, 'note_number': vc.note_number, 'note_date': vc.note_date,
+                blocked = 'Used against bill ' + ', '.join(applied_to) + '. Undo that on the bill first.'
+            elif supplier_refunded(db, 'vendor_credit', vc.id):
+                blocked = 'The supplier refunded part of it. Undo the refund first.'
+            credits.append({'id': vc.id, 'note_number': vc.note_number, 'note_date': vc.note_date, 'entity_id': vc.entity_id,
                             'total_paise': vc.total_paise, 'reason': vc.reason,
                             'bill_number': linked_bill.invoice_number if linked_bill else None,
                             'applied_to': applied_to,
                             'unused_paise': 0 if is_reversed or vc.bill_id else vendor_credit_remaining(db, vc.id),
                             'reversed': is_reversed, 'can_reverse': not blocked, 'blocked_reason': blocked})
+        # v87: money the supplier paid back out of an advance or an unused credit, newest first. Each can be undone
+        # until it is matched on a bank statement.
+        from .accounting_kernel import _reconciled
+        from .db import FinanceSupplierRefund
+        from .paid_through import list_accounts
+        refunds = []
+        for rf in db.scalars(select(FinanceSupplierRefund).where(
+                FinanceSupplierRefund.supplier_id == party_id, FinanceSupplierRefund.journal_id.is_not(None),
+                ~_reversed(FinanceSupplierRefund.journal_id))
+                .order_by(FinanceSupplierRefund.refund_date.desc(), FinanceSupplierRefund.id.desc())):
+            if allowed is not None and rf.project_id is not None and rf.project_id not in allowed:
+                continue
+            refunds.append({'id': rf.id, 'source_kind': rf.source_kind, 'source_id': rf.source_id,
+                            'refund_date': rf.refund_date, 'reference': rf.reference, 'amount_paise': rf.amount_paise,
+                            'can_undo': not _reconciled(db, rf.journal_id)})
+        # The bank and cash accounts a refund can come into, for each company this supplier has open money with.
+        refund_entities = {x['entity_id'] for x in (*unallocated, *credits)}
+        refund_accounts = {str(ent): [{'id': a['id'], 'name': a['name']} for a in list_accounts(db, ent, user)
+                                      if a.get('kind') in ('bank', 'cash')] for ent in sorted(refund_entities)}
         orders = db.scalars(select(FinancePurchaseOrder).where(
             FinancePurchaseOrder.supplier_id == party_id,
             FinancePurchaseOrder.project_id.in_([project['id'] for project in projects]),
@@ -447,6 +452,8 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                     'unallocated_advances': unallocated,
                     'today': _today().isoformat(),
                     'credits': credits,
+                    'supplier_refunds': refunds,
+                    'refund_accounts': refund_accounts,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
                     'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise} for p in reversed(orders)]})
@@ -1184,7 +1191,7 @@ class AccountBudgetIn(BaseModel):
 def list_recurring_entries(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M3-6: List approved recurring entry templates."""
     from .db import FinanceRecurringEntry
-    stmt = select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.id.desc())
+    stmt = select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True), ~recurring_entry_stopped()).order_by(FinanceRecurringEntry.id.desc())
     if entity_id is not None:
         stmt = stmt.where(FinanceRecurringEntry.entity_id == entity_id)
     return {'entries': [
@@ -1340,6 +1347,8 @@ def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE
     entry = db.get(FinanceRecurringEntry, entry_id)
     if not entry or not entry.active:
         raise HTTPException(404, 'Recurring entry not found.')
+    if not recurring_entry_running(db, entry):
+        raise HTTPException(409, 'This recurring template has been stopped, so it makes no new drafts.')
     item_type = ENTRY_KIND_TO_ITEM[entry.entry_kind]
     drafts = recurring_drafts(db, entry)
     period = due_period(db, entry, drafts)

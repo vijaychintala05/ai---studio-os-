@@ -607,7 +607,8 @@ def _recurring_list(db, user) -> dict:
     if not _may(user, 'recurring_entries'):
         return _no('recurring entries')
     from .db import FinanceRecurringEntry
-    rows = list(db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.next_run_date)))
+    from .books_extras import recurring_entry_stopped
+    rows = list(db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True), ~recurring_entry_stopped()).order_by(FinanceRecurringEntry.next_run_date)))
     if not rows:
         return _reply('No recurring entries are set up. They are created on the Books screen and approved like any other change.')
     return _reply('Recurring entries:\n' + '\n'.join(f'- {r.title} ({r.entry_kind.replace("_", " ")}, {r.cadence}): next due {r.next_run_date}' for r in rows)
@@ -621,7 +622,8 @@ def _recurring_draft(db, user, title):
     from .db import FinanceRecurringEntry
     from .recurring_budgets import ENTRY_KIND_TO_ITEM
     title = title.strip().strip('"\'')
-    rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)))
+    from .books_extras import recurring_entry_stopped
+    rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True), ~recurring_entry_stopped()))
             if r.title.casefold() == title.casefold()]
     if len(rows) != 1:
         return _reply('Which recurring entry? Say "show recurring entries" and use its title exactly.')

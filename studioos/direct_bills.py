@@ -44,6 +44,8 @@ DIRECT_BILL_ALLOCATION_EVENT = 'DIRECT_BILL_ADVANCE_ALLOCATED'
 MAX_BILL_LINES = 50
 ALLOWED_BILL_LINE_KINDS = frozenset({'expense', 'asset', 'inventory'})
 
+from .books_extras import live_direct_bill_allocation, supplier_refunded
+
 
 def _unreversed(journal_col):
     return ~select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_col).exists()
@@ -72,8 +74,7 @@ def direct_bill_outstanding(db: Session, bill_id: int) -> int:
     ) or 0
     allocs = db.scalar(
         select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-            FinanceDirectBillAllocation.bill_id == bill.id,
-            (FinanceDirectBillAllocation.journal_id.is_(None)) | _unreversed(FinanceDirectBillAllocation.journal_id),
+            FinanceDirectBillAllocation.bill_id == bill.id, live_direct_bill_allocation(),
         )
     ) or 0
     return max(0, bill.amount_paise - int(paid) - int(vc_direct) - int(allocs))
@@ -91,10 +92,10 @@ def vendor_credit_remaining(db: Session, vc_id: int) -> int:
     used = db.scalar(
         select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
             FinanceDirectBillAllocation.source_kind == 'vendor_credit',
-            FinanceDirectBillAllocation.source_id == vc.id,
+            FinanceDirectBillAllocation.source_id == vc.id, live_direct_bill_allocation(),
         )
     ) or 0
-    return max(0, vc.total_paise - int(used))
+    return max(0, vc.total_paise - int(used) - supplier_refunded(db, 'vendor_credit', vc.id))
 
 
 def po_billed_paise(db: Session, po_id: int) -> int:
@@ -236,9 +237,12 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         alloc = db.get(FinanceDirectBillAllocation, aid) if type(aid) is int else None
         if alloc is None:
             raise ValueError('Applied advance not found.')
-        if alloc.journal_id is None:
-            raise ValueError('A supplier credit applied to a bill cannot be undone here yet.')
-        if _is_reversed(db, alloc.journal_id):
+        if alloc.journal_id is None:   # v87: a supplier credit applied to a bill posts no journal; undo is a new row
+            from .db import FinanceAllocationUndo
+            if db.scalar(select(FinanceAllocationUndo.id).where(FinanceAllocationUndo.allocation_kind == 'direct_bill',
+                                                                FinanceAllocationUndo.allocation_id == alloc.id)):
+                raise ValueError('This applied supplier credit has already been undone.')
+        elif _is_reversed(db, alloc.journal_id):
             raise ValueError('This applied advance has already been undone.')
         reason = required_text(data.get('reason'), 'Reason', 400)
         if len(reason) < 5:
@@ -427,11 +431,12 @@ def preview(db: Session, kind: str, data: dict, actor=None) -> dict:
     if kind == 'finance_reverse_direct_bill_allocation':
         alloc = validate(db, kind, data, actor)
         bill = db.get(FinanceDirectBill, alloc.bill_id)
+        what = 'supplier credit' if alloc.source_kind == 'vendor_credit' else 'supplier advance'
         return {'type': kind, 'allocation_id': alloc.id, 'bill_id': alloc.bill_id,
                 'invoice_number': bill.invoice_number if bill else None, 'amount_paise': alloc.amount_paise,
-                'summary': f'Undo ₹{alloc.amount_paise / 100:,.2f} of supplier advance applied to bill '
+                'summary': f'Undo ₹{alloc.amount_paise / 100:,.2f} of {what} applied to bill '
                            f'{bill.invoice_number if bill else alloc.bill_id}; the bill is owed again and the money '
-                           'goes back to the unused advance.',
+                           f'goes back to the unused {what}.',
                 'reason': data['reason']}
     if kind == 'finance_direct_bill_payment':
         bill, _, payable, supplier, source, _, pdate, ref, _ = validate(db, kind, data, actor)
@@ -502,6 +507,16 @@ def apply(db: Session, item, actor: str) -> dict:
         alloc = db.scalar(select(FinanceDirectBillAllocation).where(FinanceDirectBillAllocation.id == alloc_ref.id).with_for_update())
         db.info.pop('_period_locks', None)
         validate(db, kind, data)
+        if alloc.journal_id is None:
+            from .db import FinanceAllocationUndo
+            undo = FinanceAllocationUndo(allocation_kind='direct_bill', allocation_id=alloc.id,
+                                         reason=data['reason'].strip()[:300], ticket_id=item.ticket_id)
+            db.add(undo)
+            db.flush()
+            add_audit(db, 'finance_reverse_direct_bill_allocation', 'direct_bill_allocation', alloc.id,
+                      f'Undid ₹{alloc.amount_paise / 100:,.2f} of supplier credit applied to bill #{alloc.bill_id}',
+                      actor=actor)
+            return {'type': 'allocation_undo', 'id': undo.id, 'item_id': item.id}
         rev = _reverse_posted(db, alloc.journal_id, data['reason'], item.ticket_id)
         add_audit(db, 'finance_reverse_direct_bill_allocation', 'direct_bill_allocation', alloc.id,
                   f'Undid ₹{alloc.amount_paise / 100:,.2f} of supplier advance applied to bill #{alloc.bill_id} '

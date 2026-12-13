@@ -12,6 +12,7 @@ from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT,
                       Label, Rule, box, build_pdf, columns, field, grid, gap, keep, kv_list, mix, P, sign_right, signature, totals)
 from .pdf_templates import document_status, num, pretty_date, rs
 from datetime import date as _date
+from .quantity import line_amount, parse_quantity, qty_text
 
 
 def _two(d, look, a, b, *args):
@@ -135,7 +136,7 @@ def _invoice_a(d, look, history):
              f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else '', f"Place of supply: {d.get('place_of_supply') or '-'}"), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Rate', 'Taxable', 'GST', 'GST amt', 'Total']]
     for ln, gst, pct in lines:
-        rows.append([ln['description'], ln.get('sac_hsn') or '', str(ln['quantity']), num(ln['rate_paise']), num(ln['taxable_paise']), f'{pct}%',
+        rows.append([ln['description'], ln.get('sac_hsn') or '', _qty(ln), num(ln['rate_paise']), num(ln['taxable_paise']), f'{pct}%',
                      num(gst), num(ln['line_total_paise'])])
     story += [grid(rows, [112, 48, 32, 64, 68, 36, 66, 89], look, ['l', 'l', 'r', 'r', 'r', 'r', 'r', 'r'], bold_last=True), _lines_note(look), gap(14)]
     tot = [('Taxable value', num(d['subtotal_paise']))]
@@ -167,7 +168,7 @@ def _invoice_b(d, look, history):
              *_party(look, 'Bill to', d.get('client_name'), f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else ''), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Taxable', 'GST rate', 'Total']]
     for ln, gst, pct in lines:
-        rows.append([ln['description'], ln.get('sac_hsn') or '', str(ln['quantity']), num(ln['taxable_paise']), f'{pct}%', num(ln['line_total_paise'])])
+        rows.append([ln['description'], ln.get('sac_hsn') or '', _qty(ln), num(ln['taxable_paise']), f'{pct}%', num(ln['line_total_paise'])])
     story += [grid(rows, [160, 54, 32, 90, 56, 123], look, ['l', 'l', 'r', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True), gap(12)]
     if d.get('igst_paise'):
         split = [['Taxable subtotal', 'Integrated GST (IGST)'], [rs(d['subtotal_paise']), rs(d['igst_paise'])]]
@@ -314,6 +315,13 @@ def credit_note(d, look):
     return _two(d, look, _credit_a, _credit_b)
 
 
+def _credit_gst(d, word, sign):
+    """The GST rows of a credit note: CGST and SGST when it was split in half (v88), otherwise one GST row."""
+    if d.get('cgst_paise') is not None and d.get('sgst_paise') is not None:
+        return [(f'CGST {word}', sign + num(d['cgst_paise'])), (f'SGST {word}', sign + num(d['sgst_paise']))]
+    return [(f'GST {word}', sign + num(d['tax_paise']))]
+
+
 def _credit_effect(d, look):
     rows = []
     if d.get('invoice_total_paise') is not None:
@@ -341,7 +349,7 @@ def _credit_a(d, look):
                      [box([Label('Credit issued', look.on_colour), gap(4), P(d['note_number'], look, 'Courier-Bold', 19, look.on_colour), P(' ', look, size=8.5)], 215, fill=look.colour)]],
                     [220, CW - 440, 220])
     story += [tiles, gap(18), Label('Reason for credit', look.text), gap(6), P(d.get('reason') or '-', look, 'Times-Roman', 17, INK, leading=23), gap(10), Rule(look.colour, 1)]
-    story += [gap(8), totals([('Taxable value credited', num(d['taxable_paise'])), ('GST credited', num(d['tax_paise'])),
+    story += [gap(8), totals([('Taxable value credited', num(d['taxable_paise'])), *_credit_gst(d, 'credited', ''),
                               ('Total credited', rs(d['total_paise']), 'rule')], look, 250), *_total_in_words(d['total_paise'], look),
               gap(14), *_credit_effect(d, look), gap(14), P(_credit_line(d), look, 'Helvetica-Oblique', 9, MUTED)]
     return build_pdf(story, look, d['note_number'], f"Credit note {d['note_number']}")
@@ -358,7 +366,7 @@ def _credit_b(d, look):
                       [Label('Linked invoice'), gap(3), P(d.get('invoice_number') or '-', look, 'Courier-Bold', 12),
                        P(f"dated {pretty_date(d['invoice_date'])}" if d.get('invoice_date') else '', look, size=8.5, color=MUTED)]], [(CW - 20) * 0.6, (CW - 20) * 0.4]),
              gap(18), Label('Adjustment to invoice', look.text), gap(8),
-             kv_list([('Taxable value reduction', '-' + num(d['taxable_paise'])), ('GST reduction', '-' + num(d['tax_paise']))], look, CW - 20), gap(8),
+             kv_list([('Taxable value reduction', '-' + num(d['taxable_paise'])), *_credit_gst(d, 'reduction', '-')], look, CW - 20), gap(8),
              box([columns([[Label('Invoice adjustment', look.text), gap(8)], [P('- ' + rs(d['total_paise']), look, 'Courier-Bold', 22, look.text, 2)]],
                           [(CW - 60) * 0.4, (CW - 60) * 0.6])], CW - 20, fill=look.t1, pad=(16, 12)),
              *_total_in_words(d['total_paise'], look),
@@ -607,10 +615,21 @@ def quote(d, look):
     return _quote_a(d, look)
 
 
+def _milli(ln) -> int:
+    """A line's quantity in thousandths, whether it came as 3, 2.5 or the stored quantity_milli (v88)."""
+    if ln.get('quantity_milli'):
+        return int(ln['quantity_milli'])
+    return parse_quantity(ln.get('quantity'), 'Quantity')
+
+
+def _qty(ln) -> str:
+    return qty_text(_milli(ln))
+
+
 def _quote_lines(d):
     out = []
     for ln in d.get('lines') or []:
-        taxable = ln['quantity'] * ln['rate_paise']
+        taxable = line_amount(_milli(ln), ln['rate_paise'])
         out.append((ln, taxable, max(0, ln['line_total_paise'] - taxable)))
     return out
 
@@ -625,7 +644,7 @@ def _quote_a(d, look):
              *([Badge('ACCEPTED'), gap(6)] if d.get('accepted') else []), gap(8)]
     items = _quote_lines(d)
     for i, (ln, taxable, gst) in enumerate(items, 1):
-        sub = f"{ln['quantity']} x Rs. {num(ln['rate_paise'])}" + (f"   /   SAC {ln['sac_hsn']}" if ln.get('sac_hsn') else '')
+        sub = f"{_qty(ln)} x Rs. {num(ln['rate_paise'])}" + (f"   /   SAC {ln['sac_hsn']}" if ln.get('sac_hsn') else '')
         row = Table([[P(f'{i:02d}', look, 'Courier-Bold', 24, look.text), [P(ln['description'], look, 'Helvetica-Bold', 13), P(sub, look, size=9, color=MUTED)],
                       P(num(taxable), look, 'Helvetica-Bold', 14, look.text, 2)]], colWidths=[66, CW - 206, 124])
         row.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), look.t1), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('LEFTPADDING', (0, 0), (0, 0), 16),

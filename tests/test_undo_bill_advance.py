@@ -68,7 +68,8 @@ def test_undoing_an_applied_advance_needs_a_reason(admin):
     assert r.status_code == 422, r.text
 
 
-def test_a_supplier_credit_applied_to_a_bill_says_plainly_it_cannot_be_undone_here(admin):
+def test_a_supplier_credit_applied_to_a_bill_can_be_undone_through_approval(admin):
+    # v87: before, this was refused ("no undo yet"); now it is undone by a record of the undo, since it has no journal.
     entity, pid, vid = _setup_with_chart(admin)
     cement, ap = _acc_by_code(entity, 'CEMENT'), _acc_by_code(entity, '2100')
     bill = _bill(admin, entity, vid, pid, cement)
@@ -82,8 +83,8 @@ def test_a_supplier_credit_applied_to_a_bill_says_plainly_it_cannot_be_undone_he
     with SessionLocal() as db:
         alloc = db.scalar(select(FinanceDirectBillAllocation.id).where(FinanceDirectBillAllocation.bill_id == bill))
     undo = _undo(admin, alloc)
-    assert undo.status_code == 422, undo.text
-    assert 'supplier credit' in undo.text.lower()
+    assert undo.status_code == 200, undo.text
+    assert 'supplier credit' in undo.json()['accounting_preview']['summary'].lower()
 
 
 def test_once_its_applied_advance_is_undone_the_bill_itself_can_be_reversed(admin):

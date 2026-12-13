@@ -22,6 +22,7 @@ from .db import (AccountingEntity, GLAccount, AccountingPolicy, RegisteredBank,
 from .paid_through import CASH_CODE, CASH_NAME, expense_source, petty_cash_custodian
 from .expense_entry import EXPENSE_EVENT
 from .staff_reimbursements import PAYMENT_EVENT as STAFF_PAYMENT_EVENT
+from .books_extras import BOOKS_EXTRA_TYPES
 
 _BANK_REVIEW_TYPES={'finance_bank_statement_line','finance_reconcile_bank'}
 BILL_DATE_FIELDS = ('bill_date', 'due_date', 'payment_terms_days')
@@ -342,7 +343,9 @@ def advance_remaining(db:Session,advance_id:int,*,cash=False):
         .where(FinanceDirectBillAllocation.source_kind==('cash_advance' if cash else 'advance'),
                FinanceDirectBillAllocation.source_id==advance_id,
                ~_reversal_exists(FinanceDirectBillAllocation.journal_id))) or 0
-    return advance.amount_paise-int(used)-int(direct_used)
+    from .books_extras import supplier_refunded
+    refunded=supplier_refunded(db,'cash_advance' if cash else 'advance',advance_id)
+    return advance.amount_paise-int(used)-int(direct_used)-refunded
 
 
 def _advance_for_allocation(db, data):
@@ -465,7 +468,7 @@ def _bank_movement(db:Session,bank_id:int,journal_id:int):
     journal=db.get(GLJournal,journal_id)
     if not bank or not journal or journal.entity_id!=bank.entity_id or journal.status!='posted':
         raise ValueError('Posted same-company bank journal required')
-    if journal.source_event not in ('SUPPLIER_PAYMENT_POSTED','SUPPLIER_ADVANCE_PAID','TEXT_ENTRY_POSTED','OPENING_BALANCES',EXPENSE_EVENT,STAFF_PAYMENT_EVENT,LEGACY_BALANCE_PAYMENT_EVENT,'DIRECT_BILL_PAYMENT_POSTED','INTERNAL_TRANSFER_POSTED','SALES_RECEIPT_POSTED','SALES_ADVANCE_POSTED'):
+    if journal.source_event not in ('SUPPLIER_PAYMENT_POSTED','SUPPLIER_ADVANCE_PAID','TEXT_ENTRY_POSTED','OPENING_BALANCES',EXPENSE_EVENT,STAFF_PAYMENT_EVENT,LEGACY_BALANCE_PAYMENT_EVENT,'DIRECT_BILL_PAYMENT_POSTED','INTERNAL_TRANSFER_POSTED','SALES_RECEIPT_POSTED','SALES_ADVANCE_POSTED','SALES_CLIENT_REFUND_POSTED','SUPPLIER_REFUND_POSTED'):
         raise ValueError('Choose a posted bank movement such as supplier payments, advances, direct expenses or reimbursements.')
     if _is_reversed(db,journal.id):raise ValueError('A reversed journal cannot be reconciled')
     lines=db.scalars(select(GLLine).where(GLLine.journal_id==journal_id, GLLine.account_id==bank.gl_account_id)).all()
@@ -715,6 +718,9 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import validate as rb_validate
         return rb_validate(db, typ, d, actor)
+    if typ in BOOKS_EXTRA_TYPES:
+        from .books_extras import validate as bx_validate
+        return bx_validate(db, typ, d, actor)
     if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import validate
         return validate(db, typ, d, actor)
@@ -949,7 +955,8 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if not cash and _reconciled(db, advance.journal_id):
             raise ValueError('Un-match this advance in Bank feed before undoing it.')
         if advance_remaining(db, advance.id, cash=cash) != advance.amount_paise:
-            raise ValueError('Undo where this advance was applied first (the applied advance on each bill), then undo the advance.')
+            raise ValueError('Undo where this advance was applied or refunded first (the applied advance on each bill, '
+                             'or the refund), then undo the advance.')
         _undo_reason(d)
         _policy(db,advance.entity_id)
         return
@@ -1122,6 +1129,9 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import preview as rb_preview
         return rb_preview(db, typ, d, actor)
+    if typ in BOOKS_EXTRA_TYPES:
+        from .books_extras import preview as bx_preview
+        return bx_preview(db, typ, d, actor)
     if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import preview as direct_bill_preview
         return direct_bill_preview(db, typ, d, actor)
@@ -1274,6 +1284,9 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import apply as rb_apply
         return rb_apply(db, item, actor)
+    if typ in BOOKS_EXTRA_TYPES:
+        from .books_extras import apply as bx_apply
+        return bx_apply(db, item, actor)
     if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import apply
         return apply(db, item, actor)

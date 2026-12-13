@@ -54,6 +54,8 @@ def _invoice_owed_expr(as_of: str | None = None):
     advances and credit notes dated on or before that day count, so it gives what was owed on that day. A
     reversal carries its original's date, so a reversed item counts as never posted on any day."""
     inv = SalesInvoice
+    from .books_extras import live_credit_note_allocation
+    from .db import SalesCreditNoteAllocation
     received_q = select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
         SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id))
     applied_q = select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
@@ -61,12 +63,24 @@ def _invoice_owed_expr(as_of: str | None = None):
     credited_q = select(func.coalesce(func.sum(SalesCreditNote.total_paise), 0)).where(
         SalesCreditNote.invoice_id == inv.id, SalesCreditNote.journal_id.is_not(None),
         ~_reversed_subq(SalesCreditNote.journal_id))
+    # v87: a credit note not tied to an invoice can be applied to one later; until undone it pays that invoice.
+    cn_applied_q = select(func.coalesce(func.sum(SalesCreditNoteAllocation.amount_paise), 0)).where(
+        SalesCreditNoteAllocation.invoice_id == inv.id, live_credit_note_allocation())
+    # v88: a bad debt written off lowers what is owed until the write-off is undone.
+    from .books_extras import live_write_off
+    from .db import SalesInvoiceWriteOff
+    written_off_q = select(func.coalesce(func.sum(SalesInvoiceWriteOff.amount_paise), 0)).where(
+        SalesInvoiceWriteOff.invoice_id == inv.id, live_write_off())
     if as_of:
+        written_off_q = written_off_q.where(SalesInvoiceWriteOff.write_off_date <= as_of)
         received_q = received_q.where(SalesReceipt.receipt_date <= as_of)
         applied_q = applied_q.where(SalesAdvanceAllocation.allocation_date <= as_of)
         credited_q = credited_q.where(SalesCreditNote.note_date <= as_of)
-    received, applied, credited = (q.scalar_subquery() for q in (received_q, applied_q, credited_q))
-    return case((_reversed_subq(inv.journal_id), 0), else_=inv.total_paise - received - applied - credited)
+        cn_applied_q = cn_applied_q.where(SalesCreditNoteAllocation.allocation_date <= as_of)
+    received, applied, credited, cn_applied, written_off = (
+        q.scalar_subquery() for q in (received_q, applied_q, credited_q, cn_applied_q, written_off_q))
+    return case((_reversed_subq(inv.journal_id), 0),
+                else_=inv.total_paise - received - applied - credited - cn_applied - written_off)
 
 
 def invoice_outstanding(db: Session, invoice_id: int) -> int:
@@ -95,7 +109,8 @@ def advance_remaining(db: Session, advance_id: int) -> int:
         return 0
     used = int(db.scalar(select(func.coalesce(func.sum(SalesAdvanceAllocation.amount_paise), 0)).where(
         SalesAdvanceAllocation.advance_id == adv.id, ~_reversed_subq(SalesAdvanceAllocation.journal_id))) or 0)
-    return max(0, adv.amount_paise - used)
+    from .books_extras import client_refunded
+    return max(0, adv.amount_paise - used - client_refunded(db, 'advance', adv.id))
 
 
 def _bank_area(account) -> tuple[str, ...]:
@@ -218,6 +233,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if applied:
             raise ValueError(f'This retainer has been applied to invoice {applied}. Undo that first '
                              "(Reverse button in the invoice's payment history), then undo the retainer.")
+        from .books_extras import client_refunded
+        if client_refunded(db, 'advance', adv.id):
+            raise ValueError('Part of this retainer was refunded to the client. Undo the refund first, then undo the retainer.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for undoing the retainer.')
@@ -440,6 +458,24 @@ def client_account_activity(db: Session, client_id: int, entity_id: int | None =
         detail = f'Against invoice {invoices[cn.invoice_id].invoice_number}' if cn.invoice_id else (cn.reason or 'Not tied to an invoice')
         events.append((cn.note_date, 3, cn.id, {'kind': 'credit_note', 'date': cn.note_date, 'reference': cn.note_number,
                        'detail': detail, 'charge_paise': 0, 'credit_paise': int(cn.total_paise)}))
+    # v87: money paid back out of a credit note puts that amount back on the client's account.
+    from .db import SalesClientRefund
+    rf_where = [SalesClientRefund.client_id == client_id, SalesClientRefund.source_kind == 'credit_note',
+                SalesClientRefund.journal_id.is_not(None), ~_reversed_subq(SalesClientRefund.journal_id)]
+    if entity_id is not None:
+        rf_where.append(SalesClientRefund.entity_id == entity_id)
+    for rf in db.scalars(select(SalesClientRefund).where(*rf_where)):
+        cn = db.get(SalesCreditNote, rf.source_id)
+        events.append((rf.refund_date, 4, rf.id, {'kind': 'refund', 'date': rf.refund_date, 'reference': rf.reference,
+                       'detail': f'Refund of credit note {cn.note_number}' if cn else 'Refund',
+                       'charge_paise': int(rf.amount_paise), 'credit_paise': 0}))
+    # v88: a bad debt written off on one of these invoices.
+    from .books_extras import live_write_off
+    from .db import SalesInvoiceWriteOff
+    for wo in db.scalars(select(SalesInvoiceWriteOff).where(SalesInvoiceWriteOff.invoice_id.in_(ids), live_write_off())):
+        events.append((wo.write_off_date, 5, wo.id, {'kind': 'write_off', 'date': wo.write_off_date,
+                       'reference': invoices[wo.invoice_id].invoice_number, 'detail': wo.reason,
+                       'charge_paise': 0, 'credit_paise': int(wo.amount_paise)}))
     events.sort(key=lambda e: (str(e[0] or ''), e[1], e[2]))
     opening = 0
     rows = []
@@ -512,14 +548,27 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
                .order_by(SalesCreditNote.id))
     if entity_id is not None:
         cn_stmt = cn_stmt.where(SalesCreditNote.entity_id == entity_id)
+    # v87: part of such a note can be applied to an invoice or refunded; only what is left is unapplied credit.
+    from .books_extras import credit_note_remaining
+    from .db import SalesClientRefund
     credit_notes = [{'id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
-                     'total_paise': cn.total_paise, 'reason': cn.reason} for cn in db.scalars(cn_stmt)]
-    unapplied_credit = sum(cn['total_paise'] for cn in credit_notes)
+                     'total_paise': cn.total_paise, 'reason': cn.reason,
+                     'remaining_paise': credit_note_remaining(db, cn.id)} for cn in db.scalars(cn_stmt)]
+    unapplied_credit = sum(cn['remaining_paise'] for cn in credit_notes)
+    rf_stmt = (select(SalesClientRefund).where(SalesClientRefund.client_id == client_id,
+                                               SalesClientRefund.journal_id.is_not(None),
+                                               ~_reversed_subq(SalesClientRefund.journal_id))
+               .order_by(SalesClientRefund.refund_date, SalesClientRefund.id))
+    if entity_id is not None:
+        rf_stmt = rf_stmt.where(SalesClientRefund.entity_id == entity_id)
+    refunds = [{'id': r.id, 'source_kind': r.source_kind, 'source_id': r.source_id, 'refund_date': r.refund_date,
+                'reference': r.reference, 'amount_paise': r.amount_paise} for r in db.scalars(rf_stmt)]
     return {
         'client': {'id': client.id, 'name': client.name, 'gstin': client.gstin},
         'invoices': invoices,
         'advances': advances,
         'credit_notes': credit_notes,
+        'refunds': refunds,
         'payments': payments,
         'received_paise': sum(p['amount_paise'] + p['tds_paise'] for p in payments),
         'receivable_paise': total_receivable,
