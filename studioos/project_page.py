@@ -23,6 +23,7 @@ router = APIRouter(prefix='/api/projects', tags=['Project page'])
 SECTIONS = ('tasks', 'snags', 'site', 'money', 'files', 'people')
 from .roles import MONEY_READ_ROLES as MONEY_ROLES
 LIMIT = 10
+TASK_TAB_LIMIT = 1000
 SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}      # statuses of the Work pack issue record that need no more work
 
 
@@ -122,7 +123,9 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         role = as_role
     allowed = sections_for(role)
     today = _today()
-    tasks = db.scalars(select(Task).where(Task.project_id == p.id, Task.deleted_at.is_(None)).order_by(Task.due_date, Task.id)).all()
+    # Dated tasks first, earliest due first; tasks with no due date last (the same order on SQLite and PostgreSQL).
+    tasks = sorted(db.scalars(select(Task).where(Task.project_id == p.id, Task.deleted_at.is_(None))).all(),
+                   key=lambda t: (not t.due_date, t.due_date or '', t.id))
     rows = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status} for t in tasks]
     health = core.project_health(rows, active_links(db, {r['id'] for r in rows}), today)
     open_tasks = [r for r in rows if r['status'] not in core.CLOSED]
@@ -176,6 +179,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                 'project_id': p.id,
                 'project': p.name,
                 'is_personal': False,
+                'is_closed': r['status'] in core.CLOSED,
             }
         ordered_open = overdue + [x for x in open_tasks if x not in overdue]
         closed_tasks = [r for r in rows if r['status'] in core.CLOSED]
@@ -184,7 +188,8 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'overdue': len(overdue),
             'done': len(rows) - len(open_tasks),
             'items': [_pp_task(r) for r in ordered_open[:LIMIT]],
-            'all_items': [_pp_task(r) for r in (ordered_open + closed_tasks)[:LIMIT]],
+            # The Tasks tab lists, filters and boards every task of the project, not only the first ten.
+            'all_items': [_pp_task(r) for r in (ordered_open + closed_tasks)[:TASK_TAB_LIMIT]],
         }
     if 'snags' in allowed:
         snags = _open_snags(db, [p.id])

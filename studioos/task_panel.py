@@ -858,6 +858,7 @@ def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | 
         'reminders': list(task.reminders or []),
         'type_fields': dict(task.type_fields or {}),
         'is_overdue': is_overdue,
+        'is_closed': (task.status or 'open') in CLOSED_TASK_STATUSES,   # done, closed or cancelled: the screens read this, not a list of their own
         'revision_no': task.revision_no or 1,
         'created_at': task.created_at.isoformat() if task.created_at else '',
         'updated_at': task.updated_at.isoformat() if task.updated_at else '',

@@ -169,7 +169,7 @@ class ProjectIn(BaseModel):
     def _blank_means_not_chosen(cls, value):
         return None if value in ('', None) else value
     client_id: int | None = Field(default=None, strict=True)
-    stage: str = Field(default="Enquiry",max_length=100)
+    stage: str = Field(default="",max_length=100)   # blank: the firm's default stage for new projects (Settings)
     budget: str | float | int | None = None
     budget_status: str | None = None
     contract_value: str | float | int | None = None
@@ -1187,6 +1187,9 @@ def decide_task_review(task_id: int, v: TaskReviewDecisionIn, user: User = Depen
     t = db.get(Task, task_id)
     if not t or t.deleted_at or not can_access_task(db, user, t):
         raise HTTPException(404, 'Task not found')
+    if t.status != 'in_review':
+        # Only work that was sent for review can be approved or sent back; an open task is closed with "Mark complete".
+        raise HTTPException(400, 'This task is not waiting for review, so there is nothing to approve or send back.')
     req = t.review_requirement or 'none'
     cur_stage = t.review_stage or ''
     if v.decision == 'request_changes':
@@ -1248,7 +1251,10 @@ def transition_task(task_id: int, v: TaskTransitionIn, user: User = Depends(perm
     if t.project_id is not None and user.role not in ('admin', 'manager', 'architect', 'site_engineer'):
         raise HTTPException(403, 'You do not have permission to update this project task.')
     target = v.status
-    progress_map = {'open': 0, 'in_progress': max(t.progress or 0, 25), 'in_review': max(t.progress or 0, 85), 'blocked': t.progress or 0, 'done': 100}
+    # Moving a task back to Open keeps the progress already made, unless it is a finished task being reopened.
+    reopened = t.status in CLOSED_TASK_STATUSES
+    progress_map = {'open': 0 if reopened else (t.progress or 0), 'in_progress': max(0 if reopened else (t.progress or 0), 25),
+                    'in_review': max(t.progress or 0, 85), 'blocked': t.progress or 0, 'done': 100}
     data = {'id': t.id, 'project': t.project_id, 'title': t.title, 'status': target, 'progress': progress_map[target]}
     if target == 'in_review':
         selected_links = list(v.links or [])
