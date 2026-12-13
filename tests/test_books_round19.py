@@ -122,3 +122,10 @@ def test_bank_and_gst_screens_use_plain_words_and_dates():
     assert not re.search(r'change request #', BANK)
     assert BANK.count('Find it in Inbox → Waiting.') == 5
     assert '<td>${esc(rpDay(x[date]))}</td>' in (STATIC / 'reports.js').read_text(encoding='utf-8')
+
+
+def test_bill_form_and_party_pages_use_plain_words():
+    books = (STATIC / 'books.js').read_text(encoding='utf-8')
+    for jargon in ('Asset/COGS', 'unallocated retainers', 'unallocated advances', 'open receivable'):
+        assert jargon not in books
+    assert 'paid in advance, not yet used on an invoice' in books and 'paid in advance, not yet used on a bill' in books
