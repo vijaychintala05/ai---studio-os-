@@ -397,13 +397,12 @@ def ontology_prompt(ontology, mask_values, *, read_only=False) -> str:
         for entry in actions.get('chat_actions', []):
             report_field = next((field for field in entry.get('fields', []) if field.get('name') == 'report'), {})
             available_reports[entry.get('key')] = set(report_field.get('enum', []))
-        examples = {f'{action}:{report} ({data["status"]})': data['examples']
+        examples = {f'{action}:{report}' + ('' if data['status'] == 'chat' else f' ({data["status"]})'): data['examples']
                     for (action, report), data in CAPABILITIES.items()
                     if report in available_reports.get(action, set())}
         if examples:
-            text += ('\nFor report fields, required_for names the reports needing that input. '
-                     'When an input is missing, do not guess; let StudioOS ask. Reports marked page open the indicated page. '
-                     'Examples mapped to action and report: '
+            text += ('\nrequired_for names the reports needing that input; never guess a missing one. '
+                     'Reports marked page open a page. Examples by action:report: '
                      + json.dumps(examples, ensure_ascii=False, separators=(',', ':')))
         if report_capabilities:
             compact_reports = {action: {row['report']: row['status'] for row in rows}
