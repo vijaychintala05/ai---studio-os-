@@ -206,7 +206,7 @@ def collect_work_items(
                     if succ_assignee_ci and succ_assignee_ci in names_ci:
                         continue
                     blocking_ids.append(succ_id)
-                    who = succ.assignee or 'Team'
+                    who = users_by_username.get(succ.assignee, succ.assignee) or 'Team'   # the person's name, not their username
                     blocking_labels.append(f"{who}'s '{succ.title}'")
 
         blocked_by_labels: list[str] = []
@@ -214,10 +214,11 @@ def collect_work_items(
         for pred_id in blocked_by:
             pred = visible_by_id.get(pred_id)
             if pred is not None:
-                who = pred.assignee or 'Owner'
+                pred_name = users_by_username.get(pred.assignee, pred.assignee) if pred.assignee else ''
+                who = pred_name or 'Owner'
                 blocked_by_labels.append(f"{who}'s '{pred.title}'")
                 if not waiting_on:
-                    waiting_on = pred.assignee or pred.title
+                    waiting_on = pred_name or pred.title
             else:
                 blocked_by_labels.append(f'Task #{pred_id}')
 
@@ -681,8 +682,8 @@ def collect_work_items(
             proj_name = projects_by_id.get(proj_id, '') if proj_id is not None else 'Personal'
         items.append(core.make_work_item(
             item_id=f'timesheet:{te.id}',
-            title=(f"Fix rejected timesheet ({te.work_date})" if te.status == 'rejected'
-                   else f"Fix timesheet sent back ({te.work_date})"),   # F15: a sent-back entry is a draft with a reason
+            title=(f"Fix rejected timesheet ({rhythm_core.day_text(te.work_date)})" if te.status == 'rejected'
+                   else f"Fix timesheet sent back ({rhythm_core.day_text(te.work_date)})"),   # F15: a sent-back entry is a draft with a reason
             work_type='task',
             expected_outcome='Update and resubmit timesheet entry',
             project_id=proj_id,

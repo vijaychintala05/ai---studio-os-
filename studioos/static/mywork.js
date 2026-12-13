@@ -14,6 +14,7 @@ Object.assign(state, {
     assignedSub: 'all',
     loading: false,
     error: '',
+    everLoaded: false,
   },
   myworkBrief: null,
 });
@@ -93,12 +94,21 @@ function mwShortDate(iso) {
     .toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
 }
 
+// When a finished item was finished, as the person's own day. A stored time with no zone is UTC.
+function mwDoneDay(stamp) {
+  const raw = String(stamp || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return mwShortDate(raw);
+  const d = new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : raw.replace(' ', 'T') + 'Z');
+  return Number.isNaN(d.getTime()) ? raw : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short'});
+}
+
 function mwPriorityLabel(p) {
   const s = String(p || '');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function mwWhen(item) {
+  if (item.status === 'done' && item.completed_at) return `Done ${mwDoneDay(item.completed_at)}`;
   if (!item.due_date) return 'No due date';
   const today = state.mywork.data?.date;
   if (today && item.status !== 'done') {
@@ -188,6 +198,7 @@ async function mwLoad(forceRefresh = false) {
     if (seq !== mwRequestSeq) return;   // a newer request has already answered; ignore this one
     mw.data = data;
     mw.error = '';
+    mw.everLoaded = true;
     if (data && data.brief) state.myworkBrief = data.brief;
     if (data && data.counts) {
       state.inboxCounts = {...(state.inboxCounts || {}), mywork: data.counts.today || 0};
@@ -344,7 +355,7 @@ function myworkView() {
   const sub = `${homeDate(d.date)} · ${d.role_label || d.role} view`;
 
   const alert = mw.error
-    ? `<div class="mw-alert" role="alert"><span>Could not refresh your work. Showing the last list that loaded. ${esc(mw.error)}</span><button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Try again</button></div>`
+    ? `<div class="mw-alert" role="alert"><span>${mw.everLoaded ? 'Could not refresh your work. Showing the last list that loaded.' : 'Could not load your work, so nothing is shown yet.'} ${esc(mw.error)}</span><button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Try again</button></div>`
     : '';
 
   const kpis = `<div class="mw-kpis" role="group" aria-label="Sections">${MW_SECTIONS.map(([key, label]) =>
@@ -377,7 +388,7 @@ function myworkView() {
 
   const assignedSubSelect = !inPlan && mw.section === 'assigned'
     ? `<select class="mw-select" id="mwSubFilter" aria-label="Filter assigned status">` +
-      [['all', 'All statuses'], ['in_progress', 'In progress'], ['in_review', 'In review']].map(([k, l]) =>
+      [['all', 'All statuses'], ['open', 'Not started'], ['in_progress', 'In progress'], ['in_review', 'In review'], ['blocked', 'Blocked'], ['waiting', 'Waiting']].map(([k, l]) =>
         `<option value="${esc(k)}"${mw.assignedSub === k ? ' selected' : ''}>${esc(l)}</option>`
       ).join('') + `</select>` : '';
 
@@ -464,7 +475,7 @@ async function mwOpenDetail(itemId) {
         </div>` : '';
     const hist = (res.history || []).length
       ? `<div><div class="mw-drawer-label">Recent activity</div><ul class="mw-history">${res.history.map(h =>
-          `<li><strong>${esc(h.actor)}</strong>: ${esc(h.description || h.action)}</li>`
+          `<li><strong>${esc(h.actor)}</strong>: ${esc(h.description || h.action)}${h.created_at ? ` <small class="muted">${esc(time(h.created_at))}</small>` : ''}</li>`
         ).join('')}</ul></div>` : '';
 
     const footBtns = [mwActions(it, true)];

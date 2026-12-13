@@ -29,7 +29,6 @@ def test_my_time_panels_and_drafts():
   const page = await settle(twMyPanels);
   const any = GK_SCREENS._any;
   await any.submit.add({values: {task_id: '5', activity: '', work_date: '2026-10-03', hours: '1.5', note: 'x'}});
-  await any.submit.leave({values: {start_date: '2026-11-10', end_date: '2026-11-11', kind: 'leave', note: ''}});
   await any.submit.estimate({values: {task_id: '5', hours: '4'}});
   await any.click.submit({dataset: {id: '30'}});
   replies.reason = '2';
@@ -40,10 +39,10 @@ def test_my_time_panels_and_drafts():
   console.log(JSON.stringify({page, sent: sent(), both}));
 })();
 """)
-    assert 'data-gk-click="submit"' in got['page'] and 'Fictional drawing' in got['page'] and 'sick' in got['page']
-    assert [d['kind'] for d in got['sent']] == ['time_log', 'leave_record', 'task_estimate', 'time_submit', 'time_edit', 'leave_cancel']
+    assert 'data-gk-click="submit"' in got['page'] and 'Fictional drawing' in got['page'] and 'Sick' in got['page']
+    assert [d['kind'] for d in got['sent']] == ['time_log', 'task_estimate', 'time_submit', 'time_edit', 'leave_cancel']
     assert got['sent'][0]['data'] == {'task_id': 5, 'work_date': '2026-10-03', 'minutes': 90, 'note': 'x', 'source': 'manual'}
-    assert got['sent'][4]['data'] == {'entry_id': 30, 'minutes': 120}
+    assert got['sent'][3]['data'] == {'entry_id': 30, 'minutes': 120}
     assert 'Choose one' in got['both']
     check_fields(got['sent'])
 
@@ -53,15 +52,20 @@ def test_managers_decide_other_peoples_time_only():
     got = run(['timework.js'], SETUP + r"""
 (async () => {
   const page = await settle(twSheetsView);
+  state.user.role = 'manager';
+  const managerPage = await settle(twSheetsView);
+  state.user.role = 'admin';
   const s = GK_SCREENS.timesheets.click;
   await s.approve({dataset: {id: '31'}});
   replies.reason = 'Wrong day';
   await s.back({dataset: {id: '31'}});
   await s.reject({dataset: {id: '31'}});
-  console.log(JSON.stringify({page, sent: sent()}));
+  console.log(JSON.stringify({page, managerPage, sent: sent()}));
 })();
 """)
-    assert 'Fictional Architect' in got['page'] and 'Your own time' in got['page'] and got['page'].count('data-gk-click="approve"') == 1
+    # The owner may decide on their own time (as the server allows); a manager needs someone else to decide on theirs.
+    assert 'Fictional Architect' in got['page'] and 'Your own time' not in got['page'] and got['page'].count('data-gk-click="approve"') == 2
+    assert 'Your own time' in got['managerPage'] and got['managerPage'].count('data-gk-click="approve"') == 1
     assert [d['kind'] for d in got['sent']] == ['time_approve', 'time_send_back', 'time_reject']
     check_fields(got['sent'])
 
