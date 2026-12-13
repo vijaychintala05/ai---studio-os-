@@ -957,12 +957,15 @@ class BankCsvImportIn(BaseModel):
 class BankRuleIn(BaseModel):
     entity_id: int
     bank_id: int | None = None
-    match_text: str = Field(min_length=2, max_length=120)
+    match_text: str = Field(default='', max_length=120)
     direction: str = Field(default='any', max_length=10)
     suggested_account_id: int
     suggested_party_id: int | None = None
     suggested_project_id: int | None = None
     note: str = Field(default='', max_length=300)
+    criteria: list[dict] | None = Field(default=None, max_length=5)
+    match_all: bool = True
+    record_as: str | None = Field(default=None, max_length=20)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -1110,6 +1113,112 @@ def create_bank_match_draft(v: BankMatchIn, user: User = Depends(permit(*FINANCE
     try:
         return _manual_draft(db, user, 'finance_bank_match', v.model_dump(exclude={'request_key'}),
                              evidence='Bank lines matched to entries in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BankLinesExcludeIn(BaseModel):
+    bank_id: int
+    statement_line_ids: list[int] = Field(default_factory=list, max_length=200)
+    undo_import_ticket_id: int | None = None
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class BankLinesRestoreIn(BaseModel):
+    exclusion_ids: list[int] = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-lines/exclude')
+def exclude_bank_lines_draft(v: BankLinesExcludeIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Set lines aside (wrong, duplicate or not ours). With undo_import_ticket_id: every still-unmatched line of that import."""
+    from .bank_matching import settled_line_ids
+    from .db import FinanceBankStatementLine
+    from .main import _manual_draft
+    ids = list(v.statement_line_ids)
+    if v.undo_import_ticket_id is not None:
+        settled = settled_line_ids(db)
+        ids = [i for i in db.scalars(select(FinanceBankStatementLine.id).where(
+            FinanceBankStatementLine.bank_id == v.bank_id, FinanceBankStatementLine.ticket_id == v.undo_import_ticket_id)) if i not in settled]
+        if not ids:
+            raise HTTPException(422, 'Every line of that import is already matched or set aside.')
+    try:
+        return _manual_draft(db, user, 'finance_bank_line_exclude', {'bank_id': v.bank_id, 'statement_line_ids': ids, 'reason': v.reason},
+                             evidence='Bank lines set aside in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BankCategoriseIn(BaseModel):
+    bank_id: int
+    statement_line_id: int
+    account_id: int
+    project_id: int | None = None
+    record_as: str = Field(default='expense', pattern='^(expense|charges|interest|drawing|contribution|refund|loan|transfer)$')
+    note: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-lines/categorise')
+def categorise_bank_line_draft(v: BankCategoriseIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One click from an unmatched line: post the entry for it (charges, interest, drawing and so on) and match it, in one
+    ticket item. Money out is debited to the chosen account, money in is credited to it."""
+    from .db import FinanceBankStatementLine
+    from .main import _manual_draft
+    line = db.get(FinanceBankStatementLine, v.statement_line_id)
+    if line is None or line.bank_id != v.bank_id:
+        raise HTTPException(422, 'That statement line is not on this bank.')
+    side = 'debit' if line.signed_amount_paise < 0 else 'credit'
+    adj = {'account_id': v.account_id, 'side': side, 'amount_paise': abs(line.signed_amount_paise)}
+    if v.project_id:
+        adj['project_id'] = v.project_id
+    try:
+        return _manual_draft(db, user, 'finance_bank_match', {'bank_id': v.bank_id, 'statement_line_ids': [line.id], 'journal_ids': [],
+                             'adjustments': [adj], 'note': (v.note or f'Recorded as {v.record_as} from the bank line')[:300]},
+                             evidence=f'Bank line categorised as {v.record_as}', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/bank-feed/{bank_id}/approve-suggested')
+def approve_suggested_bank_lines(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One ticket with a categorise-and-match item for every unmatched line an approved rule recognised (at most 100).
+    Nothing is approved here: a person approves the ticket, and each item is checked again when they do."""
+    from .bank_feed import bank_feed_for_bank
+    try:
+        feed = bank_feed_for_bank(db, bank_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    payloads = []
+    for line in feed['uncategorised']:
+        hit = line.get('rule_suggestion')
+        if not hit or not hit.get('suggested_account_id'):
+            continue
+        adj = {'account_id': hit['suggested_account_id'], 'side': 'debit' if line['signed_amount_paise'] < 0 else 'credit',
+               'amount_paise': abs(line['signed_amount_paise'])}
+        if hit.get('suggested_project_id'):
+            adj['project_id'] = hit['suggested_project_id']
+        payloads.append({'bank_id': bank_id, 'statement_line_ids': [line['id']], 'journal_ids': [], 'adjustments': [adj],
+                         'note': f"Rule \"{hit['match_text']}\""[:300]})
+        if len(payloads) == 100:
+            break
+    if not payloads:
+        raise HTTPException(422, 'No unmatched line is recognised by a rule.')
+    try:
+        ticket = _multi_item_ticket(db, user, 'finance_bank_match', payloads, f'Categorise {len(payloads)} bank lines by rule')
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {'ticket_id': ticket.id, 'line_count': len(payloads), 'status': ticket.status}
+
+
+@router.post('/bank-lines/restore')
+def restore_bank_lines_draft(v: BankLinesRestoreIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_bank_line_restore', {'exclusion_ids': v.exclusion_ids, 'reason': v.reason},
+                             evidence='Bank lines put back in Books', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 

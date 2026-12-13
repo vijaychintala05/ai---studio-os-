@@ -9,13 +9,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .chart_rules import account_is_postable
-from .db import (FinanceBankMatch, FinanceBankMatchPart, FinanceBankReconciliation, FinanceBankStatementLine,
+from .db import (FinanceBankLineExclusion, FinanceBankLineRestore, FinanceBankMatch, FinanceBankMatchPart, FinanceBankReconciliation, FinanceBankStatementLine,
                  FinanceBankUnmatch, FinanceBankUnreconcile, GLAccount, RegisteredBank)
 
-BANK_MATCH_TYPES = frozenset({'finance_bank_match', 'finance_bank_unmatch'})
+BANK_MATCH_TYPES = frozenset({'finance_bank_match', 'finance_bank_unmatch', 'finance_bank_line_exclude', 'finance_bank_line_restore'})
 BANK_MATCH_FIELDS = {
     'finance_bank_match': {'bank_id', 'statement_line_ids', 'journal_ids', 'adjustments', 'note'},
     'finance_bank_unmatch': {'match_id', 'reason'},
+    'finance_bank_line_exclude': {'bank_id', 'statement_line_ids', 'reason'},
+    'finance_bank_line_restore': {'exclusion_ids', 'reason'},
 }
 MAX_LINES = 50
 MAX_JOURNALS = 50
@@ -30,6 +32,17 @@ def _old_matched(db: Session):
 def _new_matched(db: Session):
     undone = select(FinanceBankUnmatch.id).where(FinanceBankUnmatch.match_id == FinanceBankMatchPart.match_id).exists()
     return select(FinanceBankMatchPart.statement_line_id, FinanceBankMatchPart.journal_id, FinanceBankMatchPart.match_id).where(~undone)
+
+
+def excluded_line_ids(db: Session) -> set[int]:
+    """Statement lines set aside (wrong, duplicate or not ours) and not restored. They leave the feed and the reconciliation."""
+    restored = select(FinanceBankLineRestore.id).where(FinanceBankLineRestore.exclusion_id == FinanceBankLineExclusion.id).exists()
+    return set(db.scalars(select(FinanceBankLineExclusion.statement_line_id).where(~restored)))
+
+
+def settled_line_ids(db: Session) -> set[int]:
+    """Lines nobody needs to act on: matched or excluded."""
+    return matched_line_ids(db) | excluded_line_ids(db)
 
 
 def matched_line_ids(db: Session) -> set[int]:
@@ -94,6 +107,32 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     from .accounting_kernel import _bank_movement, _check_dated_posting
     if not isinstance(d, dict) or set(d) - BANK_MATCH_FIELDS[typ]:
         raise ValueError('Unrecognised details for this bank match')
+    if typ == 'finance_bank_line_exclude':
+        bank = db.get(RegisteredBank, d.get('bank_id')) if type(d.get('bank_id')) is int else None
+        if bank is None:
+            raise ValueError('Choose a registered bank.')
+        ids = _int_list(d.get('statement_line_ids'), 'Statement lines', 1, 200)
+        reason = str(d.get('reason') or '').strip()
+        if len(reason) < 5:
+            raise ValueError('Give a short reason (at least 5 characters) for setting these lines aside.')
+        lines = [db.get(FinanceBankStatementLine, i) for i in ids]
+        if any(l is None or l.bank_id != bank.id for l in lines):
+            raise ValueError('Every statement line must belong to this bank.')
+        if any(i in settled_line_ids(db) for i in ids):
+            raise ValueError('A line is already matched or set aside.')
+        _check_reconciled_period(db, bank.id, [l.booking_date for l in lines])
+        return {'bank_id': bank.id, 'statement_line_ids': ids, 'reason': reason[:300]}
+    if typ == 'finance_bank_line_restore':
+        ids = _int_list(d.get('exclusion_ids'), 'Exclusions', 1, 200)
+        reason = str(d.get('reason') or '').strip()
+        if len(reason) < 5:
+            raise ValueError('Give a short reason (at least 5 characters) for putting these lines back.')
+        rows = [db.get(FinanceBankLineExclusion, i) for i in ids]
+        if any(r is None for r in rows):
+            raise ValueError('An exclusion was not found.')
+        if any(db.scalar(select(FinanceBankLineRestore.id).where(FinanceBankLineRestore.exclusion_id == r.id)) for r in rows):
+            raise ValueError('A line was already put back.')
+        return {'exclusion_ids': ids, 'reason': reason[:300]}
     if typ == 'finance_bank_unmatch':
         match = db.get(FinanceBankMatch, d.get('match_id')) if type(d.get('match_id')) is int else None
         if match is None:
@@ -116,7 +155,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     lines = [db.get(FinanceBankStatementLine, i) for i in line_ids]
     if any(l is None or l.bank_id != bank.id for l in lines):
         raise ValueError('Every statement line must belong to this bank.')
-    taken_lines, taken_journals = matched_line_ids(db), matched_journal_ids(db)
+    taken_lines, taken_journals = settled_line_ids(db), matched_journal_ids(db)
     if any(i in taken_lines for i in line_ids):
         raise ValueError('A statement line is already matched.')
     if any(i in taken_journals for i in journal_ids):
@@ -147,6 +186,10 @@ def _check_reconciled_period(db: Session, bank_id: int, days: list[str]) -> None
 
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
     clean = validate(db, typ, d, actor)
+    if typ == 'finance_bank_line_exclude':
+        return {'summary': f"Set aside {len(clean['statement_line_ids'])} bank lines ({clean['reason']})", 'lines': []}
+    if typ == 'finance_bank_line_restore':
+        return {'summary': f"Put back {len(clean['exclusion_ids'])} bank lines ({clean['reason']})", 'lines': []}
     if typ == 'finance_bank_unmatch':
         return {'summary': f"Undo bank match #{clean['match_id']} ({clean['reason']})", 'lines': []}
     adj = clean['adjustments']
@@ -159,6 +202,16 @@ def apply(db: Session, item, actor) -> dict:
     from .accounting_kernel import _post_lines
     typ = item.item_type
     clean = validate(db, typ, item.after_data, actor)
+    if typ == 'finance_bank_line_exclude':
+        for lid in clean['statement_line_ids']:
+            db.add(FinanceBankLineExclusion(bank_id=clean['bank_id'], statement_line_id=lid, reason=clean['reason'], ticket_id=item.ticket_id))
+        db.flush()
+        return {'record_type': 'finance_bank_line_exclude', 'id': clean['statement_line_ids'][0]}
+    if typ == 'finance_bank_line_restore':
+        for eid in clean['exclusion_ids']:
+            db.add(FinanceBankLineRestore(exclusion_id=eid, reason=clean['reason'], ticket_id=item.ticket_id))
+        db.flush()
+        return {'record_type': 'finance_bank_line_restore', 'id': clean['exclusion_ids'][0]}
     if typ == 'finance_bank_unmatch':
         row = FinanceBankUnmatch(match_id=clean['match_id'], reason=clean['reason'], ticket_id=item.ticket_id)
         db.add(row)

@@ -51,7 +51,7 @@ ITEM_TITLES = {
     'finance_reverse_advance': 'Undo supplier advance',
     'finance_transfer': 'Bank or cash transfer', 'finance_reverse_transfer': 'Transfer reversal',
     'finance_manual_journal': 'Manual journal entry', 'finance_reverse_manual_journal': 'Manual journal reversal',
-    'finance_bank_rule': 'Bank feed suggestion rule', 'finance_unreconcile_bank': 'Un-match bank statement line', 'finance_bank_match': 'Match bank lines to entries', 'finance_bank_unmatch': 'Undo a bank match',
+    'finance_bank_rule': 'Bank feed suggestion rule', 'finance_unreconcile_bank': 'Un-match bank statement line', 'finance_bank_match': 'Match bank lines to entries', 'finance_bank_unmatch': 'Undo a bank match', 'finance_bank_line_exclude': 'Set bank lines aside', 'finance_bank_line_restore': 'Put bank lines back',
     'finance_attach_document': 'Attach receipt or bill document',
     'sales_quote': 'Client quote', 'sales_accept_quote': 'Accept client quote',
     'sales_invoice': 'Client sales invoice', 'sales_reverse_invoice': 'Sales invoice reversal',

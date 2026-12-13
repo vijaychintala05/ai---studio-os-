@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 94
+LATEST_VERSION = 95
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -617,6 +617,14 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 94, 'Bank matching v2: several lines to several entries, with adjustments', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=94)"))
+        # v95: excluded bank lines (two new append-only tables from create_all above) and bank rules version 2 (three
+        # nullable or defaulted columns); additive only.
+        add_column('finance_bank_rules', 'criteria', 'JSON')
+        add_column('finance_bank_rules', 'match_all', 'BOOLEAN DEFAULT TRUE')
+        add_column('finance_bank_rules', 'record_as', 'VARCHAR(20)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

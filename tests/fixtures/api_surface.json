@@ -233,6 +233,10 @@
   "POST /api/books/bank-rules",
   "POST /api/books/bank-unreconcile",
   "POST /api/books/bank-matches",
+  "POST /api/books/bank-lines/exclude",
+  "POST /api/books/bank-lines/categorise",
+  "POST /api/books/bank-feed/{bank_id}/approve-suggested",
+  "POST /api/books/bank-lines/restore",
   "POST /api/books/bank-matches/undo",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
@@ -586,7 +590,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 520,
+ "route_count": 524,
  "routes": [
   {
    "dependencies": [],
@@ -1210,11 +1214,63 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "approve_suggested_bank_lines",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-feed/{bank_id}/approve-suggested",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "import_bank_csv",
    "methods": [
     "POST"
    ],
    "path": "/api/books/bank-feed/{bank_id}/import-csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "categorise_bank_line_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-lines/categorise",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "exclude_bank_lines_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-lines/exclude",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "restore_bank_lines_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-lines/restore",
    "status_code": null
   },
   {

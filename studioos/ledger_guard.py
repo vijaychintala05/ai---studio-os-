@@ -74,7 +74,8 @@ APPEND_ONLY_TABLES = ('gl_account_profiles', 'finance_standard_installs', 'gl_po
                       'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_credit_note_allocations',
                       'finance_allocation_undos', 'finance_account_budget_clears',
                       'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves',
-                      'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches')
+                      'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches',
+                      'finance_bank_line_exclusions', 'finance_bank_line_restores')
 # Rows that may receive their journal id once, then never change or disappear.
 POSTED_ONCE_TABLES = ('finance_text_entries', 'finance_supplier_cash_payments',
                       'finance_supplier_cash_advances', 'finance_cash_advance_allocations',

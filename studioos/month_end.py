@@ -43,8 +43,8 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                   'detail': f'{pending} waiting.' if pending else 'None waiting.', 'view': 'tickets'})
 
     banks = list(db.scalars(select(RegisteredBank).where(RegisteredBank.entity_id == entity_id)))
-    from .bank_matching import matched_line_ids
-    matched = matched_line_ids(db)
+    from .bank_matching import settled_line_ids
+    matched = settled_line_ids(db)
     unmatched = 0
     for bank in banks:
         for line in db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank.id,
