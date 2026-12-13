@@ -11,6 +11,7 @@ function hasFinance(){return ['admin','manager','accounts'].includes(state.user?
 function isApprover(){return ['admin','manager'].includes(state.user?.role);}
 function isAdmin(){return state.user?.role==='admin';}
 function localTodayIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function dayText(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso??'').trim());if(!m)return String(iso??'');return new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});}   // 2026-11-10 -> 10 Nov 2026, for reading; forms and files keep the ISO date
 function localMonthIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;}
 async function api(path,opts={}){
  const session=state.session;

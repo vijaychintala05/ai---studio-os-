@@ -1,4 +1,5 @@
 'use strict';
+const bfDay = typeof dayText === 'function' ? dayText : day => String(day ?? '');   // dates as people read them (app.js)
 /* StudioOS Bank feed (Money -> Bank feed): bring in a bank statement, match its lines to what is in the books,
    and keep matching rules. Built on the M2-5 endpoints in books_routes.py and universal_routes.py.
    Nothing here writes to the books: every action drafts a ticket for the Admin to approve.
@@ -161,7 +162,7 @@ function bfSuggestionHtml(line, s) {
     : `Differs by ${esc(bfRs(s.diff_paise))}. Only exact amounts can be matched; correct the entry first.`;
   return `<li><label class="bf-choice">` +
     `<input type="checkbox" data-bf="pick" data-line="${Number(line.id)}" data-journal="${Number(s.journal_id)}"${picked ? ' checked' : ''}${exact ? '' : ' disabled'}> ` +
-    `Book entry #${Number(s.journal_id)} · ${esc(s.posted_date || '')} · ${esc(s.memo || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
+    `Book entry #${Number(s.journal_id)} · ${esc(bfDay(s.posted_date) || '')} · ${esc(s.memo || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
     `${pill(exact ? 'Exact' : 'Close', exact ? 'good' : 'warn')} <span class="muted">${why}</span></label></li>`;
 }
 
@@ -230,7 +231,7 @@ function bfFeedLinesHtml() {
     const rule = line.rule_suggestion;
     const account = rule && bfAccounts().find(a => a.id === rule.suggested_account_id);
     return `<li class="panel section-gap"><div class="panel-body">` +
-      `<div class="bf-line-head"><div class="bf-line-meta"><span class="code-mono">${esc(line.booking_date)}</span><span class="bf-line-ref">${esc(line.statement_reference)}</span></div>${bfAmountHtml(line.signed_amount_paise)}</div>` +
+      `<div class="bf-line-head"><div class="bf-line-meta"><span class="code-mono">${esc(bfDay(line.booking_date))}</span><span class="bf-line-ref">${esc(line.statement_reference)}</span></div>${bfAmountHtml(line.signed_amount_paise)}</div>` +
       (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}${bfRuleProjectText(rule)}.</p>` : '') +
       (suggestions.length
         ? `<ul class="bf-list">${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
@@ -263,7 +264,7 @@ function bfStatementHtml() {
   const s = state.bf.statement;
   if (!s) return '<div class="loading">Loading…</div>';
   if (!s.lines.length) return '<p class="muted">No statement lines yet. Use “Import statement (CSV)”.</p>';
-  const rows = s.lines.map(l => `<tr><td>${esc(l.booking_date)}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
+  const rows = s.lines.map(l => `<tr><td>${esc(bfDay(l.booking_date))}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
     `<td>${l.matched_journal_id ? 'Book entry #' + Number(l.matched_journal_id) : pill('To match', 'warn')}</td></tr>`).join('');
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th class="num">Amount</th><th>Match</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (s.has_more ? `<p class="muted">Showing the first ${s.lines.length} of ${Number(s.total)}.</p>` : '');
@@ -297,7 +298,7 @@ function bfBrsHtml() {
     .filter(([, list]) => Array.isArray(list) && list.length)
     .map(([label, list, sub]) => `<details class="section-gap"><summary>${esc(label)} (${list.length})</summary><p class="muted">${esc(sub)}</p>` +
       `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th class="num">Amount</th></tr></thead><tbody>` +
-      list.map(x => `<tr><td>${esc(x.date || '')}</td><td>${x.journal_id ? `Book entry #${Number(x.journal_id)}` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
+      list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `Book entry #${Number(x.journal_id)}` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
         `<td class="num">${money(x.amount_paise)}</td></tr>`).join('') + '</tbody></table></div></details>').join('');
   return `<div class="money-summary-bar"><label class="g-field"><span>As of</span><input type="date" id="bfBrsAsOf" class="form-input" value="${esc(state.bf.brsAsOf || '')}" aria-label="Reconcile as of this date"></label>` +
     `<span class="muted">${r.as_of ? `Showing ${esc(r.as_of)}` : 'Showing today'}</span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +

@@ -142,7 +142,7 @@ const withBill = bkSupplierAdvances({id: 7, bills: [{id: 9, direct_bill: true, o
   {id: 3, kind: 'bank', reference: 'FICT-A', payment_date: '2026-08-01', amount_paise: 1000, remaining_paise: 1000}]});
 process.stdout.write(JSON.stringify({html, withBill, empty: bkSupplierAdvances({unallocated_advances: []})}));
 """
-    prelude = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; "
+    prelude = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; const bkDay = d => String(d ?? ''); "
                "const BK_WRITE_ROLES = ['admin']; const state = {user: {role: 'admin'}};\n")
     out = subprocess.run(['node', '-'], input=prelude + script, text=True, capture_output=True, check=True)
     result = json.loads(out.stdout)
