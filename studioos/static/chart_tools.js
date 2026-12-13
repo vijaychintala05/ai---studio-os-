@@ -1,0 +1,229 @@
+'use strict';
+/* StudioOS chart tools (plan step 11): account page, move entries, merge accounts, import and export, code rules,
+   default accounts, watchlist and the Moved entries report. Every change opens an approval ticket in the chat;
+   nothing here writes a number by itself. Loaded after chart.js. */
+
+Object.assign(state, {coaTool: null, coaDetails: null, coaWatch: null, coaImport: null, coaMoveLines: null, coaMoved: null, coaLedgerId: null});
+
+function catEsc(v) { return esc(String(v ?? '')); }
+function catMoney(p) { return coaMoney(Math.abs(Number(p || 0))) + (p > 0 ? ' Dr' : p < 0 ? ' Cr' : ''); }
+
+function catAccountOptions(ch, withBlank, filterFn) {
+  const rows = (ch.accounts || []).filter(a => !a.is_group && (!filterFn || filterFn(a))).sort((x, y) => x.name.localeCompare(y.name));
+  return (withBlank ? '<option value="">Choose an account</option>' : '') + rows.map(a => `<option value="${Number(a.id)}">${catEsc(a.code)} · ${catEsc(a.name)}${a.active === false ? ' (inactive)' : ''}</option>`).join('');
+}
+
+async function catOpenTicket(path, body, doneText) {
+  const r = await api(path, {method: 'POST', body: JSON.stringify(body)});
+  notify(`Ticket #${r.ticket_id} opened. ${doneText}`);
+  if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Chart of accounts change ready for approval');
+  return r;
+}
+
+/* ---------- panels ---------- */
+function catToolbar() {
+  if (!hasFinance()) return '';
+  const b = (k, label) => `<button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="${k}" aria-pressed="${state.coaTool === k}">${esc(label)}</button>`;
+  return `<div class="money-filter-row section-gap" role="group" aria-label="Chart tools"><div class="money-toolbar-group">` +
+    b('move', 'Move entries') + b('merge', 'Merge accounts') + b('import', 'Import accounts') + b('codes', 'Account codes') + b('defaults', 'Default accounts') + b('moved', 'Moved entries') +
+    `<a class="btn btn-secondary btn-sm" href="/api/books/accounts/export.csv?entity_id=${Number(state.coaEntity)}&view=all" download>Export accounts</a></div></div>`;
+}
+
+function catWatchCard() {
+  const w = state.coaWatch;
+  if (!w || !w.length) return '';
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Accounts you watch</div><div class="panel-sub">Only you see this list.</div></div></div><div class="panel-body w-list">` +
+    w.map(x => `<div class="ck-row"><div><button class="cx-link" data-action="cat-details" data-id="${Number(x.account_id)}">${catEsc(x.code)} · ${catEsc(x.name)}</button>${x.active === false ? ' ' + pill('inactive', 'warn') : ''}</div><div class="b-num">${x.balance_paise != null ? catMoney(x.side === 'Cr' ? -x.balance_paise : x.balance_paise) : ''}</div></div>`).join('') + '</div></section>';
+}
+
+function catDetailsPanel() {
+  const d = state.coaDetails;
+  if (!d) return '';
+  const a = d.account;
+  const crumbs = (d.breadcrumb || []).map(c => catEsc(c.name)).join(' › ');
+  const used = (d.where_used || []).length
+    ? `<ul class="cx-notes">${d.where_used.map(u => `<li>${catEsc(u.text)}${u.count > 1 ? ` (${Number(u.count)})` : ''}</li>`).join('')}</ul>`
+    : '<p class="muted">Nothing depends on this account, so it can be made inactive.</p>';
+  const hist = (d.history || []).map(h => `<tr><td>${catEsc((h.when || '').slice(0, 10))}</td><td>${catEsc(h.name)}</td><td>${catEsc(h.account_type)}</td><td>${h.active ? 'Active' : 'Inactive'}</td><td><button class="cx-link" data-action="open-ticket" data-id="${Number(h.ticket_id)}">#${Number(h.ticket_id)}</button></td></tr>`).join('');
+  const subs = (d.sub_accounts || []).map(s => `<li><button class="cx-link" data-action="cat-details" data-id="${Number(s.id)}">${catEsc(s.code)} · ${catEsc(s.name)}</button>${s.balance_paise != null ? ' ' + catMoney(s.side === 'Cr' ? -s.balance_paise : s.balance_paise) : ''}</li>`).join('');
+  const files = (d.files || []).map(f => `<li>${catEsc(f.filename || f.name || 'File')}</li>`).join('');
+  const purposes = (d.purposes || []).length ? `<p>Used as: ${d.purposes.map(p => pill(p)).join(' ')}</p>` : '';
+  return `<section class="panel section-gap" id="coaDetails"><div class="panel-head"><div><div class="panel-title">${catEsc(a.display_code || a.code)} · ${catEsc(a.name)}</div><div class="panel-sub">${catEsc(crumbs)}</div></div>` +
+    `<div class="row-actions"><button type="button" class="btn btn-secondary btn-sm" data-action="cat-watch" data-id="${Number(a.id)}" aria-pressed="${Boolean(d.watching)}">${d.watching ? 'Stop watching' : 'Watch this account'}</button><button type="button" class="btn btn-secondary btn-sm" data-action="cat-details-close">Close</button></div></div>` +
+    `<div class="panel-body">${purposes}<h3>Where it is used</h3>${used}${subs ? `<h3>Sub-accounts</h3><ul class="cx-notes">${subs}</ul>` : ''}${files ? `<h3>Files</h3><ul class="cx-notes">${files}</ul>` : ''}</div>` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Changed</th><th>Name</th><th>Type</th><th>Status</th><th>Ticket</th></tr></thead><tbody>${hist || '<tr><td colspan="5">No changes yet.</td></tr>'}</tbody></table></div></section>`;
+}
+
+function catMovePanel(ch) {
+  const lines = state.coaMoveLines;
+  const rows = lines ? (lines.entries || []).map(r => `<tr><td><input type="checkbox" name="line" value="${Number(r.line_id)}" aria-label="Move this entry"></td><td>${catEsc(r.posted_date_utc)}</td><td>${catEsc(r.narration || String(r.source_event || '').replace(/_/g, ' ').toLowerCase())}</td><td class="b-num">${r.side === 'debit' ? coaMoney(r.amount_paise) : ''}</td><td class="b-num">${r.side === 'credit' ? coaMoney(r.amount_paise) : ''}</td></tr>`).join('') : '';
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Move entries to another account</div><div class="panel-sub">Posted entries are never edited. An approved correction moves the amount; both journals stay in the history. Accounts for customers, suppliers and bank rules cannot be moved here.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">` +
+    `<form id="catMoveForm"><div class="g-form"><label class="g-field"><span>Move from</span><select name="from" class="form-input" required>${catAccountOptions(ch, true)}</select></label>` +
+    `<label class="g-field"><span>Move to</span><select name="to" class="form-input" required>${catAccountOptions(ch, true)}</select></label>` +
+    `<label class="g-field"><span>Date of the correction</span><select name="date_rule" class="form-input"><option value="original">Same date as the original entry</option><option value="today">Today</option></select></label>` +
+    `<label class="g-field"><span>Why (at least 10 characters)</span><input name="reason" class="form-input" required minlength="10" maxlength="400"></label></div>` +
+    `<div class="money-form-actions"><button type="button" class="btn btn-secondary" data-action="cat-load-lines">Show entries on the “from” account</button></div>` +
+    (lines ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th>Date</th><th>Entry</th><th>Debit</th><th>Credit</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No entries on this account.</td></tr>'}</tbody></table></div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') +
+    '</form></div></section>';
+}
+
+function catMergePanel(ch) {
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Merge two accounts</div><div class="panel-sub">Every entry on the first account moves to the second; the first becomes inactive and its name stays as another name for the second.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">` +
+    `<form id="catMergeForm"><div class="g-form"><label class="g-field"><span>Merge this account</span><select name="from" class="form-input" required>${catAccountOptions(ch, true)}</select></label>` +
+    `<label class="g-field"><span>Into this account</span><select name="into" class="form-input" required>${catAccountOptions(ch, true, a => a.active !== false)}</select></label>` +
+    `<label class="g-field"><span>Date of the correction</span><select name="date_rule" class="form-input"><option value="original">Same date as the original entries</option><option value="today">Today</option></select></label>` +
+    `<label class="g-field"><span>Why (at least 10 characters)</span><input name="reason" class="form-input" required minlength="10" maxlength="400"></label></div>` +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form></div></section>';
+}
+
+function catImportPanel() {
+  const p = state.coaImport;
+  const preview = p ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Row</th><th>Name</th><th>Status</th><th>Note</th></tr></thead><tbody>${(p.rows || []).map(r => `<tr><td>${Number(r.row || r.line || 0)}</td><td>${catEsc(r.name)}</td><td>${r.status === 'error' ? pill('Problem', 'critical') : r.status === 'new' ? pill('New', 'good') : pill('Already there')}</td><td>${catEsc(r.message || r.reason || '')}</td></tr>`).join('')}</tbody></table></div><p class="muted">${Number(p.counts.new)} new, ${Number(p.counts['same name'])} already there, ${Number(p.counts.error)} with a problem.</p>` +
+    (p.counts.new && !p.counts.error ? '<div class="money-form-actions"><button type="button" class="btn btn-primary" data-action="cat-import-send">Send the new accounts for approval</button></div>' : '') : '';
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Import accounts from a file</div><div class="panel-sub">A CSV with a name and an account type for each row. Parent accounts must already exist. Importing never creates a balance; opening balances are entered separately.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">` +
+    `<label class="g-field"><span>Choose a CSV file (up to 1 MB)</span><input type="file" id="catImportFile" accept=".csv,text/csv" class="form-input"></label>${preview}</div></section>`;
+}
+
+function catCodesPanel(ch) {
+  const s = ch.settings || {auto_codes: false, require_code: false, code_series: {}};
+  const natures = ['asset', 'liability', 'equity', 'income', 'expense'];
+  const series = natures.map(n => { const x = (s.code_series || {})[n] || {}; return `<tr><td>${esc(n)}</td><td><input class="form-input" name="prefix_${n}" value="${catEsc(x.prefix || '')}" maxlength="6" aria-label="Prefix for ${n}"></td><td><input class="form-input" type="number" min="0" name="start_${n}" value="${x.start != null ? Number(x.start) : ''}" aria-label="First number for ${n}"></td><td><input class="form-input" type="number" min="1" max="8" name="width_${n}" value="${x.width != null ? Number(x.width) : ''}" aria-label="Digits for ${n}"></td></tr>`; }).join('');
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Account codes</div><div class="panel-sub">Rules for new accounts only. Existing codes never change by themselves.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">` +
+    `<form id="catCodesForm"><label class="checkbox-row"><input type="checkbox" name="auto_codes"${s.auto_codes ? ' checked' : ''}> <span>Number new accounts automatically</span></label>` +
+    `<label class="checkbox-row"><input type="checkbox" name="require_code"${s.require_code ? ' checked' : ''}> <span>Every new account must have a code</span></label>` +
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Kind</th><th>Prefix</th><th>First number</th><th>Digits</th></tr></thead><tbody>${series}</tbody></table></div>` +
+    `<label class="g-field"><span>Why</span><input name="why" class="form-input" maxlength="400"></label><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form></div></section>`;
+}
+
+function catDefaultsPanel(ch) {
+  const rows = (ch.defaults || []).map(d => `<tr><td>${catEsc(d.label)}<div class="muted">${catEsc(d.applies_to)}</div></td><td><select class="form-input" name="acc_${catEsc(d.purpose)}" data-purpose="${catEsc(d.purpose)}" data-current="${Number(d.account_id || 0)}" aria-label="Account for ${catEsc(d.label)}">${catAccountOptions(ch, false, a => a.active !== false).replace(`value="${Number(d.account_id)}"`, `value="${Number(d.account_id)}" selected`)}</select></td></tr>`).join('');
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Default accounts</div><div class="panel-sub">Which account the books use for each job. A change affects entries made from now on, never ones already posted.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div><div class="panel-body">` +
+    `<form id="catDefaultsForm"><div class="w-table-wrap"><table class="w-table"><tbody>${rows}</tbody></table></div><label class="g-field"><span>Why</span><input name="why" class="form-input" maxlength="400"></label><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send changes for approval</button></div></form></div></section>`;
+}
+
+function catMovedPanel() {
+  const m = state.coaMoved;
+  const rows = m ? (m.rows || []).map(r => `<tr><td>${catEsc(r.date)}</td><td>${catEsc(r.from_account)}</td><td>${catEsc(r.to_account)}</td><td class="b-num">${coaMoney(r.amount_paise)}</td><td>${catEsc(r.reason)}</td></tr>`).join('') : '';
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Moved entries</div><div class="panel-sub">Entries an approved correction moved from one account to another.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="cat-tool" data-tool="">Close</button></div>` +
+    (m ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>From</th><th>To</th><th>Amount</th><th>Why</th></tr></thead><tbody>${rows || '<tr><td colspan="5">Nothing has been moved.</td></tr>'}</tbody></table></div>` : '<div class="panel-body">Loading…</div>') + '</section>';
+}
+
+function catToolPanel(ch) {
+  switch (state.coaTool) {
+    case 'move': return catMovePanel(ch);
+    case 'merge': return catMergePanel(ch);
+    case 'import': return catImportPanel();
+    case 'codes': return catCodesPanel(ch);
+    case 'defaults': return catDefaultsPanel(ch);
+    case 'moved': return catMovedPanel();
+    default: return '';
+  }
+}
+
+/* ---------- wiring into the chart page ---------- */
+const _catChartView = chartView;
+chartView = function () {
+  let html = _catChartView();
+  const ch = state.coa && state.coa.chart;
+  if (!ch || !ch.standard) return html;
+  if (state.coaWatch === null) catLoadWatch();
+  const marker = '<section class="panel"><div class="panel-head"><div><div class="panel-title">Accounts</div>';
+  const extra = catToolbar() + catToolPanel(ch) + catDetailsPanel() + catWatchCard();
+  if (html.includes(marker)) html = html.replace(marker, extra + marker);
+  const ledgerClose = '<button class="btn btn-secondary btn-sm" data-action="coa-ledger-close">Close</button>';
+  if (state.coaLedgerId && html.includes(ledgerClose)) {
+    html = html.replace(ledgerClose, `<button class="btn btn-secondary btn-sm" data-action="cat-details" data-id="${Number(state.coaLedgerId)}">Account page</button> ` + ledgerClose);
+  }
+  return html;
+};
+
+async function catLoadWatch() {
+  state.coaWatch = [];
+  try { state.coaWatch = await api('/api/finance-ledger/watchlist'); } catch (e) { state.coaWatch = []; }
+  render();
+}
+
+/* ---------- events ---------- */
+window.addEventListener('click', e => {
+  const l = e.target.closest('[data-action="coa-ledger"]');
+  if (l) state.coaLedgerId = Number(l.dataset.id);
+  if (e.target.closest('[data-action="coa-ledger-close"]')) state.coaLedgerId = null;
+}, true);
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-action^="cat-"]');
+  if (!b) return;
+  e.stopImmediatePropagation();
+  const a = b.dataset.action;
+  try {
+    if (a === 'cat-tool') {
+      state.coaTool = b.dataset.tool || null; state.coaImport = null; state.coaMoveLines = null;
+      if (state.coaTool === 'moved') { state.coaMoved = null; render(); state.coaMoved = await api('/api/books/reports/moved-entries?entity_id=' + state.coaEntity); }
+      render(); return;
+    }
+    if (a === 'cat-details') {
+      state.coaDetails = await api(`/api/finance-ledger/account/${state.coaEntity}/${Number(b.dataset.id)}`);
+      render(); $('coaDetails')?.scrollIntoView({block: 'start'}); return;
+    }
+    if (a === 'cat-details-close') { state.coaDetails = null; render(); return; }
+    if (a === 'cat-watch') {
+      const on = !state.coaDetails.watching;
+      await api(`/api/finance-ledger/account/${state.coaEntity}/${Number(b.dataset.id)}/watch?on=${on}`, {method: 'PUT'});
+      state.coaDetails.watching = on; state.coaWatch = null; render(); return;
+    }
+    if (a === 'cat-load-lines') {
+      const from = Number(document.querySelector('#catMoveForm [name=from]').value);
+      if (!from) { notify('Choose the account to move entries from.', true); return; }
+      const keep = {to: document.querySelector('#catMoveForm [name=to]').value, reason: document.querySelector('#catMoveForm [name=reason]').value};
+      const r = await api(`/api/finance-ledger/general-ledger/${state.coaEntity}/${from}`);
+      state.coaMoveLines = r; state.coaMoveFrom = from; render();
+      const f = document.getElementById('catMoveForm');
+      if (f) { f.from.value = from; f.to.value = keep.to; f.reason.value = keep.reason; }
+      return;
+    }
+    if (a === 'cat-import-send') {
+      b.disabled = true;
+      await catOpenTicket('/api/books/accounts/import/draft', {entity_id: state.coaEntity, csv_text: state.coaImport.csv}, 'Approve it to add the new accounts.');
+      state.coaImport = null; state.coaTool = null; state.coa = null; render(); return;
+    }
+  } catch (err) { b.disabled = false; notify(err.message, true); }
+}, true);
+
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'catImportFile') return;
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (file.size > 1000000) { notify('The file is larger than 1 MB.', true); return; }
+  try {
+    const csv = await file.text();
+    const p = await api('/api/books/accounts/import/preview', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, csv_text: csv})});
+    p.csv = csv; state.coaImport = p; render();
+  } catch (err) { notify(err.message, true); }
+});
+
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('#catMoveForm, #catMergeForm, #catCodesForm, #catDefaultsForm');
+  if (!f) return;
+  e.preventDefault();
+  try {
+    if (f.id === 'catMoveForm') {
+      const ids = Array.from(f.querySelectorAll('input[name=line]:checked')).map(x => Number(x.value));
+      if (!ids.length) { notify('Tick at least one entry to move.', true); return; }
+      await catOpenTicket('/api/books/accounts/move-entries', {entity_id: state.coaEntity, from_account_id: Number(f.from.value), to_account_id: Number(f.to.value), line_ids: ids, date_rule: f.date_rule.value, reason: f.reason.value.trim()}, 'Approve it to move the entries.');
+    } else if (f.id === 'catMergeForm') {
+      await catOpenTicket('/api/books/accounts/merge', {entity_id: state.coaEntity, from_account_id: Number(f.from.value), into_account_id: Number(f.into.value), date_rule: f.date_rule.value, reason: f.reason.value.trim()}, 'Approve it to merge the accounts.');
+    } else if (f.id === 'catCodesForm') {
+      const series = {};
+      ['asset', 'liability', 'equity', 'income', 'expense'].forEach(n => {
+        const start = f.elements['start_' + n].value, width = f.elements['width_' + n].value;
+        if (start !== '' && width !== '') series[n] = {prefix: f.elements['prefix_' + n].value.trim(), start: Number(start), width: Number(width)};
+      });
+      await catOpenTicket('/api/books/chart-settings', {entity_id: state.coaEntity, auto_codes: f.auto_codes.checked, require_code: f.require_code.checked, code_series: series, why: f.why.value.trim()}, 'Approve it to change the code rules.');
+    } else {
+      const changed = Array.from(f.querySelectorAll('select[data-purpose]')).filter(s => Number(s.value) && Number(s.value) !== Number(s.dataset.current));
+      if (!changed.length) { notify('No default account was changed.', true); return; }
+      for (const s of changed) await catOpenTicket('/api/books/default-accounts', {entity_id: state.coaEntity, purpose: s.dataset.purpose, account_id: Number(s.value), why: f.why.value.trim()}, 'Approve it to change the default account.');
+    }
+    state.coaTool = null; state.coa = null; render();
+  } catch (err) { notify(err.message, true); }
+});
