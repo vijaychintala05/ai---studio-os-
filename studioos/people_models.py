@@ -10,6 +10,14 @@ The rule from the People design: People owns every fact about a person, and Work
 - people_leave_policies: the firm's leave types for a year. Rows are only added; the latest row for a year is the
   policy. Empty until the owner sets it (owner decision 7 is still open), and nothing is filled in for them.
 
+Phase 2 (schema v90) adds leave on top of the same policy:
+- people_leave_policies.monthly_limit: the most paid leave days a person may take in one calendar month (owner's
+  rule: 2). Empty means no monthly limit.
+- people_leave_adjustments: what the owner types into a leave balance on purpose: an opening balance at go-live or a
+  correction. It is kept in half days (3 means 1.5 days) and may be negative. Everything else in a balance is calculated: the year's
+  days from the policy, the days carried in from last year, comp-off days earned from approved time on a weekly off
+  or holiday, and the days taken by approved leave (leave_requests.leave_type names the policy's leave type).
+
 Salary stays in staff_salaries (time_models.StaffSalary), which is already dated and owner only. People reads it.
 Every row here is written only by an approved ticket item (see people_rules.py).
 """
@@ -58,5 +66,19 @@ class LeavePolicy(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     year: Mapped[int] = mapped_column(Integer, index=True)
     types: Mapped[list] = mapped_column(JSON)       # [{'name', 'yearly_days', 'carry_forward_max'}]
+    monthly_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)   # v90: most paid leave days in a month
+    created_by: Mapped[str] = mapped_column(String(100), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class LeaveAdjustment(Base):
+    """v90: an opening balance or a correction the owner adds to one leave type for one year. Rows are only added."""
+    __tablename__ = 'people_leave_adjustments'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    year: Mapped[int] = mapped_column(Integer)
+    leave_type: Mapped[str] = mapped_column(String(40))
+    half_days: Mapped[int] = mapped_column(Integer)     # in half days (3 = 1.5 days), may be negative
+    note: Mapped[str] = mapped_column(Text, default='')
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

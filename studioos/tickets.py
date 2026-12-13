@@ -343,6 +343,9 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
                 non_status = set(data.keys()) - {'id', 'project', 'title', 'status', 'progress'}
                 if not non_status and data.get('status') in ('open', 'in_progress', 'blocked'):
                     return True
+    if item_type=='people_leave_request' and item is not None and user_id is not None:   # v0.90: a manager decides someone else's leave
+        from .people_leave import may_approve
+        if may_approve(db,role,item,user_id):return True
     if role in policy(db).get(item_type,[]):return True
     if role=='manager' and item_type in LIMITED_MONEY_TYPES and item is not None:   # v0.25: owner-granted limit; off unless the owner sets one
         data=item.get('after') if isinstance(item,dict) else getattr(item,'after_data',None)

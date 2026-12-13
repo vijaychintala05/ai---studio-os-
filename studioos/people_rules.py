@@ -1,5 +1,6 @@
-"""People tab, phase 1, on the ticket path: a person's details, their dated job, the states the firm employs people in,
-and the yearly leave policy. Every change is a ticket item that a person approves; nothing here is written by a route.
+"""People tab on the ticket path: a person's details, their dated job, the states the firm employs people in,
+the yearly leave policy, and (phase 2, people_leave.py) leave requests and leave balance changes. Every change is a
+ticket item that a person approves; nothing here is written by a route.
 
 validate(db, item) raises ValueError in plain English and writes nothing; apply(db, item, actor) re-validates, then writes.
 The readers below are the one way any screen, the API or another module reads these facts (People owns them; Work and
@@ -21,6 +22,8 @@ PROFILE_TYPE = 'person_profile_set'
 JOB_TYPE = 'person_job_change'
 STATES_TYPE = 'people_states_set'
 LEAVE_POLICY_TYPE = 'people_leave_policy_set'
+LEAVE_REQUEST_TYPE = 'people_leave_request'     # phase 2: people_leave.py holds the rules
+LEAVE_ADJUST_TYPE = 'people_leave_adjust'
 PROFILE_KEYS = ('employee_code', 'employment_type', 'status', 'last_working_day', 'emergency_contact_name',
                 'emergency_contact_phone')
 JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes')
@@ -28,7 +31,9 @@ PEOPLE_FIELDS = {
     PROFILE_TYPE: {'user_id', *PROFILE_KEYS},
     JOB_TYPE: {'user_id', 'effective_from', 'reason', *JOB_KEYS},
     STATES_TYPE: {'states'},
-    LEAVE_POLICY_TYPE: {'year', 'types'},
+    LEAVE_POLICY_TYPE: {'year', 'types', 'monthly_limit'},
+    LEAVE_REQUEST_TYPE: {'user_id', 'leave_type', 'from_date', 'to_date', 'reason'},
+    LEAVE_ADJUST_TYPE: {'user_id', 'year', 'leave_type', 'days', 'note'},
 }
 PEOPLE_TYPES = frozenset(PEOPLE_FIELDS)
 STATES_KEY = 'people_states'
@@ -296,15 +301,34 @@ def _validate_people_states_set(db, item, d):
     return states
 
 
+def _monthly_limit(d):
+    limit = d.get('monthly_limit')
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= 31):
+        raise ValueError('The most leave days in a month is a whole number from 1 to 31, or left empty for no limit')
+    return limit
+
+
 def _validate_people_leave_policy_set(db, item, d):
     _need(_actor(db, item), ADMIN_ONLY)
     if type(d.get('year')) is not int or not 2000 <= d['year'] <= 2100:
         raise ValueError('A leave policy is for a year, like 2027')
+    _monthly_limit(d)
     return core.check_leave_types(d.get('types'))
 
 
+def _validate_leave_request(db, item, d):
+    from .people_leave import check_request
+    check_request(db, item, d)
+
+
+def _validate_leave_adjust(db, item, d):
+    from .people_leave import check_adjust
+    check_adjust(db, item, d)
+
+
 _VALIDATORS = {PROFILE_TYPE: _validate_person_profile_set, JOB_TYPE: _validate_person_job_change,
-               STATES_TYPE: _validate_people_states_set, LEAVE_POLICY_TYPE: _validate_people_leave_policy_set}
+               STATES_TYPE: _validate_people_states_set, LEAVE_POLICY_TYPE: _validate_people_leave_policy_set,
+               LEAVE_REQUEST_TYPE: _validate_leave_request, LEAVE_ADJUST_TYPE: _validate_leave_adjust}
 
 
 # ------------------------------------------------------------------ apply
@@ -356,13 +380,24 @@ def _apply_states(db, item, d, actor):
 
 def _apply_leave_policy(db, item, d, actor):
     types = core.check_leave_types(d['types'])
-    row = LeavePolicy(year=d['year'], types=types, created_by=actor)
+    row = LeavePolicy(year=d['year'], types=types, monthly_limit=_monthly_limit(d), created_by=actor)
     db.add(row)
     db.flush()
     return 'leave_policy', row.id, 'create', f'Leave policy for {d["year"]}'
 
 
-_APPLY = {PROFILE_TYPE: _apply_profile, JOB_TYPE: _apply_job, STATES_TYPE: _apply_states, LEAVE_POLICY_TYPE: _apply_leave_policy}
+def _apply_leave_request(db, item, d, actor):
+    from .people_leave import apply_request
+    return apply_request(db, item, d, actor)
+
+
+def _apply_leave_adjust(db, item, d, actor):
+    from .people_leave import apply_adjust
+    return apply_adjust(db, item, d, actor)
+
+
+_APPLY = {PROFILE_TYPE: _apply_profile, JOB_TYPE: _apply_job, STATES_TYPE: _apply_states, LEAVE_POLICY_TYPE: _apply_leave_policy,
+          LEAVE_REQUEST_TYPE: _apply_leave_request, LEAVE_ADJUST_TYPE: _apply_leave_adjust}
 
 
 def year_of(value):

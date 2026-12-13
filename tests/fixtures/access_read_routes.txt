@@ -125,7 +125,10 @@
 /api/people
 /api/people/calendar
 /api/people/choices
+/api/people/leave
+/api/people/requests
 /api/people/{person_id}
+/api/people/{person_id}/leave
 /api/period/check
 /api/period/holds
 /api/period/locks
