@@ -46,7 +46,7 @@ def _address(request: Request) -> tuple[str, str]:
 
 
 def _too_many(db, ip) -> bool:
-    return _attempts(db, FAIL_KEY, ip) >= _limit('STUDIOOS_PORTAL_MAX_BAD_CODES_PER_IP', 20)
+    return _attempts(db, FAIL_KEY, ip) >= _limit('STUDIOOS_PORTAL_MAX_BAD_CODES_PER_IP', 20, db)
 
 
 def _fail(db, ip, status=401, detail=SAME_FAILURE):
@@ -60,7 +60,7 @@ def _start_session(db, contact, portal, response: Response) -> None:
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     db.add(ClientSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), contact_id=contact.id,
                          project_id=portal.project_id, csrf_hash=hashlib.sha256(csrf.encode()).hexdigest(),
-                         expires_at=now() + timedelta(hours=_limit('STUDIOOS_PORTAL_SESSION_HOURS', 8))))
+                         expires_at=now() + timedelta(hours=_limit('STUDIOOS_PORTAL_SESSION_HOURS', 8, db))))
     add_audit(db, 'portal_sign_in', SUBJECT, contact.id, f'{contact.name} signed in to the client portal with a passkey',
               actor=f'client:{contact.id}')
     db.commit()
