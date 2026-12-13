@@ -719,7 +719,7 @@ document.addEventListener('click',async e=>{
    <p>You hold <strong>${esc(inr(account.balance_paise/100))}</strong></p>
    ${account.missing_receipt_count?`<p>${Number(account.missing_receipt_count)} expense${account.missing_receipt_count===1?' needs':'s need'} a receipt photo.</p>`:''}
    <form class="form-grid" data-petty-cash-form data-account="${Number(account.id)}" data-key="${formRequestKey()}">
-    ${moneyAmountField(`petty-top-up-${Number(account.account_id)}`, 'Top-up amount (₹)')}
+    ${moneyAmountField(`petty-top-up-${Number(account.id)}`, 'Top-up amount (₹)')}
     <button class="btn btn-primary" type="submit">Ask for petty cash</button>
    </form>
   </article>`).join('');

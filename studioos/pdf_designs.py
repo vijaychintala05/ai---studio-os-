@@ -331,6 +331,13 @@ def _credit_effect(d, look):
     return [Label('Effect on the invoice', look.text), gap(6), kv_list(rows, look, 280)] if rows else []
 
 
+def _credit_line(d):
+    """What the credit does: a note on an invoice lowers that invoice; one with no invoice credits the client's account."""
+    if d.get('invoice_number'):
+        return 'This credit reduces the amount payable on the invoice named above.'
+    return "This credit lowers the balance on the client's account and can be set against a later invoice."
+
+
 def _credit_a(d, look):
     story = [columns([[BrandHeader(look, 'outline', width=CW - 150), gap(26), _title(look, 'Credit note')],
                       [gap(40), _no(look, d['note_number'], 15, 2)]], [CW - 150, 150]), gap(14),
@@ -343,8 +350,8 @@ def _credit_a(d, look):
                     [220, CW - 440, 220])
     story += [tiles, gap(18), Label('Reason for credit', look.text), gap(6), P(d.get('reason') or '-', look, 'Times-Roman', 17, INK, leading=23), gap(10), Rule(look.colour, 1)]
     story += [gap(8), totals([('Taxable value credited', num(d['taxable_paise'])), *_credit_gst(d, 'credited', ''),
-                              ('Total credited', rs(d['total_paise']), 'rule')], look, 250), gap(14), *_credit_effect(d, look),
-              gap(14), P('This credit reduces the amount payable on the invoice named above.', look, 'Helvetica-Oblique', 9, MUTED)]
+                              ('Total credited', rs(d['total_paise']), 'rule')], look, 250), *_total_in_words(d['total_paise'], look),
+              gap(14), *_credit_effect(d, look), gap(14), P(_credit_line(d), look, 'Helvetica-Oblique', 9, MUTED)]
     return build_pdf(story, look, d['note_number'], f"Credit note {d['note_number']}")
 
 
@@ -362,8 +369,9 @@ def _credit_b(d, look):
              kv_list([('Taxable value reduction', '-' + num(d['taxable_paise'])), *_credit_gst(d, 'reduction', '-')], look, CW - 20), gap(8),
              box([columns([[Label('Invoice adjustment', look.text), gap(8)], [P('- ' + rs(d['total_paise']), look, 'Courier-Bold', 22, look.text, 2)]],
                           [(CW - 60) * 0.4, (CW - 60) * 0.6])], CW - 20, fill=look.t1, pad=(16, 12)),
-             gap(14), P(d.get('reason') or '-', look, 'Helvetica', 10.5, INK, leading=15), gap(16), Label('Accounting references', look.text), gap(4),
-             P(f"Journal {d.get('journal_id') or '-'}   /   Approval ticket {d.get('ticket_id') or '-'}", look, 'Courier-Bold', 10.5)]
+             *_total_in_words(d['total_paise'], look),
+             gap(14), P(d.get('reason') or '-', look, 'Helvetica', 10.5, INK, leading=15), gap(12),
+             P(_credit_line(d), look, 'Helvetica-Oblique', 9, MUTED)]   # internal journal and ticket numbers stay off the client's copy
     return build_pdf(story, look, d['note_number'], f"Credit note {d['note_number']}", left=left, deco_all=deco)
 
 
@@ -645,6 +653,7 @@ def _quote_a(d, look):
     story += [gap(2), totals([('Fees before tax', num(d['subtotal_paise']), 'strong'), ('GST', num(d['tax_paise']))], look, 260), gap(6),
               box([columns([[P('TOTAL QUOTATION', look, 'Helvetica-Bold', 10, onc)], [P(rs(d['total_paise']), look, 'Helvetica-Bold', 18, onc, 2)]], [CW * 0.4, CW * 0.6 - 32])],
                   CW, fill=look.colour, pad=(16, 12))]
+    story += _total_in_words(d['total_paise'], look)
     if d.get('note'):
         story += [gap(12), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
     if d.get('schedule'):
@@ -664,7 +673,7 @@ def _quote_b(d, look):
     rows = [(ln['description'], num(taxable)) for ln, taxable, _ in _quote_lines(d)] + [('GST', num(d['tax_paise']))]
     story += [kv_list(rows, look, CW), gap(4), Rule(look.colour, 0.9, space=4), gap(10),
               columns([[Label('Total quotation', look.text)], [P(rs(d['total_paise']), look, 'Times-Roman', 26, look.text, 2, leading=30)]], [CW * 0.4, CW * 0.6]),
-              gap(20), keep([_acceptance(look)])]
+              *_total_in_words(d['total_paise'], look), gap(20), keep([_acceptance(look)])]
     return build_pdf(story, look, f"{d['quote_number']} Rev {d['version']}", f"Quotation {d['quote_number']}")
 
 

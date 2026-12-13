@@ -507,11 +507,22 @@ def _pdf(content: bytes, name: str) -> Response:
                     headers={'Content-Disposition': f'inline; filename="{safe}.pdf"'})
 
 
+def receipt_balance_after(db: Session, rec: SalesReceipt, inv: SalesInvoice) -> int:
+    """What the invoice still owed right after this receipt, on the receipt's own date. Before, a receipt PDF
+    printed what the invoice owes today, so the receipt for a first part-payment said 'Balance due Rs 0' once the
+    client had paid the rest. Later receipts on the same day are added back so each receipt shows its own step."""
+    from .sales_receipts import _invoice_owed_expr, _reversed_subq
+    owed = int(db.scalar(select(_invoice_owed_expr(rec.receipt_date)).where(SalesInvoice.id == inv.id)) or 0)
+    later = db.scalar(select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
+        SalesReceipt.invoice_id == inv.id, SalesReceipt.receipt_date == rec.receipt_date, SalesReceipt.id > rec.id,
+        SalesReceipt.journal_id.is_not(None), ~_reversed_subq(SalesReceipt.journal_id)))
+    return max(0, owed + int(later or 0))
+
+
 @router.get('/receipts/{receipt_id}/pdf')
 def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 payment receipt for one posted client receipt."""
     from .pdf_templates import render_receipt
-    from .sales_receipts import invoice_outstanding
     rec = db.get(SalesReceipt, receipt_id)
     inv = db.get(SalesInvoice, rec.invoice_id) if rec else None
     if rec is None or inv is None or not rec.journal_id:
@@ -521,7 +532,7 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ
     data = {'reference': rec.reference, 'client_name': client.name if client else '', 'client_gstin': client.gstin if client and client.gstin else '',
             'amount_paise': rec.amount_paise, 'tds_paise': rec.tds_paise, 'receipt_date': rec.receipt_date,
             'deposit_account': deposit.name if deposit else '', 'invoice_number': inv.invoice_number,
-            'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': invoice_outstanding(db, inv.id),
+            'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': receipt_balance_after(db, rec, inv),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
     return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
 
@@ -558,6 +569,16 @@ def payments_received(entity_id: int, user: User = Depends(permit(*FINANCE_READ)
             'received_paise': sum(r['amount_paise'] for r in live), 'tds_paise': sum(r['tds_paise'] for r in live)}
 
 
+def credit_note_balances(db: Session, note: SalesCreditNote, inv: SalesInvoice) -> dict:
+    """What the invoice owed just before and just after this credit note, on the note's own date. Before, the PDF
+    used what the invoice owes today, so a payment that came in later made the note say the balance before it was
+    only the note's own amount. An undone note never counted, so both figures are the same."""
+    from .sales_receipts import _invoice_owed_expr
+    after = max(0, int(db.scalar(select(_invoice_owed_expr(note.note_date)).where(SalesInvoice.id == inv.id)) or 0))
+    undone = bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))
+    return {'balance_after_paise': after, 'balance_before_paise': after if undone else after + int(note.total_paise)}
+
+
 def _note_gst_split(note) -> dict:
     """CGST and SGST for a credit note split in half (v88), so the PDF shows both; empty for one GST account."""
     from .credit_debit_notes import tax_parts
@@ -574,11 +595,8 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_REA
         raise HTTPException(404, 'Posted credit note not found.')
     inv = db.get(SalesInvoice, note.invoice_id) if note.invoice_id else None
     client = db.get(Party, note.client_id)
-    from .sales_receipts import invoice_outstanding
-    after = invoice_outstanding(db, inv.id) if inv else None
-    undone = bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))
     effect = {} if inv is None else {'invoice_date': inv.invoice_date, 'invoice_total_paise': inv.total_paise,
-                                     'balance_after_paise': after, 'balance_before_paise': after if undone else after + note.total_paise}
+                                     **credit_note_balances(db, note, inv)}
     data = {**effect, 'journal_id': note.journal_id, 'ticket_id': getattr(note, 'ticket_id', None), 'note_number': note.note_number, 'note_date': note.note_date, 'client_name': client.name if client else '',
             'client_gstin': client.gstin if client and client.gstin else '', 'invoice_number': inv.invoice_number if inv else '',
             'reason': note.reason, 'taxable_paise': note.taxable_paise, 'tax_paise': note.tax_paise, 'total_paise': note.total_paise,

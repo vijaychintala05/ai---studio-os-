@@ -92,7 +92,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError('Choose a quote for this company, client, and project.')
             # A quote that is not accepted yet is accepted by approving its invoice, on the invoice date, so a sale
             # needs one approval fewer. The acceptance's own checks run once the invoice date is known (below).
-            accept_quote = not db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id))
+            accepted_on = db.scalar(select(SalesQuoteAcceptance.accepted_date).where(SalesQuoteAcceptance.quote_id == q.id))
+            accept_quote = not accepted_on
             # One quote, one invoice (the Quotes list shows it as Invoiced). Approval checks again, so a second draft
             # made before the first posted cannot bill the same quote twice. A reversed invoice frees the quote.
             billed = db.scalar(select(SalesInvoice.invoice_number).where(
@@ -116,6 +117,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         due_date = _iso(d.get('due_date'), 'Due date')
         if due_date < inv_date:
             raise ValueError('Due date cannot be earlier than invoice date.')
+        if quote_id is not None and accepted_on and inv_date < accepted_on:
+            # A quote is billed once the client accepts it; an earlier invoice date is a typing slip.
+            raise ValueError(f'The invoice date cannot be earlier than the day quote {q.quote_number} was accepted ({accepted_on}).')
         assert_dated_open(db, ent_id, inv_date, 'sales')
         supply_type = str(d.get('supply_type') or 'intra').strip().lower()
         if supply_type not in ('intra', 'inter'):
