@@ -69,7 +69,7 @@ def test_client_receipts_tds_advances_and_statement(admin, monkeypatch):
         'invoice_id': inv_id, 'deposit_account_id': bank_id,
         'amount_paise': 100, 'receipt_date': '2026-11-13', 'reference': 'NEFT-OVER',
     })
-    assert over.status_code == 422
+    assert over.status_code == 422 and 'already fully paid' in over.text and 'Record client retainer' in over.text, over.text
 
     # Customer statement agrees to the paisa: receivable 0, unallocated retainer ₹100 (10,000 paise)
     stmt = admin.get(f'/api/sales/clients/{sa["client_id"]}/statement').json()
