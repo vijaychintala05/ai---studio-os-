@@ -394,6 +394,15 @@ def _clean_reminders(raw) -> list[dict]:
     return out
 
 
+def _readable_day(value) -> str:
+    """2026-12-15 -> 15 Dec 2026, for messages people read; anything that is not a date is returned as it is."""
+    try:
+        day = value if isinstance(value, dt.date) else dt.date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return str(value)
+    return f'{day.day} {day.strftime("%b %Y")}'
+
+
 def _clean_dependencies(db: Session, raw, project_id: int | None, task_id: int | None = None,
                         start_date: str = '', due_date: str = '') -> list[dict]:
     if raw is None or raw == '':
@@ -414,19 +423,20 @@ def _clean_dependencies(db: Session, raw, project_id: int | None, task_id: int |
         else:
             raise ValueError('Invalid dependency entry.')
         if type(pred_id) is not int or pred_id <= 0:
-            raise ValueError('Dependency predecessor must be a valid task ID.')
+            raise ValueError('Choose the task that must come first from the list.')
         if kind not in ('hard', 'soft', 'related'):
-            raise ValueError('Dependency kind must be hard, soft, or related.')
+            raise ValueError('Choose how the tasks are linked: Blocks, Warning or Related.')
         if task_id is not None and pred_id == task_id:
             raise ValueError('A task cannot depend on itself.')
         pred = db.get(Task, pred_id)
         if not pred or pred.deleted_at:
-            raise ValueError(f'Referenced dependency task #{pred_id} was not found.')
+            raise ValueError('The task this depends on was not found. It may have been deleted.')
         if project_id is not None and pred.project_id is not None and pred.project_id != project_id:
             raise ValueError('Dependencies must be within the same project.')
         if kind == 'hard' and start_date and pred.due_date and start_date < pred.due_date:
             raise ValueError(
-                f'Start date ({start_date}) cannot be before hard dependency #{pred.id} due date ({pred.due_date}).'
+                f'This task starts on {_readable_day(start_date)}, before "{pred.title}" is due on {_readable_day(pred.due_date)}. '
+                'Move the start date, or link the tasks as Warning instead of Blocks.'
             )
         if task_id is not None:
             validate_new_link(existing_links, pred_id, task_id, kind)

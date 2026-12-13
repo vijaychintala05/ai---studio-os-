@@ -44,6 +44,7 @@ function tpResetDraft(opts = {}) {
     subtasks: Array.isArray(pre.subtasks) ? [...pre.subtasks] : [],
     checklist: Array.isArray(pre.checklist) ? [...pre.checklist] : [],
     dependencies: [],
+    existing_dependencies: Array.isArray(pre.dependencies) ? pre.dependencies.map(x => ({predecessor_id: Number(x.predecessor_id), title: x.title || '', kind: x.kind})) : [],
     review_requirement: pre.review_requirement || 'none',
     reviewer: pre.reviewer || '',
     client_reviewer: pre.client_reviewer || '',
@@ -82,6 +83,18 @@ function tpTypeMeta(typeKey) {
 
 // F11: role names for the Assignee suggestions. Defined here so this file does not depend on app.js.
 const TP_ROLE_LABELS = {admin: 'Owner', manager: 'Manager', architect: 'Architect', accounts: 'Accounts', site_engineer: 'Site engineer', viewer: 'Viewer'};
+// how two tasks are linked, in the words the picker uses
+function tpDepKindLabel(kind) {
+  return ({hard: 'Blocks', soft: 'Warning', related: 'Related'})[kind] || String(kind || '');
+}
+
+// tasks this one can wait for: never itself, and not one it already waits for
+function tpDependencyChoices(tasks, d) {
+  const taken = new Set([...(d.dependencies || []), ...(d.existing_dependencies || [])].map(x => Number(x.predecessor_id)));
+  const self = Number(tpState.editTaskId || 0);
+  return (tasks || []).filter(t => Number(t.id) !== self && !taken.has(Number(t.id)));
+}
+
 function tpRoleLabel(role) {
   return TP_ROLE_LABELS[role] || (role ? String(role).replaceAll('_', ' ') : 'Team member');
 }
@@ -299,7 +312,7 @@ function tpRenderPanel() {
             <option value="">None</option>
             ${milestones.map(m => `<option value="${Number(m.id)}"${String(m.id) === String(d.stage_id) ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
           </select>
-          ${d.suggested_due_date ? `<div class="tp-hint">Suggested due: ${esc(d.suggested_due_date)} <button type="button" class="link-btn" data-tp-action="use-suggested-due">Apply</button></div>` : ''}
+          ${d.suggested_due_date ? `<div class="tp-hint">Suggested due: ${esc(dayText(d.suggested_due_date))} <button type="button" class="link-btn" data-tp-action="use-suggested-due">Apply</button></div>` : ''}
         </div>` : ''}
         <div class="field">
           <label for="tpStartDate">Start date</label>
@@ -407,18 +420,19 @@ function tpRenderPanel() {
       <summary>3 · Advanced configuration <span class="muted">Dependencies · Recurrence · Reminders · Visibility</span></summary>
       <div class="tp-advanced-body">
         ${d.mode === 'project' ? `<div class="tp-list-block">
-          <div class="tp-list-head"><strong>Dependencies</strong><span class="muted">${d.dependencies.length}</span></div>
+          <div class="tp-list-head"><strong>Dependencies</strong><span class="muted">${d.dependencies.length + (d.existing_dependencies || []).length}</span></div>
           <div class="tp-list-items">
-            ${d.dependencies.map((dep, i) => `<div class="tp-list-row"><span>#${Number(dep.predecessor_id)} ${esc(dep.title || '')} (${esc(dep.kind)})</span><button type="button" class="tp-chip-x" data-tp-action="rm-dep" data-i="${i}">×</button></div>`).join('')}
+            ${(d.existing_dependencies || []).map(dep => `<div class="tp-list-row"><span>${esc(dep.title || 'Task')} · ${esc(tpDepKindLabel(dep.kind))}</span><span class="muted">Already linked</span></div>`).join('')}
+            ${d.dependencies.map((dep, i) => `<div class="tp-list-row"><span>${esc(dep.title || 'Task')} · ${esc(tpDepKindLabel(dep.kind))}</span><button type="button" class="tp-chip-x" data-tp-action="rm-dep" data-i="${i}" aria-label="Remove this link">×</button></div>`).join('')}
           </div>
           <div class="tp-inline-add">
             <select class="form-input" id="tpDepTask">
               <option value="">Select predecessor task…</option>
-              ${openTasks.map(t => `<option value="${Number(t.id)}" data-title="${esc(t.title)}" data-due="${esc(t.due_date || '')}">#${Number(t.id)} ${esc(t.title)}${t.due_date ? ' (due ' + esc(t.due_date) + ')' : ''}</option>`).join('')}
+              ${tpDependencyChoices(openTasks, d).map(t => `<option value="${Number(t.id)}" data-title="${esc(t.title)}" data-due="${esc(t.due_date || '')}">${esc(t.title)}${t.due_date ? ' (due ' + esc(dayText(t.due_date)) + ')' : ''}</option>`).join('')}
             </select>
             <select class="form-input" id="tpDepKind">
-              <option value="hard">Blocks (hard)</option>
-              <option value="soft">Warning (soft)</option>
+              <option value="hard">Blocks: must finish first</option>
+              <option value="soft">Warning: should finish first</option>
               <option value="related">Related</option>
             </select>
             <button type="button" class="btn btn-secondary btn-sm" data-tp-action="add-dep">+ Add</button>
@@ -594,13 +608,13 @@ async function openTaskDetailDrawer(taskId) {
     }).join('');
     const comments = Array.isArray(t.comments) ? t.comments : [];
     const commentRows = comments.map(c => `<div class="tp-comment">
-      <div class="tp-comment-head"><strong>${esc(c.author_name || 'Team member')}</strong><span>${esc(String(c.created_at || '').slice(0, 16).replace('T', ' '))}</span></div>
+      <div class="tp-comment-head"><strong>${esc(c.author_name || 'Team member')}</strong><span>${esc(time(c.created_at))}</span></div>
       <div class="tp-comment-body">${esc(c.body)}</div>
     </div>`).join('');
     const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
     const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
       <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
-      <small class="muted">${esc((r.stage || '').replaceAll('_', ' '))} · ${esc(r.actor || '')} · ${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</small>
+      <small class="muted">${esc((r.stage || '').replaceAll('_', ' '))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
     const canSubmitReview = !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review';   // nothing to review on finished or cancelled work
@@ -614,8 +628,8 @@ async function openTaskDetailDrawer(taskId) {
     const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
 
     const dateRange = (t.start_date && t.due_date) ? `${dayText(t.start_date)} → ${dayText(t.due_date)}` : (t.due_date || t.start_date ? dayText(t.due_date || t.start_date) : 'Not set');
-    const createdFmt = String(t.created_at || '').slice(0, 16).replace('T', ' ');
-    const completedFmt = t.completed_at ? String(t.completed_at).slice(0, 16).replace('T', ' ') : '—';
+    const createdFmt = time(t.created_at);                    // local time, not the stored UTC clock
+    const completedFmt = t.completed_at ? time(t.completed_at) : '—';
     const drawerHtml = `<div class="tp-detail">
       <div class="tp-drawer-hero">
         <div class="tp-drawer-bar">
@@ -900,7 +914,7 @@ document.addEventListener('click', async e => {
     const predId = Number(sel.value);
     const predDue = opt?.dataset.due || '';
     if (kind === 'hard' && d.start_date && predDue && d.start_date < predDue) {
-      notify(`Start date (${d.start_date}) cannot be before hard dependency due date (${predDue}).`, true);
+      notify(`This task starts on ${dayText(d.start_date)}, before "${opt?.dataset.title || 'that task'}" is due on ${dayText(predDue)}. Move the start date, or choose Warning instead of Blocks.`, true);
       return;
     }
     if (!d.dependencies.some(x => x.predecessor_id === predId)) {
