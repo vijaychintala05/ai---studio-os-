@@ -483,6 +483,20 @@ def payment_request_key(item):
     return (item.after_data or {}).get('idempotency_key')or f'ticket-{item.ticket_id}-item-{item.id}'
 
 
+REVIEW_NEEDED_WORDS = {'internal': 'an internal review', 'client': 'the client\'s approval',
+                       'internal_and_client': 'an internal review and the client\'s approval'}
+
+
+def _review_done_first(d, existing):
+    """A task that needs a review or the client's approval is finished by approving the review, not by marking it done."""
+    if d.get('status') != 'done' or existing.status == 'done':
+        return
+    need = d.get('review_requirement', existing.review_requirement) or 'none'
+    stage = d.get('review_stage', existing.review_stage) or ''
+    if need in REVIEW_NEEDED_WORDS and stage != 'approved':
+        raise ValueError(f'This task needs {REVIEW_NEEDED_WORDS[need]} before it is done. Send it for review instead.')
+
+
 def _site_report_date_ok(value):
     """A site report may be written for today or an earlier day, never a later one. Blank means the day it is saved."""
     if value in (None, ''):
@@ -800,6 +814,7 @@ def validate_item(db:Session,item):
                 if 'title' in d and (not isinstance(d.get('title'),str) or len(d['title'].strip())<2):
                     raise ValueError('Task title required')
                 task_panel.validate_task_data(db, d, is_update=True, existing_task=existing)
+                _review_done_first(d, existing)
             if d.get('progress') is not None and (type(d['progress']) is not int or not 0<=d['progress']<=100):raise ValueError('Invalid progress')
         elif kind=='site_update':
             if not isinstance(d.get('note'),str) or len(d['note'].strip())<2:raise ValueError('Write what happened on site before saving the report.')
@@ -1082,13 +1097,16 @@ def apply_item(db:Session,item,actor):
             tkt = db.get(ApprovalTicket, item.ticket_id)
             uid = tkt.submitter_id if (tkt and tkt.submitter_id) else obj.created_by_id
             if uid is not None:
+                # A quick log is a draft in the person's My time, on the firm's day, so it is submitted and approved
+                # like any other time instead of skipping the timesheet.
+                from .chart_of_accounts import local_today
                 db.add(TimeEntry(
                     user_id=uid,
                     task_id=obj.id,
-                    work_date=now().date().isoformat(),
+                    work_date=local_today().isoformat(),
                     minutes=min(add_mins, 24 * 60),
                     note=f'Logged on {obj.title[:120]}',
-                    status='approved',
+                    status='draft',
                 ))
         task_panel.apply_task_extras(db, obj, d, clean, actor, is_create=False)
         if not was_done and obj.status in CLOSED_TASK_STATUSES and obj.recurrence:
