@@ -83,7 +83,7 @@ function ppSection(key, d) {
     const canPhoto = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
     const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
-      `<td>${esc(ppSeverity(x.severity))}</td><td>${esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
+      `<td>${esc(ppSeverity(x.severity))}</td><td>${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="muted">Overdue</span>' : esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
     const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? ` · showing the ${Number(d.shown || d.items.length)} due soonest` : '';
     return `<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
@@ -96,10 +96,11 @@ function ppSection(key, d) {
     const undecided = Boolean(d.budget_undecided);
     const contractLabel = d.contract_value_paise != null ? ppRs(d.contract_value_paise) : 'Not decided';
     const budgetLabel = !undecided ? ppRs(d.approved_budget_paise ?? d.budget_paise) : 'Not decided';
-    const utilLabel = d.utilisation_pct != null ? `${Number(d.utilisation_pct)}%` : 'Not applicable';
+    const overBudget = d.utilisation_pct != null && Number(d.utilisation_pct) > 100;
+    const utilLabel = d.utilisation_pct != null ? `${Number(d.utilisation_pct)}%` : 'No budget yet';
     const profitLabel = d.expected_profit_paise != null ? ppRs(d.expected_profit_paise) : 'Not available';
     const reminder = undecided
-      ? `<div class="pp-reminder-banner"><strong>No approved spending budget set yet.</strong> Expenses and POs are tracked normally and will automatically count toward budget utilisation once you derive the budget from an approved Client Sales Invoice.</div>`
+      ? `<div class="pp-reminder-banner"><strong>No spending budget yet.</strong> Expenses and purchase orders are still recorded. They count against the budget once you set it from an approved client invoice.</div>`
       : '';
     const deriveBtn = canDerive
       ? `<div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-derive-budget="${Number(state.pp.id)}">${undecided ? 'Set budget from approved invoice' : 'Revise budget from invoice'}</button></div>`
@@ -113,7 +114,7 @@ function ppSection(key, d) {
       `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong><small>Books ${esc(ppRs(d.posted_cost_paise || 0))} · staff time ${esc(ppRs(d.staff_time_cost_paise || 0))}</small></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
-      `<div class="pp-fin-tile"><small>Budget utilisation</small><strong>${esc(utilLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Budget used</small><strong${overBudget ? ' class="sense-neg"' : ''}>${esc(utilLabel)}</strong>${overBudget ? '<small>Over the approved budget.</small>' : ''}</div>` +
       `<div class="pp-fin-tile"><small>Contract less known costs</small><strong>${esc(profitLabel)}</strong><small>Recorded and committed costs only. Not a profit forecast.</small></div>` +
       `</div>` + deriveBtn + revs;
     const acc = state.pp.accounting;
