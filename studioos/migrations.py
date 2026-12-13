@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 91
+LATEST_VERSION = 92
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -594,6 +594,14 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 91, 'People tab: leave types on requests, monthly leave limit, leave balance adjustments', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=91)"))
+        # v92: People tab phase 3. people_attendance_corrections is a new table made by create_all. A one-day leave may
+        # be for half the day, and the leave policy may say after how many days comp-off lapses. Additive: nullable
+        # columns, no data touched.
+        add_column('leave_requests', 'half_day', 'VARCHAR(10)')
+        add_column('people_leave_policies', 'comp_off_expiry_days', 'INTEGER')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 92, 'People tab: half-day leave, comp-off expiry, attendance corrections', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=92)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

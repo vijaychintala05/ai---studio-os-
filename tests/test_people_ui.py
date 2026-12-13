@@ -150,7 +150,7 @@ def test_work_calendar_drafts():
     assert got['time'][2] == {'kind': 'holiday_remove', 'data': {'holiday_id': 9}}
     assert got['people'] == [{'kind': 'people_states_set', 'data': {'states': ['KA', 'TS']}},
                              {'kind': 'people_leave_policy_set', 'data': {'year': 2026, 'types': [{'name': 'Fictional leave', 'yearly_days': 12, 'carry_forward_max': None}],
-                                                                                      'monthly_limit': None}}]
+                                                                                      'monthly_limit': None, 'comp_off_expiry_days': None}}]
     assert 'whole number' in got['bad']
     check_fields(got['people'], PEOPLE_FIELDS)
     check_fields(got['time'], TIME_FIELDS)
@@ -190,3 +190,35 @@ def test_leave_screen_asks_cancels_and_shows_balances():
     assert 'half days' in got['bad']
     check_fields(got['people'], PEOPLE_FIELDS)
     assert 'Draft balance change for 2026' in got['person'] and 'Leave in 2026' in got['person']
+
+
+@needs_node
+def test_leave_screen_half_days_fixes_and_comp_off_notes():
+    got = run(['people.js'], SETUP + r"""
+(async () => {
+  LEAVE.fix_statuses = {present: 'Present', half_day: 'Present half the day', absent: 'Absent'};
+  LEAVE.can_decide = true;
+  LEAVE.balances.types[0].prorated_from = '2026-03-10';
+  LEAVE.balances.types[0].this_year_days = 6.5;
+  Object.assign(LEAVE.balances.types[2], {expiry_days: 30, expired: 1, expiring: [{earned_on: '2026-06-07', lapses_on: '2026-07-07', days: 0.5}]});
+  LEAVE.attendance.days.push({date: '2026-06-03', weekday: 'Wed', status: 'half_leave', label: 'Half-day leave: Casual, first half', minutes: 240},
+                             {date: '2026-06-04', weekday: 'Thu', status: 'present', label: 'Present (fixed: Fictional site day)', minutes: 0});
+  replies['/api/people/requests'].to_decide.push({kind: 'attendance', ticket_id: 94, user_id: 3, name: 'Fictional Supervisor', date: '2026-06-02',
+                                                  fix: 'Present', reason: 'Fictional site day'});
+  replies['/api/people/attendance/fix'] = {ticket_id: 95};
+  const page = await settle(peLeaveView);
+  const s = GK_SCREENS.leave.submit;
+  await s.ask({values: {leave_type: 'Casual', from_date: '2026-07-13', to_date: '2026-07-13', half_day: 'second', reason: ''}});
+  await s.fix({dataset: {id: '1'}, values: {date: '2026-06-02', status: 'present', note: 'Fictional site day'}});
+  await GK_SCREENS.person.submit.fix({dataset: {id: '2'}, values: {date: '2026-06-02', status: 'absent', note: 'Fictional absence'}});
+  console.log(JSON.stringify({page, ask: sent('/api/people/leave/ask'), fix: sent('/api/people/attendance/fix')}));
+})();
+""")
+    page = got['page']
+    for words in ('Half-day leave: Casual, first half', 'Present (fixed: Fictional site day)', 'Attendance: Present',
+                  'Joined on 2026-03-10', 'Casual 6.5 days', 'Comp-off lapses 30 days', '1 day of comp-off lapsed unused',
+                  'lapses on 2026-07-07', 'Ask for a fix', 'Second half'):
+        assert words in page, words
+    assert got['ask'] == [{'leave_type': 'Casual', 'from_date': '2026-07-13', 'to_date': '2026-07-13', 'reason': '', 'half_day': 'second'}]
+    assert got['fix'] == [{'user_id': 1, 'date': '2026-06-02', 'status': 'present', 'note': 'Fictional site day'},
+                          {'user_id': 2, 'date': '2026-06-02', 'status': 'absent', 'note': 'Fictional absence'}]

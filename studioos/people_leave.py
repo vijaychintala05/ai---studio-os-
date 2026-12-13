@@ -11,6 +11,19 @@ Loss of pay has no balance. The policy's monthly limit counts every paid type in
 sick leave (owner's rule, 13 Dec 2026: nobody can plan being ill), comp-off and loss of pay.
 
 Days are counted in half days inside this module so sums never drift; readers get days (half days / 2).
+
+Phase 3 (schema v92):
+- Half-day leave: a one-day request may be for the first or second half of a working day. It counts half a day, and
+  time can still be logged that day for the other half.
+- Pro-rating: a person who joined during the year (users.joining_date) gets the year's days for the months they work,
+  counting the joining month when they joined by the 15th, rounded down to half a day. Carry-forward and later years
+  are unchanged.
+- Comp-off expiry: when the year's policy sets comp_off_expiry_days, a comp-off day must be used on or after the day it
+  was earned and within that many days, or it lapses. The oldest comp-off is used first. Days the owner typed in do
+  not lapse.
+- Attendance fixes (FIX_TYPE): when the time log does not tell the truth about a working day (forgot to log a site
+  day, or was absent without leave), the person or a manager asks for a fix, and a manager or the owner approves it
+  (never their own). The latest fix for a day shows in attendance.
 """
 from __future__ import annotations
 
@@ -22,7 +35,7 @@ from . import people_core as core
 from . import people_rules as rules
 from . import time_rules_core as time_core
 from .db import ApprovalTicket, ApprovalTicketItem, User
-from .people_models import LeaveAdjustment, LeavePolicy
+from .people_models import AttendanceCorrection, LeaveAdjustment, LeavePolicy
 from .roles import ADMIN_ONLY, PEOPLE_EDIT_ROLES, PEOPLE_INSIGHT_ROLES
 
 REQUEST_TYPE = rules.LEAVE_REQUEST_TYPE
@@ -33,6 +46,10 @@ BUILT_IN = (COMP_OFF, LOSS_OF_PAY)
 APPROVER_ROLES = PEOPLE_INSIGHT_ROLES          # the owner and managers decide leave
 _OPEN_TICKET = ('committed', 'reversed', 'rejected')
 _MAX_YEARS_BACK = 10
+HALVES = {'first': 'first half', 'second': 'second half'}
+FIX_TYPE = rules.ATTENDANCE_FIX_TYPE
+FIX_STATUSES = {'present': 'Present', 'half_day': 'Present half the day', 'absent': 'Absent'}
+FIX_DAYS_BACK = 62                             # a fix is for a day in about the last two months, before payroll moves on
 
 
 def in_monthly_limit(name):
@@ -79,6 +96,33 @@ def monthly_limit(db, year):
     return row.monthly_limit if row else None
 
 
+def comp_off_expiry_days(db, year):
+    row = policy_row(db, year)
+    return row.comp_off_expiry_days if row else None
+
+
+def joined_on(db, user_id):
+    """The day a person joined, from their login's joining date, or None when it is empty or not a date."""
+    user = db.get(User, user_id)
+    try:
+        return dt.date.fromisoformat(str(user.joining_date or '')[:10]) if user else None
+    except ValueError:
+        return None
+
+
+def yearly_half(db, user_id, year, yearly_days):
+    """Half days of a policy type for the year, pro-rated for a person who joined during it (owner's rule: months
+    worked, the joining month counting when they joined by the 15th, rounded down to half a day)."""
+    full = yearly_days * 2
+    joined = joined_on(db, user_id)
+    if joined is None or joined.year < year:
+        return full
+    if joined.year > year:
+        return 0
+    months = 12 - joined.month + (1 if joined.day <= 15 else 0)
+    return (full * months) // 12
+
+
 def _approved(db, user_id, year):
     from .work_mgmt_models import LeaveRequest
     first, last = f'{year:04d}-01-01', f'{year:04d}-12-31'
@@ -104,21 +148,21 @@ def waiting(db, user_id=None, exclude_item_id=None):
 
 
 def _spans(db, user_id, year, exclude_item_id=None):
-    """Every leave of the person touching the year: (from, to, type, 'approved' | 'waiting')."""
-    out = [(r.from_date, r.to_date, r.leave_type, 'approved') for r in _approved(db, user_id, year)]
+    """Every leave of the person touching the year: (from, to, type, 'approved' | 'waiting', half day or None)."""
+    out = [(r.from_date, r.to_date, r.leave_type, 'approved', r.half_day) for r in _approved(db, user_id, year)]
     for item, _t in waiting(db, user_id, exclude_item_id):
         d = item.after_data
         if str(d.get('from_date', '')) <= f'{year:04d}-12-31' and str(d.get('to_date', '')) >= f'{year:04d}-01-01':
-            out.append((d['from_date'], d['to_date'], d.get('leave_type'), 'waiting'))
+            out.append((d['from_date'], d['to_date'], d.get('leave_type'), 'waiting', d.get('half_day')))
     return out
 
 
-def _weighted(db, user_id, spans, year):
-    """{(type, how): half days in the year}, and {(YYYY-MM): half days of policy types} per month."""
+def _span_days(db, user_id, spans, year):
+    """[(ISO date, half days, type, how)] for every leave day in the year, half-day leave counting at most 1."""
     state = _state(db, user_id)
     lo, hi = dt.date(year, 1, 1), dt.date(year, 12, 31)
-    by_type, by_month_type = {}, {}
-    for a, b, kind, how in spans:
+    out = []
+    for a, b, kind, how, half in spans:
         try:
             start, end = max(dt.date.fromisoformat(a), lo), min(dt.date.fromisoformat(b), hi)
         except (TypeError, ValueError):
@@ -127,8 +171,16 @@ def _weighted(db, user_id, spans, year):
             continue
         for iso, w in day_weights(db, start, end, state).items():
             if w:
-                by_type[(kind, how)] = by_type.get((kind, how), 0) + w
-                by_month_type[(iso[:7], kind)] = by_month_type.get((iso[:7], kind), 0) + w
+                out.append((iso, min(w, 1) if half else w, kind, how))
+    return out
+
+
+def _weighted(db, user_id, spans, year):
+    """{(type, how): half days in the year}, and {(YYYY-MM, type): half days} per month."""
+    by_type, by_month_type = {}, {}
+    for iso, w, kind, how in _span_days(db, user_id, spans, year):
+        by_type[(kind, how)] = by_type.get((kind, how), 0) + w
+        by_month_type[(iso[:7], kind)] = by_month_type.get((iso[:7], kind), 0) + w
     return by_type, by_month_type
 
 
@@ -163,6 +215,39 @@ def comp_off_earned(db, user_id, year):
     return total, earned_on
 
 
+def comp_off_ledger(db, user_id, year, spans, today=None):
+    """How the comp-off earned in a year is used, oldest first, under the year's expiry rule.
+    Returns {'expiry_days', 'expired', 'uncovered', 'expiring'} in half days; 'expiring' lists unused comp-off that
+    lapses within 14 days. With no expiry rule nothing lapses and any earned day covers any comp-off leave."""
+    from .time_rules import studio_today
+    today = (today or studio_today()).isoformat()
+    expiry = comp_off_expiry_days(db, year)
+    _total, earned_on = comp_off_earned(db, user_id, year)
+    units = []
+    for e in sorted(earned_on, key=lambda e: e['date']):
+        lapses = (dt.date.fromisoformat(e['date']) + dt.timedelta(days=expiry)).isoformat() if expiry else None
+        units.append([e['date'], int(e['days'] * 2), lapses])
+    pool = max(0, adjustments(db, user_id, year).get(COMP_OFF, 0))
+    uncovered = 0
+    for iso, w, kind, _how in sorted(d for d in _span_days(db, user_id, spans, year) if d[2] == COMP_OFF):
+        need = w
+        for u in units:
+            if not need:
+                break
+            if u[1] and (expiry is None or u[0] <= iso <= u[2]):
+                take = min(u[1], need)
+                u[1] -= take
+                need -= take
+        take = min(pool, need)
+        pool -= take
+        uncovered += need - take
+    expired = sum(u[1] for u in units if u[2] is not None and u[2] < today)
+    soon = (dt.date.fromisoformat(today) + dt.timedelta(days=14)).isoformat()
+    expiring = [{'earned_on': u[0], 'lapses_on': u[2], 'days': days(u[1])} for u in units
+                if u[1] and u[2] is not None and today <= u[2] <= soon]
+    return {'expiry_days': expiry, 'expired': expired, 'uncovered': uncovered, 'expiring': expiring}
+
+
 def adjustments(db, user_id, year):
     """{leave type: half days} the owner typed in for the year."""
     out = {}
@@ -179,7 +264,7 @@ def _closing(db, user_id, year, name, depth=0):
         return 0
     taken, _m = _weighted(db, user_id, [s for s in _spans(db, user_id, year) if s[3] == 'approved' and s[2] == name], year)
     used = sum(taken.values())
-    return max(0, kind['yearly_days'] * 2 + _carried_in(db, user_id, year, name, depth + 1)
+    return max(0, yearly_half(db, user_id, year, kind['yearly_days']) + _carried_in(db, user_id, year, name, depth + 1)
                + adjustments(db, user_id, year).get(name, 0) - used)
 
 
@@ -202,27 +287,34 @@ def balances(db, user_id, year, exclude_item_id=None):
     used, _m = _weighted(db, user_id, spans, year)
     extra = adjustments(db, user_id, year)
     rows = []
+    joined = joined_on(db, user_id)
     for t in policy or []:
         name = t['name']
         carried = _carried_in(db, user_id, year, name)
-        allowed = t['yearly_days'] * 2 + carried + extra.get(name, 0)
+        yearly = yearly_half(db, user_id, year, t['yearly_days'])
+        allowed = yearly + carried + extra.get(name, 0)
         taken, asked = used.get((name, 'approved'), 0), used.get((name, 'waiting'), 0)
-        rows.append({'type': name, 'yearly_days': t['yearly_days'], 'carried_in': days(carried),
+        rows.append({'type': name, 'yearly_days': t['yearly_days'], 'this_year_days': days(yearly),
+                     'prorated_from': joined.isoformat() if joined and joined.year == year and yearly != t['yearly_days'] * 2 else None,
+                     'carried_in': days(carried),
                      'adjusted': days(extra.get(name, 0)), 'allowed': days(allowed), 'taken': days(taken),
                      'waiting': days(asked), 'left': days(allowed - taken - asked), 'has_balance': True,
                      'carry_forward_max': t['carry_forward_max']})
     earned, earned_on = comp_off_earned(db, user_id, year)
     c_taken, c_asked = used.get((COMP_OFF, 'approved'), 0), used.get((COMP_OFF, 'waiting'), 0)
+    ledger = comp_off_ledger(db, user_id, year, spans)
     c_allowed = earned + extra.get(COMP_OFF, 0)
     rows.append({'type': COMP_OFF, 'yearly_days': None, 'carried_in': 0, 'adjusted': days(extra.get(COMP_OFF, 0)),
                  'earned': days(earned), 'earned_on': earned_on, 'allowed': days(c_allowed), 'taken': days(c_taken),
-                 'waiting': days(c_asked), 'left': days(c_allowed - c_taken - c_asked), 'has_balance': True,
+                 'waiting': days(c_asked), 'expired': days(ledger['expired']), 'expiring': ledger['expiring'],
+                 'expiry_days': ledger['expiry_days'],
+                 'left': days(c_allowed - c_taken - c_asked - ledger['expired']), 'has_balance': True,
                  'carry_forward_max': 0})
     rows.append({'type': LOSS_OF_PAY, 'yearly_days': None, 'taken': days(used.get((LOSS_OF_PAY, 'approved'), 0)),
                  'waiting': days(used.get((LOSS_OF_PAY, 'waiting'), 0)), 'has_balance': False})
     other = sum(v for (kind, how), v in used.items() if kind is None and how == 'approved')
     return {'year': year, 'policy_set': policy is not None, 'monthly_limit': monthly_limit(db, year), 'types': rows,
-            'other_leave_days': days(other)}
+            'other_leave_days': days(other), 'comp_off_expiry_days': comp_off_expiry_days(db, year)}
 
 
 # ------------------------------------------------------------------ validate and apply
@@ -268,20 +360,36 @@ def check_request(db, item, d):
         raise ValueError('Choose one of the leave types: ' + ', '.join((*names, *BUILT_IN)))
     if d.get('reason') is not None:
         core.check_text(d['reason'], 'The reason', 0, 300)
+    half = d.get('half_day')
+    if half is not None:
+        if half not in HALVES:
+            raise ValueError('Half-day leave is for the first half or the second half of the day')
+        if a != b:
+            raise ValueError('Half-day leave is for one day; ask for the other days as full days in a separate request')
     weights = day_weights(db, a, b, _state(db, who.id))
+    if half is not None:
+        if weights.get(a.isoformat()) != 2:
+            raise ValueError(f'{a} is not a full working day, so there is no half day of leave to ask for')
+        weights = {a.isoformat(): 1}
     asked = sum(weights.values())
     if not asked:
         raise ValueError('Those days are all weekly offs or holidays, so there is no leave to ask for')
     exclude = getattr(item, 'id', None)
     taken = leave_dates(db, who.id)
+    for r in _approved(db, who.id, year):
+        if r.half_day is not None and r.from_date <= b.isoformat() and r.to_date >= a.isoformat():
+            if half is None or r.half_day == half:
+                raise ValueError(f'{who.display_name or who.username} already has half-day leave on {r.from_date}')
     for iso, _w in weights.items():
         if iso in taken:
             raise ValueError(f'{who.display_name or who.username} is already on leave on {iso}')
     for other, _t in waiting(db, who.id, exclude):
         o = other.after_data
+        if half is not None and o.get('half_day') not in (None, half):
+            continue                                    # the other half of the same day
         if str(o.get('from_date', '')) <= b.isoformat() and str(o.get('to_date', '')) >= a.isoformat():
             raise ValueError(f'A leave request for {o["from_date"]} to {o["to_date"]} is already waiting for a decision')
-    booked = db.scalar(select(func.count()).select_from(TimeEntry).where(
+    booked = half is None and db.scalar(select(func.count()).select_from(TimeEntry).where(
         TimeEntry.user_id == who.id, TimeEntry.work_date >= a.isoformat(), TimeEntry.work_date <= b.isoformat(),
         TimeEntry.status.in_(time_core.COUNTED_STATUSES)))
     if booked:
@@ -291,6 +399,13 @@ def check_request(db, item, d):
         if row['left'] * 2 < asked:
             raise ValueError(f'Only {row["left"]:g} days of {kind} are left for {year}, and this asks for {days(asked):g}. '
                              'Ask for the rest as Loss of pay')
+    if kind == COMP_OFF and comp_off_expiry_days(db, year):
+        spans = _spans(db, who.id, year, exclude)
+        before = comp_off_ledger(db, who.id, year, spans)['uncovered']
+        mine = (a.isoformat(), b.isoformat(), kind, 'waiting', half)
+        if comp_off_ledger(db, who.id, year, [*spans, mine])['uncovered'] > before:
+            raise ValueError(f'Comp-off is used within {comp_off_expiry_days(db, year)} days of the day it was earned, and '
+                             'no comp-off earned before these days is still open for them. Ask for another type or Loss of pay')
     limit = monthly_limit(db, year)
     capped = [n for n in names if in_monthly_limit(n)]
     if limit is not None and kind in capped:
@@ -331,11 +446,13 @@ def apply_request(db, item, d, actor):
     decider = db.get(User, item.decided_by) if getattr(item, 'decided_by', None) else None
     row = LeaveRequest(user_id=who.id, kind='sick' if d['leave_type'].casefold() == 'sick' else 'leave',
                        from_date=a.isoformat(), to_date=b.isoformat(), reason=(d.get('reason') or '').strip(),
-                       status='approved', leave_type=d['leave_type'], reviewed_by=decider.id if decider else None)
+                       status='approved', leave_type=d['leave_type'], reviewed_by=decider.id if decider else None,
+                       half_day=d.get('half_day'))
     db.add(row)
     db.flush()
+    when = f'on {a}, {HALVES[row.half_day]}' if row.half_day else f'from {a} to {b}'
     return ('leave_requests', row.id, 'create',
-            f'{who.display_name or who.username}: {d["leave_type"]} from {a} to {b} ({days(asked):g} days)')
+            f'{who.display_name or who.username}: {d["leave_type"]} {when} ({days(asked):g} days)')
 
 
 def apply_adjust(db, item, d, actor):
@@ -349,11 +466,73 @@ def apply_adjust(db, item, d, actor):
 
 
 def may_approve(db, role, item, user_id):
-    """A manager may approve someone else's leave request; the owner may approve any (tickets.can_review)."""
+    """A manager may approve someone else's leave request or attendance fix; the owner may approve any (tickets.can_review)."""
     if role not in APPROVER_ROLES or item is None:
         return False
     data = item.get('after') if isinstance(item, dict) else getattr(item, 'after_data', None)
     return isinstance(data, dict) and data.get('user_id') != user_id
+
+
+# ------------------------------------------------------------------ attendance fixes
+
+def waiting_fixes(db, user_id=None, exclude_item_id=None):
+    """Attendance fixes not yet decided: (item, ticket)."""
+    q = (select(ApprovalTicketItem, ApprovalTicket).join(ApprovalTicket, ApprovalTicket.id == ApprovalTicketItem.ticket_id)
+         .where(ApprovalTicketItem.item_type == FIX_TYPE, ApprovalTicketItem.status.in_(('pending', 'approved', 'returned')),
+                ApprovalTicket.status.notin_(_OPEN_TICKET)).order_by(ApprovalTicketItem.id))
+    out = []
+    for item, ticket in db.execute(q).all():
+        d = item.after_data if isinstance(item.after_data, dict) else {}
+        if (exclude_item_id is not None and item.id == exclude_item_id) or (user_id is not None and d.get('user_id') != user_id):
+            continue
+        out.append((item, ticket))
+    return out
+
+
+def fixes_for(db, user_id, first, last):
+    """{ISO date: the latest approved fix} for a person between two ISO dates."""
+    out = {}
+    for row in db.scalars(select(AttendanceCorrection).where(
+            AttendanceCorrection.user_id == user_id, AttendanceCorrection.work_date >= first,
+            AttendanceCorrection.work_date <= last).order_by(AttendanceCorrection.id)):
+        out[row.work_date] = row
+    return out
+
+
+def check_fix(db, item, d):
+    """An attendance fix: the person or a manager asks; it is for a past working day that has no leave on it."""
+    from .time_rules import leave_dates, studio_today
+    actor = _actor(db, item)
+    who = _person(db, d)
+    if who.id != actor.id and actor.role not in APPROVER_ROLES:
+        raise ValueError('You may ask to fix only your own attendance')
+    day = time_core.parse_date(d.get('date'), 'The day to fix')
+    today = studio_today()
+    if day > today:
+        raise ValueError('Attendance can be fixed only for today or a day before it')
+    if (today - day).days > FIX_DAYS_BACK:
+        raise ValueError(f'Attendance can be fixed for the last {FIX_DAYS_BACK} days only')
+    if d.get('status') not in FIX_STATUSES:
+        raise ValueError('Mark the day as present, present half the day, or absent')
+    core.check_text(d.get('note') or '', 'A note saying what happened', 3, 300)
+    iso = day.isoformat()
+    if not day_weights(db, day, day, _state(db, who.id)).get(iso):
+        raise ValueError(f'{iso} is a weekly off or holiday. Log the time worked instead; it earns comp-off')
+    if iso in leave_dates(db, who.id) or any(r.half_day and r.from_date == iso for r in _approved(db, who.id, day.year)):
+        raise ValueError(f'{iso} has approved leave. Cancel the leave first if the person was at work')
+    for other, _t in waiting_fixes(db, who.id, getattr(item, 'id', None)):
+        if other.after_data.get('date') == iso:
+            raise ValueError(f'A fix for {iso} is already waiting for a decision')
+    return who, iso
+
+
+def apply_fix(db, item, d, actor):
+    who, iso = check_fix(db, item, d)
+    row = AttendanceCorrection(user_id=who.id, work_date=iso, status=d['status'], note=d['note'].strip(), created_by=actor)
+    db.add(row)
+    db.flush()
+    return ('attendance_correction', row.id, 'create',
+            f'{who.display_name or who.username}: {iso} marked {FIX_STATUSES[row.status].lower()} ({row.note})')
 
 
 # ------------------------------------------------------------------ attendance
@@ -367,10 +546,14 @@ def attendance(db, user, month):
     job = rules.current_job(db, user)
     listed = {h.holiday_date: h for h in rules.holidays_for(db, first.isoformat(), last.isoformat(), job['work_state'])}
     off = week_off(db)
-    leave = {}
+    leave, half_leave = {}, {}
     for r in _approved(db, user.id, first.year):
+        name = r.leave_type or ('Sick' if r.kind == 'sick' else 'Leave')
+        if r.half_day:
+            half_leave[r.from_date] = f'{name}, {HALVES.get(r.half_day, "half day")}'
+            continue
         for d in time_core.date_range(dt.date.fromisoformat(r.from_date), dt.date.fromisoformat(r.to_date)):
-            leave[d.isoformat()] = r.leave_type or ('Sick' if r.kind == 'sick' else 'Leave')
+            leave[d.isoformat()] = name
     from .time_rules import leave_dates
     for iso in leave_dates(db, user.id):
         leave.setdefault(iso, 'Leave')
@@ -378,13 +561,19 @@ def attendance(db, user, month):
         TimeEntry.user_id == user.id, TimeEntry.work_date >= first.isoformat(), TimeEntry.work_date <= last.isoformat(),
         TimeEntry.status.in_(time_core.COUNTED_STATUSES)).group_by(TimeEntry.work_date)).all())
     today = studio_today().isoformat()
+    fixes = fixes_for(db, user.id, first.isoformat(), last.isoformat())
     rows, counts = [], {}
     for d in time_core.date_range(first, last):
         iso = d.isoformat()
         h = listed.get(iso)
         logged = int(minutes.get(iso) or 0)
+        fix = fixes.get(iso)
         if iso in leave:
             status, label = 'leave', leave[iso]
+        elif iso in half_leave:
+            status, label = 'half_leave', 'Half-day leave: ' + half_leave[iso]
+        elif fix is not None and d.weekday() not in off and not (h is not None and not h.half_day):
+            status, label = fix.status, FIX_STATUSES.get(fix.status, fix.status) + ' (fixed: ' + fix.note + ')'
         elif d.weekday() in off:
             status, label = ('off_worked', 'Worked on a weekly off') if logged else ('off', 'Weekly off')
         elif h is not None and not h.half_day:
@@ -396,7 +585,8 @@ def attendance(db, user, month):
         else:
             status, label = 'no_time', 'No time logged'
         counts[status] = counts.get(status, 0) + 1
-        rows.append({'date': iso, 'weekday': d.strftime('%a'), 'status': status, 'label': label, 'minutes': logged})
+        rows.append({'date': iso, 'weekday': d.strftime('%a'), 'status': status, 'label': label, 'minutes': logged,
+                     'can_fix': status in ('present', 'no_time', 'half_day', 'absent') and iso <= today})
     return {'month': month, 'days': rows, 'counts': counts}
 
 
@@ -434,9 +624,18 @@ def requests_for(db, viewer):
     to_decide, mine = [], []
     for item, ticket in waiting(db):
         d = item.after_data
-        row = {'ticket_id': ticket.id, 'item_id': item.id, 'user_id': d.get('user_id'), 'name': names.get(d.get('user_id'), ''),
-               'leave_type': d.get('leave_type'), 'from_date': d.get('from_date'), 'to_date': d.get('to_date'),
-               'reason': d.get('reason') or '', 'status': 'waiting'}
+        row = {'kind': 'leave', 'ticket_id': ticket.id, 'item_id': item.id, 'user_id': d.get('user_id'),
+               'name': names.get(d.get('user_id'), ''), 'leave_type': d.get('leave_type'), 'from_date': d.get('from_date'),
+               'to_date': d.get('to_date'), 'half_day': d.get('half_day'), 'reason': d.get('reason') or '', 'status': 'waiting'}
+        if d.get('user_id') == viewer.id or ticket.submitter_id == viewer.id:
+            mine.append(row)
+        elif viewer.role in ADMIN_ONLY or may_approve(db, viewer.role, item, viewer.id):
+            to_decide.append(row)
+    for item, ticket in waiting_fixes(db):
+        d = item.after_data
+        row = {'kind': 'attendance', 'ticket_id': ticket.id, 'item_id': item.id, 'user_id': d.get('user_id'),
+               'name': names.get(d.get('user_id'), ''), 'date': d.get('date'), 'fix': FIX_STATUSES.get(d.get('status'), ''),
+               'reason': d.get('note') or '', 'status': 'waiting'}
         if d.get('user_id') == viewer.id or ticket.submitter_id == viewer.id:
             mine.append(row)
         elif viewer.role in ADMIN_ONLY or may_approve(db, viewer.role, item, viewer.id):
@@ -444,6 +643,7 @@ def requests_for(db, viewer):
     from .work_mgmt_models import LeaveRequest
     for r in db.scalars(select(LeaveRequest).where(LeaveRequest.user_id == viewer.id).order_by(LeaveRequest.from_date.desc(),
                                                                                               LeaveRequest.id.desc()).limit(30)):
-        mine.append({'leave_id': r.id, 'leave_type': r.leave_type or ('Sick' if r.kind == 'sick' else 'Leave'),
-                     'from_date': r.from_date, 'to_date': r.to_date, 'reason': r.reason or '', 'status': r.status})
+        mine.append({'kind': 'leave', 'leave_id': r.id, 'leave_type': r.leave_type or ('Sick' if r.kind == 'sick' else 'Leave'),
+                     'from_date': r.from_date, 'to_date': r.to_date, 'half_day': r.half_day, 'reason': r.reason or '',
+                     'status': r.status})
     return {'to_decide': to_decide, 'mine': mine, 'claims': my_claims_history(db, viewer.id)}

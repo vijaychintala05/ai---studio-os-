@@ -18,6 +18,14 @@ Phase 2 (schema v91) adds leave on top of the same policy:
   days from the policy, the days carried in from last year, comp-off days earned from approved time on a weekly off
   or holiday, and the days taken by approved leave (leave_requests.leave_type names the policy's leave type).
 
+Phase 3 (schema v92):
+- leave_requests.half_day: 'first' or 'second' for leave of half of one working day. Time can still be logged that day.
+- people_leave_policies.comp_off_expiry_days: comp-off earned on a day must be used within this many days, or it lapses.
+  Empty means comp-off does not lapse within the year.
+- people_attendance_corrections: a manager-approved fix to one day's attendance (present, present half the day or
+  absent) when the time log does not tell the truth. Rows are only added; the latest row for a day is the fix.
+- A person who joined during a policy year gets that year's days pro-rated from users.joining_date (no new column).
+
 Salary stays in staff_salaries (time_models.StaffSalary), which is already dated and owner only. People reads it.
 Every row here is written only by an approved ticket item (see people_rules.py).
 """
@@ -67,6 +75,7 @@ class LeavePolicy(Base):
     year: Mapped[int] = mapped_column(Integer, index=True)
     types: Mapped[list] = mapped_column(JSON)       # [{'name', 'yearly_days', 'carry_forward_max'}]
     monthly_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)   # v91: most paid leave days in a month
+    comp_off_expiry_days: Mapped[int | None] = mapped_column(Integer, nullable=True)   # v92: comp-off lapses after this
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -79,6 +88,18 @@ class LeaveAdjustment(Base):
     year: Mapped[int] = mapped_column(Integer)
     leave_type: Mapped[str] = mapped_column(String(40))
     half_days: Mapped[int] = mapped_column(Integer)     # in half days (3 = 1.5 days), may be negative
+    note: Mapped[str] = mapped_column(Text, default='')
+    created_by: Mapped[str] = mapped_column(String(100), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AttendanceCorrection(Base):
+    """v92: one day's attendance fixed by a manager-approved request. Rows are only added; the latest for a day wins."""
+    __tablename__ = 'people_attendance_corrections'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    work_date: Mapped[str] = mapped_column(String(10), index=True)
+    status: Mapped[str] = mapped_column(String(20))     # people_leave.FIX_STATUSES
     note: Mapped[str] = mapped_column(Text, default='')
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

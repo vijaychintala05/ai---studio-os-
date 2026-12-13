@@ -95,7 +95,9 @@ def leave_dates(db, user_id):
             continue
         out.update(d.isoformat() for d in core.date_range(a, b))
     # Owner decision D2: leave_requests is the place of record. Older work_leave rows keep counting until they are retired.
-    for row in db.scalars(select(LeaveRequest).where(LeaveRequest.user_id == user_id, LeaveRequest.status == 'approved')):
+    # v92: half-day leave is left out, so the other half of that day can still be logged.
+    for row in db.scalars(select(LeaveRequest).where(LeaveRequest.user_id == user_id, LeaveRequest.status == 'approved',
+                                                     LeaveRequest.half_day.is_(None))):
         try:
             a, b = core.parse_date(row.from_date), core.parse_date(row.to_date)
         except ValueError:
