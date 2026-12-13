@@ -214,7 +214,7 @@ function tpRenderPreview(d) {
       <div class="tp-meta-card"><small>Type</small><strong>${esc(meta.label)}</strong></div>
       <div class="tp-meta-card"><small>Assignee</small><strong>${esc(d.assignee || 'Unassigned')}${d.collaborators.length ? ' +' + d.collaborators.length : ''}</strong></div>
       <div class="tp-meta-card"><small>Dates</small><strong>${esc(d.start_date ? dayText(d.start_date) : '—')} → ${esc(d.due_date ? dayText(d.due_date) : '—')}</strong></div>
-      <div class="tp-meta-card"><small>Priority · Status</small><strong>${esc(d.priority)} · ${esc(statusWords(d.status))}</strong></div>
+      <div class="tp-meta-card"><small>Priority · Status</small><strong>${esc(d.priority)} · ${esc(tpStatusWord(d.status))}</strong></div>
     </div>
   </div>`;
 }
@@ -616,7 +616,7 @@ async function openTaskDetailDrawer(taskId) {
     $('senseDrawerTitle').textContent = `${t.task_code} · ${t.title}`;
     $('senseDrawerSub').textContent = `${t.is_personal ? 'Personal task' : t.project} · ${t.task_type_label} · ${t.priority}`;
     const tfRows = Object.entries(t.type_fields || {}).map(([k, v]) => `<div class="tp-meta-card"><small>${esc(k.replaceAll('_', ' '))}</small><strong>${esc(v)}</strong></div>`).join('');
-    const subRows = (t.subtasks || []).map(s => `<div class="tp-list-row"><span>#${s.id} ${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>${tpStatusPillHtml(s.status)}</div>`).join('');
+    const subRows = (t.subtasks || []).map(s => `<div class="tp-list-row"><span>${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>${tpStatusPillHtml(s.status)}</div>`).join('');
     const checklistItems = Array.isArray(t.checklist) ? t.checklist : [];
     const checklistRows = checklistItems.map((c, idx) => {
       const txt = typeof c === 'string' ? c : (c?.text || c?.label || '');
@@ -1098,9 +1098,16 @@ function tpPriorityTone(p) {
   return p === 'Critical' ? 'critical' : p === 'High' ? 'warn' : 'gray';
 }
 
+function tpStatusWord(status) {
+  const s = String(status || 'open').toLowerCase();
+  if (s === 'cancelled') return 'Cancelled';
+  if (s === 'closed') return 'Closed';
+  return (TP_KANBAN_COLUMNS.find(c => c.key === tpNormStatus(s)) || TP_KANBAN_COLUMNS[0]).label;   // the same words as the status menu
+}
+
 function tpStatusPillHtml(status) {
   const norm = tpNormStatus(status);
-  return `<span class="tp-status-pill ${tpStatusToneClass(norm)}"><span class="tp-status-dot" aria-hidden="true"></span>${esc(statusWords(status))}</span>`;
+  return `<span class="tp-status-pill ${tpStatusToneClass(norm)}"><span class="tp-status-dot" aria-hidden="true"></span>${esc(tpStatusWord(status))}</span>`;
 }
 
 function tpTaskBadgesHtml(t) {
@@ -1120,7 +1127,10 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
   const overdue = Boolean(t.is_overdue || t.overdue);
   const collabNote = (t.collaborators || []).length ? ` +${t.collaborators.length}` : '';
   const curStatus = tpNormStatus(t.status);
-  const moveControl = canAct
+  // a cancelled or closed task is not "Done": it shows its own word and is not offered the status menu, whose
+  // choices would only reopen or mislabel it
+  const finishedOtherwise = ['cancelled', 'closed'].includes(String(t.status || '').toLowerCase());
+  const moveControl = canAct && !finishedOtherwise
     ? `<select class="tp-move-select ${tpStatusToneClass(curStatus)}" data-tp-move-id="${Number(t.id)}" aria-label="Change status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === curStatus ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
     : tpStatusPillHtml(t.status);
   return `<article class="tp-task-card" tabindex="0" role="button" aria-label="Open task ${esc(t.title)}" data-record-type="task" data-record-id="${Number(t.id)}">
@@ -1241,7 +1251,7 @@ function tpParseDayMs(iso) {
 }
 
 function tpFmtDayIso(ms) {
-  return new Date(ms).toISOString().slice(0, 10);
+  return dayText(new Date(ms).toISOString().slice(0, 10));   // "5 Dec 2026" on the timeline scale, never a machine date
 }
 
 function tpRenderTimeline(list, {showProject}) {
@@ -1292,10 +1302,12 @@ function tpRenderTimeline(list, {showProject}) {
         : curStatus === 'done' ? 'tp-tl-bar tp-tl-bar-done'
         : t.is_personal ? 'tp-tl-bar tp-tl-bar-personal'
         : 'tp-tl-bar';
-      const dateLabel = sStr && dStr ? `${sStr} → ${dStr}` : (sStr ? `Starts ${sStr}` : `Due ${dStr}`);
+      const cancelled = String(t.status || '').toLowerCase() === 'cancelled';
+      const dateLabel = (sStr && dStr ? `${dayText(sStr)} to ${dayText(dStr)}` : (sStr ? `Starts ${dayText(sStr)}` : `Due ${dayText(dStr)}`))
+        + (cancelled ? ' · Cancelled' : '');
       return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
         <td class="tp-tl-info-col">
-          <div><button type="button" class="link-btn" data-action="open-task-detail" data-id="${Number(t.id)}"><strong>${overdue ? '⚠ ' : (curStatus === 'done' ? '✓ ' : '')}${esc(t.title)}</strong></button></div>
+          <div><button type="button" class="link-btn" data-action="open-task-detail" data-id="${Number(t.id)}"><strong>${overdue ? '⚠ ' : (curStatus === 'done' && !cancelled ? '✓ ' : '')}${esc(t.title)}</strong></button></div>
           <div class="muted">${showProject ? (t.is_personal ? 'Personal' : esc(t.project || '')) + ' · ' : ''}${esc(t.assignee || 'Unassigned')} · ${esc(dateLabel)}</div>
           ${tpTaskBadgesHtml(t)}
         </td>
@@ -1306,7 +1318,7 @@ function tpRenderTimeline(list, {showProject}) {
             <line class="tp-tl-grid" x1="500" y1="0" x2="500" y2="28"></line>
             <line class="tp-tl-grid" x1="750" y1="0" x2="750" y2="28"></line>
             <rect class="${barCls}" x="${x1}" y="6" width="${width}" height="16" rx="4" data-action="open-task-detail" data-id="${Number(t.id)}"><title>${esc(t.title)} (${esc(dateLabel)})</title></rect>
-            <line class="tp-tl-today" x1="${todayX}" y1="0" x2="${todayX}" y2="28"><title>Today (${esc(todayIso)})</title></line>
+            <line class="tp-tl-today" x1="${todayX}" y1="0" x2="${todayX}" y2="28"><title>Today (${esc(dayText(todayIso))})</title></line>
           </svg>
         </td>
       </tr>`;
@@ -1406,10 +1418,10 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
       <td class="tp-col-task"><span class="tp-list-title">${esc(t.title)}</span>${tpTaskBadgesHtml(t)}</td>
       ${showProject ? `<td class="tp-col-project">${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}${t.stage_name ? `<div class="muted">${esc(t.stage_name)}</div>` : ''}</td>` : ''}
       <td class="tp-col-compact">${esc(t.assignee || 'Unassigned')}${collabNote}</td>
-      <td class="tp-col-compact">${start ? esc(start) : '—'}</td>
-      <td class="tp-col-compact">${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</td>
+      <td class="tp-col-compact">${start ? esc(dayText(start)) : '—'}</td>
+      <td class="tp-col-compact">${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</td>
       <td class="tp-col-compact">${pill(t.priority || 'Medium', tpPriorityTone(t.priority))}</td>
-      <td class="tp-col-compact">${canAct
+      <td class="tp-col-compact">${canAct && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())
         ? `<select class="tp-move-select ${tpStatusToneClass(tpNormStatus(t.status))}" data-tp-move-id="${Number(t.id)}" aria-label="Status for ${esc(t.title)}">${TP_KANBAN_COLUMNS.map(c => `<option value="${c.key}"${c.key === tpNormStatus(t.status) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`
         : tpStatusPillHtml(t.status)}</td>
     </tr>`;
@@ -1527,7 +1539,7 @@ document.addEventListener('change', async e => {
       body: JSON.stringify({status: nextStatus}),
     });
     if (res.applied) {
-      notify(`Task moved to ${statusWords(nextStatus)}.`);
+      notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
       notify(`Status change request #${res.ticket_id} sent for approval.`);
     }
@@ -1556,7 +1568,7 @@ document.addEventListener('click', async e => {
       body: JSON.stringify({status: nextStatus, ...evidence}),
     });
     if (res.applied) {
-      notify(`Task moved to ${statusWords(nextStatus)}.`);
+      notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
       notify(`Status change request #${res.ticket_id} sent for approval.`);
     }

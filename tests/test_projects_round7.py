@@ -1,0 +1,79 @@
+"""Projects fixes, round 7: the task list, cards and timeline read in plain days and words, and a cancelled or closed
+task is never shown as done or offered the status menu. Fictional data only."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).resolve().parents[1] / 'studioos' / 'static'
+NODE = shutil.which('node')
+
+
+def _js(name):
+    return (STATIC / name).read_text(encoding='utf-8')
+
+
+def _node(script):
+    if not NODE:
+        pytest.skip('node is not installed')
+    return subprocess.run([NODE, '-e', script], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _fn(source, start, end):
+    i = source.index(start)
+    return source[i:source.index(end, i)]
+
+
+TP = _js('taskpanel.js')
+DAYTEXT = _fn(_js('app.js'), 'function dayText', '\n')
+STUBS = '\n'.join([
+    DAYTEXT,
+    "const esc = s => String(s ?? '');",
+    "const localTodayIso = () => '2026-12-13';",
+    "const empty = (a, b, c) => b;",
+    "const pill = (t, tone) => `[${t}]`;",
+    "const tpTaskBadgesHtml = () => '';",
+    _fn(TP, 'const TP_KANBAN_COLUMNS', 'const tpViewPrefs'),
+    _fn(TP, 'function tpNormStatus', 'function tpPriorityToneClass'),
+    _fn(TP, 'function tpStatusWord', 'function tpTaskBadgesHtml'),
+])
+
+
+def _run(body, expr):
+    return json.loads(_node(STUBS + '\n' + body + f'\nconsole.log(JSON.stringify({expr}));'))
+
+
+def test_status_words_match_the_status_menu_and_name_cancelled_work():
+    words = _run('', "['open', 'in_progress', 'blocked', 'in_review', 'done', 'cancelled', 'closed', 'odd'].map(tpStatusWord)")
+    assert words == ['Not started', 'In progress', 'Blocked', 'In review', 'Done', 'Cancelled', 'Closed', 'Not started']
+    assert 'statusWords(' not in _fn(TP, 'function tpStatusPillHtml', '\n}\n')
+    assert TP.count('notify(`Task moved to ${tpStatusWord(nextStatus)}.`);') == 2
+    assert '${esc(d.priority)} · ${esc(tpStatusWord(d.status))}' in TP
+
+
+def test_timeline_uses_readable_days_and_never_ticks_a_cancelled_task():
+    timeline = _fn(TP, 'function tpParseDayMs', 'function tpRenderTaskViews')
+    tasks = ("[{id: 1, title: 'Fictional slab', start_date: '2026-12-01', due_date: '2026-12-10', status: 'open'},"
+             " {id: 2, title: 'Fictional tiles', due_date: '2026-12-12', status: 'cancelled'},"
+             " {id: 3, title: 'Fictional paint', due_date: '2026-12-11', status: 'done'}]")
+    html = _run(timeline, f'tpRenderTimeline({tasks}, {{showProject: false}})')
+    assert '1 Dec 2026 to 10 Dec 2026' in html and 'Today (13 Dec 2026)' in html
+    assert '2026-12-' not in html.replace('data-', '')
+    assert 'Due 12 Dec 2026 · Cancelled' in html and '✓ Fictional tiles' not in html and '✓ Fictional paint' in html
+
+
+def test_task_list_shows_readable_days_and_no_menu_for_cancelled_work():
+    views = _fn(TP, 'function tpRenderTaskViews', '\n}\n')
+    assert 'esc(dayText(start))' in views and 'pill(dayText(due), ' in views and 'esc(dayText(due))' in views
+    assert "canAct && !['cancelled', 'closed'].includes(String(t.status || '').toLowerCase())" in views
+    card = _fn(TP, 'function tpTaskCardHtml', '\n}\n')
+    assert 'const moveControl = canAct && !finishedOtherwise' in card
+
+
+def test_subtasks_are_listed_by_name_not_number():
+    assert '<span>#${s.id} ${esc(s.title)}' not in TP
+    assert "<span>${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>" in TP
