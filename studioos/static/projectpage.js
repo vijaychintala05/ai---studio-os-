@@ -60,6 +60,12 @@ async function ppLoad(id, opening = false) {
   }
 }
 
+// a snag's severity as people say it: "High", not "high"
+function ppSeverity(value) {
+  const v = String(value || '').trim();
+  return v ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase() : '—';
+}
+
 function ppSection(key, d) {
   if (key === 'tasks') {
     const canDelete = ['admin', 'manager'].includes(state.user?.role);
@@ -77,7 +83,7 @@ function ppSection(key, d) {
     const canPhoto = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
     const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
-      `<td>${esc(x.severity || '—')}</td><td>${esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
+      `<td>${esc(ppSeverity(x.severity))}</td><td>${esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
     const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? ` · showing the ${Number(d.shown || d.items.length)} due soonest` : '';
     return `<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
@@ -135,10 +141,13 @@ function ppSection(key, d) {
       (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Billing</th><th>Ordered</th><th>Not yet billed</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
   }
   if (key === 'files') {
-    return d.items.length ? `<ul class="w-entries">${d.items.map(f => `<li>${esc(f.name)} <span class="muted">${esc(f.type)}</span></li>`).join('')}</ul>` : empty('▥', 'No files indexed', 'Files found on the NAS for this project appear here.');
+    const total = Number(d.total ?? d.items.length);
+    const allBtn = `<div class="row-actions section-gap">${total > d.items.length ? `<span class="muted">Showing the newest ${d.items.length} of ${total} files.</span> ` : ''}<button type="button" class="btn btn-secondary btn-sm" data-pp="all-files">See all in Documents</button></div>`;
+    return d.items.length ? `<ul class="w-entries">${d.items.map(f => `<li><a class="cx-link" href="/api/documents/${Number(f.id)}/file" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">${esc(String(f.type || '').toUpperCase())}</span></li>`).join('')}</ul>${allBtn}` : empty('▥', 'No files yet', 'Files in this project’s folder appear here once the folder is scanned.');
   }
   if (key === 'people') {
-    const m = d.members.map(x => `<li>${esc(x.name)} <span class="muted">${esc(String(x.role).replace('_', ' '))}</span></li>`).join('');
+    const roleText = r => typeof tpRoleLabel === 'function' ? tpRoleLabel(r) : String(r || '').replaceAll('_', ' ');
+    const m = d.members.map(x => `<li>${esc(x.name)} <span class="muted">${esc(roleText(x.role))}${x.active === false ? ' · no longer active' : ''}</span></li>`).join('');
     const o = d.open_tasks_by_person.map(x => `<li>${esc(x.name)}: ${Number(x.open)} open task${x.open === 1 ? '' : 's'}</li>`).join('');
     const team = (m ? `<div class="w-sub">On this project</div><ul>${m}</ul>` : '') +
       (o ? `<div class="w-sub">Open tasks by person</div><ul>${o}</ul>` : '');
@@ -183,7 +192,7 @@ function ppAttention(d) {
   (d.data?.tasks?.items || []).filter(t => t.overdue || (plDays(t.due, today) ?? 99) <= 7).forEach(t =>
     rows.push(row(t.title, [plDue(t.due, today), t.assignee || 'Unassigned'].join(', '), button('Open task', `data-action="open-task-detail" data-id="${Number(t.id)}"`), t.overdue)));
   (d.data?.snags?.items || []).forEach(x =>
-    rows.push(row(x.title, ['Snag', x.severity, plDue(x.due, today)].filter(Boolean).join(', '), button('See snag', 'data-pp="tab" data-tab="site"'), (plDays(x.due, today) ?? 0) < 0)));
+    rows.push(row(x.title, ['Snag', x.severity ? ppSeverity(x.severity) : '', plDue(x.due, today)].filter(Boolean).join(', '), button('See snag', 'data-pp="tab" data-tab="site"'), (plDays(x.due, today) ?? 0) < 0)));
   (d.project?.pending_setup || []).forEach(item => rows.push(row(item.label, 'Pending project setup', canManage
     ? (item.action === 'derive-budget' ? button('Set from invoice', `data-pp-derive-budget="${Number(d.project.id)}"`) : button('Update', 'data-pp="edit-details"')) : '', false)));
   return rows.length ? `<ul class="pp-attn">${rows.join('')}</ul>` : '<p class="muted">Nothing is late or due this week.</p>';
@@ -223,7 +232,7 @@ function ppView() {
     (state.pp.chat.messages.length ? `<div class="pp-chat-list">${state.pp.chat.messages.map(m => {
       const mine = state.user && Number(m.user_id) === Number(state.user.id);
       return `<div class="pp-chat-msg${mine ? ' pp-chat-me' : ''}"><div class="pp-chat-bubble"><div class="pp-chat-meta"><strong>${esc(mine ? 'You' : m.author)}</strong> <span>${esc(time(m.created_at))}</span></div><div class="pp-chat-body">${esc(m.body)}</div></div></div>`;
-    }).join('')}</div>` : '<p class="muted">No messages yet.</p>') +
+    }).join('')}</div>${state.pp.chat.older ? `<p class="muted">Showing the latest ${state.pp.chat.messages.length} messages.</p>` : ''}` : '<p class="muted">No messages yet.</p>') +
     `<form id="ppChatForm" class="v-ask"><input class="form-input" name="body" maxlength="2000" placeholder="Write to the team" aria-label="Message to the project team" required><button class="btn btn-primary" type="submit">Send</button></form></div></section>` : '';
 
   // 5-Tab Project Workspace (Overview · Tasks · Site & Snags · Money & Accounting · Files & Portal · Chat)
@@ -336,6 +345,7 @@ document.addEventListener('click', e => {
   }
   if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview'; render(); return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
+  if (b.dataset.pp === 'all-files') { state.docPick = String(state.pp.id); switchView('documents'); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'add-expense') { modal('siteexpense', {projectId: state.pp.id}).then(() => loadSiteExpenseOptions(true)); return; }
   if (b.dataset.pp === 'jump') { e.preventDefault(); document.getElementById('pp-' + b.dataset.key)?.scrollIntoView({block: 'start'}); }

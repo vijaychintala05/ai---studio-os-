@@ -13,7 +13,7 @@ from io import StringIO
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .access import can_access_project, visible_project_ids
@@ -77,6 +77,16 @@ def _check_revision_file(db: Session, user: User, project_id: int, document_id: 
     return document_id, link or None
 
 
+def _gone_project_ids(db: Session) -> set[int]:
+    """Projects that were deleted: their milestones, drawings, RFIs, quantities and tasks leave these lists with them."""
+    return set(db.scalars(select(Project.id).where(Project.deleted_at.is_not(None))))
+
+
+def _check_milestone_dates(start: str | None, target: str | None) -> None:
+    if start and target and target < start:
+        raise HTTPException(422, 'The target date cannot be before the start date.')
+
+
 def _user_names(db: Session) -> dict[int, str]:
     return {u.id: (u.display_name or u.username) for u in db.scalars(select(User))}
 
@@ -95,9 +105,10 @@ def work_mgmt_options(user: User = Depends(current_user), db: Session = Depends(
         {'id': u.id, 'name': u.display_name or u.username, 'role': u.role}
         for u in db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username))  # noqa: E712
     ] if user.role in WORK_WRITE_ROLES else []
+    gone = _gone_project_ids(db)
     docs = [{'id': x.id, 'name': x.name, 'project_id': x.project_id, 'category': x.category or ''}
             for x in db.scalars(select(Document).where(Document.project_id.is_not(None)).order_by(Document.id.desc()).limit(500))
-            if allowed is None or x.project_id in allowed]
+            if (allowed is None or x.project_id in allowed) and x.project_id not in gone]
     return {
         'projects': projects,
         'documents': docs,
@@ -152,6 +163,9 @@ def list_milestones(project_id: int | None = None, user: User = Depends(current_
         q = q.where(ProjectMilestone.project_id == project_id)
     elif allowed is not None:
         q = q.where(ProjectMilestone.project_id.in_(allowed or {-1}))
+    gone = _gone_project_ids(db)
+    if gone:
+        q = q.where(ProjectMilestone.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(ProjectMilestone.target_date, ProjectMilestone.id)))
     return {'milestones': [_milestone_dict(m, pnames) for m in rows]}
@@ -169,9 +183,11 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
     phase = next((p for p in MILESTONE_PHASES if p.casefold() == (v.phase or 'Design').strip().casefold()), None)
     if phase is None:
         raise HTTPException(422, f'Phase must be one of: {", ".join(MILESTONE_PHASES)}')
+    start, target = _iso(v.start_date, 'Start date'), _iso(v.target_date, 'Target date')
+    _check_milestone_dates(start, target)
     m = ProjectMilestone(
         project_id=v.project_id, title=v.title.strip(), phase=phase,
-        start_date=_iso(v.start_date, 'Start date'), target_date=_iso(v.target_date, 'Target date'),
+        start_date=start, target_date=target,
         status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
     )
     db.add(m)
@@ -196,7 +212,9 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
     if v.progress_pct is not None:
         m.progress_pct = v.progress_pct
     if v.target_date is not None:
-        m.target_date = _iso(v.target_date, 'Target date')
+        target = _iso(v.target_date, 'Target date')
+        _check_milestone_dates(m.start_date, target)
+        m.target_date = target
     db.flush()
     add_audit(db, 'update', 'milestone', m.id, 'Updated milestone', actor=user.username)
     db.commit()
@@ -291,6 +309,9 @@ def list_drawings(project_id: int | None = None, user: User = Depends(current_us
         q = q.where(DrawingRevision.project_id == project_id)
     elif allowed is not None:
         q = q.where(DrawingRevision.project_id.in_(allowed or {-1}))
+    gone = _gone_project_ids(db)
+    if gone:
+        q = q.where(DrawingRevision.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     unames = _user_names(db)
     rows = list(db.scalars(q.order_by(DrawingRevision.id.desc())))
@@ -400,6 +421,9 @@ def list_rfis(project_id: int | None = None, user: User = Depends(current_user),
         q = q.where(ProjectRfi.project_id == project_id)
     elif allowed is not None:
         q = q.where(ProjectRfi.project_id.in_(allowed or {-1}))
+    gone = _gone_project_ids(db)
+    if gone:
+        q = q.where(ProjectRfi.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(ProjectRfi.id.desc())))
     return {'rfis': [
@@ -471,6 +495,9 @@ def list_boq(project_id: int | None = None, user: User = Depends(current_user), 
         q = q.where(BoqItem.project_id == project_id)
     elif allowed is not None:
         q = q.where(BoqItem.project_id.in_(allowed or {-1}))
+    gone = _gone_project_ids(db)
+    if gone:
+        q = q.where(BoqItem.project_id.not_in(gone))
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     rows = list(db.scalars(q.order_by(BoqItem.id.desc())))
     return {'boq': [
@@ -523,11 +550,15 @@ def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, 
     q = select(Task).where(Task.deleted_at.is_(None))
     if allowed is not None:
         q = q.where(Task.project_id.in_(allowed or {-1}))
+    gone = _gone_project_ids(db)
+    if gone:
+        q = q.where(or_(Task.project_id.is_(None), Task.project_id.not_in(gone)))
     rows = list(db.scalars(q.order_by(Task.due_date, Task.id)))
     if due_within_days is not None:
         today = _firm_today()
         cutoff = (today + timedelta(days=due_within_days)).isoformat()
         rows = [t for t in rows if t.due_date and str(t.due_date) <= cutoff and t.status not in CLOSED_TASK_STATUSES]
+    rows.sort(key=lambda t: t.status in CLOSED_TASK_STATUSES)     # open work first; finished tasks keep their date order at the end
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
     return {'tasks': [
         {'id': t.id, 'project_id': t.project_id, 'project_name': pnames.get(t.project_id, ''),
