@@ -18,7 +18,7 @@ TOOLS = [
      'description': ('Call first with the relevant table names for columns, allowed values and rules. '
                      'Use up to four names, or omit tables to discover names.'),
      'parameters': {'type': 'object', 'properties': {
-         'tables': {'type': 'array', 'items': {'type': 'string'}}}}},
+         'tables': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 4}}}},
     {'name': 'sample',
      'description': 'Show a few example rows from one table, so you know what its values look like.',
      'parameters': {'type': 'object', 'properties': {
@@ -61,6 +61,9 @@ def executor(ws, masker, sink=None):
                 wanted = set(names)
                 payload = {'tables': [t for t in dw.describe(ws) if t['table'] in wanted],
                            'vocabulary': ws.vocabulary}
+                unknown = [n[:60] for n in names if n not in ws.tables]
+                if unknown:
+                    payload['not_available'] = unknown
         elif name == 'sample':
             table = str(args.get('table') or '')
             if table not in ws.tables:

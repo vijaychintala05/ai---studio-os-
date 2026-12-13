@@ -29,9 +29,9 @@ def test_metered_chat_on_phone(admin, world, metered, browser, width):
                 ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)) is not None
 
     def draft(body):
-        assert _result(body)['rows'] == [[project_id]]
+        assert 'propose_project_members_admin' in {t['name'] for t in body['tools']}
         return [_tool('propose_project_members_admin',
-                      {'operation': 'assign_member', 'project_id': project_id, 'user_id': user_id}, 't3')]
+                      {'operation': 'assign_member', 'project_id': project_id, 'user_id': user_id}, 't4')]
 
     def reply(text):
         return lambda _: [{'type': 'text', 'text': text}]
@@ -41,7 +41,8 @@ def test_metered_chat_on_phone(admin, world, metered, browser, width):
         lambda _: [_tool('query', {'sql': "SELECT COUNT(*) FROM tasks WHERE status = 'open'"}, 't2')],
         answer,
         lambda _: [_tool('describe_data', {'tables': ['projects']})],
-        lambda _: [_tool('query', {'sql': "SELECT id FROM projects WHERE name = 'Fictional Lake House'"}, 't2')],
+        lambda _: [_tool('query', {'sql': "SELECT id FROM projects WHERE name = 'Fictional Lake House'"}, 't2'),
+                   _tool('open_form', {'forms': ['project_members_admin']}, 't3')],
         draft,
         reply('Ready for you to approve.'),
     ])

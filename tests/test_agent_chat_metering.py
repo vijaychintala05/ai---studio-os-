@@ -19,6 +19,7 @@ def metered(monkeypatch):
     monkeypatch.setenv('STUDIOOS_CHAT_CARDS', 'true')
     monkeypatch.setenv('STUDIOOS_PROVIDER', 'claude')
     monkeypatch.setenv('STUDIOOS_ALLOW_LIVE_AI', 'true')
+    monkeypatch.setenv('STUDIOOS_ENV', 'test')  # the real-use gate only opens in the live or test environment
     monkeypatch.setenv('STUDIOOS_DAILY_USD_CAP', '10')
     monkeypatch.setenv('STUDIOOS_MAX_PROMPT_BYTES', '30000')
     monkeypatch.setenv('STUDIOOS_MODEL_RATES', '{"claude:fictional-review":{"input":1,"output":1}}')
@@ -70,10 +71,19 @@ def test_metered_chat_lookup_then_draft_saves_only_after_approval(admin, world, 
     project_id, _ = _ids()
     user_id = _admin_id()
 
+    def lookup_and_open(body):
+        assert not any(t['name'].startswith('propose_') for t in body['tools'])
+        return [_tool('query', {'sql': "SELECT id FROM projects WHERE name = 'Fictional Lake House'"}, 't2'),
+                _tool('open_form', {'forms': ['project_members_admin']}, 't3')]
+
     def draft(body):
-        assert _result(body)['rows'] == [[project_id]]
+        assert 'propose_project_members_admin' in {t['name'] for t in body['tools']}
+        results = {c['tool_use_id']: json.loads(c['content'])
+                   for c in body['messages'][-1]['content'] if c.get('type') == 'tool_result'}
+        assert results['t2']['untrusted_records']['rows'] == [[project_id]]
+        assert 'Nothing has been saved' in results['t3']['status']
         return [_tool('propose_project_members_admin',
-                      {'operation': 'assign_member', 'project_id': project_id, 'user_id': user_id}, 't3')]
+                      {'operation': 'assign_member', 'project_id': project_id, 'user_id': user_id}, 't4')]
 
     def membership_count():
         with SessionLocal() as db:
@@ -82,7 +92,7 @@ def test_metered_chat_lookup_then_draft_saves_only_after_approval(admin, world, 
 
     script.extend([
         lambda _: [_tool('describe_data', {'tables': ['projects']})],
-        lambda _: [_tool('query', {'sql': "SELECT id FROM projects WHERE name = 'Fictional Lake House'"}, 't2')],
+        lookup_and_open,
         draft,
         lambda _: [{'type': 'text', 'text': 'Ready for approval.'}],
     ])
