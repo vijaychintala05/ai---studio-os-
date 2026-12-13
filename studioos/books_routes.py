@@ -945,6 +945,7 @@ class BankRuleIn(BaseModel):
     direction: str = Field(default='any', max_length=10)
     suggested_account_id: int
     suggested_party_id: int | None = None
+    suggested_project_id: int | None = None
     note: str = Field(default='', max_length=300)
     request_key: str | None = Field(default=None, max_length=120)
 
@@ -1184,13 +1185,16 @@ def report_balance_sheet(entity_id: int, as_of: str | None = None,
 
 
 @router.get('/reports/cash-flow')
-def report_cash_flow(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+def report_cash_flow(entity_id: int, project_id: int | None = None, date_from: str | None = None, date_to: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
-    """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only)."""
+    """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only); optionally one project."""
     _report_dates(date_from, date_to)
     from .financial_statements import cash_flow_statement
+    if project_id is not None:
+        from .access import require_project_access
+        require_project_access(db, user, project_id)
     try:
-        return cash_flow_statement(db, entity_id, date_from=date_from, date_to=date_to)
+        return cash_flow_statement(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
@@ -1574,6 +1578,8 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
             if not year_month:
                 raise HTTPException(422, 'Choose a budget month to export.')
             data = budget_vs_actual(db, entity_id, year_month)
+        elif kind == 'cash-flow':
+            data = cash_flow_statement(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
         elif kind in by_date_range:
             data = by_date_range[kind](db, entity_id, date_from=date_from, date_to=date_to)
         else:

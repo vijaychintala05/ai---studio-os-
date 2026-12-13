@@ -68,6 +68,11 @@ def round_nearest_rupee_paise(raw_paise: int) -> tuple[int, int]:
     return rounded, rounded - raw_paise
 
 
+def _gst_acc(acc, side, label):
+    from .tax_engine import check_gst_account
+    return check_gst_account(acc, side, label)
+
+
 def _posting_acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
     acc = db.get(GLAccount, int(acc_id or 0))
     if not acc or acc.entity_id != ent_id or not acc.active or not acc.posting_allowed:
@@ -147,6 +152,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         subtotal = cgst_tot = sgst_tot = igst_tot = 0
         for idx, ln in enumerate(raw_lines, start=1):
             inc_acc = _posting_acc(db, ent_id, ln.get('income_account_id'), f'line {idx} income account')
+            if inc_acc.kind not in ('income', 'revenue'):
+                raise ValueError(f'Line {idx}: {inc_acc.name} is not an income account. Choose an income account, '
+                                 'so the sale shows in Profit and Loss.')
             desc = str(ln.get('description') or '').strip()
             if not desc:
                 raise ValueError(f'Line {idx}: description is required.')
@@ -197,9 +205,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if total_paise <= 0:
             raise ValueError('Invoice total must be positive.')
 
-        cgst_acc_id = _posting_acc(db, ent_id, d.get('cgst_account_id'), 'Output CGST').id if cgst_tot > 0 else None
-        sgst_acc_id = _posting_acc(db, ent_id, d.get('sgst_account_id'), 'Output SGST').id if sgst_tot > 0 else None
-        igst_acc_id = _posting_acc(db, ent_id, d.get('igst_account_id'), 'Output IGST').id if igst_tot > 0 else None
+        cgst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('cgst_account_id'), 'Output CGST'), 'output', 'Output CGST').id if cgst_tot > 0 else None
+        sgst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('sgst_account_id'), 'Output SGST'), 'output', 'Output SGST').id if sgst_tot > 0 else None
+        igst_acc_id = _gst_acc(_posting_acc(db, ent_id, d.get('igst_account_id'), 'Output IGST'), 'output', 'Output IGST').id if igst_tot > 0 else None
         round_acc_id = _posting_acc(db, ent_id, d.get('rounding_account_id'), 'Rounding Off').id if rounding_paise != 0 else None
 
         return {

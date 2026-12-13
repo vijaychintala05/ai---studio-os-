@@ -240,14 +240,35 @@ def _gst_bucket(code: str | None, name: str | None) -> str:
     return 'igst_paise'
 
 
+def _names_gst(code: str | None, name: str | None) -> bool:
+    """True when an account's code or name says it holds CGST, SGST, UTGST or IGST."""
+    text = f'{code or ""} {name or ""}'.upper()
+    return any(tag in text for tag in ('CGST', 'SGST', 'UTGST', 'IGST'))
+
+
+def check_gst_account(acc, side: str, label: str):
+    """A GST account must really hold GST, so GSTR-3B counts what is posted to it: an Output Tax account (or an
+    Other Current Liability named for CGST, SGST or IGST) for sales, an Input Tax account for purchases."""
+    if side == 'output':
+        ok = acc.kind == 'output_tax' or (acc.kind == 'liability' and _names_gst(acc.code, acc.name))
+        need = 'an Output Tax account (or a liability account named for CGST, SGST or IGST)'
+    else:
+        ok = acc.kind == 'input_tax'
+        need = 'an Input Tax account'
+    if not ok:
+        raise ValueError(f'{acc.name} cannot hold {label}. Choose {need}, so the GST shows in GSTR-3B.')
+    return acc
+
+
 def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, date_to: str | None = None) -> dict:
     """GSTR-1 outward supplies summary: B2B, B2C, and Credit Notes from posted sales records."""
-    from .db import FinanceReversal, Party, SalesCreditNote, SalesInvoice
+    from .db import FinanceReversal, Party, SalesCreditNote, SalesInvoice, SalesInvoiceLine
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
     parties = {p.id: p for p in db.scalars(select(Party)).all()}
     b2b, b2c, credit_notes = [], [], []
+    hsn: dict[tuple[str, int], dict] = {}   # GSTR-1 table 12: HSN / SAC summary of outward supplies
     tot_taxable = tot_cgst = tot_sgst = tot_igst = 0
 
     for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.entity_id == entity_id, SalesInvoice.journal_id.is_not(None)).order_by(SalesInvoice.invoice_date, SalesInvoice.id)).all():
@@ -263,6 +284,14 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
             'sgst_paise': inv.sgst_paise, 'igst_paise': inv.igst_paise, 'total_paise': inv.total_paise,
         }
         (b2b if gstin else b2c).append(row)
+        for ln in db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id)).all():
+            code = (ln.sac_hsn or '').strip()
+            rec = hsn.setdefault((code, ln.tax_rate_bps or 0), {
+                'sac_hsn': code, 'tax_rate_bps': ln.tax_rate_bps or 0, 'quantity_milli': 0, 'taxable_paise': 0,
+                'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0})
+            rec['quantity_milli'] += ln.quantity_milli or (ln.quantity or 0) * 1000
+            for key in ('taxable_paise', 'cgst_paise', 'sgst_paise', 'igst_paise'):
+                rec[key] += getattr(ln, key) or 0
         tot_taxable += inv.subtotal_paise
         tot_cgst += inv.cgst_paise
         tot_sgst += inv.sgst_paise
@@ -272,29 +301,30 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         if cn.journal_id in rev_ids or not _in_range(cn.note_date, date_from, date_to):
             continue
         client = parties.get(cn.client_id)
+        # The note's tax comes off the column of the tax account it was posted to, as in the ledger and GSTR-3B.
+        # A note split into CGST and SGST (v88) takes each half off its own column.
+        from .credit_debit_notes import tax_parts
+        parts = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
+        for acc_id, amt in tax_parts(cn):
+            acc = db.get(GLAccount, acc_id)
+            parts[_gst_bucket(acc.code if acc else '', acc.name if acc else '')] += amt
         credit_notes.append({
             'credit_note_id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
             'client_name': client.name if client else f'Client #{cn.client_id}',
             'gstin': (client.gstin or '').strip() if client else '',
-            'taxable_paise': cn.taxable_paise, 'tax_paise': cn.tax_paise, 'total_paise': cn.total_paise,
+            'taxable_paise': cn.taxable_paise, **parts, 'tax_paise': cn.tax_paise, 'total_paise': cn.total_paise,
         })
         tot_taxable -= cn.taxable_paise
-        # The note's tax comes off the column of the tax account it was posted to, as in the ledger and GSTR-3B.
-        # A note split into CGST and SGST (v88) takes each half off its own column.
-        from .credit_debit_notes import tax_parts
-        for acc_id, amt in tax_parts(cn):
-            acc = db.get(GLAccount, acc_id)
-            bucket = _gst_bucket(acc.code if acc else '', acc.name if acc else '')
-            if bucket == 'cgst_paise':
-                tot_cgst -= amt
-            elif bucket == 'sgst_paise':
-                tot_sgst -= amt
-            else:
-                tot_igst -= amt
+        tot_cgst -= parts['cgst_paise']
+        tot_sgst -= parts['sgst_paise']
+        tot_igst -= parts['igst_paise']
 
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
         'b2b': b2b, 'b2c': b2c, 'credit_notes': credit_notes,
+        'hsn_summary': [{**r, 'total_tax_paise': r['cgst_paise'] + r['sgst_paise'] + r['igst_paise']}
+                        for _, r in sorted(hsn.items(), key=lambda kv: (kv[0][0] == '', kv[0]))],
+        'lines_without_hsn': sum(1 for (code, _) in hsn if not code),
         'totals': {
             'taxable_paise': tot_taxable, 'cgst_paise': tot_cgst,
             'sgst_paise': tot_sgst, 'igst_paise': tot_igst,
@@ -314,12 +344,18 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted',
-               GLAccount.kind.in_(['input_tax', 'output_tax']))
+               GLAccount.kind.in_(['input_tax', 'output_tax', 'liability']))
     )
     out_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     in_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     has_activity = False
     for code, name, kind, edate, pat, side, amt in db.execute(stmt).all():
+        # Invoices and credit notes may post GST to an "Other Current Liability" account such as
+        # "Output CGST" (the sales form offers those). Count it as outward tax like an output-tax account.
+        if kind == 'liability':
+            if not _names_gst(code, name):
+                continue
+            kind = 'output_tax'
         day = edate or (pat.date().isoformat() if pat else '')
         if not _in_range(day, date_from, date_to):
             continue

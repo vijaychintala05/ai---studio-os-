@@ -186,21 +186,21 @@ def test_monthly_limit_is_checked():
         _monthly_limit({'monthly_limit': 0})
 
 
-def test_v90_upgraded_schema_matches_fresh_schema(tmp_path):
+def test_v91_upgraded_schema_matches_fresh_schema(tmp_path):
     fresh = create_engine(f'sqlite:///{tmp_path / "fresh.db"}')
     upgraded = create_engine(f'sqlite:///{tmp_path / "upgraded.db"}')
     try:
         Base.metadata.create_all(fresh)
         apply_migrations(upgraded)
-        with upgraded.begin() as conn:      # make it look like v89
+        with upgraded.begin() as conn:      # make it look like v90
             conn.execute(text('ALTER TABLE leave_requests DROP COLUMN leave_type'))
             conn.execute(text('ALTER TABLE people_leave_policies DROP COLUMN monthly_limit'))
             conn.execute(text('DROP TABLE people_leave_adjustments'))
-            conn.execute(text('DELETE FROM schema_migrations WHERE version >= 90'))
+            conn.execute(text('DELETE FROM schema_migrations WHERE version >= 91'))
         apply_migrations(upgraded)
         with upgraded.connect() as conn:
             assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION
-        assert LATEST_VERSION >= 90
+        assert LATEST_VERSION >= 91
         f, u = inspect(fresh), inspect(upgraded)
         for table in ('leave_requests', 'people_leave_policies', 'people_leave_adjustments'):
             assert {c['name'] for c in f.get_columns(table)} == {c['name'] for c in u.get_columns(table)}, table

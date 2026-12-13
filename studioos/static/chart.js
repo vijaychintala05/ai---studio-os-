@@ -205,6 +205,8 @@ document.addEventListener('click', async e => {
         data: {entity_id: state.coaEntity, standard: b.dataset.key}, evidence: 'Install the chart of accounts standard ' + b.dataset.key})});
       notify(`Ticket #${r.ticket_id} opened. Approve it to install the chart.`);
       state.coa = null; render();
+      // The Admin who proposed it can approve it right here instead of opening the change requests list.
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Chart of accounts ready for approval');
       return;
     }
     if (a === 'coa-ledger') {

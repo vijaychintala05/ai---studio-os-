@@ -1583,6 +1583,7 @@ class FinanceBankRule(Base):
     direction: Mapped[str] = mapped_column(String(10), CheckConstraint("direction IN ('outflow','inflow','any')", name='ck_bank_rule_direction'))
     suggested_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     suggested_party_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True)
+    suggested_project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True, index=True)
     note: Mapped[str] = mapped_column(String(300), default='')
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
@@ -2368,4 +2369,4 @@ from . import snag_photos as _snag_photos  # noqa: E402,F401  (snag photos, sche
 from . import client_portal_models as _client_portal_models  # noqa: E402,F401  (client portal, schema v51)
 from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
 from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)
-from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89 and v90)
+from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89 and v91)

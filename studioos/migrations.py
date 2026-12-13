@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 90
+LATEST_VERSION = 91
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -177,6 +177,7 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
     needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     needed_columns.setdefault('finance_po_lines', set()).add('boq_item_id')
+    needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -579,14 +580,20 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 89, 'People tab: person details, dated jobs, state holidays, half days and leave policy', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=89)"))
-        # v90: People tab phase 2, leave. people_leave_adjustments is a new table made by create_all. A leave request names
+        # v90: a bank rule may suggest the project a matching bank line belongs to. Additive: one nullable column, no data touched.
+        add_column('finance_bank_rules', 'suggested_project_id', 'INTEGER REFERENCES projects(id)')
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_finance_bank_rules_suggested_project_id ON finance_bank_rules(suggested_project_id)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 90, 'Bank rules can suggest a project', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=90)"))
+        # v91: People tab phase 2, leave. people_leave_adjustments is a new table made by create_all. A leave request names
         # the policy's leave type, and a leave policy may set the most paid leave days in a month. Additive: nullable
         # columns, no data touched.
         add_column('leave_requests', 'leave_type', 'VARCHAR(40)')
         add_column('people_leave_policies', 'monthly_limit', 'INTEGER')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 90, 'People tab: leave types on requests, monthly leave limit, leave balance adjustments', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=90)"))
+                          "SELECT 91, 'People tab: leave types on requests, monthly leave limit, leave balance adjustments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=91)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

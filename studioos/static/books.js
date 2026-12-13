@@ -109,35 +109,36 @@ function bkHomeView() {
       (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
       `</div></div></section>`;
   }).join('');
+  // Kept short on purpose: the side menu already reaches every Money screen, so this bar only holds the
+  // places people jump to from Books most, and the rarer actions sit under "More".
   const quickSwitch = `<div class="sense-books-bar" role="navigation" aria-label="Accounts quick switch">` +
     `<button type="button" class="sense-filter-pill active" data-view="books">Overview</button>` +
-    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts (Suppliers &amp; Clients)</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="sales">Sales &amp; Invoices</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="receipts">Receipts &amp; Retainers</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="reports">Reports (P&amp;L · GST · TDS)</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="chart">Chart of Accounts</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="ledger">Banking &amp; Ledger</button>` +
-    `<button type="button" class="sense-filter-pill" data-view="bankfeed">Bank feed &amp; controls</button>` +
+    `<button type="button" class="sense-filter-pill" data-sense-new="contacts">Contacts</button>` +
+    `<button type="button" class="sense-filter-pill" data-view="sales">Sales &amp; invoices</button>` +
+    `<button type="button" class="sense-filter-pill" data-view="reports">Reports &amp; tax</button>` +
+    `<button type="button" class="sense-filter-pill" data-view="bankfeed">Bank feed</button>` +
+    `<button type="button" class="sense-filter-pill" data-view="ledger">Accounting &amp; setup</button>` +
     `</div>`;
   const off = cards ? '' : ' disabled aria-disabled="true"';   // nothing to act on until a company is set up
   const ap = state.bk.activePanel;
+  const moreOpen = ['vendor', 'transfer', 'journal'].includes(ap) ? ' open' : '';
   const addBillBtn = quickSwitch + `<div class="money-action-bar" role="toolbar" aria-label="Books quick actions">` +
     `<button type="button" class="btn btn-accent" data-sense-new="bill" aria-pressed="${ap === 'bill'}"${off}>+ Supplier bill</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="due" aria-pressed="${ap === 'due'}"${off}>Bills due &amp; Pay</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="bills"${off}>All bills</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="paid"${off}>Payments made</button>` +
     `<button type="button" class="btn btn-secondary" data-sense-new="expenses"${off}>Expenses</button>` +
-    `<button type="button" class="btn btn-secondary" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
-    `<span class="money-action-sep" aria-hidden="true"></span>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="vendor" aria-pressed="${ap === 'vendor'}"${off}>+ New supplier</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="client"${off}>+ New client</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="account"${off}>+ New account</button>` +
-    `<span class="money-action-sep" aria-hidden="true"></span>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="transfer" aria-pressed="${ap === 'transfer'}"${off}>Move money</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="journal" aria-pressed="${ap === 'journal'}"${off}>Manual journal</button>` +
-    `<button type="button" class="btn btn-secondary" data-sense-new="entries"${off}>Past journals &amp; moves</button></div>` +
+    `<details class="money-more"${moreOpen}><summary class="btn btn-secondary">More</summary><div class="money-more-menu">` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="paid"${off}>Payments made</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit"${off}>+ Supplier credit</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="vendor" aria-pressed="${ap === 'vendor'}"${off}>+ New supplier</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="client"${off}>+ New client</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="account"${off}>+ New account</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="transfer" aria-pressed="${ap === 'transfer'}"${off}>Move money</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="journal" aria-pressed="${ap === 'journal'}"${off}>Manual journal</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="entries"${off}>Past journals &amp; moves</button>` +
+    `</div></details></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
-  return head('Books', 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts from the Accounting ledger.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting ledger</button></div>') + bkCompanyProjects(h.projects_without_company, 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
+  return head('Books', 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(h.projects_without_company, 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
 function bkDueGroupHtml(title, rows) {

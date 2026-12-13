@@ -111,10 +111,19 @@ function ppSection(key, d) {
       `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div>`;
+    // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
+    const c = acc.cash;
+    const cashTone = c && c.cash_position_paise >= 0 ? 'sense-pos' : 'sense-neg';
+    const cashTiles = c ? `<div class="w-sub">Cash on this project</div><div class="sense-kpi-grid">` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Cash position (received less paid out)</div><div class="sense-kpi-val ${cashTone}">${esc(ppRs(c.cash_position_paise))}</div><div class="sense-kpi-sub">In ${esc(ppRs(c.cash_in_paise))} · out ${esc(ppRs(c.paid_out_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Owed by the client</div><div class="sense-kpi-val">${esc(ppRs(acc.receivable_paise))}</div><div class="sense-kpi-sub">Advance not yet used ${esc(ppRs(c.client_advances_unused_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(ppRs(c.owed_to_suppliers_paise))}</div><div class="sense-kpi-sub">Advanced, not yet billed ${esc(ppRs(c.supplier_advances_open_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Petty cash spent</div><div class="sense-kpi-val">${esc(ppRs(c.petty_cash_spent_paise))}</div><div class="sense-kpi-sub">Staff claims unpaid: ${Number(c.staff_claims_unpaid)} (${esc(ppRs(c.staff_claims_unpaid_paise))})</div></div>` +
+      `</div>` : '';
     const poRows = (acc.purchase_orders || []).map(po =>
       `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
     ).join('');
-    return base + kpis +
+    return base + kpis + cashTiles +
       (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Status</th><th>Committed</th><th>Remaining</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
   }
   if (key === 'files') {

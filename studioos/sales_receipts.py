@@ -140,6 +140,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
             raise ValueError(f'Invoice {inv.invoice_number} has been reversed, so nothing is owed on it. '
                              'Record money for a new invoice, or as a client retainer.')
+        if tds > 0:
+            # The client deducts TDS on the invoice value before GST, so all TDS on one invoice stays within it.
+            tds_before = db.scalar(select(func.coalesce(func.sum(SalesReceipt.tds_paise), 0)).where(
+                SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id))) or 0
+            if tds_before + tds > inv.subtotal_paise:
+                raise ValueError(f'TDS of ₹{(tds_before + tds) / 100:,.2f} on invoice {inv.invoice_number} would be more than its '
+                                 f'₹{inv.subtotal_paise / 100:,.2f} value before GST. Clients deduct TDS on the value before GST; '
+                                 'check the TDS amount.')
         owed = invoice_outstanding(db, inv.id)
         if amt + tds > owed:
             if owed == 0:
@@ -194,6 +202,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         adv_acc = db.get(GLAccount, int(d.get('advance_account_id') or 0))
         if not adv_acc or adv_acc.entity_id != ent_id or not adv_acc.active or not adv_acc.posting_allowed:
             raise ValueError('Choose an active Client Advances liability account.')
+        if adv_acc.kind != 'liability':
+            # Money held for a client is owed back until it pays an invoice; an income or bank account would
+            # count it as earned (or as cash twice) before any work was invoiced.
+            raise ValueError(f'{adv_acc.name} is not a liability account. Choose a Client Advances liability account '
+                             'for the retainer.')
         amt = whole_number(d.get('amount_paise'), 'Advance amount (paise)')
         if amt <= 0:
             raise ValueError('Advance amount must be positive.')

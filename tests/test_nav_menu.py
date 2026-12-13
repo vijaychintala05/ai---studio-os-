@@ -91,7 +91,7 @@ def test_money_has_five_primary_tabs_and_preserves_subtabs_and_role_gates():
     mgr_tabs = run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'manager', undefined).map(t => t.view)")
     assert mgr_tabs == ['sales', 'budget', 'ledger']
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'receipts', 'manager', undefined).map(t => t.view)") == ['sales', 'receipts']
-    # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports & tax, Banking and controls under Ledger & setup.
+    # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports & tax, Banking and controls under Accounting & setup.
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'taxtools', 'accounts', ROLE_MENU.accounts).map(t => t.view)") == ['reports', 'taxtools', 'taxrules']
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
     # Banking and controls needs the books permission: a manager, who has the ledger but not the books, does not get it.
@@ -100,7 +100,7 @@ def test_money_has_five_primary_tabs_and_preserves_subtabs_and_role_gates():
 
 @needs_node
 def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_show_their_own_bar():
-    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Ledger & setup.
+    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Accounting & setup.
     for view in ('bankfeed', 'moneyfiles', 'periodclose', 'findetail'):
         lit = run_node(f"navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'admin', undefined).filter(t => navTabIsCurrent(t, {json.dumps(view)}, '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)")
         assert lit == ['ledger'], (view, lit)
