@@ -1779,7 +1779,7 @@ def handle_query(intent,data,db,user=None):
         return '\n'.join(f"{b['name']}: approved budget {_fmt_inr(b['budget'])}; incurred costs {_fmt_inr(b['actual'])}; open purchase commitments {_fmt_inr(b['commitments'])}; known costs {_fmt_inr(b['known_costs'])}; unallocated budget {_fmt_inr(b['remaining'])}. This is not a final completion forecast." for b in bp)
     if intent=='query_approvals':
         from .tickets import visible_ticket_query
-        stmt=visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed','reversed'))).order_by(ApprovalTicket.id.desc())
+        stmt=visible_ticket_query(user).where(_waiting_ticket_filter(('pending',))).order_by(ApprovalTicket.id.desc())
         open_tickets=db.scalars(stmt.limit(20)).all()
         if not open_tickets:
             return 'No approvals are waiting right now.'
@@ -3809,11 +3809,11 @@ def typed_record_proposal(v:TypedRecordProposal,user:User=Depends(permit('admin'
     except ValueError as ex:raise HTTPException(422,str(ex))
 
 
-def _waiting_ticket_filter():
+def _waiting_ticket_filter(item_statuses=('pending', 'approved', 'returned')):
     # New record-type designs have their own queue under Waiting for a place.
     active_item = select(ApprovalTicketItem.id).where(
         ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-        ApprovalTicketItem.status.in_(('pending', 'approved', 'returned')),
+        ApprovalTicketItem.status.in_(item_statuses),
         ApprovalTicketItem.item_type != 'propose_data_type',
     ).exists()
     return ApprovalTicket.status.not_in(('committed', 'reversed', 'rejected')) & active_item
