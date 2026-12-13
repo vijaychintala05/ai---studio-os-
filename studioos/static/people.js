@@ -258,7 +258,7 @@ function peCalendarView() {
   const leave = (policy ? gkStackTable(['Leave type', 'Days a year', 'Carried to next year'], policy.map(t => [esc(t.name), esc(String(t.yearly_days)),
     t.carry_forward_max === null ? 'No limit' : esc(peDays(t.carry_forward_max))]), 'No leave types: nobody gets paid leave this year.')
     : `<p class="muted">${cal.is_owner ? `Not set for ${year}. Until it is, the cost per productive hour takes no paid leave off.` : `The owner has not set the leave policy for ${year} yet.`}</p>`) +
-    (policy && cal.monthly_limit ? `<p>Up to ${esc(peDays(cal.monthly_limit))} of paid leave a month.</p>` : '') +
+    (policy && cal.monthly_limit ? `<p>Up to ${esc(peDays(cal.monthly_limit))} of paid leave a month. Sick leave is outside this limit.</p>` : '') +
     (cal.is_owner ? peLeaveForm(year, policy, cal.monthly_limit) : '');
   return head(title, 'The days the firm works, and the holidays and leave that take time off.') + yearBar + gkSections('peCalSection', [
     ['summary', 'Working days', () => gkPanel(`Working days in ${year}`, 'A half-day holiday counts as half a day.', summary)],
@@ -320,7 +320,7 @@ function peBalances(b) {
     esc(t.type), t.has_balance ? peNum(t.allowed) : 'No limit', peNum(t.taken), peNum(t.waiting), t.has_balance ? `<strong>${peNum(t.left)}</strong>` : '']);
   const notes = [];
   if (!b.policy_set) notes.push(`The owner has not set the leave policy for ${b.year} yet, so only comp-off and loss of pay can be asked for.`);
-  if (b.monthly_limit) notes.push(`Paid leave is up to ${peDays(b.monthly_limit)} a month.`);
+  if (b.monthly_limit) notes.push(`Paid leave is up to ${peDays(b.monthly_limit)} a month; sick leave is outside this limit.`);
   if (b.other_leave_days) notes.push(`${peDays(b.other_leave_days)} of leave was saved without a leave type and is not counted above.`);
   const carried = (b.types || []).filter(t => t.carried_in);
   if (carried.length) notes.push('Carried in from last year: ' + carried.map(t => `${t.type} ${peDays(t.carried_in)}`).join(', ') + '.');

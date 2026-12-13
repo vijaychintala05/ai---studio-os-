@@ -87,14 +87,16 @@ def test_leave_request_is_decided_by_a_manager_and_counts_against_the_balance(ad
     assert decide(admin, mine).status_code == 200
 
 
-def test_monthly_limit_counts_waiting_leave_and_loss_of_pay_is_outside_it(admin, team):
+def test_monthly_limit_counts_waiting_leave_and_sick_and_loss_of_pay_are_outside_it(admin, team):
     site = team['site']
     a = monday(Y, 5)
     assert ask(site, 'Casual', a, a).status_code == 200
     assert ask(site, 'Earned', a + dt.timedelta(days=1), a + dt.timedelta(days=1)).status_code == 200
-    r = ask(site, 'Sick', a + dt.timedelta(days=2), a + dt.timedelta(days=2))
+    r = ask(site, 'Casual', a + dt.timedelta(days=2), a + dt.timedelta(days=2))
     assert r.status_code == 400 and 'up to 2 days a month' in r.json()['detail'] and 'Loss of pay' in r.json()['detail']
-    assert ask(site, 'Loss of pay', a + dt.timedelta(days=2), a + dt.timedelta(days=3)).status_code == 200
+    # Sick leave is outside the monthly limit (owner's rule), and so is loss of pay.
+    assert ask(site, 'Sick', a + dt.timedelta(days=2), a + dt.timedelta(days=2)).status_code == 200
+    assert ask(site, 'Loss of pay', a + dt.timedelta(days=3), a + dt.timedelta(days=3)).status_code == 200
     # A week of leave over a month end counts the days of each month separately.
     end = dt.date(Y, 6, 30)
     while end.weekday() in (5, 6):

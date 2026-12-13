@@ -7,7 +7,8 @@ leave_requests row naming the policy's leave type. A balance is never stored. It
   + what the owner typed in on purpose (people_leave_adjustments: an opening balance or a correction)
   + for comp-off, a day earned for each weekly off or holiday with approved time (half a day for half the hours)
   - the days taken by approved leave, and the days asked for in requests still waiting for a decision.
-Loss of pay has no balance. The policy's monthly limit counts every type in the policy, approved and waiting.
+Loss of pay has no balance. The policy's monthly limit counts every paid type in the policy, approved and waiting, except
+sick leave (owner's rule, 13 Dec 2026: nobody can plan being ill), comp-off and loss of pay.
 
 Days are counted in half days inside this module so sums never drift; readers get days (half days / 2).
 """
@@ -32,6 +33,11 @@ BUILT_IN = (COMP_OFF, LOSS_OF_PAY)
 APPROVER_ROLES = PEOPLE_INSIGHT_ROLES          # the owner and managers decide leave
 _OPEN_TICKET = ('committed', 'reversed', 'rejected')
 _MAX_YEARS_BACK = 10
+
+
+def in_monthly_limit(name):
+    """Sick leave stays outside the monthly limit (owner's rule); every other policy type counts."""
+    return not str(name or '').casefold().startswith('sick')
 
 
 def days(half):
@@ -286,16 +292,18 @@ def check_request(db, item, d):
             raise ValueError(f'Only {row["left"]:g} days of {kind} are left for {year}, and this asks for {days(asked):g}. '
                              'Ask for the rest as Loss of pay')
     limit = monthly_limit(db, year)
-    if limit is not None and kind in names:
+    capped = [n for n in names if in_monthly_limit(n)]
+    if limit is not None and kind in capped:
         _u, months = _weighted(db, who.id, _spans(db, who.id, year, exclude), year)
         mine = {}
         for iso, w in weights.items():
             mine[iso[:7]] = mine.get(iso[:7], 0) + w
         for ym, w in sorted(mine.items()):
-            already = sum(v for (m, k), v in months.items() if m == ym and k in names)
+            already = sum(v for (m, k), v in months.items() if m == ym and k in capped)
             if already + w > limit * 2:
                 raise ValueError(f'Paid leave is up to {limit:g} days a month. This would make {days(already + w):g} days '
-                                 f'in {month_name(ym)}. Ask for the days over the limit as Loss of pay')
+                                 f'in {month_name(ym)}. Ask for the days over the limit as Loss of pay '
+                                 '(sick leave is outside the limit)')
     return who, a, b, asked
 
 
