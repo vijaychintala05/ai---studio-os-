@@ -1,0 +1,372 @@
+"""People tab, phase 1, on the ticket path: a person's details, their dated job, the states the firm employs people in,
+and the yearly leave policy. Every change is a ticket item that a person approves; nothing here is written by a route.
+
+validate(db, item) raises ValueError in plain English and writes nothing; apply(db, item, actor) re-validates, then writes.
+The readers below are the one way any screen, the API or another module reads these facts (People owns them; Work and
+Books only read them).
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+from sqlalchemy import func, select
+
+from . import people_core as core
+from . import time_rules_core as time_core
+from .db import Config, TicketRecordEvent, User, add_audit, now
+from .people_models import LeavePolicy, PersonJob, PersonProfile
+from .roles import ADMIN_ONLY, PEOPLE_EDIT_ROLES
+
+PROFILE_TYPE = 'person_profile_set'
+JOB_TYPE = 'person_job_change'
+STATES_TYPE = 'people_states_set'
+LEAVE_POLICY_TYPE = 'people_leave_policy_set'
+PROFILE_KEYS = ('employee_code', 'employment_type', 'status', 'last_working_day', 'emergency_contact_name',
+                'emergency_contact_phone')
+JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes')
+PEOPLE_FIELDS = {
+    PROFILE_TYPE: {'user_id', *PROFILE_KEYS},
+    JOB_TYPE: {'user_id', 'effective_from', 'reason', *JOB_KEYS},
+    STATES_TYPE: {'states'},
+    LEAVE_POLICY_TYPE: {'year', 'types'},
+}
+PEOPLE_TYPES = frozenset(PEOPLE_FIELDS)
+STATES_KEY = 'people_states'
+
+
+# ------------------------------------------------------------------ readers
+
+def _today():
+    from .time_rules import studio_today
+    return studio_today().isoformat()
+
+
+def firm_states(db):
+    """The states the firm employs people in (owner decision 5). Empty until the owner chooses."""
+    row = db.get(Config, STATES_KEY)
+    if not row or not row.value:
+        return []
+    return [c for c in row.value.split(',') if c in core.INDIA_STATES]
+
+
+def leave_policy(db, year):
+    """The leave types for a year (owner decision 7), or None while the owner has not set them."""
+    row = db.scalars(select(LeavePolicy).where(LeavePolicy.year == year).order_by(LeavePolicy.id.desc())).first()
+    return list(row.types) if row else None
+
+
+def _opening_job(user):
+    """A person with no dated job row keeps what was saved on their login when it was made: their opening job."""
+    return {'effective_from': user.joining_date or '', 'designation': user.designation or '',
+            'department': user.department or '', 'manager_id': None, 'work_state': None, 'work_location': '',
+            'daily_minutes': None, 'reason': '', 'opening': True}
+
+
+def _job_out(row):
+    return {'id': row.id, 'effective_from': row.effective_from, 'designation': row.designation, 'department': row.department,
+            'manager_id': row.manager_id, 'work_state': row.work_state, 'work_location': row.work_location,
+            'daily_minutes': row.daily_minutes, 'reason': row.reason, 'opening': False}
+
+
+def jobs_in_force(db, on=None):
+    """{user_id: job dict} for every login, as of a day (default today)."""
+    day = on or _today()
+    latest = {}
+    for row in db.scalars(select(PersonJob).where(PersonJob.effective_from <= day)
+                          .order_by(PersonJob.effective_from, PersonJob.id)):
+        latest[row.user_id] = row
+    return {u.id: (_job_out(latest[u.id]) if u.id in latest else _opening_job(u)) for u in db.scalars(select(User))}
+
+
+def current_job(db, user, on=None):
+    day = on or _today()
+    row = db.scalars(select(PersonJob).where(PersonJob.user_id == user.id, PersonJob.effective_from <= day)
+                     .order_by(PersonJob.effective_from.desc(), PersonJob.id.desc())).first()
+    return _job_out(row) if row else _opening_job(user)
+
+
+def job_history(db, user):
+    """Every dated job change, newest first, then the opening job saved on the login."""
+    rows = [_job_out(r) for r in db.scalars(select(PersonJob).where(PersonJob.user_id == user.id)
+                                            .order_by(PersonJob.effective_from.desc(), PersonJob.id.desc()))]
+    return rows + [_opening_job(user)]
+
+
+def work_state_of(db, user_id):
+    user = db.get(User, user_id)
+    return current_job(db, user)['work_state'] if user else None
+
+
+def daily_minutes_of(db, job):
+    from .time_rules import setting
+    return job.get('daily_minutes') or setting(db, 'work_daily_capacity_minutes')
+
+
+def profile_of(db, user_id):
+    row = db.get(PersonProfile, user_id)
+    if row is None:
+        return {'employee_code': None, 'employment_type': None, 'status': 'active', 'last_working_day': None,
+                'emergency_contact_name': '', 'emergency_contact_phone': ''}
+    return {k: getattr(row, k) for k in PROFILE_KEYS}
+
+
+def profiles(db):
+    return {r.user_id: {k: getattr(r, k) for k in PROFILE_KEYS} for r in db.scalars(select(PersonProfile))}
+
+
+def holidays_for(db, start, end, state=None):
+    """The live holidays from start to end (ISO dates) at one place of work: the firm-wide ones and those of the state."""
+    from .time_models import WorkHoliday
+    return [h for h in db.scalars(select(WorkHoliday).where(WorkHoliday.retired_at.is_(None), WorkHoliday.holiday_date >= start,
+                                                            WorkHoliday.holiday_date <= end)
+                                  .order_by(WorkHoliday.holiday_date, WorkHoliday.id))
+            if h.state is None or h.state == state]
+
+
+def working_days(db, start, end, state=None):
+    """Working days from start to end (dates) on the work calendar of one place of work."""
+    from .time_rules import week_off
+    listed = holidays_for(db, start.isoformat(), end.isoformat(), state)
+    full = {h.holiday_date for h in listed if not h.half_day}
+    half = {h.holiday_date for h in listed if h.half_day} - full
+    return core.working_days_between(start, end, off_weekdays=week_off(db), full_holidays=full, half_holidays=half)
+
+
+def calendar_for(db, year, state=None):
+    """The work calendar for a year at one place of work: weekly offs, holidays and working days."""
+    from .time_rules import week_off
+    return {'off_weekdays': sorted(week_off(db)),
+            'holidays': holidays_for(db, f'{year:04d}-01-01', f'{year:04d}-12-31', state),
+            'working_days': working_days(db, dt.date(year, 1, 1), dt.date(year, 12, 31), state)}
+
+
+def productive_figures(db, user, year=None):
+    """Owner decision 2: the hourly cost stays salary / hours in a month (208 by default), and beside it the cost of a
+    productive hour, from the work calendar of the person's state less the paid leave in the year's leave policy.
+    None when the person has no salary. Seen only by roles that see what a person costs."""
+    from .time_rules import salary_of, setting
+    salary = salary_of(db, user.id)
+    if salary is None:
+        return None
+    year = year or int(_today()[:4])
+    job = current_job(db, user)
+    cal = calendar_for(db, year, job['work_state'])
+    policy = leave_policy(db, year)
+    leave_days = sum(t['yearly_days'] for t in policy) if policy else 0
+    daily = daily_minutes_of(db, job)
+    minutes = core.productive_month_minutes(working_days=cal['working_days'], leave_days=leave_days, daily_minutes=daily)
+    return {'year': year, 'monthly_hours': setting(db, 'work_monthly_hours'), 'hourly_cost_paise': salary['hourly_cost_paise'],
+            'working_days': cal['working_days'], 'paid_leave_days': leave_days, 'leave_policy_set': policy is not None,
+            'state_set': job['work_state'] is not None, 'daily_minutes': daily,
+            'productive_hours_a_month': round(minutes / 60, 1),
+            'cost_per_productive_hour_paise': core.cost_per_productive_hour(salary['monthly_salary_paise'], minutes)}
+
+
+# ------------------------------------------------------------------ validate
+
+def _actor(db, item):
+    from .time_rules import _actor as actor
+    return actor(db, item)
+
+
+def _need(user, roles):
+    if user.role not in roles:
+        raise ValueError('Your role may not make this change')
+
+
+def _person(db, d):
+    ident = d.get('user_id')
+    user = db.get(User, ident) if type(ident) is int and ident > 0 else None
+    if user is None:
+        raise ValueError('That person does not exist')
+    return user
+
+
+def validate(db, item):
+    kind, d = item.item_type, item.after_data
+    if kind not in PEOPLE_TYPES:
+        raise ValueError('Unsupported item type')
+    if not isinstance(d, dict) or set(d) - PEOPLE_FIELDS[kind]:
+        raise ValueError('Unrecognized ticket data')
+    return _VALIDATORS[kind](db, item, d)
+
+
+def _clean_profile(db, d, user):
+    out = {}
+    if 'employee_code' in d:
+        code = d['employee_code']
+        code = core.check_text(code, 'An employee code', 1, 30) if code not in (None, '') else None
+        if code and db.scalar(select(func.count()).select_from(PersonProfile).where(
+                PersonProfile.employee_code == code, PersonProfile.user_id != user.id)):
+            raise ValueError(f'Employee code {code} already belongs to someone else')
+        out['employee_code'] = code
+    if 'employment_type' in d:
+        if d['employment_type'] not in (None, '', *core.EMPLOYMENT_TYPES):
+            raise ValueError('Employment type must be one of: ' + ', '.join(core.EMPLOYMENT_TYPES.values()))
+        out['employment_type'] = d['employment_type'] or None
+    if 'status' in d:
+        if d['status'] not in core.STATUSES:
+            raise ValueError('Status must be one of: ' + ', '.join(core.STATUSES.values()))
+        out['status'] = d['status']
+    if 'last_working_day' in d:
+        out['last_working_day'] = (time_core.parse_date(d['last_working_day'], 'Last working day').isoformat()
+                                   if d['last_working_day'] not in (None, '') else None)
+    if 'emergency_contact_name' in d:
+        out['emergency_contact_name'] = core.check_text(d['emergency_contact_name'] or '', 'An emergency contact name', 0, 150)
+    if 'emergency_contact_phone' in d:
+        phone = core.check_text(d['emergency_contact_phone'] or '', 'An emergency contact phone', 0, 20)
+        if phone and not all(c.isdigit() or c in '+- ' for c in phone):
+            raise ValueError('An emergency contact phone has digits, spaces, + and - only')
+        out['emergency_contact_phone'] = phone
+    if not out:
+        raise ValueError('Nothing to change')
+    merged = {**profile_of(db, user.id), **out}
+    if merged['status'] in ('on_notice', 'exited') and not merged['last_working_day']:
+        raise ValueError('Give the last working day for someone on notice or leaving')
+    return out
+
+
+def _validate_person_profile_set(db, item, d):
+    _need(_actor(db, item), PEOPLE_EDIT_ROLES)
+    _clean_profile(db, d, _person(db, d))
+
+
+def _merged_job(db, user, d):
+    """The job the change gives: what is in force on its date, with the changed fields applied and checked."""
+    day = time_core.parse_date(d.get('effective_from'), 'The date the change applies from').isoformat()
+    if db.scalar(select(func.count()).select_from(PersonJob).where(PersonJob.user_id == user.id, PersonJob.effective_from == day)):
+        raise ValueError('A job change on that date already exists for this person; use another date')
+    base = current_job(db, user, day)
+    job = {k: base[k] for k in JOB_KEYS}
+    if 'designation' in d:
+        job['designation'] = core.check_text(d['designation'] or '', 'A designation', 0, 100)
+    if 'department' in d:
+        job['department'] = core.check_text(d['department'] or '', 'A department', 0, 100)
+    if 'work_location' in d:
+        job['work_location'] = core.check_text(d['work_location'] or '', 'A place of work', 0, 120)
+    if 'work_state' in d:
+        state = d['work_state'] or None
+        if state is not None and state not in firm_states(db):
+            raise ValueError('Choose one of the states you employ people in. Add the state under People, Work calendar first')
+        job['work_state'] = state
+    if 'daily_minutes' in d:
+        minutes = d['daily_minutes']
+        if minutes is not None and (type(minutes) is not int or not 60 <= minutes <= 1440):
+            raise ValueError('Working time a day is a whole number of minutes from 60 to 1440, or left empty for the firm setting')
+        job['daily_minutes'] = minutes
+    if 'manager_id' in d:
+        manager_id = d['manager_id']
+        if manager_id is not None:
+            manager = db.get(User, manager_id) if type(manager_id) is int else None
+            if manager is None or not manager.active:
+                raise ValueError('The manager must be someone with an active login')
+            if manager_id == user.id:
+                raise ValueError('A person cannot be their own manager')
+            for when in sorted({day, _today()}):
+                managers = {uid: j['manager_id'] for uid, j in jobs_in_force(db, when).items()}
+                managers[user.id] = manager_id
+                if core.manager_chain_has(managers, manager_id, user.id):
+                    raise ValueError(f'{manager.display_name or manager.username} already reports to this person, '
+                                     'so this would make a loop')
+        job['manager_id'] = manager_id
+    if all(job[k] == base[k] for k in JOB_KEYS):
+        raise ValueError('Nothing changes from the job in force on that date')
+    if d.get('reason') is not None:
+        core.check_text(d['reason'], 'The reason for the change', 0, 300)
+    return day, job
+
+
+def _validate_person_job_change(db, item, d):
+    _need(_actor(db, item), PEOPLE_EDIT_ROLES)
+    _merged_job(db, _person(db, d), d)
+
+
+def _validate_people_states_set(db, item, d):
+    from .time_models import WorkHoliday
+    _need(_actor(db, item), ADMIN_ONLY)
+    states = core.check_states(d.get('states'))
+    dropped = set(firm_states(db)) - set(states)
+    if dropped:
+        in_use = {j['work_state'] for j in jobs_in_force(db).values()} & dropped
+        in_use |= set(db.scalars(select(WorkHoliday.state).where(WorkHoliday.retired_at.is_(None),
+                                                                 WorkHoliday.state.in_(dropped))))
+        if in_use:
+            names = ', '.join(core.INDIA_STATES[c] for c in sorted(in_use))
+            raise ValueError(f'{names} is still used by someone\'s job or a holiday; change those first')
+    return states
+
+
+def _validate_people_leave_policy_set(db, item, d):
+    _need(_actor(db, item), ADMIN_ONLY)
+    if type(d.get('year')) is not int or not 2000 <= d['year'] <= 2100:
+        raise ValueError('A leave policy is for a year, like 2027')
+    return core.check_leave_types(d.get('types'))
+
+
+_VALIDATORS = {PROFILE_TYPE: _validate_person_profile_set, JOB_TYPE: _validate_person_job_change,
+               STATES_TYPE: _validate_people_states_set, LEAVE_POLICY_TYPE: _validate_people_leave_policy_set}
+
+
+# ------------------------------------------------------------------ apply
+
+def apply(db, item, actor):
+    validate(db, item)
+    entity, entity_id, op, words = _APPLY[item.item_type](db, item, item.after_data, actor)
+    db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type=entity, entity_id=entity_id, operation=op))
+    add_audit(db, 'ticket_commit', entity, entity_id, f'Ticket #{item.ticket_id}, item #{item.id}: {words}', actor=actor)
+    db.flush()
+    return {'type': entity, 'id': entity_id, 'item_id': item.id}
+
+
+def _apply_profile(db, item, d, actor):
+    user = _person(db, d)
+    changes = _clean_profile(db, d, user)
+    row = db.get(PersonProfile, user.id)
+    before = profile_of(db, user.id)
+    op = 'update' if row else 'create'
+    if row is None:
+        row = PersonProfile(user_id=user.id)
+        db.add(row)
+    for k, v in changes.items():
+        setattr(row, k, v)
+    row.updated_by, row.updated_at = actor, now()
+    said = '; '.join(f'{k}: {before.get(k)!r} to {v!r}' for k, v in changes.items() if before.get(k) != v)
+    return 'person_profile', user.id, op, f'{user.display_name or user.username} details changed ({said or "no change"})'
+
+
+def _apply_job(db, item, d, actor):
+    user = _person(db, d)
+    day, job = _merged_job(db, user, d)
+    row = PersonJob(user_id=user.id, effective_from=day, reason=(d.get('reason') or '').strip(), created_by=actor, **job)
+    db.add(row)
+    db.flush()
+    return 'person_job', row.id, 'create', f'{user.display_name or user.username} job from {day}'
+
+
+def _apply_states(db, item, d, actor):
+    states = _validate_people_states_set(db, item, d)
+    row = db.get(Config, STATES_KEY)
+    value = ','.join(states)
+    if row:
+        row.value = value
+    else:
+        db.add(Config(key=STATES_KEY, value=value))
+    return 'setting', 0, 'update', 'States the firm employs people in: ' + (', '.join(states) or 'none')
+
+
+def _apply_leave_policy(db, item, d, actor):
+    types = core.check_leave_types(d['types'])
+    row = LeavePolicy(year=d['year'], types=types, created_by=actor)
+    db.add(row)
+    db.flush()
+    return 'leave_policy', row.id, 'create', f'Leave policy for {d["year"]}'
+
+
+_APPLY = {PROFILE_TYPE: _apply_profile, JOB_TYPE: _apply_job, STATES_TYPE: _apply_states, LEAVE_POLICY_TYPE: _apply_leave_policy}
+
+
+def year_of(value):
+    try:
+        return int(value) if value else dt.date.fromisoformat(_today()).year
+    except (TypeError, ValueError):
+        raise ValueError('A year is a number like 2027') from None

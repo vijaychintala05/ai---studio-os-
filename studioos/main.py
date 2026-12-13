@@ -114,6 +114,8 @@ from .work_routes import router as work_router   # v0.17.0: stages, links, workf
 app.include_router(work_router)
 from .time_routes import router as time_router   # v0.18.0: time, calendar, rates, timer, workload
 app.include_router(time_router)
+from .people_routes import router as people_router   # People tab phase 1: directory, person record, work calendar
+app.include_router(people_router)
 from .rhythm_routes import router as rhythm_router   # v0.19.0: morning list, project health
 app.include_router(rhythm_router)
 from .period_routes import router as period_router   # v0.20.0: area locks, legal holds, tax profile

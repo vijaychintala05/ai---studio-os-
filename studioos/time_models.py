@@ -67,6 +67,7 @@ class StaffSalary(Base):
     monthly_hours: Mapped[int] = mapped_column(Integer)
     effective_from: Mapped[str] = mapped_column(String(10))
     cost_rate_id: Mapped[int | None] = mapped_column(ForeignKey('cost_rates.id'), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)      # v88: why the pay changed (a raise, a promotion)
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -79,6 +80,9 @@ class WorkHoliday(Base):
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # v88 work calendar: a holiday for one state only (None: every place of work), and a half day off.
+    state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    half_day: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
 
 
 class WorkLeave(Base):
