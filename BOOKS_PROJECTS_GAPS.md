@@ -129,7 +129,22 @@ Each fix needs a test that fails before it: create the record in one area, read 
 
 ## Next: where Projects and Cash should work together better
 
-These are suggestions only. Nothing below has been built.
+Status after the Projects and Cash pass (one reader: `studioos/project_cash.py`):
+
+| # | Status | What was built, or why not |
+|---|---|---|
+| 1 | Built | Project page "Cash on this project": received, paid out, cash position, from the posted bank and cash lines tagged to the project (the same figures as the Cash Flow report filtered to the project). |
+| 2 | Built | `cash_flow_statement(..., project_id=)`, the Reports Cash Flow tab project filter, and its CSV export. |
+| 3 | Partly | Month-end lists "Bank and cash spending with no project" for review. A bank rule that suggests a project is not built: it needs a new column on bank rules, which is a schema change for the owner to approve. |
+| 4 | Built, shown not counted | "Advanced to suppliers, not yet set against a bill" shows under Cash on the project page. It is not added to known costs, because the order it pays for is already counted there and adding both would count it twice. |
+| 5 | Partly | Each project shows petty cash spent and staff claims still unpaid. The Cash-page breakdown of each person's petty cash by project is not built. |
+| 6 | Built (warning) | A new cost, bill, expense or payment on a project in a finished stage gets a review flag on the ticket. It can still be approved, because late bills on finished work are normal. |
+| 7 | Built | "Client advance not yet used on an invoice" shows on the project. An advance from a different client is already refused (A2). |
+| 8 | Built | "Owed to suppliers" shows next to "owed by the client". |
+| 9 | Not changed, on purpose | The large-cash warning follows the per-supplier, per-day cash rule across all projects. Counting per project would let a split across projects slip under the limit, so all payments keep counting together. |
+| 10 | Built | Month-end "Loose cash on projects" lists each project with unsettled supplier advances, unpaid staff claims or unused client advances. Unmatched bank lines have no project; they are covered by the list in 3. |
+
+The original suggestions:
 
 1. **Project cash position.** The project page shows invoiced, collected and costs, but not what has actually been *paid out* to suppliers, staff and site cash. Add "Paid out" and "Cash position (collected less paid)" from the posted bank and cash lines tagged to the project, so a project can be in profit on paper but short of cash, and the screen says so.
 2. **Cash Flow report by project.** `cash_flow_statement` works only for a whole company. Add a project filter, so the owner can see where cash went for one project.

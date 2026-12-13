@@ -42,7 +42,7 @@ def active_payment(claim_id):
     )
 
 
-def open_claims(db, *, entity_id=None, user_id=None):
+def open_claims(db, *, entity_id=None, user_id=None, project_id=None):
     query = (select(FinanceExpense, User.display_name, User.username)
              .join(FinanceStaffAccount, FinanceStaffAccount.account_id == FinanceExpense.paid_through_id)
              .join(User, User.id == FinanceStaffAccount.user_id)
@@ -56,6 +56,8 @@ def open_claims(db, *, entity_id=None, user_id=None):
         query = query.where(FinanceExpense.entity_id == entity_id)
     if user_id is not None:
         query = query.where(FinanceStaffAccount.user_id == user_id)
+    if project_id is not None:
+        query = query.where(FinanceExpense.project_id == project_id)
     return [
         {'id': claim.id, 'date': claim.date, 'amount_paise': claim.amount_paise,
          'note': claim.note, **({'staff': display or username} if user_id is None else {})}
