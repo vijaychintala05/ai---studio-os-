@@ -240,6 +240,7 @@
   "POST /api/books/account-budgets",
   "GET /api/books/reports/budget-vs-actual",
   "GET /api/books/reports/trial-balance",
+  "GET /api/books/reports/moved-entries",
   "GET /api/books/reports/project-profitability",
   "GET /api/books/reports/ap-ageing",
   "GET /api/books/reports/ar-ageing",
@@ -577,7 +578,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 511,
+ "route_count": 512,
  "routes": [
   {
    "dependencies": [],
@@ -1751,6 +1752,19 @@
     "GET"
    ],
    "path": "/api/books/reports/gstr3b",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_moved_entries",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/moved-entries",
    "status_code": null
   },
   {

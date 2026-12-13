@@ -1588,18 +1588,17 @@ def apply_item(db:Session,item,actor):
 
 def trial_balance(db:Session,entity_id:int):
     if not db.get(AccountingEntity,entity_id):raise ValueError('Entity not found')
+    # One trial balance: this is the report engine's closing columns, plus the accounts that have no lines yet.
+    from .financial_statements import trial_balance_report
+    report=trial_balance_report(db,entity_id)
+    closing={r['account_id']:r for r in report['rows']}
     accounts=db.scalars(select(GLAccount).where(GLAccount.entity_id==entity_id).order_by(GLAccount.code)).all()
-    rows=db.execute(select(GLLine.account_id,GLLine.side,func.sum(GLLine.amount_paise))
-         .join(GLJournal,GLJournal.id==GLLine.journal_id)
-         .where(GLJournal.entity_id==entity_id,GLJournal.status=='posted')
-         .group_by(GLLine.account_id,GLLine.side))
-    balances={(aid,side):int(amount) for aid,side,amount in rows}
     result=[]
     for a in accounts:
-        net=balances.get((a.id,'debit'),0)-balances.get((a.id,'credit'),0)
+        r=closing.get(a.id)
         result.append({'code':a.code,'name':a.name,'kind':a.kind,
-                       'debit_paise':max(0,net),'credit_paise':max(0,-net)})
-    return {'entity_id':entity_id,'currency':'INR','accounts':result,
+                       'debit_paise':r['closing_debit_paise'] if r else 0,'credit_paise':r['closing_credit_paise'] if r else 0})
+    return {'entity_id':entity_id,'currency':'INR','accounts':result,'balanced':report['balanced'],
             'total_debit_paise':sum(x['debit_paise'] for x in result),
             'total_credit_paise':sum(x['credit_paise'] for x in result),
             'basis':'posted GL only; no legacy costs or payments included'}

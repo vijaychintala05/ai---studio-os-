@@ -50,6 +50,7 @@
 /api/books/reports/project-profitability
 /api/books/reports/tds-register
 /api/books/reports/trial-balance
+/api/books/reports/moved-entries
 /api/budgets
 /api/budgets/project/{project_id}
 /api/budgets/project/{project_id}/money

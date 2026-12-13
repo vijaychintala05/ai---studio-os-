@@ -1447,6 +1447,18 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
         raise HTTPException(404, str(exc))
 
 
+@router.get('/reports/moved-entries')
+def report_moved_entries(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Entries that an approved correction moved from one account to another."""
+    _report_dates(date_from, date_to)
+    from .financial_statements import moved_entries_report
+    try:
+        return moved_entries_report(db, entity_id, date_from=date_from, date_to=date_to)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
 @router.get('/reports/project-profitability')
 def report_project_profitability(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -1554,7 +1566,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
     """Export financial or tax reports as CSV for the accountant/CA."""
     _report_dates(date_from, date_to, as_of)
     from .financial_statements import (balance_sheet, cash_flow_statement, profit_and_loss, project_profitability,
-                                       report_to_csv, trial_balance_report)
+                                       report_to_csv, trial_balance_report, moved_entries_report)
     from .recurring_budgets import budget_vs_actual
     from .sales_receipts import ar_ageing
     from .party_reports import purchases_by_supplier, sales_by_client
@@ -1562,7 +1574,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
 
     by_date_range = {
         'sales-by-client': sales_by_client, 'purchases-by-supplier': purchases_by_supplier,
-        'trial-balance': trial_balance_report, 'project-profitability': project_profitability,
+        'trial-balance': trial_balance_report, 'moved-entries': moved_entries_report, 'project-profitability': project_profitability,
         'cash-flow': cash_flow_statement, 'gstr1': gstr1_summary, 'gstr3b': gstr3b_summary,
         'tds': tds_payable_register, 'tds-register': tds_payable_register,
     }
