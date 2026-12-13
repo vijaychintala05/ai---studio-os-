@@ -5,7 +5,7 @@ from __future__ import annotations
 
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
@@ -259,14 +259,17 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         }
     if 'files' in allowed:
         docs = db.scalars(select(Document).where(Document.project_id == p.id).order_by(Document.id.desc()).limit(LIMIT)).all()
-        out['data']['files'] = {'items': [{'id': d.id, 'name': d.name, 'type': d.doc_type} for d in docs]}
+        total_files = db.scalar(select(func.count(Document.id)).where(Document.project_id == p.id)) or 0
+        out['data']['files'] = {'items': [{'id': d.id, 'name': d.name, 'type': d.doc_type} for d in docs], 'total': total_files}
     if 'people' in allowed:
-        members = db.scalars(select(User).join(ProjectMember, ProjectMember.user_id == User.id).where(ProjectMember.project_id == p.id)).all()
+        # people who left (account switched off) are listed last and marked, so the team list is not mistaken for who works here now
+        members = sorted(db.scalars(select(User).join(ProjectMember, ProjectMember.user_id == User.id).where(ProjectMember.project_id == p.id)).all(),
+                         key=lambda u: (not u.active, (u.display_name or u.username).casefold()))
         by_name = {}
         for t in tasks:
             if t.status not in core.CLOSED and t.assignee:
                 by_name[t.assignee] = by_name.get(t.assignee, 0) + 1
-        out['data']['people'] = {'members': [{'name': u.display_name or u.username, 'role': u.role} for u in members],
+        out['data']['people'] = {'members': [{'name': u.display_name or u.username, 'role': u.role, 'active': bool(u.active)} for u in members],
                                  'open_tasks_by_person': [{'name': n, 'open': c} for n, c in sorted(by_name.items())],
                                  'contacts': [{'id': link.id, 'party_id': party.id, 'name': party.name, 'role': link.role}
                                               for link, party in active_contacts(db, [p.id])]}

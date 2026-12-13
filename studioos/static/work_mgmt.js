@@ -63,8 +63,16 @@ function wmProjectOpts() {
 
 const WM_CAN_WRITE = () => ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
 
+// status and role words people read; the stored codes stay as they are
+const WM_WORDS = {draft: 'Draft', in_review: 'In review', revision_requested: 'Revision requested', approved: 'Approved', issued_gfc: 'Issued for construction',
+  planned: 'Planned', in_progress: 'In progress', done: 'Done', delayed: 'Delayed', open: 'Open', answered: 'Answered', closed: 'Closed',
+  pending: 'Waiting for approval', rejected: 'Rejected', cancelled: 'Cancelled', leave: 'Leave', sick: 'Sick leave', holiday: 'Holiday', other: 'Other'};
+const wmWord = v => WM_WORDS[v] || String(v || '').replaceAll('_', ' ');
+const wmRole = r => typeof tpRoleLabel === 'function' ? tpRoleLabel(r) : String(r || '').replaceAll('_', ' ');
+const wmDay = v => v ? dayText(v) : '—';
+
 function wmStatusSelect(kind, id, current, choices) {
-  const opts = choices.map(c => `<option value="${esc(c)}"${c === current ? ' selected' : ''}>${esc(c.replaceAll('_', ' '))}</option>`).join('');
+  const opts = choices.map(c => `<option value="${esc(c)}"${c === current ? ' selected' : ''}>${esc(wmWord(c))}</option>`).join('');
   return `<select class="form-input" data-wm-status="${esc(kind)}:${Number(id)}" aria-label="Change status">${opts}</select>`;
 }
 
@@ -76,7 +84,7 @@ function wmDocOpts(projectId) {
 
 function wmPeopleOpts() {
   return '<option value="">Choose person…</option>' + (state.wm.options.people || [])
-    .map(u => `<option value="${Number(u.id)}">${esc(u.name)} (${esc(u.role)})</option>`)
+    .map(u => `<option value="${Number(u.id)}">${esc(u.name)} (${esc(wmRole(u.role))})</option>`)
     .join('');
 }
 
@@ -92,7 +100,7 @@ function wmDrawingsTab() {
       <td>${esc(d.revision)}</td>
       <td>${WM_CAN_WRITE() && d.status !== 'revision_requested'
         ? wmStatusSelect('drawings', d.id, d.status, ['draft', 'in_review', 'approved', 'issued_gfc'])
-        : `<span class="badge">${esc(d.status.replaceAll('_', ' '))}</span>`}</td>
+        : `<span class="badge">${esc(wmWord(d.status))}</span>`}</td>
       <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
         ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
     </tr>`).join('');
@@ -147,14 +155,14 @@ function wmMilestonesTab() {
   const mRows = (state.wm.milestones || []).map(m => `
     <tr>
       <td><strong>${esc(m.title)}</strong><div class="muted">${esc(m.project_name)} · ${esc(m.phase)}</div></td>
-      <td>${esc(m.start_date || '—')} → ${esc(m.target_date || '—')}</td>
+      <td>${esc(wmDay(m.start_date))} → ${esc(wmDay(m.target_date))}</td>
       <td>${WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || ['planned', 'in_progress', 'done', 'delayed'])
-        : `<span class="badge">${esc(m.status.replaceAll('_', ' '))}</span>`}</td>
+        : `<span class="badge">${esc(wmWord(m.status))}</span>`}</td>
       <td>${Number(m.progress_pct)}%</td>
     </tr>`).join('');
   const cRows = (state.wm.capacity || []).map(c => `
     <tr>
-      <td><button type="button" class="link-btn" data-wm-person-tasks="${esc(c.name)}"><strong>${esc(c.name)}</strong></button> <span class="muted">(${esc(c.role)})</span></td>
+      <td><button type="button" class="link-btn" data-wm-person-tasks="${esc(c.name)}"><strong>${esc(c.name)}</strong></button> <span class="muted">(${esc(wmRole(c.role))})</span></td>
       <td>${Number(c.open_tasks)}</td>
       <td>${Number(c.completed_tasks || 0)}</td>
       <td>${Number(c.overdue_tasks)}</td>
@@ -194,7 +202,7 @@ function wmMilestonesTab() {
 function wmRfiBoqTab() {
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rRows = (state.wm.rfis || []).map(r => `
-    <tr><td><strong>${esc(r.rfi_no)}</strong> (${esc(r.kind.toUpperCase())})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || ['open', 'answered', 'approved', 'closed']) : `<span class="badge">${esc(r.status)}</span>`}</td><td>${esc(r.due_date || '—')}</td></tr>`).join('');
+    <tr><td><strong>${esc(r.rfi_no)}</strong> (${esc(r.kind.toUpperCase())})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || ['open', 'answered', 'approved', 'closed']) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${esc(wmDay(r.due_date))}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
     <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${b.completed_qty} / ${b.planned_qty} ${esc(b.unit)} (${b.pct}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
   const forms = canWrite ? `
@@ -218,7 +226,7 @@ function wmRfiBoqTab() {
           <div class="field"><label for="wmBoqProj">Project</label><select class="form-input" id="wmBoqProj" name="project_id" required>${wmProjectOpts()}</select></div>
           <div class="field"><label for="wmBoqCode">Code</label><input class="form-input" id="wmBoqCode" name="item_code" placeholder="FLR-01" required></div>
           <div class="field"><label for="wmBoqDesc">Description</label><input class="form-input" id="wmBoqDesc" name="description" placeholder="Italian marble flooring" required></div>
-          <div class="field"><label for="wmBoqUnit">Unit</label><select class="form-input" id="wmBoqUnit" name="unit"><option value="sqft">sqft</option><option value="rft">rft</option><option value="bags">bags</option><option value="nos">nos</option><option value="cum">cum</option></select></div>
+          <div class="field"><label for="wmBoqUnit">Unit</label><select class="form-input" id="wmBoqUnit" name="unit">${((state.wm.options.taxonomy || {}).boq_units || ['sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot']).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></div>
           <div class="field"><label for="wmBoqPlan">Planned qty</label><input class="form-input" id="wmBoqPlan" name="planned_qty" type="number" step="0.1" min="0.1" required></div>
           <div class="field"><label for="wmBoqRate">Rate (₹)</label><input class="form-input" id="wmBoqRate" name="rate_rupees" type="number" step="1" min="0" value="0"></div>
           <div class="field"><button class="btn btn-primary" type="submit">Add BOQ item</button></div>
@@ -237,7 +245,7 @@ function wmTasksLeaveTab() {
   const reviewCell = l => (canReview && l.status === 'pending' && (l.user_id !== state.user?.id || state.user?.role === 'admin'))
     ? `<button type="button" class="btn btn-primary btn-sm" data-wm-leave="${Number(l.id)}:approved">Approve</button> <button type="button" class="btn btn-secondary btn-sm" data-wm-leave="${Number(l.id)}:rejected">Reject</button>` : '';
   const lRows = (state.wm.leave || []).map(l => `
-    <tr><td><strong>${esc(l.user_name)}</strong> (${esc(l.kind)})</td><td>${esc(l.from_date)} → ${esc(l.to_date)}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(l.status)}</span> ${reviewCell(l)}</td></tr>`).join('');
+    <tr><td><strong>${esc(l.user_name)}</strong> (${esc(wmWord(l.kind))})</td><td>${esc(wmDay(l.from_date))}${l.to_date && l.to_date !== l.from_date ? ' → ' + esc(wmDay(l.to_date)) : ''}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(wmWord(l.status))}</span> ${reviewCell(l)}</td></tr>`).join('');
   const csvHref = '/api/work-mgmt/tasks/export.csv' + (state.wm.dueFilter ? `?due_within_days=${encodeURIComponent(state.wm.dueFilter)}` : '');
   return `
     <section class="panel section-gap">
@@ -245,7 +253,7 @@ function wmTasksLeaveTab() {
         <div><h2>Tasks (Due-date filter & CSV export)</h2></div>
         <div>
           <button type="button" class="btn btn-secondary btn-sm" data-wm-due="">All tasks</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-wm-due="7">Due in next 7 days</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-wm-due="7">Due in the next 7 days or late</button>
           <a class="btn btn-primary btn-sm" href="${csvHref}" target="_blank" rel="noopener">Export CSV</a>
         </div>
       </div>
@@ -257,7 +265,7 @@ function wmTasksLeaveTab() {
       <div class="panel-head"><h2>Request Leave or Holiday</h2></div>
       <div class="panel-body">
         <form id="wmLeaveForm" class="form-grid">
-          <div class="field"><label for="wmLvKind">Type</label><select class="form-input" id="wmLvKind" name="kind"><option value="leave">Leave</option><option value="holiday">Holiday</option></select></div>
+          <div class="field"><label for="wmLvKind">Type</label><select class="form-input" id="wmLvKind" name="kind">${((state.wm.options.taxonomy || {}).leave_kinds || ['leave', 'holiday']).map(k => `<option value="${esc(k)}">${esc(wmWord(k))}</option>`).join('')}</select></div>
           <div class="field"><label for="wmLvFrom">From</label><input class="form-input" id="wmLvFrom" name="from_date" type="date" required></div>
           <div class="field"><label for="wmLvTo">To</label><input class="form-input" id="wmLvTo" name="to_date" type="date" required></div>
           <div class="field"><label for="wmLvReason">Reason</label><input class="form-input" id="wmLvReason" name="reason" placeholder="Optional note"></div>

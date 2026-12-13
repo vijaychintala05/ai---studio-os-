@@ -90,7 +90,7 @@ function nwWorkloadPanel() {
   if (!['admin', 'manager', 'architect'].includes(state.user?.role)) return '';
   const r = state.nw.workload;
   const out = !r ? '' : `<div class="w-sub">Result</div>` + (r.warnings.length ? `<ul>${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p>No load or leave problem found.</p>') +
-    `<p class="muted">Busiest day: ${esc(nwMins(r.peak_minutes))}.${r.overloaded_days.length ? ' Over capacity on ' + r.overloaded_days.map(esc).join(', ') + '.' : ''}${r.person_known ? '' : ' That person was not found, so leave is not considered.'}</p>`;
+    `<p class="muted">Busiest day: ${esc(nwMins(r.peak_minutes))}.${r.overloaded_days.length ? ' Over capacity on ' + r.overloaded_days.map(x => esc(dayText(x))).join(', ') + '.' : ''}${r.person_known ? '' : ' That person was not found, so leave is not considered.'}</p>`;
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Check workload before assigning</div><div class="panel-sub">Warns about load and leave. It never blocks.</div></div></div><div class="panel-body">` +
     `<form id="nwWorkloadForm" class="v-ask"><input class="form-input" name="assignee" maxlength="80" placeholder="Person" aria-label="Person" required>` +
     `<input class="form-input" name="due" type="date" aria-label="Due date" required><input class="form-input" name="start" type="date" aria-label="Start date (optional)">` +
@@ -104,6 +104,7 @@ function nwTimeView() {
   }
   const {timer, entries, cal, settings} = state.nw.time;
   const money = entries.some(e => 'cost_paise' in e);
+  const shownNote = entries.length > 40 ? `<p class="muted v-pad">Showing the latest 40 of ${entries.length} entries.</p>` : '';
   const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(dayText(e.work_date))}</td><td data-label="On">${e.task_id ? esc(nwTaskNames([e.task_id])) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
     `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
@@ -113,7 +114,7 @@ function nwTimeView() {
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${nwTimerPanel(timer)}</section>` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. Nobody approves their own time.</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
-      : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + '</section>' +
+      : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + shownNote + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Leave and holidays</div></div><div class="panel-body">` +
     (leave ? `<div class="w-sub">Leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded.</p>') +
     (hol ? `<div class="w-sub">Holidays</div><ul>${hol}</ul>` : '') + '</div></section>' + nwWorkloadPanel();
@@ -136,12 +137,16 @@ function nwPlanBody(p) {
     `<tr><td>${esc(t.title)}</td><td>${esc(statusWords(t.status))}</td><td>${esc(t.due_date ? dayText(t.due_date) : '—')}</td><td>${t.slipped_days ? pill(t.slipped_days + ' day' + (t.slipped_days === 1 ? '' : 's'), 'warn') : '—'}</td>` +
     `<td>${t.blocked_by.length ? esc(t.blocked_by.map(titleOf).join(', ')) : '—'}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
   const b = p.budgets, m = p.money;
-  const budgetRows = b ? b.budgets.map(x => `<tr><td>${esc(x.scope === 'project' ? 'Whole project' : x.scope + ' ' + (x.ref_id ?? ''))}</td><td class="num">${esc(nwRs(x.budget_paise))}</td><td class="num">${esc(nwRs(x.actual_paise))}${x.expense_basis==='posted_books'?'<div class="muted">Expenses from the books</div>':''}</td><td class="num">${esc(nwRs(x.forecast_paise))}</td><td>${pill(NW_HEALTH[x.tag][0], NW_HEALTH[x.tag][1])}</td></tr>`).join('') : '';
+  // a budget names what it covers: the whole project, a stage by its name, or a task by its title
+  const budgetFor = x => x.scope === 'project' ? 'Whole project'
+    : x.scope === 'stage' ? `Stage: ${stageName(x.ref_id)}`
+      : x.scope === 'task' ? `Task: ${titleOf(x.ref_id)}` : String(x.scope || '');
+  const budgetRows = b ? b.budgets.map(x => `<tr><td>${esc(budgetFor(x))}</td><td class="num">${esc(nwRs(x.budget_paise))}</td><td class="num">${esc(nwRs(x.actual_paise))}${x.expense_basis==='posted_books'?'<div class="muted">Expenses from the books</div>':''}</td><td class="num">${esc(nwRs(x.forecast_paise))}</td><td>${pill(...(NW_HEALTH[x.tag] || [String(x.tag || '').replaceAll('_', ' '), 'gray']))}</td></tr>`).join('') : '';
   const open = b ? b.breaches.filter(x => x.open).length : 0;
   return (s.baseline ? `<p class="muted">Compared with baseline “${esc(s.baseline.label)}”, frozen ${esc(time(s.baseline.frozen_at))}.</p>` : '<p class="muted">No baseline frozen yet, so slip is not shown.</p>') +
     (stages || empty('◈', 'No tasks on this project', 'Add tasks and group them into stages.')) +
     (m ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Money view</div><div class="panel-sub">The same figures as the project page and Books.</div></div></div><div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${m.contract_value_paise == null ? 'Not decided' : esc(nwRs(m.contract_value_paise))}</div><div class="v-tile-label">Client contract value</div></div><div class="v-tile"><div class="v-tile-value">${m.approved_budget_paise == null ? 'Not decided' : esc(nwRs(m.approved_budget_paise))}</div><div class="v-tile-label">Approved budget</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.invoiced_paise || 0))}</div><div class="v-tile-label">Invoiced to client</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.received_paise || 0))}</div><div class="v-tile-label">Received from client</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.cost_to_date_paise))}</div><div class="v-tile-label">Posted costs</div></div><div class="v-tile"><div class="v-tile-value">${esc(nwRs(m.approved_time_paise))}</div><div class="v-tile-label">Approved staff time</div></div></div></section>` : '') +
-    (b ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Budgets</div><div class="panel-sub">${open} open breach${open === 1 ? '' : 'es'}. Rule: ${esc(b.breach_rule)}.</div></div></div>` +
+    (b ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Budgets</div><div class="panel-sub">${open ? `${open} budget${open === 1 ? ' is' : 's are'} over the limit. ` : 'No budget is over the limit. '}${b.breach_rule === 'block' ? 'Spending past a budget is stopped until it is raised.' : 'Spending past a budget shows a warning.'}</div></div></div>` +
       (budgetRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Budget</th><th>Planned</th><th>Actual</th><th>Forecast</th><th>State</th></tr></thead><tbody>${budgetRows}</tbody></table></div>` : empty('◫', 'No budgets set', 'Budgets are proposed as change requests.')) + '</section>' : '');
 }
 
