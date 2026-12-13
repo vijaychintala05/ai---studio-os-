@@ -235,6 +235,16 @@ def invoice_payment_history(db: Session, invoice_id: int) -> dict:
     return _summary(rows, int(inv.total_paise), invoice_outstanding(db, inv.id))
 
 
+def _source_ref(db: Session, a) -> str:
+    """What a reader calls the advance or credit a bill allocation came from, never the internal kind name."""
+    if a.source_kind == 'vendor_credit':
+        note = db.get(FinanceVendorCredit, a.source_id)
+        if note is not None and note.note_number:
+            return note.note_number
+        return f'Supplier credit #{a.source_id}'
+    return f"{'Cash advance' if a.source_kind == 'cash_advance' else 'Advance'} #{a.source_id}"
+
+
 def bill_payment_history(db: Session, bill_id: int) -> dict:
     """Everything that reduced what is owed on one supplier bill, oldest first."""
     from .direct_bills import direct_bill_outstanding
@@ -260,7 +270,7 @@ def bill_payment_history(db: Session, bill_id: int) -> dict:
         # An allocation with no journal (a supplier credit) stays live until an undo row ends it (v87).
         label = {'vendor_credit': 'Supplier credit applied'}.get(a.source_kind, 'Advance applied')
         undone = (a.journal_id in gone) if a.journal_id is not None else credit_allocation_undone(db, 'direct_bill', a.id)
-        rows.append({'kind': 'advance', 'id': a.id, 'date': a.allocation_date, 'reference': f'{a.source_kind} #{a.source_id}',
+        rows.append({'kind': 'advance', 'id': a.id, 'date': a.allocation_date, 'reference': _source_ref(db, a),
                      'method': label, 'amount_paise': int(a.amount_paise), 'counts': True, 'source_kind': a.source_kind,
                      'reversed': undone})
     for c in credits:

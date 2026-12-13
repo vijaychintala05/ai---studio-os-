@@ -64,7 +64,9 @@ def _settled(history, total, owed):
     out = []
     for kind, kinds in names.items():
         label = labels[kind]
-        v = sum(r['amount_paise'] for r in live if r['kind'] in kinds)
+        # A supplier credit applied to a bill is held as an allocation, but it is a credit, not an advance.
+        v = sum(r['amount_paise'] for r in live
+                if (('credit' if r.get('source_kind') == 'vendor_credit' else r['kind']) in kinds))
         if v:
             out.append((label, '-' + num(v)))
     return out or [('Payments and credits', '-' + num(paid))]

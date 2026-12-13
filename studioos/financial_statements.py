@@ -561,14 +561,14 @@ def report_to_csv(kind: str, data: dict) -> str:
         components = ('cgst_paise', 'sgst_paise', 'igst_paise')
         w.writerow(['Supply Type', 'Document Number', 'Document Date', 'Client', 'GSTIN',
                     'Place of Supply', 'Taxable (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'GST (INR)', 'Total (INR)'])
-        for label, group in (('B2B', 'b2b'), ('B2C', 'b2c')):
+        for group in ('b2b', 'b2c'):
             for row in data[group]:
-                w.writerow([label, row['invoice_number'], row['invoice_date'], row['client_name'], row['gstin'],
+                w.writerow([row.get('section', group.upper()), row['invoice_number'], row['invoice_date'], row['client_name'], row['gstin'],
                             row['place_of_supply'], rs(row['taxable_paise']),
                             *(rs(row[key]) for key in components), rs(sum(row[key] for key in components)),
                             rs(row['total_paise'])])
         for row in data['credit_notes']:
-            w.writerow(['Credit note', row['note_number'], row['note_date'], row['client_name'], row['gstin'],
+            w.writerow([f"Credit note ({row.get('section', '')})".replace(' ()', ''), row['note_number'], row['note_date'], row['client_name'], row['gstin'],
                         '', rs(row['taxable_paise']), *(rs(row.get(key, 0)) for key in components),
                         rs(row['tax_paise']), rs(row['total_paise'])])
         if data.get('hsn_summary'):
@@ -586,6 +586,8 @@ def report_to_csv(kind: str, data: dict) -> str:
             w.writerow([label, *(rs(row[k]) for k in ('cgst_paise', 'sgst_paise', 'igst_paise', 'total_paise'))])
         w.writerow(['Net GST Payable', '', '', '', rs(data['net_payable_paise'])])
         w.writerow(['ITC Carry Forward', '', '', '', rs(data['itc_carry_forward_paise'])])
+        if data.get('gst_paid_paise'):
+            w.writerow(['GST paid or set off by journal (not in the figures above)', '', '', '', rs(data['gst_paid_paise'])])
     elif kind == 'budget-vs-actual':
         w.writerow(['Code', 'Account', 'Budget (INR)', 'Actual (INR)', 'Variance (INR)', 'Status'])
         for row in data['rows']:
