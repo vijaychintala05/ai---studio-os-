@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .books_extras import bank_rule_stopped
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
                  GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
@@ -294,7 +295,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Direction must be outflow, inflow, or any.')
         acc_id = int(d.get('suggested_account_id') or 0)
         acc = db.get(GLAccount, acc_id)
-        if not acc or acc.entity_id != ent_id or not acc.active or not acc.posting_allowed:
+        if not acc or acc.entity_id != ent_id or not account_is_postable(db, acc):
             raise ValueError('Choose an active posting account in this company.')
         party_id = d.get('suggested_party_id')
         if party_id is not None:

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, aliased
 
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
+from .chart_rules import postable_clause
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
@@ -505,7 +506,7 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
                for p in db.scalars(select(Party).where(Party.kind == 'vendor', Party.deleted_at.is_(None)).order_by(Party.name))]
     accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
                 for a in db.scalars(select(GLAccount).where(
-                    GLAccount.kind.in_(ALLOWED_BILL_LINE_KINDS), GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)
+                    GLAccount.kind.in_(ALLOWED_BILL_LINE_KINDS), postable_clause()
                 ).order_by(GLAccount.code))]
     proj_stmt = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)
     if allowed is not None:
@@ -779,7 +780,7 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
                 for a in db.scalars(select(GLAccount).where(
-                    GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)
+                    postable_clause()
                 ).order_by(GLAccount.code))]
     projects = [{'id': row.id, 'name': row.name, 'company_id': row.company_id}
                 for row in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name))]

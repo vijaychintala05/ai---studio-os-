@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .number_input import whole_number
 from .project_links import project_client, project_for_company
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, FinanceAccountBudget, FinanceRecurringEntry,
                  GLAccount, GLJournal, GLLine)
 
@@ -69,7 +70,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if not db.get(AccountingEntity, ent_id):
             raise ValueError('Choose a valid company.')
         acc = db.get(GLAccount, int(d.get('account_id') or 0))
-        if not acc or acc.entity_id != ent_id or not acc.active or not acc.posting_allowed:
+        if not acc or acc.entity_id != ent_id or not account_is_postable(db, acc):
             raise ValueError('Choose an active posting account in this company.')
         fy = str(d.get('fiscal_year') or '').strip()
         if len(fy) < 4 or len(fy) > 12:

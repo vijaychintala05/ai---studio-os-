@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .access import can_access_project
+from .chart_rules import account_is_postable, postable_clause
 from .db import (
     AccountingEntity, ApprovalTicket, Document, FinanceDirectBill, FinanceDirectBillAllocation,
     FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder, FinanceReversal,
@@ -148,7 +149,7 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
             raise ValueError(f'Bill line {idx} has unexpected fields.')
         acc_id = raw.get('account_id')
         acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
-        if acc is None or acc.entity_id != entity_id or acc.kind not in ALLOWED_BILL_LINE_KINDS or not acc.active or not acc.posting_allowed:
+        if acc is None or acc.entity_id != entity_id or acc.kind not in ALLOWED_BILL_LINE_KINDS or not account_is_postable(db, acc):
             raise ValueError(f'Bill line {idx}: choose an active expense, COGS, asset, or inventory account for this company.')
         qty = raw.get('quantity')
         unit_rate = raw.get('unit_rate_paise')
@@ -190,9 +191,9 @@ def _resolve_bill_account(db: Session, entity_id: int, explicit_id, *, code: str
     else:
         acc = db.scalar(select(GLAccount).where(
             GLAccount.entity_id == entity_id, GLAccount.code == code,
-            GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True),
+            postable_clause(),
         ))
-    if acc is None or acc.entity_id != entity_id or not acc.active or not acc.posting_allowed:
+    if acc is None or acc.entity_id != entity_id or not account_is_postable(db, acc):
         raise ValueError(f'Choose or install an active {label} account ({code}) for this company.')
     return acc
 

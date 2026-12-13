@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, GLAccount, AccountingPolicy, RegisteredBank,
     FinancePettyCashAccount, FinanceExpense, FinanceStaffReimbursement, User,
     FinancePurchaseOrder, FinanceSupplierBill, FinanceSupplierCashPayment, FinanceSupplierPayment, GLJournal,
@@ -71,7 +72,7 @@ def require_three_links(kind, *, entity_id, party, source, account, no_vendor=Fa
         (account, account_kinds, 'Choose an active ledger account for this company.'),
     ):
         if (linked is None or linked.kind not in allowed or linked.entity_id != entity_id
-                or not linked.active or not linked.posting_allowed):
+                or not account_is_postable(None, linked)):
             raise ValueError(message)
 
 
@@ -221,7 +222,7 @@ def _policy(db,entity_id):
     debit=db.get(GLAccount,policy.expense_account_id)
     payable=db.get(GLAccount,policy.payable_account_id)
     for account,kind in ((debit,'expense'),(payable,'payable')):
-        if not account or not account.active or not account.posting_allowed or account.entity_id!=entity_id or account.kind!=kind:
+        if not account or not account_is_postable(db, account) or account.entity_id!=entity_id or account.kind!=kind:
             raise ValueError('Inactive, unmapped or wrong-type account')
     _check_open(db,entity_id)
     return entity,policy,debit,payable
@@ -319,7 +320,7 @@ def supplier_payment_warnings(db, data, *, advance=False):
 def _advance_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceAdvancePolicy).where(FinanceAdvancePolicy.entity_id==entity_id))
     account=db.get(GLAccount,policy.advances_gl_account_id) if policy else None
-    if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account.active or not account.posting_allowed:
+    if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account_is_postable(db, account):
         raise ValueError('An Admin-approved active supplier advances GL mapping is required')
     return policy,account
 
@@ -439,7 +440,7 @@ def _inventory_policy(db:Session,entity_id:int):
     inv=db.get(GLAccount,policy.inventory_account_id)
     grni=db.get(GLAccount,policy.grni_account_id)
     for account,kind in ((inv,'inventory'),(grni,'grni')):
-        if not account or account.entity_id!=entity_id or account.kind!=kind or not account.active or not account.posting_allowed:
+        if not account or account.entity_id!=entity_id or account.kind!=kind or not account_is_postable(db, account):
             raise ValueError('Inactive or invalid approved inventory/GRNI account')
     return policy,inv,grni
 
@@ -1009,7 +1010,7 @@ def _post(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
     assert_posted_journal_balances(db,entity_id)
     _check_open(db,entity_id)
     accounts=[db.get(GLAccount,a) for a in (debit_account,credit_account)]
-    if any(not a or a.entity_id!=entity_id or not a.active or not a.posting_allowed for a in accounts):
+    if any(not a or a.entity_id!=entity_id or not account_is_postable(db, a) for a in accounts):
         raise ValueError('Journal account inactive, nonpostable or cross-entity')
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
@@ -1051,7 +1052,7 @@ def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_i
     _check_open(db,entity_id)
     for account_id,_,_,_ in lines:
         a=db.get(GLAccount,account_id)
-        if not a or a.entity_id!=entity_id or not a.active or not a.posting_allowed:
+        if not a or a.entity_id!=entity_id or not account_is_postable(db, a):
             raise ValueError('Journal account inactive, nonpostable or cross-entity')
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
@@ -1081,7 +1082,7 @@ def _reverse_posted(db:Session,original_id:int,reason:str,ticket_id:int):
         raise ValueError('Original journal does not meet balancing invariant')
     for line in lines:
         account=db.get(GLAccount,line.account_id)
-        if not account or account.entity_id!=original.entity_id or not account.active or not account.posting_allowed:
+        if not account or account.entity_id!=original.entity_id or not account_is_postable(db, account):
             raise ValueError('Reversal account is inactive or invalid; manual controlled correction required')
     reversal=GLJournal(entity_id=original.entity_id,source_event='JOURNAL_REVERSAL',
          event_key=f'reversal:{original.id}',source_id=original.id,

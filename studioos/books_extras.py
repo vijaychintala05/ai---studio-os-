@@ -23,6 +23,7 @@ from __future__ import annotations
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, FinanceAccountBudget, FinanceAccountBudgetClear, FinanceAllocationUndo, FinanceBankRule, FinanceBankRuleStop,
                  FinanceDirectBillAllocation, FinanceRecurringEntry, FinanceRecurringEntryStop, FinanceReversal,
                  FinanceSupplierAdvance, FinanceSupplierCashAdvance, FinanceSupplierRefund, FinanceVendorCredit,
@@ -180,7 +181,7 @@ def _not_future(day: str, label: str) -> str:
 
 def _money_account(db: Session, entity_id: int, acc_id, label: str) -> GLAccount:
     acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
-    if not acc or acc.entity_id != entity_id or acc.kind not in ('bank', 'cash') or not acc.active or not acc.posting_allowed:
+    if not acc or acc.entity_id != entity_id or acc.kind not in ('bank', 'cash') or not account_is_postable(db, acc):
         raise ValueError(f'Choose an active bank or cash account in this company {label}.')
     return acc
 
@@ -407,8 +408,7 @@ def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f'This is more than is still owed on invoice {inv.invoice_number} ({_rupees(owed)}).')
         acc_id = d.get('expense_account_id')
         acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
-        if (not acc or acc.entity_id != inv.entity_id or (acc.kind or '').lower() != 'expense' or not acc.active
-                or not acc.posting_allowed):
+        if (not acc or acc.entity_id != inv.entity_id or (acc.kind or '').lower() != 'expense' or not account_is_postable(db, acc)):
             raise ValueError('Choose an active expense account in this company for the bad debt, such as Bad debts.')
         day = _not_future(_day(d.get('write_off_date'), 'Write-off date'), 'Write-off date')
         if day < inv.invoice_date:

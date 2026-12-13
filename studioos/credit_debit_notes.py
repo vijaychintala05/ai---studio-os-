@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .number_input import whole_number
 from .project_links import project_client, project_for_company
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, FinanceDirectBill, FinanceReversal, FinanceVendorCredit, GLAccount,
                  GLJournal, GLLine, Party, SalesCreditNote, SalesInvoice, add_audit)
 from .sales_invoices import assert_dated_open
@@ -42,7 +43,7 @@ def _iso(val: str, label: str) -> str:
 
 def _acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
     a = db.get(GLAccount, int(acc_id or 0))
-    if not a or a.entity_id != ent_id or not a.active or not a.posting_allowed:
+    if not a or a.entity_id != ent_id or not account_is_postable(db, a):
         raise ValueError(f'Choose an active posting account for {label}.')
     return a
 

@@ -4,6 +4,7 @@ from datetime import date
 from sqlalchemy import func, select
 
 from .access import can_access_project
+from .chart_rules import account_is_postable
 from .db import (
     AccountingEntity, ApprovalTicket, Config, Document, FinanceExpense, FinanceExpenseCategory, FinanceReversal,
     GLAccount, Party, Project, User, add_audit,
@@ -89,7 +90,7 @@ def _accounts(db, data, actor):
     if personal:
         if data.get('paid_through_id') is not None:
             raise ValueError('A personal expense cannot also use a company paying account.')
-        if debit is None or debit.kind != 'expense' or not debit.active or not debit.posting_allowed:
+        if debit is None or debit.kind != 'expense' or not account_is_postable(db, debit):
             raise ValueError('Choose an active expense account for this claim.')
         return None, debit, debit.entity_id
     source = expense_source(db, data.get('paid_through_id'), actor)

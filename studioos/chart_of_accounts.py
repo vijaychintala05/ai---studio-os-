@@ -27,6 +27,7 @@ from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLin
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
                  ApprovalTicketItem, Party, Project, add_audit)
 from . import finance_text as T
+from .chart_rules import next_profile, latest_profile
 
 STANDARDS = Path(__file__).resolve().parent / 'finance_standards'
 KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'advance': 'asset', 'inventory': 'asset',
@@ -689,6 +690,9 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('Choose a supported account type')
             if ZOHO_ACCOUNT_TYPES[at][0] != row['nature']:
                 raise ValueError(f'Account type "{ZOHO_ACCOUNT_TYPES[at][2]}" does not match account nature ({row["nature"]})')
+            if at != row['account_type'] and _posted_line_count(db, row['id']):
+                raise ValueError('This account already has entries, so its type cannot change: past reports would change too. '
+                                 'Open a new account of the right type and move the entries instead.')
         if 'description' in d and d['description'] is not None:
             if not isinstance(d['description'], str) or len(d['description']) > 300:
                 raise ValueError('Description must be 300 characters or fewer')
@@ -699,6 +703,9 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('Cannot archive a company control account')
             if any(c['parent'] == row['id'] and c['active'] for c in rows.values()):
                 raise ValueError('Archive or move active sub-accounts first before archiving this parent account')
+            balance = _posted_balance(db, row['id'])
+            if balance:
+                raise ValueError(f'This account still holds {inr(abs(balance))}. Move it to another account first, then make this one inactive.')
         return
     if typ == 'finance_text_entry':
         if not {'entity_id', 'recipe', 'slots', 'accounts', 'idempotency_key'} <= set(d):
@@ -760,6 +767,17 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
     raise ValueError('Unsupported entry')
 
 
+def _posted_line_count(db: Session, account_id: int) -> int:
+    return db.scalar(select(func.count()).select_from(GLLine).where(GLLine.account_id == account_id)) or 0
+
+
+def _posted_balance(db: Session, account_id: int) -> int:
+    """Debits minus credits in paise over every posted line, reversals included."""
+    debit = db.scalar(select(func.coalesce(func.sum(GLLine.amount_paise), 0)).where(GLLine.account_id == account_id, GLLine.side == 'debit')) or 0
+    credit = db.scalar(select(func.coalesce(func.sum(GLLine.amount_paise), 0)).where(GLLine.account_id == account_id, GLLine.side == 'credit')) or 0
+    return int(debit) - int(credit)
+
+
 def _account_used(plan: dict, slot: str) -> bool:
     return any(l.get('slot') == slot for l in plan['lines'])
 
@@ -817,9 +835,8 @@ def apply(db: Session, item, actor: str) -> dict:
         require_current_confirmation(db,item)
     if typ == 'finance_account_alias':
         previous=db.scalar(select(GLAccountProfile).where(GLAccountProfile.account_id==d['account_id']).order_by(GLAccountProfile.id.desc()))
-        row=GLAccountProfile(account_id=previous.account_id,parent_id=previous.parent_id,is_group=previous.is_group,nature=previous.nature,
-            child_kind=previous.child_kind,aliases=list(previous.aliases or [])+[' '.join(d['alias'].split())],party_id=previous.party_id,
-            standard_key=previous.standard_key,ticket_id=item.ticket_id)
+        row=next_profile(previous,account_id=previous.account_id,ticket_id=item.ticket_id,
+            aliases=list(previous.aliases or [])+[' '.join(d['alias'].split())])
         db.add(row);db.flush()
         add_audit(db,'finance_account_alias','gl_account_profile',row.id,f'Ticket #{item.ticket_id}: account #{row.account_id} wording approved: {d["why"]}',actor=actor)
         return {'type':'gl_account_profile','id':row.id,'item_id':item.id,'journal_id':None}
@@ -895,12 +912,9 @@ def apply(db: Session, item, actor: str) -> dict:
         new_type = str(d['account_type']).strip().lower() if d.get('account_type') else cur['account_type']
         new_desc = str(d['description']).strip()[:300] if 'description' in d and d['description'] is not None else cur['description']
         new_active = bool(d['is_active']) if 'is_active' in d else cur['active']
-        prof = GLAccountProfile(
-            account_id=cur['id'], parent_id=new_parent, is_group=cur['is_group'], nature=cur['nature'],
-            account_type=new_type, description=new_desc, is_active=new_active,
-            child_kind=cur['child_kind'], aliases=list(cur['aliases']), party_id=cur['party_id'],
-            standard_key=prev.standard_key if prev else '', ticket_id=item.ticket_id,
-        )
+        prof = next_profile(prev, account_id=cur['id'], ticket_id=item.ticket_id, parent_id=new_parent, is_group=cur['is_group'],
+                            nature=cur['nature'], account_type=new_type, description=new_desc, is_active=new_active,
+                            child_kind=cur['child_kind'], aliases=list(cur['aliases']), party_id=cur['party_id'])
         db.add(prof)
         db.flush()
         add_audit(db, 'finance_update_account', 'gl_account_profile', prof.id,
@@ -963,9 +977,9 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
         if have is not None:
             ids[a['code']] = have['id']
             if a['code'] == CASH_CODE and have['kind'] == 'cash' and have['parent'] is None:
-                db.add(GLAccountProfile(account_id=have['id'], parent_id=ids[a['parent']], is_group=False,
-                                        nature=_nature(std, a['code']), child_kind='', aliases=list(a.get('aliases') or []),
-                                        standard_key=std['key'], ticket_id=ticket_id))
+                db.add(next_profile(latest_profile(db, have['id']), account_id=have['id'], ticket_id=ticket_id,
+                                    parent_id=ids[a['parent']], is_group=False, nature=_nature(std, a['code']), child_kind='',
+                                    aliases=list(a.get('aliases') or []), standard_key=std['key']))
                 counts['placed'] += 1
             counts['accounts_kept'] += 1
             continue
@@ -984,8 +998,8 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
     for r in rows.values():
         group = std['existing'].get(r['kind'])
         if group and r['id'] not in placed and r['code'] not in {a['code'] for a in std['accounts']}:
-            db.add(GLAccountProfile(account_id=r['id'], parent_id=ids[group], is_group=False, nature=_nature(std, group),
-                                    child_kind='', aliases=[], standard_key=std['key'], ticket_id=ticket_id))
+            db.add(next_profile(latest_profile(db, r['id']), account_id=r['id'], ticket_id=ticket_id, parent_id=ids[group],
+                                is_group=False, nature=_nature(std, group), child_kind='', aliases=[], standard_key=std['key']))
             counts['placed'] += 1
     for r in std['recipes']:
         current = recipe(db, entity_id, r['key'])

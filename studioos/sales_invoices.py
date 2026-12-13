@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .number_input import whole_number
 from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, ClosedAccountingPeriod, FinanceReversal, GLAccount, GLJournal, GLLine,
                  SalesInvoice, SalesInvoiceLine, SalesQuote, SalesQuoteAcceptance, add_audit)
 
@@ -75,7 +76,7 @@ def _gst_acc(acc, side, label):
 
 def _posting_acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
     acc = db.get(GLAccount, int(acc_id or 0))
-    if not acc or acc.entity_id != ent_id or not acc.active or not acc.posting_allowed:
+    if not acc or acc.entity_id != ent_id or not account_is_postable(db, acc):
         raise ValueError(f'Choose an active posting account for {label}.')
     return acc
 

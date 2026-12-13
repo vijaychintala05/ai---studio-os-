@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .access import can_access_project
+from .chart_rules import account_is_postable
 from .db import (
     AccountingEntity, ApprovalTicket, FinanceManualJournal, FinanceTransfer, GLAccount,
     Party, Project, User, add_audit,
@@ -92,9 +93,9 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         _, policy, _, _ = _policy(db, ent.id)
         src = db.get(GLAccount, data.get('from_account_id')) if type(data.get('from_account_id')) is int else None
         dst = db.get(GLAccount, data.get('to_account_id')) if type(data.get('to_account_id')) is int else None
-        if src is None or src.entity_id != ent.id or src.kind not in ('bank', 'cash') or not src.active or not src.posting_allowed:
+        if src is None or src.entity_id != ent.id or src.kind not in ('bank', 'cash') or not account_is_postable(db, src):
             raise ValueError('Choose an active bank or cash From account for this company.')
-        if dst is None or dst.entity_id != ent.id or dst.kind not in ('bank', 'cash') or not dst.active or not dst.posting_allowed:
+        if dst is None or dst.entity_id != ent.id or dst.kind not in ('bank', 'cash') or not account_is_postable(db, dst):
             raise ValueError('Choose an active bank or cash To account for this company.')
         if src.id == dst.id:
             raise ValueError('Choose two different accounts for a transfer.')
@@ -134,7 +135,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if not isinstance(ln, dict) or set(ln) - {'account_id', 'side', 'amount_paise', 'project_id', 'supplier_id'}:
             raise ValueError(f'Journal line {idx} is not valid.')
         acc = db.get(GLAccount, ln.get('account_id')) if type(ln.get('account_id')) is int else None
-        if acc is None or acc.entity_id != ent.id or not acc.active or not acc.posting_allowed:
+        if acc is None or acc.entity_id != ent.id or not account_is_postable(db, acc):
             raise ValueError(f'Journal line {idx}: choose an active posting account for this company.')
         if acc.kind == 'bank':
             touches_bank = True
