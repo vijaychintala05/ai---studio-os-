@@ -909,7 +909,8 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
     db.add(session); db.flush()
     msg = ChatMessage(session_id=sid, user_id=user.id, speaker='user', content=f'Load {len(templates)} stage tasks for {project.name} ({stage or "all stages"})')
     db.add(msg); db.flush()
-    today = _date.today()
+    from . import chart_of_accounts
+    today = chart_of_accounts.local_today()
     ticket = None
     items = []
     for tpl in templates:

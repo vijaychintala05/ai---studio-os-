@@ -36,10 +36,16 @@ def _date_from(text: str, today: dt.date) -> str | None:
     return m.group(1) if m else None
 
 
+def _studio_today() -> dt.date:
+    """The studio's own day (India by default), not the server's UTC day."""
+    from .chart_of_accounts import local_today
+    return local_today()
+
+
 def prefill(design: dict, raw: str, project_names=(), today: dt.date | None = None):
     """Best-effort values for the design's fields from the person's own words.
     Returns (data, evidence, project). Anything not clearly stated is left empty."""
-    today = today or dt.date.today()
+    today = today or _studio_today()
     data, evidence = {}, {}
     fallback = []
     after_colon = raw.split(':', 1)[1].strip() if ':' in raw else ''
@@ -164,7 +170,7 @@ def coerce_value(f: dict, value):
     if typ == 'date':
         text = str(value).strip()
         # The whole answer must be a date: 2026-11-13, today or yesterday.
-        d = _date_from(text, dt.date.today()) if re.fullmatch(r'(?i)today|yesterday|\d{4}-\d{2}-\d{2}', text) else None
+        d = _date_from(text, _studio_today()) if re.fullmatch(r'(?i)today|yesterday|\d{4}-\d{2}-\d{2}', text) else None
         if d:
             try:
                 dt.date.fromisoformat(d)
