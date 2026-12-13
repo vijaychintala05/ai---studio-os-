@@ -1,4 +1,4 @@
-"""People tab: the directory, one person's record, the work calendar, and (phase 2) leave, attendance and requests. Reads follow the design doc:
+"""People tab: the directory, one person's record, the work calendar, and (phases 2 and 3) leave, attendance and requests. Reads follow the design doc:
 everyone but a viewer sees the directory; a person's job history, workload and leave are for managers and the person;
 what someone costs is for the roles that see rates; a salary and its history are the owner's alone. Every change is a
 draft ticket for a person to approve (POST /propose)."""
@@ -119,6 +119,7 @@ def calendar(year: int | None = None, state: str | None = None, user: User = Dep
         'all_states': [{'code': c, 'name': n} for c, n in sorted(core.INDIA_STATES.items(), key=lambda kv: kv[1])],
         'leave_policy': rules.leave_policy(db, year),
         'monthly_limit': leave.monthly_limit(db, year),
+        'comp_off_expiry_days': leave.comp_off_expiry_days(db, year),
         'daily_minutes': setting(db, 'work_daily_capacity_minutes'), 'monthly_hours': setting(db, 'work_monthly_hours'),
         'can_edit_holidays': user.role in MANAGE_ROLES, 'is_owner': user.role in ADMIN_ONLY,
     }
@@ -151,6 +152,14 @@ class LeaveAsk(BaseModel):
     from_date: str
     to_date: str
     reason: str = ''
+    user_id: int | None = None
+    half_day: str | None = None
+
+
+class AttendanceFix(BaseModel):
+    date: str
+    status: str
+    note: str = ''
     user_id: int | None = None
 
 
@@ -194,7 +203,16 @@ def ask_leave(v: LeaveAsk, user: User = Depends(permit(*STAFF_WRITE_ROLES)), db:
     """Ask for leave. It is a draft until a manager or the owner approves it."""
     data = {'user_id': v.user_id or user.id, 'leave_type': v.leave_type, 'from_date': v.from_date, 'to_date': v.to_date,
             'reason': v.reason}
+    if v.half_day:
+        data['half_day'] = v.half_day
     return _draft(db, user, rules.LEAVE_REQUEST_TYPE, data)
+
+
+@router.post('/attendance/fix')
+def fix_attendance(v: AttendanceFix, user: User = Depends(permit(*STAFF_WRITE_ROLES)), db: Session = Depends(get_db)):
+    """Ask to fix one day's attendance (present, present half the day, absent). A manager or the owner approves it."""
+    data = {'user_id': v.user_id or user.id, 'date': v.date, 'status': v.status, 'note': v.note}
+    return _draft(db, user, rules.ATTENDANCE_FIX_TYPE, data)
 
 
 @router.post('/leave/{leave_id}/cancel')
@@ -221,7 +239,8 @@ def person_leave(person_id: int, year: int | None = None, month: str | None = No
     return {'person': {'id': who.id, 'name': _name(who)}, 'self': who.id == user.id,
             'balances': leave.balances(db, who.id, year), 'attendance': leave.attendance(db, who, month),
             'leave_types': [t['name'] for t in policy or []] + list(leave.BUILT_IN),
-            'is_owner': user.role in ADMIN_ONLY}
+            'is_owner': user.role in ADMIN_ONLY, 'can_decide': user.role in leave.APPROVER_ROLES,
+            'fix_statuses': leave.FIX_STATUSES}
 
 
 @router.get('/{person_id}')

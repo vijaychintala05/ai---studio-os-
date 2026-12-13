@@ -177,6 +177,7 @@
   "GET /api/people/leave",
   "GET /api/people/requests",
   "POST /api/people/leave/ask",
+  "POST /api/people/attendance/fix",
   "POST /api/people/leave/{leave_id}/cancel",
   "GET /api/people/{person_id}/leave",
   "GET /api/people/{person_id}",
@@ -569,7 +570,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 503,
+ "route_count": 504,
  "routes": [
   {
    "dependencies": [],
@@ -3494,6 +3495,19 @@
     "GET"
    ],
    "path": "/api/people",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "fix_attendance",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/people/attendance/fix",
    "status_code": null
   },
   {
