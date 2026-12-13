@@ -275,7 +275,7 @@ function rpBodyHtml() {
   }
   const accLink = x => {
     const id = Number(x.account_id ?? x.id);
-    const label = esc((x.code ? x.code + ' ' : '') + x.name);
+    const label = esc(accountName(x));
     return id ? `<button type="button" class="cx-link" data-rp-ledger="${id}">${label}</button>` : label;
   };
   if (state.rp.tab === 'pnl') {
@@ -362,9 +362,11 @@ function rpBodyHtml() {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th class="num">Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
   }
   const rows = (d.rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.budget_paise))}</td><td class="num">${esc(bkRs(x.actual_paise))}</td>` +
-    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td></tr>`).join('');
+    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td>` +
+    // v88: take a month's budget off (Zoho lets you delete one); it only drafts an approval request.
+    `<td><button type="button" class="btn btn-secondary btn-sm" data-rp-clear-budget="${Number(x.account_id)}" data-rp-budget-month="${esc(d.year_month || '')}" data-rp-budget-name="${esc(x.name)}">Remove</button></td></tr>`).join('');
   return rows
-    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Variance</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Variance</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">No monthly account budgets set for this month.</p>';
 }
 
@@ -426,7 +428,8 @@ function rpTaxToolsView() {
     : '';
 
   const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(r.next_run_date)}</td>` +
-    `<td><button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button></td></tr>`).join('');
+    `<td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
   return head('Tax & Recurring', 'GST & TDS preview calculator, company tax settings, draft-only recurring entries, and monthly account budgets.') +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Live GST & TDS Calculator (Sole Proprietorship rules)</div></div><div class="panel-body">` +
@@ -488,7 +491,7 @@ async function rpLoadBudgetAccounts(form) {
     const chart = await api(`/api/finance-ledger/chart/${entityId}`);
     if (!isCurrent()) return;
     const accounts = chart.accounts.filter(account => account.active && account.postable);
-    const choices = accounts.map(account => `<option value="${Number(account.id)}">${esc(account.code + ' ' + account.name)}</option>`);
+    const choices = accounts.map(account => `<option value="${Number(account.id)}">${esc(accountName(account))}</option>`);
     picker.innerHTML = accounts.length
       ? '<option value="">Choose an account</option>' + choices.join('')
       : '<option value="">No active posting accounts</option>';
@@ -568,6 +571,20 @@ document.addEventListener('click', async e => {
     switchView('receipts');
     return;
   }
+  const clearBudget = e.target.closest('[data-rp-clear-budget]');
+  if (clearBudget && state.rp.entityId) {
+    const name = clearBudget.dataset.rpBudgetName;
+    const month = clearBudget.dataset.rpBudgetMonth;
+    const reason = `Removed the ${month} budget for ${name} from the budget report`;
+    clearBudget.disabled = true;
+    try {
+      const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_clear_account_budget',
+        evidence: 'Budget removed from the budget report', data: {entity_id: Number(state.rp.entityId),
+          account_id: Number(clearBudget.dataset.rpClearBudget), year_month: month, reason}})});
+      notify(`Budget removal sent for approval (change request #${res.ticket_id}).`);
+    } catch (err) { notify(err.message, true); clearBudget.disabled = false; }
+    return;
+  }
   const presetBtn = e.target.closest('[data-rp-preset]');
   if (presetBtn) {
     const [from, to] = rpDateRangePreset(presetBtn.dataset.rpPreset, state.rp.opts?.today);
@@ -590,6 +607,22 @@ document.addEventListener('click', async e => {
   }
   if (e.target.closest('[data-rp="print"]')) {
     window.print();
+    return;
+  }
+  // Zoho's "Stop" on a recurring profile: once approved the template makes no more drafts. Drafts already made stay.
+  const stopRec = e.target.closest('[data-rp="stop-rec"]');
+  if (stopRec) {
+    const reason = await askText(`Stop recurring template "${stopRec.dataset.title || ''}"? Once approved it makes no new drafts; drafts it already made are not touched. Reason (optional):`, '', 'Draft stop');
+    if (reason === null || reason === undefined) return;
+    stopRec.disabled = true;
+    try {
+      const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_recurring_entry',
+        data: {recurring_entry_id: Number(stopRec.dataset.id), reason: String(reason).trim()}, evidence: 'Stop a recurring template from Tax & Recurring'})});
+      notify(`Stop sent for approval as change request #${res.ticket_id}. The template keeps running until it is approved.`);
+    } catch (err) {
+      notify(err.message, true);
+      if (stopRec.isConnected) stopRec.disabled = false;
+    }
     return;
   }
   const genRec = e.target.closest('[data-rp="gen-rec"]');

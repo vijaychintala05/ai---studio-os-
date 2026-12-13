@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 87
+LATEST_VERSION = 89
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -553,15 +553,32 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 86, 'Email notices and private calendar links', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=86)"))
-        # v87: People tab phase 1. people_profiles, people_jobs and people_leave_policies are new tables made by create_all.
+        # v87: Books extras: switching off bank rules and recurring templates, client and supplier refunds, applying a
+        # client credit note to an invoice later, and undoing a supplier credit applied to a bill. Six new tables made
+        # by create_all (finance_bank_rule_stops, finance_recurring_entry_stops, sales_client_refunds,
+        # finance_supplier_refunds, sales_credit_note_allocations, finance_allocation_undos). Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 87, 'Books: stop rules and templates, refunds, apply credit notes, undo applied supplier credits', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=87)"))
+        # v88: decimal quantities on quotes and invoices (quantity_milli, thousandths), CGST/SGST split on credit notes
+        # (sgst_account_id), and two new tables made by create_all: sales_invoice_write_offs (bad debts) and
+        # finance_account_budget_clears (removing a monthly budget). Additive only: nullable columns, no data touched.
+        add_column('sales_quote_lines', 'quantity_milli', 'BIGINT CONSTRAINT ck_quote_line_qty_milli CHECK (quantity_milli > 0)')
+        add_column('sales_invoice_lines', 'quantity_milli', 'BIGINT CONSTRAINT ck_inv_line_qty_milli CHECK (quantity_milli > 0)')
+        add_column('sales_credit_notes', 'sgst_account_id', 'INTEGER REFERENCES gl_accounts(id)')
+        add_column('finance_vendor_credits', 'sgst_account_id', 'INTEGER REFERENCES gl_accounts(id)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 88, 'Books: decimal quantities, CGST and SGST on credit notes, bad debt write-offs, removing a budget', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=88)"))
+        # v89: People tab phase 1. people_profiles, people_jobs and people_leave_policies are new tables made by create_all.
         # A holiday may be for one state or a half day, and a pay change may say why. Additive: nullable columns, no data
-        # touched. (The Books five-table change, open separately, also takes v87; whichever merges second moves to v88.)
+        # touched.
         add_column('work_holidays', 'state', 'VARCHAR(2)')
         add_column('work_holidays', 'half_day', 'BOOLEAN DEFAULT false')
         add_column('staff_salaries', 'reason', 'TEXT')
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 87, 'People tab: person details, dated jobs, state holidays, half days and leave policy', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=87)"))
+                          "SELECT 89, 'People tab: person details, dated jobs, state holidays, half days and leave policy', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=89)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

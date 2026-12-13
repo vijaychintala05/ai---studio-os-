@@ -26,6 +26,7 @@ const ctx = vm.createContext({
   assert, calls, replies, console, JSON, Promise, Number, String, Object, Math, Date, Set,
   state: {user: {role: 'admin'}, view: 'bankfeed'},
   esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
+  accountName: a => String(a?.name || a?.code || '').trim(),   // app.js's helper
   inr: n => 'Rs ' + n, pill: (label, tone) => `<span class="tag ${tone}">${label}</span>`,
   head: (title, sub) => `<h1>${title}</h1><p>${sub}</p>`,
   notify: (message, error) => calls.push(['notify', message, Boolean(error)]),

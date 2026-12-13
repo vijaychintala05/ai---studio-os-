@@ -1,6 +1,6 @@
 """Quantities, rates and paise sent through the chat or the general proposal route must be whole numbers.
 
-The Sales forms already refuse 2.5, but a draft made by the chat or sent to POST /api/universal/proposals skipped
+Before v88 the Sales forms refused 2.5, but a draft made by the chat or sent to POST /api/universal/proposals skipped
 that check: 2.5 was cut to 2 without a word (the invoice came out for less than was asked), 'abc' showed a raw Python
 error, and a list crashed the server. Fictional data only."""
 import pytest
@@ -44,11 +44,17 @@ def _invoice(b, number, quantity=1, rate=100_000):
                        'quantity': quantity, 'rate_paise': rate, 'tax_rate_bps': 1800}]}
 
 
-@pytest.mark.parametrize('bad', [2.5, 'abc', [1], True])
-def test_an_invoice_line_quantity_must_be_a_whole_number(admin, books, bad):
+# Since v88 a quantity may have up to three decimals (2.5 sq ft); anything else is still refused in plain words.
+@pytest.mark.parametrize('bad,message', [
+    (2.5001, 'Line 1: quantity can have at most three digits after the decimal point.'),
+    ('abc', 'Line 1: quantity must be a number, such as 3 or 2.5.'),
+    ([1], 'Line 1: quantity must be a number, such as 3 or 2.5.'),
+    (True, 'Line 1: quantity must be a number, such as 3 or 2.5.'),
+])
+def test_an_invoice_line_quantity_must_be_a_plain_number(admin, books, bad, message):
     r = _propose(admin, 'sales_invoice', _invoice(books, 'INV-WHOLE-Q', quantity=bad))
     assert r.status_code == 422, r.text
-    assert r.json()['detail'] == 'Line 1: quantity must be a whole number.'
+    assert r.json()['detail'] == message
 
 
 def test_an_invoice_line_rate_must_be_whole_paise(admin, books):
@@ -63,13 +69,13 @@ def test_whole_numbers_written_as_text_or_3_point_0_still_work(admin, books):
     assert '₹2,360.00' in r.json()['accounting_preview']['summary']      # 2 x ₹1,000 + 18% GST, nothing cut
 
 
-def test_a_quote_line_quantity_must_be_a_whole_number(admin, books):
+def test_a_quote_line_quantity_must_be_a_plain_number(admin, books):
     r = _propose(admin, 'sales_quote', {
         'entity_id': books['entity_id'], 'client_id': books['client_id'], 'project_id': books['project_id'],
         'quote_number': 'QT-WHOLE', 'quote_date': '2026-11-10', 'valid_until': '2026-12-10',
-        'lines': [{'description': 'Consultancy', 'quantity': 1.5, 'rate_paise': 500_000, 'tax_rate_bps': 1800}]})
+        'lines': [{'description': 'Consultancy', 'quantity': 1.5001, 'rate_paise': 500_000, 'tax_rate_bps': 1800}]})
     assert r.status_code == 422, r.text
-    assert r.json()['detail'] == 'Line 1: quantity must be a whole number.'
+    assert r.json()['detail'] == 'Line 1: quantity can have at most three digits after the decimal point.'
 
 
 def test_receipt_advance_and_allocation_amounts_must_be_whole_paise(admin, books):

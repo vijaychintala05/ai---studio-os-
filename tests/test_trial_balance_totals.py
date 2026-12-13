@@ -30,6 +30,7 @@ const document = {addEventListener() {}};
 const localTodayIso = () => '2026-06-15';
 const localMonthIso = () => '2026-06';
 const esc = value => String(value);
+const accountName = a => String(a?.name || a?.code || '').trim();   // app.js's helper
 const bkRs = paise => (paise / 100).toFixed(2);
 const pill = value => value;
 """ + SCRIPT.read_text(encoding='utf-8') + f"""

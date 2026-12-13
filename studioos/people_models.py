@@ -1,4 +1,4 @@
-"""People tab, phase 1 (schema v87). All new tables, so the upgrade is additive.
+"""People tab, phase 1 (schema v89). All new tables, so the upgrade is additive.
 
 The rule from the People design: People owns every fact about a person, and Work and Books only read it.
 - people_profiles: the facts about a person that are edited in place (employee code, employment type, status,

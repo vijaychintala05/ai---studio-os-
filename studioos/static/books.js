@@ -201,7 +201,7 @@ function bkBillsDueHtml() {
     ? `<label class="g-field"><span>Company</span><select id="bkDueCompany" class="form-input">${companyIds.map(id => `<option value="${id}"${id === entId ? ' selected' : ''}>${esc(compName(id))}</option>`).join('')}</select></label>`
     : '';
   const vendorBanner = vendorFilter
-    ? `<div class="row-actions section-gap"><span class="muted">Showing bills for <strong>${esc(vendorFilter.name)}</strong></span> <button type="button" class="btn btn-secondary btn-sm" data-bk="due-clear-vendor">Show all vendors</button></div>`
+    ? `<div class="row-actions section-gap"><span class="muted">Showing bills for <strong>${esc(vendorFilter.name)}</strong></span> <button type="button" class="btn btn-secondary btn-sm" data-bk="due-clear-vendor">Show all suppliers</button></div>`
     : '';
   if (!shownCount) {
     return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div class="panel-title">Bills due</div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">${vendorBanner}<p class="muted">No unpaid bills match this filter.</p></div></section>`;
@@ -242,7 +242,7 @@ function bkVendorFormHtml() {
     `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
     `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
     `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
-    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send vendor for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
+    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send supplier for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 // Projects with no company are listed but cannot be chosen, so a project made in Projects is never missing from
@@ -256,7 +256,7 @@ function bkWaitingProjects(projects) {
 
 function bkBillLineRow(opts, entityId, projectLinked = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entityId));
-  const accOpts = '<option value="">Choose an account</option>' + accs.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' · ' + a.name)}</option>`).join('');
+  const accOpts = '<option value="">Choose an account</option>' + accs.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const available = (opts.projects || []).filter(p => p.company_id && (!projectLinked || p.company_id === entityId));
   const projOpts = '<option value="">Office / no project</option>' + available.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-bill-line"><label class="g-field"><span>Account (Expense/COGS/Asset)</span><select name="line_account" class="form-input" required>${accOpts}</select></label>` +
@@ -350,7 +350,7 @@ function bkSyncBillCompany(form, options) {
   }
   for (const field of form.querySelectorAll('[name="line_account"]')) {
     const selected = field.value;
-    field.innerHTML = '<option value="">Choose an expense account</option>'+accounts.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.code+' · '+row.name)+'</option>').join('');
+    field.innerHTML = '<option value="">Choose an expense account</option>'+accounts.map(row=>'<option value="'+Number(row.id)+'">'+esc(accountName(row))+'</option>').join('');
     if (accounts.some(row => String(row.id) === selected)) field.value = selected;
   }
   const poSel = form.elements?.po_id;
@@ -412,8 +412,16 @@ function bkBankBalanceLabel(entId, acc) {
   const co = (state.bk.home?.companies || []).find(c => Number(c.entity_id ?? c.id) === Number(entId));
   const accName = String(acc.name || '').trim().toLowerCase();
   const found = co?.banks?.find(b => Number(b.gl_account_id) === Number(acc.id) || String(b.name || '').trim().toLowerCase() === accName);
-  return `${acc.code} ${acc.name}${found ? ` (${bkRs(found.balance_paise)})` : ''}`;
+  return `${accountName(acc)}${found ? ` (${bkRs(found.balance_paise)})` : ''}`;
 }
+
+// Money paid or received in cash has no UTR or cheque number, so picking a cash account fills an empty reference with "Cash".
+document.addEventListener('change', e => {
+  const sel = e.target;
+  if (!sel || sel.tagName !== 'SELECT' || !['paid_through_id', 'deposit_account_id'].includes(sel.name)) return;
+  const ref = sel.form?.elements?.payment_reference || sel.form?.elements?.reference;
+  if (ref && !ref.value.trim() && /\bcash\b/i.test(sel.selectedOptions?.[0]?.textContent || '')) ref.value = 'Cash';
+});
 
 function bkTransferFormHtml() {
   const opts = state.bk.journalOpts;
@@ -439,7 +447,7 @@ function bkTransferFormHtml() {
 
 function bkJournalLineRow(opts, entId, side = 'debit', canRemove = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId));
-  const accOpts = accs.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
+  const accOpts = accs.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const projOpts = '<option value="">No project</option>' + (opts.projects || []).filter(p => p.company_id === entId).map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-jr-line">` +
     `<label class="g-field"><span>Account</span><select name="jr_account" class="form-input" required>${accOpts}</select></label>` +
@@ -798,7 +806,8 @@ function bkSupplierAdvances(d) {
   return `<div class="w-sub">Unused advances</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>Paid by</th><th class="num">Available</th><th>Actions</th></tr></thead><tbody>` +
     rows.map(a => `<tr><td><span class="code-mono">${esc(a.reference)}</span></td><td>${esc(a.payment_date || '-')}</td><td>${a.kind === 'cash' ? 'Cash' : 'Bank'}</td>` +
       `<td class="num">${esc(bkRs(a.remaining_paise))}</td><td><div class="money-row-actions">${canUndo && canApply
-        ? bkApplyButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a.id, a.reference, a.remaining_paise, a.payment_date) : ''}${canUndo && Number(a.remaining_paise) === Number(a.amount_paise)
+        ? bkApplyButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a.id, a.reference, a.remaining_paise, a.payment_date) : ''}${canUndo && Number(a.remaining_paise) > 0
+        ? bkRefundButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a, a.reference, a.remaining_paise, a.payment_date) : ''}${canUndo && Number(a.remaining_paise) === Number(a.amount_paise)
         ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-undo-advance data-id="${Number(a.id)}" data-kind="${a.kind === 'cash' ? 'cash' : 'bank'}" data-ref="${esc(a.reference)}">Undo</button>` : ''}</div></td></tr>`).join('') +
     '</tbody></table></div>';
 }
@@ -817,11 +826,125 @@ function bkSupplierCredits(d) {
   return `<div class="w-sub">Supplier credits</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th><th class="num">Unused</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
     rows.map(c => `<tr><td><span class="code-mono">${esc(c.note_number)}</span>${c.reason ? `<div class="muted">${esc(c.reason)}</div>` : ''}</td><td>${esc(c.note_date || '-')}</td>` +
       `<td class="num">${esc(bkRs(c.total_paise))}</td><td class="num">${esc(bkRs(c.unused_paise || 0))}</td><td>${status(c)}</td><td><div class="money-row-actions">${canApply && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
-        ? bkApplyButton('vendor_credit', c.id, c.note_number, c.unused_paise, c.note_date) : ''}${canReverse && c.can_reverse
+        ? bkApplyButton('vendor_credit', c.id, c.note_number, c.unused_paise, c.note_date) : ''}${canReverse && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
+        ? bkRefundButton('vendor_credit', c, c.note_number, c.unused_paise, c.note_date) : ''}${canReverse && c.can_reverse
         ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-reverse-credit data-id="${Number(c.id)}" data-ref="${esc(c.note_number)}">Reverse</button>`
         : (!c.reversed && c.blocked_reason ? `<span class="muted">${esc(c.blocked_reason)}</span>` : '')}</div></td></tr>`).join('') +
     '</tbody></table></div>';
 }
+
+/* Zoho's "Refund" on a vendor advance or vendor credit: the supplier paid money back. It comes into a bank or cash
+   account and lowers what is left on the advance or credit. */
+function bkRefundButton(kind, row, ref, remaining, date) {
+  return `<button type="button" class="btn btn-secondary btn-sm" data-bk-refund-source data-kind="${esc(kind)}" data-id="${Number(row.id)}" ` +
+    `data-entity="${Number(row.entity_id)}" data-ref="${esc(ref)}" data-remaining="${Number(remaining)}" data-date="${esc(date || '')}">Refund received</button>`;
+}
+
+function bkSupplierRefundPanel(d) {
+  const src = state.bk.refundSource;
+  if (!src) return '';
+  const accounts = (d.refund_accounts || {})[String(src.entity)] || [];
+  const noun = src.kind === 'vendor_credit' ? 'supplier credit' : 'advance';
+  const day = [d.today, src.date].filter(Boolean).sort().pop() || '';
+  const options = accounts.map(a => `<option value="${Number(a.id)}">${esc(a.name)}</option>`).join('');
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Refund received on ${esc(noun)} ${esc(src.ref)}</div>` +
+    `<div class="panel-sub">${esc(bkRs(src.remaining))} unused. Once approved, the money is in the account you pick and the ${esc(noun)} goes down by the same amount.</div></div>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-bk="refund-cancel">Close</button></div><div class="panel-body">` +
+    (accounts.length ? `<form id="bkSupplierRefundForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
+    `<label class="g-field"><span>Received into</span><select name="received_into_account_id" class="form-input" required>${options}</select></label>` +
+    `<label class="g-field"><span>Amount (₹)</span><input name="amount" class="form-input" inputmode="decimal" required value="${(Number(src.remaining) / 100).toFixed(2)}"></label>` +
+    `<label class="g-field"><span>Date received</span><input type="date" name="refund_date" class="form-input" required value="${esc(d.today || day)}" min="${esc(src.date || '')}" max="${esc(d.today || '')}"></label>` +
+    `<label class="g-field"><span>Reference (UTR or cheque no.)</span><input name="reference" class="form-input" maxlength="120" required></label>` +
+    `</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>` +
+    `<button type="button" class="btn btn-secondary" data-bk="refund-cancel">Cancel</button></div></form>`
+      : '<p class="muted">This company has no bank or cash account to receive the refund into. Add one under Chart of accounts first.</p>') +
+    '</div></section>';
+}
+
+/* Refunds this supplier paid back, each with Undo until it is matched on a bank statement. */
+function bkSupplierRefunds(d) {
+  const rows = d.supplier_refunds || [];
+  if (!rows.length) return '';
+  const canUndo = BK_WRITE_ROLES.includes(state.user?.role);
+  const from = r => r.source_kind === 'vendor_credit'
+    ? `Supplier credit ${((d.credits || []).find(c => c.id === r.source_id) || {}).note_number || ''}`
+    : `${r.source_kind === 'cash_advance' ? 'Cash advance' : 'Advance'} ${((d.unallocated_advances || []).find(a => a.id === r.source_id && (a.kind === 'cash') === (r.source_kind === 'cash_advance')) || {}).reference || ''}`;
+  return `<div class="w-sub">Refunds received</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>From</th><th class="num">Amount</th><th>Actions</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td><span class="code-mono">${esc(r.reference)}</span></td><td>${esc(r.refund_date)}</td><td>${esc(from(r).trim())}</td>` +
+      `<td class="num">${esc(bkRs(r.amount_paise))}</td><td>${canUndo && r.can_undo
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-undo-refund data-id="${Number(r.id)}" data-ref="${esc(r.reference)}">Undo</button>`
+        : (r.can_undo ? '' : '<span class="muted">Matched on a bank statement</span>')}</td></tr>`).join('') +
+    '</tbody></table></div>';
+}
+
+function bkProposeSupplierRefund(src, form) {
+  return api('/api/universal/proposals', {
+    method: 'POST',
+    body: JSON.stringify({
+      kind: 'finance_supplier_refund',
+      evidence: 'Refund received from a supplier, recorded on the supplier page',
+      data: {source_kind: src.kind, source_id: src.id, received_into_account_id: Number(form.received_into_account_id.value),
+        amount_paise: bkParsePaise(form.amount.value), refund_date: form.refund_date.value,
+        reference: String(form.reference.value || '').trim(), idempotency_key: form.dataset.requestKey},
+    }),
+  });
+}
+
+function bkProposeSupplierRefundUndo(id, reason) {
+  return api('/api/universal/proposals', {
+    method: 'POST',
+    body: JSON.stringify({kind: 'finance_reverse_supplier_refund', evidence: 'Undo a supplier refund from the supplier page',
+      data: {refund_id: Number(id), reason}}),
+  });
+}
+
+document.addEventListener('click', e => {
+  const open = e.target.closest('[data-bk-refund-source]');
+  const cancel = e.target.closest('[data-bk="refund-cancel"]');
+  if (open || cancel) {
+    state.bk.refundSource = open ? {kind: open.dataset.kind, id: Number(open.dataset.id), entity: Number(open.dataset.entity),
+      ref: open.dataset.ref || '', remaining: Number(open.dataset.remaining) || 0, date: open.dataset.date || ''} : null;
+    render();
+    if (open) document.querySelector('#bkSupplierRefundForm select, #bkSupplierRefundForm input')?.focus();
+    return;
+  }
+  const undo = e.target.closest('[data-bk-undo-refund]');
+  if (!undo) return;
+  askText(`Why undo refund ${undo.dataset.ref || ''}? An undo is drafted for approval. Once approved, the money is back on the supplier's advance or credit; the original entry and its undo stay in the ledger history.`, '', 'Draft undo')
+    .then(async reason => {
+      if (!reason || String(reason).trim().length < 5) { if (reason) notify('Give a reason of at least 5 characters.', true); return; }
+      undo.disabled = true;
+      try {
+        const res = await bkProposeSupplierRefundUndo(undo.dataset.id, String(reason).trim());
+        notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Undo #${res.ticket_id} sent for approval.`);
+      } catch (err) {
+        notify(err.message, true);
+        undo.disabled = false;
+      }
+    });
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('#bkSupplierRefundForm');
+  if (!form) return;
+  e.preventDefault();
+  const src = state.bk.refundSource;
+  if (!src) return;
+  const amount = bkParsePaise(form.amount.value);
+  if (amount <= 0 || amount > src.remaining) { notify(`Enter an amount up to ${bkRs(src.remaining)}.`, true); return; }
+  const button = form.querySelector('button[type="submit"]');
+  if (button) button.disabled = true;
+  try {
+    const res = await bkProposeSupplierRefund(src, form);
+    state.bk.refundSource = null;
+    notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Sent for approval (ticket #${res.ticket_id}).`);
+    render();
+    if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Supplier refund ready');
+  } catch (err) {
+    notify(err.message, true);
+    if (button) button.disabled = false;
+  }
+});
 
 function bkProposeCreditReversal(id, reason) {
   return api('/api/universal/proposals', {
@@ -944,6 +1067,8 @@ function bkPartyView() {
       bkSupplierAdvances(d) +
       bkSupplierCredits(d) +
       bkApplyPanel(d) +
+      bkSupplierRefundPanel(d) +
+      bkSupplierRefunds(d) +
       '</div></section>' +
       `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Payments</div></div><div class="panel-body">${pays ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th class="num">Amount</th><th>Bank</th><th>Actions</th></tr></thead><tbody>${pays}</tbody></table></div>` : '<p class="muted">No payments.</p>'}</div></section>`
     : '';
@@ -957,7 +1082,7 @@ function bkPartyView() {
 // the balance after it, and what was owed at the end.
 function bkSupplierAccount(acc) {
   if (!acc) return '';
-  const label = {bill: 'Bill', payment: 'Payment', advance_applied: 'Advance applied', supplier_credit: 'Supplier credit'};
+  const label = {bill: 'Bill', payment: 'Payment', advance_applied: 'Advance applied', supplier_credit: 'Supplier credit', refund: 'Refund received'};
   const money = paise => paise ? esc(bkRs(paise)) : '';
   const from = state.bk.partyFrom || '';
   const to = state.bk.partyTo || '';
@@ -1039,7 +1164,7 @@ render = function () {
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'books'));
 };
 
-function openParty(id) { Object.assign(state.bk, {partyId: Number(id), party: null, loading: null, partyEdit: false, applySource: null, partyFrom: '', partyTo: ''}); switchView('party'); }
+function openParty(id) { Object.assign(state.bk, {partyId: Number(id), party: null, loading: null, partyEdit: false, applySource: null, refundSource: null, partyFrom: '', partyTo: ''}); switchView('party'); }
 
 async function openBooksDue() {
   const session = state.session;
@@ -1373,7 +1498,7 @@ document.addEventListener('change', e => {
       }
       const accounts = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
       const projects = (state.bk.journalOpts.projects || []).filter(p => Number(p.company_id) === entId);
-      const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
+      const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
       const projOpts = '<option value="">No project</option>' + projects.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(state.bk.journalOpts.projects);
       jrForm.querySelectorAll('[name="jr_account"]').forEach(sel => { sel.innerHTML = accOpts; });
       jrForm.querySelectorAll('[name="jr_project"]').forEach(sel => { sel.innerHTML = projOpts; });

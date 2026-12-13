@@ -131,7 +131,7 @@ def test_supplier_page_lists_unused_advances_with_an_undo_button():
     source = (ROOT / 'studioos/static/books.js').read_text()
     start = source.index('function bkSupplierAdvances(d)')
     function = source[start:source.index('\n}\n', start) + 3]
-    for helper in ('function bkOpenDirectBills(d)', 'function bkApplyButton('):   # the Apply-to-a-bill button it shows
+    for helper in ('function bkOpenDirectBills(d)', 'function bkApplyButton(', 'function bkRefundButton('):   # its Apply and Refund buttons
         at = source.index(helper)
         function += source[at:source.index('\n}\n', at) + 3]
     script = function + r"""
@@ -152,6 +152,7 @@ process.stdout.write(JSON.stringify({html, withBill, empty: bkSupplierAdvances({
     assert 'data-id="3"' in html and 'data-kind="bank"' in html
     assert 'data-bk-apply-source' not in html                       # no open bill to apply it to
     assert 'data-bk-apply-source' in result['withBill'] and 'data-bk-undo-advance' in result['withBill']
+    assert html.count('data-bk-refund-source') == 2                 # v87: a supplier can pay an unused advance back
     assert result['empty'] == ''
     assert 'bkSupplierAdvances(d)' in source.split('function bkSupplierAdvances', 1)[1].split('supplierSection', 1)[1]
 

@@ -77,8 +77,10 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                   'detail': f'{late_bills} overdue, {_rs(bills_total)} to pay.' if late_bills else 'None overdue.', 'view': 'books'})
 
     from .books_routes import due_period
+    from .books_extras import recurring_entry_stopped
     templates = db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.entity_id == entity_id,
-                                                              FinanceRecurringEntry.active.is_(True))).all()
+                                                              FinanceRecurringEntry.active.is_(True),
+                                                              ~recurring_entry_stopped())).all()
     due_templates = sum(1 for t in templates if due_period(db, t) <= end)   # a period already drafted is not due again
     items.append({'key': 'recurring_due', 'label': 'Recurring entries due this month', 'status': 'attention' if due_templates else 'ok',
                   'detail': f'{due_templates} template(s) due; each makes a draft for approval.' if due_templates else 'None due.', 'view': 'books'})
