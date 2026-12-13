@@ -161,13 +161,21 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     # What each retainer has already been applied to, in one query for all of them (same rule as advance_remaining).
     from .db import SalesAdvanceAllocation
     from .sales_receipts import _reversed_subq
+    from .db import SalesClientRefund
     used = dict(db.execute(select(SalesAdvanceAllocation.advance_id, func.sum(SalesAdvanceAllocation.amount_paise))
                            .where(SalesAdvanceAllocation.advance_id.in_([a.id for a in advances] or [-1]),
                                   ~_reversed_subq(SalesAdvanceAllocation.journal_id))
                            .group_by(SalesAdvanceAllocation.advance_id)).all())
+    refunded = dict(db.execute(select(SalesClientRefund.source_id, func.sum(SalesClientRefund.amount_paise))
+                               .where(SalesClientRefund.source_kind == 'advance',
+                                      SalesClientRefund.source_id.in_([a.id for a in advances] or [-1]),
+                                      SalesClientRefund.journal_id.is_not(None),
+                                      ~_reversed_subq(SalesClientRefund.journal_id))
+                               .group_by(SalesClientRefund.source_id)).all()) if advances else {}
     base = {
         'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0)) for a in advances),
+        # A retainer refunded to the client (v87) is no longer money held for them.
+        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0) - refunded.get(a.id, 0)) for a in advances),
     }
     if not include_details:
         return base

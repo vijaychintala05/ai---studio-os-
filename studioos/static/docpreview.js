@@ -21,29 +21,35 @@ function dpRowLink(kind, r) {
   return href ? `<a href="${href}" target="_blank" rel="noopener">${label} PDF</a>` : '';
 }
 
-const DP_TYPE_WORDS = {payment: 'Payment', tds: 'Tax deducted', advance: 'Advance applied', credit: 'Credit note'};
+const DP_TYPE_WORDS = {payment: 'Payment', tds: 'Tax deducted', advance: 'Advance applied', credit: 'Credit note',
+  credit_applied: 'Credit note applied'};
 
 /* Which history rows can be undone from the sheet, and the approval request that undoes each. A client's TDS row belongs to its
-   receipt, so it goes with the receipt. A supplier credit applied to a bill (an advance row whose source_kind is vendor_credit)
-   has no undo request yet, so it has no button. */
+   receipt, so it goes with the receipt. A supplier credit applied to a bill comes back as an advance row whose source_kind is
+   vendor_credit; it has its own wording, since the money goes back to the supplier credit, not to an advance. */
 const DP_UNDO = {
   invoice: {payment: {kind: 'sales_reverse_receipt', key: 'receipt_id', noun: 'receipt', also: ' Any TDS recorded with it is undone too.'},
             credit: {kind: 'sales_reverse_credit_note', key: 'credit_note_id', noun: 'credit note', also: ''},
             advance: {kind: 'sales_reverse_advance_allocation', key: 'allocation_id', noun: 'applied advance',
-                      also: ' The money goes back to the client\'s unused advance, ready to apply again.'}},
+                      also: ' The money goes back to the client\'s unused advance, ready to apply again.'},
+            credit_applied: {kind: 'sales_reverse_credit_note_allocation', key: 'allocation_id', noun: 'applied credit note',
+                             also: ' The credit goes back on the client\'s account, ready to apply again or refund.'}},
   bill: {payment: {kind: 'finance_reverse_direct_bill_payment', key: 'payment_id', noun: 'payment', also: ''},
          credit: {kind: 'finance_reverse_vendor_credit', key: 'vendor_credit_id', noun: 'supplier credit', also: ''},
          advance: {kind: 'finance_reverse_direct_bill_allocation', key: 'allocation_id', noun: 'applied advance',
-                   also: ' The money goes back to the supplier\'s unused advance, ready to apply again.'}},
+                   also: ' The money goes back to the supplier\'s unused advance, ready to apply again.'},
+         supplier_credit: {kind: 'finance_reverse_direct_bill_allocation', key: 'allocation_id', noun: 'applied supplier credit',
+                           also: ' The credit goes back to the supplier\'s unused credits, ready to apply again.'}},
 };
 const DP_WRITE_ROLES = ['admin', 'manager', 'accounts'];
 const dpCanWrite = () => DP_WRITE_ROLES.includes(state.user?.role);
 
-const dpCreditApplied = (kind, r) => kind === 'bill' && r.kind === 'advance' && r.source_kind === 'vendor_credit';
+const dpUndoKey = (kind, r) => kind === 'bill' && r.kind === 'advance' && r.source_kind === 'vendor_credit' ? 'supplier_credit' : r.kind;
 
 function dpUndoButton(kind, r) {
-  const undo = !r.reversed && dpCanWrite() && !dpCreditApplied(kind, r) && DP_UNDO[kind]?.[r.kind];
-  return undo ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-undo="${esc(r.kind)}" data-id="${Number(r.id)}" data-ref="${esc(r.reference || '')}">Reverse</button>` : '';
+  const key = dpUndoKey(kind, r);
+  const undo = !r.reversed && dpCanWrite() && DP_UNDO[kind]?.[key];
+  return undo ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-undo="${esc(key)}" data-id="${Number(r.id)}" data-ref="${esc(r.reference || '')}">Reverse</button>` : '';
 }
 
 function dpPartWords(h) {
@@ -103,8 +109,7 @@ function dpPaintActions(root, ctx) {
   const reverseBtn = canReverse
     ? `<div class="section-gap"><button type="button" class="btn btn-secondary btn-sm" data-dp-reverse-invoice>${isBill ? 'Reverse bill' : 'Reverse invoice'}</button></div>`
     : dpCanWrite() && Number(h.settled_paise || 0) > 0
-      ? `<p class="muted section-gap">To reverse this ${isBill ? 'bill' : 'invoice'}, first reverse the payments and credits on it above.` +
-        (isBill && (h.rows || []).some(r => dpCreditApplied('bill', r) && !r.reversed) ? ' A supplier credit applied to this bill has no reverse button yet; ask an admin to undo it from its approval.' : '') + '</p>'
+      ? `<p class="muted section-gap">To reverse this ${isBill ? 'bill' : 'invoice'}, first reverse the payments and credits on it above.</p>`
       : '';
   root.querySelector('[data-dp-actions]').innerHTML = (typeof approvalFiles === 'function' && h.attachments?.length ? `<div class="dp-files"><strong>Files on this bill</strong>${approvalFiles(h)}</div>` : '') +
     (links ? `<div class="dp-share"><strong>${isBill ? 'Tell the supplier' : 'Send to the client'}</strong><div class="row-actions">${links}</div>` +

@@ -100,13 +100,16 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == vc.journal_id)):
             raise ValueError('This supplier credit has already been reversed.')
         from .db import FinanceDirectBillAllocation
+        from .books_extras import live_direct_bill_allocation, supplier_refunded
         applied = db.scalars(select(FinanceDirectBill.invoice_number).join(
             FinanceDirectBillAllocation, FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id).where(
             FinanceDirectBillAllocation.source_kind == 'vendor_credit',
-            FinanceDirectBillAllocation.source_id == vc.id)).all()
+            FinanceDirectBillAllocation.source_id == vc.id, live_direct_bill_allocation())).all()
         if applied:
             raise ValueError('This supplier credit is applied to bill ' + ', '.join(sorted(set(applied))) +
-                             ', so it cannot be reversed. Record a new supplier bill or payment to correct it instead.')
+                             ". Undo that first (Undo in the bill's payment history), then reverse the credit.")
+        if supplier_refunded(db, 'vendor_credit', vc.id):
+            raise ValueError('The supplier refunded part of this credit. Undo the refund first, then reverse the credit.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing.')
@@ -174,6 +177,12 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Posted credit note not found.')
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == cn.journal_id)):
             raise ValueError('This credit note has already been reversed.')
+        from .books_extras import client_refunded, credit_note_applied
+        if credit_note_applied(db, cn.id):
+            raise ValueError("This credit note is applied to an invoice. Undo that first (Undo in the invoice's "
+                             'payment history), then reverse the credit note.')
+        if client_refunded(db, 'credit_note', cn.id):
+            raise ValueError('Part of this credit note was refunded to the client. Undo the refund first, then reverse the credit note.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing.')

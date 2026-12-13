@@ -13,6 +13,7 @@ from io import StringIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .books_extras import bank_rule_stopped
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
                  GLAccount, GLJournal, GLLine, Party, RegisteredBank)
@@ -268,7 +269,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError('Choose an active contact.')
             party_id = party.id
         same = db.scalars(select(FinanceBankRule).where(
-            FinanceBankRule.entity_id == ent_id, FinanceBankRule.active.is_(True))).all()
+            FinanceBankRule.entity_id == ent_id, FinanceBankRule.active.is_(True), ~bank_rule_stopped())).all()
         for rule in same:
             if (rule.bank_id == bank_id and rule.direction == direction
                     and rule.match_text.casefold() == match_text[:120].casefold()):
@@ -378,6 +379,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     rules = db.scalars(select(FinanceBankRule).where(
         FinanceBankRule.entity_id == bank.entity_id,
         FinanceBankRule.active.is_(True),
+        ~bank_rule_stopped(),   # a rule the team switched off stays on record but no longer suggests anything
     ).order_by(FinanceBankRule.id)).all()
     rules = [r for r in rules if r.bank_id is None or r.bank_id == bank.id]
 

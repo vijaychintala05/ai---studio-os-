@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 86
+LATEST_VERSION = 87
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -553,6 +553,13 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 86, 'Email notices and private calendar links', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=86)"))
+        # v87: Books extras: switching off bank rules and recurring templates, client and supplier refunds, applying a
+        # client credit note to an invoice later, and undoing a supplier credit applied to a bill. Six new tables made
+        # by create_all (finance_bank_rule_stops, finance_recurring_entry_stops, sales_client_refunds,
+        # finance_supplier_refunds, sales_credit_note_allocations, finance_allocation_undos). Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 87, 'Books: stop rules and templates, refunds, apply credit notes, undo applied supplier credits', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=87)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

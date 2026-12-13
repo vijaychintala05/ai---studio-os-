@@ -423,7 +423,8 @@ function rpTaxToolsView() {
     : '';
 
   const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(r.next_run_date)}</td>` +
-    `<td><button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button></td></tr>`).join('');
+    `<td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-rp="stop-rec" data-id="${Number(r.id)}" data-title="${esc(r.title)}">Stop</button></div></td></tr>`).join('');
 
   return head('Tax & Recurring', 'GST & TDS preview calculator, company tax settings, draft-only recurring entries, and monthly account budgets.') +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Live GST & TDS Calculator (Sole Proprietorship rules)</div></div><div class="panel-body">` +
@@ -587,6 +588,22 @@ document.addEventListener('click', async e => {
   }
   if (e.target.closest('[data-rp="print"]')) {
     window.print();
+    return;
+  }
+  // Zoho's "Stop" on a recurring profile: once approved the template makes no more drafts. Drafts already made stay.
+  const stopRec = e.target.closest('[data-rp="stop-rec"]');
+  if (stopRec) {
+    const reason = await askText(`Stop recurring template "${stopRec.dataset.title || ''}"? Once approved it makes no new drafts; drafts it already made are not touched. Reason (optional):`, '', 'Draft stop');
+    if (reason === null || reason === undefined) return;
+    stopRec.disabled = true;
+    try {
+      const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_recurring_entry',
+        data: {recurring_entry_id: Number(stopRec.dataset.id), reason: String(reason).trim()}, evidence: 'Stop a recurring template from Tax & Recurring'})});
+      notify(`Stop sent for approval as change request #${res.ticket_id}. The template keeps running until it is approved.`);
+    } catch (err) {
+      notify(err.message, true);
+      if (stopRec.isConnected) stopRec.disabled = false;
+    }
     return;
   }
   const genRec = e.target.closest('[data-rp="gen-rec"]');

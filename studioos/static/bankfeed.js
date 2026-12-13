@@ -189,11 +189,12 @@ function bfRulesHtml(f) {
     const account = bfAccounts().find(a => a.id === r.suggested_account_id);
     return `<tr><td>${esc(r.match_text)}</td><td>${esc(dir[r.direction] || r.direction)}</td>` +
       `<td>${esc(account ? account.code + ' ' + account.name : 'Account #' + r.suggested_account_id)}</td>` +
-      `<td>${r.bank_id ? 'This bank' : 'Every bank of this company'}</td><td>${esc(r.note || '')}</td></tr>`;
+      `<td>${r.bank_id ? 'This bank' : 'Every bank of this company'}</td><td>${esc(r.note || '')}</td>` +
+      `<td><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-stop" data-id="${Number(r.id)}" data-text="${esc(r.match_text)}">Switch off</button></td></tr>`;
   }).join('');
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Matching rules (${rules.length})</div>` +
     `<div class="panel-sub">When a statement line's reference contains these words, the suggested account is shown. Rules never add or match anything by themselves.</div></div></div>` +
-    `<div class="panel-body"><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference contains</th><th>For</th><th>Suggests</th><th>Applies to</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></div></div></section>`;
+    `<div class="panel-body"><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference contains</th><th>For</th><th>Suggests</th><th>Applies to</th><th>Note</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div></div></section>`;
 }
 
 function bfFeedHtml() {
@@ -360,6 +361,16 @@ async function bfDraftRule(form) {
   refresh();
 }
 
+// Zoho's "Mark as inactive" on a bank rule: once approved, the rule stops suggesting. It stays in the history.
+async function bfStopRule(id, text) {
+  const reason = await askText(`Switch off the rule for "${text || ''}"? Once approved it stops suggesting an account; lines it already helped with are not changed. Reason (optional):`, '', 'Draft switch off');
+  if (reason === null || reason === undefined) return;
+  const r = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_bank_rule',
+    data: {rule_id: Number(id), reason: String(reason).trim()}, evidence: 'Switch off a bank matching rule from the bank feed'})});
+  notify(`Switch-off drafted as change request #${r.ticket_id}. The rule keeps suggesting until it is approved.`);
+  bfReview(r.ticket_id, 'Rule switch-off drafted');
+}
+
 async function bfUnmatch(id) {
   const reason = await askText('Why should this match be undone? (at least 5 characters, kept in the history)', '', 'Draft un-match');
   if (reason === null || reason === undefined) return;
@@ -415,7 +426,8 @@ document.addEventListener('click', e => {
   if (action === 'match') { bfSwitch(bfDraftMatches); return; }
   if (action === 'rule-open') { state.bf.ruleFor = Number(t.dataset.line); render(); return; }
   if (action === 'rule-cancel') { state.bf.ruleFor = null; render(); return; }
-  if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id)); }
+  if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id)); return; }
+  if (action === 'rule-stop') { bfSwitch(() => bfStopRule(t.dataset.id, t.dataset.text)); }
 });
 
 document.addEventListener('change', e => {
