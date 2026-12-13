@@ -784,8 +784,10 @@ def statement_lines(bank_id:int,limit:int=Query(default=500,ge=1,le=500),offset:
         .order_by(FinanceBankStatementLine.id).limit(limit).offset(offset)).all()
     total=db.scalar(select(func.count()).select_from(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id==bank_id))or 0
     ids=[r.id for r in rows]
+    from .db import FinanceBankUnreconcile
     matches=dict(db.execute(select(FinanceBankReconciliation.statement_line_id,FinanceBankReconciliation.journal_id)
-        .where(FinanceBankReconciliation.statement_line_id.in_(ids))).all())if ids else {}
+        .where(FinanceBankReconciliation.statement_line_id.in_(ids),
+               FinanceBankReconciliation.id.not_in(select(FinanceBankUnreconcile.reconciliation_id)))).all())if ids else {}
     return {'bank_id':bank_id,'currency':'INR','total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'lines':[{
         'id':r.id,'statement_reference':r.statement_reference,'booking_date':r.booking_date,
         'signed_amount_paise':r.signed_amount_paise,'evidence_document_id':r.evidence_document_id,

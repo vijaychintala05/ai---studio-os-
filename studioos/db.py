@@ -1567,8 +1567,10 @@ class FinanceBankStatementLine(Base):
 class FinanceBankReconciliation(Base):
     __tablename__ = 'finance_bank_reconciliations'
     id: Mapped[int] = mapped_column(primary_key=True)
-    statement_line_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_statement_lines.id'),unique=True)
-    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'),unique=True)
+    # Not unique (v93): a match that was un-matched stays as history, and the same line or entry may be matched again.
+    # One live match per line and per entry is checked where a match is approved (accounting_kernel).
+    statement_line_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_statement_lines.id'),index=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'),index=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),default=now)
 

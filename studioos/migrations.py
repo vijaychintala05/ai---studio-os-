@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 92
+LATEST_VERSION = 93
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -602,8 +602,23 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 92, 'People tab: half-day leave, comp-off expiry, attendance corrections', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=92)"))
+        # v93: a bank line or book entry may be matched again after an un-match. finance_bank_reconciliations loses its
+        # two UNIQUE rules (the un-matched row stays as history) and gets plain indexes; one live match per line and per
+        # entry is checked when a match is approved. No row is changed or removed. SQLite rebuilds the table below.
+        if engine.dialect.name == 'postgresql':
+            for (name,) in conn.execute(text(
+                    "SELECT con.conname FROM pg_constraint con JOIN pg_class rel ON rel.oid = con.conrelid "
+                    "WHERE rel.relname = 'finance_bank_reconciliations' AND con.contype = 'u'")).fetchall():
+                conn.execute(text(f'ALTER TABLE finance_bank_reconciliations DROP CONSTRAINT "{name}"'))
+            for col in ('statement_line_id', 'journal_id'):
+                conn.execute(text(f'CREATE INDEX IF NOT EXISTS ix_finance_bank_reconciliations_{col} '
+                                  f'ON finance_bank_reconciliations({col})'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 93, 'Bank feed: a line can be matched again after an un-match', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=93)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
+        _sqlite_bank_matches_not_unique(engine)
 
 
 def _apply_v72_tasks(conn, dialect: str, add_column) -> None:
@@ -612,6 +627,53 @@ def _apply_v72_tasks(conn, dialect: str, add_column) -> None:
     for column, sql_type in _task_panel_columns(dialect).items():
         add_column('tasks', column, sql_type)
     conn.execute(text('CREATE INDEX IF NOT EXISTS ix_tasks_created_by_id ON tasks(created_by_id)'))
+
+
+def _sqlite_bank_matches_not_unique(engine) -> None:
+    """v93 on SQLite: rebuild finance_bank_reconciliations without its UNIQUE rules, keeping every row and id, its
+    plain indexes and its guards that refuse any change or removal of a match."""
+    table = 'finance_bank_reconciliations'
+    with engine.connect() as probe:
+        if not probe.execute(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:t"), {'t': table}).scalar():
+            return
+        unique = [row for row in probe.execute(text(f'PRAGMA index_list({table})')).fetchall() if row[2] and row[3] == 'u']
+        cols = [row[1] for row in probe.execute(text(f'PRAGMA table_info({table})')).fetchall()]
+    if not unique:
+        return
+    col_list = ', '.join(f'"{c}"' for c in cols)
+    from sqlalchemy.schema import CreateTable
+    from .db import FinanceBankReconciliation
+    create_sql = str(CreateTable(FinanceBankReconciliation.__table__).compile(dialect=engine.dialect))
+    temp_create_sql = create_sql.replace(f'CREATE TABLE {table}', f'CREATE TABLE {table}_v93_new', 1)
+    raw = engine.raw_connection()
+    try:
+        cur = raw.cursor()
+        cur.execute('PRAGMA foreign_keys=OFF')
+        raw.commit()
+        cur.execute('BEGIN')
+        cur.execute(f'DROP TABLE IF EXISTS {table}_v93_new')
+        cur.execute(temp_create_sql)
+        cur.execute(f'INSERT INTO {table}_v93_new ({col_list}) SELECT {col_list} FROM {table}')
+        before = cur.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+        after = cur.execute(f'SELECT COUNT(*) FROM {table}_v93_new').fetchone()[0]
+        if before != after:
+            raise RuntimeError('Bank matches were not all copied; nothing was changed.')
+        cur.execute(f'DROP TABLE {table}')
+        cur.execute(f'ALTER TABLE {table}_v93_new RENAME TO {table}')
+        for col in ('statement_line_id', 'journal_id'):
+            cur.execute(f'CREATE INDEX IF NOT EXISTS ix_{table}_{col} ON {table} ({col})')
+        for op in ('UPDATE', 'DELETE'):
+            cur.execute(f"CREATE TRIGGER IF NOT EXISTS guard_{table}_{op.lower()} BEFORE {op} ON {table} "
+                        "BEGIN SELECT RAISE(ABORT, 'Protected journal and metadata history is immutable'); END")
+        raw.commit()
+    except Exception:
+        raw.rollback()
+        raise
+    finally:
+        restore = raw.cursor()
+        restore.execute('PRAGMA foreign_keys=ON')   # back on whether or not the rebuild worked
+        restore.close()
+        raw.close()
 
 
 def _sqlite_make_tasks_project_nullable(engine) -> None:

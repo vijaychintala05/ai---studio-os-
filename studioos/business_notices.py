@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from . import notifications
 from .access import can_access_task
-from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod, FinanceBankReconciliation,
+from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod, FinanceBankReconciliation, FinanceBankUnreconcile,
                  FinanceBankStatementLine, FinanceReversal, JobRun, NotificationEvent, SalesReceipt, Task, TaskComment, User, now)
 from .money_format import inr
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -155,7 +155,9 @@ def bank_lines_unmatched(db: Session, today: dt.date) -> int:
     cutoff = (today - dt.timedelta(days=BANK_LINE_AGE_DAYS)).isoformat()
     count = db.scalar(select(func.count(FinanceBankStatementLine.id)).where(
         FinanceBankStatementLine.booking_date <= cutoff,
-        ~select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id).exists())) or 0
+        ~select(FinanceBankReconciliation.id).where(
+            FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id,
+            FinanceBankReconciliation.id.not_in(select(FinanceBankUnreconcile.reconciliation_id))).exists())) or 0
     if not count:
         return 0
     body = f'{count} bank line{"s" if count != 1 else ""} older than {BANK_LINE_AGE_DAYS} days still not matched to a record.'

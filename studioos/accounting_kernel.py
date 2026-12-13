@@ -631,7 +631,11 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         if type(d.get('journal_id')) is not int:raise ValueError('Posted bank journal ID required')
         amount=_bank_movement(db,stmt.bank_id,d['journal_id'])
         if amount!=stmt.signed_amount_paise:raise ValueError('Statement amount/direction does not match bank GL; no partial matches')
-        if db.scalar(select(FinanceBankReconciliation.id).where((FinanceBankReconciliation.statement_line_id==stmt.id)|(FinanceBankReconciliation.journal_id==d['journal_id']))):
+        # Only a live match counts: a line or entry that was un-matched may be matched again (v93).
+        from .db import FinanceBankUnreconcile
+        undone=select(FinanceBankUnreconcile.reconciliation_id)
+        if db.scalar(select(FinanceBankReconciliation.id).where((FinanceBankReconciliation.statement_line_id==stmt.id)|(FinanceBankReconciliation.journal_id==d['journal_id']),
+                                                               FinanceBankReconciliation.id.not_in(undone))):
             raise ValueError('Statement line or journal already reconciled')
         journal=db.get(GLJournal,d['journal_id'])
         if actor and journal.source_event=='SUPPLIER_PAYMENT_POSTED':
