@@ -92,7 +92,7 @@ const state = {bf: {feed: {reconciliations: []},
   matched: {has_more: false, matches: [{id: 3, journal_id: 41, statement_reference: 'UTR-1', signed_amount_paise: -50000,
     booking_date: '2026-11-12', what: 'Supplier bill payment', unmatched: true}]},
   statement: {has_more: false, lines: [{id: 9, booking_date: '2026-11-12', statement_reference: 'UTR-1',
-    signed_amount_paise: -50000, matched_journal_id: 41}]}}};
+    signed_amount_paise: -50000, matched_journal_id: 41, matched: true}]}}};
 const termsSelect = {value: '30', innerHTML: '', get options() { return [0, 7, 15, 30, 45, 60].map(d => ({value: String(d)})); }};
 const form = {elements: {client_id: {value: '5'}, payment_terms_days: termsSelect, date: {value: '2026-12-01'}, until: {value: '2026-12-31'}}};
 salesApplyClientTerms(form, {options: {clients: [{id: 5, payment_terms_days: 15}]}});

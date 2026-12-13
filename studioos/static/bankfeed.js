@@ -254,7 +254,9 @@ function bfMatchedHtml() {
   const undone = new Set((state.bf.feed?.reconciliations || []).filter(r => r.unreconciled).map(r => r.id));
   if (!m.matches.length) return '<p class="muted">Nothing is matched for this bank yet.</p>';
   const rows = m.matches.map(r => `<tr><td>${esc(bfDay(r.booking_date || ''))}</td><td>${esc(r.statement_reference)}</td><td class="num">${bfAmountHtml(r.signed_amount_paise)}</td>` +
-    `<td>${esc(r.what || 'Book entry')} <span class="muted">#${Number(r.journal_id)}</span></td><td>${r.unmatched || undone.has(r.id) ? pill('Un-matched', 'warn')
+    `<td>${esc(r.what || 'Book entry')} <span class="muted">${(r.journal_ids || [r.journal_id]).map(j => `#${Number(j)}`).join(', ')}</span></td>` +
+    `<td>${r.unmatched || (!r.match_id && undone.has(r.id)) ? pill('Un-matched', 'warn')
+      : r.match_id ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="unmatch" data-match="${Number(r.match_id)}">Un-match</button>`
       : `<button type="button" class="btn btn-secondary btn-sm" data-bf="unmatch" data-id="${Number(r.id)}">Un-match</button>`}</td></tr>`).join('');
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Statement line</th><th class="num">Amount</th><th>Matched to</th><th>Actions</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (m.has_more ? `<p class="muted">Showing the first ${m.matches.length} of ${Number(m.total)}.</p>` : '');
@@ -265,7 +267,7 @@ function bfStatementHtml() {
   if (!s) return '<div class="loading">Loading…</div>';
   if (!s.lines.length) return '<p class="muted">No statement lines yet. Use “Import statement (CSV)”.</p>';
   const rows = s.lines.map(l => `<tr><td>${esc(bfDay(l.booking_date))}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
-    `<td>${l.matched_journal_id ? pill('Matched', 'good') : pill('To match', 'warn')}</td></tr>`).join('');
+    `<td>${l.matched ? pill('Matched', 'good') : pill('To match', 'warn')}</td></tr>`).join('');
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th class="num">Amount</th><th>Match</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (s.has_more ? `<p class="muted">Showing the first ${s.lines.length} of ${Number(s.total)}.</p>` : '');
 }
@@ -338,7 +340,8 @@ function bfTogglePick(lineId, journalId, on) {
 async function bfDraftMatches() {
   const matches = Object.entries(state.bf.picked).map(([line, journal]) => ({statement_line_id: Number(line), journal_id: Number(journal)}));
   if (!matches.length) return;
-  const r = await api(`/api/finance-ledger/banks/${Number(state.bf.bankId)}/reconciliation-draft`, {method: 'POST', body: JSON.stringify({matches})});
+  // Each pair becomes its own match in one request, so a wrong one can be undone and matched again later.
+  const r = await api('/api/books/bank-matches/pairs', {method: 'POST', body: JSON.stringify({bank_id: Number(state.bf.bankId), matches, request_key: bfKey()})});
   notify(`${r.to_review} match${r.to_review === 1 ? '' : 'es'} sent for approval. Nothing is matched until it is approved. Find it in Inbox → Waiting.`);
   bfReview(r.ticket_id, 'Matches drafted');
   refresh();
@@ -387,12 +390,16 @@ async function bfStopRule(id, text) {
   bfReview(r.ticket_id, 'Rule switch-off drafted');
 }
 
-async function bfUnmatch(id) {
+/* An old one-to-one match is undone by its id; a match made with the new matching by its match id. */
+async function bfUnmatch(id, matchId) {
   const reason = await askText('Why should this match be undone? (at least 5 characters, kept in the history)', '', 'Draft un-match');
   if (reason === null || reason === undefined) return;
   if (String(reason).trim().length < 5) { notify('Give a reason of at least 5 characters.', true); return; }
-  const r = await api('/api/books/bank-unreconcile', {method: 'POST',
-    body: JSON.stringify({reconciliation_id: Number(id), reason: String(reason).trim(), request_key: bfKey()})});
+  const r = matchId
+    ? await api('/api/books/bank-matches/undo', {method: 'POST',
+      body: JSON.stringify({match_id: Number(matchId), reason: String(reason).trim(), request_key: bfKey()})})
+    : await api('/api/books/bank-unreconcile', {method: 'POST',
+      body: JSON.stringify({reconciliation_id: Number(id), reason: String(reason).trim(), request_key: bfKey()})});
   notify('Un-match sent for approval. The match stays until it is approved. Find it in Inbox → Waiting.');
   bfReview(r.ticket_id, 'Un-match drafted');
   refresh();
@@ -444,7 +451,7 @@ document.addEventListener('click', e => {
   if (action === 'match') { bfSwitch(bfDraftMatches); return; }
   if (action === 'rule-open') { state.bf.ruleFor = Number(t.dataset.line); render(); return; }
   if (action === 'rule-cancel') { state.bf.ruleFor = null; render(); return; }
-  if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id)); return; }
+  if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id, t.dataset.match)); return; }
   if (action === 'rule-stop') { bfSwitch(() => bfStopRule(t.dataset.id, t.dataset.text)); }
 });
 

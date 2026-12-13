@@ -839,7 +839,8 @@ def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Sess
     names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
     accounts = {a.id: f'{a.code} {a.name}' for a in db.scalars(select(GLAccount))}
     reversed_ids = set(db.scalars(select(FinanceReversal.original_journal_id)))
-    matched_ids = set(db.scalars(select(FinanceBankReconciliation.journal_id).where(_matched(FinanceBankReconciliation.journal_id))))
+    from .bank_matching import matched_journal_ids
+    matched_ids = matched_journal_ids(db)   # old one-to-one matches and the new matching, undone ones left out
 
     def hidden(journal_id):
         if allowed is None:
@@ -1102,6 +1103,65 @@ def create_bank_unmatch_draft(v: BankUnmatchIn, user: User = Depends(permit(*FIN
                              evidence='Bank match undone in Books', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+class BankMatchPair(BaseModel):
+    statement_line_id: int
+    journal_id: int
+
+
+class BankMatchPairsIn(BaseModel):
+    bank_id: int
+    matches: list[BankMatchPair] = Field(min_length=1, max_length=50)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-matches/pairs')
+def create_bank_match_pairs_draft(v: BankMatchPairsIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """The bank screen's Match button: one change request holding one new-style match per ticked line and entry.
+
+    Each match can be undone on its own later, and a line or entry freed by an undo can be matched again.
+    Nothing is matched until the request is approved."""
+    from sqlalchemy.exc import IntegrityError
+    from .main import _first_ticket_for, _form_session_id
+    from .tickets import add_proposal, validate_item
+    pairs = [p.model_dump() for p in v.matches]
+    if len({p['statement_line_id'] for p in pairs}) != len(pairs) or len({p['journal_id'] for p in pairs}) != len(pairs):
+        raise HTTPException(422, 'Choose each statement line and entry only once.')
+    session_id = _form_session_id(user, 'finance_bank_match_pairs', v.request_key) if v.request_key else str(uuid.uuid4())
+    if v.request_key:
+        again = _first_ticket_for(db, session_id)
+        if again:
+            return {**again, 'to_review': len(pairs), 'status': 'draft'}
+    session = ChatSession(id=session_id, user_id=user.id, pending=None)
+    db.add(session)
+    try:
+        db.flush()
+        message = ChatMessage(session_id=session.id, user_id=user.id, speaker='user',
+                              content=f'Bank lines matched to entries in Books: {len(pairs)} match{"es" if len(pairs) != 1 else ""} to review.')
+        db.add(message)
+        db.flush()
+        ticket = None
+        for p in pairs:
+            ticket, item = add_proposal(db, session, 'finance_bank_match',
+                                        {'bank_id': v.bank_id, 'statement_line_ids': [p['statement_line_id']],
+                                         'journal_ids': [p['journal_id']], 'adjustments': [], 'note': ''},
+                                        message.id, provider='form')
+            validate_item(db, item)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        again = _first_ticket_for(db, session_id) if v.request_key else None
+        if again:
+            return {**again, 'to_review': len(pairs), 'status': 'draft'}
+        raise
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(403, str(exc))
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc))
+    return {'ticket_id': ticket.id, 'to_review': len(pairs), 'status': 'draft'}
 
 
 class FinanceAttachmentIn(BaseModel):

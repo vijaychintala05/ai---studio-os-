@@ -1,8 +1,7 @@
 {
  "note": "Page-facing routes that no page script calls yet, each with a reason. Checked by tests/test_frontend_api_coverage.py. A branch that gives a route a screen must remove its line here. Print the report: python -m tests.frontend_api_coverage",
  "routes": {
-  "POST /api/books/bank-matches": "The many-to-many match screen comes in plan step 25; remove this line then.",
-  "POST /api/books/bank-matches/undo": "The match undo button comes in plan step 25; remove this line then.",
+  "POST /api/finance-ledger/banks/{bank_id}/reconciliation-draft": "Older one-to-one bank matching, kept for chat and scripts. The bank screen drafts matches through /api/books/bank-matches/pairs.",
   "GET /api/ai/replay-status": "Test-only: the server answers 404 outside the test environment.",
   "GET /api/finance-ledger/paid-through/{entity_id}": "Not a gap: the Books money form loads paying accounts together with other options from /api/finance-ledger/expense-options/{entity_id}.",
   "GET /api/intake/whatsapp": "Not a page: the WhatsApp provider calls this webhook address directly.",
