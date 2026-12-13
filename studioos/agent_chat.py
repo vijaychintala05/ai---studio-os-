@@ -31,7 +31,7 @@ Rules:
 
 SYSTEM_DRAFTS = SYSTEM.replace(
     "- Never suggest you changed, saved or approved anything. You only answer questions here.",
-    """- To change something, call the propose_ tool for that action with the details. A request with several steps may be proposed together (at most five); they are approved on one card.
+    """- To change something, first open the right form with open_form, in the same turn as the lookups you need. Its propose_ tool is then yours to call with the details. A request with several steps may be proposed together (at most five); they are approved on one card.
 - Proposals are never saved by themselves. Say it is ready for the person to check and approve on the card below.
 - Forms take numbers, not names. Before proposing, look up the project, client, supplier, company, account and expense category numbers in the data tables (projects, parties, companies, accounts, expense_categories). If more than one row could match, or none does, ask the person which one.
 - If a detail is missing or a tool says it is wrong, ask the person for that one detail in a short question.
@@ -129,11 +129,20 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
+        forms = {}
+        max_rounds = agent_loop.MAX_ROUNDS
         if drafts_enabled():
-            tools += agent_drafts.strip_internal(agent_drafts.tools_for(user))
+            # Only a short list of forms goes in the first request; a form's full fields are added once the agent
+            # opens it (agent_drafts.open_form_tool), so every request stays well under the prompt size limit.
+            forms = {tool['name']: tool for tool in agent_drafts.strip_internal(agent_drafts.tools_for(user))}
+            if forms:
+                tools.append(agent_drafts.open_form_tool(user, forms))
             system = SYSTEM_DRAFTS
+            max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
 
         def execute(name, args):
+            if name == agent_drafts.OPEN_FORM:
+                return json.dumps(agent_drafts.open_forms(args, forms, tools))
             if name == agent_reports.TOOL:
                 args = {k: masker.unmask(v) if isinstance(v, str) else v for k, v in (args or {}).items()}
                 result = agent_reports.run(db, user, args, message_id)
@@ -145,7 +154,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
-            execute=execute, post=post, key=key, max_tokens=max_tokens)
+            execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds)
         return masker.unmask(text), sink.get('blocks', [])
     finally:
         ws.close()
