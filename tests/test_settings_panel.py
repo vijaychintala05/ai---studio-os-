@@ -75,11 +75,20 @@ def test_screen_settings_link_to_screens_the_menu_knows():
             assert f"view: '{s.view}'" in nav, s.view
 
 
-def test_sign_in_and_security_settings_stay_on_the_server():
-    """Who may sign in, and how, is not changed from this screen (the owner decides that separately)."""
+SIGN_IN_TIME_LIMITS = {'idle_minutes', 'login_max_per_user', 'login_max_per_ip', 'portal_session_hours', 'portal_idle_minutes'}
+
+
+def test_only_sign_in_time_limits_can_change_here():
+    """Vijay decided time limits and wrong-password pauses may change here. Two-factor, passkey-only sign-in and every
+    secret stay on the server, and every editable sign-in limit has a lowest and a highest value."""
     for s in C.SETTINGS:
-        if s.group == 'security':
+        if s.group != 'security':
+            continue
+        if s.key in SIGN_IN_TIME_LIMITS:
+            assert s.edit == C.PANEL and s.low is not None and s.high is not None, s.key
+        else:
             assert s.edit in (C.SERVER, C.SCREEN), s.key
+    assert C.BY_KEY['require_admin_2fa'].note and C.BY_KEY['passwordless'].note
 
 
 # ------------------------------------------------------------------ who may see and change
@@ -302,3 +311,55 @@ def test_screen_drafts_a_request_for_business_rules():
 
 def test_screen_is_wired_and_follows_the_security_rules():
     assert_wired('allsettings.js', 'allsettings', accounts=False)
+
+
+# ------------------------------------------------------------------ sign-in limits
+
+def test_sign_in_limits_refuse_values_outside_their_bounds(admin):
+    for key, bad in (('idle_minutes', 2), ('idle_minutes', 1000), ('login_max_per_user', 1), ('login_max_per_ip', 5),
+                     ('portal_session_hours', 0), ('portal_idle_minutes', 5)):
+        r = write(admin, 'put', f'/api/settings/all/{key}', {'value': bad})
+        assert r.status_code == 422, (key, bad, r.text)
+    for key in ('require_admin_2fa', 'passwordless', 'admin_password'):
+        assert write(admin, 'put', f'/api/settings/all/{key}', {'value': True}).status_code == 409, key
+
+
+def test_sign_in_code_follows_the_saved_limits(admin, monkeypatch):
+    from studioos import auth_routes, client_portal_routes, security
+    monkeypatch.setenv('STUDIOOS_IDLE_MINUTES', '40')
+    monkeypatch.delenv('STUDIOOS_PORTAL_IDLE_MINUTES', raising=False)
+    with Session(engine) as db:
+        assert security.idle_minutes(db) == 40
+        assert client_portal_routes._limit('STUDIOOS_PORTAL_IDLE_MINUTES', 120, db) == 120
+    for key, v in (('idle_minutes', 15), ('login_max_per_ip', 50), ('portal_session_hours', 4), ('portal_idle_minutes', 60)):
+        assert write(admin, 'put', f'/api/settings/all/{key}', {'value': v}).status_code == 200, key
+    try:
+        with Session(engine) as db:
+            assert security.idle_minutes(db) == 15
+            assert security.idle_minutes() == 40          # no session given: the server file, never a second connection
+            assert auth_routes._limit('STUDIOOS_LOGIN_MAX_PER_IP', 30, db) == 50
+            assert client_portal_routes._limit('STUDIOOS_PORTAL_SESSION_HOURS', 8, db) == 4
+            assert client_portal_routes._limit('STUDIOOS_PORTAL_IDLE_MINUTES', 120, db) == 60
+            assert client_portal_routes._limit('STUDIOOS_PORTAL_MAX_CODES_PER_PERSON', 5, db) == 5   # not a panel setting
+    finally:
+        for key in ('idle_minutes', 'login_max_per_ip', 'portal_session_hours', 'portal_idle_minutes'):
+            assert remove(admin, f'/api/settings/all/{key}').status_code == 200
+
+
+def test_a_saved_wrong_password_limit_pauses_sign_in(admin):
+    from datetime import timedelta
+    from sqlalchemy import delete
+    from studioos.db import LoginAttempt, now
+    started = now() - timedelta(seconds=1)
+    assert write(admin, 'put', '/api/settings/all/login_max_per_user', {'value': 3}).status_code == 200
+    stranger = TestClient(app)
+    try:
+        for _ in range(3):
+            assert stranger.post('/api/auth/login', json={'username': 'fictional.nobody', 'password': 'wrong-1'}).status_code == 401
+        assert stranger.post('/api/auth/login', json={'username': 'fictional.nobody', 'password': 'wrong-1'}).status_code == 429
+    finally:
+        assert remove(admin, '/api/settings/all/login_max_per_user').status_code == 200
+        with Session(engine) as db:                       # leave the shared address's count as it was
+            db.execute(delete(LoginAttempt).where(LoginAttempt.created_at >= started))
+            db.commit()
+    assert any('Wrong passwords before a pause' in h['what'] for h in admin.get('/api/settings/all/history').json())
