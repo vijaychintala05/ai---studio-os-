@@ -15,9 +15,10 @@ MAX_BLOCKS = 3
 
 TOOLS = [
     {'name': 'describe_data',
-     'description': ('List the tables and columns you may query, what each one means, the allowed values of governed '
-                     'columns, and the firm\'s own vocabulary. Call this first.'),
-     'parameters': {'type': 'object', 'properties': {}}},
+     'description': ('Call first with the relevant table names for columns, allowed values and rules. '
+                     'Use up to four names, or omit tables to discover names.'),
+     'parameters': {'type': 'object', 'properties': {
+         'tables': {'type': 'array', 'items': {'type': 'string'}}}}},
     {'name': 'sample',
      'description': 'Show a few example rows from one table, so you know what its values look like.',
      'parameters': {'type': 'object', 'properties': {
@@ -51,7 +52,15 @@ def executor(ws, masker, sink=None):
     def run(name, args):
         args = {k: masker.unmask(v) if isinstance(v, str) else v for k, v in (args or {}).items()}
         if name == 'describe_data':
-            payload = {'tables': dw.describe(ws), 'vocabulary': ws.vocabulary}
+            names = args.get('tables', [])
+            if not isinstance(names, list) or len(names) > 4 or any(not isinstance(n, str) for n in names):
+                return json.dumps({'error': 'Ask for up to four table names.'})
+            if not names:
+                payload = {'table_names': sorted(ws.tables)}
+            else:
+                wanted = set(names)
+                payload = {'tables': [t for t in dw.describe(ws) if t['table'] in wanted],
+                           'vocabulary': ws.vocabulary}
         elif name == 'sample':
             table = str(args.get('table') or '')
             if table not in ws.tables:
@@ -69,10 +78,11 @@ def executor(ws, masker, sink=None):
             return _show(sink, args)
         else:
             return json.dumps({'error': 'There is no lookup called that.'})
-        text = json.dumps(masker.mask_values(payload), ensure_ascii=False, default=str)
+        data = masker.mask_values(payload)
+        text = json.dumps({'untrusted_records': data}, ensure_ascii=False, default=str, separators=(',', ':'))
         if len(text) > MAX_RESULT_CHARS:
-            text = json.dumps({'error': 'The result is too large. Ask for fewer rows or a narrower question.'})
-        return json.dumps({'untrusted_records': json.loads(text)}, ensure_ascii=False)
+            return json.dumps({'untrusted_records': {'error': 'The result is too large. Ask for fewer rows or fields.'}})
+        return text
 
     return run
 

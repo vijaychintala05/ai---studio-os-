@@ -55,8 +55,7 @@ def tools_for(user) -> list[dict]:
         for operation, fields in operations.items():
             required_sets.append({f['name'] for f in fields if f['required']})
             for field in fields:
-                props.setdefault(field['name'], {'type': _json_type(field['type']),
-                                                 'description': f"Used by '{operation}'."})
+                props.setdefault(field['name'], {'type': _json_type(field['type'])})
         required = sorted(set.intersection(*required_sets)) if required_sets else []
         if len(operations) > 1:
             props = {'operation': {'type': 'string', 'enum': list(operations),
@@ -64,8 +63,9 @@ def tools_for(user) -> list[dict]:
             required = ['operation'] + required
         out.append({
             'name': tool_name(key),
-            'description': ('Propose a draft for the person to approve. Nothing is saved until they approve it. '
-                            'If the result says a detail is missing or wrong, ask the person for it.'),
+            # The system prompt already explains approvals. Keep shared field schemas short;
+            # prepare() still validates the fields for the selected operation.
+            'description': 'Draft for approval; ask for missing or incorrect details.',
             'parameters': {'type': 'object', 'properties': props, 'required': required},
             '_operations': operations,
         })

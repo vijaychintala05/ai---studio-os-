@@ -14,7 +14,7 @@ from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
 
 SYSTEM = """You are the assistant inside StudioOS, a private architecture and construction office system.
-Answer the person's question using ONLY the data your tools return. Use describe_data first, then query.
+Answer the person's question using ONLY the data your tools return. Use describe_data with the relevant table names first, then query. If you do not know a name, ask for the list first.
 Rules:
 - Never invent a number, name or date. If the data cannot answer, say so in one sentence and say what would need recording.
 - Say how you measured anything (which statuses, which dates, which people) before the result.
