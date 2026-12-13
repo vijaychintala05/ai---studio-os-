@@ -10,7 +10,9 @@ Object.assign(state, {pa: {pid: null, ...paFresh()}});
 
 const PA_ROLES = ['admin', 'manager', 'architect'];
 const PA_KINDS = ['Drawing', 'Render', 'Material selection', 'Report', 'Other'];
-const paWhen = iso => { try { return new Date(iso).toLocaleString(); } catch (e) { return ''; } };
+// "13 Dec 2026, 8:14 pm": the day and the minute, without seconds.
+const paWhen = iso => { const d = new Date(iso); return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : ''; };
+const paCount = (n, one, many) => `${Number(n)} ${Number(n) === 1 ? one : many}`;
 const paSize = n => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 const paOpts = (items, sel) => items.map(x => `<option value="${esc(x.value ?? x)}"${String(x.value ?? x) === String(sel ?? '') ? ' selected' : ''}>${esc(x.label ?? x)}</option>`).join('');
 
@@ -76,7 +78,7 @@ function paChat() {
 }
 function paRecordForm() {
   return `<form data-pa-form="record" class="pa-box"><div class="panel-title">New record of what was agreed</div>
-    <p class="muted">The record and each checklist line will point to the ${state.pa.picked.length} message(s) you ticked, as proof.</p>
+    <p class="muted">The record and each checklist line will point to the ${paCount(state.pa.picked.length, 'message', 'messages')} you ticked, as proof.</p>
     <label class="w-sub" for="paRt">Title</label><input id="paRt" name="title" class="form-input" maxlength="150" required>
     <label class="w-sub" for="paRs">Summary of what was agreed</label><textarea id="paRs" name="summary" class="form-input" rows="4" maxlength="4000" required></textarea>
     <label class="w-sub" for="paRa">Checklist (one item per line)</label><textarea id="paRa" name="actions" class="form-input" rows="4" placeholder="Send revised kitchen layout&#10;Add a socket near the window"></textarea>
@@ -155,7 +157,7 @@ function paRecords() {
   const cards = r.records.map(rec => {
     const good = rec.messages.length && rec.messages.every(m => m.verified);
     const acts = rec.actions.map(x => `<li class="pa-item"><span class="tag ${x.state === 'Done' ? 'good' : 'warn'}">${esc(x.state)}</span> ${esc(x.text)}
-      <span class="muted">${x.owner ? esc(x.owner) + ' · ' : ''}${x.due_date ? 'due ' + esc(x.due_date) : ''}</span>${x.note ? `<div>${esc(x.note)}</div>` : ''}
+      <span class="muted">${x.owner ? esc(x.owner) + ' · ' : ''}${x.due_date ? 'due ' + esc(dayText(x.due_date)) : ''}</span>${x.note ? `<div>${esc(x.note)}</div>` : ''}
       ${x.file ? `<div class="muted">File: ${esc(x.file.name)}</div>` : ''}${x.deliverable ? `<div class="muted">Client file: ${esc(x.deliverable.title)}</div>` : ''}
       <button type="button" class="btn btn-secondary btn-sm" data-pa="edit-action" data-id="${Number(x.id)}">Update</button>
       ${a.form === 'action-edit' && a.formId === x.id ? paActionForm(x) : ''}</li>`).join('');
@@ -166,7 +168,7 @@ function paRecords() {
       ${a.form === 'record-edit' && a.formId === rec.id ? paRecordEditForm(rec) : `<p>${esc(rec.summary)}</p>`}
       ${acts ? `<ul class="pa-list">${acts}</ul>` : '<p class="muted">No checklist items.</p>'}
       ${a.form === 'add-items' && a.formId === rec.id ? paItemForm(rec) : `<button type="button" class="btn btn-secondary btn-sm" data-pa="add-items" data-id="${Number(rec.id)}">Add checklist item</button>`}
-      <details><summary>Proof: ${rec.messages.length} message(s) ${good ? '(verified)' : '(NOT verified)'}</summary><ul class="pa-thread">${proof}</ul></details></div>`;
+      <details><summary>Proof: ${paCount(rec.messages.length, 'message', 'messages')} ${good ? '(verified)' : '(NOT verified)'}</summary><ul class="pa-thread">${proof}</ul></details></div>`;
   }).join('');
   return warn + (cards || '<p class="muted">Nothing written up yet. Tick messages in Messages and choose “Write up”.</p>');
 }
