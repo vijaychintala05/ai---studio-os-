@@ -444,3 +444,11 @@ Every chart change is an approval ticket; a person reviews it before anything po
 - **Account codes and default accounts**: changes apply to entries made from now on.
 - **Moved entries report**: Books reports, `moved-entries` (CSV export supported).
 - **Database**: version 91 adds columns and four tables (additive only). It touches `db.py` and a migration, so the pull request waits for the owner's yes before merge.
+
+## Banking, reports, tags and fixed assets (v93 to v98)
+All of these are approval tickets; a person reviews before anything posts. Nothing here is tagged or deployed by an agent.
+- **Reconcile a bank period** (Reports, More Books tools, Bank reconciliation): needs every statement line in the period matched or set aside, and the closing balance to agree to the paisa. A reconciled period is locked: no match, un-match or posting dated inside it until the latest period is undone.
+- **Saved and scheduled reports** are preferences. A schedule sends an in-app notice with a sign-in link; figures are never sent. Scheduled notices go out with the owner's daily check.
+- **GSTR-2B check:** upload the portal JSON or a CSV; nothing is saved. A difference of ₹1 or less in a tax head counts as matched.
+- **Fixed assets:** register an asset, then post depreciation one month at a time, in order. A posted month is undone like any journal, by a reversal ticket.
+- **Rollback:** the migrations only add columns, tables and indexes. To roll back, restore the pre-migration backup the app takes before a schema change.

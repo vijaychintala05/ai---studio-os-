@@ -269,6 +269,18 @@ An account is an append-only history: `gl_accounts` holds the identity and `gl_a
 | Trial balance | `financial_statements.trial_balance_report` | The only trial balance; the kernel's reads it. |
 | Account watchlist | `finance_account_watches` | A personal preference; no ticket. |
 
+## 3e. Banking, reports, tags and fixed assets (plan: `CHART_OF_ACCOUNTS_PLAN.md` Part B)
+Every change below is an approval-ticket item. Money is whole paise. Tables are append-only unless said otherwise.
+- **Bank matching v2** (`bank_matching.py`): `finance_bank_match` (several lines to several entries, with adjustments), `finance_bank_unmatch`, `finance_bank_line_exclude`, `finance_bank_line_restore`. Rows: `finance_bank_matches`, `finance_bank_match_parts`, `finance_bank_unmatches`, `finance_bank_line_exclusions`, `finance_bank_line_restores`. Rules v2 add `criteria`, `match_all`, `record_as` to `finance_bank_rules`.
+- **Bank periods, deposits, access** (`bank_periods.py`): `finance_bank_period_reconcile` and `finance_bank_period_unreconcile` (a reconciled period refuses matches, un-matches and postings dated inside it), `finance_deposit` (receipts in Undeposited Funds moved to a bank in one journal), `finance_bank_access` (who may see a bank; no row means every finance role). Rows: `finance_bank_period_recs`, `finance_bank_period_rec_undos`, `finance_deposits`, `finance_deposit_parts`, `finance_bank_access`. `registered_banks.kind` is `bank` or `card`.
+- **Bank file formats** (`bank_formats.py`): OFX, QIF, camt.053, CSV and Excel are read into statement lines. Nothing is evaluated or executed; XML with a DOCTYPE or entities is refused.
+- **Reports** (`report_engine.py`, `report_more.py`, `report_pdf.py`, `report_saved.py`): one runner for every statement report (`GET /api/books/reports/run`), with period presets, compare columns and a drill-down filter. `finance_saved_reports` and `finance_report_schedules` are a person's preferences (not business records). A schedule sends an in-app notice with a sign-in link, never figures, and only to roles in `AMOUNT_ROLES`.
+- **GST and tax** (`gst_recon.py`): GSTR-2B reconciliation compares an uploaded file with recorded supplier bills (₹1 tolerance per tax head) and stores nothing; TDS receivable reads client receipts.
+- **Expenses** (`expense_tools.py`): split one bill across projects, copy an expense, add up to 50 at once. All three draft ordinary `finance_expense` items.
+- **Reporting tags** (`report_tags.py`): `finance_tag_define`, `finance_tag_assign`; rows `finance_reporting_tags`, `finance_journal_tags`. Up to 5 tags, 200 options each. A tag never changes a ledger amount.
+- **Fixed assets** (`fixed_assets.py`): `finance_asset_register`, `finance_asset_depreciate`; rows `finance_fixed_assets`, `finance_asset_depreciations`. Straight line or written-down value, first month pro rata, never below salvage; each month posts one journal per asset.
+- **Screens:** `static/books_more.js` (under Reports) covers more reports, bank reconciliation, tags, fixed assets and the GSTR-2B check.
+
 ## 4. Shared categories (Taxonomy rules)
 
 1. **Retire, never rename or delete:**

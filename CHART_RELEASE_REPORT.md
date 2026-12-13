@@ -15,4 +15,4 @@ PostgreSQL 16, the 37-case chat benchmark, a real browser and the mobile layout,
 Move correcting journals are per line (the ledger refuses one account on both sides of a journal). Merge is one ticket item. Default accounts cover the four purposes the posting paths read, and legacy policy values are the fallback. Chat only reads chart data; changes are made on screens. `CHART_EDIT_ROLES` still equals the money-write roles (plan decision D6 is the owner's).
 
 ## Next
-Part B, steps 14 to 25 (banking, reports, tax, expenses, assets).
+Part B is described in `CHART_PART_B_REPORT.md`.
