@@ -15,6 +15,7 @@ OPERATIONAL_TABLES = {
     'asked_questions', 'audit_events', 'chat_alert_preferences', 'chat_feedback', 'chat_figure_snapshots', 'chat_block_snapshots',
     'chat_card_tokens', 'chat_messages', 'chat_revisions', 'chat_sessions',
     'connector_tokens', 'context_summaries', 'improve_suggestions', 'intake_items',
+    'finance_saved_reports', 'finance_report_schedules',   # a person's saved report and its delivery setting: preferences, like finance_account_watches
     'finance_account_watches', 'notification_events', 'notification_preferences', 'notification_reads', 'notification_pushes', 'push_subscriptions',   # v0.31 R1, phone alerts: system alerts, like summary_deliveries
     'notification_email_choices', 'notification_emails', 'calendar_feeds',   # email notices and calendar links: delivery settings, like push_subscriptions
     'job_runs', 'login_attempts', 'login_sessions', 'mcp_calls', 'new_type_inbox',

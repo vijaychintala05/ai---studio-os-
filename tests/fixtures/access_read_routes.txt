@@ -284,3 +284,5 @@
 /api/books/accounts/export.csv
 /api/books/bank-dashboard/{bank_id}
 /api/books/reports/run
+/api/books/reports/run.pdf
+/api/books/reports/saved

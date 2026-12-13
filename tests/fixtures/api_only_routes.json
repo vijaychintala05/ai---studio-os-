@@ -23,6 +23,9 @@
     "POST /api/books/bank-periods/reconcile": "The screen for this comes in plan step 25.",
     "POST /api/books/bank-periods/undo": "The screen for this comes in plan step 25.",
     "POST /api/books/deposits": "The screen for this comes in plan step 25.",
-    "POST /api/books/bank-access": "The screen for this comes in plan step 25."
+    "POST /api/books/bank-access": "The screen for this comes in plan step 25.",
+    "POST /api/books/reports/schedules": "The saved-report buttons come in plan step 25.",
+    "POST /api/books/reports/saved": "The saved-report buttons come in plan step 25.",
+    "POST /api/books/reports/saved/{report_id}/remove": "The saved-report buttons come in plan step 25."
   }
 }

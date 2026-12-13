@@ -1435,6 +1435,75 @@ def report_run(entity_id: int, kind: str = 'pnl', preset: str | None = None, pro
                                   'date_to': date_to, 'compare': compare}, user)
 
 
+@router.get('/reports/run.pdf')
+def report_run_pdf(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
+                   date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """The same report as the screen, as a PDF with the company, period and filters at the top."""
+    from .db import AccountingEntity
+    from .report_pdf import render_report_pdf
+    from .chart_of_accounts import local_today
+    data = _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to}, user)
+    ent = db.get(AccountingEntity, entity_id)
+    pdf = render_report_pdf(db, data, getattr(ent, 'name', '') or '', local_today().isoformat())
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{kind}.pdf"'})
+
+
+class SavedReportIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    kind: str = Field(max_length=40)
+    params: dict = Field(default_factory=dict)
+    shared_roles: list[str] = Field(default_factory=list, max_length=6)
+
+
+class ReportScheduleIn(BaseModel):
+    saved_report_id: int
+    cadence: str = Field(max_length=10)
+    recipient_ids: list[int] = Field(min_length=1, max_length=20)
+
+
+def _saved_view(r):
+    return {'id': r.id, 'name': r.name, 'kind': r.kind, 'params': r.params, 'shared_roles': r.shared_roles, 'owner_id': r.owner_id}
+
+
+@router.get('/reports/saved')
+def saved_reports(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    return {'reports': [_saved_view(r) for r in report_saved.visible(db, user)]}
+
+
+@router.post('/reports/saved')
+def save_report(v: SavedReportIn, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    try:
+        row = report_saved.save(db, user, name=v.name, kind=v.kind, params=v.params, shared_roles=v.shared_roles)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return _saved_view(row)
+
+
+@router.post('/reports/saved/{report_id}/remove')
+def remove_saved_report(report_id: int, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    try:
+        report_saved.retire(db, user, report_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    db.commit()
+    return {'ok': True}
+
+
+@router.post('/reports/schedules')
+def schedule_report(v: ReportScheduleIn, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    try:
+        row = report_saved.schedule(db, user, report_id=v.saved_report_id, cadence=v.cadence, recipient_ids=v.recipient_ids)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return {'id': row.id, 'cadence': row.cadence, 'recipient_ids': row.recipient_ids}
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):

@@ -1396,6 +1396,31 @@ class NotificationRead(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class FinanceSavedReport(Base):
+    """v96: a report a person saved (kind, filters). A preference, not a business record: the owner may change it."""
+    __tablename__ = 'finance_saved_reports'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    shared_roles: Mapped[list] = mapped_column(JSON, default=list)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceReportSchedule(Base):
+    """v96: a saved report delivered as an in-app notice with a sign-in link (never figures). Preference-like."""
+    __tablename__ = 'finance_report_schedules'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    saved_report_id: Mapped[int] = mapped_column(ForeignKey('finance_saved_reports.id'), index=True)
+    cadence: Mapped[str] = mapped_column(String(10))
+    recipient_ids: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_sent_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class NotificationPreference(Base):
     """One person's quiet hours (IST, whole hours). Defaults: 9 pm to 7 am."""
     __tablename__ = 'notification_preferences'

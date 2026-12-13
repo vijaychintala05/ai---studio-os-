@@ -248,6 +248,11 @@
   "POST /api/books/tax/preview",
   "POST /api/books/tax/settings",
   "GET /api/books/reports/run",
+  "GET /api/books/reports/run.pdf",
+  "GET /api/books/reports/saved",
+  "POST /api/books/reports/saved",
+  "POST /api/books/reports/saved/{report_id}/remove",
+  "POST /api/books/reports/schedules",
   "GET /api/books/reports/pnl",
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
@@ -596,7 +601,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 530,
+ "route_count": 535,
  "routes": [
   {
    "dependencies": [],
@@ -1986,11 +1991,76 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'accounts')]"
    ],
+   "handler": "report_run_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/run.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
    "handler": "report_sales_by_client",
    "methods": [
     "GET"
    ],
    "path": "/api/books/reports/sales-by-client",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "saved_reports",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/saved",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "save_report",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/saved",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "remove_saved_report",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/saved/{report_id}/remove",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "schedule_report",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/schedules",
    "status_code": null
   },
   {

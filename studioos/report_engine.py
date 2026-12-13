@@ -97,6 +97,13 @@ def _one(db, kind, entity_id, a, b, project_id):
 
 KINDS = {'pnl': 'Profit and loss', 'balance_sheet': 'Balance sheet', 'cash_flow': 'Cash flow',
          'trial_balance': 'Trial balance', 'moved_entries': 'Moved entries'}
+MORE_KINDS = {'day_book': 'Day book', 'journal_report': 'Journal report', 'general_ledger': 'Detailed general ledger',
+              'account_type_summary': 'Account type summary', 'business_ratios': 'Business performance ratios',
+              'expenses_by_category': 'Expenses by category', 'expenses_by_employee': 'Expenses by employee',
+              'expenses_by_project': 'Expenses by project', 'expenses_by_client': 'Expenses by client',
+              'billable_expenses': 'Billable expenses', 'expense_details': 'Expense details',
+              'bank_status': 'Bank reconciliation status', 'unmatched_by_age': 'Unmatched bank lines by age'}
+ALL_KINDS = {**KINDS, **MORE_KINDS}
 PROJECT_KINDS = {'pnl', 'cash_flow'}
 
 
@@ -124,8 +131,8 @@ def compare_periods(params: dict, a: str | None, b: str | None) -> list[tuple[st
 
 def run_report(db: Session, kind: str, params: dict, user=None) -> dict:
     """One dict for the screen, CSV, PDF and chat. Raises ValueError with plain wording on a bad request."""
-    if kind not in KINDS:
-        raise ValueError('Unknown report. Choose one of: ' + ', '.join(KINDS))
+    if kind not in ALL_KINDS:
+        raise ValueError('Unknown report. Choose one of: ' + ', '.join(ALL_KINDS))
     entity_id = params.get('entity_id')
     if type(entity_id) is not int:
         raise ValueError('Choose a company.')
@@ -137,10 +144,12 @@ def run_report(db: Session, kind: str, params: dict, user=None) -> dict:
             from .access import require_project_access
             require_project_access(db, user, project_id)
     a, b = resolve_period(params)
+    if kind in MORE_KINDS:
+        return _more(db, kind, entity_id, a, b, params, user)
     data = _one(db, kind, entity_id, a, b, project_id)
     result = dict(data)
     filters = {'entity_id': entity_id, 'project_id': project_id, 'date_from': a, 'date_to': b}
-    result['report'] = {'kind': kind, 'title': KINDS[kind], 'filters': filters}
+    result['report'] = {'kind': kind, 'title': ALL_KINDS[kind], 'filters': filters}
     result['drill'] = {'ledger_filters': filters}  # a click on an amount opens the account ledger with these same filters
     cmp_ = compare_periods(params, a, b) if kind != 'balance_sheet' else []
     if kind == 'balance_sheet' and params.get('compare'):
@@ -148,3 +157,44 @@ def run_report(db: Session, kind: str, params: dict, user=None) -> dict:
     if cmp_:
         result['compare'] = [{'date_from': s, 'date_to': e, 'data': _one(db, kind, entity_id, s, e, project_id)} for s, e in cmp_]
     return result
+
+
+def _more(db, kind, entity_id, a, b, params, user):
+    from . import report_more as rm
+    from .access import visible_project_ids
+    from .db import AccountingEntity
+    if not db.get(AccountingEntity, entity_id):
+        raise ValueError('Company not found.')
+    projects = visible_project_ids(db, user) if user is not None else None
+    banks = None
+    if user is not None:
+        from .bank_periods import visible_bank_ids
+        banks = visible_bank_ids(db, user)
+    pid = params.get('project_id')
+    if pid is not None:
+        if projects is not None and pid not in projects:
+            raise ValueError('You do not have access to that project.')
+        projects = {pid}
+    kw = {'date_from': a, 'date_to': b, 'project_ids': projects}
+    if kind == 'day_book':
+        data = rm.day_book(db, entity_id, **kw)
+    elif kind == 'journal_report':
+        data = rm.journal_report(db, entity_id, **kw)
+    elif kind == 'general_ledger':
+        data = rm.general_ledger(db, entity_id, account_id=params.get('account_id'), **kw)
+    elif kind == 'account_type_summary':
+        data = rm.account_type_summary(db, entity_id, **kw)
+    elif kind == 'business_ratios':
+        data = rm.business_ratios(db, entity_id, **kw)
+    elif kind.startswith('expenses_by_'):
+        data = rm.expense_summary(db, entity_id, group_by=kind[len('expenses_by_'):], **kw)
+    elif kind == 'billable_expenses':
+        data = rm.billable_expenses(db, entity_id, **kw)
+    elif kind == 'expense_details':
+        data = rm.expense_details(db, entity_id, **kw)
+    elif kind == 'bank_status':
+        data = rm.bank_status(db, entity_id, visible_banks=banks)
+    else:
+        data = rm.unmatched_by_age(db, entity_id, as_of=b or date.today().isoformat(), visible_banks=banks)
+    filters = {'entity_id': entity_id, 'project_id': pid, 'date_from': a, 'date_to': b}
+    return {**data, 'report': {'kind': kind, 'title': ALL_KINDS[kind], 'filters': filters}, 'drill': {'ledger_filters': filters}}
