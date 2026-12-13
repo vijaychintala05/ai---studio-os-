@@ -77,6 +77,9 @@
   "GET /api/finance-ledger/staff-payments/{entity_id}",
   "POST /api/finance-ledger/legacy-expenses/{entity_id}/preview",
   "GET /api/finance-ledger/general-ledger/{entity_id}/{account_id}",
+  "GET /api/finance-ledger/account/{entity_id}/{account_id}",
+  "GET /api/finance-ledger/watchlist",
+  "PUT /api/finance-ledger/account/{entity_id}/{account_id}/watch",
   "GET /api/finance-ledger/integrity/{entity_id}",
   "GET /api/finance-ledger/trial-balance/{entity_id}",
   "GET /api/finance-ledger/bills/{bill_id}",
@@ -564,7 +567,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 498,
+ "route_count": 501,
  "routes": [
   {
    "dependencies": [],
@@ -2157,6 +2160,30 @@
     "_db",
     "current_user"
    ],
+   "handler": "account_details_report",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/account/{entity_id}/{account_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "watch_account",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/finance-ledger/account/{entity_id}/{account_id}/watch",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
    "handler": "supplier_advances",
    "methods": [
     "GET"
@@ -2509,6 +2536,18 @@
     "GET"
    ],
    "path": "/api/finance-ledger/trial-balance/{entity_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "account_watchlist",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/watchlist",
    "status_code": null
   },
   {

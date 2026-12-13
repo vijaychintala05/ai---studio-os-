@@ -142,6 +142,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen
     (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen
     (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
+    (r'^(GET /api/finance-ledger/account/\{entity_id\}/\{account_id\}|GET /api/finance-ledger/watchlist|PUT /api/finance-ledger/account/\{entity_id\}/\{account_id\}/watch)$', LINK, 'books'),   # the account page and Home watch list on the Books screen (chat reads: plan step 12)
     (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|staff-payments|supplier-payments|text-entries)(/.*)?$', LINK, 'ledger'),
     (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),
     (r'^(GET /api/costs|(GET|POST) /api/payments)$', READY, 'costs_and_payments'),

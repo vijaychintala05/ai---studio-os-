@@ -1995,6 +1995,17 @@ class FinanceChartSettings(Base):
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class FinanceAccountWatch(Base):
+    """v91: an account a person keeps an eye on from Home. A personal preference, not a business record, so a person may
+    add and remove their own rows without a ticket (at most 10 each)."""
+    __tablename__ = 'finance_account_watches'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'))
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('user_id', 'account_id', name='ux_account_watch_user_account'),)
+
 class FinanceDefaultAccount(Base):
     """v91: the account a company uses for a purpose (see chart_rules.ACCOUNT_PURPOSES). Append-only; the newest row
     for (company, purpose) wins and only applies to postings made after it was approved."""

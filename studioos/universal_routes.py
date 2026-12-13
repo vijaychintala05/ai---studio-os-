@@ -583,6 +583,32 @@ def general_ledger_report(entity_id:int,account_id:int,start_date:str|None=None,
     try:return general_ledger(db,entity_id,account_id,start_date,end_date)
     except ValueError as ex:raise HTTPException(422,str(ex))
 
+@finance.get('/account/{entity_id}/{account_id}')
+def account_details_report(entity_id:int,account_id:int,start_date:str|None=None,end_date:str|None=None,offset:int=0,limit:int=100,
+                           user:User=Depends(current_user),db:Session=Depends(_db)):
+    """The account page: profile, where used, history and files; balances and entries only for people who may see amounts."""
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import account_details
+    from .roles import AMOUNT_ROLES
+    try:return account_details(db,entity_id,account_id,start_date,end_date,offset,limit,user=user,amounts=user.role in AMOUNT_ROLES)
+    except ValueError as ex:raise HTTPException(422,str(ex))
+
+@finance.get('/watchlist')
+def account_watchlist(user:User=Depends(current_user),db:Session=Depends(_db)):
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import watchlist
+    from .roles import AMOUNT_ROLES
+    return {'accounts':watchlist(db,user,amounts=user.role in AMOUNT_ROLES)}
+
+@finance.put('/account/{entity_id}/{account_id}/watch')
+def watch_account(entity_id:int,account_id:int,on:bool=True,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """A personal choice, not a business record: no ticket. Removing is the same call with on=false."""
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import watch
+    try:
+        out=watch(db,user,entity_id,account_id,on);db.commit();return out
+    except ValueError as ex:raise HTTPException(422,str(ex))
+
 @finance.get('/integrity/{entity_id}')
 def financial_integrity_report(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')

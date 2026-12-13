@@ -33,6 +33,11 @@ ACCOUNT_TYPES = {
     'cost_of_goods_sold': ('expense', 'expense', 'Cost of Goods Sold', 'DIRECT_COSTS'),
     'expense': ('expense', 'expense', 'Expense', 'INDIRECT_EXPENSES'),
     'other_expense': ('expense', 'expense', 'Other Expense', 'INDIRECT_EXPENSES'),
+    'other_asset': ('asset', 'asset', 'Other Asset', 'ASSETS'),
+    'payment_clearing': ('asset', 'asset', 'Payment Clearing', 'CURRENT_ASSETS'),
+    'other_liability': ('liability', 'liability', 'Other Liability', 'LIABILITIES'),
+    'deferred_tax_asset': ('asset', 'asset', 'Deferred Tax Asset', 'ASSETS'),
+    'deferred_tax_liability': ('liability', 'liability', 'Deferred Tax Liability', 'LIABILITIES'),
 }
 
 # What each purpose is for. One list: the chart rules, the defaults screen, the chat and the ontology all read it.
@@ -132,3 +137,18 @@ def next_profile(prev: GLAccountProfile | None, *, account_id: int, ticket_id: i
         raise ValueError(f'Unknown profile field(s): {sorted(unknown)}')
     base.update(changes)
     return GLAccountProfile(account_id=account_id, ticket_id=ticket_id, **base)
+
+
+def default_account(db: Session, entity_id: int, purpose: str) -> int | None:
+    """The account a company uses for ``purpose``: the newest approved default, else the account that holds that purpose
+    as its system key. Applies to postings made from now on only (plan 5.L)."""
+    from .db import FinanceDefaultAccount
+    if purpose not in ACCOUNT_PURPOSES:
+        raise ValueError(f'Unknown purpose: {purpose}')
+    row = db.scalar(select(FinanceDefaultAccount).where(FinanceDefaultAccount.entity_id == entity_id, FinanceDefaultAccount.purpose == purpose)
+                    .order_by(FinanceDefaultAccount.id.desc()).limit(1))
+    if row is not None:
+        return row.account_id
+    newest = (select(func.max(GLAccountProfile.id)).where(GLAccountProfile.account_id == GLAccount.id).correlate(GLAccount).scalar_subquery())
+    return db.scalar(select(GLAccount.id).join(GLAccountProfile, GLAccountProfile.id == newest)
+                     .where(GLAccount.entity_id == entity_id, GLAccountProfile.system_key == purpose).order_by(GLAccount.id).limit(1))

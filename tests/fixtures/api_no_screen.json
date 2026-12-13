@@ -13,6 +13,8 @@
   "POST /api/payments": "Retired old money tracker: new payments are recorded in Books.",
   "POST /api/payments/{payment_id}/approve": "Retired old money tracker: payments are approved through Books change requests.",
   "POST /api/payments/{payment_id}/reject": "Retired old money tracker: payments are reviewed through Books change requests.",
-  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books."
+  "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books.",
+  "GET /api/finance-ledger/watchlist": "The Home watch list card and the account page star get their screen in plan step 11; remove this line then.",
+  "PUT /api/finance-ledger/account/{entity_id}/{account_id}/watch": "The Home watch list card and the account page star get their screen in plan step 11; remove this line then."
  }
 }

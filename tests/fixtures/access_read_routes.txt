@@ -76,6 +76,7 @@
 /api/finance-ledger/entities
 /api/finance-ledger/entry-form/{entity_id}
 /api/finance-ledger/general-ledger/{entity_id}/{account_id}
+/api/finance-ledger/account/{entity_id}/{account_id}
 /api/finance-ledger/integrity/{entity_id}
 /api/finance-ledger/inventory/po/{po_id}
 /api/finance-ledger/journals/{entity_id}
@@ -275,3 +276,4 @@
 /api/notifications/calendar
 /cal/{token}.ics
 /health/ready
+/api/finance-ledger/watchlist
