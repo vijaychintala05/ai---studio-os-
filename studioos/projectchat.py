@@ -54,9 +54,12 @@ def read_chat(project_id: int, after: int = 0, user: User = Depends(current_user
     stmt = select(ProjectChatMessage).where(ProjectChatMessage.project_id == project_id)
     if after:
         rows = db.scalars(stmt.where(ProjectChatMessage.id > after).order_by(ProjectChatMessage.id).limit(PAGE)).all()
+        older = False
     else:
-        rows = list(reversed(db.scalars(stmt.order_by(ProjectChatMessage.id.desc()).limit(PAGE)).all()))
-    return {'project_id': project_id, 'messages': [_out(m) for m in rows]}
+        newest = db.scalars(stmt.order_by(ProjectChatMessage.id.desc()).limit(PAGE + 1)).all()
+        older = len(newest) > PAGE                     # the screen says only the latest messages are shown
+        rows = list(reversed(newest[:PAGE]))
+    return {'project_id': project_id, 'messages': [_out(m) for m in rows], 'older': older}
 
 
 @router.post('/{project_id}/chat')

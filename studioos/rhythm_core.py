@@ -22,6 +22,12 @@ def _date(value):
         return None
 
 
+def day_text(value):
+    """2026-12-15 -> 15 Dec 2026, so a reason a person reads does not carry a machine date."""
+    day = value if isinstance(value, dt.date) else _date(str(value)[:10] if value else None)
+    return f'{day.day} {day.strftime("%b %Y")}' if day else str(value or '')
+
+
 def open_blockers(task_id, links, status_of):
     """Open hard predecessors of a task. links: [{'predecessor_id','successor_id','kind'}]."""
     return sorted(l['predecessor_id'] for l in links
@@ -68,7 +74,7 @@ def project_health(tasks, links, today):
     if overdue:
         t = overdue[0]
         return {'status': 'delayed', 'overdue': len(overdue), 'open': len(open_tasks),
-                'blocking': {'task_id': t['id'], 'title': t['title'], 'reason': f"overdue since {t['due']}"}}
+                'blocking': {'task_id': t['id'], 'title': t['title'], 'reason': f"overdue since {day_text(t['due'])}"}}
     horizon = today + dt.timedelta(days=AT_RISK_DAYS)
     risky = []
     for t in open_tasks:
@@ -81,7 +87,7 @@ def project_health(tasks, links, today):
         due, tid, blocker = sorted(risky)[0]
         return {'status': 'at_risk', 'overdue': 0, 'open': len(open_tasks),
                 'blocking': {'task_id': tid, 'title': by_id[tid]['title'],
-                             'reason': f"due {due} but waiting for #{blocker} {by_id.get(blocker, {}).get('title', '')}".strip()}}
+                             'reason': f"due {day_text(due)} but waiting for #{blocker} {by_id.get(blocker, {}).get('title', '')}".strip()}}
     return {'status': 'on_track', 'overdue': 0, 'open': len(open_tasks), 'blocking': None}
 
 
