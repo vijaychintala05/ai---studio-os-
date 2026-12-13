@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 87
+LATEST_VERSION = 88
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -560,6 +560,16 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 87, 'Books: stop rules and templates, refunds, apply credit notes, undo applied supplier credits', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=87)"))
+        # v88: decimal quantities on quotes and invoices (quantity_milli, thousandths), CGST/SGST split on credit notes
+        # (sgst_account_id), and two new tables made by create_all: sales_invoice_write_offs (bad debts) and
+        # finance_account_budget_clears (removing a monthly budget). Additive only: nullable columns, no data touched.
+        add_column('sales_quote_lines', 'quantity_milli', 'BIGINT CONSTRAINT ck_quote_line_qty_milli CHECK (quantity_milli > 0)')
+        add_column('sales_invoice_lines', 'quantity_milli', 'BIGINT CONSTRAINT ck_inv_line_qty_milli CHECK (quantity_milli > 0)')
+        add_column('sales_credit_notes', 'sgst_account_id', 'INTEGER REFERENCES gl_accounts(id)')
+        add_column('finance_vendor_credits', 'sgst_account_id', 'INTEGER REFERENCES gl_accounts(id)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 88, 'Books: decimal quantities, CGST and SGST on credit notes, bad debt write-offs, removing a budget', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=88)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

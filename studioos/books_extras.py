@@ -7,6 +7,11 @@
 - apply a client credit note not tied to an invoice to one of that client's invoices later (sales_apply_credit_note),
   and undo that.
 
+v88 adds two more:
+
+- write off what a client still owes on an invoice as a bad debt (sales_write_off), and undo it;
+- remove a monthly account budget (finance_clear_account_budget).
+
 Undoing a supplier credit applied to a bill reuses finance_reverse_direct_bill_allocation (direct_bills.py), which
 now also undoes a credit applied without a journal by writing a FinanceAllocationUndo row.
 
@@ -18,11 +23,11 @@ from __future__ import annotations
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from .db import (AccountingEntity, FinanceAllocationUndo, FinanceBankRule, FinanceBankRuleStop,
+from .db import (AccountingEntity, FinanceAccountBudget, FinanceAccountBudgetClear, FinanceAllocationUndo, FinanceBankRule, FinanceBankRuleStop,
                  FinanceDirectBillAllocation, FinanceRecurringEntry, FinanceRecurringEntryStop, FinanceReversal,
                  FinanceSupplierAdvance, FinanceSupplierCashAdvance, FinanceSupplierRefund, FinanceVendorCredit,
                  GLAccount, GLJournal, GLLine, SalesAdvance, SalesClientRefund, SalesCreditNote,
-                 SalesCreditNoteAllocation, SalesInvoice, add_audit)
+                 SalesCreditNoteAllocation, SalesInvoice, SalesInvoiceWriteOff, add_audit)
 from .number_input import whole_number
 
 BOOKS_EXTRA_TYPES = frozenset({
@@ -30,6 +35,7 @@ BOOKS_EXTRA_TYPES = frozenset({
     'sales_client_refund', 'sales_reverse_client_refund',
     'finance_supplier_refund', 'finance_reverse_supplier_refund',
     'sales_apply_credit_note', 'sales_reverse_credit_note_allocation',
+    'sales_write_off', 'sales_reverse_write_off', 'finance_clear_account_budget',
 })
 BOOKS_EXTRA_FIELDS = {
     'finance_stop_bank_rule': {'rule_id', 'reason'},
@@ -42,10 +48,15 @@ BOOKS_EXTRA_FIELDS = {
     'finance_reverse_supplier_refund': {'refund_id', 'reason'},
     'sales_apply_credit_note': {'credit_note_id', 'invoice_id', 'amount_paise', 'allocation_date', 'idempotency_key'},
     'sales_reverse_credit_note_allocation': {'allocation_id', 'reason'},
+    'sales_write_off': {'invoice_id', 'expense_account_id', 'amount_paise', 'write_off_date', 'reason',
+                        'idempotency_key'},
+    'sales_reverse_write_off': {'write_off_id', 'reason'},
+    'finance_clear_account_budget': {'entity_id', 'account_id', 'year_month', 'reason'},
 }
 
 CLIENT_REFUND_EVENT = 'SALES_CLIENT_REFUND_POSTED'
 SUPPLIER_REFUND_EVENT = 'SUPPLIER_REFUND_POSTED'
+WRITE_OFF_EVENT = 'SALES_BAD_DEBT_WRITTEN_OFF'
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -103,6 +114,25 @@ def supplier_refunded(db: Session, source_kind: str, source_id: int) -> int:
     return int(db.scalar(select(func.coalesce(func.sum(FinanceSupplierRefund.amount_paise), 0)).where(
         FinanceSupplierRefund.source_kind == source_kind, FinanceSupplierRefund.source_id == source_id,
         FinanceSupplierRefund.journal_id.is_not(None), unreversed(FinanceSupplierRefund.journal_id))) or 0)
+
+
+def live_write_off():
+    """A bad-debt write-off that still counts: posted and not undone."""
+    return and_(SalesInvoiceWriteOff.journal_id.is_not(None), unreversed(SalesInvoiceWriteOff.journal_id))
+
+
+def budget_cleared(db: Session, entity_id: int, account_id: int, year_month: str) -> bool:
+    """True when the latest event for this company, account and month is a removal, not a budget."""
+    last_budget = db.scalar(select(func.max(FinanceAccountBudget.id)).where(
+        FinanceAccountBudget.entity_id == entity_id, FinanceAccountBudget.account_id == account_id,
+        FinanceAccountBudget.year_month == year_month))
+    if last_budget is None:
+        return True
+    budget_at = db.get(FinanceAccountBudget, last_budget).created_at
+    clear_at = db.scalar(select(func.max(FinanceAccountBudgetClear.created_at)).where(
+        FinanceAccountBudgetClear.entity_id == entity_id, FinanceAccountBudgetClear.account_id == account_id,
+        FinanceAccountBudgetClear.year_month == year_month))
+    return clear_at is not None and clear_at >= budget_at
 
 
 def credit_note_applied(db: Session, credit_note_id: int) -> int:
@@ -361,6 +391,66 @@ def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         assert_dated_open(db, inv.entity_id, alloc.allocation_date, 'sales')
         return {'allocation_id': alloc.id, 'reason': reason}
 
+    if typ == 'sales_write_off':
+        from .sales_receipts import invoice_outstanding
+        inv = db.get(SalesInvoice, _int_id(d.get('invoice_id'), 'Choose an invoice to write off.'))
+        if not inv or not inv.journal_id:
+            raise ValueError('Posted invoice not found.')
+        _project_access(db, actor, inv.project_id)
+        owed = invoice_outstanding(db, inv.id)
+        if owed <= 0:
+            raise ValueError(f'Nothing is owed on invoice {inv.invoice_number}, so there is nothing to write off.')
+        amount = whole_number(d.get('amount_paise'), 'Amount to write off (paise)')
+        if amount <= 0:
+            raise ValueError('Amount to write off must be positive.')
+        if amount > owed:
+            raise ValueError(f'This is more than is still owed on invoice {inv.invoice_number} ({_rupees(owed)}).')
+        acc_id = d.get('expense_account_id')
+        acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
+        if (not acc or acc.entity_id != inv.entity_id or (acc.kind or '').lower() != 'expense' or not acc.active
+                or not acc.posting_allowed):
+            raise ValueError('Choose an active expense account in this company for the bad debt, such as Bad debts.')
+        day = _not_future(_day(d.get('write_off_date'), 'Write-off date'), 'Write-off date')
+        if day < inv.invoice_date:
+            raise ValueError(f"The write-off date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
+        assert_dated_open(db, inv.entity_id, day, 'sales')
+        return {'invoice_id': inv.id, 'expense_account_id': acc.id, 'amount_paise': amount, 'write_off_date': day,
+                'reason': _reason(d, 'writing off the debt'), 'idempotency_key': _idem(db, d, SalesInvoiceWriteOff),
+                'entity_id': inv.entity_id, 'client_id': inv.client_id, 'project_id': inv.project_id}
+
+    if typ == 'sales_reverse_write_off':
+        wid = d.get('write_off_id')
+        wo = db.get(SalesInvoiceWriteOff, wid) if type(wid) is int else None
+        if not wo or not wo.journal_id:
+            raise ValueError('Bad debt write-off not found.')
+        if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == wo.journal_id)):
+            raise ValueError('This write-off has already been undone.')
+        _project_access(db, actor, wo.project_id)
+        reason = _reason(d, 'undoing the write-off')
+        assert_dated_open(db, wo.entity_id, wo.write_off_date, 'sales')
+        return {'write_off_id': wo.id, 'reason': reason}
+
+    if typ == 'finance_clear_account_budget':
+        ent_id = d.get('entity_id')
+        if type(ent_id) is not int or not db.get(AccountingEntity, ent_id):
+            raise ValueError('Choose a valid company.')
+        acc_id = d.get('account_id')
+        acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
+        if not acc or acc.entity_id != ent_id:
+            raise ValueError('Choose an account in this company.')
+        ym = str(d.get('year_month') or '').strip()
+        try:
+            from datetime import date as _date
+            _date.fromisoformat(f'{ym}-01')
+            if len(ym) != 7:
+                raise ValueError
+        except ValueError:
+            raise ValueError('Month must be YYYY-MM.') from None
+        if budget_cleared(db, ent_id, acc.id, ym):
+            raise ValueError(f'{acc.name} has no budget for {ym} to remove.')
+        return {'entity_id': ent_id, 'account_id': acc.id, 'year_month': ym,
+                'reason': _reason(d, 'removing the budget', required=False)}
+
     raise ValueError(f'Unknown Books item type: {typ}')
 
 
@@ -406,6 +496,24 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
         return {'summary': f"Apply {_rupees(clean['amount_paise'])} of credit note {cn.note_number} to invoice "
                            f"{inv.invoice_number}. The client's total owed does not change; the invoice shows it as paid.",
                 'lines': []}
+    if typ == 'sales_write_off':
+        inv = db.get(SalesInvoice, clean['invoice_id'])
+        dr = db.get(GLAccount, clean['expense_account_id'])
+        cr = db.get(GLAccount, inv.ar_account_id)
+        return {'summary': f"Write off {_rupees(clean['amount_paise'])} owed on invoice {inv.invoice_number} as a bad "
+                           f"debt on {clean['write_off_date']} ({clean['reason']}). The client then owes that much less; "
+                           'the invoice stays on the record.',
+                'lines': [{'side': 'debit', 'account': dr.name, 'amount_paise': clean['amount_paise']},
+                          {'side': 'credit', 'account': cr.name, 'amount_paise': clean['amount_paise']}]}
+    if typ == 'sales_reverse_write_off':
+        wo = db.get(SalesInvoiceWriteOff, clean['write_off_id'])
+        inv = db.get(SalesInvoice, wo.invoice_id)
+        return {'summary': f'Undo the {_rupees(wo.amount_paise)} bad debt written off on invoice {inv.invoice_number} '
+                           f"({clean['reason']}). The client owes it again.", 'lines': []}
+    if typ == 'finance_clear_account_budget':
+        acc = db.get(GLAccount, clean['account_id'])
+        return {'summary': f"Remove the {clean['year_month']} budget for {acc.name}. Budget vs actual stops showing it; "
+                           'a new budget can be set for that month again later.', 'lines': []}
     alloc = db.get(SalesCreditNoteAllocation, clean['allocation_id'])
     cn = db.get(SalesCreditNote, alloc.credit_note_id)
     inv = db.get(SalesInvoice, alloc.invoice_id)
@@ -436,6 +544,12 @@ def _entity_of(db: Session, typ: str, d: dict) -> int | None:
         src = get(FinanceSupplierRefund, 'refund_id')
     elif typ == 'sales_apply_credit_note':
         src = get(SalesInvoice, 'invoice_id')
+    elif typ == 'sales_write_off':
+        src = get(SalesInvoice, 'invoice_id')
+    elif typ == 'sales_reverse_write_off':
+        src = get(SalesInvoiceWriteOff, 'write_off_id')
+    elif typ == 'finance_clear_account_budget':
+        return d.get('entity_id') if type(d.get('entity_id')) is int else None
     elif typ == 'sales_reverse_credit_note_allocation':
         alloc = get(SalesCreditNoteAllocation, 'allocation_id')
         src = db.get(SalesInvoice, alloc.invoice_id) if alloc else None
@@ -539,5 +653,47 @@ def apply(db: Session, item, actor) -> dict:
         add_audit(db, typ, 'sales_credit_note_allocation', clean['allocation_id'],
                   f"Undid an applied credit note ({clean['reason']})", actor=who)
         return {'record_type': typ, 'id': clean['allocation_id']}
+
+    if typ == 'sales_write_off':
+        row = SalesInvoiceWriteOff(entity_id=clean['entity_id'], invoice_id=clean['invoice_id'],
+                                   client_id=clean['client_id'], project_id=clean['project_id'],
+                                   expense_account_id=clean['expense_account_id'], amount_paise=clean['amount_paise'],
+                                   write_off_date=clean['write_off_date'], reason=clean['reason'],
+                                   idempotency_key=clean['idempotency_key'], ticket_id=item.ticket_id)
+        db.add(row)
+        db.flush()
+        inv = db.get(SalesInvoice, clean['invoice_id'])
+        j = GLJournal(entity_id=clean['entity_id'], source_event=WRITE_OFF_EVENT, event_key=f'sales_write_off:{row.id}',
+                      source_id=row.id, ticket_id=item.ticket_id, entry_date=clean['write_off_date'], status='posted')
+        db.add(j)
+        db.flush()
+        db.add_all([
+            GLLine(journal_id=j.id, account_id=clean['expense_account_id'], side='debit', amount_paise=row.amount_paise,
+                   project_id=row.project_id, party_id=row.client_id),
+            GLLine(journal_id=j.id, account_id=inv.ar_account_id, side='credit', amount_paise=row.amount_paise,
+                   project_id=row.project_id, party_id=row.client_id),
+        ])
+        row.journal_id = j.id
+        db.flush()
+        add_audit(db, typ, 'sales_invoice_write_off', row.id,
+                  f'Wrote off {_rupees(row.amount_paise)} on invoice {inv.invoice_number} as a bad debt (journal #{j.id})',
+                  actor=who)
+        return {'record_type': typ, 'id': row.id, 'journal_id': j.id}
+
+    if typ == 'sales_reverse_write_off':
+        wo = db.get(SalesInvoiceWriteOff, clean['write_off_id'])
+        rj = _reverse_posted(db, wo.journal_id, clean['reason'], item.ticket_id)
+        db.flush()
+        add_audit(db, typ, 'sales_invoice_write_off', wo.id, f'Undid a bad debt write-off (journal #{rj.id})', actor=who)
+        return {'record_type': typ, 'id': wo.id, 'journal_id': rj.id}
+
+    if typ == 'finance_clear_account_budget':
+        row = FinanceAccountBudgetClear(entity_id=clean['entity_id'], account_id=clean['account_id'],
+                                        year_month=clean['year_month'], reason=clean['reason'], ticket_id=item.ticket_id)
+        db.add(row)
+        db.flush()
+        add_audit(db, typ, 'account_budget', clean['account_id'],
+                  f"Removed the {clean['year_month']} budget", actor=who)
+        return {'record_type': typ, 'id': row.id}
 
     raise ValueError(f'Unknown Books item type: {typ}')

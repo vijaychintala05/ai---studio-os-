@@ -1656,6 +1656,9 @@ class SalesQuoteLine(Base):
     description: Mapped[str] = mapped_column(String(250))
     sac_hsn: Mapped[str] = mapped_column(String(20), default='')
     quantity: Mapped[int] = mapped_column(Integer, CheckConstraint('quantity > 0', name='ck_quote_line_qty'))
+    # v88: the quantity in thousandths, so 2.5 sqft is 2500. Empty on lines made before v88, which are whole numbers;
+    # quantity above stays filled (the whole part, at least 1) so older readers still see a number.
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_quote_line_qty_milli'), nullable=True)
     rate_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('rate_paise > 0', name='ck_quote_line_rate'))
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=1800)
     line_total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('line_total_paise > 0', name='ck_quote_line_tot'))
@@ -1708,6 +1711,8 @@ class SalesInvoiceLine(Base):
     description: Mapped[str] = mapped_column(String(250))
     sac_hsn: Mapped[str] = mapped_column(String(20), default='')
     quantity: Mapped[int] = mapped_column(Integer, CheckConstraint('quantity > 0', name='ck_inv_line_qty'))
+    # v88: the quantity in thousandths (2.5 sqft is 2500). Empty on lines made before v88, which are whole numbers.
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_inv_line_qty_milli'), nullable=True)
     rate_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('rate_paise > 0', name='ck_inv_line_rate'))
     taxable_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('taxable_paise > 0', name='ck_inv_line_taxable'))
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=1800)
@@ -1779,6 +1784,8 @@ class FinanceVendorCredit(Base):
     ap_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     expense_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     tax_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
+    # v88: when set, the tax is split in half: CGST to tax_account_id and SGST (the other half) to this account.
+    sgst_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
     taxable_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('taxable_paise > 0', name='ck_vc_taxable'))
     tax_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('total_paise > 0', name='ck_vc_total'))
@@ -1802,6 +1809,8 @@ class SalesCreditNote(Base):
     ar_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     income_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     tax_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
+    # v88: when set, the tax is split in half: CGST to tax_account_id and SGST (the other half) to this account.
+    sgst_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
     taxable_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('taxable_paise > 0', name='ck_scn_taxable'))
     tax_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('total_paise > 0', name='ck_scn_total'))
@@ -1940,6 +1949,40 @@ class FinanceAllocationUndo(Base):
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint('allocation_kind', 'allocation_id', name='ux_alloc_undo'),)
+
+
+# v88: writing off a bad debt and removing a monthly budget. Both are written only by an approved ticket and are
+# never edited or deleted: a write-off is undone by a reversing journal, and a removed budget can be set again.
+class SalesInvoiceWriteOff(Base):
+    """v88: Part or all of what a client still owes on an invoice, written off as a bad debt
+    (Dr bad debt expense, Cr Accounts Receivable)."""
+    __tablename__ = 'sales_invoice_write_offs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey('sales_invoices.id'), index=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey('parties.id'), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True)
+    expense_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    amount_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('amount_paise > 0', name='ck_write_off_amt'))
+    write_off_date: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(String(300))
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAccountBudgetClear(Base):
+    """v88: A monthly account budget that was removed. Append-only: the budget rows stay as they were; the latest
+    event for the company, account and month (a budget or a removal) decides what Budget vs actual shows."""
+    __tablename__ = 'finance_account_budget_clears'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), index=True)
+    year_month: Mapped[str] = mapped_column(String(7), index=True)
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 # v0.9.14: chart of accounts in groups, approved posting recipes and text entries.
 # Engine tables, created once: a new account, group or recipe is an approved ROW.
@@ -2094,6 +2137,7 @@ _TRACKED = frozenset({
     'finance_account_budgets',
     'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_client_refunds', 'finance_supplier_refunds',
     'sales_credit_note_allocations', 'finance_allocation_undos',
+    'sales_invoice_write_offs', 'finance_account_budget_clears',
     'field_rules',
     'custom_field_values',
     'record_attachments',

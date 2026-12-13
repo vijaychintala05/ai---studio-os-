@@ -36,7 +36,8 @@ MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_a
                     'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance','sales_reverse_advance_allocation','sales_reverse_advance',
                     'finance_vendor_credit','finance_reverse_vendor_credit','sales_credit_note','sales_reverse_credit_note',
                     'finance_tax_setting','finance_recurring_entry','finance_account_budget',
-                    'finance_stop_bank_rule','finance_stop_recurring_entry','sales_client_refund','sales_reverse_client_refund','finance_supplier_refund','finance_reverse_supplier_refund','sales_apply_credit_note','sales_reverse_credit_note_allocation')
+                    'finance_stop_bank_rule','finance_stop_recurring_entry','sales_client_refund','sales_reverse_client_refund','finance_supplier_refund','finance_reverse_supplier_refund','sales_apply_credit_note','sales_reverse_credit_note_allocation',
+                    'sales_write_off','sales_reverse_write_off','finance_clear_account_budget')
 
 def admin_2fa_required() -> bool:
     """STUDIOOS_REQUIRE_ADMIN_2FA=true makes two-factor login mandatory for Admin."""

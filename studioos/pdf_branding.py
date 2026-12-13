@@ -221,6 +221,16 @@ def invoice_payment_history(db: Session, invoice_id: int) -> dict:
                      'reference': note.note_number if note else f'Credit note #{c.credit_note_id}',
                      'method': 'Credit note applied', 'amount_paise': int(c.amount_paise), 'counts': True,
                      'reversed': credit_allocation_undone(db, 'credit_note', c.id)})
+    # v88: a bad debt written off. Undoing it is a reversing journal, so a reversed one stays on the list, marked.
+    from .db import SalesInvoiceWriteOff
+    offs = db.scalars(select(SalesInvoiceWriteOff).where(SalesInvoiceWriteOff.invoice_id == inv.id,
+                                                       SalesInvoiceWriteOff.journal_id.is_not(None))
+                      .order_by(SalesInvoiceWriteOff.id)).all()
+    off_gone = _reversed_journals(db, [w.journal_id for w in offs])
+    for w in offs:
+        rows.append({'kind': 'write_off', 'id': w.id, 'date': w.write_off_date, 'reference': w.reason,
+                     'method': 'Bad debt written off', 'account': accounts.get(w.expense_account_id, ''),
+                     'amount_paise': int(w.amount_paise), 'counts': True, 'reversed': w.journal_id in off_gone})
     rows.sort(key=lambda r: (r['date'] or '', r['kind'] != 'payment', r['id']))
     return _summary(rows, int(inv.total_paise), invoice_outstanding(db, inv.id))
 

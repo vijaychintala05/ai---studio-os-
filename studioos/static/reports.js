@@ -362,9 +362,11 @@ function rpBodyHtml() {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th class="num">Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
   }
   const rows = (d.rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.budget_paise))}</td><td class="num">${esc(bkRs(x.actual_paise))}</td>` +
-    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td></tr>`).join('');
+    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td>` +
+    // v88: take a month's budget off (Zoho lets you delete one); it only drafts an approval request.
+    `<td><button type="button" class="btn btn-secondary btn-sm" data-rp-clear-budget="${Number(x.account_id)}" data-rp-budget-month="${esc(d.year_month || '')}" data-rp-budget-name="${esc(x.name)}">Remove</button></td></tr>`).join('');
   return rows
-    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Variance</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Variance</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">No monthly account budgets set for this month.</p>';
 }
 
@@ -567,6 +569,20 @@ document.addEventListener('click', async e => {
     sb.clientId = Number(clientBtn.dataset.rpClient);
     sb.statement = null;
     switchView('receipts');
+    return;
+  }
+  const clearBudget = e.target.closest('[data-rp-clear-budget]');
+  if (clearBudget && state.rp.entityId) {
+    const name = clearBudget.dataset.rpBudgetName;
+    const month = clearBudget.dataset.rpBudgetMonth;
+    const reason = `Removed the ${month} budget for ${name} from the budget report`;
+    clearBudget.disabled = true;
+    try {
+      const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_clear_account_budget',
+        evidence: 'Budget removed from the budget report', data: {entity_id: Number(state.rp.entityId),
+          account_id: Number(clearBudget.dataset.rpClearBudget), year_month: month, reason}})});
+      notify(`Budget removal sent for approval (change request #${res.ticket_id}).`);
+    } catch (err) { notify(err.message, true); clearBudget.disabled = false; }
     return;
   }
   const presetBtn = e.target.closest('[data-rp-preset]');

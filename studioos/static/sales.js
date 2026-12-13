@@ -98,7 +98,7 @@ function salesStatementUrl(book, clientId) {
 // what the client owed at the end.
 function salesAccountHtml(book, account) {
   if (!account) return '';
-  const label = {invoice: 'Invoice', payment: 'Payment', retainer_applied: 'Retainer applied', credit_note: 'Credit note', refund: 'Refund paid'};
+  const label = {invoice: 'Invoice', payment: 'Payment', retainer_applied: 'Retainer applied', credit_note: 'Credit note', refund: 'Refund paid', write_off: 'Bad debt written off'};
   const money = paise => paise ? esc(salesMoney(paise)) : '';
   const start = book.stmtFrom ? `Opening balance on ${esc(book.stmtFrom)}` : 'Opening balance';
   const end = book.stmtTo ? `Closing balance on ${esc(book.stmtTo)}` : 'Closing balance';
@@ -390,7 +390,7 @@ function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
     ${salesInput('description', 'Description', line.description, 'text', ' required maxlength="250"')}
     <label class="field"><span>SAC or HSN</span><input class="form-input" name="sac_hsn" list="sales-sac" maxlength="20" placeholder="Choose or type SAC/HSN" value="${esc(line.sac_hsn || '')}"></label>
     ${incomeSelect}
-    ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="1" step="1"')}
+    ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="0.001" step="0.001"')}
     ${salesAmount('rate', 'Rate (₹)', line.rate_paise ? (line.rate_paise / 100).toFixed(2) : '')}
     ${salesInput('discount_pct', 'Discount (%)', line.discount_pct || '', 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
     ${salesGstSelect(line.tax_rate_bps ?? 1800)}
@@ -536,8 +536,11 @@ function salesForm(book) {
       project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number || nextNums.credit_note || '', 'text', ' required maxlength="80"') +
       salesInput('date', 'Credit note date', saved.date || today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +
       salesAmount('tax', 'GST amount (₹)', saved.tax || '', false) +
-      salesSelect('tax_account_id', 'GST account (if GST applies)',
+      salesSelect('tax_account_id', vendor ? 'GST account, or CGST when split (if GST applies)' :
+        'GST account, or CGST when split (if GST applies; against an invoice, leave empty to use its accounts)',
         salesOption('', taxAccounts.length ? 'Choose a GST account' : 'No GST accounts set up for this company', null) + salesOptions(taxAccounts), false) +
+      salesSelect('sgst_account_id', 'SGST account (optional: splits the GST half and half into CGST and SGST)',
+        salesOption('', 'No split: all GST to one account', null) + salesOptions(taxAccounts), false) +
       (vendor ? '' : salesSelect('income_account_id', 'Income account',
         salesOption('', company.income_accounts.length ? 'Choose an income account' : 'No income accounts set up', null) + salesOptions(company.income_accounts, company.accounts.income))) +
       salesInput('reason', 'Reason', saved.reason || '', 'text', ' required minlength="3" maxlength="300"');
@@ -552,10 +555,24 @@ function salesForm(book) {
     `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, 'money-inline-panel');
 }
 
+// A quantity may have up to three decimals (2.5 sqft). It is worked in thousandths, as the server does, so the
+// totals here match the approved invoice to the paisa. Returns NaN for anything else.
+function salesQtyMilli(raw) {
+  const text = String(raw ?? '').trim();
+  const match = /^(\d+)(?:\.(\d{1,3}))?$/.exec(text);
+  if (!match) return NaN;
+  const milli = Number(match[1]) * 1000 + Number((match[2] || '').padEnd(3, '0') || 0);
+  return Number.isSafeInteger(milli) && milli > 0 && milli < 1e12 ? milli : NaN;
+}
+
+function salesLineBase(milli, ratePaise) {
+  return (BigInt(milli) * BigInt(ratePaise) + 500n) / 1000n;
+}
+
 function salesDocumentTotals(lines, supplyType = '') {
   let subtotal = 0n, tax = 0n, cgst = 0n;
   for (const line of lines) {
-    const base = BigInt(line.quantity) * BigInt(line.rate_paise);
+    const base = salesLineBase(salesQtyMilli(line.quantity), line.rate_paise);
     const lineTax = (base * BigInt(line.tax_rate_bps) + 5000n) / 10000n;
     subtotal += base;
     tax += lineTax;
@@ -580,12 +597,14 @@ function salesEffectiveRate(ratePaise, discRaw) {
 function salesReadLines(form) {
   return [...form.querySelectorAll('[data-sales-line]')].map(row => {
     const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
-    const quantity = Number(value('quantity'));
+    const milli = salesQtyMilli(value('quantity'));
+    const quantity = milli / 1000;
     const rawRate = rupeesToPaise(value('rate'));
     const rate = Number.isSafeInteger(rawRate) ? salesEffectiveRate(rawRate, value('discount_pct')) : NaN;
     const gst = Math.round(Number(value('gst')) * 100);
-    if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isSafeInteger(rate) || rate < 1 ||
-        !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity, rate, discount, and GST on each item.');
+    if (!Number.isSafeInteger(milli) || !Number.isSafeInteger(rate) || rate < 1 ||
+        !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity (up to three decimals, such as 2.5), rate, discount, and GST on each item.');
+    if (salesLineBase(milli, rate) < 1n) throw new Error('A quantity times its rate comes to less than one paisa. Check the quantity and rate.');
     const incomeId = Number(value('line_income_account_id')) || null;
     const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
     if (incomeId) line.income_account_id = incomeId;
@@ -616,12 +635,12 @@ function salesPreview(form, book) {
     form.querySelectorAll('[data-sales-line]').forEach(row => {
       const out = row.querySelector('[data-sales-line-total]');
       if (!out) return;
-      const qty = Number(row.querySelector('[name="quantity"]')?.value);
+      const qty = salesQtyMilli(row.querySelector('[name="quantity"]')?.value);
       const rawRate = rupeesToPaise(row.querySelector('[name="rate"]')?.value);
       const rate = Number.isSafeInteger(rawRate) ? salesEffectiveRate(rawRate, row.querySelector('[name="discount_pct"]')?.value) : NaN;
       const gst = Math.round(Number(row.querySelector('[name="gst"]')?.value) * 100);
-      if (Number.isSafeInteger(qty) && qty >= 1 && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
-        const sub = BigInt(qty) * BigInt(rate);
+      if (Number.isSafeInteger(qty) && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
+        const sub = salesLineBase(qty, rate);
         const tax = (sub * BigInt(gst) + 5000n) / 10000n;
         out.textContent = `Line total: ${salesMoney(Number(sub + tax))}`;
       } else {
@@ -699,6 +718,7 @@ function syncSalesProject(form, book) {
   };
   refreshSelect(form.elements.deposit_account_id, company.deposit_accounts, 'Choose a bank or cash account');
   refreshSelect(form.elements.tax_account_id, book.form.vendor ? company.input_tax_accounts : company.output_tax_accounts, 'Choose a GST account');
+  refreshSelect(form.elements.sgst_account_id, book.form.vendor ? company.input_tax_accounts : company.output_tax_accounts, 'No split: all GST to one account');
   refreshSelect(form.elements.income_account_id, company.income_accounts, 'Choose an income account', company.accounts.income);
   if (form.dataset.salesForm === 'invoice') {
     form.querySelectorAll('[name="line_income_account_id"]').forEach(sel => {
@@ -802,7 +822,10 @@ function salesDraft(form, book) {
   if (type === 'credit') {
     const tax = salesReadAmount(data, 'tax', true);
     const common = {entity_id: company.id, project_id: id('project_id'), note_number: value('number'), note_date: date,
-      taxable_paise: amount, tax_paise: tax, tax_account_id: tax ? salesNeedAccount(id('tax_account_id'), 'GST') : null,
+      taxable_paise: amount, tax_paise: tax,
+      // Against an invoice the GST account may be left empty: the server uses the invoice's CGST and SGST (or IGST).
+      tax_account_id: tax ? (id('tax_account_id') || (!book.form.vendor && id('invoice_id') ? null : salesNeedAccount(id('tax_account_id'), 'GST'))) : null,
+      sgst_account_id: tax ? id('sgst_account_id') : null,
       reason: value('reason'), request_key: key};
     return book.form.vendor ? ['vendor-credits', {...common, supplier_id: id('party_id'),
       ap_account_id: payable(id('party_id')),

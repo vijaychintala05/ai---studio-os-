@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .number_input import whole_number
+from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, ClosedAccountingPeriod, FinanceReversal, GLAccount, GLJournal, GLLine,
                  SalesInvoice, SalesInvoiceLine, SalesQuote, SalesQuoteAcceptance, add_audit)
@@ -140,14 +141,16 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             desc = str(ln.get('description') or '').strip()
             if not desc:
                 raise ValueError(f'Line {idx}: description is required.')
-            qty = whole_number(ln.get('quantity'), f'Line {idx}: quantity')
+            milli = parse_quantity(ln.get('quantity'), f'Line {idx}: quantity')
             rate = whole_number(ln.get('rate_paise'), f'Line {idx}: rate (paise)')
             bps = whole_number(ln.get('tax_rate_bps'), f'Line {idx}: tax rate (basis points)')
-            if qty <= 0 or rate <= 0:
+            if rate <= 0:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             if not (0 <= bps <= 2800):
                 raise ValueError(f'Line {idx}: tax rate must be between 0% and 28%.')
-            taxable = qty * rate
+            taxable = line_amount(milli, rate)
+            if taxable <= 0:
+                raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
             tax_amt = (taxable * bps + 5000) // 10000
             if supply_type == 'intra':
                 cgst = tax_amt // 2
@@ -164,7 +167,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 'income_account_id': inc_acc.id,
                 'description': desc[:250],
                 'sac_hsn': str(ln.get('sac_hsn') or '').strip()[:20],
-                'quantity': qty,
+                'quantity': whole_part(milli),
+                'quantity_milli': milli,
                 'rate_paise': rate,
                 'taxable_paise': taxable,
                 'tax_rate_bps': bps,
@@ -212,7 +216,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('This sales invoice has already been reversed.')
         from .sales_receipts import invoice_outstanding
         if invoice_outstanding(db, inv.id) < inv.total_paise:
-            raise ValueError('First reverse every receipt, applied advance and credit note on this invoice (Reverse buttons in its details), then reverse the invoice.')
+            raise ValueError('First reverse every receipt, applied advance, credit note and bad debt write-off on this invoice (Reverse buttons in its details), then reverse the invoice.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')

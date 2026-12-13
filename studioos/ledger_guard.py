@@ -72,7 +72,7 @@ APPEND_ONLY_TABLES = ('gl_account_profiles', 'finance_standard_installs', 'gl_po
                       'sales_quotes', 'sales_quote_lines', 'sales_quote_acceptances', 'sales_invoice_lines',
                       'finance_tax_settings', 'finance_recurring_entries', 'finance_account_budgets',
                       'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_credit_note_allocations',
-                      'finance_allocation_undos')
+                      'finance_allocation_undos', 'finance_account_budget_clears')
 # Rows that may receive their journal id once, then never change or disappear.
 POSTED_ONCE_TABLES = ('finance_text_entries', 'finance_supplier_cash_payments',
                       'finance_supplier_cash_advances', 'finance_cash_advance_allocations',
@@ -80,4 +80,4 @@ POSTED_ONCE_TABLES = ('finance_text_entries', 'finance_supplier_cash_payments',
                       'finance_transfers', 'finance_manual_journals', 'sales_invoices',
                       'sales_receipts', 'sales_advances', 'sales_advance_allocations',
                       'finance_vendor_credits', 'sales_credit_notes',
-                      'sales_client_refunds', 'finance_supplier_refunds')
+                      'sales_client_refunds', 'finance_supplier_refunds', 'sales_invoice_write_offs')

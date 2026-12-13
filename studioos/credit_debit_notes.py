@@ -20,11 +20,11 @@ NOTE_TYPES = frozenset({
 })
 NOTE_FIELDS = {
     'finance_vendor_credit': {'entity_id', 'supplier_id', 'bill_id', 'project_id', 'note_number', 'note_date',
-                              'ap_account_id', 'expense_account_id', 'tax_account_id',
+                              'ap_account_id', 'expense_account_id', 'tax_account_id', 'sgst_account_id',
                               'taxable_paise', 'tax_paise', 'reason'},
     'finance_reverse_vendor_credit': {'vendor_credit_id', 'reason'},
     'sales_credit_note': {'entity_id', 'client_id', 'invoice_id', 'project_id', 'note_number', 'note_date',
-                          'ar_account_id', 'income_account_id', 'tax_account_id',
+                          'ar_account_id', 'income_account_id', 'tax_account_id', 'sgst_account_id',
                           'taxable_paise', 'tax_paise', 'reason'},
     'sales_reverse_credit_note': {'credit_note_id', 'reason'},
 }
@@ -40,6 +40,65 @@ def _acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
     if not a or a.entity_id != ent_id or not a.active or not a.posting_allowed:
         raise ValueError(f'Choose an active posting account for {label}.')
     return a
+
+
+def _sgst_acc(db: Session, ent_id: int, d: dict, tax: int, tax_acc_id: int | None, label: str) -> int | None:
+    """v88: the account for the SGST half when the note's GST is split into CGST and SGST, or None for one account."""
+    if tax <= 0 or d.get('sgst_account_id') in (None, ''):
+        return None
+    acc = _acc(db, ent_id, d.get('sgst_account_id'), label)
+    if acc.id == tax_acc_id:
+        raise ValueError('Choose different accounts for CGST and SGST, or leave the SGST account empty to post the '
+                         'GST to one account.')
+    return acc.id
+
+
+def invoice_gst_accounts(db: Session, inv: SalesInvoice) -> tuple[int | None, int | None, int | None]:
+    """(CGST, SGST, IGST) accounts an approved invoice charged its GST to, read from its journal. An account that
+    can't be told apart is None, and the credit note then asks for the GST account."""
+    from .db import SalesInvoiceLine
+    from .tax_engine import _gst_bucket
+    if not inv.journal_id:
+        return None, None, None
+    skip = {inv.ar_account_id} | set(db.scalars(
+        select(SalesInvoiceLine.income_account_id).where(SalesInvoiceLine.invoice_id == inv.id)).all())
+    credited = {}
+    for acc_id, amt in db.execute(select(GLLine.account_id, GLLine.amount_paise).where(
+            GLLine.journal_id == inv.journal_id, GLLine.side == 'credit')).all():
+        if acc_id not in skip:
+            credited[acc_id] = credited.get(acc_id, 0) + amt
+    if (inv.rounding_paise or 0) > 0:   # a rounding-up line is credited too; set it aside
+        extra = [a for a, amt in credited.items() if amt == inv.rounding_paise
+                 and amt not in (inv.cgst_paise, inv.sgst_paise, inv.igst_paise)]
+        if len(extra) == 1:
+            credited.pop(extra[0])
+    if inv.igst_paise and not inv.cgst_paise:
+        match = [a for a, amt in credited.items() if amt == inv.igst_paise]
+        return None, None, (match[0] if len(match) == 1 else None)
+    if not (inv.cgst_paise and inv.sgst_paise) or len(credited) != 2:
+        return None, None, None
+    accounts = {a: db.get(GLAccount, a) for a in credited}
+    named = {_gst_bucket(acc.code, acc.name): a for a, acc in accounts.items()
+             if 'GST' in f'{acc.code} {acc.name}'.upper()}
+    if set(named) == {'cgst_paise', 'sgst_paise'}:
+        return named['cgst_paise'], named['sgst_paise'], None
+    by_amount = {amt: a for a, amt in credited.items()}
+    if inv.cgst_paise != inv.sgst_paise and set(by_amount) == {inv.cgst_paise, inv.sgst_paise}:
+        return by_amount[inv.cgst_paise], by_amount[inv.sgst_paise], None
+    return None, None, None
+
+
+def tax_parts(note) -> list[tuple[int, int]]:
+    """(account, amount) for each GST line of a credit note or supplier credit: one line, or CGST and SGST halves."""
+    tax = int(note['tax_paise'] if isinstance(note, dict) else note.tax_paise)
+    tax_acc = note['tax_account_id'] if isinstance(note, dict) else note.tax_account_id
+    sgst_acc = note.get('sgst_account_id') if isinstance(note, dict) else note.sgst_account_id
+    if tax <= 0 or not tax_acc:
+        return []
+    if not sgst_acc:
+        return [(tax_acc, tax)]
+    cgst = tax // 2
+    return [(tax_acc, cgst), (sgst_acc, tax - cgst)]
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
@@ -69,6 +128,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if taxable <= 0 or tax < 0:
             raise ValueError('Taxable amount must be positive and tax cannot be negative.')
         tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Input GST').id if tax > 0 else None
+        sgst_acc_id = _sgst_acc(db, ent_id, d, tax, tax_acc_id, 'Input SGST')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 3:
             raise ValueError('Reason is required.')
@@ -89,6 +149,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'entity_id': ent_id, 'supplier_id': sup.id, 'bill_id': bill_id, 'project_id': proj_id,
             'note_number': nno, 'note_date': ndate,
             'ap_account_id': ap.id, 'expense_account_id': exp.id, 'tax_account_id': tax_acc_id,
+            'sgst_account_id': sgst_acc_id,
             'taxable_paise': taxable, 'tax_paise': tax, 'total_paise': taxable + tax,
             'reason': reason[:300],
         }
@@ -153,7 +214,16 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         tax = whole_number(d.get('tax_paise'), 'Tax (paise)')
         if taxable <= 0 or tax < 0:
             raise ValueError('Taxable amount must be positive and tax cannot be negative.')
+        given_tax_acc = d.get('tax_account_id') not in (None, '')
+        if tax > 0 and inv_id is not None and not given_tax_acc and d.get('sgst_account_id') in (None, ''):
+            # Against an invoice, the GST comes off the same accounts the invoice charged it to.
+            cgst_acc, sgst_acc, igst_acc = invoice_gst_accounts(db, inv)
+            if cgst_acc and sgst_acc:
+                d = {**d, 'tax_account_id': cgst_acc, 'sgst_account_id': sgst_acc}
+            elif igst_acc:
+                d = {**d, 'tax_account_id': igst_acc}
         tax_acc_id = _acc(db, ent_id, d.get('tax_account_id'), 'Output GST').id if tax > 0 else None
+        sgst_acc_id = _sgst_acc(db, ent_id, d, tax, tax_acc_id, 'Output SGST')
         if inv_id is not None:
             from .sales_receipts import invoice_outstanding
             owed = invoice_outstanding(db, inv_id)
@@ -167,6 +237,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'entity_id': ent_id, 'client_id': cli.id, 'invoice_id': inv_id, 'project_id': proj_id,
             'note_number': nno, 'note_date': ndate,
             'ar_account_id': ar.id, 'income_account_id': inc.id, 'tax_account_id': tax_acc_id,
+            'sgst_account_id': sgst_acc_id,
             'taxable_paise': taxable, 'tax_paise': tax, 'total_paise': taxable + tax,
             'reason': reason[:300],
         }
@@ -228,9 +299,9 @@ def apply(db: Session, item, actor) -> dict:
             GLLine(journal_id=j.id, account_id=clean['expense_account_id'], side='credit',
                    amount_paise=clean['taxable_paise'], project_id=clean['project_id'], supplier_id=clean['supplier_id'], party_id=clean['supplier_id']),
         ]
-        if clean['tax_paise'] > 0:
-            lines.append(GLLine(journal_id=j.id, account_id=clean['tax_account_id'], side='credit',
-                                amount_paise=clean['tax_paise'], project_id=clean['project_id'], supplier_id=clean['supplier_id'], party_id=clean['supplier_id']))
+        for acc_id, amt in tax_parts(clean):
+            lines.append(GLLine(journal_id=j.id, account_id=acc_id, side='credit',
+                                amount_paise=amt, project_id=clean['project_id'], supplier_id=clean['supplier_id'], party_id=clean['supplier_id']))
         db.add_all(lines)
         vc.journal_id = j.id
         db.flush()
@@ -262,9 +333,9 @@ def apply(db: Session, item, actor) -> dict:
             GLLine(journal_id=j.id, account_id=clean['ar_account_id'], side='credit',
                    amount_paise=clean['total_paise'], project_id=clean['project_id'], party_id=clean['client_id']),
         ]
-        if clean['tax_paise'] > 0:
-            lines.append(GLLine(journal_id=j.id, account_id=clean['tax_account_id'], side='debit',
-                                amount_paise=clean['tax_paise'], project_id=clean['project_id'], party_id=clean['client_id']))
+        for acc_id, amt in tax_parts(clean):
+            lines.append(GLLine(journal_id=j.id, account_id=acc_id, side='debit',
+                                amount_paise=amt, project_id=clean['project_id'], party_id=clean['client_id']))
         db.add_all(lines)
         cn.journal_id = j.id
         db.flush()

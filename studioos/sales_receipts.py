@@ -66,14 +66,21 @@ def _invoice_owed_expr(as_of: str | None = None):
     # v87: a credit note not tied to an invoice can be applied to one later; until undone it pays that invoice.
     cn_applied_q = select(func.coalesce(func.sum(SalesCreditNoteAllocation.amount_paise), 0)).where(
         SalesCreditNoteAllocation.invoice_id == inv.id, live_credit_note_allocation())
+    # v88: a bad debt written off lowers what is owed until the write-off is undone.
+    from .books_extras import live_write_off
+    from .db import SalesInvoiceWriteOff
+    written_off_q = select(func.coalesce(func.sum(SalesInvoiceWriteOff.amount_paise), 0)).where(
+        SalesInvoiceWriteOff.invoice_id == inv.id, live_write_off())
     if as_of:
+        written_off_q = written_off_q.where(SalesInvoiceWriteOff.write_off_date <= as_of)
         received_q = received_q.where(SalesReceipt.receipt_date <= as_of)
         applied_q = applied_q.where(SalesAdvanceAllocation.allocation_date <= as_of)
         credited_q = credited_q.where(SalesCreditNote.note_date <= as_of)
         cn_applied_q = cn_applied_q.where(SalesCreditNoteAllocation.allocation_date <= as_of)
-    received, applied, credited, cn_applied = (q.scalar_subquery() for q in (received_q, applied_q, credited_q, cn_applied_q))
+    received, applied, credited, cn_applied, written_off = (
+        q.scalar_subquery() for q in (received_q, applied_q, credited_q, cn_applied_q, written_off_q))
     return case((_reversed_subq(inv.journal_id), 0),
-                else_=inv.total_paise - received - applied - credited - cn_applied)
+                else_=inv.total_paise - received - applied - credited - cn_applied - written_off)
 
 
 def invoice_outstanding(db: Session, invoice_id: int) -> int:
@@ -446,6 +453,13 @@ def client_account_activity(db: Session, client_id: int, entity_id: int | None =
         events.append((rf.refund_date, 4, rf.id, {'kind': 'refund', 'date': rf.refund_date, 'reference': rf.reference,
                        'detail': f'Refund of credit note {cn.note_number}' if cn else 'Refund',
                        'charge_paise': int(rf.amount_paise), 'credit_paise': 0}))
+    # v88: a bad debt written off on one of these invoices.
+    from .books_extras import live_write_off
+    from .db import SalesInvoiceWriteOff
+    for wo in db.scalars(select(SalesInvoiceWriteOff).where(SalesInvoiceWriteOff.invoice_id.in_(ids), live_write_off())):
+        events.append((wo.write_off_date, 5, wo.id, {'kind': 'write_off', 'date': wo.write_off_date,
+                       'reference': invoices[wo.invoice_id].invoice_number, 'detail': wo.reason,
+                       'charge_paise': 0, 'credit_paise': int(wo.amount_paise)}))
     events.sort(key=lambda e: (str(e[0] or ''), e[1], e[2]))
     opening = 0
     rows = []

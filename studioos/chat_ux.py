@@ -64,6 +64,8 @@ ITEM_TITLES = {
     'finance_supplier_refund': 'Refund from a supplier', 'finance_reverse_supplier_refund': 'Undo a supplier refund',
     'sales_apply_credit_note': 'Apply a client credit note to an invoice',
     'sales_reverse_credit_note_allocation': 'Undo a credit note applied to an invoice',
+    'sales_write_off': 'Write off a bad debt', 'sales_reverse_write_off': 'Undo a bad debt write-off',
+    'finance_clear_account_budget': 'Remove a monthly budget',
     'finance_reimburse_staff': 'Staff reimbursement', 'finance_reverse_staff_payment': 'Staff reimbursement reversal',
     # v0.10.0
     'metadata_type': 'New kind of record', 'metadata_type_extend': 'More fields for a kind of record',
