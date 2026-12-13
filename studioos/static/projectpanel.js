@@ -87,8 +87,17 @@ function ppRenderProjectPanel() {
           <select class="form-input tp-select" id="ppClient" name="client_id" data-pp-f="client_id">
             <option value="">Assign later</option>
             ${clients.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.client_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+            <option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ New client</option>
           </select>
         </div>
+        ${d.client_id === '__new__' ? `<div class="field">
+          <label for="ppClientNew">New client name</label>
+          <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Meera Rao" value="${esc(d.client_new)}" data-pp-f="client_new">
+        </div>
+        <div class="field">
+          <label for="ppClientPhone">Client phone (optional)</label>
+          <input class="form-input" id="ppClientPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(d.client_phone)}" data-pp-f="client_phone">
+        </div>` : ''}
         <div class="field">
           <label for="ppLocation">Site location</label>
           <input class="form-input" id="ppLocation" type="text" maxlength="200" placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">
@@ -233,6 +242,8 @@ function ppBuildProjectPayload() {
   const d = ppFormState.draft;
   if (!d) return null;
   if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
+  if (d.client_id === '__new__' && !d.client_new.trim()) throw new Error('Enter the new client\'s name, or choose Assign later.');
+  if (d.client_id === '__new__' && d.client_phone.trim() && !/^[6-9]\d{9}$/.test(d.client_phone.trim())) throw new Error('Enter the client phone as a 10-digit mobile number, or leave it blank.');
   if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
   const payload = {
     name: d.name.trim(),

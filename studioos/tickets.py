@@ -483,6 +483,16 @@ def payment_request_key(item):
     return (item.after_data or {}).get('idempotency_key')or f'ticket-{item.ticket_id}-item-{item.id}'
 
 
+def _project_dates_in_order(db, d, kind):
+    """A project's target end date cannot be before its start date. An edit is checked with the dates it leaves in place."""
+    project = db.get(Project, d.get('id')) if kind == 'update_project' and type(d.get('id')) is int else None
+    start = d['start_date'] if 'start_date' in d else (project.start_date if project else None)
+    end = d['end_date'] if 'end_date' in d else (project.end_date if project else None)
+    start, end = str(start or '').strip(), str(end or '').strip()
+    if start and end and end < start:
+        raise ValueError('The target end date cannot be before the start date.')
+
+
 def validate_item(db:Session,item):
     from .expense_images import ADDITIONAL_RECEIPT_KINDS, validate_receipts
 
@@ -680,18 +690,22 @@ def validate_item(db:Session,item):
             form_fields.details(d, form_fields.PROJECT_FIELDS)
             form_fields.checked_custom_values(db, 'project', d)
         name=d.get('name')
-        if kind=='create_project' and (not isinstance(name,str) or len(name.strip())<2):raise ValueError('Project name required')
-        if name is not None and len(str(name))>200:raise ValueError('Project name too long')
+        if (kind=='create_project' or 'name' in d) and (not isinstance(name,str) or len(name.strip())<2):
+            raise ValueError('Enter a project name of at least 2 characters.')
+        if name is not None and len(str(name))>200:raise ValueError('Keep the project name to 200 characters or fewer.')
         if kind=='create_project' and any(p.name.casefold()==name.strip().casefold() for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))):
-            raise ValueError('Project already exists')
+            raise ValueError(f'A project named "{name.strip()}" already exists. Choose another name.')
+        if kind=='update_project':
+            form_fields.details({k: d[k] for k in form_fields.PROJECT_FIELDS if k in d}, form_fields.PROJECT_FIELDS)
+        _project_dates_in_order(db, d, kind)
         if kind=='update_project' and isinstance(name,str) and any(p.id!=d.get('id') and p.name.casefold()==name.strip().casefold()
                                                                    for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))):
             raise ValueError('Another project already has this name')   # v0.9.4 (review M4)
         _valid_phone(d.get('client_phone'))
         amount=d.get('amount_paise')
-        if amount is not None and (not isinstance(amount,int) or isinstance(amount,bool) or amount<0):raise ValueError('Invalid budget')
+        if amount is not None and (not isinstance(amount,int) or isinstance(amount,bool) or amount<0):raise ValueError('Enter the budget as an amount of zero or more.')
         if d.get('contract_value_paise') is not None and (not isinstance(d['contract_value_paise'], int) or isinstance(d['contract_value_paise'], bool) or d['contract_value_paise'] < 0):
-            raise ValueError('Invalid client contract value')
+            raise ValueError('Enter the client contract value as an amount of zero or more.')
         if d.get('contract_status') and d['contract_status'] not in project_budget.CONTRACT_STATUSES:
             raise ValueError('Choose a valid contract status (not_decided, estimated, finalised)')
         if kind=='update_project' and not item.before_data:raise ValueError('Existing project ID required')
@@ -756,7 +770,7 @@ def validate_item(db:Session,item):
             if not project:
                 planned=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==item.ticket_id,ApprovalTicketItem.item_type=='create_project',ApprovalTicketItem.status=='approved')).all()
                 if not any((p.after_data or {}).get('name','').casefold()==str(d.get('project','')).casefold() for p in planned):
-                    raise ValueError('Existing project required')
+                    raise ValueError('Choose a project that exists. That project was not found or has been removed.')
         if kind in ('create_task','update_task'):
             if kind == 'create_task':
                 form_fields.details(d, form_fields.TASK_FIELDS)
@@ -926,7 +940,7 @@ def apply_item(db:Session,item,actor):
         before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
             if k in ('id','amount_paise'):continue
-            setattr(obj,k,v)
+            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else v)
         if 'amount_paise' in d:
             # One budget: the approved figure, the legacy column and the Work project budget move together
             # (BOOKS_PROJECTS_GAPS B1, B3, G1).
