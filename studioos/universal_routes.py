@@ -812,10 +812,12 @@ def statement_lines(bank_id:int,limit:int=Query(default=500,ge=1,le=500),offset:
     ids=[r.id for r in rows]
     matches=dict(db.execute(select(FinanceBankReconciliation.statement_line_id,FinanceBankReconciliation.journal_id)
         .where(FinanceBankReconciliation.statement_line_id.in_(ids))).all())if ids else {}
+    from .bank_matching import bank_match_state
+    state=bank_match_state(db,bank_id)['lines']
     return {'bank_id':bank_id,'currency':'INR','total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'lines':[{
         'id':r.id,'statement_reference':r.statement_reference,'booking_date':r.booking_date,
         'signed_amount_paise':r.signed_amount_paise,'evidence_document_id':r.evidence_document_id,
-        'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id)} for r in rows],
+        'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id),'matched':r.id in state,'match_id':(state.get(r.id)or{}).get('match_id')} for r in rows],
         'note':'Bank statement records are distinct from internal book entries; matching is not automatic'}
 
 

@@ -2032,6 +2032,38 @@ class FinanceEntryMove(Base):
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class FinanceBankMatch(Base):
+    """v92: one approved match of several bank statement lines to several books entries (and up to five adjustments).
+    Append-only; the old one-to-one table keeps its history. A match stands until a FinanceBankUnmatch row names it."""
+    __tablename__ = 'finance_bank_matches'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    adjustment_journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceBankMatchPart(Base):
+    """v92: one statement line or one journal inside a match, with the amount it contributes (signed, bank side)."""
+    __tablename__ = 'finance_bank_match_parts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_matches.id'), index=True)
+    statement_line_id: Mapped[int | None] = mapped_column(ForeignKey('finance_bank_statement_lines.id'), nullable=True, index=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+
+
+class FinanceBankUnmatch(Base):
+    """v92: undo of one match, with the reason. Append-only; one per match."""
+    __tablename__ = 'finance_bank_unmatches'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_matches.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 # v0.9.14: chart of accounts in groups, approved posting recipes and text entries.
 # Engine tables, created once: a new account, group or recipe is an approved ROW.
 class GLAccountProfile(Base):
@@ -2130,7 +2162,7 @@ def _protect_posted_journals(session, _context, _instances):
             obj in session.deleted or session.is_modified(obj, include_collections=False)
         ):
             raise PermissionError('Work history is immutable')
-        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove)):
+        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch)):
             raise PermissionError('Posted journal history is immutable; use an approved reversing journal')
         if isinstance(obj, (FinanceExpense, FinanceExpenseCategory, FinanceStaffAccount, FinanceStaffReimbursement, FinanceProjectCompany, FinanceDirectBillLine, FinanceDirectBillAllocation)):
             raise PermissionError('Posted expense history is immutable; use an approved reversing journal')
@@ -2193,7 +2225,7 @@ _TRACKED = frozenset({
     'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_client_refunds', 'finance_supplier_refunds',
     'sales_credit_note_allocations', 'finance_allocation_undos',
     'sales_invoice_write_offs', 'finance_account_budget_clears',
-    'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves',
+    'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches',
     'field_rules',
     'custom_field_values',
     'record_attachments',

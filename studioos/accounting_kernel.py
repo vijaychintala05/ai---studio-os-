@@ -464,6 +464,11 @@ def _stock(db:Session,po_id:int):
             'available_value_paise':units*(rate or 0)}
 
 
+def _bank_feed_types():
+    from .bank_feed import BANK_FEED_TYPES
+    return BANK_FEED_TYPES
+
+
 def _bank_movement(db:Session,bank_id:int,journal_id:int):
     bank=db.get(RegisteredBank,bank_id)
     journal=db.get(GLJournal,journal_id)
@@ -483,10 +488,11 @@ def _reconciled(db:Session,journal_id:int):
     unmatched = select(FinanceBankUnreconcile.id).where(
         FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
     ).exists()
+    from .bank_matching import matched_journal_ids
     return bool(db.scalar(select(FinanceBankReconciliation.id).where(
         FinanceBankReconciliation.journal_id == journal_id,
         ~unmatched,
-    )))
+    ))) or journal_id in matched_journal_ids(db)
 
 
 def _statement_evidence_hash(doc:Document):
@@ -634,6 +640,9 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         if amount!=stmt.signed_amount_paise:raise ValueError('Statement amount/direction does not match bank GL; no partial matches')
         if db.scalar(select(FinanceBankReconciliation.id).where((FinanceBankReconciliation.statement_line_id==stmt.id)|(FinanceBankReconciliation.journal_id==d['journal_id']))):
             raise ValueError('Statement line or journal already reconciled')
+        from .bank_matching import matched_journal_ids, matched_line_ids
+        if stmt.id in matched_line_ids(db) or d['journal_id'] in matched_journal_ids(db):
+            raise ValueError('Statement line or journal already matched')
         journal=db.get(GLJournal,d['journal_id'])
         if actor and journal.source_event=='SUPPLIER_PAYMENT_POSTED':
             payment=db.get(FinanceSupplierPayment,journal.source_id)
@@ -695,7 +704,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import validate
         return validate(db, typ, d, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import validate as bf_validate
         return bf_validate(db, typ, d, actor)
     if typ == 'finance_attach_document':
@@ -1106,7 +1115,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import preview as tj_preview
         return tj_preview(db, typ, d, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import preview as bf_preview
         return bf_preview(db, typ, d, actor)
     if typ == 'finance_attach_document':
@@ -1261,7 +1270,7 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import apply
         return apply(db, item, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import apply as bf_apply
         return bf_apply(db, item, actor)
     if typ == 'finance_attach_document':

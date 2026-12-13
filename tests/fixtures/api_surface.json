@@ -226,6 +226,8 @@
   "POST /api/books/bank-feed/{bank_id}/import-csv",
   "POST /api/books/bank-rules",
   "POST /api/books/bank-unreconcile",
+  "POST /api/books/bank-matches",
+  "POST /api/books/bank-matches/undo",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
   "POST /api/books/tax/preview",
@@ -578,7 +580,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 512,
+ "route_count": 514,
  "routes": [
   {
    "dependencies": [],
@@ -1207,6 +1209,32 @@
     "POST"
    ],
    "path": "/api/books/bank-feed/{bank_id}/import-csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_bank_match_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-matches",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_bank_unmatch_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-matches/undo",
    "status_code": null
   },
   {

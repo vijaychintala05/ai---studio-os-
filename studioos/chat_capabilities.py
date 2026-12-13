@@ -23,7 +23,7 @@ _REPORTS = (
     ('books_ledger_query', 'staff_claims', 'staff claims', 'ledger', '/api/finance-ledger/staff-claims/{entity_id}', ()),
     ('books_ledger_query', 'reversals', 'reversals', 'ledger', '/api/finance-ledger/reversals/{entity_id}', ()),
     ('books_ledger_query', 'account_page', 'account page', 'chart', '/api/finance-ledger/account/{entity_id}/{account_id}', ('account',)),
-    ('books_ledger_query', 'watchlist', 'watched accounts', 'chart', '/api/finance-ledger/watchlist', ()),
+    ('books_ledger_query', 'watchlist', 'watchlist', 'chart', '/api/finance-ledger/watchlist', ()),
     ('books_ledger_query', 'parties', 'party balance', 'books', '/api/books/parties/{party_id}', ('party',)),
 )
 

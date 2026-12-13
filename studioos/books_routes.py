@@ -70,10 +70,14 @@ def _matched(journal_id=FinanceSupplierPayment.journal_id):
     unmatched = select(FinanceBankUnreconcile.id).where(
         FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
     ).exists()
-    return select(FinanceBankReconciliation.id).where(
+    from .db import FinanceBankMatchPart, FinanceBankUnmatch
+    undone = select(FinanceBankUnmatch.id).where(FinanceBankUnmatch.match_id == FinanceBankMatchPart.match_id).exists()
+    old = select(FinanceBankReconciliation.id).where(
         FinanceBankReconciliation.journal_id == journal_id,
         ~unmatched,
     ).exists()
+    new = select(FinanceBankMatchPart.id).where(FinanceBankMatchPart.journal_id == journal_id, ~undone).exists()
+    return old | new
 
 
 def unmatched_payment_totals(db, entity_id=None):
@@ -1053,6 +1057,42 @@ def create_bank_unreconcile_draft(v: BankUnreconcileIn, user: User = Depends(per
     try:
         return _manual_draft(db, user, 'finance_unreconcile_bank', payload,
                              evidence='Bank match un-matched in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BankMatchIn(BaseModel):
+    bank_id: int
+    statement_line_ids: list[int] = Field(min_length=1, max_length=50)
+    journal_ids: list[int] = Field(default_factory=list, max_length=50)
+    adjustments: list[dict] = Field(default_factory=list, max_length=5)
+    note: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class BankUnmatchIn(BaseModel):
+    match_id: int
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-matches')
+def create_bank_match_draft(v: BankMatchIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a match of several statement lines to several entries, with up to five adjustments (bank charges and so on)."""
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_bank_match', v.model_dump(exclude={'request_key'}),
+                             evidence='Bank lines matched to entries in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/bank-matches/undo')
+def create_bank_unmatch_draft(v: BankUnmatchIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_bank_unmatch', v.model_dump(exclude={'request_key'}),
+                             evidence='Bank match undone in Books', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
