@@ -1541,7 +1541,7 @@ document.addEventListener('change', async e => {
     if (res.applied) {
       notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
-      notify(`Status change request #${res.ticket_id} sent for approval.`);
+      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
     }
     await refresh();
   } catch (err) {
@@ -1570,7 +1570,7 @@ document.addEventListener('click', async e => {
     if (res.applied) {
       notify(`Task moved to ${tpStatusWord(nextStatus)}.`);
     } else {
-      notify(`Status change request #${res.ticket_id} sent for approval.`);
+      notify(`Change request #${res.ticket_id} sent for approval. Track it in Inbox under Change requests.`);
     }
     await refresh();
     await openTaskDetailDrawer(id);
@@ -1696,7 +1696,7 @@ document.addEventListener('click', async e => {
     tplBtn.disabled = true;
     try {
       const res = await api(`/api/projects/${projectId}/apply-stage-templates`, {method: 'POST', body: JSON.stringify({})});
-      notify(`Loaded ${res.count} stage task${res.count === 1 ? '' : 's'} into approval ticket #${res.ticket_id}.`);
+      notify(`Loaded ${res.count} stage task${res.count === 1 ? '' : 's'} into change request #${res.ticket_id}. Approve it in Change requests to add them.`);
       await refresh();
     } catch (err) {
       notify(err.message || 'Could not load stage templates.', true);
@@ -1720,7 +1720,7 @@ document.addEventListener('click', async e => {
         allow_direct_progress_move: Boolean($('tcDirectMove')?.checked),
       };
       const res = await api('/api/tasks/controls', {method: 'POST', body: JSON.stringify(payload)});
-      notify(`Task settings change request #${res.ticket_id} opened. Approve it in Change requests to apply.`);
+      notify(`Change request #${res.ticket_id} opened for the task settings. Approve it in Change requests to apply.`);
       await refresh();
     } catch (err) {
       notify(err.message || 'Could not save task settings.', true);
@@ -1746,7 +1746,7 @@ document.addEventListener('change', async e => {
     const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({checklist: nextList, direct_save: true})});
     tpState.detailTask.checklist = nextList;
     chk.closest('.tp-check-item')?.classList.toggle('done', chk.checked);
-    notify(res.direct_saved ? 'Checklist updated.' : `Checklist update request #${res.ticket_id} opened.`);
+    notify(res.direct_saved ? 'Checklist updated.' : `Change request #${res.ticket_id} opened for the checklist. Approve it in Change requests to apply.`);
   } catch (err) {
     chk.checked = !chk.checked;
     notify(err.message || 'Could not update checklist.', true);
@@ -1824,12 +1824,12 @@ document.addEventListener('click', e => {
 /* Stage task template management (add & remove via approval tickets) */
 async function tpAddStageTemplate(payload) {
   const res = await api('/api/tasks/templates', {method: 'POST', body: JSON.stringify(payload)});
-  notify(`Stage task template request #${res.ticket_id} opened. Approve in Change requests to save.`);
+  notify(`Change request #${res.ticket_id} opened for the stage task template. Approve it in Change requests to save.`);
   return res;
 }
 
 async function tpDeleteStageTemplate(templateId) {
   const res = await api(`/api/tasks/templates/${Number(templateId)}`, {method: 'DELETE'});
-  notify(`Template removal request #${res.ticket_id} opened. Approve in Change requests to save.`);
+  notify(`Change request #${res.ticket_id} opened to remove the template. Approve it in Change requests to remove it.`);
   return res;
 }

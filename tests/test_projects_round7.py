@@ -77,3 +77,24 @@ def test_task_list_shows_readable_days_and_no_menu_for_cancelled_work():
 def test_subtasks_are_listed_by_name_not_number():
     assert '<span>#${s.id} ${esc(s.title)}' not in TP
     assert "<span>${esc(s.title)} (${esc(s.assignee || 'Unassigned')})</span>" in TP
+
+
+def test_every_request_the_task_drawer_opens_is_called_a_change_request():
+    for old in ('Status change request #', 'approval ticket #', 'Checklist update request #',
+                'Task settings change request #', 'Stage task template request #', 'Template removal request #'):
+        assert old not in TP
+    assert TP.count('Change request #${res.ticket_id}') + TP.count('change request #${res.ticket_id}') >= 8
+
+
+def test_project_screens_name_requests_the_same_way_and_name_the_task():
+    nw, mw = _js('newwork.js'), _js('mywork.js')
+    assert 'restore task ${b.dataset.id}' not in nw and 'data-title="${esc(i.title)}"' in nw
+    assert '(request #' not in mw and '${res.minutes} min' not in mw
+    assert 'Project budget request #' not in _js('projectpanel.js') and 'Project controls update #' not in _js('projectpanel.js')
+    assert 'Project contact change #' not in _js('projectpage.js')
+
+
+def test_contract_value_tile_does_not_show_a_raw_status_key():
+    pp = _js('projectpage.js')
+    assert "replaceAll('_', ' '))})</small>" not in pp
+    assert "({estimated: ' (estimate)', finalised: ' (final)'})[d.contract_status] || ''" in pp

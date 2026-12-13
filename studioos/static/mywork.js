@@ -601,7 +601,7 @@ document.addEventListener('click', async e => {
     await mwDoOnce(doneBtn, async () => {
       // Same call as the task's own "Completed" step: saved now if you may approve it, otherwise sent for approval.
       const res = await api(`/api/tasks/${Number(doneBtn.dataset.mwDone)}/transition`, {method: 'POST', body: JSON.stringify({status: 'done'})});
-      notify(res.applied ? 'Marked done.' : `Done is waiting for approval (request #${res.ticket_id}).`);
+      notify(res.applied ? 'Marked done.' : `Done is waiting for approval in Change requests (change request #${res.ticket_id}).`);
     });
     return;
   }
@@ -609,7 +609,7 @@ document.addEventListener('click', async e => {
   if (stopBtn) {
     await mwDoOnce(stopBtn, async () => {
       const res = await api('/api/time/timer/stop', {method: 'POST', body: '{}'});
-      notify(`Timer stopped. ${res.minutes} min is waiting for approval (request #${res.ticket_id}).`);
+      notify(`Timer stopped. ${Math.floor(Number(res.minutes || 0) / 60)} h ${String(Number(res.minutes || 0) % 60).padStart(2, '0')} min is waiting for approval in Change requests (change request #${res.ticket_id}).`);
     });
     return;
   }
