@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .access import visible_project_ids
 from .chart_of_accounts import chart_rows
+from .quantity import line_milli, qty_number
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
@@ -166,13 +167,21 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     # What each retainer has already been applied to, in one query for all of them (same rule as advance_remaining).
     from .db import SalesAdvanceAllocation
     from .sales_receipts import _reversed_subq
+    from .db import SalesClientRefund
     used = dict(db.execute(select(SalesAdvanceAllocation.advance_id, func.sum(SalesAdvanceAllocation.amount_paise))
                            .where(SalesAdvanceAllocation.advance_id.in_([a.id for a in advances] or [-1]),
                                   ~_reversed_subq(SalesAdvanceAllocation.journal_id))
                            .group_by(SalesAdvanceAllocation.advance_id)).all())
+    refunded = dict(db.execute(select(SalesClientRefund.source_id, func.sum(SalesClientRefund.amount_paise))
+                               .where(SalesClientRefund.source_kind == 'advance',
+                                      SalesClientRefund.source_id.in_([a.id for a in advances] or [-1]),
+                                      SalesClientRefund.journal_id.is_not(None),
+                                      ~_reversed_subq(SalesClientRefund.journal_id))
+                               .group_by(SalesClientRefund.source_id)).all()) if advances else {}
     base = {
         'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0)) for a in advances),
+        # A retainer refunded to the client (v87) is no longer money held for them.
+        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0) - refunded.get(a.id, 0)) for a in advances),
     }
     if not include_details:
         return base
@@ -233,7 +242,7 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
 class QuoteLineIn(BaseModel):
     description: str = Field(min_length=1, max_length=250)
     sac_hsn: str = Field(default='', max_length=20)
-    quantity: int = Field(ge=1)
+    quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
     tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
 
@@ -295,7 +304,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'invoice_id': linked_inv.id if linked_inv else None,
             'invoice_number': linked_inv.invoice_number if linked_inv else None,
             'note': q.note,
-            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity,
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
                        'line_total_paise': l.line_total_paise} for l in lines],
         })
@@ -330,7 +339,7 @@ class InvoiceLineIn(BaseModel):
     income_account_id: int
     description: str = Field(min_length=1, max_length=250)
     sac_hsn: str = Field(default='', max_length=20)
-    quantity: int = Field(ge=1)
+    quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
     tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
 
@@ -373,7 +382,7 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int], lines=
         'rounding_paise': inv.rounding_paise, 'total_paise': inv.total_paise,
         'reversed': inv.journal_id in reversed_ids, 'journal_id': inv.journal_id, 'note': inv.note,
         'lines': [{'income_account_id': l.income_account_id, 'description': l.description,
-                   'sac_hsn': l.sac_hsn, 'quantity': l.quantity, 'rate_paise': l.rate_paise,
+                   'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
                    'taxable_paise': l.taxable_paise, 'tax_rate_bps': l.tax_rate_bps,
                    'cgst_paise': l.cgst_paise, 'sgst_paise': l.sgst_paise,
                    'igst_paise': l.igst_paise, 'line_total_paise': l.line_total_paise} for l in lines],
@@ -465,7 +474,12 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     accounts = [{'id': a.id, 'name': a.name} for a in db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), GLAccount.active.is_(True),
         GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name))]
+    # v88: expense accounts a bad debt can be written off to, the likeliest (named bad debt) first.
+    expense = sorted(db.scalars(select(GLAccount).where(
+        GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', GLAccount.active.is_(True),
+        GLAccount.posting_allowed.is_(True))), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
+            'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),
             'doc_date': inv.invoice_date}   # the receipt form's earliest date: a receipt can't predate its invoice
 
@@ -536,6 +550,13 @@ def payments_received(entity_id: int, user: User = Depends(permit(*FINANCE_READ)
             'received_paise': sum(r['amount_paise'] for r in live), 'tds_paise': sum(r['tds_paise'] for r in live)}
 
 
+def _note_gst_split(note) -> dict:
+    """CGST and SGST for a credit note split in half (v88), so the PDF shows both; empty for one GST account."""
+    from .credit_debit_notes import tax_parts
+    parts = tax_parts(note)
+    return {'cgst_paise': parts[0][1], 'sgst_paise': parts[1][1]} if len(parts) == 2 else {}
+
+
 @router.get('/credit-notes/{note_id}/pdf')
 def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 credit note for one posted client credit note."""
@@ -553,6 +574,7 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_REA
     data = {**effect, 'journal_id': note.journal_id, 'ticket_id': getattr(note, 'ticket_id', None), 'note_number': note.note_number, 'note_date': note.note_date, 'client_name': client.name if client else '',
             'client_gstin': client.gstin if client and client.gstin else '', 'invoice_number': inv.invoice_number if inv else '',
             'reason': note.reason, 'taxable_paise': note.taxable_paise, 'tax_paise': note.tax_paise, 'total_paise': note.total_paise,
+            **_note_gst_split(note),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))}
     return _pdf(render_credit_note(data, _entity_look(db, note.entity_id, 'credit_note')), f'credit_note_{note.note_number}')
 
@@ -572,7 +594,7 @@ def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), 
             'project_name': proj.name if proj else '', 'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise,
             'total_paise': q.total_paise, 'note': q.note,
             'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
-            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity, 'rate_paise': l.rate_paise,
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines]}
     return _pdf(render_quote(data, _entity_look(db, q.entity_id, 'quote')), f'quote_{q.quote_number}_v{q.version}')
 
@@ -707,6 +729,7 @@ class VendorCreditIn(BaseModel):
     ap_account_id: int
     expense_account_id: int
     tax_account_id: int | None = None
+    sgst_account_id: int | None = None   # v88: set to split the GST into CGST (tax account) and SGST
     taxable_paise: int = Field(gt=0)
     tax_paise: int = Field(default=0, ge=0)
     reason: str = Field(min_length=3, max_length=300)
@@ -723,6 +746,7 @@ class SalesCreditNoteIn(BaseModel):
     ar_account_id: int
     income_account_id: int
     tax_account_id: int | None = None
+    sgst_account_id: int | None = None   # v88: set to split the GST into CGST (tax account) and SGST
     taxable_paise: int = Field(gt=0)
     tax_paise: int = Field(default=0, ge=0)
     reason: str = Field(min_length=3, max_length=300)
