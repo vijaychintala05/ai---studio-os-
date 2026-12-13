@@ -1396,6 +1396,60 @@ class NotificationRead(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class FinanceReportingTag(Base):
+    """v97: a reporting tag and its options (newest row per name wins). Append-only."""
+    __tablename__ = 'finance_reporting_tags'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    options: Mapped[list] = mapped_column(JSON)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceJournalTag(Base):
+    """v97: one option of one tag put on a posted entry (newest row per entry and tag wins). Append-only."""
+    __tablename__ = 'finance_journal_tags'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), index=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey('finance_reporting_tags.id'), index=True)
+    option: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceFixedAsset(Base):
+    """v98: a registered fixed asset. Append-only; depreciation is a separate row per month."""
+    __tablename__ = 'finance_fixed_assets'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    purchase_date: Mapped[str] = mapped_column(String(10))
+    cost_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('cost_paise > 0', name='ck_asset_cost_pos'))
+    salvage_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    method: Mapped[str] = mapped_column(String(4))
+    life_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    asset_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    expense_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    accum_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAssetDepreciation(Base):
+    """v98: one month of depreciation of one asset and the journal that posted it. Append-only."""
+    __tablename__ = 'finance_asset_depreciations'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey('finance_fixed_assets.id'), index=True)
+    year_month: Mapped[str] = mapped_column(String(7))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), unique=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('asset_id', 'year_month', name='ux_asset_dep_month'),)
+
+
 class FinanceSavedReport(Base):
     """v96: a report a person saved (kind, filters). A preference, not a business record: the owner may change it."""
     __tablename__ = 'finance_saved_reports'
@@ -2268,7 +2322,7 @@ def _protect_posted_journals(session, _context, _instances):
             obj in session.deleted or session.is_modified(obj, include_collections=False)
         ):
             raise PermissionError('Work history is immutable')
-        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch,FinanceBankLineExclusion,FinanceBankLineRestore,FinanceBankPeriodRec,FinanceBankPeriodRecUndo,FinanceDeposit,FinanceDepositPart,FinanceBankAccess)):
+        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch,FinanceBankLineExclusion,FinanceBankLineRestore,FinanceBankPeriodRec,FinanceBankPeriodRecUndo,FinanceDeposit,FinanceDepositPart,FinanceBankAccess,FinanceReportingTag,FinanceJournalTag,FinanceFixedAsset,FinanceAssetDepreciation)):
             raise PermissionError('Posted journal history is immutable; use an approved reversing journal')
         if isinstance(obj, (FinanceExpense, FinanceExpenseCategory, FinanceStaffAccount, FinanceStaffReimbursement, FinanceProjectCompany, FinanceDirectBillLine, FinanceDirectBillAllocation)):
             raise PermissionError('Posted expense history is immutable; use an approved reversing journal')
@@ -2333,6 +2387,7 @@ _TRACKED = frozenset({
     'sales_invoice_write_offs', 'finance_account_budget_clears',
     'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches', 'finance_bank_line_exclusions', 'finance_bank_line_restores',
     'finance_bank_period_recs', 'finance_bank_period_rec_undos', 'finance_deposits', 'finance_deposit_parts', 'finance_bank_access',
+    'finance_reporting_tags', 'finance_journal_tags', 'finance_fixed_assets', 'finance_asset_depreciations',
     'field_rules',
     'custom_field_values',
     'record_attachments',

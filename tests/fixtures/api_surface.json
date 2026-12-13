@@ -249,6 +249,15 @@
   "POST /api/books/tax/settings",
   "GET /api/books/reports/run",
   "GET /api/books/reports/run.pdf",
+  "POST /api/books/expenses/split",
+  "POST /api/books/expenses/{expense_id}/clone",
+  "POST /api/books/expenses/bulk",
+  "GET /api/books/tags",
+  "POST /api/books/tags",
+  "POST /api/books/tags/assign",
+  "GET /api/books/fixed-assets",
+  "POST /api/books/fixed-assets",
+  "POST /api/books/fixed-assets/depreciate",
   "POST /api/books/reports/gstr2b-reconcile",
   "GET /api/books/reports/tds-receivable",
   "GET /api/books/reports/saved",
@@ -603,7 +612,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 537,
+ "route_count": 546,
  "routes": [
   {
    "dependencies": [],
@@ -1576,6 +1585,84 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "bulk_expense_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/bulk",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "split_expense_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/split",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "clone_expense_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/{expense_id}/clone",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "fixed_assets_register",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/fixed-assets",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "register_asset_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/fixed-assets",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "depreciate_assets_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/fixed-assets/depreciate",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'accounts')]"
    ],
    "handler": "books_home",
@@ -2115,6 +2202,45 @@
     "GET"
    ],
    "path": "/api/books/reports/trial-balance",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "list_tags",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/tags",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "define_tag_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/tags",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "assign_tag_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/tags/assign",
    "status_code": null
   },
   {

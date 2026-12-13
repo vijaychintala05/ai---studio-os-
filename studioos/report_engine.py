@@ -102,7 +102,7 @@ MORE_KINDS = {'day_book': 'Day book', 'journal_report': 'Journal report', 'gener
               'expenses_by_category': 'Expenses by category', 'expenses_by_employee': 'Expenses by employee',
               'expenses_by_project': 'Expenses by project', 'expenses_by_client': 'Expenses by client',
               'billable_expenses': 'Billable expenses', 'expense_details': 'Expense details',
-              'bank_status': 'Bank reconciliation status', 'unmatched_by_age': 'Unmatched bank lines by age'}
+              'bank_status': 'Bank reconciliation status', 'pnl_by_tag': 'Profit and loss by tag', 'unmatched_by_age': 'Unmatched bank lines by age'}
 ALL_KINDS = {**KINDS, **MORE_KINDS}
 PROJECT_KINDS = {'pnl', 'cash_flow'}
 
@@ -192,9 +192,16 @@ def _more(db, kind, entity_id, a, b, params, user):
         data = rm.billable_expenses(db, entity_id, **kw)
     elif kind == 'expense_details':
         data = rm.expense_details(db, entity_id, **kw)
+    elif kind == 'pnl_by_tag':
+        data = rm_tags(db, entity_id, params.get('tag'), **kw)
     elif kind == 'bank_status':
         data = rm.bank_status(db, entity_id, visible_banks=banks)
     else:
         data = rm.unmatched_by_age(db, entity_id, as_of=b or date.today().isoformat(), visible_banks=banks)
     filters = {'entity_id': entity_id, 'project_id': pid, 'date_from': a, 'date_to': b}
     return {**data, 'report': {'kind': kind, 'title': ALL_KINDS[kind], 'filters': filters}, 'drill': {'ledger_filters': filters}}
+
+
+def rm_tags(db, entity_id, tag, **kw):
+    from .report_tags import pnl_by_tag
+    return pnl_by_tag(db, entity_id, tag_name=tag, **kw)

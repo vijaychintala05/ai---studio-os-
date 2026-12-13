@@ -287,3 +287,5 @@
 /api/books/reports/run.pdf
 /api/books/reports/saved
 /api/books/reports/tds-receivable
+/api/books/tags
+/api/books/fixed-assets

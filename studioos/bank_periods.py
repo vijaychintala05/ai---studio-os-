@@ -12,12 +12,17 @@ from sqlalchemy.orm import Session
 from .db import (FinanceBankAccess, FinanceBankLineExclusion, FinanceBankPeriodRec, FinanceBankPeriodRecUndo, FinanceBankStatementLine,
                  FinanceDeposit, FinanceDepositPart, GLJournal, GLLine, RegisteredBank, User)
 
-PERIOD_TYPES = frozenset({'finance_bank_period_reconcile', 'finance_bank_period_unreconcile', 'finance_deposit', 'finance_bank_access'})
+from .fixed_assets import ASSET_FIELDS, ASSET_TYPES
+from .report_tags import TAG_FIELDS, TAG_TYPES
+
+PERIOD_TYPES = frozenset({'finance_bank_period_reconcile', 'finance_bank_period_unreconcile', 'finance_deposit', 'finance_bank_access'}) | TAG_TYPES | ASSET_TYPES
 PERIOD_FIELDS = {
     'finance_bank_period_reconcile': {'bank_id', 'date_from', 'date_to', 'statement_closing_paise', 'evidence_document_id'},
     'finance_bank_period_unreconcile': {'period_rec_id', 'reason'},
     'finance_deposit': {'bank_id', 'receipt_journal_ids', 'note'},
     'finance_bank_access': {'bank_id', 'user_ids', 'why'},
+    **TAG_FIELDS,
+    **ASSET_FIELDS,
 }
 
 
@@ -71,6 +76,12 @@ def _iso(value, label):
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
+    if typ in TAG_TYPES:
+        from . import report_tags
+        return report_tags.validate(db, typ, d, actor)
+    if typ in ASSET_TYPES:
+        from . import fixed_assets
+        return fixed_assets.validate(db, typ, d, actor)
     if not isinstance(d, dict) or set(d) - PERIOD_FIELDS[typ]:
         raise ValueError('Unrecognised details for this bank change')
     if typ == 'finance_bank_period_unreconcile':
@@ -153,6 +164,12 @@ def undeposited_account(db: Session, entity_id: int):
 
 
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
+    if typ in TAG_TYPES:
+        from . import report_tags
+        return report_tags.preview(db, typ, d, actor)
+    if typ in ASSET_TYPES:
+        from . import fixed_assets
+        return fixed_assets.preview(db, typ, d, actor)
     c = validate(db, typ, d, actor)
     if typ == 'finance_bank_period_reconcile':
         return {'summary': f"Reconcile {c['date_from']} to {c['date_to']} (closing {c['statement_closing_paise']} paise, difference zero)", 'lines': []}
@@ -165,6 +182,12 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
+    if typ in TAG_TYPES:
+        from . import report_tags
+        return report_tags.apply(db, item, actor)
+    if typ in ASSET_TYPES:
+        from . import fixed_assets
+        return fixed_assets.apply(db, item, actor)
     c = validate(db, typ, item.after_data, actor)
     if typ == 'finance_bank_period_unreconcile':
         row = FinanceBankPeriodRecUndo(period_rec_id=c['period_rec_id'], reason=c['reason'], ticket_id=item.ticket_id)

@@ -1429,10 +1429,10 @@ def _run_report(db, kind, params, user=None):
 
 @router.get('/reports/run')
 def report_run(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
-               date_to: str | None = None, compare: int = 0, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+               date_to: str | None = None, compare: int = 0, tag: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """One runner for every statement report: period presets, compare columns and a drill-down filter."""
     return _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from,
-                                  'date_to': date_to, 'compare': compare}, user)
+                                  'date_to': date_to, 'compare': compare, 'tag': tag}, user)
 
 
 @router.get('/reports/run.pdf')
@@ -1446,6 +1446,126 @@ def report_run_pdf(entity_id: int, kind: str = 'pnl', preset: str | None = None,
     ent = db.get(AccountingEntity, entity_id)
     pdf = render_report_pdf(db, data, getattr(ent, 'name', '') or '', local_today().isoformat())
     return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{kind}.pdf"'})
+
+
+class ExpenseSplitIn(BaseModel):
+    common: dict
+    shares: list[dict] = Field(min_length=2, max_length=20)
+    batch_key: str = Field(min_length=8, max_length=80)
+
+
+class ExpenseCloneIn(BaseModel):
+    date: str = Field(min_length=10, max_length=10)
+    request_key: str = Field(min_length=12, max_length=100)
+
+
+class ExpenseBulkIn(BaseModel):
+    expenses: list[dict] = Field(min_length=1, max_length=50)
+    batch_key: str = Field(min_length=8, max_length=80)
+
+
+@router.post('/expenses/split')
+def split_expense_draft(v: ExpenseSplitIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One bill shared across projects: one expense per project on one ticket."""
+    from .expense_tools import split_payloads
+    try:
+        payloads = split_payloads(v.common, v.shares, v.batch_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expense split across projects in Books')
+    return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+@router.post('/expenses/{expense_id}/clone')
+def clone_expense_draft(expense_id: int, v: ExpenseCloneIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A new expense like an earlier one, on another date."""
+    from .main import _manual_draft
+    from .expense_tools import clone_payload
+    try:
+        data = clone_payload(db, expense_id, date=v.date, request_key=v.request_key)
+        return _manual_draft(db, user, 'finance_expense', data, evidence='Expense copied in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(404 if 'not found' in str(exc) else 422, str(exc))
+
+
+@router.post('/expenses/bulk')
+def bulk_expense_draft(v: ExpenseBulkIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Up to 50 expenses on one ticket (also the path for a pasted or imported list)."""
+    from .expense_tools import bulk_payloads
+    try:
+        payloads = bulk_payloads(v.expenses, v.batch_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expenses added together in Books')
+    return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+class TagDefineIn(BaseModel):
+    entity_id: int
+    name: str = Field(min_length=1, max_length=60)
+    options: list[str] = Field(min_length=1, max_length=200)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class TagAssignIn(BaseModel):
+    entity_id: int
+    tag_id: int
+    option: str | None = Field(default=None, max_length=60)
+    journal_ids: list[int] = Field(min_length=1, max_length=200)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.get('/tags')
+def list_tags(entity_id: int, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from .report_tags import current_tags
+    return {'tags': [{'id': t.id, 'name': t.name, 'options': t.options} for t in current_tags(db, entity_id).values()]}
+
+
+@router.post('/tags')
+def define_tag_draft(v: TagDefineIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_tag_define', v, 'Reporting tag changed in Books')
+
+
+@router.post('/tags/assign')
+def assign_tag_draft(v: TagAssignIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_tag_assign', v, 'Entries marked with a tag in Books')
+
+
+class AssetIn(BaseModel):
+    entity_id: int
+    name: str = Field(min_length=2, max_length=150)
+    purchase_date: str = Field(min_length=10, max_length=10)
+    cost_paise: int
+    salvage_paise: int = 0
+    method: str = Field(max_length=4)
+    life_months: int | None = None
+    rate_bps: int | None = None
+    asset_account_id: int
+    expense_account_id: int
+    accum_account_id: int
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class DepreciateIn(BaseModel):
+    entity_id: int
+    year_month: str = Field(min_length=7, max_length=7)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.get('/fixed-assets')
+def fixed_assets_register(entity_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    from .fixed_assets import register
+    return register(db, entity_id)
+
+
+@router.post('/fixed-assets')
+def register_asset_draft(v: AssetIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_asset_register', v, 'Fixed asset registered in Books')
+
+
+@router.post('/fixed-assets/depreciate')
+def depreciate_assets_draft(v: DepreciateIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_asset_depreciate', v, 'Monthly depreciation in Books')
 
 
 class Gstr2bIn(BaseModel):

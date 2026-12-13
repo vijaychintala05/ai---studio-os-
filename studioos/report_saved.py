@@ -13,7 +13,7 @@ from .roles import AMOUNT_ROLES, BROAD_SCOPE_ROLES
 
 CADENCES = ('daily', 'weekly', 'monthly')
 MAX_PER_PERSON = 50
-ALLOWED_PARAMS = {'entity_id', 'preset', 'date_from', 'date_to', 'project_id', 'compare', 'account_id'}
+ALLOWED_PARAMS = {'entity_id', 'preset', 'date_from', 'date_to', 'project_id', 'compare', 'account_id', 'tag'}
 
 
 def clean_params(params: dict) -> dict:
