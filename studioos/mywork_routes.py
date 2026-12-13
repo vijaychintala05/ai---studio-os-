@@ -333,7 +333,7 @@ def collect_work_items(
                 'entity_id': r.id,
                 'label': f'Snag #{r.id}',
                 'screen': 'projects',
-                'tab': 'snags',
+                'tab': 'site',   # the project page shows snags on its "Site & Snags" tab
             },
             impact=f"Severity: {d.get('severity')}" if d.get('severity') else '',
             attachments_count=snag_photo_counts.get(r.id, 0),
