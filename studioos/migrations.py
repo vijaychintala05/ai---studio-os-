@@ -623,6 +623,10 @@ def _apply_migrations(engine, connection=None):
         add_column('finance_bank_rules', 'criteria', 'JSON')
         add_column('finance_bank_rules', 'match_all', 'BOOLEAN DEFAULT TRUE')
         add_column('finance_bank_rules', 'record_as', 'VARCHAR(20)')
+        # report speed (plan 15.1): indexes only, no data change
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_gl_lines_account_id ON gl_lines(account_id)'))
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_gl_lines_project_id ON gl_lines(project_id)'))
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_gl_journals_entity_entry_date ON gl_journals(entity_id, entry_date)'))
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))

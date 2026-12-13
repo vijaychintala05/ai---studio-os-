@@ -247,6 +247,7 @@
   "POST /api/books/attachments",
   "POST /api/books/tax/preview",
   "POST /api/books/tax/settings",
+  "GET /api/books/reports/run",
   "GET /api/books/reports/pnl",
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
@@ -595,7 +596,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 529,
+ "route_count": 530,
  "routes": [
   {
    "dependencies": [],
@@ -1964,6 +1965,19 @@
     "GET"
    ],
    "path": "/api/books/reports/purchases-by-supplier",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_run",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/run",
    "status_code": null
   },
   {

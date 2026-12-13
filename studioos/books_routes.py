@@ -1419,16 +1419,28 @@ def _report_dates(date_from: str | None = None, date_to: str | None = None, as_o
         raise HTTPException(422, 'The From date is after the To date. Pick a From date on or before the To date.')
 
 
+def _run_report(db, kind, params, user=None):
+    from .report_engine import run_report
+    try:
+        return run_report(db, kind, params, user)
+    except ValueError as exc:
+        raise HTTPException(404 if 'Company not found' in str(exc) else 422, str(exc))
+
+
+@router.get('/reports/run')
+def report_run(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
+               date_to: str | None = None, compare: int = 0, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """One runner for every statement report: period presets, compare columns and a drill-down filter."""
+    return _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from,
+                                  'date_to': date_to, 'compare': compare}, user)
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Profit & Loss statement from posted GL lines (owner & accounts only)."""
     _report_dates(date_from, date_to)
-    from .financial_statements import profit_and_loss
-    try:
-        return profit_and_loss(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'pnl', {'entity_id': entity_id, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to})
 
 
 @router.get('/reports/balance-sheet')
@@ -1436,11 +1448,7 @@ def report_balance_sheet(entity_id: int, as_of: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Balance Sheet from posted GL lines (owner & accounts only)."""
     _report_dates(as_of=as_of)
-    from .financial_statements import balance_sheet
-    try:
-        return balance_sheet(db, entity_id, as_of=as_of)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'balance_sheet', {'entity_id': entity_id, 'date_to': as_of})
 
 
 @router.get('/reports/cash-flow')
@@ -1448,14 +1456,7 @@ def report_cash_flow(entity_id: int, project_id: int | None = None, date_from: s
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only); optionally one project."""
     _report_dates(date_from, date_to)
-    from .financial_statements import cash_flow_statement
-    if project_id is not None:
-        from .access import require_project_access
-        require_project_access(db, user, project_id)
-    try:
-        return cash_flow_statement(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'cash_flow', {'entity_id': entity_id, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 class RecurringEntryIn(BaseModel):
@@ -1698,11 +1699,7 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Trial Balance with Opening, Period, and Closing Dr/Cr from posted GL lines."""
     _report_dates(date_from, date_to)
-    from .financial_statements import trial_balance_report
-    try:
-        return trial_balance_report(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'trial_balance', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to})
 
 
 @router.get('/reports/moved-entries')
@@ -1710,11 +1707,7 @@ def report_moved_entries(entity_id: int, date_from: str | None = None, date_to: 
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Entries that an approved correction moved from one account to another."""
     _report_dates(date_from, date_to)
-    from .financial_statements import moved_entries_report
-    try:
-        return moved_entries_report(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'moved_entries', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to})
 
 
 @router.get('/reports/project-profitability')
