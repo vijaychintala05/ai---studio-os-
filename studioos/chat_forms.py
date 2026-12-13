@@ -42,7 +42,9 @@ _SEP = re.compile(r'^\s*(?:is|to|as|=|:|should be|will be|-)\s*', re.I)
 
 def parse_date(text, today=None):
     t = ' '.join(str(text or '').lower().replace(',', ' ').split()).rstrip('.')
-    today = today or date.today()
+    if today is None:
+        from .chart_of_accounts import local_today
+        today = local_today()
     if t in ('today', 'now'):
         return today.isoformat()
     if t == 'tomorrow':
