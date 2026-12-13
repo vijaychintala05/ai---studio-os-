@@ -259,19 +259,35 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 
 
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
+    """The line the approver reads. It names invoices and retainers by their own numbers and references, as the
+    person entering them does; before round 12 it said 'invoice #12' and 'advance #3', which are database ids."""
     clean = validate(db, typ, d, actor)
+
+    def inv_no(invoice_id):
+        inv = db.get(SalesInvoice, invoice_id)
+        return inv.invoice_number if inv else f'#{invoice_id}'
+
     if typ == 'sales_receipt':
-        return {'summary': f"Client receipt ₹{clean['amount_paise'] / 100:,.2f} (TDS ₹{clean['tds_paise'] / 100:,.2f}) against invoice #{clean['invoice_id']}", 'lines': []}
+        tds = f" plus TDS ₹{clean['tds_paise'] / 100:,.2f}" if clean['tds_paise'] else ''
+        return {'summary': f"Client receipt ₹{clean['amount_paise'] / 100:,.2f}{tds} against invoice {inv_no(clean['invoice_id'])}", 'lines': []}
     if typ == 'sales_reverse_receipt':
-        return {'summary': f"Reverse receipt #{clean['receipt_id']} ({clean['reason']})", 'lines': []}
+        rec = db.get(SalesReceipt, clean['receipt_id'])
+        what = f"{rec.reference} of ₹{(rec.amount_paise + rec.tds_paise) / 100:,.2f} on invoice {inv_no(rec.invoice_id)}" if rec else f"#{clean['receipt_id']}"
+        return {'summary': f"Reverse receipt {what} ({clean['reason']})", 'lines': []}
     if typ == 'sales_reverse_advance_allocation':
-        return {'summary': f"Undo advance applied to invoice (allocation #{clean['allocation_id']}, {clean['reason']})", 'lines': []}
+        alloc = db.get(SalesAdvanceAllocation, clean['allocation_id'])
+        adv = db.get(SalesAdvance, alloc.advance_id) if alloc else None
+        what = (f"retainer {adv.reference} applied to invoice {inv_no(alloc.invoice_id)} (₹{alloc.amount_paise / 100:,.2f})"
+                if alloc and adv else f"allocation #{clean['allocation_id']}")
+        return {'summary': f"Undo {what} ({clean['reason']})", 'lines': []}
     if typ == 'sales_reverse_advance':
         adv = db.get(SalesAdvance, clean['advance_id'])
         return {'summary': f"Undo client retainer {adv.reference} of ₹{adv.amount_paise / 100:,.2f} ({clean['reason']})", 'lines': []}
     if typ == 'sales_advance':
         return {'summary': f"Client advance / retainer ₹{clean['amount_paise'] / 100:,.2f} (ref {clean['reference']})", 'lines': []}
-    return {'summary': f"Allocate ₹{clean['amount_paise'] / 100:,.2f} from advance #{clean['advance_id']} to invoice #{clean['invoice_id']}", 'lines': []}
+    adv = db.get(SalesAdvance, clean['advance_id'])
+    return {'summary': f"Apply ₹{clean['amount_paise'] / 100:,.2f} from retainer {adv.reference if adv else '#' + str(clean['advance_id'])} "
+                       f"to invoice {inv_no(clean['invoice_id'])}", 'lines': []}
 
 
 def apply(db: Session, item, actor) -> dict:
