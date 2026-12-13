@@ -204,9 +204,9 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
     }
 
 
-def cash_flow_statement(db: Session, entity_id: int, *, date_from: str | None = None,
+def cash_flow_statement(db: Session, entity_id: int, *, project_id: int | None = None, date_from: str | None = None,
                         date_to: str | None = None) -> dict:
-    """Money in and out of the bank and cash accounts. Each entry counts once, by its net effect on them, so
+    """Money in and out of the bank and cash accounts (with a project, only the lines tagged to it). Each entry counts once, by its net effect on them, so
     money moved between the studio's own accounts is left out, as are an entry and its undo inside the period."""
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
@@ -214,7 +214,7 @@ def cash_flow_statement(db: Session, entity_id: int, *, date_from: str | None = 
     cash_kinds = ('bank', 'cash')
     net_by_journal: dict[int, int] = defaultdict(int)
     event_of: dict[int, str] = {}
-    for r in _posted_lines(db, entity_id, date_from=date_from, date_to=date_to):
+    for r in _posted_lines(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to):
         if (r.kind or '').lower() not in cash_kinds:
             continue
         net_by_journal[r.journal_id] += r.amount_paise if r.side == 'debit' else -r.amount_paise
@@ -237,9 +237,9 @@ def cash_flow_statement(db: Session, entity_id: int, *, date_from: str | None = 
     if date_from:
         before = (date.fromisoformat(date_from) - timedelta(days=1)).isoformat()
         opening = sum((r.amount_paise if r.side == 'debit' else -r.amount_paise)
-                      for r in _posted_lines(db, entity_id, date_to=before) if (r.kind or '').lower() in cash_kinds)
+                      for r in _posted_lines(db, entity_id, project_id=project_id, date_to=before) if (r.kind or '').lower() in cash_kinds)
     return {
-        'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
+        'entity_id': entity_id, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to,
         'opening_cash_paise': opening,
         'inflow_paise': inflow, 'outflow_paise': outflow,
         'net_cash_change_paise': inflow - outflow,
@@ -433,6 +433,7 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
 
     from .operating_totals import amounts, portfolio_totals
     from .project_budget import budget_position, effective_budget_paise
+    from .project_cash import project_cash
 
     # Same readers as the project page and Budget screen (BOOKS_PROJECTS_GAPS B2, G5).
     budget = effective_budget_paise(proj)
@@ -463,6 +464,7 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         'po_remaining_paise': sum(p['remaining_paise'] for p in po_rows),
         'purchase_orders': po_rows,
         'pnl': pnl,
+        'cash': project_cash(db, proj),
     }
 
 

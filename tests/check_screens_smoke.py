@@ -487,7 +487,10 @@ def test_books_sales_and_chat_open_common_forms(admin, browser, tmp_path, monkey
             ('bill', '#bkBillForm'), ('vendor', '#bkVendorForm'), ('client', '#senseClientForm'),
             ('transfer', '#bkTransferForm'), ('journal', '#bkJournalForm'),
         ):
-            page.locator(f'#mainContent [data-sense-new="{action}"]').click()
+            button = page.locator(f'#mainContent [data-sense-new="{action}"]')
+            if not button.is_visible():   # the rarer Books actions sit under More
+                page.locator('#mainContent .money-more > summary').click()
+            button.click()
             expect(page.locator(selector)).to_be_visible()
             if action == 'bill':
                 page.locator('#bkBillFiles').set_input_files({
