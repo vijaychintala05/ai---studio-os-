@@ -7,11 +7,11 @@ import datetime as dt
 
 from collections import defaultdict
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from . import rhythm_core as core
 from .access import visible_project_ids
-from .db import ApprovalTicket, ApprovalTicketItem, FlexibleRecord, GLJournal, GLLine, SiteReport, Task
+from .db import ApprovalTicket, ApprovalTicketItem, FlexibleRecord, GLJournal, GLLine, Project, SiteReport, Task
 from .security import APPROVERS, FINANCE_READ
 from .time_rules import STUDIO_UTC_OFFSET_MINUTES
 
@@ -60,7 +60,7 @@ def _meetings(db, user, today):
         if when == today.isoformat():
             meetings.append(f"{d.get('meeting_type') or 'Meeting'} today" + (f": {d['decisions']}"[:80] if d.get('decisions') else ''))
         elif (today - dt.timedelta(days=7)).isoformat() <= when < today.isoformat() and d.get('next_steps'):
-            follow.append(f"follow up from {when}: {str(d['next_steps'])[:80]}")
+            follow.append(f"follow up from {core.day_text(when)}: {str(d['next_steps'])[:80]}")
     return meetings + follow
 
 
@@ -68,7 +68,7 @@ def _pending_tickets(db):
     ids = db.scalars(select(ApprovalTicketItem.ticket_id).where(ApprovalTicketItem.status == 'pending').distinct()).all()
     rows = db.scalars(select(ApprovalTicket).where(ApprovalTicket.id.in_(ids), ApprovalTicket.status.notin_(['committed', 'reversed']))
                       .order_by(ApprovalTicket.id)).all() if ids else []
-    return [f"ticket #{t.id}: {(t.summary or 'waiting for a decision')[:80]}" for t in rows]
+    return [f"Change request #{t.id}: {(t.summary or 'waiting for a decision')[:80]}" for t in rows]
 
 
 def _pending_money(db):
@@ -111,7 +111,7 @@ def _tasks_completed_today(db, user, today):
             continue
         task = db.get(Task, d.get('id')) if type(d.get('id')) is int else None
         if task and task.assignee in names:
-            out.append(f'#{task.id} {task.title}')
+            out.append(task.title)
     return out
 
 
@@ -122,7 +122,7 @@ def _decisions_today(db, user, today):
         if _local_date(t.committed_at) != today:
             continue
         if user.role in APPROVERS or t.submitter_id == user.id:
-            out.append(f"ticket #{t.id} saved: {(t.summary or 'no summary')[:80]}")
+            out.append(f"Change request #{t.id} saved: {(t.summary or 'no summary')[:80]}")
     return out
 
 
@@ -149,16 +149,19 @@ def _progress(db, user, today, healths):
     for h in healths:
         if user.role in APPROVERS or h['project_id'] in mine:
             extra = f", {reports[h['project_id']]} site report(s) today" if reports.get(h['project_id']) else ''
-            out.append(f"{h['project']}: {h['status'].replace('_', ' ')}{extra}")
+            out.append(f"{h['project']}: {core.LABELS[h['status']]}{extra}")
     return out
 
 
 def evening_sections(db, user, today, todos, healths):
     tomorrow = (today + dt.timedelta(days=1)).isoformat()
     names = _names(user)
-    tomorrow_tasks = db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.due_date == tomorrow,
-                                                   Task.status.notin_(core.CLOSED))).all()
-    tomorrow_lines = [f"#{t.id} {t.title}" for t in tomorrow_tasks]
+    allowed = visible_project_ids(db, user)
+    tomorrow_tasks = db.execute(select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id).where(
+        Task.assignee.in_(names), Task.deleted_at.is_(None), Task.due_date == tomorrow, Task.status.notin_(core.CLOSED),
+        or_(Task.project_id.is_(None), Project.deleted_at.is_(None)))).all()
+    tomorrow_lines = [f"{t.title} ({p})" if p else t.title for t, p in tomorrow_tasks
+                      if t.project_id is None or allowed is None or t.project_id in allowed]
     tomorrow_lines += [core.item_line(i) for i in todos if i['reason'] == 'snag' and i.get('due') == tomorrow]
     return {
         'Critical Unresolved Issues': [core.item_line(i) for i in core.urgent(todos, today)],

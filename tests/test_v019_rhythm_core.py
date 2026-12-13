@@ -23,7 +23,7 @@ def test_morning_list_orders_overdue_due_today_and_ready_and_names_blockers():
     # task 4 is blocked and not due, task 5 is simply later: neither is listed
     blocked_due_today = c.morning_todos([T(4, '2026-03-18')], links, status, TODAY)
     assert blocked_due_today[0]['blocked_by'] == [8]
-    assert 'waiting for #8' in c.morning_text('Asha', blocked_due_today, TODAY)
+    assert 'waiting for 1 earlier task' in c.morning_text('Asha', blocked_due_today, TODAY)
 
 
 def test_morning_list_skips_closed_and_handles_bad_dates_and_empty():
@@ -36,7 +36,7 @@ def test_project_health_delayed_at_risk_on_track():
     delayed = c.project_health([T(1, '2026-03-10'), T(2, '2026-03-05')], [], TODAY)
     assert delayed['status'] == 'delayed' and delayed['overdue'] == 2 and delayed['blocking']['task_id'] == 2
     risk = c.project_health([T(1, '2026-03-30'), T(2, '2026-03-20')], [L(1, 2)], TODAY)
-    assert risk['status'] == 'at_risk' and risk['blocking']['task_id'] == 2 and '#1' in risk['blocking']['reason']
+    assert risk['status'] == 'at_risk' and risk['blocking']['task_id'] == 2 and 'waiting for "' in risk['blocking']['reason']
     ok = c.project_health([T(1, '2026-03-30'), T(2, '2026-04-20')], [L(1, 2)], TODAY)
     assert ok['status'] == 'on_track' and ok['blocking'] is None
     closed = c.project_health([T(1, '2026-03-10', 'done'), T(2, '2026-03-20')], [L(1, 2)], TODAY)

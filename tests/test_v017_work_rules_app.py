@@ -40,7 +40,7 @@ def test_hard_link_blocks_closing_until_the_earlier_task_is_done(admin):
     p, (a, b, _) = project_with_tasks(admin)
     save(admin, 'work_link', {'predecessor_id': a['id'], 'successor_id': b['id'], 'kind': 'hard'})
     blocked = write(admin, 'patch', f"/api/tasks/{b['id']}/complete")
-    assert blocked.status_code == 400 and f"#{a['id']}" in blocked.text
+    assert blocked.status_code == 400 and a['title'] in blocked.text
     done_a = write(admin, 'patch', f"/api/tasks/{a['id']}/complete")
     assert done_a.status_code == 200, done_a.text
     saved = write(admin, 'post', f"/api/tickets/{done_a.json()['ticket_id']}/approve-and-save", {'confirmed': []})

@@ -27,7 +27,7 @@ def test_snag_items_are_the_persons_open_snags_oldest_first():
 
 def test_morning_text_names_the_snag():
     items = c.snag_items([rec(9, title='Crack in wall', owner=7, issue_status='Open')], 7, TODAY)
-    assert 'snag #9 Crack in wall: open snag' in c.morning_text('Asha', items, TODAY)
+    assert 'Snag: Crack in wall: open snag' in c.morning_text('Asha', items, TODAY)
 
 
 def test_the_api_lists_the_signed_in_persons_snags(admin):

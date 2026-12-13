@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from . import rhythm_core as core
 from . import rhythm_summaries as summaries
 from .access import visible_project_ids
+from .project_budget import is_closed_stage
 from .db import FlexibleRecord, JobRun, Project, SessionLocal, SummaryDelivery, Task, User, now
 from .work_rules import active_links
 
@@ -38,6 +39,11 @@ def person_todos(db, user, today):
     links = active_links(db, ids)
     status_of = _status_map(db, ids | {l['predecessor_id'] for l in links})
     todos = core.morning_todos(tasks, links, status_of, today)
+    waiting_on = {b for i in todos for b in i['blocked_by']}
+    if waiting_on:
+        titles = {t.id: t.title for t in db.scalars(select(Task).where(Task.id.in_(list(waiting_on))))}
+        for i in todos:
+            i['blocked_by_titles'] = [titles.get(b, '') for b in i['blocked_by']]
     snag_query = (select(FlexibleRecord, Project.name).outerjoin(Project, Project.id == FlexibleRecord.project_id)
                   .where(FlexibleRecord.record_type == core.SNAG_TYPE, FlexibleRecord.deleted_at.is_(None),
                          Project.deleted_at.is_(None)))
@@ -50,6 +56,8 @@ def person_todos(db, user, today):
 def project_healths(db, today):
     out = []
     for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.id)):
+        if is_closed_stage(p.stage):
+            continue                    # a closed project is never on track, at risk or delayed: nothing is left to judge
         rows = db.scalars(select(Task).where(Task.project_id == p.id, Task.deleted_at.is_(None))).all()
         tasks = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status} for t in rows]
         links = active_links(db, {t['id'] for t in tasks})
