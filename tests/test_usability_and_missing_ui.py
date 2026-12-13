@@ -169,8 +169,9 @@ def test_bud01_bk15_and_prj06_backend_endpoints_accept_ui_payloads(admin):
         "payload_json": {"entity_id": entity_id, "amount_paise": 2_500_000, "note": "Rent"},
         "request_key": "fict-rec-ui-0001",
     })
-    assert r_rec.status_code == 200, r_rec.text
-    assert r_rec.json().get("ticket_id")
+    # An amount alone can never make a bill draft, so the template is refused up front
+    # (tests/test_recurring_copy.py covers the copy-a-saved-entry path the form now uses).
+    assert r_rec.status_code == 422 and "lines to repeat" in r_rec.text, r_rec.text
 
     # PRJ-06 payload
     r_prj = write(admin, "post", "/api/tickets/proposals", {

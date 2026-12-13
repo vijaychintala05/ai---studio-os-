@@ -131,11 +131,16 @@ def test_supplier_page_lists_unused_advances_with_an_undo_button():
     source = (ROOT / 'studioos/static/books.js').read_text()
     start = source.index('function bkSupplierAdvances(d)')
     function = source[start:source.index('\n}\n', start) + 3]
+    for helper in ('function bkOpenDirectBills(d)', 'function bkApplyButton('):   # the Apply-to-a-bill button it shows
+        at = source.index(helper)
+        function += source[at:source.index('\n}\n', at) + 3]
     script = function + r"""
 const html = bkSupplierAdvances({id: 7, unallocated_advances: [
   {id: 3, kind: 'bank', reference: 'FICT-A', payment_date: '2026-08-01', amount_paise: 1000, remaining_paise: 1000},
   {id: 4, kind: 'cash', reference: 'FICT-B', payment_date: '2026-08-02', amount_paise: 1000, remaining_paise: 400}]});
-process.stdout.write(JSON.stringify({html, empty: bkSupplierAdvances({unallocated_advances: []})}));
+const withBill = bkSupplierAdvances({id: 7, bills: [{id: 9, direct_bill: true, owed_paise: 500}], unallocated_advances: [
+  {id: 3, kind: 'bank', reference: 'FICT-A', payment_date: '2026-08-01', amount_paise: 1000, remaining_paise: 1000}]});
+process.stdout.write(JSON.stringify({html, withBill, empty: bkSupplierAdvances({unallocated_advances: []})}));
 """
     prelude = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; "
                "const BK_WRITE_ROLES = ['admin']; const state = {user: {role: 'admin'}};\n")
@@ -145,6 +150,8 @@ process.stdout.write(JSON.stringify({html, empty: bkSupplierAdvances({unallocate
     assert 'Unused advances' in html and 'FICT-A' in html and 'FICT-B' in html
     assert html.count('data-bk-undo-advance') == 1
     assert 'data-id="3"' in html and 'data-kind="bank"' in html
+    assert 'data-bk-apply-source' not in html                       # no open bill to apply it to
+    assert 'data-bk-apply-source' in result['withBill'] and 'data-bk-undo-advance' in result['withBill']
     assert result['empty'] == ''
     assert 'bkSupplierAdvances(d)' in source.split('function bkSupplierAdvances', 1)[1].split('supplierSection', 1)[1]
 

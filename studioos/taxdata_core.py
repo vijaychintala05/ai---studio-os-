@@ -26,7 +26,8 @@ def check_rule(kind, key, scope, value, effective_from):
         raise ValueError('A rule value is too large')
     _reject_floats(value)
     try:
-        dt.date.fromisoformat(effective_from)
+        if dt.date.fromisoformat(effective_from).isoformat() != effective_from:
+            raise ValueError    # week dates (2026-W14-3) and 20260401 parse, but compare wrongly as text
     except (TypeError, ValueError):
         raise ValueError('Effective-from must be a date like 2026-04-01') from None
 

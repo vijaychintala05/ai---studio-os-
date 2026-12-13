@@ -13,7 +13,7 @@ from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, FinanceReversal, GLAccount, GLJournal, GLLine,
                  Party, SalesAdvance, SalesAdvanceAllocation, SalesCreditNote, SalesInvoice,
                  SalesReceipt, add_audit)
-from .sales_invoices import assert_period_open
+from .sales_invoices import assert_dated_open
 
 SALES_RECEIPT_TYPES = frozenset({'sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance',
                                  'sales_reverse_advance_allocation', 'sales_reverse_advance'})
@@ -30,11 +30,17 @@ SALES_RECEIPT_FIELDS = {
 
 
 def _iso(val: str, label: str) -> str:
-    s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    from .sales_invoices import iso_day
+    return iso_day(val, label)
+
+
+def _received_on(val) -> str:
+    """The date money came in: a real date, and not in the future (the same rule as supplier payments)."""
+    from .chart_of_accounts import local_today
+    day = _iso(val, 'Receipt date')
+    if day > local_today().isoformat():
+        raise ValueError('Receipt date cannot be in the future.')
+    return day
 
 
 def _reversed_subq(journal_col):
@@ -92,6 +98,11 @@ def advance_remaining(db: Session, advance_id: int) -> int:
     return max(0, adv.amount_paise - used)
 
 
+def _bank_area(account) -> tuple[str, ...]:
+    """Money into a bank account also falls under the Bank lock, as supplier payments do."""
+    return ('bank',) if account is not None and account.kind == 'bank' else ()
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_receipt':
         inv_id = int(d.get('invoice_id') or 0)
@@ -114,11 +125,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         owed = invoice_outstanding(db, inv.id)
         if amt + tds > owed:
             raise ValueError(f'Receipt plus TDS exceeds what is still owed on invoice {inv.invoice_number} (₹{owed / 100:,.2f}).')
-        rdate = _iso(d.get('receipt_date'), 'Receipt date')
+        rdate = _received_on(d.get('receipt_date'))
         if rdate < inv.invoice_date:
             raise ValueError(f"The receipt date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}). "
                              'If the client paid before the invoice, record it as a client advance and apply it to the invoice.')
-        assert_period_open(db, inv.entity_id, rdate[:7])
+        assert_dated_open(db, inv.entity_id, rdate, 'sales', *_bank_area(dep))
         ref = str(d.get('reference') or '').strip()
         if not ref:
             raise ValueError('Payment reference is required.')
@@ -144,7 +155,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the receipt.')
         inv = db.get(SalesInvoice, rec.invoice_id)
-        assert_period_open(db, inv.entity_id, rec.receipt_date[:7])
+        assert_dated_open(db, inv.entity_id, rec.receipt_date, 'sales', *_bank_area(db.get(GLAccount, rec.deposit_account_id)))
         return {'receipt_id': rec.id, 'reason': reason[:300]}
 
     if typ == 'sales_advance':
@@ -163,8 +174,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         amt = whole_number(d.get('amount_paise'), 'Advance amount (paise)')
         if amt <= 0:
             raise ValueError('Advance amount must be positive.')
-        rdate = _iso(d.get('receipt_date'), 'Receipt date')
-        assert_period_open(db, ent_id, rdate[:7])
+        rdate = _received_on(d.get('receipt_date'))
+        assert_dated_open(db, ent_id, rdate, 'sales', *_bank_area(dep))
         ref = str(d.get('reference') or '').strip()
         if not ref:
             raise ValueError('Payment reference is required.')
@@ -190,7 +201,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for undoing the applied advance.')
         inv = db.get(SalesInvoice, alloc.invoice_id)
-        assert_period_open(db, inv.entity_id, alloc.allocation_date[:7])
+        assert_dated_open(db, inv.entity_id, alloc.allocation_date, 'sales')
         return {'allocation_id': alloc.id, 'invoice_id': inv.id, 'reason': reason[:300]}
 
     if typ == 'sales_reverse_advance':
@@ -210,7 +221,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for undoing the retainer.')
-        assert_period_open(db, adv.entity_id, adv.receipt_date[:7])
+        assert_dated_open(db, adv.entity_id, adv.receipt_date, 'sales', *_bank_area(db.get(GLAccount, adv.deposit_account_id)))
         return {'advance_id': adv.id, 'entity_id': adv.entity_id, 'reason': reason[:300]}
 
     if typ == 'sales_allocate_advance':
@@ -234,7 +245,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f"The date applied cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
         if adate < adv.receipt_date:
             raise ValueError(f'The date applied cannot be earlier than the date the advance was received ({adv.receipt_date}).')
-        assert_period_open(db, inv.entity_id, adate[:7])
+        assert_dated_open(db, inv.entity_id, adate, 'sales')
         idem = str(d.get('idempotency_key') or '').strip()
         if not idem or db.scalar(select(SalesAdvanceAllocation.id).where(SalesAdvanceAllocation.idempotency_key == idem)):
             raise ValueError('Unique idempotency key is required.')
@@ -263,7 +274,6 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
-    from . import period_rules
 
     sub = finance_submitter(db, item)
     clean = validate(db, typ, item.after_data, sub)
@@ -275,9 +285,6 @@ def apply(db: Session, item, actor) -> dict:
         db.scalar(select(AccountingEntity.id).where(AccountingEntity.id == ent_id).with_for_update())
         db.info.pop('_period_locks', None)
         clean = validate(db, typ, item.after_data, sub)
-    doc_date = clean.get('receipt_date') or clean.get('advance_date') or clean.get('allocation_date')
-    if doc_date and ent_id is not None:
-        period_rules.check_document_date(db, ent_id, 'books', doc_date)
     if typ == 'sales_receipt':
         inv = db.get(SalesInvoice, clean['invoice_id'])
         rec = SalesReceipt(**clean, ticket_id=item.ticket_id)
@@ -371,7 +378,73 @@ def apply(db: Session, item, actor) -> dict:
     raise ValueError(f'Unknown sales receipt item type: {typ}')
 
 
-def customer_statement(db: Session, client_id: int, entity_id: int | None = None) -> dict:
+def client_account_activity(db: Session, client_id: int, entity_id: int | None = None, *,
+                            date_from: str | None = None, date_to: str | None = None) -> dict:
+    """Zoho's statement of account for one client: what the client owed at the start of the period, every invoice,
+    payment, retainer applied and credit note in the period by its own date with the balance after each, and what
+    the client owed at the end. A reversed item never reached the client's account, so it is left out, and so is
+    everything tied to a reversed invoice, the same way the owed figures count them. With no dates the closing
+    balance equals the statement's balance after credit notes."""
+    if date_from and date_to and date_from > date_to:
+        raise ValueError('The From date must be on or before the To date.')
+    live_inv = [SalesInvoice.client_id == client_id, SalesInvoice.journal_id.is_not(None),
+                ~_reversed_subq(SalesInvoice.journal_id)]
+    if entity_id is not None:
+        live_inv.append(SalesInvoice.entity_id == entity_id)
+    invoices = {inv.id: inv for inv in db.scalars(select(SalesInvoice).where(*live_inv))}
+    ids = list(invoices) or [-1]
+    events: list[tuple[str, int, int, dict]] = []      # (date, order within a day, id, row)
+    for inv in invoices.values():
+        events.append((inv.invoice_date, 0, inv.id, {'kind': 'invoice', 'date': inv.invoice_date,
+                       'reference': inv.invoice_number, 'detail': f'Due {inv.due_date}' if inv.due_date else '',
+                       'charge_paise': inv.total_paise, 'credit_paise': 0}))
+    for r in db.scalars(select(SalesReceipt).where(SalesReceipt.invoice_id.in_(ids), SalesReceipt.journal_id.is_not(None),
+                                                   ~_reversed_subq(SalesReceipt.journal_id))):
+        tds = int(r.tds_paise or 0)
+        detail = f'For invoice {invoices[r.invoice_id].invoice_number}' + (f', including TDS {tds / 100:,.2f}' if tds else '')
+        events.append((r.receipt_date, 1, r.id, {'kind': 'payment', 'date': r.receipt_date, 'reference': r.reference,
+                       'detail': detail, 'charge_paise': 0, 'credit_paise': int(r.amount_paise) + tds}))
+    for a in db.scalars(select(SalesAdvanceAllocation).where(
+            SalesAdvanceAllocation.invoice_id.in_(ids), SalesAdvanceAllocation.journal_id.is_not(None),
+            ~_reversed_subq(SalesAdvanceAllocation.journal_id))):
+        adv = db.get(SalesAdvance, a.advance_id)
+        events.append((a.allocation_date, 2, a.id, {'kind': 'retainer_applied', 'date': a.allocation_date,
+                       'reference': adv.reference if adv else '', 'detail': f'Retainer applied to invoice {invoices[a.invoice_id].invoice_number}',
+                       'charge_paise': 0, 'credit_paise': int(a.amount_paise)}))
+    cn_where = [SalesCreditNote.client_id == client_id, SalesCreditNote.journal_id.is_not(None),
+                ~_reversed_subq(SalesCreditNote.journal_id)]
+    if entity_id is not None:
+        cn_where.append(SalesCreditNote.entity_id == entity_id)
+    for cn in db.scalars(select(SalesCreditNote).where(*cn_where)):
+        if cn.invoice_id is not None and cn.invoice_id not in invoices:
+            continue                                   # tied to a reversed invoice, which owes nothing either way
+        detail = f'Against invoice {invoices[cn.invoice_id].invoice_number}' if cn.invoice_id else (cn.reason or 'Not tied to an invoice')
+        events.append((cn.note_date, 3, cn.id, {'kind': 'credit_note', 'date': cn.note_date, 'reference': cn.note_number,
+                       'detail': detail, 'charge_paise': 0, 'credit_paise': int(cn.total_paise)}))
+    events.sort(key=lambda e: (str(e[0] or ''), e[1], e[2]))
+    opening = 0
+    rows = []
+    balance = 0
+    for day, _, _, row in events:
+        day = str(day or '')
+        if date_to and day > date_to:
+            continue
+        change = row['charge_paise'] - row['credit_paise']
+        if date_from and day < date_from:
+            opening += change
+            continue
+        if not rows:
+            balance = opening
+        balance += change
+        rows.append({**row, 'balance_paise': balance})
+    closing = rows[-1]['balance_paise'] if rows else opening
+    return {'date_from': date_from or None, 'date_to': date_to or None, 'opening_balance_paise': opening,
+            'activity': rows, 'invoiced_paise': sum(r['charge_paise'] for r in rows),
+            'credited_paise': sum(r['credit_paise'] for r in rows), 'closing_balance_paise': closing}
+
+
+def customer_statement(db: Session, client_id: int, entity_id: int | None = None, *,
+                       date_from: str | None = None, date_to: str | None = None) -> dict:
     client = db.get(Party, client_id)
     if not client or client.deleted_at:
         raise ValueError('Client not found.')
@@ -383,13 +456,27 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
         adv_stmt = adv_stmt.where(SalesAdvance.entity_id == entity_id)
     invoices = []
     total_receivable = 0
+    # Only posted invoices are on the client's account. A reversed one is kept, marked, so it does not read as paid.
+    inv_stmt = inv_stmt.where(SalesInvoice.journal_id.is_not(None))
+    reversed_ids = set(db.scalars(select(SalesInvoice.id).where(
+        SalesInvoice.client_id == client_id, _reversed_subq(SalesInvoice.journal_id))))
     for inv in db.scalars(inv_stmt).all():
         owed = invoice_outstanding(db, inv.id)
         total_receivable += owed
         invoices.append({
             'id': inv.id, 'invoice_number': inv.invoice_number, 'invoice_date': inv.invoice_date,
             'due_date': inv.due_date, 'total_paise': inv.total_paise, 'owed_paise': owed,
+            'reversed': inv.id in reversed_ids,
         })
+    # Payments received against these invoices, like Zoho's Payments Received for one customer. A reversed payment
+    # never reached the client's account, so it is left out.
+    numbers = {i['id']: i['invoice_number'] for i in invoices}
+    payments = [{'id': r.id, 'invoice_id': r.invoice_id, 'invoice_number': numbers.get(r.invoice_id, ''),
+                 'receipt_date': r.receipt_date, 'reference': r.reference, 'amount_paise': r.amount_paise,
+                 'tds_paise': r.tds_paise or 0}
+                for r in db.scalars(select(SalesReceipt).where(
+                    SalesReceipt.invoice_id.in_(list(numbers) or [-1]), SalesReceipt.journal_id.is_not(None),
+                    ~_reversed_subq(SalesReceipt.journal_id)).order_by(SalesReceipt.receipt_date, SalesReceipt.id))]
     advances = []
     unallocated_total = 0
     for adv in db.scalars(adv_stmt).all():
@@ -414,10 +501,13 @@ def customer_statement(db: Session, client_id: int, entity_id: int | None = None
         'invoices': invoices,
         'advances': advances,
         'credit_notes': credit_notes,
+        'payments': payments,
+        'received_paise': sum(p['amount_paise'] + p['tds_paise'] for p in payments),
         'receivable_paise': total_receivable,
         'unallocated_advance_paise': unallocated_total,
         'unapplied_credit_paise': unapplied_credit,
         'balance_due_paise': total_receivable - unapplied_credit,
+        'account': client_account_activity(db, client_id, entity_id, date_from=date_from, date_to=date_to),
     }
 
 

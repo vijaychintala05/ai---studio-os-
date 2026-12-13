@@ -114,7 +114,8 @@ def _v_party_tax_profile(db, d):
         raise ValueError('Registration type must be regular, composition, unregistered or empty')
     import datetime as dt
     try:
-        dt.date.fromisoformat(d.get('effective_from'))
+        if dt.date.fromisoformat(d.get('effective_from')).isoformat() != d.get('effective_from'):
+            raise ValueError
     except (TypeError, ValueError):
         raise ValueError('Effective-from must be a date like 2026-04-01') from None
 

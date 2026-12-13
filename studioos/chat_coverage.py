@@ -120,6 +120,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- ready: Package 2 (Sales) ----------------------------------------------------------------------------------
     (r'^GET /api/sales/(summary|options)$', READY, 'sales_summary'),
     (r'^GET /api/sales/quotes$', READY, 'sales_quotes_list'),
+    # Payments received across all clients: a list to read on the Receipts screen, so chat links to it.
+    (r'^GET /api/sales/payments-received$', LINK, 'sales'),
     (r'^GET /api/sales/unbilled-expenses$', LINK, 'sales'),
     (r'^GET /api/sales/clients/\{client_id\}/statement$', READY, 'open_client_statement'),
     (r'^POST /api/sales/quotes(/\{quote_id\}/accept)?$', READY, 'draft_sales_quote'),
@@ -131,8 +133,12 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/projects/\{project_id\}/accounting$', READY, 'books_project_accounting'),
     (r'^POST /api/books/(manual-journals|transfers|accounts(/update)?|account-budgets|recurring|bills/allocate|bank-unreconcile)$', READY, 'books_journal_or_transfer_draft'),
     (r'^GET /api/books/parties/\{party_id\}$', LINK, 'books'),
-    (r'^POST /api/books/parties/\{party_id\}/edit$', LINK, 'books'),
-    (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen   # edit a client or supplier on the Books screen
+    (r'^GET /api/books/recurring/sources$', LINK, 'books'),   # saved entries a recurring template can repeat
+    (r'^POST /api/books/parties/\{party_id\}/edit$', LINK, 'books'),   # edit a client or supplier on the Books screen
+    (r'^GET /api/books/journals-and-transfers$', LINK, 'books'),   # past journals and money moves, reversed on the Books screen
+    (r'^GET /api/books/bills-list$', LINK, 'books'),   # every supplier bill with its status, on the Books screen
+    (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen
+    (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen
     (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
     (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|staff-payments|supplier-payments|text-entries)(/.*)?$', LINK, 'ledger'),
     (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),

@@ -84,3 +84,10 @@ def test_unpaid_invoice_register():
     from pathlib import Path
 
     subprocess.run(['node', '--test', Path(__file__).with_name('check_unpaid_invoices.cjs')], check=True)
+
+
+def test_record_payment_from_unpaid_invoice():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(['node', '--test', Path(__file__).with_name('check_invoice_record_payment.cjs')], check=True)

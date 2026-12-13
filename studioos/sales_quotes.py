@@ -4,7 +4,6 @@ revision can supersede it.
 """
 from __future__ import annotations
 
-from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -23,11 +22,8 @@ SALES_QUOTE_FIELDS = {
 
 
 def _iso(val: str, label: str) -> str:
-    s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    from .sales_invoices import iso_day
+    return iso_day(val, label)
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
@@ -106,7 +102,15 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             SalesQuote.entity_id == q.entity_id, SalesQuote.quote_number == q.quote_number)).all())
         if db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id.in_(sibling_ids))):
             raise ValueError(f'Quote {q.quote_number} is already accepted.')
+        # Only the newest version can be accepted: accepting an older one would lock the client to prices and items
+        # that were already replaced, and the newer version could then never be accepted or revised.
+        latest = int(db.scalar(select(func.max(SalesQuote.version)).where(
+            SalesQuote.entity_id == q.entity_id, SalesQuote.quote_number == q.quote_number)) or q.version)
+        if q.version < latest:
+            raise ValueError(f'Quote {q.quote_number} has a newer version (version {latest}). Accept that version instead.')
         adate = _iso(d.get('accepted_date'), 'Accepted date')
+        if adate < q.quote_date:
+            raise ValueError(f'Accepted date cannot be earlier than the quote date ({q.quote_date}).')
         return {'quote_id': q.id, 'accepted_date': adate, 'note': str(d.get('note') or '').strip()[:300]}
 
     raise ValueError(f'Unknown sales quote item type: {typ}')

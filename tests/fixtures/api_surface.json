@@ -205,10 +205,13 @@
   "GET /api/books/bill-options",
   "POST /api/books/bills",
   "GET /api/books/bills-due",
+  "GET /api/books/bills-list",
+  "GET /api/books/payments-made",
   "POST /api/books/pay-selected",
   "GET /api/books/journal-options",
   "POST /api/books/transfers",
   "POST /api/books/manual-journals",
+  "GET /api/books/journals-and-transfers",
   "GET /api/books/expenses",
   "GET /api/books/parties/{party_id}/statement.pdf",
   "GET /api/books/bank-feed/{bank_id}",
@@ -223,6 +226,7 @@
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
   "GET /api/books/recurring",
+  "GET /api/books/recurring/sources",
   "POST /api/books/recurring",
   "POST /api/books/recurring/{entry_id}/generate-draft",
   "POST /api/books/account-budgets",
@@ -262,6 +266,7 @@
   "GET /api/sales/invoices/{invoice_id}/pdf",
   "GET /api/sales/invoices/{invoice_id}/payment-history",
   "GET /api/sales/receipts/{receipt_id}/pdf",
+  "GET /api/sales/payments-received",
   "GET /api/sales/credit-notes/{note_id}/pdf",
   "GET /api/sales/quotes/{quote_id}/pdf",
   "POST /api/sales/receipts",
@@ -554,7 +559,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 488,
+ "route_count": 493,
  "routes": [
   {
    "dependencies": [],
@@ -1176,6 +1181,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "bills_list",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills-list",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
    "handler": "allocate_direct_bill_draft",
@@ -1280,6 +1298,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "journals_and_transfers",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/journals-and-transfers",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
    "handler": "create_manual_journal_draft",
@@ -1351,6 +1382,19 @@
     "POST"
    ],
    "path": "/api/books/pay-selected",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "payments_made",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/payments-made",
    "status_code": null
   },
   {
@@ -1429,6 +1473,19 @@
     "POST"
    ],
    "path": "/api/books/recurring",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "recurring_sources",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/recurring/sources",
    "status_code": null
   },
   {
@@ -4247,6 +4304,19 @@
     "GET"
    ],
    "path": "/api/sales/options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "payments_received",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/payments-received",
    "status_code": null
   },
   {

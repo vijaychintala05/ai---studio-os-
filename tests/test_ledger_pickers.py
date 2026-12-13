@@ -39,7 +39,8 @@ def _helpers():
 def _run(body):
     prelude = ("const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;');"
                "const moneyAmountField = (id, label) => `<input name=\"amount\" id=\"${id}\">`;"
-               "const rupeesToPaise = v => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : null; };\n")
+               "const rupeesToPaise = v => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : null; };"
+               "const localMonthIso = () => '2026-06';\n")
     out = subprocess.run(['node', '-'], input=prelude + _helpers() + body, text=True, capture_output=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)

@@ -48,6 +48,7 @@ const state = {tasks: [{title: '=HYPERLINK("http://example.invalid")', project: 
   status: 'open', tags: []}, {title: 'Fit the -10 mm shims', project: 'Fictional Villa', status: 'open', tags: []}],
   ovFilter: null, user: {}};
 const statusWords = s => s;
+const localTodayIso = () => '2026-06-15';
 class Blob { constructor(parts) { saved = parts.join(''); } }
 const URL = {createObjectURL: () => 'blob:x', revokeObjectURL() {}};
 const document = {createElement: () => ({click() {}, remove() {}}), body: {appendChild() {}}};

@@ -18,12 +18,15 @@
 /api/books/banks/{bank_id}/brs
 /api/books/bill-options
 /api/books/bills-due
+/api/books/bills-list
+/api/books/payments-made
 /api/books/bills/{bill_id}/copy-template
 /api/books/bills/{bill_id}/payment-history
 /api/books/bills/{bill_id}/pdf
 /api/books/home
 /api/books/expenses
 /api/books/journal-options
+/api/books/journals-and-transfers
 /api/books/month-end
 /api/books/parties/{party_id}
 /api/books/parties/{party_id}/statement.pdf
@@ -32,6 +35,7 @@
 /api/books/projects/{project_id}/accounting
 /api/books/purchase-orders/{po_id}/pdf
 /api/books/recurring
+/api/books/recurring/sources
 /api/books/reports/ap-ageing
 /api/books/reports/purchases-by-supplier
 /api/books/reports/sales-by-client
@@ -152,6 +156,7 @@
 /api/sales/invoices/{invoice_id}/payment-history
 /api/sales/invoices/{invoice_id}/pdf
 /api/sales/options
+/api/sales/payments-received
 /api/sales/quotes
 /api/sales/quotes/{quote_id}/pdf
 /api/sales/receipts/{receipt_id}/pdf

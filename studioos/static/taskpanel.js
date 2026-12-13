@@ -841,7 +841,7 @@ document.addEventListener('click', async e => {
     tpState.previewOpen = !tpState.previewOpen;
     tpSyncMount();
   } else if (act === 'copy-sample') {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localTodayIso();
     if (d.mode === 'personal') {
       d.title = 'Visit new client place for site briefing';
       d.description = 'Initial walkthrough and requirements capture.';
@@ -1232,7 +1232,7 @@ function tpRenderTimeline(list, {showProject}) {
   }
   scheduled.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localTodayIso();
   const todayMs = tpParseDayMs(todayIso);
 
   let html = '<div class="tp-timeline-wrap">';

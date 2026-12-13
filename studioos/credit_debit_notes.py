@@ -4,7 +4,6 @@ each with append-only reversal and balanced GL posting.
 """
 from __future__ import annotations
 
-from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,7 +12,7 @@ from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, FinanceDirectBill, FinanceReversal, FinanceVendorCredit, GLAccount,
                  GLJournal, GLLine, Party, SalesCreditNote, SalesInvoice, add_audit)
-from .sales_invoices import assert_period_open
+from .sales_invoices import assert_dated_open
 
 NOTE_TYPES = frozenset({
     'finance_vendor_credit', 'finance_reverse_vendor_credit',
@@ -32,11 +31,8 @@ NOTE_FIELDS = {
 
 
 def _iso(val: str, label: str) -> str:
-    s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    from .sales_invoices import iso_day
+    return iso_day(val, label)
 
 
 def _acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
@@ -65,7 +61,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if taken:   # the supplier's own number: free again once the wrong credit has been reversed
             raise ValueError(f'Duplicate vendor credit number {taken} for this vendor.')
         ndate = _iso(d.get('note_date'), 'Note date')
-        assert_period_open(db, ent_id, ndate[:7])
+        assert_dated_open(db, ent_id, ndate, 'purchases')
         ap = _acc(db, ent_id, d.get('ap_account_id'), 'Accounts Payable')
         exp = _acc(db, ent_id, d.get('expense_account_id'), 'Expense account')
         taxable = whole_number(d.get('taxable_paise'), 'Taxable amount (paise)')
@@ -82,6 +78,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             bill = db.get(FinanceDirectBill, int(bill_id))
             if not bill or bill.entity_id != ent_id or bill.supplier_id != sup.id or not bill.journal_id:
                 raise ValueError('Choose a posted direct bill for this company and supplier.')
+            if ndate < bill.bill_date:   # as a client credit note can't predate its invoice
+                raise ValueError(f"The supplier credit date cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}).")
             owed = direct_bill_outstanding(db, bill.id)
             if taxable + tax > owed:
                 raise ValueError(f'This credit is more than is still owed on bill {bill.invoice_number} '
@@ -112,7 +110,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing.')
-        assert_period_open(db, vc.entity_id, vc.note_date[:7])
+        assert_dated_open(db, vc.entity_id, vc.note_date, 'purchases')
         return {'vendor_credit_id': vc.id, 'reason': reason[:300]}
 
     if typ == 'sales_credit_note':
@@ -145,7 +143,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         ndate = _iso(d.get('note_date'), 'Note date')
         if inv_id is not None and ndate < inv.invoice_date:
             raise ValueError(f"The credit note date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
-        assert_period_open(db, ent_id, ndate[:7])
+        assert_dated_open(db, ent_id, ndate, 'sales')
         ar = _acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
         inc = _acc(db, ent_id, d.get('income_account_id'), 'Income account')
         taxable = whole_number(d.get('taxable_paise'), 'Taxable amount (paise)')
@@ -179,7 +177,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing.')
-        assert_period_open(db, cn.entity_id, cn.note_date[:7])
+        assert_dated_open(db, cn.entity_id, cn.note_date, 'sales')
         return {'credit_note_id': cn.id, 'reason': reason[:300]}
 
     raise ValueError(f'Unknown note item type: {typ}')
