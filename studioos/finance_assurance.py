@@ -60,6 +60,16 @@ def _date_window(start_date: str | None, end_date: str | None):
     return first, last
 
 
+def _entry_day(journal):
+    """The entry's own date where it has one, else the UTC day it was posted."""
+    if journal.entry_date:
+        try:
+            return date.fromisoformat(journal.entry_date)
+        except ValueError:
+            pass
+    return _day(journal.posted_at)
+
+
 def _day(posted_at):
     # SQLite may return a naive datetime for a SQLAlchemy timezone-aware column.
     # Legacy records were written as UTC; do not apply a machine-local offset.
@@ -122,6 +132,9 @@ def general_ledger(db: Session, entity_id: int, account_id: int,
     rows = db.execute(stmt).all()
     if len(rows) > MAX_GL_ROWS:
         raise ValueError('Ledger exceeds bounded report size; use an approved indexed export')
+    # Each entry is dated by its own date (else the day it was posted), as the Profit & Loss and Trial Balance do,
+    # and listed in that order so the running balance follows the dates shown.
+    rows.sort(key=lambda r: (_entry_day(r[1]), r[1].id, r[0].id))
     opening = 0
     period_debit = 0
     period_credit = 0
@@ -131,7 +144,7 @@ def general_ledger(db: Session, entity_id: int, account_id: int,
         if type(line.amount_paise) is not int or line.amount_paise <= 0 or line.side not in ('debit','credit'):
             raise ValueError(f'Corrupt amount/side in posted journal {journal.id}; report blocked')
         impact = line.amount_paise if line.side == 'debit' else -line.amount_paise
-        day = _day(journal.posted_at)
+        day = _entry_day(journal)
         if first and day < first:
             opening += impact
             continue
@@ -156,7 +169,7 @@ def general_ledger(db: Session, entity_id: int, account_id: int,
         'credit_paise':period_credit,
         'closing_signed_debit_paise':opening+period_debit-period_credit,
         'entries':entries,'truncated':False,
-        'basis':'Posted GL lines only, UTC accounting/posting date, exact integer paise; positive balance means debit. Not a bank statement.'}
+        'basis':'Posted GL lines only, dated by the entry date (else the UTC posting date), exact integer paise; positive balance means debit. Not a bank statement.'}
 
 
 def ledger_integrity(db: Session, entity_id: int) -> dict:

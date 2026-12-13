@@ -206,6 +206,7 @@
   "POST /api/books/bills",
   "GET /api/books/bills-due",
   "GET /api/books/bills-list",
+  "GET /api/books/payments-made",
   "POST /api/books/pay-selected",
   "GET /api/books/journal-options",
   "POST /api/books/transfers",
@@ -554,7 +555,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 487,
+ "route_count": 488,
  "routes": [
   {
    "dependencies": [],
@@ -1377,6 +1378,19 @@
     "POST"
    ],
    "path": "/api/books/pay-selected",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "payments_made",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/payments-made",
    "status_code": null
   },
   {

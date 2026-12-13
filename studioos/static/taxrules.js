@@ -36,7 +36,7 @@ function trView() {
     list = gkTable(['Kind', 'Rule', 'Applies to', 'Value', 'From', ''], rules.map(r => [esc(trKindName(r.kind)), esc(r.key), esc(r.scope || 'Everyone'),
       esc(trValueText(r.value)), esc(r.effective_from), mayChange ? gkButton('retire', 'Retire', `data-id="${Number(r.id)}"`) : '']), 'No tax rule has been recorded yet.');
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = (typeof localTodayIso === 'function' ? localTodayIso() : new Date().toISOString().slice(0, 10));
   const ruleKeys = Array.isArray(rules) ? [...new Set(rules.map(r => r.key).filter(Boolean))].sort() : [];
   const keyDatalist = `<datalist id="trRuleKeys">${ruleKeys.map(k => `<option value="${esc(k)}">`).join('')}</datalist>`;
   const found = state.gk.ui.trFound;

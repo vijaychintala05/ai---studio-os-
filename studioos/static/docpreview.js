@@ -91,7 +91,7 @@ function dpPaintActions(root, ctx) {
   const options = (h.accounts || []).map(a => `<option value="${Number(a.id)}">${esc(a.name)}</option>`).join('');
   const pay = Number(h.owed_paise) > 0
     ? `<details class="dp-pay"><summary>Record a payment</summary>` +
-      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
+      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required value="${(Number(h.owed_paise) / 100).toFixed(2)}" placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
       (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
       `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" min="${esc(h.doc_date || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
@@ -253,6 +253,24 @@ document.addEventListener('change', e => {
   dpPaint(root, root.dpCtx);
   const again = root.querySelector('[data-dp-toggle]');
   if (again) again.focus();
+});
+
+/* The amount starts at what is still owed. When the client held back TDS, the cash received is that much less, so
+   typing the TDS lowers the amount too, unless the amount was already changed by hand. */
+function dpTdsChanged(form, owedPaise) {
+  const amount = form.elements.amount;
+  const auto = form.dataset.autoAmount ?? amount.defaultValue;
+  if (amount.value !== auto) return;
+  const tds = gkPaise(form.elements.tds.value) || 0;
+  amount.value = (Math.max(0, Number(owedPaise) - tds) / 100).toFixed(2);
+  form.dataset.autoAmount = amount.value;
+}
+
+document.addEventListener('input', e => {
+  const tds = e.target.closest('[data-dp-pay] input[name="tds"]');
+  const root = tds && tds.closest('#dpSheet');
+  if (!root || !root.dpCtx) return;
+  dpTdsChanged(tds.form, root.dpCtx.history.owed_paise);
 });
 
 document.addEventListener('submit', e => {

@@ -28,6 +28,12 @@ from .work_models import ProjectStage, TaskLink, TaskStructure
 from .work_rules import active_links
 from .work_rules_core import CLOSED_TASK_STATUSES, validate_new_link
 
+def _firm_today() -> dt.date:
+    """The firm's calendar day (STUDIOOS_TIMEZONE, default India), not the server's UTC day."""
+    from . import chart_of_accounts
+    return chart_of_accounts.local_today()
+
+
 PRIORITIES = ('Low', 'Medium', 'High', 'Critical')
 ACCEPTED_PRIORITIES = PRIORITIES + ('Urgent',)
 
@@ -747,7 +753,7 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
             .group_by(TaskStructure.stage_id)
         ).all()
         stage_max_due = {sid: due for sid, due in stage_due_rows if sid is not None and due}
-        today = dt.date.today()
+        today = _firm_today()
         milestones = []
         for idx, st in enumerate(stages):
             suggested = stage_max_due.get(st.id) or project.end_date or (today + dt.timedelta(days=7 * (idx + 1))).isoformat()
@@ -810,7 +816,7 @@ def task_form_options(db: Session, user: User, project_id: int | None = None) ->
 def serialize_task_row(task: Task, project_name: str | None, *, stage_id: int | None = None,
                        stage_name: str = '', subtask_count: int = 0, today_iso: str | None = None) -> dict:
     """Compact row returned by /api/tasks."""
-    today_str = today_iso or dt.date.today().isoformat()
+    today_str = today_iso or _firm_today().isoformat()
     is_overdue = bool(
         task.due_date and task.due_date < today_str and task.status not in CLOSED_TASK_STATUSES
     )
@@ -927,7 +933,7 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
     if task.due_date:
         try:
             due_d = dt.date.fromisoformat(task.due_date)
-            ref_d = task.completed_at.date() if task.completed_at else dt.date.today()
+            ref_d = task.completed_at.date() if task.completed_at else _firm_today()
             variance_days = (ref_d - due_d).days
             if task.status in CLOSED_TASK_STATUSES:
                 on_time = variance_days <= 0
