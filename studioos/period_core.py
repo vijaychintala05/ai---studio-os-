@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-AREAS = ('sales', 'purchases', 'bank')       # from the CA plan: separate locks, plus the existing one final close
+AREAS = ('sales', 'purchases', 'bank', 'accounts')   # separate locks, plus the one final close. 'accounts' covers journals, opening balances and corrections
 REGISTRATION_TYPES = ('', 'regular', 'composition', 'unregistered')
 DEFAULT_RETENTION_YEARS = 10                 # the CA plan's default, extendable by legal hold
 _YM = re.compile(r'^20[0-9]{2}-(0[1-9]|1[0-2])$')
@@ -14,7 +14,7 @@ _YM = re.compile(r'^20[0-9]{2}-(0[1-9]|1[0-2])$')
 
 def check_lock_request(year_month, area, current_year_month):
     if area not in AREAS:
-        raise ValueError('Lock area must be sales, purchases or bank')
+        raise ValueError('Lock area must be sales, purchases, bank or accounts')
     if not isinstance(year_month, str) or not _YM.match(year_month):
         raise ValueError('Month must look like 2026-03')
     if year_month > current_year_month:

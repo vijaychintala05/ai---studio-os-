@@ -257,6 +257,7 @@
   "POST /api/books/accounts/merge",
   "POST /api/books/chart-settings",
   "POST /api/books/default-accounts",
+  "POST /api/books/opening-balances/csv",
   "POST /api/books/accounts/bulk/preview",
   "POST /api/books/accounts/bulk",
   "GET /api/books/accounts/export.csv",
@@ -576,7 +577,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 510,
+ "route_count": 511,
  "routes": [
   {
    "dependencies": [],
@@ -1465,6 +1466,19 @@
     "GET"
    ],
    "path": "/api/books/month-end",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "opening_balances_from_csv",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/opening-balances/csv",
    "status_code": null
   },
   {

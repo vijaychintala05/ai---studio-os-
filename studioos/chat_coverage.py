@@ -158,7 +158,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/finance-ledger/(payables|trial-balance)/\{entity_id\}$', READY, 'ledger_reports'),
     (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|project-costs)(/.*)?$', LINK, 'ledger'),
     # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
-    (r'^POST /api/books/(tax/settings|bank-rules|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
+    (r'^POST /api/books/(tax/settings|bank-rules|opening-balances/csv|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
     (r'^GET /api/books/accounts/export\.csv$', NEVER, 'A spreadsheet file for download from the chart screen.'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------
     (r'^GET /api/(books/(bill-options|journal-options|attachments)|site-expenses/options)$', NEVER, 'Form option list or attachment list used by the screen.'),

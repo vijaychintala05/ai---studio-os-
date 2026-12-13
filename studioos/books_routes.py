@@ -773,11 +773,10 @@ class ManualJournalIn(BaseModel):
 @router.get('/journal-options')
 def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-3: Active posting accounts and bank/cash accounts for transfers and manual journals."""
-    from .chart_of_accounts import installed
-    # Opening balances go in once, before the company's first entry, and only after its chart is installed.
+    from .chart_of_accounts import installed, live_opening_journal
+    # Opening balances stand once (a correction reverses them first), and only after the chart is installed.
     companies = [{'id': e.id, 'name': e.name,
-                  'opening_allowed': installed(db, e.id) is not None
-                  and db.scalar(select(GLJournal.id).where(GLJournal.entity_id == e.id).limit(1)) is None}
+                  'opening_allowed': installed(db, e.id) is not None and live_opening_journal(db, e.id) is None}
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
                 for a in db.scalars(select(GLAccount).where(
@@ -1813,6 +1812,16 @@ def default_account_draft(v: DefaultAccountIn, user: User = Depends(permit(*CHAR
     from .main import _manual_draft
     try:
         return _manual_draft(db, user, 'finance_default_account', v.model_dump(exclude={'request_key'}), evidence='Default account', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/opening-balances/csv')
+def opening_balances_from_csv(v: ImportAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """Fill the opening-balance grid from a file. Nothing is drafted here; the person reviews the grid and sends it for approval."""
+    from .chart_bulk import opening_csv
+    try:
+        return opening_csv(db, v.entity_id, v.csv_text)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 

@@ -9,7 +9,7 @@ from studioos import period_core as c
 def test_lock_request_rules():
     c.check_lock_request('2026-03', 'bank', '2026-04')
     c.check_lock_request('2026-04', 'sales', '2026-04')
-    with pytest.raises(ValueError, match='sales, purchases or bank'):
+    with pytest.raises(ValueError, match='sales, purchases, bank or accounts'):
         c.check_lock_request('2026-03', 'payroll', '2026-04')
     with pytest.raises(ValueError, match='like 2026-03'):
         c.check_lock_request('March', 'bank', '2026-04')

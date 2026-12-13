@@ -438,9 +438,10 @@ def fill(db: Session, item: dict) -> None:
             notes=['Adds approved wording; keeps the account and all historical postings unchanged.'])
         _problems(db,item);return
     if typ == 'finance_opening_balances':
-        item.update(title='Opening trial balance',line='Opening balances as of '+str(after.get('as_of','')),fields=[],notes=['Post once before other journals. Accountant review required.'])
+        item.update(title='Opening trial balance',line='Opening balances as of '+str(after.get('as_of','')),fields=[],notes=['Opening balances stand once; to correct them, reverse this journal and enter them again. Accountant review required.'])
         try:
-            item['journal']=[{'side':'Dr' if x['side']=='debit' else 'Cr','account':x['account'],'amount':coa.inr(x['amount_paise']),'new':False}for x in coa.opening_plan(db,after)] if item.get('status')=='pending' else []
+            item['journal']=[{'side':'Dr' if x['side']=='debit' else 'Cr','account':x['account'],'amount':coa.inr(x['amount_paise']),'new':False,'adjustment':bool(x.get('adjustment'))}for x in coa.opening_plan(db,after)] if item.get('status')=='pending' else []
+            if any(x.get('adjustment') for x in item['journal']):item['notes'].append('The line marked as an adjustment is added for you so the books balance: it is the difference between what you entered on each side. Ask your accountant to clear it.')
         except ValueError as ex:item['problems']=[str(ex)];return
         _problems(db,item)
         return

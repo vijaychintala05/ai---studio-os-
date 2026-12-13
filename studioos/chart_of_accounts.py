@@ -528,6 +528,18 @@ def _check_typed_links(entity_id, plan, recipe, party, ledger_accounts):
                         no_vendor=party is None and recipe.key == 'expense')
 
 
+MAX_OPENING_LINES = 500
+
+
+def live_opening_journal(db: Session, entity_id: int):
+    """The company's opening journal that has not been reversed, or None. Only one may stand at a time."""
+    from .db import FinanceReversal
+    for j in db.scalars(select(GLJournal).where(GLJournal.entity_id == entity_id, GLJournal.source_event == 'OPENING_BALANCES').order_by(GLJournal.id)):
+        if not db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == j.id)):
+            return j
+    return None
+
+
 def opening_plan(db: Session, d: dict) -> list[dict]:
     if set(d) != {'entity_id','as_of','balances'}:
         raise ValueError('Opening balances need company, cutover date and signed integer-paise balances')
@@ -538,11 +550,14 @@ def opening_plan(db: Session, d: dict) -> list[dict]:
     except (ValueError,TypeError):raise ValueError('Opening date must be YYYY-MM-DD and not in the future')
     if installed(db,d['entity_id']) is None:raise ValueError('Install the approved chart first')
     if _month_closed(db,d['entity_id'],d['as_of']):raise ValueError('Opening period is closed')
-    if db.scalar(select(GLJournal.id).where(GLJournal.entity_id==d['entity_id']).limit(1)):
-        raise ValueError('Opening balances are allowed only once, before any journal is posted')
+    if live_opening_journal(db,d['entity_id']) is not None:
+        raise ValueError('Opening balances are already posted. To correct them, reverse the opening journal first, then enter them again.')
+    from .period_rules import check_document_date
+    check_document_date(db,d['entity_id'],'accounts',d['as_of'])
     balances=d['balances']
-    if not isinstance(balances,list) or not 2<=len(balances)<=20:raise ValueError('Use 2 to 20 opening account balances')
+    if not isinstance(balances,list) or not 1<=len(balances)<=MAX_OPENING_LINES:raise ValueError(f'Use 1 to {MAX_OPENING_LINES} opening account balances')
     rows=chart_rows(db,d['entity_id']);seen=set();plan=[]
+    adjust=next((r for r in rows.values() if r['system_key']=='opening_balance_adjustments'),None)
     for value in balances:
         if not isinstance(value,dict) or set(value)!={'account_id','signed_paise'}:raise ValueError('Each balance needs account_id and signed_paise')
         aid=value['account_id'];amount=value['signed_paise']
@@ -554,9 +569,13 @@ def opening_plan(db: Session, d: dict) -> list[dict]:
             raise ValueError('Opening account is inactive, nonpostable or belongs to another company')
         # The bill subledger cannot be invented by an opening GL entry. Text-path
         # supplier balances use their reviewed individual creditor accounts.
-        if account['kind']=='payable':raise ValueError('Accounts Payable cannot take an opening balance, because each unpaid supplier bill must be on record. Enter unpaid supplier bills as bills after the opening date.')
+        if account['kind']=='payable':raise ValueError('Accounts Payable cannot take an opening balance, because each unpaid supplier bill must be on record. Enter unpaid supplier bills as bills dated before the opening date.')
+        if adjust is not None and aid==adjust['id']:raise ValueError('Leave "Opening Balance Adjustments" out: it is added for you to balance the rest.')
         plan.append({'account_id':aid,'account':account['name'],'side':'debit' if amount>0 else 'credit','amount_paise':abs(amount)})
-    if sum(v['signed_paise']for v in balances)!=0:raise ValueError('Opening debits and credits do not balance')
+    gap=sum(v['signed_paise']for v in balances)
+    if gap!=0:
+        if adjust is None:raise ValueError('Opening debits and credits do not balance. Update the chart of accounts to add "Opening Balance Adjustments", or fix the amounts.')
+        plan.append({'account_id':adjust['id'],'account':adjust['name'],'side':'credit' if gap>0 else 'debit','amount_paise':abs(gap),'adjustment':True})
     return plan
 
 
@@ -873,6 +892,8 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
 def _check_open_day(db: Session, entity_id: int, day, label: str) -> None:
     """A posting dated ``day`` must fall in an open month. The final close and the books' area locks both apply."""
     from .accounting_kernel import _check_open
+    from .period_rules import check_document_date
+    check_document_date(db, entity_id, 'accounts', day.isoformat())
     _check_open(db, entity_id, day.isoformat())
 
 
@@ -974,7 +995,8 @@ def apply(db: Session, item, actor: str) -> dict:
         return {'type':'gl_account_profile','id':row.id,'item_id':item.id,'journal_id':None}
     if typ == 'finance_opening_balances':
         plan=opening_plan(db,d)
-        journal=_post_lines(db,entity_id=entity_id,event_kind='OPENING_BALANCES',event_key=f'opening:{entity_id}',source_id=entity_id,ticket_id=item.ticket_id,policy_version=1,entry_date=d['as_of'],lines=[(x['account_id'],x['side'],x['amount_paise'],None) for x in plan])
+        earlier=db.scalar(select(func.count()).select_from(GLJournal).where(GLJournal.entity_id==entity_id,GLJournal.source_event=='OPENING_BALANCES')) or 0
+        journal=_post_lines(db,entity_id=entity_id,event_kind='OPENING_BALANCES',event_key=f'opening:{entity_id}' if not earlier else f'opening:{entity_id}:{earlier+1}',source_id=entity_id,ticket_id=item.ticket_id,policy_version=1,entry_date=d['as_of'],lines=[(x['account_id'],x['side'],x['amount_paise'],None) for x in plan])
         add_audit(db,'finance_opening_balances','gl_journal',journal.id,f'Ticket #{item.ticket_id}: opening trial balance as of {d["as_of"]}',actor=actor)
         return {'type':'opening_balances','id':journal.id,'item_id':item.id,'journal_id':journal.id}
     if typ == 'finance_install_chart':
@@ -1083,6 +1105,8 @@ def apply(db: Session, item, actor: str) -> dict:
             add_audit(db, 'finance_typed_contact_added', 'party', party.id,
                       f'Contact named on approved accounting ticket #{item.ticket_id}.', actor=actor)
         total = sum(l['amount'] for l in plan['lines'] if l['side'] == 'debit')
+        from .period_rules import check_document_date
+        check_document_date(db, d['entity_id'], 'accounts', slots.get('date') or local_today().isoformat())
         entry = FinanceTextEntry(entity_id=d['entity_id'], recipe_id=rec.id, slots=slots, accounts=fixed,
                                  narration=plan['narration'][:300] or rec.definition['title'], total_paise=total,
                                  project_id=d.get('project_id'), party_id=party.id if party else None,

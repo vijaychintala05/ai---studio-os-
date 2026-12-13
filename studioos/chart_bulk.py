@@ -191,3 +191,56 @@ def import_preview(db: Session, entity_id: int, csv_text: str, columns: dict | N
     counts = {k: sum(1 for e in out if e['status'] == k) for k in ('new', 'same name', 'error')}
     return {'columns': mapping, 'headers': headers, 'rows': [{k: v for k, v in e.items() if k != 'payload'} for e in out],
             'counts': counts, 'payloads': [e['payload'] for e in out if e['payload']]}
+
+
+# ------------------------------------------------------------------ opening balances from a file
+
+def opening_csv(db: Session, entity_id: int, csv_text: str) -> dict:
+    """Fill the opening-balance grid from a CSV with an account (name or code) and either Debit and Credit columns or one signed
+    Balance column, in rupees. Nothing is drafted: the grid is filled and a person reviews it."""
+    from decimal import Decimal, InvalidOperation
+    headers, data = _read(csv_text)
+    keys = {name_key(h): i for i, h in enumerate(headers)}
+    acc_i = next((keys[k] for k in ('account', 'account name', 'name', 'code', 'system code') if k in keys), None)
+    dr_i, cr_i, bal_i = keys.get('debit'), keys.get('credit'), keys.get('balance') if 'balance' in keys else keys.get('amount')
+    if acc_i is None or (dr_i is None and cr_i is None and bal_i is None):
+        raise ValueError('The file needs an Account column and either Debit and Credit columns or one Balance column')
+    rows = chart_rows(db, entity_id)
+    by = {}
+    for r in rows.values():
+        for k in (r['code'], r['display_code'], r['name']):
+            if k:
+                by.setdefault(name_key(k), r)
+
+    def paise(text):
+        text = (text or '').replace(',', '').replace('₹', '').strip()
+        if not text:
+            return 0
+        neg = text.startswith('(') and text.endswith(')')
+        try:
+            val = Decimal(text.strip('()'))
+        except InvalidOperation:
+            raise ValueError(f'"{text}" is not an amount')
+        if val != val.quantize(Decimal('0.01')):
+            raise ValueError(f'"{text}" has more than two decimals')
+        return -int(val * 100) if neg else int(val * 100)
+
+    balances, problems = [], []
+    for n, row in enumerate(data, start=2):
+        cell = lambda i: row[i].strip() if i is not None and i < len(row) else ''
+        acc = by.get(name_key(cell(acc_i)))
+        try:
+            signed = paise(cell(bal_i)) if bal_i is not None else paise(cell(dr_i)) - paise(cell(cr_i))
+        except ValueError as ex:
+            problems.append(f'Row {n}: {ex}')
+            continue
+        if signed == 0:
+            continue
+        if acc is None:
+            problems.append(f'Row {n}: no account called "{cell(acc_i)}"')
+            continue
+        balances.append({'account_id': acc['id'], 'signed_paise': signed})
+    ids = [b['account_id'] for b in balances]
+    if len(ids) != len(set(ids)):
+        problems.append('An account appears more than once')
+    return {'balances': balances, 'problems': problems, 'count': len(balances)}

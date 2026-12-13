@@ -174,6 +174,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         diff = abs(debit_total - credit_total)
         raise ValueError(f'Debits and credits are different by ₹{diff / 100:,.2f}. They must match.')
     _check_dated_posting(db, ent.id, 'bank' if touches_bank else 'purchases', edate, 'Journal date')
+    _check_dated_posting(db, ent.id, 'accounts', edate, 'Journal date')
     return ent, policy, edate, ref, narration, cleaned, debit_total, ikey
 
 
