@@ -378,8 +378,17 @@ function bkAutoCalcTds(form) {
   form.tds_amount.value = (tds / 100).toFixed(2);
   bkUpdateBillTotal(form);
 }
+function bkCleanAmount(raw) {               // "₹1,250.50", "Rs. 500" and "1250" all read as rupees
+  return String(raw ?? '').trim().replace(/^(?:₹|rs\.?|inr)\s*/i, '').replace(/,/g, '').trim();
+}
+
+function bkAmountOk(raw) {                  // blank, or rupees with at most two decimals
+  const clean = bkCleanAmount(raw);
+  return clean === '' || /^\d+(\.\d{1,2})?$/.test(clean);
+}
+
 function bkParsePaise(raw) {
-  const clean = String(raw || '').replace(/,/g, '').trim();
+  const clean = bkCleanAmount(raw);
   if (!/^\d+(\.\d{1,2})?$/.test(clean)) return 0;
   const [rs, ps = ''] = clean.split('.');
   return Number(rs) * 100 + Number((ps + '00').slice(0, 2));
@@ -1577,6 +1586,10 @@ document.addEventListener('submit', async e => {
   const submitBtn = form.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
   try {
+    const amountBoxes = Array.from(form.querySelectorAll('[name="line_amount"], [name="tds_amount"]'));
+    if (amountBoxes.some(box => !bkAmountOk(box.value))) {
+      throw new Error('Check the amounts. Enter rupees like 1250 or 1,250.50, with at most two decimals.');
+    }
     let taxable = 0, gstTotal = 0;
     const lines = Array.from(form.querySelectorAll('.bk-bill-line')).map(row => {
       const amount_paise = bkParsePaise(row.querySelector('[name="line_amount"]').value);
