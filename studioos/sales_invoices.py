@@ -23,6 +23,15 @@ def assert_period_open(db: Session, entity_id: int, ym: str) -> None:
             ClosedAccountingPeriod.year_month == ym)):
         raise ValueError(f'Accounting period {ym} is closed for this company.')
 
+
+def assert_dated_open(db: Session, entity_id: int, day: str, *areas: str) -> None:
+    """The month must not be closed, and none of the given areas (sales, purchases, bank) may be locked for
+    that month. A reversal carries its original's date, so it is checked against the original's day."""
+    assert_period_open(db, entity_id, day[:7])
+    from . import period_rules
+    for area in areas:
+        period_rules.check_document_date(db, entity_id, area, day)
+
 SALES_INVOICE_TYPES = frozenset({'sales_invoice', 'sales_reverse_invoice'})
 SALES_INVOICE_FIELDS = {
     'sales_invoice': {'entity_id', 'client_id', 'project_id', 'quote_id', 'invoice_number',
@@ -101,7 +110,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         due_date = _iso(d.get('due_date'), 'Due date')
         if due_date < inv_date:
             raise ValueError('Due date cannot be earlier than invoice date.')
-        assert_period_open(db, ent_id, inv_date[:7])
+        assert_dated_open(db, ent_id, inv_date, 'sales')
         supply_type = str(d.get('supply_type') or 'intra').strip().lower()
         if supply_type not in ('intra', 'inter'):
             raise ValueError('Supply type must be intra or inter.')
@@ -194,7 +203,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')
-        assert_period_open(db, inv.entity_id, inv.invoice_date[:7])
+        assert_dated_open(db, inv.entity_id, inv.invoice_date, 'sales')
         return {'invoice_id': inv.id, 'reason': reason[:300]}
 
     raise ValueError(f'Unknown sales invoice item type: {typ}')
@@ -211,7 +220,6 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
-    from . import period_rules
 
     sub = finance_submitter(db, item)
     clean = validate(db, typ, item.after_data, sub)
@@ -221,7 +229,6 @@ def apply(db: Session, item, actor) -> dict:
         db.info.pop('_period_locks', None)
         clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_invoice':
-        period_rules.check_document_date(db, clean['entity_id'], 'books', clean['invoice_date'])
         from .project_links import adopt_client
         adopt_client(db, clean['project_id'], clean['client_id'], getattr(actor, 'username', actor))
         inv = SalesInvoice(

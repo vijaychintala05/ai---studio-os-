@@ -13,7 +13,7 @@ from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, FinanceReversal, GLAccount, GLJournal, GLLine,
                  Party, SalesAdvance, SalesAdvanceAllocation, SalesCreditNote, SalesInvoice,
                  SalesReceipt, add_audit)
-from .sales_invoices import assert_period_open
+from .sales_invoices import assert_dated_open
 
 SALES_RECEIPT_TYPES = frozenset({'sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance',
                                  'sales_reverse_advance_allocation', 'sales_reverse_advance'})
@@ -98,6 +98,11 @@ def advance_remaining(db: Session, advance_id: int) -> int:
     return max(0, adv.amount_paise - used)
 
 
+def _bank_area(account) -> tuple[str, ...]:
+    """Money into a bank account also falls under the Bank lock, as supplier payments do."""
+    return ('bank',) if account is not None and account.kind == 'bank' else ()
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_receipt':
         inv_id = int(d.get('invoice_id') or 0)
@@ -124,7 +129,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if rdate < inv.invoice_date:
             raise ValueError(f"The receipt date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}). "
                              'If the client paid before the invoice, record it as a client advance and apply it to the invoice.')
-        assert_period_open(db, inv.entity_id, rdate[:7])
+        assert_dated_open(db, inv.entity_id, rdate, 'sales', *_bank_area(dep))
         ref = str(d.get('reference') or '').strip()
         if not ref:
             raise ValueError('Payment reference is required.')
@@ -150,7 +155,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the receipt.')
         inv = db.get(SalesInvoice, rec.invoice_id)
-        assert_period_open(db, inv.entity_id, rec.receipt_date[:7])
+        assert_dated_open(db, inv.entity_id, rec.receipt_date, 'sales', *_bank_area(db.get(GLAccount, rec.deposit_account_id)))
         return {'receipt_id': rec.id, 'reason': reason[:300]}
 
     if typ == 'sales_advance':
@@ -170,7 +175,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if amt <= 0:
             raise ValueError('Advance amount must be positive.')
         rdate = _received_on(d.get('receipt_date'))
-        assert_period_open(db, ent_id, rdate[:7])
+        assert_dated_open(db, ent_id, rdate, 'sales', *_bank_area(dep))
         ref = str(d.get('reference') or '').strip()
         if not ref:
             raise ValueError('Payment reference is required.')
@@ -196,7 +201,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for undoing the applied advance.')
         inv = db.get(SalesInvoice, alloc.invoice_id)
-        assert_period_open(db, inv.entity_id, alloc.allocation_date[:7])
+        assert_dated_open(db, inv.entity_id, alloc.allocation_date, 'sales')
         return {'allocation_id': alloc.id, 'invoice_id': inv.id, 'reason': reason[:300]}
 
     if typ == 'sales_reverse_advance':
@@ -216,7 +221,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for undoing the retainer.')
-        assert_period_open(db, adv.entity_id, adv.receipt_date[:7])
+        assert_dated_open(db, adv.entity_id, adv.receipt_date, 'sales', *_bank_area(db.get(GLAccount, adv.deposit_account_id)))
         return {'advance_id': adv.id, 'entity_id': adv.entity_id, 'reason': reason[:300]}
 
     if typ == 'sales_allocate_advance':
@@ -240,7 +245,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f"The date applied cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
         if adate < adv.receipt_date:
             raise ValueError(f'The date applied cannot be earlier than the date the advance was received ({adv.receipt_date}).')
-        assert_period_open(db, inv.entity_id, adate[:7])
+        assert_dated_open(db, inv.entity_id, adate, 'sales')
         idem = str(d.get('idempotency_key') or '').strip()
         if not idem or db.scalar(select(SalesAdvanceAllocation.id).where(SalesAdvanceAllocation.idempotency_key == idem)):
             raise ValueError('Unique idempotency key is required.')
@@ -269,7 +274,6 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
-    from . import period_rules
 
     sub = finance_submitter(db, item)
     clean = validate(db, typ, item.after_data, sub)
@@ -281,9 +285,6 @@ def apply(db: Session, item, actor) -> dict:
         db.scalar(select(AccountingEntity.id).where(AccountingEntity.id == ent_id).with_for_update())
         db.info.pop('_period_locks', None)
         clean = validate(db, typ, item.after_data, sub)
-    doc_date = clean.get('receipt_date') or clean.get('advance_date') or clean.get('allocation_date')
-    if doc_date and ent_id is not None:
-        period_rules.check_document_date(db, ent_id, 'books', doc_date)
     if typ == 'sales_receipt':
         inv = db.get(SalesInvoice, clean['invoice_id'])
         rec = SalesReceipt(**clean, ticket_id=item.ticket_id)
