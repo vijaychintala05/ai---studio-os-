@@ -74,9 +74,9 @@ function plainRequestError(status, detail) {
 }
 
 const ROLE_MENU = {
-  site_engineer: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'account'],
-  architect: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'savedviews', 'account'],
-  accounts: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'chart', 'ledger', 'books', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'account'],
+  site_engineer: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'people', 'workcalendar', 'person', 'account'],
+  architect: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'work', 'today', 'mytime', 'myclaims', 'tasks', 'site', 'documents', 'savedviews', 'people', 'workcalendar', 'person', 'account'],
+  accounts: ['home', 'assistant', 'projects', 'inbox', 'mywork', 'tickets', 'chart', 'ledger', 'books', 'bankfeed', 'monthend', 'myclaims', 'findetail', 'taxrules', 'periodclose', 'moneyfiles', 'sales', 'receipts', 'reports', 'taxtools', 'budget', 'activity', 'people', 'workcalendar', 'person', 'account'],
   viewer: ['home', 'assistant', 'projects', 'tasks', 'documents', 'account'],
 };
 

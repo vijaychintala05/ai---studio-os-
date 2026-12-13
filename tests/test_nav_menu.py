@@ -44,16 +44,16 @@ needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is no
 @pytest.mark.parametrize('role', ROLES)
 def test_at_most_five_places_in_the_left_menu(role):
     ids = run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
-    assert 1 <= len(ids) <= 6, ids
+    assert 1 <= len(ids) <= 7, ids   # People (phase 1) is the seventh place for the owner and managers
 
 
 @needs_node
 def test_places_by_role():
     def ids(role):
         return run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
-    assert ids('admin') == ['home', 'inbox', 'mywork', 'projects', 'money', 'settings'] == ids('manager')
-    assert ids('accounts') == ['home', 'inbox', 'mywork', 'projects', 'money']
-    assert ids('site_engineer') == ['home', 'inbox', 'mywork', 'projects'] == ids('architect')
+    assert ids('admin') == ['home', 'inbox', 'mywork', 'projects', 'people', 'money', 'settings'] == ids('manager')
+    assert ids('accounts') == ['home', 'inbox', 'mywork', 'projects', 'people', 'money']
+    assert ids('site_engineer') == ['home', 'inbox', 'mywork', 'projects', 'people'] == ids('architect')
     assert ids('viewer') == ['home', 'projects']
 
 

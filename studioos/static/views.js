@@ -119,7 +119,7 @@ function vRender(s) {
   if (s.kind === 'board') return vBoard(s);
   if (s.kind === 'calendar') return vCalendar(s);
   if (s.kind === 'timeline') return vTimeline(s);
-  if (s.kind === 'print') return `<div class="v-print"><h2>${esc(s.title || '')}</h2>${vTable(s.result)}<p class="muted">Printed from StudioOS on ${esc(new Date().toISOString().slice(0, 10))}. Only records the printer may see.</p></div>`;
+  if (s.kind === 'print') return `<div class="v-print"><h2>${esc(s.title || '')}</h2>${vTable(s.result)}<p class="muted">Printed from StudioOS on ${esc(localTodayIso())}. Only records the printer may see.</p></div>`;
   return vTable(s.result);
 }
 

@@ -4,6 +4,7 @@ append-only reversal, and ReportLab Tax Invoice PDF.
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 from io import BytesIO
 
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .number_input import whole_number
+from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, ClosedAccountingPeriod, FinanceReversal, GLAccount, GLJournal, GLLine,
                  SalesInvoice, SalesInvoiceLine, SalesQuote, SalesQuoteAcceptance, add_audit)
@@ -22,6 +24,15 @@ def assert_period_open(db: Session, entity_id: int, ym: str) -> None:
             ClosedAccountingPeriod.year_month == ym)):
         raise ValueError(f'Accounting period {ym} is closed for this company.')
 
+
+def assert_dated_open(db: Session, entity_id: int, day: str, *areas: str) -> None:
+    """The month must not be closed, and none of the given areas (sales, purchases, bank) may be locked for
+    that month. A reversal carries its original's date, so it is checked against the original's day."""
+    assert_period_open(db, entity_id, day[:7])
+    from . import period_rules
+    for area in areas:
+        period_rules.check_document_date(db, entity_id, area, day)
+
 SALES_INVOICE_TYPES = frozenset({'sales_invoice', 'sales_reverse_invoice'})
 SALES_INVOICE_FIELDS = {
     'sales_invoice': {'entity_id', 'client_id', 'project_id', 'quote_id', 'invoice_number',
@@ -32,12 +43,23 @@ SALES_INVOICE_FIELDS = {
 }
 
 
-def _iso(val: str, label: str) -> str:
+_ISO_DAY = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+
+
+def iso_day(val, label: str) -> str:
+    """A real calendar day written as YYYY-MM-DD. date.fromisoformat alone also takes week dates such as
+    2026-W48-1 (stored as typed, so they broke every date comparison) and refuses a bad day in Python's words."""
     s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    try:
+        if not _ISO_DAY.match(s):
+            raise ValueError
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        raise ValueError(f'{label} must be a real day written as YYYY-MM-DD, like 2026-11-30.') from None
+
+
+def _iso(val: str, label: str) -> str:
+    return iso_day(val, label)
 
 
 def round_nearest_rupee_paise(raw_paise: int) -> tuple[int, int]:
@@ -63,12 +85,23 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         client = project_client(db, project, d.get('client_id'))
         client_id = client.id
         quote_id = d.get('quote_id')
+        accept_quote = False
         if quote_id is not None:
             q = db.get(SalesQuote, int(quote_id))
             if not q or (q.entity_id, q.client_id, q.project_id) != (ent_id, client_id, proj_id):
-                raise ValueError('Choose an accepted quote for this company, client, and project.')
-            if not db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)):
-                raise ValueError('Approve acceptance of the quote before turning it into an invoice.')
+                raise ValueError('Choose a quote for this company, client, and project.')
+            # A quote that is not accepted yet is accepted by approving its invoice, on the invoice date, so a sale
+            # needs one approval fewer. The acceptance's own checks run once the invoice date is known (below).
+            accepted_on = db.scalar(select(SalesQuoteAcceptance.accepted_date).where(SalesQuoteAcceptance.quote_id == q.id))
+            accept_quote = not accepted_on
+            # One quote, one invoice (the Quotes list shows it as Invoiced). Approval checks again, so a second draft
+            # made before the first posted cannot bill the same quote twice. A reversed invoice frees the quote.
+            billed = db.scalar(select(SalesInvoice.invoice_number).where(
+                SalesInvoice.quote_id == q.id, SalesInvoice.journal_id.is_not(None),
+                SalesInvoice.journal_id.not_in(select(FinanceReversal.original_journal_id))).limit(1))
+            if billed:
+                raise ValueError(f'Quote {q.quote_number} was already turned into invoice {billed}. '
+                                 'Reverse that invoice first if it needs to be raised again.')
             quote_id = q.id
         inv_no = str(d.get('invoice_number') or '').strip()
         if not inv_no or len(inv_no) > 80:
@@ -78,14 +111,33 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if taken:   # our own numbers are never reused, even after a reversal
             raise ValueError(f'Duplicate invoice number {taken} in this company.')
         inv_date = _iso(d.get('invoice_date'), 'Invoice date')
+        if accept_quote:
+            from .sales_quotes import validate as _validate_quote
+            _validate_quote(db, 'sales_accept_quote', {'quote_id': quote_id, 'accepted_date': inv_date}, actor)
         due_date = _iso(d.get('due_date'), 'Due date')
         if due_date < inv_date:
             raise ValueError('Due date cannot be earlier than invoice date.')
-        assert_period_open(db, ent_id, inv_date[:7])
+        if quote_id is not None and accepted_on and inv_date < accepted_on:
+            # A quote is billed once the client accepts it; an earlier invoice date is a typing slip.
+            raise ValueError(f'The invoice date cannot be earlier than the day quote {q.quote_number} was accepted ({accepted_on}).')
+        assert_dated_open(db, ent_id, inv_date, 'sales')
         supply_type = str(d.get('supply_type') or 'intra').strip().lower()
         if supply_type not in ('intra', 'inter'):
             raise ValueError('Supply type must be intra or inter.')
-        place_of_supply = str(d.get('place_of_supply') or 'Karnataka (29)').strip()[:40]
+        place_of_supply = str(d.get('place_of_supply') or '').strip()[:40]
+        from .expense_lines import company_state
+        home = company_state(db, ent_id)
+        if not place_of_supply:   # no place given: the supply is in the company's own state
+            if supply_type != 'intra':
+                raise ValueError('Choose the place of supply (the state where the work is done) for an inter-state invoice.')
+            from .gst_states import place_label
+            place_of_supply = place_label(home)
+        code = re.search(r'\((\d{2})\)', place_of_supply)
+        if code and (code.group(1) == home) != (supply_type == 'intra'):
+            raise ValueError(f'Place of supply {place_of_supply} is '
+                             + ('in this company\'s own state, so charge CGST and SGST (supply type intra).'
+                                if code.group(1) == home else
+                                'in another state, so charge IGST (supply type inter).'))
         ar_acc = _posting_acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
 
         raw_lines = d.get('lines') or []
@@ -98,14 +150,16 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             desc = str(ln.get('description') or '').strip()
             if not desc:
                 raise ValueError(f'Line {idx}: description is required.')
-            qty = whole_number(ln.get('quantity'), f'Line {idx}: quantity')
+            milli = parse_quantity(ln.get('quantity'), f'Line {idx}: quantity')
             rate = whole_number(ln.get('rate_paise'), f'Line {idx}: rate (paise)')
             bps = whole_number(ln.get('tax_rate_bps'), f'Line {idx}: tax rate (basis points)')
-            if qty <= 0 or rate <= 0:
+            if rate <= 0:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             if not (0 <= bps <= 2800):
                 raise ValueError(f'Line {idx}: tax rate must be between 0% and 28%.')
-            taxable = qty * rate
+            taxable = line_amount(milli, rate)
+            if taxable <= 0:
+                raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
             tax_amt = (taxable * bps + 5000) // 10000
             if supply_type == 'intra':
                 cgst = tax_amt // 2
@@ -122,7 +176,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 'income_account_id': inc_acc.id,
                 'description': desc[:250],
                 'sac_hsn': str(ln.get('sac_hsn') or '').strip()[:20],
-                'quantity': qty,
+                'quantity': whole_part(milli),
+                'quantity_milli': milli,
                 'rate_paise': rate,
                 'taxable_paise': taxable,
                 'tax_rate_bps': bps,
@@ -159,6 +214,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'rounding_paise': rounding_paise, 'total_paise': total_paise,
             'note': str(d.get('note') or '').strip()[:400],
             'expense_ids': [e.id for e in billed],
+            'accept_quote': accept_quote,
         }
 
     if typ == 'sales_reverse_invoice':
@@ -170,11 +226,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('This sales invoice has already been reversed.')
         from .sales_receipts import invoice_outstanding
         if invoice_outstanding(db, inv.id) < inv.total_paise:
-            raise ValueError('First reverse every receipt, applied advance and credit note on this invoice (Reverse buttons in its details), then reverse the invoice.')
+            raise ValueError('First reverse every receipt, applied advance, credit note and bad debt write-off on this invoice (Reverse buttons in its details), then reverse the invoice.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')
-        assert_period_open(db, inv.entity_id, inv.invoice_date[:7])
+        assert_dated_open(db, inv.entity_id, inv.invoice_date, 'sales')
         return {'invoice_id': inv.id, 'reason': reason[:300]}
 
     raise ValueError(f'Unknown sales invoice item type: {typ}')
@@ -191,7 +247,6 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
     from .finance_helpers import finance_submitter
-    from . import period_rules
 
     sub = finance_submitter(db, item)
     clean = validate(db, typ, item.after_data, sub)
@@ -201,7 +256,6 @@ def apply(db: Session, item, actor) -> dict:
         db.info.pop('_period_locks', None)
         clean = validate(db, typ, item.after_data, sub)
     if typ == 'sales_invoice':
-        period_rules.check_document_date(db, clean['entity_id'], 'books', clean['invoice_date'])
         from .project_links import adopt_client
         adopt_client(db, clean['project_id'], clean['client_id'], getattr(actor, 'username', actor))
         inv = SalesInvoice(
@@ -217,6 +271,10 @@ def apply(db: Session, item, actor) -> dict:
         )
         db.add(inv)
         db.flush()
+        if clean.get('accept_quote'):
+            db.add(SalesQuoteAcceptance(quote_id=clean['quote_id'], accepted_date=clean['invoice_date'],
+                                        note=f"Accepted when invoice {clean['invoice_number']} was approved",
+                                        ticket_id=item.ticket_id))
         for ln in clean['lines']:
             db.add(SalesInvoiceLine(invoice_id=inv.id, **ln))
         if clean['expense_ids']:
@@ -280,3 +338,12 @@ def render_sales_invoice_pdf(data: dict, brand: dict | None = None, history: dic
     """A4 GST Tax Invoice in the saved brand. `history` (from pdf_branding.invoice_payment_history) adds the payments block."""
     from .pdf_templates import Look, render_invoice
     return render_invoice(data, Look(brand, data.get('company_name') or '', data.get('company_gstin') or '', 'sales_invoice'), history)
+
+
+def quote_acceptance_note(db: Session, data: dict) -> str | None:
+    """The line a reviewer sees when approving this invoice will also mark its quote accepted."""
+    qid = data.get('quote_id')
+    if type(qid) is not int or db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == qid)):
+        return None
+    q = db.get(SalesQuote, qid)
+    return f'Approving this invoice also marks quote {q.quote_number} accepted on the invoice date.' if q else None

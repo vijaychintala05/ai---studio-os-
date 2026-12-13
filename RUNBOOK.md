@@ -20,6 +20,23 @@ test copy first. Use the scripts in `ops/`; add `--test` to work on the test cop
 Upgrades take a labelled backup first and switch back automatically if the health check fails. Database changes are
 additive only, so switching back keeps all data.
 
+## Settings > All settings (Admin)
+Every setting StudioOS has is listed on **Settings > All settings**, grouped (AI, Chat, Money and documents, Work and
+records, Notices and email, Connections, Backups, Sign-in and security, Server). Each row says the value in use now and
+where it comes from: **Saved here**, **Server file** (the env file) or **Default**.
+- About 30 settings can be changed on the screen: AI and chat limits and switches, the sign-in time limits (staff and
+  client portal sign-out times, how long a portal sign-in lasts, wrong-password pauses per person and per address, each
+  within a lowest and highest value), the invoice, quote and credit note number
+  prefixes, the staff address used in emails, the daily jobs hour, connector and website enquiry limits, how many snapshots
+  to keep, the restore window and the no-supplier expense limit. A value saved here wins over the env file. **Use server
+  value** removes it again. Each change and reset is in the history at the bottom of the screen, with who did it.
+- The daily AI spending limit can only be **lowered** on the screen. `STUDIOOS_DAILY_USD_CAP` stays required, and if the env
+  file is lower, the env file wins. `STUDIOOS_ALLOW_LIVE_AI` stays an env-only master switch.
+- Budget breach mode and approval of personal views keep their change requests: the screen drafts one.
+- Passwords, keys, Admin two-factor, passkey-only sign-in and server paths are shown only, never changed here. Passwords
+  and keys show only whether they are set. `STUDIOOS_REQUIRE_ADMIN_2FA` stays required for real data.
+- Each person's own quiet hours, email notices and calendar link are in the bell's **Email, calendar and quiet hours**.
+
 ## Settings that matter (env file)
 - `STUDIOOS_TRUSTED_PROXIES`: the addresses or ranges of any proxy in front of StudioOS (for example `10.0.0.1,192.0.2.0/24`).
   The forwarded caller address is believed only when the request came from one of these. Leave empty if nothing sits in front.

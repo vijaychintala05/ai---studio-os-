@@ -25,7 +25,13 @@ LANGUAGES = frozenset({'', 'en', 'hi', 'te'})
 def enabled():
     return (environment() in ('production', 'test')
             and os.getenv('STUDIOOS_ALLOW_LIVE_AI', '').strip().lower() == 'true'
-            and os.getenv('STUDIOOS_CHAT_VOICE', '').strip().lower() == 'true')
+            and _voice_switch())
+
+
+def _voice_switch():
+    from .settings_catalog import saved_value
+    saved = saved_value('chat_voice')
+    return saved if saved is not None else os.getenv('STUDIOOS_CHAT_VOICE', '').strip().lower() == 'true'
 
 
 def canonical_audio(data):

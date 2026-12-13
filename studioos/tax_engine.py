@@ -7,7 +7,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .db import AccountingEntity, FinanceTaxSetting
+from .db import AccountingEntity, FinanceTaxSetting, GLAccount
 from .sales_invoices import round_nearest_rupee_paise
 
 TAX_SETTING_TYPES = frozenset({'finance_tax_setting'})
@@ -228,6 +228,18 @@ def _in_range(day: str, date_from: str | None, date_to: str | None) -> bool:
     return True
 
 
+def _gst_bucket(code: str | None, name: str | None) -> str:
+    """Which GST column a tax account feeds, read from its code or, for number codes like 2201, its name."""
+    for text in ((code or '').upper(), (name or '').upper()):
+        if 'CGST' in text:
+            return 'cgst_paise'
+        if 'SGST' in text or 'UTGST' in text:
+            return 'sgst_paise'
+        if 'IGST' in text:
+            return 'igst_paise'
+    return 'igst_paise'
+
+
 def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, date_to: str | None = None) -> dict:
     """GSTR-1 outward supplies summary: B2B, B2C, and Credit Notes from posted sales records."""
     from .db import FinanceReversal, Party, SalesCreditNote, SalesInvoice
@@ -267,6 +279,18 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
             'taxable_paise': cn.taxable_paise, 'tax_paise': cn.tax_paise, 'total_paise': cn.total_paise,
         })
         tot_taxable -= cn.taxable_paise
+        # The note's tax comes off the column of the tax account it was posted to, as in the ledger and GSTR-3B.
+        # A note split into CGST and SGST (v88) takes each half off its own column.
+        from .credit_debit_notes import tax_parts
+        for acc_id, amt in tax_parts(cn):
+            acc = db.get(GLAccount, acc_id)
+            bucket = _gst_bucket(acc.code if acc else '', acc.name if acc else '')
+            if bucket == 'cgst_paise':
+                tot_cgst -= amt
+            elif bucket == 'sgst_paise':
+                tot_sgst -= amt
+            else:
+                tot_igst -= amt
 
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
@@ -285,7 +309,8 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
     stmt = (
-        select(GLAccount.code, GLAccount.kind, GLJournal.entry_date, GLJournal.posted_at, GLLine.side, GLLine.amount_paise)
+        select(GLAccount.code, GLAccount.name, GLAccount.kind, GLJournal.entry_date, GLJournal.posted_at, GLLine.side,
+               GLLine.amount_paise)
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted',
@@ -294,13 +319,12 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     out_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     in_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     has_activity = False
-    for code, kind, edate, pat, side, amt in db.execute(stmt).all():
+    for code, name, kind, edate, pat, side, amt in db.execute(stmt).all():
         day = edate or (pat.date().isoformat() if pat else '')
         if not _in_range(day, date_from, date_to):
             continue
         has_activity = True
-        uc = (code or '').upper()
-        bucket = 'cgst_paise' if 'CGST' in uc else 'sgst_paise' if 'SGST' in uc else 'igst_paise'
+        bucket = _gst_bucket(code, name)
         if kind == 'output_tax':
             out_tax[bucket] += amt if side == 'credit' else -amt
         else:

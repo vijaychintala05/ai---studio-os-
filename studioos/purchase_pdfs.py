@@ -102,6 +102,22 @@ def render_supplier_bill_pdf(db: Session, bill_id: int, *, show_payments: bool |
                        history if show_payments else None)
 
 
+def _balance_after_payment(db: Session, bill, payment_id: int) -> int:
+    """What was left on the bill right after this payment, counting only what was paid or credited up to it (the
+    bill's own history order). Before, the voucher and remittance printed what the bill owes today, so the voucher
+    for a first part-payment said 'Balance on bill Rs 0' once the rest was paid."""
+    if not direct_bill_outstanding(db, bill.id) and db.scalar(select(FinanceReversal.id).where(
+            FinanceReversal.original_journal_id == bill.journal_id)):
+        return 0
+    left = int(bill.amount_paise)
+    for row in bill_payment_history(db, bill.id)['rows']:
+        if row['counts'] and not row['reversed']:
+            left -= int(row['amount_paise'])
+        if row['kind'] == 'payment' and row['id'] == payment_id:
+            break
+    return max(0, left)
+
+
 def _voucher_data(db: Session, payment_id: int, kind: str) -> tuple[dict, int]:
     """The figures of one posted supplier payment, shared by the voucher and the remittance advice."""
     bill_total = bill_balance = None
@@ -114,9 +130,10 @@ def _voucher_data(db: Session, payment_id: int, kind: str) -> tuple[dict, int]:
         acc = db.get(GLAccount, pay.paid_through_id)
         paid_through = acc.name if acc else f'Account #{pay.paid_through_id}'
         pdate, ref, amt, jid, tid = pay.payment_date, pay.payment_reference, pay.amount_paise, pay.journal_id, pay.ticket_id
-        bill_total, bill_balance = bill.amount_paise, direct_bill_outstanding(db, bill.id)
+        bill_total, bill_balance = bill.amount_paise, _balance_after_payment(db, bill, pay.id)
     else:
-        pay = db.get(FinanceSupplierPayment, payment_id) or db.get(FinanceSupplierCashPayment, payment_id)
+        # Bank (po) and cash (po_cash) payments are numbered separately; looking in both could open the wrong one.
+        pay = db.get(FinanceSupplierCashPayment if kind == 'po_cash' else FinanceSupplierPayment, payment_id)
         if pay is None or not pay.journal_id:
             raise ValueError('Posted supplier payment not found.')
         bill = db.get(FinanceSupplierBill, pay.bill_id)

@@ -11,6 +11,12 @@ from sqlalchemy.orm import Session
 from .db import Audit, Config, Project, Task, TaskComment, TaskTemplate, User, now
 from .work_rules_core import CLOSED_TASK_STATUSES
 
+def _firm_today() -> date:
+    """The firm's calendar day (STUDIOOS_TIMEZONE, default India), not the server's UTC day."""
+    from . import chart_of_accounts
+    return chart_of_accounts.local_today()
+
+
 TASK_CONTROLS_KEY = 'task_controls_v1'
 TASK_CONTROLS_TYPE = 'task_controls_update'
 TASK_TEMPLATE_CREATE_TYPE = 'task_template_create'
@@ -368,7 +374,7 @@ def next_occurrence_dates(task: Task, working_days: list[str] | None = None) -> 
     until_s = str(rec.get('until') or '').strip()
     until_d = date.fromisoformat(until_s) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', until_s) else None
 
-    base_due = date.fromisoformat(task.due_date) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(task.due_date or '')) else date.today()
+    base_due = date.fromisoformat(task.due_date) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(task.due_date or '')) else _firm_today()
     base_start = date.fromisoformat(task.start_date) if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(task.start_date or '')) else None
     span_days = (base_due - base_start).days if base_start else None
 
@@ -399,7 +405,7 @@ def next_occurrence_dates(task: Task, working_days: list[str] | None = None) -> 
 
 def task_reminders_summary(db: Session, tasks: list[Task]) -> dict:
     """Return counts and short items for overdue and due-soon tasks."""
-    today = date.today()
+    today = _firm_today()
     soon_cutoff = today + timedelta(days=2)
     overdue = []
     due_soon = []

@@ -41,10 +41,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         cadence = str(d.get('cadence') or 'monthly').strip().lower()
         if cadence not in CADENCES:
             raise ValueError('Cadence must be monthly, quarterly, or yearly.')
-        nrd = str(d.get('next_run_date') or '').strip()
-        if len(nrd) != 10:
-            raise ValueError('Next run date must be YYYY-MM-DD.')
-        date.fromisoformat(nrd)
+        from .sales_invoices import iso_day
+        nrd = iso_day(d.get('next_run_date'), 'Next run date')
         payload = d.get('payload_json')
         if not isinstance(payload, dict) or not payload:
             raise ValueError('Add the details to repeat on this template.')
@@ -56,8 +54,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             client = project_client(db, project, payload.get('client_id'))
             payload = {**payload, 'client_id': client.id}
         lines = payload.get('lines', [])
-        if not isinstance(lines, list):
-            raise ValueError('Add valid lines to the recurring template.')
+        if not isinstance(lines, list) or not lines:
+            raise ValueError('Add the lines to repeat. The easiest way is to copy a saved bill, invoice or journal.')
         for line in lines:
             if isinstance(line, dict):
                 project_for_company(db, line.get('project_id'), ent_id, actor)
@@ -123,6 +121,7 @@ def apply(db: Session, item, actor) -> dict:
 
 
 def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
+    from .financial_statements import _effective_date
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
     # Latest approved budget row per account for this month
@@ -133,11 +132,14 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
     latest = {}
     for b in budgets:
         latest[b.account_id] = b
+    # v88: a budget removed after it was set no longer shows. Setting one again later brings it back.
+    from .books_extras import budget_cleared
+    latest = {aid: b for aid, b in latest.items() if not budget_cleared(db, entity_id, aid, year_month)}
 
     # Posted GL actuals for budgeted accounts in this month
     rows = db.execute(
         select(GLAccount.id, GLAccount.code, GLAccount.name, GLAccount.kind,
-               GLJournal.posted_at, GLLine.side, GLLine.amount_paise)
+               GLJournal.entry_date, GLJournal.posted_at, GLLine.side, GLLine.amount_paise)
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted',
@@ -145,7 +147,8 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
     ).all()
     actuals = {aid: 0 for aid in latest}
     for r in rows:
-        ym = r.posted_at.date().isoformat()[:7] if r.posted_at else ''
+        # The entry's own date, as the Profit & Loss uses, not the day it was approved.
+        ym = _effective_date(r.entry_date, r.posted_at)[:7]
         if ym != year_month:
             continue
         if (r.kind or '').lower() in ('income', 'revenue'):
@@ -158,11 +161,16 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
         acc = db.get(GLAccount, aid)
         act = actuals.get(aid, 0)
         var = b.budget_paise - act
+        # Income above its budget is good news, like Zoho's Budget vs Actuals; only spending can be over budget.
+        income = (acc.kind if acc else '').lower() in ('income', 'revenue')
+        over = not income and act > b.budget_paise
+        status = (('Above target' if act >= b.budget_paise else 'Below target') if income
+                  else ('Over budget' if over else 'On track'))
         items.append({
             'account_id': aid, 'code': acc.code if acc else '', 'name': acc.name if acc else '',
             'kind': acc.kind if acc else '',
             'budget_paise': b.budget_paise, 'actual_paise': act,
-            'variance_paise': var, 'over_budget': act > b.budget_paise,
+            'variance_paise': var, 'over_budget': over, 'status': status,
         })
     items.sort(key=lambda x: x['code'])
     return {

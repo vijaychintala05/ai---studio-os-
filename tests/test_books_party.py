@@ -142,4 +142,4 @@ def test_the_screens_are_wired_and_clean():
     html = (STATIC / 'index.html').read_text(encoding='utf-8')
     assert '/static/books.js' in html and 'data-view="books"' in html
     assert not re.search(r'\sstyle\s*=', js) and 'eval(' not in js and '.style.' not in js
-    assert '/api/books/home' in js and 'api(`/api/books/parties/${Number(id)}`)' in js
+    assert '/api/books/home' in js and '`/api/books/parties/${Number(id)}${suffix}' in js and 'api(bkPartyUrl(id))' in js

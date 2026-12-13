@@ -73,7 +73,9 @@ def clean_reply(reply: str) -> str:
 
 
 def enabled() -> bool:
-    return os.getenv('STUDIOOS_CHAT_CONVERSATION', '').strip().lower() == 'true'
+    from .settings_catalog import saved_value
+    saved = saved_value('chat_conversation')
+    return saved if saved is not None else os.getenv('STUDIOOS_CHAT_CONVERSATION', '').strip().lower() == 'true'
 
 
 def records_for(db, user, allowed) -> dict:

@@ -4,12 +4,12 @@ revision can supersede it.
 """
 from __future__ import annotations
 
-from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .number_input import whole_number
+from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, SalesQuote, SalesQuoteAcceptance,
                  SalesQuoteLine)
@@ -23,11 +23,8 @@ SALES_QUOTE_FIELDS = {
 
 
 def _iso(val: str, label: str) -> str:
-    s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    from .sales_invoices import iso_day
+    return iso_day(val, label)
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
@@ -49,6 +46,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 SalesQuoteAcceptance.quote_id.in_(existing_ids)))
             if acc:
                 raise ValueError(f'Quote {qno} is already accepted and cannot be revised.')
+            # A revision stays with its client and project; the same number for someone else would be filed as a
+            # new version of their quote and replace it on the Quotes list.
+            first = db.get(SalesQuote, min(existing_ids))
+            if first.client_id != client.id:
+                raise ValueError(f'Quote number {qno} is already used for another client. Choose a new quote number.')
+            if proj_id is not None and first.project_id is not None and first.project_id != proj_id:
+                raise ValueError(f'Quote {qno} is for another project. Choose a new quote number for this project.')
         qdate = _iso(d.get('quote_date'), 'Quote date')
         valid_until = _iso(d.get('valid_until'), 'Valid until date')
         if valid_until < qdate:
@@ -63,21 +67,24 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             desc = str(ln.get('description') or '').strip()
             if not desc:
                 raise ValueError(f'Line {idx}: description is required.')
-            qty = whole_number(ln.get('quantity'), f'Line {idx}: quantity')
+            milli = parse_quantity(ln.get('quantity'), f'Line {idx}: quantity')
             rate = whole_number(ln.get('rate_paise'), f'Line {idx}: rate (paise)')
             bps = whole_number(ln.get('tax_rate_bps'), f'Line {idx}: tax rate (basis points)')
-            if qty <= 0 or rate <= 0:
+            if rate <= 0:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             if not (0 <= bps <= 2800):
                 raise ValueError(f'Line {idx}: tax rate must be between 0% and 28%.')
-            base_amt = qty * rate
+            base_amt = line_amount(milli, rate)
+            if base_amt <= 0:
+                raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
             tax_amt = (base_amt * bps + 5000) // 10000
             subtotal += base_amt
             tax_total += tax_amt
             lines.append({
                 'description': desc[:250],
                 'sac_hsn': str(ln.get('sac_hsn') or '').strip()[:20],
-                'quantity': qty,
+                'quantity': whole_part(milli),
+                'quantity_milli': milli,
                 'rate_paise': rate,
                 'tax_rate_bps': bps,
                 'line_total_paise': base_amt + tax_amt,
@@ -106,7 +113,18 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             SalesQuote.entity_id == q.entity_id, SalesQuote.quote_number == q.quote_number)).all())
         if db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id.in_(sibling_ids))):
             raise ValueError(f'Quote {q.quote_number} is already accepted.')
+        # Only the newest version can be accepted: accepting an older one would lock the client to prices and items
+        # that were already replaced, and the newer version could then never be accepted or revised.
+        latest = int(db.scalar(select(func.max(SalesQuote.version)).where(
+            SalesQuote.entity_id == q.entity_id, SalesQuote.quote_number == q.quote_number)) or q.version)
+        if q.version < latest:
+            raise ValueError(f'Quote {q.quote_number} has a newer version (version {latest}). Accept that version instead.')
         adate = _iso(d.get('accepted_date'), 'Accepted date')
+        if adate < q.quote_date:
+            raise ValueError(f'Accepted date cannot be earlier than the quote date ({q.quote_date}).')
+        from .chart_of_accounts import local_today
+        if adate > local_today().isoformat():
+            raise ValueError('Accepted date cannot be in the future. Record the acceptance on the day the client accepts.')
         return {'quote_id': q.id, 'accepted_date': adate, 'note': str(d.get('note') or '').strip()[:300]}
 
     raise ValueError(f'Unknown sales quote item type: {typ}')

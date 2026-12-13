@@ -55,7 +55,9 @@ SYSTEM_MODELS = {
 
 
 def enabled():
-    return os.getenv('STUDIOOS_CHAT_CARDS', 'false').strip().casefold() == 'true'
+    from .settings_catalog import saved_value
+    saved = saved_value('chat_cards')
+    return saved if saved is not None else os.getenv('STUDIOOS_CHAT_CARDS', 'false').strip().casefold() == 'true'
 
 
 def active_projects(db, allowed):

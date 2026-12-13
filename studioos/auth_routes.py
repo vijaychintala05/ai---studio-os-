@@ -65,7 +65,12 @@ class UserIn(BaseModel):
 LOGIN_WINDOW_MINUTES=15
 
 
-def _limit(name,default):
+def _limit(name,default,db=None):
+    """A sign-in limit: the All settings screen's value when the Admin set one there (read on the caller's session),
+    otherwise the server file, otherwise the default."""
+    from .settings_catalog import saved_for_env
+    saved=saved_for_env(name,db)
+    if saved is not None:return max(1,int(saved))
     try:return max(1,int(os.getenv(name,str(default))))
     except ValueError:return default
 
@@ -131,8 +136,8 @@ def login(v:LoginIn, request:Request, response:Response):
     if passwordless():raise HTTPException(403,PASSWORDS_OFF)
     key=v.username.casefold()[:120];ip=client_ip(request)
     with SessionLocal() as db:
-        if (_recent_failures(db,'user',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6) or
-            _recent_failures(db,'ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30)):
+        if (_recent_failures(db,'user',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6,db) or
+            _recent_failures(db,'ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30,db)):
             raise HTTPException(429,f'Too many failed sign-ins. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
         db.execute(delete(LoginAttempt).where(LoginAttempt.created_at<now()-timedelta(days=1)));db.commit()
         user=db.scalar(select(User).where(User.username==v.username,User.active.is_(True)))
@@ -193,7 +198,7 @@ def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
     with SessionLocal() as db:
         if not _setup_open(db):
             raise HTTPException(409,'StudioOS is already set up. Sign in instead.')
-        if _recent_failures(db,'setup-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30):
+        if _recent_failures(db,'setup-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30,db):
             raise HTTPException(429,f'Too many wrong setup codes. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
         if not hmac.compare_digest(v.setup_code.strip().encode(),setup_code().encode()):
             db.add(LoginAttempt(key_type='setup-ip',key=ip));db.commit()
@@ -246,8 +251,8 @@ def forgot_password(v:ForgotPasswordIn,request:Request):
     if passwordless():raise HTTPException(403,PASSWORDS_OFF)
     key=v.username.casefold()[:120];ip=client_ip(request)
     with SessionLocal() as db:
-        if (_recent_failures(db,'reset-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6) or
-            _recent_failures(db,'reset-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30)):
+        if (_recent_failures(db,'reset-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6,db) or
+            _recent_failures(db,'reset-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30,db)):
             raise HTTPException(429,f'Too many failed attempts. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
         # Checked first, from what was typed only, so a rejected password spends no code.
         try:check_new_password(v.new_password,v.username)
@@ -337,8 +342,8 @@ def _check_current_code(db,me,code):
 
 def check_sensitive_attempt(db, user, request):
     key, ip = user.username.casefold(), client_ip(request)
-    if (_recent_failures(db,'verify-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6) or
-        _recent_failures(db,'verify-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30)):
+    if (_recent_failures(db,'verify-usr',key)>=_limit('STUDIOOS_LOGIN_MAX_PER_USER',6,db) or
+        _recent_failures(db,'verify-ip',ip)>=_limit('STUDIOOS_LOGIN_MAX_PER_IP',30,db)):
         raise HTTPException(429,f'Too many failed checks. Try again in {LOGIN_WINDOW_MINUTES} minutes.')
 
 
@@ -474,8 +479,12 @@ def get_users(user:User=Depends(permit('admin')),db:Session=Depends(get_db)):
     from .time_rules import salary_of
 
     custom = person_values(db)
+    from .people_rules import jobs_in_force
+    jobs = jobs_in_force(db)   # People owns the job: the designation and department in force today, not as first saved
     # Owner only (this route is Admin only): the salary in force and the hourly cost it gives.
-    return [{**user_dict(u), **record_details(u, PERSON_FIELDS), 'project_ids':sorted(members.get(u.id,[])),
+    return [{**user_dict(u), **record_details(u, PERSON_FIELDS),
+             'designation': jobs[u.id]['designation'], 'department': jobs[u.id]['department'],
+             'project_ids':sorted(members.get(u.id,[])),
              'sees_all_projects':sees_all_projects(u), 'custom_fields': custom.get(u.id, []),
              'salary': salary_of(db, u.id)}
             for u in db.scalars(select(User).order_by(User.username)).all()]

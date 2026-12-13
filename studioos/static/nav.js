@@ -36,6 +36,10 @@ const NAV_SECTIONS = [
     {view: 'workmgmt', label: 'Drawings and milestones', parent: 'planbudget', words: 'work hub milestones drawings revision rfi boq capacity leave'},
     {view: 'recycle', label: 'Templates and recycle bin', need: 'approver', parent: 'work', words: 'deleted restore templates recycle'},
   ]},
+  {id: 'people', label: 'People', icon: 'gang', tabs: [
+    {view: 'people', label: 'People', words: 'staff directory team employees org chart who reports to manager designation department'},
+    {view: 'workcalendar', label: 'Work calendar', words: 'holidays state holiday half day leave policy working days year calendar'},
+  ]},
   {id: 'money', label: 'Money', icon: 'books', tabs: [
     {view: 'books', label: 'Books & cash', need: 'books', words: 'books accounts bank cash vendors'},
     {view: 'sales', label: 'Sales & receipts', need: 'finance', words: 'quotes tax invoices credit notes'},
@@ -62,6 +66,7 @@ const NAV_SECTIONS = [
     {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
     {view: 'universal', group: 'Records', label: 'Other record types', words: 'custom records'},
     {view: 'restructure', group: 'Records', label: 'Change a record type', need: 'admin', words: 'rename fields'},
+    {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'every setting limits switches spending cap chat email address numbering prefix server file history'},
     {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
     {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
     {view: 'worktime', label: 'Working time', need: 'admin', words: 'holidays rates working days limits', inside: 'approvalrules'},
@@ -79,7 +84,7 @@ function navGroupTabs(tabs) {
 }
 
 // Screens that have no tab of their own but belong to a section (so the menu still shows where you are).
-const NAV_BELONGS = {party: 'money', project: 'projects'};
+const NAV_BELONGS = {party: 'money', project: 'projects', person: 'people'};
 // Screens reached from the top bar or the account block, not from a section.
 const NAV_EXTRA = [
   {view: 'assistant', label: 'Ask StudioOS', words: 'chat ai question assistant'},

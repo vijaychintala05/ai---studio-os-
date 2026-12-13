@@ -9,11 +9,13 @@ from sqlalchemy.orm import Session
 
 from .access import visible_project_ids
 from .chart_of_accounts import chart_rows
+from .quantity import line_milli, qty_number
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
 from .deps import get_db
 from .project_links import CLIENT_KINDS
+from .settings_catalog import value as settings_value
 from .security import FINANCE_READ, FINANCE_WRITE, permit
 from .universal_engine import _today
 
@@ -91,6 +93,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
         if receivable_default is None and ar_fallback_rows:
             ar_fallback_rows.sort(key=lambda a: (str(a.get('code') or ''), int(a['id'])))
             receivable_default = ar_fallback_rows[0]['id']
+        banks = [a.id for a in accounts if a.kind == 'bank']
         defaults = {
             'receivable': receivable_default,
             'design_income': design,
@@ -103,6 +106,8 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'tds_receivable': _named_account(accounts, ('asset',), ('TDS_RECEIVABLE',), ('tds receivable',)),
             'client_advance': _named_account(accounts, ('liability',), ('CLIENT_ADVANCES',), ('client advances', 'advances from clients')),
             'payable': policy.payable_account_id if policy and policy.payable_account_id in ids else None,
+            # With one bank account, a receipt starts there; with several (or only cash) the person picks.
+            'deposit': banks[0] if len(banks) == 1 else None,
             'expense': policy.expense_account_id if policy and policy.expense_account_id in ids else None,
         }
         ts = tax_settings.get(entity.id)
@@ -125,6 +130,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
 
 
 def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
+    """The next free number, for example INV/2026-27/004. The prefix is set in Settings > All settings."""
     stem = f'{prefix}/{fy}/'
     seq = 1
     for num in existing:
@@ -140,7 +146,6 @@ def _next_doc_number(prefix: str, fy: str, existing: set[str]) -> str:
 @router.get('/summary')
 def sales_summary(entity_id: int, include_details: bool = False, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     from .db import ApprovalTicket, ApprovalTicketItem
-    from .sales_receipts import advance_remaining
 
     if db.get(AccountingEntity, entity_id) is None:
         raise HTTPException(404, 'Company not found.')
@@ -159,9 +164,24 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
         SalesAdvance.journal_id.is_not(None), ~select(FinanceReversal.id).where(
             FinanceReversal.original_journal_id == SalesAdvance.journal_id).exists())).all()
 
+    # What each retainer has already been applied to, in one query for all of them (same rule as advance_remaining).
+    from .db import SalesAdvanceAllocation
+    from .sales_receipts import _reversed_subq
+    from .db import SalesClientRefund
+    used = dict(db.execute(select(SalesAdvanceAllocation.advance_id, func.sum(SalesAdvanceAllocation.amount_paise))
+                           .where(SalesAdvanceAllocation.advance_id.in_([a.id for a in advances] or [-1]),
+                                  ~_reversed_subq(SalesAdvanceAllocation.journal_id))
+                           .group_by(SalesAdvanceAllocation.advance_id)).all())
+    refunded = dict(db.execute(select(SalesClientRefund.source_id, func.sum(SalesClientRefund.amount_paise))
+                               .where(SalesClientRefund.source_kind == 'advance',
+                                      SalesClientRefund.source_id.in_([a.id for a in advances] or [-1]),
+                                      SalesClientRefund.journal_id.is_not(None),
+                                      ~_reversed_subq(SalesClientRefund.journal_id))
+                               .group_by(SalesClientRefund.source_id)).all()) if advances else {}
     base = {
         'collected_paise': (receipts or 0) + sum(a.amount_paise for a in advances if a.receipt_date.startswith(month[:7])),
-        'unallocated_advance_paise': sum(advance_remaining(db, a.id) for a in advances),
+        # A retainer refunded to the client (v87) is no longer money held for them.
+        'unallocated_advance_paise': sum(max(0, a.amount_paise - used.get(a.id, 0) - refunded.get(a.id, 0)) for a in advances),
     }
     if not include_details:
         return base
@@ -186,29 +206,41 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
     } for cn in cn_rows]
 
     pending_drafts = []
-    for ticket, item in db.execute(
-        select(ApprovalTicket, ApprovalTicketItem)
-        .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
-        .where(
-            ApprovalTicketItem.status == 'pending',
-            ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')),
-        )
-        .order_by(ApprovalTicket.id.desc())
-        .limit(30)
-    ).all():
-        d = item.after_data or {}
-        if d.get('entity_id') == entity_id:
-            pending_drafts.append({
-                'ticket_id': ticket.id, 'kind': item.item_type,
-                'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
-            })
+    # The company is inside each draft's data, so drafts are read newest first until 30 for this company are found.
+    # Before, only the newest 30 drafts of every company were read, so a busy second company hid this one's drafts.
+    drafts_q = (select(ApprovalTicket, ApprovalTicketItem)
+                .join(ApprovalTicketItem, ApprovalTicketItem.ticket_id == ApprovalTicket.id)
+                .where(ApprovalTicketItem.status == 'pending',
+                       ApprovalTicketItem.item_type.in_(('sales_quote', 'sales_invoice', 'sales_credit_note')))
+                .order_by(ApprovalTicket.id.desc(), ApprovalTicketItem.id.desc()))
+    offset = 0
+    while len(pending_drafts) < 30:
+        page = db.execute(drafts_q.offset(offset).limit(200)).all()
+        for ticket, item in page:
+            d = item.after_data or {}
+            if d.get('entity_id') == entity_id and len(pending_drafts) < 30:
+                pending_drafts.append({
+                    'ticket_id': ticket.id, 'kind': item.item_type,
+                    'number': d.get('quote_number') or d.get('invoice_number') or d.get('note_number') or f'#{ticket.id}',
+                })
+        if len(page) < 200:
+            break
+        offset += 200
 
+    # A number on a draft still waiting for approval is taken too: suggesting it again made the second draft fail
+    # at approval with "Duplicate invoice number" (Zoho reserves a number as soon as the draft is saved).
+    for item_type, key, taken in (('sales_quote', 'quote_number', quote_nums), ('sales_invoice', 'invoice_number', inv_nums),
+                                  ('sales_credit_note', 'note_number', cn_nums)):
+        for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+                ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == item_type)):
+            if isinstance(d, dict) and d.get('entity_id') == entity_id and d.get(key):
+                taken.add(str(d[key]).strip())
     return {
         **base,
         'next_numbers': {
-            'quote': _next_doc_number('QT', fy, quote_nums),
-            'invoice': _next_doc_number('INV', fy, inv_nums),
-            'credit_note': _next_doc_number('CN', fy, cn_nums),
+            'quote': _next_doc_number(settings_value('doc_prefix_quote', db), fy, quote_nums),
+            'invoice': _next_doc_number(settings_value('doc_prefix_invoice', db), fy, inv_nums),
+            'credit_note': _next_doc_number(settings_value('doc_prefix_credit_note', db), fy, cn_nums),
         },
         'credit_notes': credit_notes,
         'pending_drafts': pending_drafts,
@@ -218,7 +250,7 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
 class QuoteLineIn(BaseModel):
     description: str = Field(min_length=1, max_length=250)
     sac_hsn: str = Field(default='', max_length=20)
-    quantity: int = Field(ge=1)
+    quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
     tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
 
@@ -251,8 +283,15 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
     if entity_id is not None:
         stmt = stmt.where(SalesQuote.entity_id == entity_id)
     quotes = db.scalars(stmt).all()
-    acc_map = {a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance)).all()}
     quote_ids = [q.id for q in quotes]
+    # Acceptances and lines are read for the listed quotes in a few queries, not one per quote, so the Sales
+    # screen stays quick as quotes pile up (and another company's acceptances are never read).
+    acc_map, lines_map = {}, {}
+    for start in range(0, len(quote_ids), 900):
+        chunk = quote_ids[start:start + 900]
+        acc_map.update({a.quote_id: a for a in db.scalars(select(SalesQuoteAcceptance).where(SalesQuoteAcceptance.quote_id.in_(chunk)))})
+        for line in db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id.in_(chunk)).order_by(SalesQuoteLine.id)):
+            lines_map.setdefault(line.quote_id, []).append(line)
     inv_map = {}
     if quote_ids:
         rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
@@ -261,7 +300,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
                 inv_map[inv.quote_id] = inv
     out = []
     for q in quotes:
-        lines = db.scalars(select(SalesQuoteLine).where(SalesQuoteLine.quote_id == q.id).order_by(SalesQuoteLine.id)).all()
+        lines = lines_map.get(q.id, [])
         acc = acc_map.get(q.id)
         linked_inv = inv_map.get(q.id)
         out.append({
@@ -273,7 +312,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'invoice_id': linked_inv.id if linked_inv else None,
             'invoice_number': linked_inv.invoice_number if linked_inv else None,
             'note': q.note,
-            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity,
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
                        'line_total_paise': l.line_total_paise} for l in lines],
         })
@@ -308,7 +347,7 @@ class InvoiceLineIn(BaseModel):
     income_account_id: int
     description: str = Field(min_length=1, max_length=250)
     sac_hsn: str = Field(default='', max_length=20)
-    quantity: int = Field(ge=1)
+    quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
     tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
 
@@ -321,7 +360,7 @@ class InvoiceIn(BaseModel):
     invoice_number: str = Field(min_length=1, max_length=80)
     invoice_date: str = Field(min_length=10, max_length=10)
     due_date: str = Field(min_length=10, max_length=10)
-    place_of_supply: str = Field(default='Karnataka (29)', max_length=40)
+    place_of_supply: str = Field(default='', max_length=40)
     supply_type: str = Field(default='intra', max_length=10)
     ar_account_id: int
     cgst_account_id: int | None = None
@@ -334,8 +373,9 @@ class InvoiceIn(BaseModel):
     expense_ids: list[int] = Field(default_factory=list, max_length=100)
 
 
-def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dict:
-    lines = db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id).order_by(SalesInvoiceLine.id)).all()
+def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int], lines=None) -> dict:
+    if lines is None:
+        lines = db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id).order_by(SalesInvoiceLine.id)).all()
     ent = db.get(AccountingEntity, inv.entity_id)
     client = db.get(Party, inv.client_id)
     return {
@@ -350,7 +390,7 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dic
         'rounding_paise': inv.rounding_paise, 'total_paise': inv.total_paise,
         'reversed': inv.journal_id in reversed_ids, 'journal_id': inv.journal_id, 'note': inv.note,
         'lines': [{'income_account_id': l.income_account_id, 'description': l.description,
-                   'sac_hsn': l.sac_hsn, 'quantity': l.quantity, 'rate_paise': l.rate_paise,
+                   'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
                    'taxable_paise': l.taxable_paise, 'tax_rate_bps': l.tax_rate_bps,
                    'cgst_paise': l.cgst_paise, 'sgst_paise': l.sgst_paise,
                    'igst_paise': l.igst_paise, 'line_total_paise': l.line_total_paise} for l in lines],
@@ -359,19 +399,32 @@ def _invoice_dict(db: Session, inv: SalesInvoice, reversed_ids: set[int]) -> dic
 
 @router.get('/invoices')
 def list_invoices(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
-    """M3-1: List posted client sales invoices."""
-    from .sales_receipts import invoice_outstanding
+    """M3-1: List posted client sales invoices. What is owed, the lines, companies and clients are read in a few
+    queries for the whole list, not several per invoice, so the Sales screen stays quick as invoices pile up."""
+    from collections import defaultdict
+    from .sales_receipts import _invoice_owed_expr
 
-    stmt = (select(SalesInvoice).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
+    stmt = (select(SalesInvoice, _invoice_owed_expr()).join(GLJournal, GLJournal.id == SalesInvoice.journal_id)
             .where(GLJournal.status == 'posted').order_by(SalesInvoice.id.desc()))
     allowed = visible_project_ids(db, user)
     if allowed is not None:
         stmt = stmt.where(SalesInvoice.project_id.in_(allowed))
     if entity_id is not None:
         stmt = stmt.where(SalesInvoice.entity_id == entity_id)
+    rows = db.execute(stmt).all()
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
-    return {'invoices': [{**_invoice_dict(db, inv, rev_ids), 'owed_paise': invoice_outstanding(db, inv.id)}
-                         for inv in db.scalars(stmt).all()]}
+    lines = defaultdict(list)
+    ids = [inv.id for inv, _ in rows]
+    for start in range(0, len(ids), 900):
+        for line in db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id.in_(ids[start:start + 900]))
+                               .order_by(SalesInvoiceLine.id)):
+            lines[line.invoice_id].append(line)
+    # Load every company and client on the list once and keep them held, so _invoice_dict finds them in the
+    # session without another query.
+    held = [*db.scalars(select(AccountingEntity).where(AccountingEntity.id.in_({inv.entity_id for inv, _ in rows} or {-1}))),
+            *db.scalars(select(Party).where(Party.id.in_({inv.client_id for inv, _ in rows} or {-1})))]
+    return {'invoices': [{**_invoice_dict(db, inv, rev_ids, lines.get(inv.id, [])), 'owed_paise': max(0, int(owed or 0))}
+                         for inv, owed in rows]}
 
 
 @router.post('/invoices')
@@ -429,8 +482,14 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
     accounts = [{'id': a.id, 'name': a.name} for a in db.scalars(select(GLAccount).where(
         GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), GLAccount.active.is_(True),
         GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name))]
+    # v88: expense accounts a bad debt can be written off to, the likeliest (named bad debt) first.
+    expense = sorted(db.scalars(select(GLAccount).where(
+        GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', GLAccount.active.is_(True),
+        GLAccount.posting_allowed.is_(True))), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
-            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body)}
+            'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
+            'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),
+            'doc_date': inv.invoice_date}   # the receipt form's earliest date: a receipt can't predate its invoice
 
 
 def _entity_look(db: Session, entity_id: int, doc_type: str = ''):
@@ -448,11 +507,22 @@ def _pdf(content: bytes, name: str) -> Response:
                     headers={'Content-Disposition': f'inline; filename="{safe}.pdf"'})
 
 
+def receipt_balance_after(db: Session, rec: SalesReceipt, inv: SalesInvoice) -> int:
+    """What the invoice still owed right after this receipt, on the receipt's own date. Before, a receipt PDF
+    printed what the invoice owes today, so the receipt for a first part-payment said 'Balance due Rs 0' once the
+    client had paid the rest. Later receipts on the same day are added back so each receipt shows its own step."""
+    from .sales_receipts import _invoice_owed_expr, _reversed_subq
+    owed = int(db.scalar(select(_invoice_owed_expr(rec.receipt_date)).where(SalesInvoice.id == inv.id)) or 0)
+    later = db.scalar(select(func.coalesce(func.sum(SalesReceipt.amount_paise + SalesReceipt.tds_paise), 0)).where(
+        SalesReceipt.invoice_id == inv.id, SalesReceipt.receipt_date == rec.receipt_date, SalesReceipt.id > rec.id,
+        SalesReceipt.journal_id.is_not(None), ~_reversed_subq(SalesReceipt.journal_id)))
+    return max(0, owed + int(later or 0))
+
+
 @router.get('/receipts/{receipt_id}/pdf')
 def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
     """A4 payment receipt for one posted client receipt."""
     from .pdf_templates import render_receipt
-    from .sales_receipts import invoice_outstanding
     rec = db.get(SalesReceipt, receipt_id)
     inv = db.get(SalesInvoice, rec.invoice_id) if rec else None
     if rec is None or inv is None or not rec.journal_id:
@@ -462,9 +532,58 @@ def sales_receipt_pdf(receipt_id: int, user: User = Depends(permit(*FINANCE_READ
     data = {'reference': rec.reference, 'client_name': client.name if client else '', 'client_gstin': client.gstin if client and client.gstin else '',
             'amount_paise': rec.amount_paise, 'tds_paise': rec.tds_paise, 'receipt_date': rec.receipt_date,
             'deposit_account': deposit.name if deposit else '', 'invoice_number': inv.invoice_number,
-            'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': invoice_outstanding(db, inv.id),
+            'invoice_total_paise': inv.total_paise, 'invoice_balance_paise': receipt_balance_after(db, rec, inv),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == rec.journal_id)))}
     return _pdf(render_receipt(data, _entity_look(db, inv.entity_id, 'payment_receipt')), f'receipt_{rec.reference}')
+
+
+@router.get('/payments-received')
+def payments_received(entity_id: int, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """Every client payment and retainer this company received, across all clients, newest first (Zoho's
+    Payments Received list). Before, a payment could only be found by first picking the right client."""
+    if db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Company not found.')
+    allowed = visible_project_ids(db, user)
+    rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
+    rec_q = (select(SalesReceipt, SalesInvoice).join(SalesInvoice, SalesInvoice.id == SalesReceipt.invoice_id)
+             .where(SalesInvoice.entity_id == entity_id, SalesReceipt.journal_id.is_not(None)))
+    adv_q = select(SalesAdvance).where(SalesAdvance.entity_id == entity_id, SalesAdvance.journal_id.is_not(None))
+    if allowed is not None:
+        rec_q = rec_q.where(SalesInvoice.project_id.in_(allowed))
+        adv_q = adv_q.where(SalesAdvance.project_id.in_(allowed))
+    receipts = db.execute(rec_q).all()
+    advances = db.scalars(adv_q).all()
+    client_ids = {inv.client_id for _, inv in receipts} | {a.client_id for a in advances}
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(client_ids or {-1})))}
+    rows = [{'kind': 'payment', 'id': rec.id, 'date': rec.receipt_date, 'client_id': inv.client_id,
+             'client_name': names.get(inv.client_id, ''), 'reference': rec.reference,
+             'invoice_id': inv.id, 'invoice_number': inv.invoice_number, 'amount_paise': rec.amount_paise,
+             'tds_paise': rec.tds_paise, 'reversed': rec.journal_id in rev_ids} for rec, inv in receipts]
+    rows += [{'kind': 'retainer', 'id': a.id, 'date': a.receipt_date, 'client_id': a.client_id,
+              'client_name': names.get(a.client_id, ''), 'reference': a.reference, 'invoice_id': None,
+              'invoice_number': '', 'amount_paise': a.amount_paise, 'tds_paise': 0,
+              'reversed': a.journal_id in rev_ids} for a in advances]
+    rows.sort(key=lambda r: (r['date'], r['kind'] == 'payment', r['id']), reverse=True)
+    live = [r for r in rows if not r['reversed']]
+    return {'payments': rows[:500], 'total': len(rows),
+            'received_paise': sum(r['amount_paise'] for r in live), 'tds_paise': sum(r['tds_paise'] for r in live)}
+
+
+def credit_note_balances(db: Session, note: SalesCreditNote, inv: SalesInvoice) -> dict:
+    """What the invoice owed just before and just after this credit note, on the note's own date. Before, the PDF
+    used what the invoice owes today, so a payment that came in later made the note say the balance before it was
+    only the note's own amount. An undone note never counted, so both figures are the same."""
+    from .sales_receipts import _invoice_owed_expr
+    after = max(0, int(db.scalar(select(_invoice_owed_expr(note.note_date)).where(SalesInvoice.id == inv.id)) or 0))
+    undone = bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))
+    return {'balance_after_paise': after, 'balance_before_paise': after if undone else after + int(note.total_paise)}
+
+
+def _note_gst_split(note) -> dict:
+    """CGST and SGST for a credit note split in half (v88), so the PDF shows both; empty for one GST account."""
+    from .credit_debit_notes import tax_parts
+    parts = tax_parts(note)
+    return {'cgst_paise': parts[0][1], 'sgst_paise': parts[1][1]} if len(parts) == 2 else {}
 
 
 @router.get('/credit-notes/{note_id}/pdf')
@@ -476,14 +595,12 @@ def sales_credit_note_pdf(note_id: int, user: User = Depends(permit(*FINANCE_REA
         raise HTTPException(404, 'Posted credit note not found.')
     inv = db.get(SalesInvoice, note.invoice_id) if note.invoice_id else None
     client = db.get(Party, note.client_id)
-    from .sales_receipts import invoice_outstanding
-    after = invoice_outstanding(db, inv.id) if inv else None
-    undone = bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))
     effect = {} if inv is None else {'invoice_date': inv.invoice_date, 'invoice_total_paise': inv.total_paise,
-                                     'balance_after_paise': after, 'balance_before_paise': after if undone else after + note.total_paise}
+                                     **credit_note_balances(db, note, inv)}
     data = {**effect, 'journal_id': note.journal_id, 'ticket_id': getattr(note, 'ticket_id', None), 'note_number': note.note_number, 'note_date': note.note_date, 'client_name': client.name if client else '',
             'client_gstin': client.gstin if client and client.gstin else '', 'invoice_number': inv.invoice_number if inv else '',
             'reason': note.reason, 'taxable_paise': note.taxable_paise, 'tax_paise': note.tax_paise, 'total_paise': note.total_paise,
+            **_note_gst_split(note),
             'reversed': bool(db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == note.journal_id)))}
     return _pdf(render_credit_note(data, _entity_look(db, note.entity_id, 'credit_note')), f'credit_note_{note.note_number}')
 
@@ -503,7 +620,7 @@ def sales_quote_pdf(quote_id: int, user: User = Depends(permit(*FINANCE_READ)), 
             'project_name': proj.name if proj else '', 'subtotal_paise': q.subtotal_paise, 'tax_paise': q.tax_paise,
             'total_paise': q.total_paise, 'note': q.note,
             'accepted': db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)) is not None,
-            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': l.quantity, 'rate_paise': l.rate_paise,
+            'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)), 'rate_paise': l.rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines]}
     return _pdf(render_quote(data, _entity_look(db, q.entity_id, 'quote')), f'quote_{q.quote_number}_v{q.version}')
 
@@ -584,24 +701,44 @@ def allocate_sales_advance_draft(v: SalesAdvanceAllocateIn, user: User = Depends
         raise HTTPException(422, str(exc))
 
 
+def _statement_period(date_from: str | None, date_to: str | None) -> None:
+    from datetime import date as _date
+    for label, day in (('From', date_from), ('To', date_to)):
+        if day:
+            try:
+                ok = len(day) == 10 and _date.fromisoformat(day).isoformat() == day
+            except ValueError:
+                ok = False
+            if not ok:
+                raise HTTPException(422, f'The {label} date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, 'The From date must be on or before the To date.')
+
+
 @router.get('/clients/{client_id}/statement')
-def get_customer_statement(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
-    """M3-2: Customer statement showing invoices, open receivable, and unallocated retainers."""
+def get_customer_statement(client_id: int, entity_id: int | None = None, date_from: str | None = None,
+                           date_to: str | None = None, user: User = Depends(permit(*FINANCE_READ)), db: Session = Depends(get_db)):
+    """M3-2: Customer statement showing invoices, open receivable, and unallocated retainers, plus the client's
+    account for a period: the balance at the start, each item with the balance after it, and the balance at the end."""
     from .sales_receipts import customer_statement
+    _statement_period(date_from, date_to)
     try:
-        return customer_statement(db, client_id, entity_id=entity_id)
+        return customer_statement(db, client_id, entity_id=entity_id, date_from=date_from or None, date_to=date_to or None)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
 
 
 @router.get('/clients/{client_id}/statement.pdf')
-def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, user: User = Depends(permit(*FINANCE_READ)),
+def get_customer_statement_pdf(client_id: int, entity_id: int | None = None, date_from: str | None = None,
+                               date_to: str | None = None, user: User = Depends(permit(*FINANCE_READ)),
                                db: Session = Depends(get_db)):
-    """A4 client statement of account (same figures as the Customer statement screen)."""
+    """A4 client statement of account (same figures as the Customer statement screen), with the account for the
+    period when From or To is given."""
     from .pdf_templates import render_client_statement
     from .sales_receipts import customer_statement
+    _statement_period(date_from, date_to)
     try:
-        data = customer_statement(db, client_id, entity_id=entity_id)
+        data = customer_statement(db, client_id, entity_id=entity_id, date_from=date_from or None, date_to=date_to or None)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
     company = entity_id or db.scalar(select(SalesInvoice.entity_id).where(SalesInvoice.client_id == client_id).limit(1))
@@ -618,6 +755,7 @@ class VendorCreditIn(BaseModel):
     ap_account_id: int
     expense_account_id: int
     tax_account_id: int | None = None
+    sgst_account_id: int | None = None   # v88: set to split the GST into CGST (tax account) and SGST
     taxable_paise: int = Field(gt=0)
     tax_paise: int = Field(default=0, ge=0)
     reason: str = Field(min_length=3, max_length=300)
@@ -634,6 +772,7 @@ class SalesCreditNoteIn(BaseModel):
     ar_account_id: int
     income_account_id: int
     tax_account_id: int | None = None
+    sgst_account_id: int | None = None   # v88: set to split the GST into CGST (tax account) and SGST
     taxable_paise: int = Field(gt=0)
     tax_paise: int = Field(default=0, ge=0)
     reason: str = Field(min_length=3, max_length=300)

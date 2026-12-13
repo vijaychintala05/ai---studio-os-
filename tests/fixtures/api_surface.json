@@ -74,6 +74,7 @@
   "GET /api/finance-ledger/banks/{entity_id}",
   "GET /api/finance-ledger/paid-through/{entity_id}",
   "GET /api/finance-ledger/staff-claims/{entity_id}",
+  "GET /api/finance-ledger/staff-payments/{entity_id}",
   "POST /api/finance-ledger/legacy-expenses/{entity_id}/preview",
   "GET /api/finance-ledger/general-ledger/{entity_id}/{account_id}",
   "GET /api/finance-ledger/integrity/{entity_id}",
@@ -169,6 +170,11 @@
   "POST /api/time/timer/start",
   "POST /api/time/timer/discard",
   "POST /api/time/timer/stop",
+  "GET /api/people",
+  "GET /api/people/calendar",
+  "GET /api/people/choices",
+  "POST /api/people/propose",
+  "GET /api/people/{person_id}",
   "GET /api/rhythm/mine",
   "GET /api/rhythm/projects",
   "POST /api/rhythm/status/reply",
@@ -204,10 +210,14 @@
   "GET /api/books/bill-options",
   "POST /api/books/bills",
   "GET /api/books/bills-due",
+  "GET /api/books/bills-list",
+  "GET /api/books/payments-made",
   "POST /api/books/pay-selected",
   "GET /api/books/journal-options",
   "POST /api/books/transfers",
   "POST /api/books/manual-journals",
+  "GET /api/books/journals-and-transfers",
+  "GET /api/books/expenses",
   "GET /api/books/parties/{party_id}/statement.pdf",
   "GET /api/books/bank-feed/{bank_id}",
   "POST /api/books/bank-feed/{bank_id}/import-csv",
@@ -221,6 +231,7 @@
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
   "GET /api/books/recurring",
+  "GET /api/books/recurring/sources",
   "POST /api/books/recurring",
   "POST /api/books/recurring/{entry_id}/generate-draft",
   "POST /api/books/account-budgets",
@@ -260,6 +271,7 @@
   "GET /api/sales/invoices/{invoice_id}/pdf",
   "GET /api/sales/invoices/{invoice_id}/payment-history",
   "GET /api/sales/receipts/{receipt_id}/pdf",
+  "GET /api/sales/payments-received",
   "GET /api/sales/credit-notes/{note_id}/pdf",
   "GET /api/sales/quotes/{quote_id}/pdf",
   "POST /api/sales/receipts",
@@ -273,6 +285,10 @@
   "GET /api/settings/pdf-branding",
   "PUT /api/settings/pdf-branding",
   "GET /api/settings/pdf-branding/preview.pdf",
+  "GET /api/settings/all",
+  "GET /api/settings/all/history",
+  "PUT /api/settings/all/{key}",
+  "DELETE /api/settings/all/{key}",
   "GET /api/viewspecs/primitives",
   "GET /api/viewspecs/builder",
   "POST /api/viewspecs/builder/switch",
@@ -548,7 +564,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 481,
+ "route_count": 498,
  "routes": [
   {
    "dependencies": [],
@@ -1170,6 +1186,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "bills_list",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bills-list",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
    "handler": "allocate_direct_bill_draft",
@@ -1235,6 +1264,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "expenses_list",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/expenses",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'accounts')]"
    ],
    "handler": "books_home",
@@ -1255,6 +1297,19 @@
     "GET"
    ],
    "path": "/api/books/journal-options",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "journals_and_transfers",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/journals-and-transfers",
    "status_code": null
   },
   {
@@ -1338,6 +1393,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "payments_made",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/payments-made",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
    "handler": "payment_voucher_pdf",
@@ -1410,6 +1478,19 @@
     "POST"
    ],
    "path": "/api/books/recurring",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "recurring_sources",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/recurring/sources",
    "status_code": null
   },
   {
@@ -2368,6 +2449,18 @@
     "GET"
    ],
    "path": "/api/finance-ledger/staff-claims/{entity_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "staff_payments",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/staff-payments/{entity_id}",
    "status_code": null
   },
   {
@@ -3389,6 +3482,68 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "directory",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "calendar",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/calendar",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "choices",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/choices",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "propose",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/people/propose",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "person",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/{person_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
     "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
    ],
@@ -4224,6 +4379,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "payments_received",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/sales/payments-received",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "list_quotes",
    "methods": [
     "GET"
@@ -4395,6 +4563,58 @@
     "POST"
    ],
    "path": "/api/settings/ai-experience/routing",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "all_settings",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/all",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "history",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/all/history",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "reset",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/settings/all/{key}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "change",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/settings/all/{key}",
    "status_code": null
   },
   {

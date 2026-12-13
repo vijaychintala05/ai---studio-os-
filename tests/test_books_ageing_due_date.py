@@ -1,7 +1,7 @@
 """Ageing counts from the due date, like Zoho Books (fictional data only).
 
-A bill or invoice that is not due yet sits in its own "not due" column; once due it moves through
-0-30, 31-60, 61-90 and over-90 days late. The Books home, the supplier page, the payables ageing report
+A bill or invoice that is not due yet, or is due today, sits in its own "not due" column; once late it moves through
+1-30, 31-60, 61-90 and over-90 days late. The Books home, the supplier page, the payables ageing report
 and the receivables ageing report all bucket the same way, and the Books home also shows what clients owe."""
 from __future__ import annotations
 
@@ -134,7 +134,7 @@ console.log(JSON.stringify([home, [-12, 0, 9].map(days_overdue => bkDueText({owe
     assert result.returncode == 0, result.stderr
     home, due, paid = json.loads(result.stdout)
     assert 'Clients owe you' in home and 'Rs 23.6' in home and '2 unpaid invoices' in home
-    assert 'Not due yet' in home and '0 to 30 days late' in home
+    assert 'Not due yet' in home and '1 to 30 days late' in home
     assert due == ['Due in 12 d', 'Due today', '9 d late'] and paid == 'Paid'
 
 
@@ -158,6 +158,8 @@ def test_both_ageing_reports_render_a_not_due_column():
 let render = () => {};
 const state = {};
 const document = {addEventListener() {}};
+const localTodayIso = () => '2026-06-15';
+const localMonthIso = () => '2026-06';
 const esc = value => String(value);
 const bkRs = paise => (Number(paise || 0) / 100).toFixed(2);
 const pill = value => value;

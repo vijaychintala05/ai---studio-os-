@@ -113,7 +113,9 @@ def wants(mode: str, urgency: str) -> bool:
 
 def app_url() -> str:
     """The staff address people open, for example https://app.sensestudios.in (STUDIOOS_APP_URL). Empty when not set."""
-    url = os.getenv('STUDIOOS_APP_URL', '').strip().rstrip('/')
+    from .settings_catalog import saved_value
+    saved = saved_value('app_url')
+    url = (saved if saved else os.getenv('STUDIOOS_APP_URL', '')).strip().rstrip('/')
     return url if re.fullmatch(r'https?://[A-Za-z0-9.-]+(?::\d{1,5})?', url) else ''
 
 

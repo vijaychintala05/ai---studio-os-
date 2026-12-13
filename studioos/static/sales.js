@@ -66,9 +66,13 @@ async function salesLoad(book, view) {
       ]);
       if (!current()) return;
       Object.assign(book, {quotes: quotes.quotes, invoices: invoices.invoices, summary});
-    } else if (book.clientId) {
-      const statement = await api(`/api/sales/clients/${book.clientId}/statement` + entity);
-      if (current()) book.statement = statement;
+    } else {
+      // Every payment and retainer the company received, so one can be found without first picking the client.
+      const [received, statement] = await Promise.all([api('/api/sales/payments-received' + entity),
+        book.clientId ? api(salesStatementUrl(book, book.clientId)) : null]);
+      if (!current()) return;
+      book.received = received;
+      if (statement) book.statement = statement;
     }
   } catch (error) {
     if (current()) book.error = error.message;
@@ -81,7 +85,33 @@ async function salesLoad(book, view) {
   }
 }
 
-const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available', 'Amount']);
+const SALES_NUM_COLS = new Set(['Total', 'Still owed', 'Available', 'Amount', 'TDS', 'Invoiced', 'Paid or credited', 'Balance']);
+// The customer statement for the chosen period, so the opening balance, running balance and closing balance cover it.
+function salesStatementUrl(book, clientId) {
+  const params = new URLSearchParams({entity_id: String(book.companyId)});
+  if (book.stmtFrom) params.set('date_from', book.stmtFrom);
+  if (book.stmtTo) params.set('date_to', book.stmtTo);
+  return `/api/sales/clients/${Number(clientId)}/statement?${params}`;
+}
+
+// Zoho's statement of account: what the client owed when the period began, each item with the balance after it, and
+// what the client owed at the end.
+function salesAccountHtml(book, account) {
+  if (!account) return '';
+  const label = {invoice: 'Invoice', payment: 'Payment', retainer_applied: 'Retainer applied', credit_note: 'Credit note', refund: 'Refund paid', write_off: 'Bad debt written off'};
+  const money = paise => paise ? esc(salesMoney(paise)) : '';
+  const start = book.stmtFrom ? `Opening balance on ${esc(book.stmtFrom)}` : 'Opening balance';
+  const end = book.stmtTo ? `Closing balance on ${esc(book.stmtTo)}` : 'Closing balance';
+  const rows = [`<tr><th scope="row" colspan="5">${start}</th><td class="num">${esc(salesMoney(account.opening_balance_paise))}</td></tr>`,
+    ...account.activity.map(row => `<tr><td>${esc(row.date)}</td><th scope="row">${esc(label[row.kind] || row.kind)} ${esc(row.reference || '')}</th>
+      <td>${esc(row.detail || '')}</td><td class="num">${money(row.charge_paise)}</td><td class="num">${money(row.credit_paise)}</td>
+      <td class="num">${esc(salesMoney(row.balance_paise))}</td></tr>`),
+    `<tr><th scope="row" colspan="5">${end}</th><td class="num"><strong>${esc(salesMoney(account.closing_balance_paise))}</strong></td></tr>`];
+  const note = account.activity.length ? '' : '<p class="muted">Nothing was invoiced, paid or credited in this period.</p>';
+  return '<h3 class="w-sub">Account for this period</h3>' + note
+    + salesTable(['Date', 'Item', 'Details', 'Invoiced', 'Paid or credited', 'Balance'], rows, '');
+}
+
 function salesTable(headings, rows, emptyText) {
   if (!rows.length) return `<p class="muted">${esc(emptyText)}</p>`;
   return `<div class="w-table-wrap"><table class="w-table">
@@ -149,7 +179,8 @@ function salesRegisterTableHtml(book) {
       const actions = (quote.invoice_id
         ? `<button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(quote.invoice_id)}" data-dp-title="${esc(quote.invoice_number || 'Invoice')}">View invoice</button>`
         : quote.accepted ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button>` : st.active
-        ? `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
+        // An open quote can go straight to an invoice: approving the invoice also marks the quote accepted.
+        ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="convert" data-id="${Number(quote.id)}">Turn into invoice</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="revise" data-id="${Number(quote.id)}">Revise</button><button type="button" class="btn btn-secondary btn-sm" data-sales-action="accept" data-id="${Number(quote.id)}">Mark accepted</button>` : '') +
         `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="clone-quote" data-id="${Number(quote.id)}">Clone</button>`;
       const quotePdf = `<a href="/api/sales/quotes/${Number(quote.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF</a>`;
       const status = quote.invoice_id
@@ -179,9 +210,11 @@ function salesRegisterTableHtml(book) {
       <td>${esc(n.client_name)}</td><td>${esc(n.invoice_number || '—')}</td><td>${esc(n.note_date)}</td>
       <td class="num">${esc(salesMoney(n.total_paise))}</td>
       <td>${n.reversed ? pill('Reversed', '') : pill('Posted', 'success')}</td>
-      <td><a href="/api/sales/credit-notes/${Number(n.id)}/pdf" target="_blank" rel="noopener" class="cx-link">PDF</a></td></tr>`);
+      <td><div class="money-row-actions"><a href="/api/sales/credit-notes/${Number(n.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a>` +
+      (n.reversed ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-sales-reverse-credit="${Number(n.id)}" data-ref="${esc(n.note_number)}">Reverse</button>`) +
+      `</div></td></tr>`);
     return salesTable(
-      ['Credit note', 'Client', 'Against invoice', 'Date', 'Total', 'Status', 'PDF'],
+      ['Credit note', 'Client', 'Against invoice', 'Date', 'Total', 'Status', 'Actions'],
       rows, notes.length ? 'No credit notes match your search or filter.' : 'No posted credit notes for this company yet.');
   }
   const rows = book.invoices.filter(invoice => {
@@ -197,7 +230,7 @@ function salesRegisterTableHtml(book) {
       <td>${esc(invoice.client_name)}</td><td>${esc(invoice.invoice_date)}</td><td>${esc(invoice.due_date)}</td>
       <td class="num">${esc(salesMoney(invoice.total_paise))}</td><td class="num">${esc(salesMoney(invoice.owed_paise))}</td>
       <td>${pill(st.label, st.tone)}</td>
-      <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button><a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
+      <td><div class="money-row-actions"><button type="button" class="btn btn-secondary btn-sm" data-dp-open data-dp-kind="invoice" data-dp-id="${Number(invoice.id)}" data-dp-title="${esc(invoice.invoice_number)}">${st.key === 'overdue' ? 'Remind' : 'Details'}</button>${salesInvoiceIsUnpaid(invoice) ? `<button type="button" class="btn btn-primary btn-sm" data-sales-action="pay-invoice" data-id="${Number(invoice.id)}">Record payment</button>` : ''}<a href="/api/sales/invoices/${Number(invoice.id)}/pdf" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">PDF</a></div></td></tr>`;
   });
   return salesTable(
     ['Invoice', 'Client', 'Date', 'Due date', 'Total', 'Still owed', 'Status', 'Actions'],
@@ -244,33 +277,75 @@ function salesStatement(book) {
   const statement = book.statement;
   const clientPicker = salesSelect('statement_client', 'Client',
     salesOption('', 'Choose a client', book.clientId) + salesOptions(book.options.clients, book.clientId), false);
-  if (book.statementLoading) return salesPanel('Customer statement', clientPicker + '<div class="loading" role="status">Loading customer statement…</div>');
-  if (book.statementError) return salesPanel('Customer statement', clientPicker + `<p role="alert">${esc(book.statementError)}</p>`);
-  if (!statement) return salesPanel('Customer statement', clientPicker);
+  const dateFilter = `<div class="money-inline-filter"><label class="g-field"><span>From</span><input type="date" class="form-input" name="stmt_from" value="${esc(book.stmtFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" class="form-input" name="stmt_to" value="${esc(book.stmtTo || '')}"></label></div>`;
+  if (book.statementLoading) return salesPanel('Customer statement', clientPicker + dateFilter + '<div class="loading" role="status">Loading customer statement…</div>');
+  if (book.statementError) return salesPanel('Customer statement', clientPicker + dateFilter + `<p role="alert">${esc(book.statementError)}</p>`);
+  if (!statement) return salesPanel('Customer statement', clientPicker) + salesReceivedList(book);
   const inRange = d => (!book.stmtFrom || String(d || '') >= book.stmtFrom) && (!book.stmtTo || String(d || '') <= book.stmtTo);
   const filteredInvoices = statement.invoices.filter(row => inRange(row.invoice_date));
   const filteredAdvances = statement.advances.filter(row => inRange(row.receipt_date));
+  const canApplyCredit = statement.invoices.some(row => !row.reversed && row.owed_paise > 0);
+  const unused = row => Number(row.remaining_paise ?? row.total_paise);
+  // A credit note not tied to an invoice can be applied to one later or paid back to the client (Zoho's Apply to invoices and Refund).
   const creditNotes = (statement.credit_notes || []).filter(row => inRange(row.note_date)).map(row => `<tr><th scope="row">${esc(row.note_number)}</th>
-    <td>${esc(row.note_date)}</td><td>${esc(row.reason || '')}</td><td class="num">${esc(salesMoney(row.total_paise))}</td></tr>`);
-  const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}</th>
+    <td>${esc(row.note_date)}</td><td>${esc(row.reason || '')}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
+    <td class="num">${esc(salesMoney(unused(row)))}</td>
+    <td>${[canApplyCredit && unused(row) > 0 ? salesButton('apply-credit', 'Apply to invoice', row.id) : '',
+      unused(row) > 0 ? salesButton('refund-credit', 'Refund', row.id) : ''].filter(Boolean).join(' ')}</td></tr>`);
+  const refundSource = row => row.source_kind === 'advance'
+    ? `Retainer ${(statement.advances.find(a => a.id === row.source_id) || {}).reference || ''}`
+    : `Credit note ${((statement.credit_notes || []).find(c => c.id === row.source_id) || {}).note_number || ''}`;
+  const refunds = (statement.refunds || []).filter(row => inRange(row.refund_date)).map(row => `<tr><th scope="row">${esc(row.reference)}</th>
+    <td>${esc(row.refund_date)}</td><td>${esc(refundSource(row).trim())}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
+    <td>${salesButton('undo-refund', 'Undo', row.id)}</td></tr>`);
+  // A reversed invoice stays on the list, marked, so it is not mistaken for one the client paid.
+  const invoices = filteredInvoices.map(row => `<tr><th scope="row">${esc(row.invoice_number)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</th>
     <td>${esc(row.invoice_date)}</td><td>${esc(row.due_date)}</td><td class="num">${esc(salesMoney(row.total_paise))}</td>
-    <td class="num">${esc(salesMoney(row.owed_paise))}</td></tr>`);
+    <td class="num">${row.reversed ? 'Not owed' : esc(salesMoney(row.owed_paise))}</td></tr>`);
+  const payments = (statement.payments || []).filter(row => inRange(row.receipt_date)).map(row => `<tr><th scope="row">${esc(row.reference)}</th>
+    <td>${esc(row.receipt_date)}</td><td>${esc(row.invoice_number)}</td><td class="num">${esc(salesMoney(row.amount_paise))}</td>
+    <td class="num">${row.tds_paise ? esc(salesMoney(row.tds_paise)) : '-'}</td>
+    <td><a class="btn btn-secondary btn-sm" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a></td></tr>`);
   const canApply = statement.invoices.some(row => row.owed_paise > 0);
   const advances = filteredAdvances.map(row => `<tr><th scope="row">${esc(row.reference)}</th><td>${esc(row.receipt_date)}</td>
     <td class="num">${esc(salesMoney(row.remaining_paise))}</td>
     <td>${[canApply && row.remaining_paise > 0 ? salesButton('apply', 'Apply retainer', row.id) : '',
+      row.remaining_paise > 0 ? salesButton('refund-retainer', 'Refund', row.id) : '',
       // A retainer with nothing applied yet can be undone; one already applied is undone from the invoice first.
       row.remaining_paise === row.amount_paise ? salesButton('undo-retainer', 'Undo', row.id) : ''].filter(Boolean).join(' ')}</td></tr>`);
-  const dateFilter = `<div class="money-inline-filter"><label class="g-field"><span>From</span><input type="date" class="form-input" name="stmt_from" value="${esc(book.stmtFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" class="form-input" name="stmt_to" value="${esc(book.stmtTo || '')}"></label></div>`;
   const hasActivity = statement.invoices.length > 0 || statement.advances.length > 0 || (statement.credit_notes || []).length > 0;
-  const pdfLink = hasActivity ? `<a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(statement.client.id)}/statement.pdf?entity_id=${Number(book.companyId)}" target="_blank" rel="noopener">Statement PDF</a>` : '';
+  const pdfLink = hasActivity ? `<a class="btn btn-secondary btn-sm" href="${esc(salesStatementUrl(book, statement.client.id).replace('/statement?', '/statement.pdf?'))}" target="_blank" rel="noopener">Statement PDF</a>` : '';
   return salesPanel('Customer statement', `<div class="money-inline-filter">${clientPicker}${pdfLink}</div>` + dateFilter + salesTiles([
     ['Open receivable', statement.receivable_paise],
     ...(statement.unapplied_credit_paise ? [['Credit notes not on an invoice', statement.unapplied_credit_paise], ['Balance after credit notes', statement.balance_due_paise]] : []),
     ['Unallocated retainers', statement.unallocated_advance_paise],
-  ]) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices in this date range.')
-    + (creditNotes.length ? '<h3 class="w-sub">Credit notes not tied to an invoice</h3>' + salesTable(['Credit note', 'Date', 'Reason', 'Amount'], creditNotes, '') : '')
+  ]) + salesAccountHtml(book, statement.account) + '<h3 class="w-sub">Invoices</h3>' + salesTable(['Invoice', 'Date', 'Due date', 'Total', 'Still owed'], invoices, 'No invoices in this date range.')
+    + '<h3 class="w-sub">Payments received</h3>' + salesTable(['Reference', 'Date', 'Invoice', 'Amount', 'TDS', ''], payments, 'No payments in this date range.')
+    + (creditNotes.length ? '<h3 class="w-sub">Credit notes not tied to an invoice</h3>' + salesTable(['Credit note', 'Date', 'Reason', 'Amount', 'Available', 'Actions'], creditNotes, '') : '')
+    + (refunds.length ? '<h3 class="w-sub">Refunds to the client</h3>' + salesTable(['Reference', 'Date', 'Refunded from', 'Amount', 'Actions'], refunds, '') : '')
     + '<h3 class="w-sub">Retainers</h3>' + salesTable(['Reference', 'Date', 'Available', 'Actions'], advances, 'No retainers in this date range.'));
+}
+
+// Zoho's Payments Received: every client payment and retainer for the company, newest first, with search.
+function salesReceivedList(book) {
+  const data = book.received;
+  if (!data) return '';
+  const rows = data.payments.map(row => {
+    const what = row.kind === 'retainer' ? 'Retainer' : `Invoice ${row.invoice_number}`;
+    const tds = row.tds_paise ? ` <span class="muted">+ TDS ${esc(salesMoney(row.tds_paise))}</span>` : '';
+    const pdf = row.kind === 'payment'
+      ? `<a class="btn btn-secondary" href="/api/sales/receipts/${Number(row.id)}/pdf" target="_blank" rel="noopener">Receipt PDF</a>` : '';
+    const find = [row.client_name, row.reference, what, row.date].join(' ').toLowerCase();
+    return `<tr data-sales-received-row data-find="${esc(find)}"><td>${esc(row.date)}</td>
+      <th scope="row"><button type="button" class="link-btn" data-sales-action="statement-for" data-id="${Number(row.client_id)}">${esc(row.client_name)}</button></th>
+      <td>${esc(what)}${row.reversed ? ' ' + pill('Reversed', 'gray') : ''}</td><td>${esc(row.reference)}</td>
+      <td class="num">${esc(salesMoney(row.amount_paise))}${tds}</td><td>${pdf}</td></tr>`;
+  });
+  const more = data.total > data.payments.length ? `<p class="muted">Showing the newest ${data.payments.length} of ${data.total}.</p>` : '';
+  const search = rows.length ? `<input class="form-input money-search-input" type="search" name="sales_received_search" placeholder="Search by client, reference or invoice…" aria-label="Search payments received">` : '';
+  return salesPanel('Payments received', `<p class="muted">Received so far: ${esc(salesMoney(data.received_paise))}${data.tds_paise ? `, plus ${esc(salesMoney(data.tds_paise))} TDS held by clients` : ''}. Pick a client to see their statement.</p>` +
+    search + salesTable(['Date', 'Client', 'For', 'Reference', 'Amount', 'PDF'], rows, 'No client payments or retainers yet.') + more +
+    '<p class="muted" data-sales-received-none hidden>No payments match your search.</p>');
 }
 
 function salesView(view) {
@@ -316,7 +391,7 @@ function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
     ${salesInput('description', 'Description', line.description, 'text', ' required maxlength="250"')}
     <label class="field"><span>SAC or HSN</span><input class="form-input" name="sac_hsn" list="sales-sac" maxlength="20" placeholder="Choose or type SAC/HSN" value="${esc(line.sac_hsn || '')}"></label>
     ${incomeSelect}
-    ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="1" step="1"')}
+    ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="0.001" step="0.001"')}
     ${salesAmount('rate', 'Rate (₹)', line.rate_paise ? (line.rate_paise / 100).toFixed(2) : '')}
     ${salesInput('discount_pct', 'Discount (%)', line.discount_pct || '', 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
     ${salesGstSelect(line.tax_rate_bps ?? 1800)}
@@ -336,11 +411,13 @@ function salesRenumberLines(form) {
 const SALES_FORM_TITLES = {
   quote: 'New quote', revise: 'Revise quote', accept: 'Mark quote accepted', invoice: 'New tax invoice',
   credit: 'Credit note', receipt: 'Record client payment', advance: 'Record client retainer', apply: 'Apply retainer',
-  'undo-retainer': 'Undo client retainer',
+  'undo-retainer': 'Undo client retainer', 'refund-retainer': 'Refund retainer to client',
+  'refund-credit': 'Refund credit note to client', 'apply-credit': 'Apply credit note to an invoice', 'undo-refund': 'Undo client refund',
 };
 const SALES_MESSAGES = {
   quote: 'Quote', revise: 'Quote revision', accept: 'Quote acceptance', invoice: 'Invoice',
   credit: 'Credit note', receipt: 'Payment', advance: 'Retainer', apply: 'Retainer allocation', 'undo-retainer': 'Retainer undo',
+  'refund-retainer': 'Refund', 'refund-credit': 'Refund', 'apply-credit': 'Credit note application', 'undo-refund': 'Refund undo',
 };
 
 function salesForm(book) {
@@ -356,11 +433,11 @@ function salesForm(book) {
     salesOption('', 'Choose a client', selected) + salesOptions(options.clients, selected), true, locked);
   const project = (selected, locked = false) => salesSelect('project_id', 'Project',
     salesOption('', 'No project', selected) + salesOptions(options.projects.filter(row => row.company_id), selected) + bkWaitingProjects(options.projects), false, locked);
-  const deposit = () => salesSelect('deposit_account_id', 'Received into',
-    salesOption('', 'Choose a bank or cash account', null) + salesOptions(company.deposit_accounts));
-  const invoicePicker = rows => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', null) +
+  const deposit = (selected = company.accounts?.deposit ?? null) => salesSelect('deposit_account_id', 'Received into',   // starts in the only bank account
+    salesOption('', 'Choose a bank or cash account', selected) + salesOptions(company.deposit_accounts, selected));
+  const invoicePicker = (rows, selected = null) => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', selected) +
     rows.filter(row => row.owed_paise > 0).map(row =>
-      salesOption(row.id, `${row.invoice_number} · ${salesMoney(row.owed_paise)} due`, null)).join(''));
+      salesOption(row.id, `${row.invoice_number} · ${salesMoney(row.owed_paise)} due`, selected)).join(''));
   let fields;
   let items = '';
   if (['quote', 'revise', 'invoice'].includes(type)) {
@@ -380,7 +457,9 @@ function salesForm(book) {
     fields = client(chosenClientId, linked) + project(quote?.project_id ?? cloneQuote?.project_id ?? copy?.project_id, linked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', defaultNumber, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
-      salesInput('date', invoice ? 'Invoice date' : 'Quote date', today, 'date') +
+      // An invoice from a quote can't be dated before the client accepted it (the server refuses it too).
+      salesInput('date', invoice ? 'Invoice date' : 'Quote date', today, 'date',
+        ' required' + (linked && quote.accepted_date ? ` min="${esc(quote.accepted_date)}"` : '')) +
       termsSelect +
       salesInput('until', invoice ? 'Due date' : 'Valid until', defaultDue, 'date');
     if (invoice) {
@@ -393,25 +472,53 @@ function salesForm(book) {
       ? (chosenClient.state_code && SALES_STATES[chosenClient.state_code] ? `Client state: ${SALES_STATES[chosenClient.state_code]} (${chosenClient.state_code})` : 'Client has no GST state code on file.')
       : '';
     fields += `<p class="muted" data-sales-client-hint${clientHintText ? '' : ' hidden'}>${esc(clientHintText)}</p>`;
+    if (linked && !quote.accepted) fields += `<p class="muted" data-sales-accept-note>Approving this invoice also marks quote ${esc(quote.quote_number)} accepted on the invoice date.</p>`;
     items = (invoice ? '<div data-sales-billable></div>' : '') + `<datalist id="sales-sac"><option value="998391">Interior design</option><option value="9954">Turnkey works</option></datalist>
       <div data-sales-lines>${(quote?.lines || cloneQuote?.lines || copy?.lines || [{}]).map((ln, idx) => salesLine(ln, idx, company, invoice)).join('')}</div>
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
-      salesInput('date', 'Accepted on', today, 'date') + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
+      salesInput('date', 'Accepted on', today, 'date', ` required min="${esc(quote.quote_date || '')}" max="${esc(today || '')}"`) + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
   } else if (type === 'receipt') {
     const unpaidRows = (statement?.invoices || []).filter(row => row.owed_paise > 0);
-    fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
-      salesAmount('amount', 'Received from client (₹)') + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
-      deposit() + salesInput('date', 'Payment date', today, 'date') +
-      salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
+    // Opened from an invoice's Record payment button: that invoice is chosen and its balance filled in, as in Zoho.
+    const chosen = unpaidRows.find(row => row.id === book.form.invoiceId);
+    // Opened from a bank deposit on the bank feed: its amount, date, reference and bank are filled in.
+    const pre = book.form.prefill || {};
+    fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
+      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
+      deposit(pre.depositAccountId ?? company.accounts?.deposit ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date', ` required max="${esc(today || '')}"`) +
+      salesInput('reference', 'Payment reference', pre.reference || '', 'text', ' required maxlength="120"');
   } else if (type === 'advance') {
     fields = client() + project() + deposit() + salesAmount('amount', 'Amount received (₹)') +
-      salesInput('date', 'Payment date', today, 'date') + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
+      salesInput('date', 'Payment date', today, 'date', ` required max="${esc(today || '')}"`) + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
   } else if (type === 'apply') {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Available to apply <strong>${esc(salesMoney(advance.remaining_paise))}</strong></p>` +
-      invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date');
+      invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date', ` required max="${esc(today || '')}"`);
+  } else if (type === 'refund-retainer' || type === 'refund-credit') {
+    // Money paid back to the client out of an unused retainer or an unused credit note (Zoho's Refund).
+    const fromRetainer = type === 'refund-retainer';
+    const source = fromRetainer ? statement.advances.find(row => row.id === id) : (statement.credit_notes || []).find(row => row.id === id);
+    const left = Number(source.remaining_paise ?? source.total_paise);
+    const floor = (fromRetainer ? source.receipt_date : source.note_date) || '';
+    fields = `<p>${fromRetainer ? 'Retainer' : 'Credit note'} <strong>${esc(fromRetainer ? source.reference : source.note_number)}</strong> has ` +
+      `<strong>${esc(salesMoney(left))}</strong> unused. Once approved, the refund leaves the account you pick.</p>` +
+      salesSelect('paid_from_account_id', 'Paid from', salesOption('', 'Choose a bank or cash account', null) + salesOptions(company.deposit_accounts, null)) +
+      salesAmount('amount', 'Amount refunded (₹)', (Number(left) / 100).toFixed(2)) +
+      salesInput('date', 'Refund date', today, 'date', ` required min="${esc(floor)}" max="${esc(today)}"`) +
+      salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
+  } else if (type === 'apply-credit') {
+    const note = (statement.credit_notes || []).find(row => row.id === id);
+    fields = `<p>Credit note <strong>${esc(note.note_number)}</strong> has <strong>${esc(salesMoney(note.remaining_paise))}</strong> unused. ` +
+      'Applying it lowers what the client owes on the invoice; the client\'s total balance does not change.</p>' +
+      invoicePicker(statement.invoices.filter(row => !row.reversed)) + salesAmount('amount', 'Amount to apply (₹)') +
+      salesInput('date', 'Apply on', today, 'date', ` required min="${esc(note.note_date || '')}" max="${esc(today || '')}"`);
+  } else if (type === 'undo-refund') {
+    const refund = (statement.refunds || []).find(row => row.id === id);
+    fields = `<p>Undo refund <strong>${esc(refund.reference)}</strong> of ${esc(salesMoney(refund.amount_paise))} paid on ${esc(refund.refund_date)}. ` +
+      'Once approved, the money is back on the client\'s unused retainer or credit note. Nothing is deleted; a reversing entry is added.</p>' +
+      salesInput('reason', 'Reason', '', 'text', ' required minlength="5" maxlength="300"');
   } else if (type === 'undo-retainer') {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Undo retainer <strong>${esc(advance.reference)}</strong> of ${esc(salesMoney(advance.amount_paise))} received on ${esc(advance.receipt_date)}. ` +
@@ -433,8 +540,11 @@ function salesForm(book) {
       project(saved.project_id || null) + salesInput('number', 'Credit note number', saved.number || nextNums.credit_note || '', 'text', ' required maxlength="80"') +
       salesInput('date', 'Credit note date', saved.date || today, 'date') + salesAmount('amount', 'Taxable amount (₹)', saved.amount || '') +
       salesAmount('tax', 'GST amount (₹)', saved.tax || '', false) +
-      salesSelect('tax_account_id', 'GST account (if GST applies)',
+      salesSelect('tax_account_id', vendor ? 'GST account, or CGST when split (if GST applies)' :
+        'GST account, or CGST when split (if GST applies; against an invoice, leave empty to use its accounts)',
         salesOption('', taxAccounts.length ? 'Choose a GST account' : 'No GST accounts set up for this company', null) + salesOptions(taxAccounts), false) +
+      salesSelect('sgst_account_id', 'SGST account (optional: splits the GST half and half into CGST and SGST)',
+        salesOption('', 'No split: all GST to one account', null) + salesOptions(taxAccounts), false) +
       (vendor ? '' : salesSelect('income_account_id', 'Income account',
         salesOption('', company.income_accounts.length ? 'Choose an income account' : 'No income accounts set up', null) + salesOptions(company.income_accounts, company.accounts.income))) +
       salesInput('reason', 'Reason', saved.reason || '', 'text', ' required minlength="3" maxlength="300"');
@@ -449,10 +559,24 @@ function salesForm(book) {
     `<button type="button" class="btn btn-secondary btn-sm" data-sales-action="close">Close</button>`, 'money-inline-panel');
 }
 
+// A quantity may have up to three decimals (2.5 sqft). It is worked in thousandths, as the server does, so the
+// totals here match the approved invoice to the paisa. Returns NaN for anything else.
+function salesQtyMilli(raw) {
+  const text = String(raw ?? '').trim();
+  const match = /^(\d+)(?:\.(\d{1,3}))?$/.exec(text);
+  if (!match) return NaN;
+  const milli = Number(match[1]) * 1000 + Number((match[2] || '').padEnd(3, '0') || 0);
+  return Number.isSafeInteger(milli) && milli > 0 && milli < 1e12 ? milli : NaN;
+}
+
+function salesLineBase(milli, ratePaise) {
+  return (BigInt(milli) * BigInt(ratePaise) + 500n) / 1000n;
+}
+
 function salesDocumentTotals(lines, supplyType = '') {
   let subtotal = 0n, tax = 0n, cgst = 0n;
   for (const line of lines) {
-    const base = BigInt(line.quantity) * BigInt(line.rate_paise);
+    const base = salesLineBase(salesQtyMilli(line.quantity), line.rate_paise);
     const lineTax = (base * BigInt(line.tax_rate_bps) + 5000n) / 10000n;
     subtotal += base;
     tax += lineTax;
@@ -477,12 +601,14 @@ function salesEffectiveRate(ratePaise, discRaw) {
 function salesReadLines(form) {
   return [...form.querySelectorAll('[data-sales-line]')].map(row => {
     const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
-    const quantity = Number(value('quantity'));
+    const milli = salesQtyMilli(value('quantity'));
+    const quantity = milli / 1000;
     const rawRate = rupeesToPaise(value('rate'));
     const rate = Number.isSafeInteger(rawRate) ? salesEffectiveRate(rawRate, value('discount_pct')) : NaN;
     const gst = Math.round(Number(value('gst')) * 100);
-    if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isSafeInteger(rate) || rate < 1 ||
-        !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity, rate, discount, and GST on each item.');
+    if (!Number.isSafeInteger(milli) || !Number.isSafeInteger(rate) || rate < 1 ||
+        !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity (up to three decimals, such as 2.5), rate, discount, and GST on each item.');
+    if (salesLineBase(milli, rate) < 1n) throw new Error('A quantity times its rate comes to less than one paisa. Check the quantity and rate.');
     const incomeId = Number(value('line_income_account_id')) || null;
     const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
     if (incomeId) line.income_account_id = incomeId;
@@ -513,12 +639,12 @@ function salesPreview(form, book) {
     form.querySelectorAll('[data-sales-line]').forEach(row => {
       const out = row.querySelector('[data-sales-line-total]');
       if (!out) return;
-      const qty = Number(row.querySelector('[name="quantity"]')?.value);
+      const qty = salesQtyMilli(row.querySelector('[name="quantity"]')?.value);
       const rawRate = rupeesToPaise(row.querySelector('[name="rate"]')?.value);
       const rate = Number.isSafeInteger(rawRate) ? salesEffectiveRate(rawRate, row.querySelector('[name="discount_pct"]')?.value) : NaN;
       const gst = Math.round(Number(row.querySelector('[name="gst"]')?.value) * 100);
-      if (Number.isSafeInteger(qty) && qty >= 1 && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
-        const sub = BigInt(qty) * BigInt(rate);
+      if (Number.isSafeInteger(qty) && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
+        const sub = salesLineBase(qty, rate);
         const tax = (sub * BigInt(gst) + 5000n) / 10000n;
         out.textContent = `Line total: ${salesMoney(Number(sub + tax))}`;
       } else {
@@ -594,8 +720,9 @@ function syncSalesProject(form, book) {
     const picked = choices.some(choice => choice.id === previous) ? previous : fallback;
     field.innerHTML = salesOption('', placeholder, picked) + salesOptions(choices, picked);
   };
-  refreshSelect(form.elements.deposit_account_id, company.deposit_accounts, 'Choose a bank or cash account');
+  refreshSelect(form.elements.deposit_account_id, company.deposit_accounts, 'Choose a bank or cash account', company.accounts?.deposit ?? null);
   refreshSelect(form.elements.tax_account_id, book.form.vendor ? company.input_tax_accounts : company.output_tax_accounts, 'Choose a GST account');
+  refreshSelect(form.elements.sgst_account_id, book.form.vendor ? company.input_tax_accounts : company.output_tax_accounts, 'No split: all GST to one account');
   refreshSelect(form.elements.income_account_id, company.income_accounts, 'Choose an income account', company.accounts.income);
   if (form.dataset.salesForm === 'invoice') {
     form.querySelectorAll('[name="line_income_account_id"]').forEach(sel => {
@@ -674,11 +801,35 @@ function salesDraft(form, book) {
   }
   if (type === 'undo-retainer') return ['/api/universal/proposals', {kind: 'sales_reverse_advance',
     data: {advance_id: book.form.id, reason: value('reason')}, evidence: 'Client retainer undone from the customer statement'}];
+  if (type === 'undo-refund') return ['/api/universal/proposals', {kind: 'sales_reverse_client_refund',
+    data: {refund_id: book.form.id, reason: value('reason')}, evidence: 'Client refund undone from the customer statement'}];
   const amount = salesReadAmount(data, 'amount');
+  if (type === 'refund-retainer' || type === 'refund-credit') {
+    const fromRetainer = type === 'refund-retainer';
+    const source = fromRetainer ? book.statement.advances.find(row => row.id === book.form.id)
+      : (book.statement.credit_notes || []).find(row => row.id === book.form.id);
+    if (amount > Number(source.remaining_paise)) throw new Error(`Only ${salesMoney(source.remaining_paise)} is unused, so no more than that can be refunded.`);
+    return ['/api/universal/proposals', {kind: 'sales_client_refund', evidence: 'Refund to the client from the customer statement',
+      data: {source_kind: fromRetainer ? 'advance' : 'credit_note', source_id: source.id,
+        paid_from_account_id: salesNeedAccount(id('paid_from_account_id'), 'bank or cash'), amount_paise: amount,
+        refund_date: date, reference: value('reference'), idempotency_key: key}}];
+  }
+  if (type === 'apply-credit') {
+    const note = (book.statement.credit_notes || []).find(row => row.id === book.form.id);
+    const target = book.statement.invoices.find(row => row.id === id('invoice_id'));
+    if (!target) throw new Error('Choose the invoice to apply the credit note to.');
+    if (amount > Number(note.remaining_paise)) throw new Error(`Only ${salesMoney(note.remaining_paise)} of this credit note is unused.`);
+    if (amount > Number(target.owed_paise)) throw new Error(`Invoice ${target.invoice_number} has only ${salesMoney(target.owed_paise)} still owed.`);
+    return ['/api/universal/proposals', {kind: 'sales_apply_credit_note', evidence: 'Credit note applied from the customer statement',
+      data: {credit_note_id: note.id, invoice_id: target.id, amount_paise: amount, allocation_date: date, idempotency_key: key}}];
+  }
   if (type === 'credit') {
     const tax = salesReadAmount(data, 'tax', true);
     const common = {entity_id: company.id, project_id: id('project_id'), note_number: value('number'), note_date: date,
-      taxable_paise: amount, tax_paise: tax, tax_account_id: tax ? salesNeedAccount(id('tax_account_id'), 'GST') : null,
+      taxable_paise: amount, tax_paise: tax,
+      // Against an invoice the GST account may be left empty: the server uses the invoice's CGST and SGST (or IGST).
+      tax_account_id: tax ? (id('tax_account_id') || (!book.form.vendor && id('invoice_id') ? null : salesNeedAccount(id('tax_account_id'), 'GST'))) : null,
+      sgst_account_id: tax ? id('sgst_account_id') : null,
       reason: value('reason'), request_key: key};
     return book.form.vendor ? ['vendor-credits', {...common, supplier_id: id('party_id'),
       ap_account_id: payable(id('party_id')),
@@ -749,6 +900,22 @@ function salesToggleBillable(form, book, checkbox) {
 }
 
 const salesPreviousRender = render;
+// Record a client payment from a bank deposit (the bank feed's "+ Record client payment"), like Zoho's bank feed: open
+// the payment form on Receipts for that company with the deposit's date, amount, reference and bank filled in.
+function salesStartReceiptFromBank(prefill) {
+  const book = salesBook();
+  if (prefill.companyId && book.companyId !== prefill.companyId) {
+    book.companyId = prefill.companyId;
+    book.clientId = null;                       // a client chosen before may belong to another company
+    book.statement = null;
+  }
+  switchView('receipts');
+  book.form = {type: 'receipt', id: null, invoiceId: null, key: formRequestKey(),   // the switch clears forms
+    prefill: {depositAccountId: prefill.depositAccountId ?? null, date: prefill.date || '',
+      amount: prefill.amount || '', reference: prefill.reference || ''}};
+  render();
+}
+
 render = function () {
   const label = SALES_VIEWS[state.view];
   if (!label || state.mustSetup2fa) return salesPreviousRender();
@@ -771,7 +938,36 @@ refresh = async function () {
   return salesPreviousRefresh();
 };
 
+/* A credit note is undone by a reversing entry that goes for approval; the original stays in the history.
+   The Credit notes tab is the only place to reach a credit note that is not tied to an invoice. */
+async function salesReverseCreditNote(button) {
+  const reason = await askText(`Why reverse credit note ${button.dataset.ref || ''}? This drafts an approval request. Once approved, the client owes this amount again; the credit note and its reversal stay in the history.`, '', 'Draft reversal');
+  if (typeof reason !== 'string' || reason.trim().length < 5) {
+    if (typeof reason === 'string') notify('Give a reason of at least 5 characters.', true);
+    return;
+  }
+  button.disabled = true;
+  try {
+    const res = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({
+      kind: 'sales_reverse_credit_note', evidence: 'Reverse credit note from the Credit notes tab',
+      data: {credit_note_id: Number(button.dataset.salesReverseCredit), reason: reason.trim()},
+    })});
+    notify(`Credit note reversal #${res.ticket_id} sent for approval.`);
+    if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Credit note reversal ready');
+    Object.assign(salesBook(), {loaded: false, request: null});
+    refresh();
+  } catch (err) {
+    notify(err.message, true);
+    if (button.isConnected) button.disabled = false;
+  }
+}
+
 document.addEventListener('click', event => {
+  const reverseCredit = event.target.closest('[data-sales-reverse-credit]');
+  if (reverseCredit && SALES_VIEWS[state.view] && hasFinance()) {
+    salesReverseCreditNote(reverseCredit);
+    return;
+  }
   const filterBtn = event.target.closest('[data-sales-filter]');
   if (filterBtn && SALES_VIEWS[state.view] && hasFinance()) {
     const book = salesBook();
@@ -800,6 +996,25 @@ document.addEventListener('click', event => {
       form.querySelector('[data-sales-action="add-line"]').focus();
     }
     salesPreview(form, book);
+    return;
+  }
+  if (action === 'pay-invoice') {
+    // Record a payment straight from an unpaid invoice: open the payment form on the Receipts screen with this
+    // invoice's client and the invoice already chosen, instead of picking both again there.
+    const invoice = (book.invoices || []).find(row => row.id === Number(button.dataset.id));
+    if (!invoice) return;
+    book.clientId = invoice.client_id;            // kept by the view switch, so the Receipts screen loads this client
+    switchView('receipts');
+    book.form = {type: 'receipt', id: null, invoiceId: invoice.id, key: formRequestKey()};   // the switch clears forms
+    render();
+    return;
+  }
+  if (action === 'statement-for') {
+    const select = document.querySelector('[name="statement_client"]');
+    if (select) {
+      select.value = String(Number(button.dataset.id) || '');
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }
     return;
   }
   if (action === 'company-setup') {
@@ -839,6 +1054,22 @@ document.addEventListener('change', async event => {
   const form = field.closest('[data-sales-form]');
   if (field.name === 'stmt_from' || field.name === 'stmt_to') {
     book[field.name === 'stmt_from' ? 'stmtFrom' : 'stmtTo'] = field.value;
+    if (book.stmtFrom && book.stmtTo && book.stmtFrom > book.stmtTo) {
+      book.statementError = 'The From date must be on or before the To date.';
+      render();
+      return;
+    }
+    if (!book.clientId) { render(); return; }
+    const clientId = book.clientId;
+    book.statementError = null;
+    book.statementLoading = true;
+    render();
+    try {
+      const statement = await api(salesStatementUrl(book, clientId));
+      if (salesCurrent(book, 'receipts') && book.clientId === clientId) Object.assign(book, {statement, statementLoading: false});
+    } catch (error) {
+      if (salesCurrent(book, 'receipts') && book.clientId === clientId) Object.assign(book, {statementError: error.message, statementLoading: false});
+    }
     render();
     return;
   }
@@ -858,7 +1089,7 @@ document.addEventListener('change', async event => {
     render();
     if (!clientId) return;
     try {
-      const statement = await api(`/api/sales/clients/${clientId}/statement?entity_id=${book.companyId}`);
+      const statement = await api(salesStatementUrl(book, clientId));
       if (salesCurrent(book, 'receipts') && book.clientId === clientId) {
         book.statement = statement;
         book.statementLoading = false;
@@ -930,7 +1161,7 @@ document.addEventListener('change', async event => {
     if (!clientId) return;
     const active = () => salesCurrent(book, 'receipts') && book.clientId === clientId && form.isConnected;
     try {
-      const statement = await api(`/api/sales/clients/${clientId}/statement?entity_id=${book.companyId}`);
+      const statement = await api(salesStatementUrl(book, clientId));
       if (!active()) return;
       book.statement = statement;
       const rows = statement.invoices.filter(row => row.owed_paise > 0);
@@ -950,6 +1181,17 @@ document.addEventListener('input', event => {
     book.q = event.target.value;
     const tbl = document.querySelector('[data-sales-table]');
     if (tbl) tbl.innerHTML = salesRegisterTableHtml(book);
+    return;
+  }
+  if (event.target.name === 'sales_received_search') {
+    const words = event.target.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('[data-sales-received-row]').forEach(row => {
+      row.hidden = Boolean(words) && !row.dataset.find.includes(words);
+      if (!row.hidden) shown += 1;
+    });
+    const none = document.querySelector('[data-sales-received-none]');
+    if (none) none.hidden = shown > 0;
     return;
   }
   const form = event.target.closest('[data-sales-form]');

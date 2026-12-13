@@ -114,6 +114,8 @@ from .work_routes import router as work_router   # v0.17.0: stages, links, workf
 app.include_router(work_router)
 from .time_routes import router as time_router   # v0.18.0: time, calendar, rates, timer, workload
 app.include_router(time_router)
+from .people_routes import router as people_router   # People tab phase 1: directory, person record, work calendar
+app.include_router(people_router)
 from .rhythm_routes import router as rhythm_router   # v0.19.0: morning list, project health
 app.include_router(rhythm_router)
 from .period_routes import router as period_router   # v0.20.0: area locks, legal holds, tax profile
@@ -132,6 +134,8 @@ from .sales_routes import router as sales_router   # M3: Quotes, Invoices, Recei
 app.include_router(sales_router)
 from .pdf_routes import router as pdf_branding_router   # how PDFs look + payment history toggle
 app.include_router(pdf_branding_router)
+from .settings_routes import router as all_settings_router   # Settings > All settings (Admin)
+app.include_router(all_settings_router)
 from .viewspec_routes import router as viewspec_router   # UI-1: stored views, versions, dry-run check
 app.include_router(viewspec_router)
 from .project_page import router as project_page_router   # one project's home: sections by role
@@ -909,7 +913,8 @@ def apply_project_stage_templates(project_id: int, v: ApplyStageTemplatesIn, use
     db.add(session); db.flush()
     msg = ChatMessage(session_id=sid, user_id=user.id, speaker='user', content=f'Load {len(templates)} stage tasks for {project.name} ({stage or "all stages"})')
     db.add(msg); db.flush()
-    today = _date.today()
+    from . import chart_of_accounts
+    today = chart_of_accounts.local_today()
     ticket = None
     items = []
     for tpl in templates:
@@ -1461,8 +1466,19 @@ def propose_petty_cash_topup(v: PettyCashTopupIn, user: User = Depends(current_u
             raise HTTPException(409, 'This request was already used for a different top-up.')
     return result
 
+def _plain_audit(x):
+    """'Ticket #14, item #14: update_task' read as 'Saved: Task update' (and the owner's self-approval note in plain words)
+    for Home's recent activity; the log itself is unchanged."""
+    from .chat_ux import ITEM_TITLES
+    if x.action=='owner_self_approval':
+        m=re.fullmatch(r'Owner approved their own money entry \(ticket #\d+, ([a-z ]+)\)',x.description or '')
+        kind=m.group(1).replace(' ','_') if m else ''
+        return f'Owner approved their own entry: {ITEM_TITLES[kind]}' if kind in ITEM_TITLES else None
+    m=re.fullmatch(r'Ticket #\d+, item #\d+: ([a-z_]+)',x.description or '') if x.action=='ticket_commit' else None
+    return f'Saved: {ITEM_TITLES[m.group(1)]}' if m and m.group(1) in ITEM_TITLES else None
+
 def audit_rows(db):
-    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(80)).all()]
+    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(80)).all()]
 
 @app.get('/api/activity')
 def activity(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):

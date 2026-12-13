@@ -13,6 +13,7 @@ from io import StringIO
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .books_extras import bank_rule_stopped
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
                  GLAccount, GLJournal, GLLine, Party, RegisteredBank)
@@ -30,6 +31,14 @@ def _parse_rupees_to_paise(raw: str) -> int:
     clean = re.sub(r'(?i)\b(?:rs\.?|inr)', '', str(raw or '').replace(',', '').replace('₹', '')).strip()
     if not clean or clean in ('-', '--'):
         return 0
+    # Indian statements often write the direction after the amount: "1,250.00 Cr" is money in, "500.00 Dr" money out.
+    marked = re.fullmatch(r'(?i)(.*?)\s*(?<![a-z])(cr|dr)\.?', clean)
+    if marked and marked.group(1):
+        body = marked.group(1).strip()
+        if body[:1] in '+-(':
+            raise ValueError(f'Invalid amount in CSV: {raw!r} (it has both a sign and Cr or Dr)')
+        paise = _parse_rupees_to_paise(body)
+        return -paise if marked.group(2).lower() == 'dr' else paise
     neg = clean.startswith('-') or (clean.startswith('(') and clean.endswith(')'))
     if clean[0] in '+-':
         clean = clean[1:].strip()
@@ -44,9 +53,12 @@ def _parse_rupees_to_paise(raw: str) -> int:
 
 def _parse_indian_date(raw: str, row_num: int) -> str:
     s = str(raw or '').strip()
+    # Some banks add the time of the transaction ("15/11/2026 10:30:00"); the day is what matters.
+    s = re.sub(r'(?i)[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*[ap]m)?$', '', s).strip()
     if len(s) == 10 and s[4] == '-' and s[7] == '-':
         return date.fromisoformat(s).isoformat()
-    for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%d/%m/%y', '%d-%m-%y', '%d-%b-%Y', '%d %b %Y', '%d-%b-%y', '%d %b %y', '%d/%b/%Y', '%Y/%m/%d'):
+    for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%d/%m/%y', '%d-%m-%y', '%d-%b-%Y', '%d %b %Y', '%d-%b-%y', '%d %b %y', '%d/%b/%Y', '%Y/%m/%d',
+                '%d.%m.%Y', '%d.%m.%y', '%d %B %Y', '%d-%B-%Y', '%d %B, %Y'):
         try:
             return datetime.strptime(s, fmt).date().isoformat()
         except ValueError:
@@ -56,11 +68,12 @@ def _parse_indian_date(raw: str, row_num: int) -> str:
 
 CSV_COLUMNS = {
     'date': ('date', 'booking_date', 'txn date', 'transaction date', 'value date', 'posting date'),
-    'reference': ('reference', 'statement_reference', 'utr', 'ref', 'narration', 'description', 'particulars', 'chq./ref.no.'),
+    'reference': ('reference', 'statement_reference', 'utr', 'ref', 'narration', 'description', 'particulars',
+                  'transaction remarks', 'remarks', 'chq./ref.no.'),
     'amount': ('signed_amount', 'amount'),
     'amount_paise': ('signed_amount_paise',),
-    'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'debit amount', 'dr'),
-    'credit': ('credit', 'deposit', 'deposit amt.', 'credit amount', 'cr'),
+    'debit': ('debit', 'withdrawal', 'withdrawal amt.', 'withdrawal amount', 'withdrawals', 'debit amount', 'dr'),
+    'credit': ('credit', 'deposit', 'deposit amt.', 'deposit amount', 'deposits', 'credit amount', 'cr'),
 }
 
 
@@ -86,8 +99,16 @@ def _csv_rows(csv_text):
     return headers, rows[header_index + 1:], header_index + 2
 
 
+def _header_key(name):
+    """'Withdrawal Amount (INR )' and 'withdrawal amount' are the same column."""
+    key = re.sub(r'\(\s*(?:inr|rs\.?|₹)\s*\)', '', str(name).casefold())
+    return re.sub(r'\s+', ' ', key).strip()
+
+
 def _suggest_columns(headers):
-    by_name = {value.casefold(): value for value in headers}
+    by_name = {}
+    for value in headers:
+        by_name.setdefault(_header_key(value), value)
     result = {}
     for field, aliases in CSV_COLUMNS.items():
         if match := next((by_name[name] for name in aliases if name in by_name), None):
@@ -160,13 +181,27 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
     if not bank:
         raise ValueError('Bank account not found.')
     # Active reconciliations (excluding unreconciled ones)
+    # A match counts on a date only once both sides of it exist by then: a payment booked on the 1st and seen in the
+    # bank on the 3rd is still an uncleared payment on the 2nd, and the same holds the other way round.
     unrec_ids = set(db.scalars(select(FinanceBankUnreconcile.reconciliation_id)).all())
     reconciled_stmt_ids = set()
     reconciled_journal_ids = set()
-    for rec in db.scalars(select(FinanceBankReconciliation)).all():
-        if rec.id not in unrec_ids:
-            reconciled_stmt_ids.add(rec.statement_line_id)
-            reconciled_journal_ids.add(rec.journal_id)
+    matches = db.execute(
+        select(FinanceBankReconciliation.id, FinanceBankReconciliation.statement_line_id,
+               FinanceBankReconciliation.journal_id, FinanceBankStatementLine.booking_date,
+               GLJournal.entry_date, GLJournal.posted_at)
+        .join(FinanceBankStatementLine, FinanceBankStatementLine.id == FinanceBankReconciliation.statement_line_id)
+        .join(GLJournal, GLJournal.id == FinanceBankReconciliation.journal_id)
+        .where(FinanceBankStatementLine.bank_id == bank.id)
+    ).all()
+    for rec_id, line_id, journal_id, line_day, entry_day, posted_at in matches:
+        if rec_id in unrec_ids:
+            continue
+        journal_day = entry_day or (posted_at.date().isoformat() if posted_at else '')
+        if as_of and (line_day > as_of or (journal_day and journal_day > as_of)):
+            continue
+        reconciled_stmt_ids.add(line_id)
+        reconciled_journal_ids.add(journal_id)
 
     # Book GL lines on this bank's GL account
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
@@ -267,6 +302,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if not party or party.deleted_at:
                 raise ValueError('Choose an active contact.')
             party_id = party.id
+        same = db.scalars(select(FinanceBankRule).where(
+            FinanceBankRule.entity_id == ent_id, FinanceBankRule.active.is_(True), ~bank_rule_stopped())).all()
+        for rule in same:
+            if (rule.bank_id == bank_id and rule.direction == direction
+                    and rule.match_text.casefold() == match_text[:120].casefold()):
+                raise ValueError(f'A rule for "{rule.match_text}" already exists for this bank. It is listed under '
+                                 'Matching rules on the bank feed.')
         return {
             'entity_id': ent_id,
             'bank_id': bank_id,
@@ -348,20 +390,22 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
 
     # Candidate posted journals on this bank's GL account that are not actively matched or reversed.
     cand_rows = db.execute(
-        select(GLJournal.id, GLJournal.posted_at, GLJournal.source_event, GLLine.side, GLLine.amount_paise)
+        select(GLJournal.id, GLJournal.entry_date, GLJournal.posted_at, GLJournal.source_event, GLLine.side, GLLine.amount_paise)
         .join(GLLine, GLLine.journal_id == GLJournal.id)
         .where(GLJournal.entity_id == bank.entity_id, GLJournal.status == 'posted',
                GLLine.account_id == bank.gl_account_id)
         .order_by(GLJournal.id.desc())
     ).all()
+    from .financial_statements import _effective_date
     candidates = []
-    for jid, posted_at, memo, side, amt in cand_rows:
+    for jid, entry_date, posted_at, memo, side, amt in cand_rows:
         if jid in active_journal_ids or jid in reversed_journals:
             continue
         signed = amt if side == 'debit' else -amt
         candidates.append({
             'journal_id': jid,
-            'posted_date': posted_at.date().isoformat() if posted_at else None,
+            # The day the money moved (the entry's own date), not the day it was approved.
+            'posted_date': _effective_date(entry_date, posted_at) or None,
             'memo': memo,
             'signed_amount_paise': signed,
         })
@@ -369,6 +413,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     rules = db.scalars(select(FinanceBankRule).where(
         FinanceBankRule.entity_id == bank.entity_id,
         FinanceBankRule.active.is_(True),
+        ~bank_rule_stopped(),   # a rule the team switched off stays on record but no longer suggests anything
     ).order_by(FinanceBankRule.id)).all()
     rules = [r for r in rules if r.bank_id is None or r.bank_id == bank.id]
 
@@ -410,7 +455,8 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'booking_date': line.booking_date,
             'statement_reference': line.statement_reference,
             'signed_amount_paise': line.signed_amount_paise,
-            'match_suggestions': matches[:5],
+            # Closest amount first, then closest date, so the likely entry is never pushed out of the five shown.
+            'match_suggestions': sorted(matches, key=lambda m: (m['diff_paise'], m['day_gap']))[:5],
             'rule_suggestion': rule_hit,
         })
 
@@ -430,7 +476,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
                  'masked_identifier': bank.masked_identifier},
         'uncategorised': uncategorised,
         'rules': [
-            {'id': r.id, 'match_text': r.match_text, 'direction': r.direction,
+            {'id': r.id, 'match_text': r.match_text, 'direction': r.direction, 'bank_id': r.bank_id,
              'suggested_account_id': r.suggested_account_id, 'suggested_party_id': r.suggested_party_id,
              'note': r.note}
             for r in rules

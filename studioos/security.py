@@ -35,7 +35,9 @@ MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_a
                     'sales_quote','sales_accept_quote','sales_invoice','sales_reverse_invoice',
                     'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance','sales_reverse_advance_allocation','sales_reverse_advance',
                     'finance_vendor_credit','finance_reverse_vendor_credit','sales_credit_note','sales_reverse_credit_note',
-                    'finance_tax_setting','finance_recurring_entry','finance_account_budget')
+                    'finance_tax_setting','finance_recurring_entry','finance_account_budget',
+                    'finance_stop_bank_rule','finance_stop_recurring_entry','sales_client_refund','sales_reverse_client_refund','finance_supplier_refund','finance_reverse_supplier_refund','sales_apply_credit_note','sales_reverse_credit_note_allocation',
+                    'sales_write_off','sales_reverse_write_off','finance_clear_account_budget')
 
 def admin_2fa_required() -> bool:
     """STUDIOOS_REQUIRE_ADMIN_2FA=true makes two-factor login mandatory for Admin."""
@@ -62,11 +64,15 @@ def admin_needs_2fa(user) -> bool:
 # While setup is pending, the Admin may only reach these paths.
 TWO_FACTOR_SETUP_PATHS = ('/api/auth/me','/api/auth/logout','/api/auth/change-password','/api/auth/2fa')
 
-def idle_minutes() -> int:
-    """Sign out after this many minutes without a request (default 30)."""
-    try:value=int(os.getenv('STUDIOOS_IDLE_MINUTES','30'))
-    except ValueError:value=30
-    return min(max(value,5),720)
+def idle_minutes(db=None) -> int:
+    """Sign out after this many minutes without a request (default 30). The All settings screen can change it
+    (given the request's own database session); otherwise the server file decides."""
+    from .settings_catalog import saved_for_env
+    value=saved_for_env('STUDIOOS_IDLE_MINUTES',db)
+    if value is None:
+        try:value=int(os.getenv('STUDIOOS_IDLE_MINUTES','30'))
+        except ValueError:value=30
+    return min(max(int(value),5),720)
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -173,11 +179,12 @@ def session_from_request(request: Request, db: Session) -> tuple[User,LoginSessi
     if not session or _naive(session.expires_at)<current:
         raise HTTPException(status_code=401,detail='Session expired. Sign in again.')
     last=_naive(session.last_seen_at or session.created_at)
-    if last is not None and current-last>timedelta(minutes=idle_minutes()):
+    idle=idle_minutes(db)
+    if last is not None and current-last>timedelta(minutes=idle):
         # Idle timeout: remove the session on the current connection (never open a nested SessionLocal).
         db.execute(delete(LoginSession).where(LoginSession.token_hash==token_hash))
         db.commit()
-        raise HTTPException(status_code=401,detail=f'Signed out after {idle_minutes()} minutes of inactivity. Sign in again.')
+        raise HTTPException(status_code=401,detail=f'Signed out after {idle} minutes of inactivity. Sign in again.')
     user=db.get(User,session.user_id)
     if not user or not user.active: raise HTTPException(status_code=401,detail='Account disabled')
     if admin_needs_2fa(user) and not request.url.path.startswith(TWO_FACTOR_SETUP_PATHS):

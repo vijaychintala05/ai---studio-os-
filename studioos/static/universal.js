@@ -96,7 +96,7 @@ function uLedgerActionFields(action,ctx){
   return{title:'Undo an advance applied to a bill',fields:`<p class="muted">The bill is owed again and the money goes back to the supplier's unused advance.</p>`+pick('allocation','Applied advance',applied,'No advance is applied to a bill.')+reason('Why this advance should come off the bill',5)};
  }
  if(action==='finance-reverse-bill')return{title:'Reverse a supplier bill',fields:`<p class="muted">Reverse any payment or applied advance on the bill first.</p>`+pick('bill_id','Purchase order bill',(ctx.bills||[]).filter(b=>!b.reversed).map(b=>[Number(b.bill_id),`${b.invoice_number} · ${vendor(b.supplier_id)} · ${rs(b.gross_paise)}`]),'No purchase order bill can be reversed. Everyday bills are reversed from the supplier in Books.')+reason('Why this bill is being reversed')};
- if(action==='finance-close-period')return{title:'Close accounting period',fields:`${company}<label class="field"><span>Month to close</span><input class="form-input" type="month" name="year_month" required value="${esc(new Date().toISOString().slice(0,7))}"></label><label class="field"><span>Reason / verification note</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Books reconciled and verified"></textarea></label>`};
+ if(action==='finance-close-period')return{title:'Close accounting period',fields:`${company}<label class="field"><span>Month to close</span><input class="form-input" type="month" name="year_month" required value="${esc(typeof localMonthIso==='function'?localMonthIso():new Date().toISOString().slice(0,7))}"></label><label class="field"><span>Reason / verification note</span><textarea class="form-input" name="reason" maxlength="400" required placeholder="Books reconciled and verified"></textarea></label>`};
  return{title:'',fields:''};
 }
 function uLedgerActionData(action,fd,key){
@@ -432,12 +432,13 @@ document.addEventListener('submit',async e=>{
 async function showStaffClaims(){
  const company=document.getElementById('uStaffCompany');
  const entity=Number(company.value);
- const [claims,options]=await Promise.all([
+ const [claims,options,paid]=await Promise.all([
   api('/api/finance-ledger/staff-claims/'+entity),api('/api/finance-ledger/entry-form/'+entity),
+  api('/api/finance-ledger/staff-payments/'+entity),
  ]);
  if(Number(company.value)!==entity||!company.isConnected)return;
  const content=document.getElementById('uStaffClaims');
- if(!claims.length){content.textContent='This company has no outstanding staff claims.';return;}
+ if(!claims.length){content.innerHTML='<p>This company has no outstanding staff claims.</p>'+uStaffPaymentsHtml(paid);return;}
  const expense=options.recipes.find(r=>r.key==='expense');
  content.innerHTML=`<form id="uStaffPayForm" class="form-grid" data-key="${formRequestKey()}">
    <label>Claim<select class="form-input" name="claim_id" required>
@@ -448,8 +449,26 @@ async function showStaffClaims(){
    </select></label>
    <label>Payment date<input class="form-input" type="date" name="payment_date" value="${esc(options.today)}" required></label>
    <button class="btn btn-primary" type="submit">Send payment for approval</button>
-  </form>`;
+  </form>`+uStaffPaymentsHtml(paid);
 }
+/* Paybacks that still stand, so a wrong one can be undone here; a bank-matched one needs the match reversed first. */
+function uStaffPaymentsHtml(rows){
+ if(!rows.length)return '';
+ const body=rows.map(r=>`<tr><td>${esc(r.payment_date)}</td><td>${esc(r.staff)}</td><td>${esc(r.note)}</td><td>${esc(r.paid_through)}</td><td class="num">${esc(uPaise(r.amount_paise))}</td><td>${r.bank_matched?'<span class="muted">Matched to bank statement</span>':`<button type="button" class="btn btn-secondary btn-sm" data-u-undo-staff-pay data-id="${Number(r.id)}" data-ref="${esc(r.staff+' · '+uPaise(r.amount_paise))}">Undo payback</button>`}</td></tr>`).join('');
+ return `<h3 class="w-sub">Paid back</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Paid on</th><th>Staff</th><th>Claim</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-u-undo-staff-pay]');if(!b||b.disabled)return;
+ const reason=await askText(`Why undo the payback to ${b.dataset.ref}? An undo is drafted for approval. Once it is approved, the claim is owed to them again; the payment and its undo stay in the ledger history.`,'','Draft undo');
+ if(!reason||!String(reason).trim())return;
+ b.disabled=true;
+ try{
+  const r=await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({
+   kind:'finance_reverse_staff_payment',data:{payment_id:Number(b.dataset.id),reason:String(reason).trim()},
+   evidence:'Staff payback undone from the staff claims screen'})});
+  notify('Undo ticket #'+r.ticket_id+' is ready for approval.');
+ }catch(err){notify(err.message,true);b.disabled=false;}
+});
 document.addEventListener('submit',async e=>{
  const form=e.target;
  if(form.id!=='uStaffPayForm')return;

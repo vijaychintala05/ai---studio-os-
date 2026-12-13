@@ -18,6 +18,7 @@ from .sales_receipts import SALES_RECEIPT_FIELDS, SALES_RECEIPT_TYPES
 from .credit_debit_notes import NOTE_FIELDS, NOTE_TYPES
 from .tax_engine import TAX_SETTING_FIELDS, TAX_SETTING_TYPES
 from .recurring_budgets import RECURRING_BUDGET_FIELDS, RECURRING_BUDGET_TYPES
+from .books_extras import BOOKS_EXTRA_FIELDS, BOOKS_EXTRA_TYPES
 from .expense_entry import CORRECTION_FIELDS, EXPENSE_FIELDS, display_values as expense_display
 from .expense_categories import CATEGORY_FIELDS, CATEGORY_TYPE, RETIRE_FIELDS as CATEGORY_RETIRE_FIELDS, RETIRE_TYPE as CATEGORY_RETIRE_TYPE
 from .document_categories import DOC_CATEGORY_FIELDS, DOC_CATEGORY_TYPE
@@ -38,6 +39,7 @@ from . import task_controls
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
+from .people_rules import PEOPLE_TYPES,PEOPLE_FIELDS   # v0.88: People tab phase 1, a person's record and the work calendar
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
 from .budget_rules import BUDGET_TYPES,BUDGET_FIELDS   # v0.21: budgets and breach acknowledgements
 from .taxdata import TAX_TYPES,TAX_FIELDS   # v0.22 foundation: dated tax rule storage (empty)
@@ -54,9 +56,9 @@ UNIVERSAL_TYPES={'metadata_summary','metadata_import','intake_file_accept','meta
 FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
              'finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
-             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
+             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
 CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
-ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
@@ -128,6 +130,7 @@ ALLOWED_FIELDS={
  **NOTE_FIELDS,
  **TAX_SETTING_FIELDS,
  **RECURRING_BUDGET_FIELDS,
+ **BOOKS_EXTRA_FIELDS,
  'finance_expense':EXPENSE_FIELDS,
  'finance_reverse_expense':{'expense_id','reason'},
  'finance_correct_expense':CORRECTION_FIELDS,
@@ -160,6 +163,7 @@ ALLOWED_FIELDS={
  'finance_reverse_text_entry':{'entry_id','reason'}}
 ALLOWED_FIELDS.update(WORK_FIELDS)
 ALLOWED_FIELDS.update(TIME_FIELDS)
+ALLOWED_FIELDS.update(PEOPLE_FIELDS)
 ALLOWED_FIELDS.update(PERIOD_FIELDS)
 ALLOWED_FIELDS.update(BUDGET_FIELDS)
 ALLOWED_FIELDS.update(TAX_FIELDS)
@@ -565,6 +569,10 @@ def validate_item(db:Session,item):
         from .recurring_budgets import validate as validate_rb
         validate_rb(db, item.item_type, item.after_data or {})
         return
+    if item.item_type in BOOKS_EXTRA_TYPES:
+        from .books_extras import validate as validate_bx
+        validate_bx(db, item.item_type, item.after_data or {})
+        return
     if item.item_type in DIRECT_BILL_TYPES:
         from .direct_bills import submitter as bill_submitter, validate as validate_direct_bill
         validate_direct_bill(db, item.item_type, item.after_data or {}, bill_submitter(db, item))
@@ -580,6 +588,9 @@ def validate_item(db:Session,item):
     if item.item_type in TIME_TYPES:
         from .time_rules import validate as validate_time
         return validate_time(db,item)
+    if item.item_type in PEOPLE_TYPES:
+        from .people_rules import validate as validate_people
+        return validate_people(db,item)
     if item.item_type in PERIOD_TYPES:
         from .period_rules import validate as validate_period
         return validate_period(db,item)
@@ -821,6 +832,9 @@ def apply_item(db:Session,item,actor):
     if item.item_type in TIME_TYPES:
         from .time_rules import apply as apply_time
         return apply_time(db,item,actor)
+    if item.item_type in PEOPLE_TYPES:
+        from .people_rules import apply as apply_people
+        return apply_people(db,item,actor)
     if item.item_type in PERIOD_TYPES:
         from .period_rules import apply as apply_period
         return apply_period(db,item,actor)
@@ -1155,12 +1169,51 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 if rem and rem not in out_flags:
                     out_flags.append(rem)
             return out_flags
+        if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
+            from .sales_invoices import quote_acceptance_note
+            note = quote_acceptance_note(db, item.after_data or {})
+            if note:
+                return [*(item.flags or []), note]
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)
             except ValueError:pass  # invalid drafts remain visible; approval still validates them
         return item.flags or []
+    def id_names(item):
+        """The names behind the ids a change refers to, so its review reads "SP-101 paid from Current Account", not "bill 1 paid through 3"."""
+        from .db import FinanceDirectBill, FinanceSupplierBill, SalesInvoice, SalesQuote
+        data = item.after_data or {}
+        names = {}
+        for key, ident in data.items():
+            if type(ident) is not int:
+                continue
+            if key == 'paid_through_id' or key.endswith('account_id'):
+                row = db.get(GLAccount, ident)
+                name = row.name if row else None
+            elif key == 'invoice_id':
+                row = db.get(SalesInvoice, ident)
+                name = row.invoice_number if row else None
+            elif key == 'quote_id':
+                row = db.get(SalesQuote, ident)
+                name = row.quote_number if row else None
+            elif key == 'bill_id':
+                row = db.get(FinanceDirectBill if item.item_type in DIRECT_BILL_TYPES else FinanceSupplierBill, ident)
+                name = row.invoice_number if row else None
+            elif key == 'project':
+                row = db.get(Project, ident)
+                name = row.name if row else None
+            else:
+                continue
+            if name:
+                names[key] = name
+        return names
     def display_values(item):
+        out = item_display_values(item)
+        names = id_names(item)
+        if names:
+            out = {**out, 'display_values': {**names, **(out.get('display_values') or {})}}
+        return out
+    def item_display_values(item):
         data = item.after_data or {}
         if item.item_type == form_fields.SALARY_TYPE:
             ident = data.get('user_id')

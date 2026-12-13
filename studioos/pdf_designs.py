@@ -12,6 +12,7 @@ from .pdf_kit import (A5, CW, INK, LINE, MARGIN, MUTED, PAST_DUE, PAST_DUE_TINT,
                       Label, Rule, box, build_pdf, columns, field, grid, gap, keep, kv_list, mix, P, sign_right, signature, totals)
 from .pdf_templates import document_status, num, pretty_date, rs
 from datetime import date as _date
+from .quantity import line_amount, parse_quantity, qty_text
 
 
 def _two(d, look, a, b, *args):
@@ -119,6 +120,12 @@ def _invoice_facts(d):
     return total, owed, status, rows
 
 
+def _total_in_words(total, look):
+    """'Total in words', as on Indian tax invoices: Indian Rupees One Lakh Eighteen Thousand Only."""
+    from .money_words import rupees_in_words
+    return [gap(8), Label('Total in words', look.text), gap(3), P(rupees_in_words(total), look, 'Helvetica-Bold', 9.5)]
+
+
 def _invoice_a(d, look, history):
     total, owed, status, lines = _invoice_facts(d)
     left = [BrandHeader(look, 'fill', width=CW - 232), gap(30), _title(look, 'Tax invoice'), gap(2),
@@ -129,7 +136,7 @@ def _invoice_a(d, look, history):
              f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else '', f"Place of supply: {d.get('place_of_supply') or '-'}"), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Rate', 'Taxable', 'GST', 'GST amt', 'Total']]
     for ln, gst, pct in lines:
-        rows.append([ln['description'], ln.get('sac_hsn') or '', str(ln['quantity']), num(ln['rate_paise']), num(ln['taxable_paise']), f'{pct}%',
+        rows.append([ln['description'], ln.get('sac_hsn') or '', _qty(ln), num(ln['rate_paise']), num(ln['taxable_paise']), f'{pct}%',
                      num(gst), num(ln['line_total_paise'])])
     story += [grid(rows, [112, 48, 32, 64, 68, 36, 66, 89], look, ['l', 'l', 'r', 'r', 'r', 'r', 'r', 'r'], bold_last=True), _lines_note(look), gap(14)]
     tot = [('Taxable value', num(d['subtotal_paise']))]
@@ -142,6 +149,7 @@ def _invoice_a(d, look, history):
     tot += [(k, v) for k, v in _settled(history, total, owed)]
     tot.append(('Balance due', rs(owed), 'bar'))
     story += _beside(_payments_list(history, look, 235 if not _tall(history) else CW), [totals(tot, look, 250)], CW - 260, 260, _tall(history))
+    story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
     pay = [Rule(look.colour, 0.8, (3, 3)), Label('How to pay', look.text), gap(6),
@@ -160,7 +168,7 @@ def _invoice_b(d, look, history):
              *_party(look, 'Bill to', d.get('client_name'), f"GSTIN {d['client_gstin']}" if d.get('client_gstin') else ''), gap(14)]
     rows = [['Service', 'SAC', 'Qty', 'Taxable', 'GST rate', 'Total']]
     for ln, gst, pct in lines:
-        rows.append([ln['description'], ln.get('sac_hsn') or '', str(ln['quantity']), num(ln['taxable_paise']), f'{pct}%', num(ln['line_total_paise'])])
+        rows.append([ln['description'], ln.get('sac_hsn') or '', _qty(ln), num(ln['taxable_paise']), f'{pct}%', num(ln['line_total_paise'])])
     story += [grid(rows, [160, 54, 32, 90, 56, 123], look, ['l', 'l', 'r', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True), gap(12)]
     if d.get('igst_paise'):
         split = [['Taxable subtotal', 'Integrated GST (IGST)'], [rs(d['subtotal_paise']), rs(d['igst_paise'])]]
@@ -175,6 +183,7 @@ def _invoice_b(d, look, history):
     tot += _settled(history, total, owed)
     tot.append(('Balance due', rs(owed), 'rule'))
     story += _beside(_payments_list(history, look, 235 if not _tall(history) else CW), [totals(tot, look, 250)], CW - 260, 260, _tall(history))
+    story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
     story += [gap(14), *_bank_line(look), _sign_off(look)]
@@ -306,6 +315,13 @@ def credit_note(d, look):
     return _two(d, look, _credit_a, _credit_b)
 
 
+def _credit_gst(d, word, sign):
+    """The GST rows of a credit note: CGST and SGST when it was split in half (v88), otherwise one GST row."""
+    if d.get('cgst_paise') is not None and d.get('sgst_paise') is not None:
+        return [(f'CGST {word}', sign + num(d['cgst_paise'])), (f'SGST {word}', sign + num(d['sgst_paise']))]
+    return [(f'GST {word}', sign + num(d['tax_paise']))]
+
+
 def _credit_effect(d, look):
     rows = []
     if d.get('invoice_total_paise') is not None:
@@ -313,6 +329,13 @@ def _credit_effect(d, look):
     if d.get('balance_before_paise') is not None:
         rows += [('Balance due before this credit', num(d['balance_before_paise'])), ('Balance due after this credit', num(d['balance_after_paise']))]
     return [Label('Effect on the invoice', look.text), gap(6), kv_list(rows, look, 280)] if rows else []
+
+
+def _credit_line(d):
+    """What the credit does: a note on an invoice lowers that invoice; one with no invoice credits the client's account."""
+    if d.get('invoice_number'):
+        return 'This credit reduces the amount payable on the invoice named above.'
+    return "This credit lowers the balance on the client's account and can be set against a later invoice."
 
 
 def _credit_a(d, look):
@@ -326,9 +349,9 @@ def _credit_a(d, look):
                      [box([Label('Credit issued', look.on_colour), gap(4), P(d['note_number'], look, 'Courier-Bold', 19, look.on_colour), P(' ', look, size=8.5)], 215, fill=look.colour)]],
                     [220, CW - 440, 220])
     story += [tiles, gap(18), Label('Reason for credit', look.text), gap(6), P(d.get('reason') or '-', look, 'Times-Roman', 17, INK, leading=23), gap(10), Rule(look.colour, 1)]
-    story += [gap(8), totals([('Taxable value credited', num(d['taxable_paise'])), ('GST credited', num(d['tax_paise'])),
-                              ('Total credited', rs(d['total_paise']), 'rule')], look, 250), gap(14), *_credit_effect(d, look),
-              gap(14), P('This credit reduces the amount payable on the invoice named above.', look, 'Helvetica-Oblique', 9, MUTED)]
+    story += [gap(8), totals([('Taxable value credited', num(d['taxable_paise'])), *_credit_gst(d, 'credited', ''),
+                              ('Total credited', rs(d['total_paise']), 'rule')], look, 250), *_total_in_words(d['total_paise'], look),
+              gap(14), *_credit_effect(d, look), gap(14), P(_credit_line(d), look, 'Helvetica-Oblique', 9, MUTED)]
     return build_pdf(story, look, d['note_number'], f"Credit note {d['note_number']}")
 
 
@@ -343,11 +366,12 @@ def _credit_b(d, look):
                       [Label('Linked invoice'), gap(3), P(d.get('invoice_number') or '-', look, 'Courier-Bold', 12),
                        P(f"dated {pretty_date(d['invoice_date'])}" if d.get('invoice_date') else '', look, size=8.5, color=MUTED)]], [(CW - 20) * 0.6, (CW - 20) * 0.4]),
              gap(18), Label('Adjustment to invoice', look.text), gap(8),
-             kv_list([('Taxable value reduction', '-' + num(d['taxable_paise'])), ('GST reduction', '-' + num(d['tax_paise']))], look, CW - 20), gap(8),
+             kv_list([('Taxable value reduction', '-' + num(d['taxable_paise'])), *_credit_gst(d, 'reduction', '-')], look, CW - 20), gap(8),
              box([columns([[Label('Invoice adjustment', look.text), gap(8)], [P('- ' + rs(d['total_paise']), look, 'Courier-Bold', 22, look.text, 2)]],
                           [(CW - 60) * 0.4, (CW - 60) * 0.6])], CW - 20, fill=look.t1, pad=(16, 12)),
-             gap(14), P(d.get('reason') or '-', look, 'Helvetica', 10.5, INK, leading=15), gap(16), Label('Accounting references', look.text), gap(4),
-             P(f"Journal {d.get('journal_id') or '-'}   /   Approval ticket {d.get('ticket_id') or '-'}", look, 'Courier-Bold', 10.5)]
+             *_total_in_words(d['total_paise'], look),
+             gap(14), P(d.get('reason') or '-', look, 'Helvetica', 10.5, INK, leading=15), gap(12),
+             P(_credit_line(d), look, 'Helvetica-Oblique', 9, MUTED)]   # internal journal and ticket numbers stay off the client's copy
     return build_pdf(story, look, d['note_number'], f"Credit note {d['note_number']}", left=left, deco_all=deco)
 
 
@@ -591,10 +615,21 @@ def quote(d, look):
     return _quote_a(d, look)
 
 
+def _milli(ln) -> int:
+    """A line's quantity in thousandths, whether it came as 3, 2.5 or the stored quantity_milli (v88)."""
+    if ln.get('quantity_milli'):
+        return int(ln['quantity_milli'])
+    return parse_quantity(ln.get('quantity'), 'Quantity')
+
+
+def _qty(ln) -> str:
+    return qty_text(_milli(ln))
+
+
 def _quote_lines(d):
     out = []
     for ln in d.get('lines') or []:
-        taxable = ln['quantity'] * ln['rate_paise']
+        taxable = line_amount(_milli(ln), ln['rate_paise'])
         out.append((ln, taxable, max(0, ln['line_total_paise'] - taxable)))
     return out
 
@@ -609,7 +644,7 @@ def _quote_a(d, look):
              *([Badge('ACCEPTED'), gap(6)] if d.get('accepted') else []), gap(8)]
     items = _quote_lines(d)
     for i, (ln, taxable, gst) in enumerate(items, 1):
-        sub = f"{ln['quantity']} x Rs. {num(ln['rate_paise'])}" + (f"   /   SAC {ln['sac_hsn']}" if ln.get('sac_hsn') else '')
+        sub = f"{_qty(ln)} x Rs. {num(ln['rate_paise'])}" + (f"   /   SAC {ln['sac_hsn']}" if ln.get('sac_hsn') else '')
         row = Table([[P(f'{i:02d}', look, 'Courier-Bold', 24, look.text), [P(ln['description'], look, 'Helvetica-Bold', 13), P(sub, look, size=9, color=MUTED)],
                       P(num(taxable), look, 'Helvetica-Bold', 14, look.text, 2)]], colWidths=[66, CW - 206, 124])
         row.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), look.t1), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('LEFTPADDING', (0, 0), (0, 0), 16),
@@ -618,6 +653,7 @@ def _quote_a(d, look):
     story += [gap(2), totals([('Fees before tax', num(d['subtotal_paise']), 'strong'), ('GST', num(d['tax_paise']))], look, 260), gap(6),
               box([columns([[P('TOTAL QUOTATION', look, 'Helvetica-Bold', 10, onc)], [P(rs(d['total_paise']), look, 'Helvetica-Bold', 18, onc, 2)]], [CW * 0.4, CW * 0.6 - 32])],
                   CW, fill=look.colour, pad=(16, 12))]
+    story += _total_in_words(d['total_paise'], look)
     if d.get('note'):
         story += [gap(12), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
     if d.get('schedule'):
@@ -637,7 +673,7 @@ def _quote_b(d, look):
     rows = [(ln['description'], num(taxable)) for ln, taxable, _ in _quote_lines(d)] + [('GST', num(d['tax_paise']))]
     story += [kv_list(rows, look, CW), gap(4), Rule(look.colour, 0.9, space=4), gap(10),
               columns([[Label('Total quotation', look.text)], [P(rs(d['total_paise']), look, 'Times-Roman', 26, look.text, 2, leading=30)]], [CW * 0.4, CW * 0.6]),
-              gap(20), keep([_acceptance(look)])]
+              *_total_in_words(d['total_paise'], look), gap(20), keep([_acceptance(look)])]
     return build_pdf(story, look, f"{d['quote_number']} Rev {d['version']}", f"Quotation {d['quote_number']}")
 
 
@@ -646,7 +682,8 @@ def _asof(d):
     try:
         return _date.fromisoformat(str(d.get('as_of') or '')[:10])
     except ValueError:
-        return _date.today()
+        from .chart_of_accounts import local_today
+        return local_today()
 
 
 def _statement_head(look, title, number, style, who, sub, width=CW):
@@ -656,6 +693,24 @@ def _statement_head(look, title, number, style, who, sub, width=CW):
 
 def client_statement(d, look):
     return _two(d, look, _cs_a, _cs_b)
+
+
+def _cs_account(d, look):
+    """For a statement asked for a period: what the client owed when it began, each item with the balance after
+    it, and what the client owed at its end, like Zoho's statement of account."""
+    acc = d.get('account') or {}
+    if not (acc.get('date_from') or acc.get('date_to')):
+        return []
+    start = f"Opening balance on {pretty_date(acc['date_from'])}" if acc.get('date_from') else 'Opening balance'
+    end = f"Closing balance on {pretty_date(acc['date_to'])}" if acc.get('date_to') else 'Closing balance'
+    kinds = {'invoice': 'Invoice', 'payment': 'Payment', 'retainer_applied': 'Retainer applied', 'credit_note': 'Credit note'}
+    rows = [['Date', 'Item', 'Invoiced', 'Paid or credited', 'Balance'], ['', start, '', '', num(acc.get('opening_balance_paise', 0))]]
+    rows += [[pretty_date(r.get('date')), f"{kinds.get(r['kind'], r['kind'])} {r.get('reference') or ''}".strip(),
+              num(r['charge_paise']) if r['charge_paise'] else '', num(r['credit_paise']) if r['credit_paise'] else '',
+              num(r['balance_paise'])] for r in acc.get('activity') or []]
+    rows.append(['', end, '', '', num(acc.get('closing_balance_paise', 0))])
+    return [gap(16), Label('Account for this period', look.text), gap(6),
+            grid(rows, [80, 150, 95, 95, 95], look, ['l', 'l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=6)]
 
 
 def _cs_a(d, look):
@@ -681,6 +736,11 @@ def _cs_a(d, look):
         text = [P(inv['invoice_number'], look, 'Helvetica-Bold', 14), P(f"{state}  /  invoice total {num(inv['total_paise'])}", look, 'Helvetica-Bold' if past else 'Helvetica', 9.5,
                                                                          PAST_DUE if past else MUTED)]
         story += [keep([columns([[tile], text, [gap(14), P(rs(inv['owed_paise']), look, 'Helvetica-Bold', 15, INK, 2)]], [74, CW - 74 - 170, 170]), gap(10)])]
+    if d.get('payments'):
+        story += [Rule(LINE, 0.6), gap(8), Label('Payments received')]
+        for pay in d['payments']:
+            story += [gap(6), columns([[P(f"{pay['reference']}  /  {pretty_date(pay.get('receipt_date'))}  /  invoice {pay.get('invoice_number') or ''}", look, 'Helvetica-Bold', 11)],
+                                       [P(rs(pay['amount_paise'] + (pay.get('tds_paise') or 0)), look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.62, CW * 0.38])]
     if d.get('advances'):
         story += [Rule(LINE, 0.6), gap(8), Label('Unused retainer')]
         for adv in d['advances']:
@@ -693,6 +753,7 @@ def _cs_a(d, look):
                                        [P(f"{rs(cn['total_paise'])} credit", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.55, CW * 0.45])]
         story += [gap(6), columns([[P('Balance after credit notes', look, size=10.5)],
                                    [P(rs(d.get('balance_due_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    story += _cs_account(d, look)
     story += [gap(14), keep([Label('How to pay', look.text), gap(4), P('Quote the invoice number as the payment reference.', look, size=9.5), *_bank_line(look)])]
     return build_pdf(story, look, f"Client statement {today.strftime('%b %Y')}", f"Statement {client['name']}")
 
@@ -706,9 +767,16 @@ def _cs_b(d, look):
                                 [CW * 0.62, CW * 0.38])], 130)
     story = [band, gap(34), *_party(look, 'Client', client['name'], f"GSTIN {client['gstin']}" if client.get('gstin') else '', size=13), gap(16), Label('Invoices', look.text), gap(6)]
     invs = d.get('invoices') or []
-    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']), num(i['owed_paise'])] for i in invs]
+    # A reversed invoice stays on the statement, marked, so a 0.00 still owed is not read as an invoice the client paid.
+    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']),
+                                                                    'Reversed' if i.get('reversed') else num(i['owed_paise'])] for i in invs]
     story += [grid(rows, [95, 85, 85, 125, 125], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if invs else P('No invoices recorded.', look, size=9.5, color=MUTED), gap(8),
               columns([[P('Total open receivable', look, size=10.5)], [P(rs(d.get('receivable_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    if d.get('payments'):
+        story += [gap(16), Label('Payments received', look.text), gap(6),
+                  grid([['Reference', 'Date', 'Invoice', 'Amount']] + [[p['reference'], pretty_date(p.get('receipt_date')), p.get('invoice_number') or '',
+                                                                       num(p['amount_paise'] + (p.get('tds_paise') or 0))] for p in d['payments']],
+                       [140, 110, 130, 135], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7)]
     if d.get('advances'):
         story += [gap(16), Label('Retainers', look.text), gap(6),
                   grid([['Reference', 'Received', 'Original', 'Still available']] + [[a['reference'], pretty_date(a.get('receipt_date')), num(a['amount_paise']), num(a['remaining_paise'])] for a in d['advances']],
@@ -718,17 +786,41 @@ def _cs_b(d, look):
                   grid([['Credit note', 'Date', 'Amount']] + [[c['note_number'], pretty_date(c.get('note_date')), num(c['total_paise'])] for c in d['credit_notes']],
                        [170, 170, 175], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7), gap(8),
                   columns([[P('Balance after credit notes', look, size=10.5)], [P(rs(d.get('balance_due_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    story += _cs_account(d, look)
     story += [gap(16), P('Please quote the reference for any account queries.', look, size=9.5, color=MUTED), *_bank_line(look)]
     return build_pdf(story, look, f"Statement {today.strftime('%b %Y')}", f"Statement {client['name']}", top_first=40, deco_first=_band_deco(look, 170))
+
+
+def _owed_or_reversed(bill):
+    """A reversed bill owes nothing because it was undone, not paid, so the statement says Reversed."""
+    return '(Reversed)' if bill.get('reversed') else num(bill.get('owed_paise', 0))
 
 
 def vendor_statement(d, look):
     return _two(d, look, _vs_a, _vs_b)
 
 
+def _vs_account(d, look):
+    """For a supplier statement asked for a period: what was owed when it began, each bill, payment and credit with
+    the balance after it, and what was owed at its end, like Zoho's statement of account."""
+    acc = d.get('account') or {}
+    if not (acc.get('date_from') or acc.get('date_to')):
+        return []
+    start = f"Opening balance on {pretty_date(acc['date_from'])}" if acc.get('date_from') else 'Opening balance'
+    end = f"Closing balance on {pretty_date(acc['date_to'])}" if acc.get('date_to') else 'Closing balance'
+    kinds = {'bill': 'Bill', 'payment': 'Payment', 'advance_applied': 'Advance applied', 'supplier_credit': 'Supplier credit'}
+    rows = [['Date', 'Item', 'Billed', 'Paid or credited', 'Balance'], ['', start, '', '', num(acc.get('opening_balance_paise', 0))]]
+    rows += [[pretty_date(r.get('date')), f"{kinds.get(r['kind'], r['kind'])} {r.get('reference') or ''}".strip(),
+              num(r['charge_paise']) if r['charge_paise'] else '', num(r['credit_paise']) if r['credit_paise'] else '',
+              num(r['balance_paise'])] for r in acc.get('activity') or []]
+    rows.append(['', end, '', '', num(acc.get('closing_balance_paise', 0))])
+    return [gap(16), Label('Account for this period', look.text), gap(6),
+            grid(rows, [80, 150, 95, 95, 95], look, ['l', 'l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=6)]
+
+
 def _ageing(d):
     a = d.get('ageing') or {}
-    return [('Not due', a.get('not_due', 0)), ('0-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
+    return [('Not due', a.get('not_due', 0)), ('1-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
             ('61-90', a.get('days_61_90', 0)), ('91+', a.get('over_90', 0))]
 
 
@@ -752,11 +844,12 @@ def _vs_a(d, look):
                        [Label('Ageing of outstanding amounts (days)', look.text), gap(6), bars]], [CW - 270, 270]), gap(18), Label('Open bills', look.text), gap(6)]
     bills = d.get('bills') or []
     story += [grid([['Bill', 'Due', 'Amount', 'Paid', 'Still owed']] + [[b.get('invoice_number'), pretty_date(b.get('due_date')), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)),
-                                                                         num(b.get('owed_paise', 0))] for b in bills], [120, 90, 105, 100, 100], look, ['l', 'l', 'r', 'r', 'r'],
+                                                                         _owed_or_reversed(b)] for b in bills], [120, 90, 105, 100, 100], look, ['l', 'l', 'r', 'r', 'r'],
                    head_fill=look.t1, bold_last=True, row_pad=7) if bills else P('No bills recorded.', look, size=9.5, color=MUTED), gap(16), Label('Recent payments', look.text), gap(6)]
     pays = d.get('payments') or []
     story += [grid([['Reference', 'Date', 'Method', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), str(p.get('kind') or 'bank').title(), num(p.get('amount_paise', 0))] for p in pays],
                    [150, 110, 130, 125], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)]
+    story += _vs_account(d, look)
     return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")
 
 
@@ -768,12 +861,12 @@ def _vs_b(d, look):
              P(ids, look, size=8.5, color=MUTED), Rule(look.colour, 1.2, space=5), gap(8)]
     bills, pays = d.get('bills') or [], d.get('payments') or []
     lw, rw = 245, CW - 245 - 20
-    lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), num(b.get('owed_paise', 0))] for b in bills],
+    lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), _owed_or_reversed(b)] for b in bills],
               [70, 62, 55, 58], look, ['l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if bills else P('No bills recorded.', look, size=9.5, color=MUTED)
     rt = grid([['Payment', 'Date', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), num(p.get('amount_paise', 0))] for p in pays],
               [78, 80, rw - 158], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)
     if max(len(bills), len(pays)) > 8:     # too long for two columns: stack the lists
-        lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), num(b.get('owed_paise', 0))] for b in bills],
+        lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), _owed_or_reversed(b)] for b in bills],
                   [195, 110, 105, 105], look, ['l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if bills else lt
         rt = grid([['Payment', 'Date', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), num(p.get('amount_paise', 0))] for p in pays],
                   [195, 150, 170], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if pays else rt
@@ -785,4 +878,5 @@ def _vs_b(d, look):
               box([columns([[P('TOTAL OWED', look, 'Helvetica-Bold', 9, look.text)], [P(rs(d.get('owed_paise', 0)), look, 'Helvetica-Bold', 20, look.text, 2)]], [CW * 0.4, CW * 0.6 - 32])],
                   CW, fill=look.t1, pad=(16, 12)), gap(10),
               P(f"Unused advance: {rs(d.get('unallocated_advance_paise', 0))}.  Please check each payment against your own records.", look, size=9.5, color=MUTED)]
+    story += _vs_account(d, look)
     return build_pdf(story, look, f"Vendor statement {today.strftime('%b %Y')}", f"Statement {party['name']}")

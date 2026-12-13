@@ -37,6 +37,7 @@ from .roles import BOOKS_ROLES
 from .roles import AMOUNT_ROLES
 from .roles import CONTACT_ROLES
 from .ageing import ageing_bucket, days_overdue, due_day, empty_ageing
+from .books_extras import live_direct_bill_allocation, recurring_entry_running, recurring_entry_stopped, supplier_refunded
 
 
 def _today():
@@ -49,11 +50,11 @@ def bank_balance_rows(db):
     net = case((GLJournal.id.is_(None), 0), (GLLine.side == 'debit', GLLine.amount_paise),
                else_=-GLLine.amount_paise)
     query = (select(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier,
-                    func.coalesce(func.sum(net), 0).label('balance_paise'))
+                    func.coalesce(func.sum(net), 0).label('balance_paise'), bank.gl_account_id)
              .select_from(bank).outerjoin(GLLine, GLLine.account_id == bank.gl_account_id)
              .outerjoin(GLJournal, and_(GLJournal.id == GLLine.journal_id, GLJournal.entity_id == bank.entity_id,
                                         GLJournal.status == 'posted'))
-             .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier)
+             .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier, bank.gl_account_id)
              .order_by(bank.entity_id, bank.id))
     return db.execute(query)
 
@@ -135,7 +136,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     out = []
     for b, project_id, posted_at, paid_paise, allocated_paise, reversed_bill in db.execute(stmt):
         owed = 0 if reversed_bill else b.amount_paise - int(paid_paise) - int(allocated_paise)
-        age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id, 'po_id': b.po_id, 'invoice_number': b.invoice_number,
                     'project_id': project_id, 'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
@@ -155,8 +156,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         ~_reversed(FinanceVendorCredit.journal_id), *([FinanceVendorCredit.note_date <= as_of] if as_of else []),
     ).scalar_subquery()
     dalloc = select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-        FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id,
-        or_(FinanceDirectBillAllocation.journal_id.is_(None), ~_reversed(FinanceDirectBillAllocation.journal_id)),
+        FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id, live_direct_bill_allocation(),
         *([FinanceDirectBillAllocation.allocation_date <= as_of] if as_of else []),
     ).scalar_subquery()
     dstmt = select(FinanceDirectBill, GLJournal.posted_at, dpaid, dcredit + dalloc,
@@ -176,7 +176,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         dstmt = dstmt.where(~hidden_line)
     for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
-        age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number,
@@ -185,6 +185,18 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
                     'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
                     'days_overdue': late})
     return out
+
+
+def _bill_age(today, bill_date, posted_at) -> int:
+    """How many days old a bill is, counted from the bill's own date like Zoho Books, not from the day it was
+    approved; a bill keyed in weeks late is as old as its date says. Falls back to the posting day."""
+    try:
+        start = date.fromisoformat(str(bill_date)[:10]) if bill_date else None
+    except ValueError:
+        start = None
+    if start is None and posted_at:
+        start = posted_at.date()
+    return max(0, (today - start).days) if start else 0
 
 
 def supplier_payment_rows(db, bills, limit, truncate=False):
@@ -268,8 +280,10 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
             'cost_to_date_paise': totals.get(project.id, {}).get('actual_paise', 0),
         })
     banks = defaultdict(list)
-    for entity_id, bank_id, name, masked, balance in bank_balance_rows(db):
-        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance)})
+    for entity_id, bank_id, name, masked, balance, gl_account_id in bank_balance_rows(db):
+        # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
+        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
+                                 'gl_account_id': gl_account_id})
     from .sales_receipts import open_invoice_balances
     receivable = defaultdict(lambda: [0, 0])
     for inv, owed in open_invoice_balances(db):
@@ -293,10 +307,25 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}
 
 
+def _check_period(date_from: str | None, date_to: str | None) -> None:
+    for label, day in (('From', date_from), ('To', date_to)):
+        if day:
+            try:
+                ok = len(day) == 10 and date.fromisoformat(day).isoformat() == day
+            except ValueError:
+                ok = False
+            if not ok:
+                raise HTTPException(422, f'The {label} date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, 'The From date must be on or before the To date.')
+
+
 @router.get('/parties/{party_id}')
-def party_page(party_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def party_page(party_id: int, date_from: str | None = None, date_to: str | None = None,
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.role not in CONTACT_ROLES:
         raise HTTPException(404, 'Contact not found')
+    _check_period(date_from, date_to)
     party = db.get(Party, party_id)
     allowed = visible_project_ids(db, user)
     if not party or party.deleted_at:
@@ -323,12 +352,21 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
             except ValueError:
                 out['client_statement'] = None
         rows = bill_rows(db, today, supplier_id=party_id, allowed_projects=allowed)
+        if rows or party.kind not in CLIENT_KINDS or party.kind == 'both':
+            from .supplier_account import supplier_account
+            # The supplier's statement of account for the period asked for (all time when no dates are given).
+            out['account'] = supplier_account(db, party_id, allowed_projects=allowed,
+                                              date_from=date_from or None, date_to=date_to or None)
         from .expense_images import for_record, for_records
 
         public_bills = []
         for row in rows:
             bill = {key: row[key] for key in ('id', 'invoice_number', 'amount_paise', 'paid_paise',
                                              'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
+            # Purchase-order bills and direct bills are numbered separately; the page needs to know which this is.
+            bill['direct_bill'] = bool(row.get('direct_bill'))
+            # A reversed bill shows owed 0; the page and statement must say Reversed, not read it as paid.
+            bill['reversed'] = bool(row.get('reversed'))
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)
@@ -340,35 +378,66 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                 'direct_bill_payment' if isinstance(p, FinanceDirectBillPayment) else 'supplier_payment')
                for p, _, matched in payment_rows]
         payment_receipts = for_records(db, [(kind, payment.id) for payment, _, _, kind in pay])
-        # Unallocated supplier advances (bank + cash, M2-4). Part of an advance may be applied to a direct bill.
-        def _direct_bill_use(source_kind, source_id):
-            return int(db.scalar(select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-                FinanceDirectBillAllocation.source_kind == source_kind,
-                FinanceDirectBillAllocation.source_id == source_id,
-                ~_reversed(FinanceDirectBillAllocation.journal_id))) or 0)
+        # Unallocated supplier advances (bank + cash, M2-4). Part of an advance may be applied to a bill or, since
+        # v87, refunded by the supplier; advance_remaining counts all of it, the same figure the posting checks use.
+        from .accounting_kernel import advance_remaining
         unallocated = []
-        for adv in db.scalars(select(FinanceSupplierAdvance).where(
-                FinanceSupplierAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierAdvance.journal_id))):
-            if allowed is not None and adv.project_id not in allowed:
+        for model, kind in ((FinanceSupplierAdvance, 'bank'), (FinanceSupplierCashAdvance, 'cash')):
+            for adv in db.scalars(select(model).where(model.supplier_id == party_id, ~_reversed(model.journal_id))):
+                if allowed is not None and adv.project_id not in allowed:
+                    continue
+                rem = int(advance_remaining(db, adv.id, cash=kind == 'cash') or 0)
+                if rem > 0:
+                    unallocated.append({'id': adv.id, 'kind': kind, 'reference': adv.payment_reference, 'entity_id': adv.entity_id,
+                                        'payment_date': adv.payment_date, 'amount_paise': adv.amount_paise,
+                                        'remaining_paise': rem})
+        # Supplier credits (credit notes from the supplier). Without this list a credit that is not tied to a
+        # bill could not be found or reversed anywhere in the app.
+        from .direct_bills import vendor_credit_remaining
+        credits = []
+        for vc in db.scalars(select(FinanceVendorCredit).where(
+                FinanceVendorCredit.supplier_id == party_id, FinanceVendorCredit.journal_id.is_not(None)
+        ).order_by(FinanceVendorCredit.note_date.desc(), FinanceVendorCredit.id.desc()).limit(50)):
+            if allowed is not None and vc.project_id not in allowed:
                 continue
-            used = int(db.scalar(select(func.coalesce(func.sum(FinanceAdvanceAllocation.amount_paise), 0)).where(
-                FinanceAdvanceAllocation.advance_id == adv.id, ~_reversed(FinanceAdvanceAllocation.journal_id))) or 0)
-            used += _direct_bill_use('advance', adv.id)
-            if adv.amount_paise > used:
-                unallocated.append({'id': adv.id, 'kind': 'bank', 'reference': adv.payment_reference,
-                                    'payment_date': adv.payment_date, 'amount_paise': adv.amount_paise,
-                                    'remaining_paise': adv.amount_paise - used})
-        for cadv in db.scalars(select(FinanceSupplierCashAdvance).where(
-                FinanceSupplierCashAdvance.supplier_id == party_id, ~_reversed(FinanceSupplierCashAdvance.journal_id))):
-            if allowed is not None and cadv.project_id not in allowed:
+            is_reversed = bool(db.scalar(select(_reversed(vc.journal_id))))
+            linked_bill = db.get(FinanceDirectBill, vc.bill_id) if vc.bill_id else None
+            applied_to = sorted(set(db.scalars(select(FinanceDirectBill.invoice_number).join(
+                FinanceDirectBillAllocation, FinanceDirectBillAllocation.bill_id == FinanceDirectBill.id).where(
+                FinanceDirectBillAllocation.source_kind == 'vendor_credit',
+                FinanceDirectBillAllocation.source_id == vc.id, live_direct_bill_allocation())).all()))
+            blocked = ''
+            if is_reversed:
+                blocked = 'Already reversed.'
+            elif applied_to:
+                blocked = 'Used against bill ' + ', '.join(applied_to) + '. Undo that on the bill first.'
+            elif supplier_refunded(db, 'vendor_credit', vc.id):
+                blocked = 'The supplier refunded part of it. Undo the refund first.'
+            credits.append({'id': vc.id, 'note_number': vc.note_number, 'note_date': vc.note_date, 'entity_id': vc.entity_id,
+                            'total_paise': vc.total_paise, 'reason': vc.reason,
+                            'bill_number': linked_bill.invoice_number if linked_bill else None,
+                            'applied_to': applied_to,
+                            'unused_paise': 0 if is_reversed or vc.bill_id else vendor_credit_remaining(db, vc.id),
+                            'reversed': is_reversed, 'can_reverse': not blocked, 'blocked_reason': blocked})
+        # v87: money the supplier paid back out of an advance or an unused credit, newest first. Each can be undone
+        # until it is matched on a bank statement.
+        from .accounting_kernel import _reconciled
+        from .db import FinanceSupplierRefund
+        from .paid_through import list_accounts
+        refunds = []
+        for rf in db.scalars(select(FinanceSupplierRefund).where(
+                FinanceSupplierRefund.supplier_id == party_id, FinanceSupplierRefund.journal_id.is_not(None),
+                ~_reversed(FinanceSupplierRefund.journal_id))
+                .order_by(FinanceSupplierRefund.refund_date.desc(), FinanceSupplierRefund.id.desc())):
+            if allowed is not None and rf.project_id is not None and rf.project_id not in allowed:
                 continue
-            used = int(db.scalar(select(func.coalesce(func.sum(FinanceCashAdvanceAllocation.amount_paise), 0)).where(
-                FinanceCashAdvanceAllocation.advance_id == cadv.id, ~_reversed(FinanceCashAdvanceAllocation.journal_id))) or 0)
-            used += _direct_bill_use('cash_advance', cadv.id)
-            if cadv.amount_paise > used:
-                unallocated.append({'id': cadv.id, 'kind': 'cash', 'reference': cadv.payment_reference,
-                                    'payment_date': cadv.payment_date, 'amount_paise': cadv.amount_paise,
-                                    'remaining_paise': cadv.amount_paise - used})
+            refunds.append({'id': rf.id, 'source_kind': rf.source_kind, 'source_id': rf.source_id,
+                            'refund_date': rf.refund_date, 'reference': rf.reference, 'amount_paise': rf.amount_paise,
+                            'can_undo': not _reconciled(db, rf.journal_id)})
+        # The bank and cash accounts a refund can come into, for each company this supplier has open money with.
+        refund_entities = {x['entity_id'] for x in (*unallocated, *credits)}
+        refund_accounts = {str(ent): [{'id': a['id'], 'name': a['name']} for a in list_accounts(db, ent, user)
+                                      if a.get('kind') in ('bank', 'cash')] for ent in sorted(refund_entities)}
         orders = db.scalars(select(FinancePurchaseOrder).where(
             FinancePurchaseOrder.supplier_id == party_id,
             FinancePurchaseOrder.project_id.in_([project['id'] for project in projects]),
@@ -376,9 +445,15 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
         out.update({'bills': public_bills,
                     'payments': [{'id': p.id, 'bill_id': p.bill_id, 'amount_paise': p.amount_paise, 'reference': p.payment_reference, 'payment_date': p.payment_date, 'matched': matched, 'kind': kind,
                                   'direct': isinstance(p, FinanceDirectBillPayment),
+                                  # Direct, bank and cash payments are numbered separately: the PDF links need the kind.
+                                  'pdf_kind': PAYMENT_PDF_KIND[record_kind],
                                   'attachments': payment_receipts.get((record_kind, p.id), [])}
                                  for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
+                    'today': _today().isoformat(),
+                    'credits': credits,
+                    'supplier_refunds': refunds,
+                    'refund_accounts': refund_accounts,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
                     'ageing': ageing(rows), 'orders': [{'id': p.id, 'po_number': p.po_number, 'amount_paise': p.amount_paise} for p in reversed(orders)]})
@@ -451,6 +526,21 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
             'projects': projects, 'documents': docs, 'purchase_orders': pos, 'today': _today().isoformat()}
 
 
+def pending_bill_number(db: Session, entity_id: int, supplier_id: int, number: str) -> str | None:
+    """The number of a draft bill from this supplier still waiting for approval, read the way doc_numbers compares
+    numbers, or None. Zoho warns about a repeated bill number as soon as it is typed, not when it is approved."""
+    from .db import ApprovalTicketItem
+    wanted = str(number or '').strip().lower()
+    if not wanted:
+        return None
+    for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == 'finance_direct_bill')):
+        if (isinstance(d, dict) and d.get('entity_id') == entity_id and d.get('supplier_id') == supplier_id
+                and str(d.get('invoice_number') or '').strip().lower() == wanted):
+            return str(d['invoice_number']).strip()
+    return None
+
+
 @router.post('/bills')
 def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Submit a multi-line supplier bill as an approval ticket draft (never posts directly)."""
@@ -459,6 +549,12 @@ def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRIT
     if not payload['receipt_ids']:
         payload.pop('receipt_ids')
     request_key = payload.pop('request_key', None)
+    from .main import _first_ticket_for, _form_session_id
+    if not (request_key and _first_ticket_for(db, _form_session_id(user, 'finance_direct_bill', request_key))):
+        waiting = pending_bill_number(db, payload['entity_id'], payload['supplier_id'], payload['invoice_number'])
+        if waiting:
+            raise HTTPException(422, f'Bill {waiting} from this supplier is already waiting for approval in the Inbox. '
+                                     'Approve or reject that draft first.')
     try:
         return _manual_draft(db, user, 'finance_direct_bill', payload,
                              evidence='Supplier bill drafted in Books', request_key=request_key)
@@ -523,6 +619,63 @@ def bills_due(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(
         paying[ent.id] = [a for a in list_accounts(db, ent.id, user) if a.get('kind') in ('bank', 'cash')]
     return {'today': today.isoformat(), 'overdue': overdue, 'due_this_week': due_week,
             'due_later': due_later, 'paying_accounts': paying}
+
+
+@router.get('/bills-list')
+def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every posted supplier bill, paid or not, newest first, with a plain status, like Zoho's Bills list.
+    Bills due only shows what is still owed; this is where a paid or reversed bill can be found again."""
+    today = _today()
+    rows = bill_rows(db, today, allowed_projects=visible_project_ids(db, user))
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_({r['supplier_id'] for r in rows} or {-1})))}
+    companies = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    out = []
+    for r in rows:
+        if r['reversed']:
+            status = 'Reversed'
+        elif r['owed_paise'] <= 0:
+            status = 'Paid'
+        elif r['days_overdue'] > 0:
+            status = 'Overdue'
+        elif r['owed_paise'] < r['amount_paise']:
+            status = 'Partly paid'
+        else:
+            status = 'Open'
+        out.append({'kind': 'direct_bill' if r.get('direct_bill') else 'po_bill', 'id': r['id'],
+                    'supplier_id': r['supplier_id'], 'supplier_name': names.get(r['supplier_id'], ''),
+                    'company': companies.get(r['entity_id'], ''), 'invoice_number': r['invoice_number'],
+                    'bill_date': r.get('bill_date'), 'due_date': r.get('due_date'),
+                    'amount_paise': r['amount_paise'], 'owed_paise': r['owed_paise'],
+                    'days_overdue': r['days_overdue'], 'status': status})
+    out.sort(key=lambda x: (x['bill_date'] or '', x['id']), reverse=True)
+    counts = {}
+    for x in out:
+        counts[x['status']] = counts.get(x['status'], 0) + 1
+    return {'today': today.isoformat(), 'bills': out[:500], 'counts': counts, 'total': len(out)}
+
+
+@router.get('/payments-made')
+def payments_made(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every posted payment to a supplier, newest first, like Zoho's Payments Made list. Until now a payment could
+    only be found on its supplier's own page. Reversed payments are left out, as on the supplier page."""
+    today = _today()
+    rows = bill_rows(db, today, allowed_projects=visible_project_ids(db, user))
+    bills = {(bool(r.get('direct_bill')), r['id']): r for r in rows}
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_({r['supplier_id'] for r in rows} or {-1})))}
+    out = []
+    for p, company, matched in supplier_payment_rows(db, rows, limit=500, truncate=True):
+        direct = isinstance(p, FinanceDirectBillPayment)
+        cash = isinstance(p, FinanceSupplierCashPayment)
+        record_kind = ('supplier_cash_payment' if cash else 'direct_bill_payment' if direct else 'supplier_payment')
+        bill = bills.get((direct, p.bill_id), {})
+        out.append({'id': p.id, 'bill_id': p.bill_id, 'bill_number': bill.get('invoice_number', ''),
+                    'direct': direct, 'supplier_id': bill.get('supplier_id'),
+                    'supplier_name': names.get(bill.get('supplier_id'), ''), 'company': company,
+                    'amount_paise': p.amount_paise, 'reference': p.payment_reference,
+                    'payment_date': p.payment_date,
+                    'paid_through': 'Cash' if cash or (direct and not p.bank_id) else 'Bank',
+                    'matched': bool(matched) and not cash, 'pdf_kind': PAYMENT_PDF_KIND[record_kind]})
+    return {'today': today.isoformat(), 'payments': out, 'total_paise': sum(x['amount_paise'] for x in out)}
 
 
 @router.post('/pay-selected')
@@ -630,7 +783,12 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
                 ).order_by(GLAccount.code))]
     projects = [{'id': row.id, 'name': row.name, 'company_id': row.company_id}
                 for row in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name))]
-    return {'companies': companies, 'accounts': accounts, 'projects': projects, 'today': _today().isoformat()}
+    # A journal line can name the supplier or client it is about, as in Zoho's Contact column.
+    parties = [{'id': p.id, 'name': p.name, 'kind': p.kind}
+               for p in db.scalars(select(Party).where(Party.deleted_at.is_(None), Party.kind.in_(('vendor', *CLIENT_KINDS)))
+                                   .order_by(Party.name))]
+    return {'companies': companies, 'accounts': accounts, 'projects': projects, 'parties': parties,
+            'today': _today().isoformat()}
 
 
 @router.post('/transfers')
@@ -661,15 +819,108 @@ def create_manual_journal_draft(v: ManualJournalIn, user: User = Depends(permit(
         raise HTTPException(422, str(exc))
 
 
+@router.get('/journals-and-transfers')
+def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Posted manual journals and money moves, newest first, so a wrong one can be reversed from Books."""
+    from .db import FinanceManualJournal, FinanceTransfer
+    allowed = visible_project_ids(db, user)
+    names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    accounts = {a.id: f'{a.code} {a.name}' for a in db.scalars(select(GLAccount))}
+    reversed_ids = set(db.scalars(select(FinanceReversal.original_journal_id)))
+    matched_ids = set(db.scalars(select(FinanceBankReconciliation.journal_id).where(_matched(FinanceBankReconciliation.journal_id))))
+
+    def hidden(journal_id):
+        if allowed is None:
+            return False
+        projects = set(db.scalars(select(GLLine.project_id).where(GLLine.journal_id == journal_id, GLLine.project_id.is_not(None))))
+        return bool(projects - allowed)
+
+    def flags(journal_id):
+        rev, matched = journal_id in reversed_ids, journal_id in matched_ids
+        return {'reversed': rev, 'bank_matched': matched, 'can_reverse': not rev and not matched}
+
+    journals = []
+    for mj in db.scalars(select(FinanceManualJournal).where(FinanceManualJournal.journal_id.is_not(None))
+                         .order_by(FinanceManualJournal.entry_date.desc(), FinanceManualJournal.id.desc()).limit(200)):
+        if hidden(mj.journal_id):
+            continue
+        journals.append({'id': mj.id, 'entity_id': mj.entity_id, 'company': names.get(mj.entity_id, ''),
+                         'entry_date': mj.entry_date, 'reference': mj.reference or '',
+                         'narration': mj.narration or '', 'total_paise': mj.total_paise, 'journal_id': mj.journal_id,
+                         'ticket_id': mj.ticket_id, **flags(mj.journal_id)})
+    transfers = []
+    for tr in db.scalars(select(FinanceTransfer).where(FinanceTransfer.journal_id.is_not(None))
+                         .order_by(FinanceTransfer.transfer_date.desc(), FinanceTransfer.id.desc()).limit(200)):
+        transfers.append({'id': tr.id, 'entity_id': tr.entity_id, 'company': names.get(tr.entity_id, ''),
+                          'transfer_date': tr.transfer_date,
+                          'reference': tr.reference or '', 'note': tr.note or '',
+                          'from_account': accounts.get(tr.from_account_id, ''), 'to_account': accounts.get(tr.to_account_id, ''),
+                          'amount_paise': tr.amount_paise, 'journal_id': tr.journal_id, 'ticket_id': tr.ticket_id,
+                          **flags(tr.journal_id)})
+    return {'manual_journals': journals, 'transfers': transfers}
+
+
+EXPENSES_LIST_LIMIT = 200
+
+
+@router.get('/expenses')
+def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
+    from .db import FinanceExpense, FinanceExpenseCategory
+    from .expense_billing import status_of
+    from .staff_reimbursements import active_payment
+    from .accounting_kernel import _reconciled
+    allowed = visible_project_ids(db, user)
+    query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
+             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(EXPENSES_LIST_LIMIT + 1))
+    if entity_id is not None:
+        query = query.where(FinanceExpense.entity_id == entity_id)
+    if allowed is not None:
+        query = query.where(FinanceExpense.project_id.in_(allowed))
+    rows = list(db.scalars(query))
+    truncated = len(rows) > EXPENSES_LIST_LIMIT
+    rows = rows[:EXPENSES_LIST_LIMIT]
+    names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
+    accounts = {a.id: (f'{a.code} {a.name}', a.kind) for a in db.scalars(select(GLAccount))}
+    categories = {c.id: c.name for c in db.scalars(select(FinanceExpenseCategory))}
+    party_ids = {r.vendor_id for r in rows if r.vendor_id}
+    parties = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(party_ids)))} if party_ids else {}
+    project_ids = {r.project_id for r in rows if r.project_id}
+    projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
+    out = []
+    for r in rows:
+        billing = status_of(db, r)
+        blocked = ''
+        if db.scalar(active_payment(r.id)) is not None:
+            blocked = 'Undo the staff payback first.'
+        elif billing == 'invoiced':
+            blocked = 'Reverse the client invoice that bills this expense first.'
+        elif _reconciled(db, r.journal_id):
+            blocked = 'Matched to the bank statement. Undo the match first.'
+        paid_name, paid_kind = accounts.get(r.paid_through_id, ('', ''))
+        out.append({'id': r.id, 'entity_id': r.entity_id, 'company': names.get(r.entity_id, ''), 'date': r.date,
+                    'vendor': parties.get(r.vendor_id) or r.no_vendor_name or '', 'note': r.note,
+                    'category': categories.get(r.category_id, ''), 'project': projects.get(r.project_id, ''),
+                    'paid_through': paid_name, 'staff_claim': paid_kind in ('payable', 'liability'),
+                    'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
+                    'reference_number': r.reference_number or '', 'billing': billing,
+                    'can_reverse': not blocked, 'blocked_reason': blocked})
+    return {'expenses': out, 'truncated': truncated}
+
+
 @router.get('/parties/{party_id}/statement.pdf')
-def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
-    """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""
+def party_statement_pdf(party_id: int, date_from: str | None = None, date_to: str | None = None,
+                        user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only), with the supplier's
+    account for the period when From or To is given."""
+    from urllib.parse import urlencode
     from .pdf_branding import load_brand
     from .vendor_statement import render_vendor_statement_pdf
-    data = party_page(party_id, user=user, db=db)
+    data = party_page(party_id, date_from=date_from, date_to=date_to, user=user, db=db)
     kind = data['party']['kind']
     if kind in CLIENT_KINDS and kind != 'both':
-        return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf')
+        period = urlencode({k: v for k, v in (('date_from', date_from), ('date_to', date_to)) if v})
+        return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf' + (f'?{period}' if period else ''))
     pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(
@@ -733,6 +984,13 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
         raise HTTPException(422, str(exc))
     existing_refs = set(db.scalars(select(FinanceBankStatementLine.statement_reference).where(
         FinanceBankStatementLine.bank_id == bank_id)).all())
+    # Lines from an earlier import that still wait for approval count as imported too. Otherwise both drafts held them
+    # and the second failed at approval on the duplicate statement reference.
+    from .db import ApprovalTicketItem
+    for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == 'finance_bank_statement_line')):
+        if isinstance(d, dict) and d.get('bank_id') == bank_id and d.get('statement_reference'):
+            existing_refs.add(d['statement_reference'])
     items, skipped = [], 0
     for row in parsed:
         if row['statement_reference'] in existing_refs:
@@ -752,7 +1010,8 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
             'confidence': 1.0,
         })
     if not items:
-        raise HTTPException(422, 'All CSV rows are already imported for this bank account.')
+        raise HTTPException(422, 'All CSV rows are already imported for this bank account, or are waiting '
+                                 'for approval in the Inbox.')
     sess = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
     db.add(sess)
     db.flush()
@@ -882,10 +1141,29 @@ def create_tax_setting_draft(v: TaxSettingIn, user: User = Depends(permit(*FINAN
         raise HTTPException(422, str(exc))
 
 
+def _report_dates(date_from: str | None = None, date_to: str | None = None, as_of: str | None = None) -> None:
+    """Refuse report dates that would quietly give a wrong answer: a day that does not exist, or a From date after the
+    To date (which shows every account at zero, reading as "nothing happened")."""
+    days = {}
+    for label, value in (('From date', date_from), ('To date', date_to), ('As of date', as_of)):
+        if value in (None, ''):
+            continue
+        try:
+            day = date.fromisoformat(str(value))
+        except ValueError:
+            raise HTTPException(422, f'{label} must be a real day written as YYYY-MM-DD, like 2026-04-01.') from None
+        if day.isoformat() != str(value):
+            raise HTTPException(422, f'{label} must be a real day written as YYYY-MM-DD, like 2026-04-01.')
+        days[label] = day
+    if 'From date' in days and 'To date' in days and days['From date'] > days['To date']:
+        raise HTTPException(422, 'The From date is after the To date. Pick a From date on or before the To date.')
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Profit & Loss statement from posted GL lines (owner & accounts only)."""
+    _report_dates(date_from, date_to)
     from .financial_statements import profit_and_loss
     try:
         return profit_and_loss(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
@@ -897,6 +1175,7 @@ def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | N
 def report_balance_sheet(entity_id: int, as_of: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Balance Sheet from posted GL lines (owner & accounts only)."""
+    _report_dates(as_of=as_of)
     from .financial_statements import balance_sheet
     try:
         return balance_sheet(db, entity_id, as_of=as_of)
@@ -908,6 +1187,7 @@ def report_balance_sheet(entity_id: int, as_of: str | None = None,
 def report_cash_flow(entity_id: int, project_id: int | None = None, date_from: str | None = None, date_to: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only); optionally one project."""
+    _report_dates(date_from, date_to)
     from .financial_statements import cash_flow_statement
     if project_id is not None:
         from .access import require_project_access
@@ -924,7 +1204,8 @@ class RecurringEntryIn(BaseModel):
     title: str = Field(min_length=2, max_length=120)
     cadence: str = Field(default='monthly', max_length=20)
     next_run_date: str = Field(min_length=10, max_length=10)
-    payload_json: dict
+    payload_json: dict | None = None
+    copy_from_id: StrictInt | None = None      # an existing bill, invoice or journal of this kind to repeat
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -942,46 +1223,185 @@ class AccountBudgetIn(BaseModel):
 def list_recurring_entries(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M3-6: List approved recurring entry templates."""
     from .db import FinanceRecurringEntry
-    stmt = select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.id.desc())
+    from .chart_of_accounts import local_today
+    today = local_today().isoformat()
+    stmt = select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True), ~recurring_entry_stopped()).order_by(FinanceRecurringEntry.id.desc())
     if entity_id is not None:
         stmt = stmt.where(FinanceRecurringEntry.entity_id == entity_id)
     return {'entries': [
         {'id': e.id, 'entity_id': e.entity_id, 'entry_kind': e.entry_kind, 'title': e.title,
-         'cadence': e.cadence, 'next_run_date': e.next_run_date, 'payload_json': e.payload_json}
-        for e in db.scalars(stmt).all()
+         'cadence': e.cadence, 'next_run_date': period, 'due': period <= today,
+         'starts_on': e.next_run_date, 'payload_json': e.payload_json}
+        for e in db.scalars(stmt).all() for period in [due_period(db, e)]
     ]}
+
+
+RECURRING_SOURCES = {'direct_bill': (FinanceDirectBill, 'invoice_number', 'bill_date', 'amount_paise', 'Bill'),
+                     'sales_invoice': ('SalesInvoice', 'invoice_number', 'invoice_date', 'total_paise', 'Invoice'),
+                     'manual_journal': ('FinanceManualJournal', 'reference', 'entry_date', 'total_paise', 'Journal')}
+ONE_OFF_KEYS = ('idempotency_key', 'request_key', 'quote_id', 'expense_ids', 'po_id', 'attachment_id', 'document_id')
+
+
+def _source_model(kind: str):
+    from . import db as models
+    model = RECURRING_SOURCES[kind][0]
+    return getattr(models, model) if isinstance(model, str) else model
+
+
+def _source_hidden(db: Session, journal_id, allowed) -> bool:
+    """True when the record's journal touches a project this person cannot see."""
+    if allowed is None or journal_id is None:
+        return False
+    pids = set(db.scalars(select(GLLine.project_id).where(GLLine.journal_id == journal_id, GLLine.project_id.is_not(None))))
+    return bool(pids - set(allowed))
+
+
+def recurring_source_payload(db: Session, kind: str, record_id: int, entity_id: int, user: User) -> dict:
+    """The saved entry's own approved details, minus what belongs to that one entry, ready to repeat."""
+    from .db import ApprovalTicketItem
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    model, number_key = _source_model(kind), RECURRING_SOURCES[kind][1]
+    row = db.get(model, record_id)
+    if not row or row.entity_id != entity_id or row.journal_id is None or _source_hidden(db, row.journal_id, visible_project_ids(db, user)):
+        raise ValueError('Choose a saved entry of this type in this company to repeat.')
+    items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == row.ticket_id,
+                                                        ApprovalTicketItem.item_type == ENTRY_KIND_TO_ITEM[kind],
+                                                        ApprovalTicketItem.status.in_(('approved', 'committed')))).all()
+    if len(items) > 1:
+        items = [i for i in items if str((i.after_data or {}).get(number_key) or '') == str(getattr(row, number_key) or '')]
+    if len(items) != 1:
+        raise ValueError('This entry\'s details could not be found. Fill the template by hand instead.')
+    payload = {k: v for k, v in dict(items[0].after_data or {}).items() if k not in ONE_OFF_KEYS}
+    payload['entity_id'] = entity_id
+    return payload
+
+
+@router.get('/recurring/sources')
+def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Saved bills, invoices or journals of one company that a recurring template can copy, newest first."""
+    if entry_kind not in RECURRING_SOURCES:
+        raise HTTPException(422, 'Entry kind must be direct_bill, sales_invoice, or manual_journal.')
+    model, number_key, date_key, amount_key, word = RECURRING_SOURCES[entry_kind]
+    model = _source_model(entry_kind)
+    allowed = visible_project_ids(db, user)
+    rows = db.scalars(select(model).where(model.entity_id == entity_id, model.journal_id.is_not(None))
+                      .order_by(model.id.desc()).limit(100)).all()
+    out = []
+    for r in rows:
+        if _source_hidden(db, r.journal_id, allowed):
+            continue
+        number = getattr(r, number_key) or f'#{r.id}'
+        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · Rs {getattr(r, amount_key) / 100:,.2f}'})
+    return {'sources': out[:50]}
 
 
 @router.post('/recurring')
 def create_recurring_entry_draft(v: RecurringEntryIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """M3-6: Draft a recurring entry template for approval (never auto-posts)."""
+    """M3-6: Draft a recurring entry template for approval (never auto-posts).
+    copy_from_id repeats a saved bill, invoice or journal, so the template holds everything a draft needs."""
     from .main import _manual_draft
-    payload = v.model_dump(exclude={'request_key'})
+    payload = v.model_dump(exclude={'request_key', 'copy_from_id'})
     try:
+        if v.copy_from_id is not None:
+            if v.entry_kind not in RECURRING_SOURCES:
+                raise ValueError('Entry kind must be direct_bill, sales_invoice, or manual_journal.')
+            payload['payload_json'] = recurring_source_payload(db, v.entry_kind, v.copy_from_id, v.entity_id, user)
         return _manual_draft(db, user, 'finance_recurring_entry', payload,
                              evidence='Recurring template drafted in Books', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
 
+# Which fields of each drafted entry carry its date, due date and number.
+RECURRING_FIELDS = {'direct_bill': ('bill_date', 'due_date', 'invoice_number'),
+                    'sales_invoice': ('invoice_date', 'due_date', 'invoice_number'),
+                    'manual_journal': ('entry_date', None, 'reference')}
+CADENCE_MONTHS = {'monthly': 1, 'quarterly': 3, 'yearly': 12}
+
+
+def next_period(day: str, cadence: str, steps: int = 1) -> str:
+    """The same day `steps` cadences later, held to the month's last day (31 Jan -> 28 Feb, and 31 Mar after that)."""
+    import calendar
+    d = date.fromisoformat(day)
+    months = d.month - 1 + CADENCE_MONTHS[cadence] * steps
+    year, month = d.year + months // 12, months % 12 + 1
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1])).isoformat()
+
+
+RECURRING_EVIDENCE = 'Generated draft from recurring template #{id} for '
+
+
+def recurring_drafts(db: Session, entry) -> list[tuple[str, str]]:
+    """(period, status) for each draft this template has generated so far."""
+    from .db import ApprovalTicketItem
+    from .recurring_budgets import ENTRY_KIND_TO_ITEM
+    prefix = RECURRING_EVIDENCE.format(id=entry.id)
+    pattern = prefix.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    rows = db.execute(select(ChatMessage.content, ApprovalTicketItem.status)
+                      .join(ApprovalTicketItem, ApprovalTicketItem.source_message_id == ChatMessage.id)
+                      .where(ApprovalTicketItem.item_type == ENTRY_KIND_TO_ITEM[entry.entry_kind],
+                             ChatMessage.session_id.like('form-%'), ChatMessage.content.like(pattern, escape='\\'))).all()
+    return [(text[len(prefix):len(prefix) + 10], status) for text, status in rows]
+
+
+def due_period(db: Session, entry, drafts: list[tuple[str, str]] | None = None) -> str:
+    """The first period, from the template's start, with no live draft. A rejected draft frees its period again."""
+    live = {period for period, status in (recurring_drafts(db, entry) if drafts is None else drafts) if status != 'rejected'}
+    for step in range(600):   # counted from the start date, so a 31st stays the 31st after a short month
+        period = next_period(entry.next_run_date, entry.cadence, step)
+        if period not in live:
+            break
+    return period
+
+
+def recurring_payload(entry, period: str) -> dict:
+    """The template's entry dated for the period it is due, with a number of its own for that period."""
+    payload = dict(entry.payload_json or {})
+    date_key, due_key, number_key = RECURRING_FIELDS[entry.entry_kind]
+    old = payload.get(date_key)
+    if due_key and isinstance(old, str) and isinstance(payload.get(due_key), str):
+        try:
+            gap = date.fromisoformat(payload[due_key]) - date.fromisoformat(old)
+            payload[due_key] = (date.fromisoformat(period) + gap).isoformat()
+        except ValueError:
+            pass
+    payload[date_key] = period
+    number = str(payload.get(number_key) or '').strip()
+    if number and not number.endswith(period[:7]):
+        payload[number_key] = f'{number}-{period[:7]}'[:120]
+    return payload
+
+
 @router.post('/recurring/{entry_id}/generate-draft')
 def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
-    """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly)."""
+    """M3-6: Generate a DRAFT approval ticket from an approved recurring template (never posts directly).
+    The draft is dated for the first period with no draft yet, so the template moves on period by period."""
     from .db import FinanceRecurringEntry
     from .main import _manual_draft
     from .recurring_budgets import ENTRY_KIND_TO_ITEM
     entry = db.get(FinanceRecurringEntry, entry_id)
     if not entry or not entry.active:
         raise HTTPException(404, 'Recurring entry not found.')
+    if not recurring_entry_running(db, entry):
+        raise HTTPException(409, 'This recurring template has been stopped, so it makes no new drafts.')
     item_type = ENTRY_KIND_TO_ITEM[entry.entry_kind]
-    payload = dict(entry.payload_json or {})
+    drafts = recurring_drafts(db, entry)
+    period = due_period(db, entry, drafts)
+    from .chart_of_accounts import local_today
+    if period > local_today().isoformat():
+        # Like Zoho's recurring bills: the next copy is made on its own day. A copy dated ahead could not be approved,
+        # because bills and journals cannot be posted with a future date.
+        raise HTTPException(422, f'The next copy of this template is due on {period}. It can be drafted on or after that day.')
+    tries = sum(1 for p, status in drafts if p == period and status == 'rejected')
+    payload = recurring_payload(entry, period)
     if item_type == 'finance_manual_journal' and 'idempotency_key' not in payload:
-        payload['idempotency_key'] = f'rec:{entry.id}:{uuid.uuid4().hex[:12]}'
+        payload['idempotency_key'] = f'rec:{entry.id}:{period}'
     try:
-        return _manual_draft(db, user, item_type, payload,
-                             evidence=f'Generated draft from recurring template: {entry.title}')
+        res = _manual_draft(db, user, item_type, payload, request_key=f'recurring:{entry.id}:{period}:{tries}',
+                            evidence=RECURRING_EVIDENCE.format(id=entry.id) + f'{period}: {entry.title}')
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+    return {**res, 'period': period, 'next_run_date': due_period(db, entry)}
 
 
 @router.post('/account-budgets')
@@ -1002,6 +1422,12 @@ def report_budget_vs_actual(entity_id: int, year_month: str,
     """M3-6: Account-level Budget vs. Actual report from posted GL lines."""
     from .recurring_budgets import budget_vs_actual
     try:
+        if len(year_month) != 7:
+            raise ValueError
+        date.fromisoformat(year_month + '-01')
+    except ValueError:
+        raise HTTPException(422, 'The month must be written as YYYY-MM, like 2026-08.')
+    try:
         return budget_vs_actual(db, entity_id, year_month)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
@@ -1011,6 +1437,7 @@ def report_budget_vs_actual(entity_id: int, year_month: str,
 def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Trial Balance with Opening, Period, and Closing Dr/Cr from posted GL lines."""
+    _report_dates(date_from, date_to)
     from .financial_statements import trial_balance_report
     try:
         return trial_balance_report(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1022,6 +1449,7 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
 def report_project_profitability(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Job-costing report: Revenue, COGS, Gross Profit, Operating Expenses, and Net Margin per project."""
+    _report_dates(date_from, date_to)
     from .financial_statements import project_profitability
     try:
         return project_profitability(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1033,6 +1461,7 @@ def report_project_profitability(entity_id: int, date_from: str | None = None, d
 def report_ap_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date, today or as of a day."""
+    _report_dates(as_of=as_of)
     try:
         return ap_ageing(db, entity_id, as_of=as_of)
     except ValueError as exc:
@@ -1043,6 +1472,7 @@ def report_ap_ageing(entity_id: int, as_of: str | None = None,
 def report_ar_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Receivable ageing across open client invoices."""
+    _report_dates(as_of=as_of)
     from .sales_receipts import ar_ageing
     try:
         return ar_ageing(db, entity_id, as_of=as_of)
@@ -1054,6 +1484,7 @@ def report_ar_ageing(entity_id: int, as_of: str | None = None,
 def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                            user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Sales by client: invoices dated in the range, less credit notes, and what is still owed on them."""
+    _report_dates(date_from, date_to)
     from .party_reports import sales_by_client
     try:
         return sales_by_client(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1067,6 +1498,7 @@ def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to
 def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Purchases by supplier: bills dated in the range, less supplier credits, and what is still owed on them."""
+    _report_dates(date_from, date_to)
     from .party_reports import purchases_by_supplier
     try:
         return purchases_by_supplier(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1080,6 +1512,7 @@ def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, d
 def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-1 outward supplies summary (B2B, B2C, Credit Notes)."""
+    _report_dates(date_from, date_to)
     from .tax_engine import gstr1_summary
     try:
         return gstr1_summary(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1091,6 +1524,7 @@ def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | No
 def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                   user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-3B output tax vs eligible ITC summary."""
+    _report_dates(date_from, date_to)
     from .tax_engine import gstr3b_summary
     try:
         return gstr3b_summary(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1102,6 +1536,7 @@ def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | N
 def report_tds_register(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Section-wise and vendor-wise TDS Payable register."""
+    _report_dates(date_from, date_to)
     from .tax_engine import tds_payable_register
     try:
         return tds_payable_register(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1115,6 +1550,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
                       year_month: str | None = Query(default=None, pattern=r'^[0-9]{4}-(0[1-9]|1[0-2])$'),
                       user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Export financial or tax reports as CSV for the accountant/CA."""
+    _report_dates(date_from, date_to, as_of)
     from .financial_statements import (balance_sheet, cash_flow_statement, profit_and_loss, project_profitability,
                                        report_to_csv, trial_balance_report)
     from .recurring_budgets import budget_vs_actual
@@ -1159,6 +1595,14 @@ def bank_brs(bank_id: int, as_of: str | None = None,
              user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Formal Bank Reconciliation Statement (Book Balance vs Statement Balance)."""
     from .bank_feed import bank_reconciliation_statement
+    if as_of:
+        # Dates are compared as text below, so a badly written one (2026-4-1) would quietly give a wrong statement.
+        try:
+            if len(as_of) != 10:
+                raise ValueError
+            date.fromisoformat(as_of)
+        except ValueError:
+            raise HTTPException(422, 'The As of date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
     try:
         return bank_reconciliation_statement(db, bank_id, as_of=as_of)
     except ValueError as exc:
@@ -1423,13 +1867,17 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
     from .expense_images import for_record
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': bill.entity_id,
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(vendor, subject, body),
+            'doc_date': bill.bill_date,   # the pay form's earliest date: a payment can't be dated before its bill
             'attachments': for_record(db, 'direct_bill', bill.id)}
+
+
+PAYMENT_PDF_KIND = {'direct_bill_payment': 'direct', 'supplier_payment': 'po', 'supplier_cash_payment': 'po_cash'}
 
 
 def _payment_access(db: Session, user: User, payment_id: int, kind: str) -> None:
     """Same project rule for the voucher and the remittance advice: you need access to the project the payment is for."""
-    if kind not in ('direct', 'po'):
-        raise HTTPException(422, 'Payment kind must be direct or po.')
+    if kind not in ('direct', 'po', 'po_cash'):
+        raise HTTPException(422, 'Payment kind must be direct, po or po_cash.')
     allowed = visible_project_ids(db, user)
     if allowed is None:
         return
@@ -1441,7 +1889,8 @@ def _payment_access(db: Session, user: User, payment_id: int, kind: str) -> None
         if any(p not in allowed for p in pids):
             raise HTTPException(403, 'You do not have access to a project on this payment.')
     else:
-        pay = db.get(FinanceSupplierPayment, payment_id) or db.get(FinanceSupplierCashPayment, payment_id)
+        # Bank and cash payments on purchase-order bills are numbered separately, so the kind says which one this is.
+        pay = db.get(FinanceSupplierCashPayment if kind == 'po_cash' else FinanceSupplierPayment, payment_id)
         if pay is None or not pay.journal_id:
             raise HTTPException(404, 'Posted supplier payment not found.')
         bill = db.get(FinanceSupplierBill, pay.bill_id)

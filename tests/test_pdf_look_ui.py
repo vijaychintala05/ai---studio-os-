@@ -140,8 +140,9 @@ console.log(JSON.stringify({invoice, bill, viewer}));
         assert 'data-dp-undo="payment" data-id="9"' in page and 'data-dp-undo="credit" data-id="9"' in page
         assert 'data-id="10"' not in page and 'data-dp-undo="tds"' not in page    # never a reversed row or a TDS row
     assert 'data-dp-undo="advance"' in got['invoice'] and got['invoice'].count('data-dp-undo=') == 4
-    assert 'data-dp-undo="advance" data-id="9"' in got['bill'] and got['bill'].count('data-dp-undo=') == 3
-    assert 'data-id="11"' not in got['bill']                    # no undo request yet for a supplier credit applied to a bill
+    assert 'data-dp-undo="advance" data-id="9"' in got['bill'] and got['bill'].count('data-dp-undo=') == 4
+    # v87: a supplier credit applied to a bill can be undone too, with its own wording.
+    assert 'data-dp-undo="supplier_credit" data-id="11"' in got['bill']
     assert 'data-dp-undo' not in got['viewer']
 
 
@@ -201,5 +202,6 @@ console.log(JSON.stringify(out));
     assert 'Reverse bill' not in got['billPaid']['actions'] and 'first reverse the payments' in got['billPaid']['actions']
     assert 'UTR-3' in got['billPaid']['body']                           # the list shows even with the PDF switch off
     assert 'no reverse button yet' not in got['billAdvance']['actions'] and 'data-dp-undo="advance"' in got['billAdvance']['body']
-    assert 'no reverse button yet' in got['billCredit']['actions'] and 'data-dp-undo' not in got['billCredit']['body']
+    # v87: an applied supplier credit now has its own Reverse button, so the old "ask an admin" note is gone.
+    assert 'no reverse button yet' not in got['billCredit']['actions'] and 'data-dp-undo="supplier_credit"' in got['billCredit']['body']
     assert 'no reverse button yet' not in got['invAdvance']['actions'] and 'data-dp-undo="advance"' in got['invAdvance']['body']
