@@ -27,8 +27,11 @@ from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLin
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
                  ApprovalTicketItem, Party, Project, add_audit)
 from . import finance_text as T
-from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, next_profile, latest_profile, purpose_is_locked
+from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, name_key, next_profile, latest_profile, purpose_is_locked
 
+NO_CHILD_TYPES = ('bank', 'credit_card')   # accounts that stay leaves (plan 5.F)
+PENDING_ITEM_STATES = ('pending', 'confirmed', 'draft')
+DISPLAY_CODE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,29}')
 STANDARDS = Path(__file__).resolve().parent / 'finance_standards'
 KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'advance': 'asset', 'inventory': 'asset',
                'grni': 'liability', 'cash': 'asset', 'input_tax': 'asset', 'output_tax': 'liability', 'asset': 'asset',
@@ -46,7 +49,8 @@ CHART_FIELDS = {
     'finance_opening_balances': {'entity_id','as_of','balances'},
     'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'description', 'is_group', 'aliases', 'why'},
     'finance_open_bank_account': {'entity_id', 'name', 'code', 'masked_identifier', 'parent_id', 'description'},
-    'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why'},
+    'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why',
+                               'name', 'display_code', 'aliases_add', 'aliases_remove'},
     'finance_text_entry': {'entity_id', 'recipe', 'slots', 'accounts', 'project_id', 'idempotency_key'},
     'finance_reverse_text_entry': {'entry_id', 'reason'},
 }
@@ -204,7 +208,7 @@ def _chart_snapshot(db: Session, entity_id: int):
         accounts[a.id] = a
         prof_active = True if p is None or p.is_active is None else bool(p.is_active)
         is_active = bool(a.active and prof_active)
-        rows[a.id] = {'id': a.id, 'code': a.code, 'name': a.name, 'kind': a.kind, 'active': is_active,
+        rows[a.id] = {'id': a.id, 'code': a.code, 'name': (p.name if p and p.name else a.name), 'kind': a.kind, 'active': is_active,
                       'postable': bool(a.posting_allowed and is_active and not (p and p.is_group)),
                       'parent': p.parent_id if p else None, 'is_group': bool(p and p.is_group),
                       'nature': p.nature if p else KIND_NATURE.get(a.kind, 'asset'),
@@ -213,7 +217,7 @@ def _chart_snapshot(db: Session, entity_id: int):
                       'child_kind': p.child_kind if p else '', 'aliases': list(p.aliases or []) if p else [],
                       'party_id': p.party_id if p else None,
                       'system_key': (p.system_key or '') if p else '', 'locked': purpose_is_locked(p.system_key) if p else False,
-                      'display_code': (p.display_code or '') if p else ''}
+                      'display_code': (p.display_code or '') if p else '', 'own_name': a.name}
     for r in rows.values():
         r['account_type'] = _infer_account_type(r, rows)
     return rows, accounts
@@ -425,8 +429,39 @@ def _month_closed(db: Session, entity_id: int, day: str) -> bool:
 
 
 def _same_name(rows: dict, name: str, exclude=None) -> dict | None:
-    want = re.sub(r'\s+', ' ', name).strip().casefold()
-    return next((r for r in rows.values() if r['name'].casefold() == want and r['id'] != exclude), None)
+    """An account whose name OR one of its other names is the same as ``name`` (case, spaces and dashes ignored)."""
+    want = name_key(name)
+    return next((r for r in rows.values() if r['id'] != exclude
+                 and (name_key(r['name']) == want or any(name_key(x) == want for x in r['aliases']))), None)
+
+
+def _pending_name_clash(db: Session, entity_id: int, name: str, ticket_id: int | None, account_id=None) -> bool:
+    """True when another waiting ticket already wants this name for a different account (trap T20)."""
+    want = name_key(name)
+    for it in db.scalars(select(ApprovalTicketItem).where(
+            ApprovalTicketItem.item_type.in_(('finance_open_account', 'finance_open_bank_account', 'finance_update_account')),
+            ApprovalTicketItem.status.in_(PENDING_ITEM_STATES))):
+        if it.ticket_id == ticket_id:
+            continue
+        data = it.after_data or {}
+        if data.get('entity_id') != entity_id or (account_id is not None and data.get('account_id') == account_id):
+            continue
+        if name_key(str(data.get('name') or '')) == want:
+            return True
+    return False
+
+
+def _sub_account_rules(db: Session, rows: dict, parent: dict, child_id: int | None = None) -> None:
+    """What may sit under ``parent`` (plan 5.F). Raises a plain-English refusal."""
+    if not parent['active']:
+        raise ValueError('Cannot add a sub-account under an inactive account')
+    if parent['locked']:
+        raise ValueError(f'"{parent["name"]}" is a system account and cannot have sub-accounts')
+    if not parent['is_group'] and parent['account_type'] in NO_CHILD_TYPES:
+        raise ValueError(f'A {ZOHO_ACCOUNT_TYPES[parent["account_type"]][2]} account cannot have sub-accounts')
+    if not parent['is_group'] and _posted_line_count(db, parent['id']) and parent['id'] != child_id:
+        raise ValueError(f'"{parent["name"]}" already has entries, so it cannot become a parent. Open a new parent account '
+                         'and move this one under it.')
 
 
 def typed_party(db, entity_id, plan, slots, recipe, ticket_id=None, rows=None):
@@ -569,6 +604,8 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             raise ValueError('Give the account a name (2 to 180 characters)')
         if _same_name(rows, name):
             raise ValueError(f'An account named "{name.strip()}" already exists; use it instead')
+        if _pending_name_clash(db, d['entity_id'], name, ticket_id):
+            raise ValueError(f'Another waiting request already opens an account named "{name.strip()}"')
         code = d.get('code')
         if code is not None and code != '':
             if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9_-]{2,30}', code.strip()):
@@ -588,8 +625,7 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
         if parent is None and not acc_type:
             raise ValueError('Choose a parent account/group or an account type')
         if parent is not None:
-            if not parent['active']:
-                raise ValueError('Cannot add a sub-account under an inactive account')
+            _sub_account_rules(db, rows, parent)
             if parent['is_group'] and parent['child_kind'] in ('bank', 'payable', 'group') and not acc_type and not is_group:
                 raise ValueError(f'New accounts cannot be opened directly inside "{parent["name"]}"')
             if acc_type and ZOHO_ACCOUNT_TYPES[acc_type][0] != parent['nature']:
@@ -667,6 +703,8 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('An account cannot be its own parent')
             if parent['nature'] != row['nature']:
                 raise ValueError(f'Parent account must have the same nature ({row["nature"]})')
+            if pid != row['parent']:
+                _sub_account_rules(db, rows, parent, row['id'])
             # Cycle check
             cur, seen = parent['parent'], {pid}
             while cur is not None and cur not in seen:
@@ -680,12 +718,38 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('Choose a supported account type')
             if ZOHO_ACCOUNT_TYPES[at][0] != row['nature']:
                 raise ValueError(f'Account type "{ZOHO_ACCOUNT_TYPES[at][2]}" does not match account nature ({row["nature"]})')
+            if at != row['account_type'] and not row['is_group'] and ZOHO_ACCOUNT_TYPES[at][1] != row['kind']:
+                raise ValueError(f'This account is kept as "{row["kind"]}" in the ledger, so it cannot become a '
+                                 f'{ZOHO_ACCOUNT_TYPES[at][2]}. Open a new account of that type instead.')
             if at != row['account_type'] and _posted_line_count(db, row['id']):
                 raise ValueError('This account already has entries, so its type cannot change: past reports would change too. '
                                  'Open a new account of the right type and move the entries instead.')
         if 'description' in d and d['description'] is not None:
             if not isinstance(d['description'], str) or len(d['description']) > 300:
                 raise ValueError('Description must be 300 characters or fewer')
+        if d.get('name') is not None:
+            nm = d['name']
+            if not isinstance(nm, str) or not 2 <= len(nm.strip()) <= 180:
+                raise ValueError('Give the account a name (2 to 180 characters)')
+            if _same_name(rows, nm, exclude=row['id']):
+                raise ValueError(f'An account named "{nm.strip()}" already exists; use it instead')
+            if _pending_name_clash(db, d['entity_id'], nm, ticket_id, account_id=row['id']):
+                raise ValueError(f'Another waiting request already uses the name "{nm.strip()}"')
+        if d.get('display_code') is not None:
+            dc = d['display_code']
+            if dc != '' and (not isinstance(dc, str) or not DISPLAY_CODE.fullmatch(dc.strip())):
+                raise ValueError('A code is 1 to 30 letters, digits, dots, dashes or underscores')
+            if dc != '' and any(r['id'] != row['id'] and dc.strip().casefold() in (r['code'].casefold(), (r['display_code'] or '').casefold())
+                                for r in rows.values()):
+                raise ValueError(f'The code "{dc.strip()}" is already used in this company')
+        for key in ('aliases_add', 'aliases_remove'):
+            vals = d.get(key)
+            if vals is not None and (not isinstance(vals, list) or len(vals) > 30 or any(not isinstance(x, str) or not 1 <= len(x.strip()) <= 60 for x in vals)):
+                raise ValueError('Other names must be up to 30 short words')
+        for extra in d.get('aliases_add') or []:
+            clash = _same_name(rows, extra, exclude=row['id'])
+            if clash:
+                raise ValueError(f'"{extra.strip()}" is already a name of the account "{clash["name"]}"')
         if 'is_active' in d and d['is_active'] is False:
             from .db import AccountingPolicy
             pol = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == d['entity_id']))
@@ -696,6 +760,10 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             balance = _posted_balance(db, row['id'])
             if balance:
                 raise ValueError(f'This account still holds {inr(abs(balance))}. Move it to another account first, then make this one inactive.')
+            from .chart_usage import where_used, blockers_text
+            blocked = [r for r in where_used(db, d['entity_id'], row['id'], rows) if r['key'] not in ('balance', 'sub_accounts', 'pending_ticket')]
+            if blocked:
+                raise ValueError(f'"{row["name"]}" cannot be made inactive yet: {blockers_text(blocked)}.')
         return
     if typ == 'finance_text_entry':
         if not {'entity_id', 'recipe', 'slots', 'accounts', 'idempotency_key'} <= set(d):
@@ -902,9 +970,20 @@ def apply(db: Session, item, actor: str) -> dict:
         new_type = str(d['account_type']).strip().lower() if d.get('account_type') else cur['account_type']
         new_desc = str(d['description']).strip()[:300] if 'description' in d and d['description'] is not None else cur['description']
         new_active = bool(d['is_active']) if 'is_active' in d else cur['active']
+        aliases = list(cur['aliases'])
+        for gone in d.get('aliases_remove') or []:
+            aliases = [x for x in aliases if name_key(x) != name_key(gone)]
+        for new in d.get('aliases_add') or []:
+            if name_key(new) not in {name_key(x) for x in aliases}:
+                aliases.append(' '.join(new.split()))
+        changes = {}
+        if d.get('name') is not None:
+            changes['name'] = ' '.join(d['name'].split())
+        if d.get('display_code') is not None:
+            changes['display_code'] = d['display_code'].strip() or None
         prof = next_profile(prev, account_id=cur['id'], ticket_id=item.ticket_id, parent_id=new_parent, is_group=cur['is_group'],
                             nature=cur['nature'], account_type=new_type, description=new_desc, is_active=new_active,
-                            child_kind=cur['child_kind'], aliases=list(cur['aliases']), party_id=cur['party_id'])
+                            child_kind=cur['child_kind'], aliases=aliases, party_id=cur['party_id'], **changes)
         db.add(prof)
         db.flush()
         add_audit(db, 'finance_update_account', 'gl_account_profile', prof.id,

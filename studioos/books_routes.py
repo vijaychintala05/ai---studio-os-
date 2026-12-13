@@ -1655,6 +1655,10 @@ class UpdateAccountIn(BaseModel):
     account_type: str | None = Field(default=None, max_length=32)
     description: str | None = Field(default=None, max_length=300)
     is_active: bool | None = None
+    name: str | None = Field(default=None, max_length=180)
+    display_code: str | None = Field(default=None, max_length=30)
+    aliases_add: list[str] | None = None
+    aliases_remove: list[str] | None = None
     why: str = Field(default='', max_length=400)
     request_key: str | None = Field(default=None, max_length=120)
 
