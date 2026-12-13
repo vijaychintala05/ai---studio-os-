@@ -398,6 +398,28 @@ def _rule_project(db: Session, rule) -> dict:
             'suggested_project_stage': project.stage or ''}
 
 
+# What a book entry is, in words a person reads. The ledger keeps the event codes; screens show these.
+ENTRY_KIND_LABELS = {
+    'SUPPLIER_PAYMENT_POSTED': 'Supplier payment', 'SUPPLIER_CASH_PAYMENT_POSTED': 'Supplier payment (cash)',
+    'DIRECT_BILL_PAYMENT_POSTED': 'Supplier bill payment', 'SUPPLIER_ADVANCE_PAID': 'Supplier advance',
+    'SUPPLIER_REFUND_POSTED': 'Refund from supplier', 'SALES_RECEIPT_POSTED': 'Client payment received',
+    'SALES_ADVANCE_POSTED': 'Client retainer received', 'SALES_CLIENT_REFUND_POSTED': 'Refund to client',
+    'INTERNAL_TRANSFER_POSTED': 'Money moved between accounts', 'MANUAL_JOURNAL_POSTED': 'Manual journal',
+    'DIRECT_EXPENSE_POSTED': 'Expense', 'STAFF_REIMBURSEMENT_POSTED': 'Staff reimbursement',
+    'TEXT_ENTRY_POSTED': 'Entry typed in Books', 'OPENING_BALANCES': 'Opening balances',
+    'JOURNAL_REVERSAL': 'Reversal',
+}
+
+
+def entry_kind_label(source_event: str | None) -> str:
+    """A book entry's kind in plain words; an unknown code reads as words, never as SHOUTING_CODE."""
+    code = str(source_event or '')
+    if code in ENTRY_KIND_LABELS:
+        return ENTRY_KIND_LABELS[code]
+    words = code.replace('_POSTED', '').replace('_', ' ').strip().lower()
+    return words.capitalize() if words else 'Book entry'
+
+
 def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     """Return uncategorised bank statement lines, match suggestions, and active rules."""
     bank = db.get(RegisteredBank, bank_id)
@@ -428,7 +450,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'journal_id': jid,
             # The day the money moved (the entry's own date), not the day it was approved.
             'posted_date': _effective_date(entry_date, posted_at) or None,
-            'memo': memo,
+            'memo': entry_kind_label(memo),
             'signed_amount_paise': signed,
         })
 

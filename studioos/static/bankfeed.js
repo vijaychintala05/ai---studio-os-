@@ -274,10 +274,10 @@ function bfBookHtml() {
   const b = state.bf.book;
   if (!b) return '<div class="loading">Loading…</div>';
   const net = Number(b.book_net_paise || 0);
-  const rows = b.movements.map(m => `<tr><td>Book entry #${Number(m.journal_id)}</td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
+  const rows = b.movements.map(m => `<tr><td>${esc(bfDay(m.date || ''))}</td><td>${esc(m.what || 'Book entry')} <span class="muted">#${Number(m.journal_id)}</span></td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
     `<td class="num">${esc(bfRs(m.amount_paise))}</td><td>${m.bank_reconciled ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td></tr>`).join('');
   return `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Balance in the books</div><div class="sense-kpi-val">${net < 0 ? '−' : ''}${esc(bfRs(net))}</div></div></div>` +
-    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Entry</th><th>Direction</th><th class="num">Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th>Direction</th><th class="num">Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : '<p class="muted">No book entries on this bank account yet.</p>');
 }
 
