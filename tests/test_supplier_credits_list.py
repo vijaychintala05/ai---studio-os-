@@ -57,7 +57,7 @@ def test_a_credit_used_against_a_bill_says_why_it_cannot_be_reversed(admin):
     save(admin, r.json())
     row = _credits(admin, vid)['DN-LIST-2']
     assert row['applied_to'] and row['unused_paise'] == 0
-    assert row['can_reverse'] is False and 'cannot be reversed' in row['blocked_reason']
+    assert row['can_reverse'] is False and 'Undo that on the bill first' in row['blocked_reason']
 
     # A credit written against a bill shows that bill's number.
     save(admin, _vendor_credit(admin, entity, vid, pid, ap, cement, 'DN-LIST-3', 100_000, bill=bill).json())

@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .number_input import whole_number
+from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .db import (AccountingEntity, SalesQuote, SalesQuoteAcceptance,
                  SalesQuoteLine)
@@ -66,21 +67,24 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             desc = str(ln.get('description') or '').strip()
             if not desc:
                 raise ValueError(f'Line {idx}: description is required.')
-            qty = whole_number(ln.get('quantity'), f'Line {idx}: quantity')
+            milli = parse_quantity(ln.get('quantity'), f'Line {idx}: quantity')
             rate = whole_number(ln.get('rate_paise'), f'Line {idx}: rate (paise)')
             bps = whole_number(ln.get('tax_rate_bps'), f'Line {idx}: tax rate (basis points)')
-            if qty <= 0 or rate <= 0:
+            if rate <= 0:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             if not (0 <= bps <= 2800):
                 raise ValueError(f'Line {idx}: tax rate must be between 0% and 28%.')
-            base_amt = qty * rate
+            base_amt = line_amount(milli, rate)
+            if base_amt <= 0:
+                raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
             tax_amt = (base_amt * bps + 5000) // 10000
             subtotal += base_amt
             tax_total += tax_amt
             lines.append({
                 'description': desc[:250],
                 'sac_hsn': str(ln.get('sac_hsn') or '').strip()[:20],
-                'quantity': qty,
+                'quantity': whole_part(milli),
+                'quantity_milli': milli,
                 'rate_paise': rate,
                 'tax_rate_bps': bps,
                 'line_total_paise': base_amt + tax_amt,

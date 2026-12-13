@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import (FinanceAdvanceAllocation, FinanceCashAdvanceAllocation, FinanceDirectBillAllocation,
                  FinanceDirectBillPayment, FinanceReversal, FinanceSupplierCashPayment, FinanceSupplierPayment,
-                 FinanceVendorCredit, GLJournal)
+                 FinanceSupplierRefund, FinanceVendorCredit, GLJournal)
+from .books_extras import live_direct_bill_allocation
 
 
 def _reversed(journal_id):
@@ -49,12 +50,18 @@ def supplier_account(db: Session, supplier_id: int, *, allowed_projects=None,
                                 FinanceDirectBillAllocation.amount_paise).where(
         FinanceDirectBillAllocation.source_kind == 'vendor_credit',
         FinanceDirectBillAllocation.source_id.in_([vc.id for vc in loose] or [-1]),
-        or_(FinanceDirectBillAllocation.journal_id.is_(None), ~_reversed(FinanceDirectBillAllocation.journal_id)))).all()
+        live_direct_bill_allocation())).all()
+    # v87: money the supplier paid back out of such a credit puts that amount back on what is owed.
+    refunds = [r for r in db.scalars(select(FinanceSupplierRefund).where(
+        FinanceSupplierRefund.source_kind == 'vendor_credit',
+        FinanceSupplierRefund.source_id.in_([vc.id for vc in loose] or [-1]),
+        FinanceSupplierRefund.journal_id.is_not(None), ~_reversed(FinanceSupplierRefund.journal_id)))]
 
     def unused_credit_on(day: str | None) -> int:
         total = sum(int(vc.total_paise) for vc in loose if not day or str(vc.note_date)[:10] <= day)
         used = sum(int(amt) for _, when, amt in applied if not day or str(when)[:10] <= day)
-        return total - used
+        refunded = sum(int(r.amount_paise) for r in refunds if not day or str(r.refund_date)[:10] <= day)
+        return total - used - refunded
 
     def balance_on(day: str | None) -> int:
         return owed_on(day) - unused_credit_on(day)
@@ -91,7 +98,7 @@ def supplier_account(db: Session, supplier_id: int, *, allowed_projects=None,
             add(_journal_day(j), 2, a.id, 'advance_applied', '', f"Advance applied to bill {po[a.bill_id]['invoice_number']}", a.amount_paise)
     for a in db.scalars(select(FinanceDirectBillAllocation).where(
             FinanceDirectBillAllocation.bill_id.in_(list(direct) or [-1]), FinanceDirectBillAllocation.source_kind != 'vendor_credit',
-            or_(FinanceDirectBillAllocation.journal_id.is_(None), ~_reversed(FinanceDirectBillAllocation.journal_id)))):
+            live_direct_bill_allocation())):
         add(str(a.allocation_date)[:10], 2, a.id, 'advance_applied', '',
             f"Advance applied to bill {direct[a.bill_id]['invoice_number']}", a.amount_paise)
     for vc in loose:
@@ -102,6 +109,11 @@ def supplier_account(db: Session, supplier_id: int, *, allowed_projects=None,
         add(str(vc.note_date)[:10], 3, vc.id, 'supplier_credit', vc.note_number,
             f"Against bill {direct[vc.bill_id]['invoice_number']}", vc.total_paise)
 
+    numbers = {vc.id: vc.note_number for vc in loose}
+    for r in refunds:
+        events.append((str(r.refund_date)[:10], 4, r.id, {'kind': 'refund', 'date': str(r.refund_date)[:10],
+                       'reference': r.reference, 'detail': f'Refund of supplier credit {numbers.get(r.source_id, "")}'.strip(),
+                       'charge_paise': int(r.amount_paise), 'credit_paise': 0}))
     events.sort(key=lambda e: (e[0], e[1], e[2]))
     rows, balance = [], opening
     for day, _, _, row in events:
