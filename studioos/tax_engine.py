@@ -347,9 +347,10 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     from .db import GLAccount, GLJournal, GLLine
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
+    from .db import FinanceReversal
     stmt = (
         select(GLAccount.code, GLAccount.name, GLAccount.kind, GLJournal.entry_date, GLJournal.posted_at, GLLine.side,
-               GLLine.amount_paise)
+               GLLine.amount_paise, GLJournal.id, GLJournal.source_event)
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted',
@@ -357,18 +358,35 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     )
     out_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     in_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
-    has_activity = False
-    for code, name, kind, edate, pat, side, amt in db.execute(stmt).all():
+    rows = []
+    for code, name, kind, edate, pat, side, amt, jid, event in db.execute(stmt).all():
         # Invoices and credit notes may post GST to an "Other Current Liability" account such as
         # "Output CGST" (the sales form offers those). Count it as outward tax like an output-tax account.
         if kind == 'liability':
             if not _names_gst(code, name):
                 continue
             kind = 'output_tax'
+        rows.append((code, name, kind, edate, pat, side, amt, jid, event))
+    # Paying GST, or setting Input GST off against Output GST, is entered as a manual journal that lowers Output GST
+    # (as Zoho's "Record GST payment"). That is a payment of tax already counted, not a sale or a purchase, so it stays
+    # out of 3.1 and 4; counted in, the month it was paid showed Output GST short by the tax paid, often below zero.
+    # Undoing such a journal stays out with it.
+    paid_ids = {jid for _, _, kind, _, _, side, _, jid, event in rows
+                if event == 'MANUAL_JOURNAL_POSTED' and kind == 'output_tax' and side == 'debit'}
+    if paid_ids:
+        paid_ids |= set(db.scalars(select(FinanceReversal.reversal_journal_id).where(
+            FinanceReversal.original_journal_id.in_(paid_ids))))
+    gst_paid = 0
+    has_activity = False
+    for code, name, kind, edate, pat, side, amt, jid, event in rows:
         day = edate or (pat.date().isoformat() if pat else '')
         if not _in_range(day, date_from, date_to):
             continue
         has_activity = True
+        if jid in paid_ids:
+            if kind == 'output_tax':
+                gst_paid += amt if side == 'debit' else -amt
+            continue
         bucket = _gst_bucket(code, name)
         if kind == 'output_tax':
             out_tax[bucket] += amt if side == 'credit' else -amt
@@ -385,6 +403,7 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
         'eligible_itc': {**in_tax, 'total_paise': in_total},
         'net_payable_paise': max(0, net_payable),
         'itc_carry_forward_paise': max(0, -net_payable),
+        'gst_paid_paise': gst_paid,
     }
 
 

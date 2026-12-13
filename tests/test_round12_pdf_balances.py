@@ -32,7 +32,7 @@ def test_credit_note_balances_are_as_of_the_note_date(admin):
     _approve(admin, write(admin, 'post', '/api/sales/credit-notes', {
         'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id, 'invoice_id': inv_id,
         'note_number': 'CN-CNB-1', 'note_date': '2026-11-12',
-        'ar_account_id': sa['ar_id'], 'income_account_id': sa['rev_id'], 'tax_account_id': sa['cgst_id'],
+        'ar_account_id': sa['ar_id'], 'income_account_id': sa['rev_id'],
         'taxable_paise': 10_000, 'tax_paise': 1_800, 'reason': 'Agreed scope discount'}))
     # The client pays the rest a week later.
     _approve(admin, write(admin, 'post', '/api/sales/receipts', {

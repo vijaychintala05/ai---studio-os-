@@ -15,7 +15,6 @@ def _draft(entity, cid, pid, number, taxable, tax, invoice_id):
     return {'entity_id': entity, 'client_id': cid, 'project_id': pid, 'note_number': number,
             'note_date': _day(0), 'ar_account_id': _acc_by_code(entity, 'TDS_RECEIVABLE').id,
             'income_account_id': _acc_by_code(entity, 'TURNKEY_REVENUE').id,
-            'tax_account_id': _acc_by_code(entity, 'OUTPUT_CGST').id,
             'taxable_paise': taxable, 'tax_paise': tax, 'reason': 'Fictional credit', 'invoice_id': invoice_id}
 
 
@@ -52,6 +51,7 @@ def test_supplier_credit_cannot_take_back_more_gst_than_the_bill_charged(admin):
         return write(admin, 'post', '/api/universal/proposals', {'kind': 'finance_vendor_credit', 'evidence': 'Fictional', 'data': {
             'entity_id': entity, 'supplier_id': vid, 'project_id': pid, 'note_number': number, 'note_date': '2026-04-12',
             'ap_account_id': ap.id, 'expense_account_id': cement.id, 'tax_account_id': _acc_by_code(entity, 'INPUT_CGST').id,
+            'sgst_account_id': _acc_by_code(entity, 'INPUT_SGST').id,
             'taxable_paise': taxable, 'tax_paise': tax, 'reason': 'Fictional return', 'bill_id': bill}})
 
     too_much = credit('VC-TAX-1', 10_000, 400_000)
