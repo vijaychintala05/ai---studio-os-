@@ -199,12 +199,22 @@ function wmMilestonesTab() {
     </section>`;
 }
 
+// An RFI or submittal still open after its due day is overdue.
+function wmRfiLate(r) {
+  return Boolean(r.due_date) && r.status === 'open' && String(r.due_date) < localTodayIso();
+}
+
+// Quantities read as people write them: 12.3, not 12.299999999999999.
+function wmQty(n) {
+  return String(Math.round(Number(n || 0) * 100) / 100);
+}
+
 function wmRfiBoqTab() {
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rRows = (state.wm.rfis || []).map(r => `
-    <tr><td><strong>${esc(r.rfi_no)}</strong> (${esc(r.kind.toUpperCase())})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || ['open', 'answered', 'approved', 'closed']) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${esc(wmDay(r.due_date))}</td></tr>`).join('');
+    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || ['open', 'answered', 'approved', 'closed']) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
-    <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${b.completed_qty} / ${b.planned_qty} ${esc(b.unit)} (${b.pct}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
+    <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${esc(wmQty(b.completed_qty))} / ${esc(wmQty(b.planned_qty))} ${esc(b.unit)} (${Number(b.pct)}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
   const forms = canWrite ? `
     <section class="panel section-gap">
       <div class="panel-head"><h2>Log RFI / Submittal</h2></div>
@@ -241,11 +251,9 @@ function wmRfiBoqTab() {
 function wmTasksLeaveTab() {
   const tRows = (state.wm.tasks || []).map(t => `
     <tr><td><strong>${esc(t.title)}</strong><div class="muted">${esc(t.project_name)}</div></td><td>${esc(t.assignee || 'Unassigned')}</td><td>${esc(t.due_date ? dayText(t.due_date) : '—')}</td><td><span class="badge">${esc(statusWords(t.status))}</span></td></tr>`).join('');
-  const canReview = ['admin', 'manager'].includes(state.user?.role);
-  const reviewCell = l => (canReview && l.status === 'pending' && (l.user_id !== state.user?.id || state.user?.role === 'admin'))
-    ? `<button type="button" class="btn btn-primary btn-sm" data-wm-leave="${Number(l.id)}:approved">Approve</button> <button type="button" class="btn btn-secondary btn-sm" data-wm-leave="${Number(l.id)}:rejected">Reject</button>` : '';
+  // Leave is asked for and decided under People, Leave, where balances, the monthly limit and the approver apply.
   const lRows = (state.wm.leave || []).map(l => `
-    <tr><td><strong>${esc(l.user_name)}</strong> (${esc(wmWord(l.kind))})</td><td>${esc(wmDay(l.from_date))}${l.to_date && l.to_date !== l.from_date ? ' → ' + esc(wmDay(l.to_date)) : ''}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(wmWord(l.status))}</span> ${reviewCell(l)}</td></tr>`).join('');
+    <tr><td><strong>${esc(l.user_name)}</strong> (${esc(wmWord(l.kind))})</td><td>${esc(wmDay(l.from_date))}${l.to_date && l.to_date !== l.from_date ? ' → ' + esc(wmDay(l.to_date)) : ''}</td><td>${esc(l.reason || '—')}</td><td><span class="badge">${esc(wmWord(l.status))}</span></td></tr>`).join('');
   const csvHref = '/api/work-mgmt/tasks/export.csv' + (state.wm.dueFilter ? `?due_within_days=${encodeURIComponent(state.wm.dueFilter)}` : '');
   return `
     <section class="panel section-gap">
@@ -262,15 +270,9 @@ function wmTasksLeaveTab() {
       </div>
     </section>
     <section class="panel section-gap">
-      <div class="panel-head"><h2>Request Leave or Holiday</h2></div>
+      <div class="panel-head"><h2>Leave</h2><button type="button" class="btn btn-primary btn-sm" data-wm-open-leave>Open People, Leave</button></div>
       <div class="panel-body">
-        <form id="wmLeaveForm" class="form-grid">
-          <div class="field"><label for="wmLvKind">Type</label><select class="form-input" id="wmLvKind" name="kind">${((state.wm.options.taxonomy || {}).leave_kinds || ['leave', 'holiday']).map(k => `<option value="${esc(k)}">${esc(wmWord(k))}</option>`).join('')}</select></div>
-          <div class="field"><label for="wmLvFrom">From</label><input class="form-input" id="wmLvFrom" name="from_date" type="date" required></div>
-          <div class="field"><label for="wmLvTo">To</label><input class="form-input" id="wmLvTo" name="to_date" type="date" required></div>
-          <div class="field"><label for="wmLvReason">Reason</label><input class="form-input" id="wmLvReason" name="reason" placeholder="Optional note"></div>
-          <div class="field"><button class="btn btn-primary" type="submit">Submit request</button></div>
-        </form>
+        <p class="muted">Ask for leave and decide on it under People, Leave, so balances, the monthly limit and the approver are checked.</p>
         ${lRows ? `<div class="w-table-wrap section-gap"><table class="w-table"><thead><tr><th>Person</th><th>Dates</th><th>Reason</th><th>Status</th></tr></thead><tbody>${lRows}</tbody></table></div>` : '<p class="muted section-gap">No leave requests yet.</p>'}
       </div>
     </section>`;
@@ -369,12 +371,8 @@ document.addEventListener('click', e => {
       .catch(err => notify(err.message, true));
     return;
   }
-  const review = e.target.closest('[data-wm-leave]');
-  if (review) {
-    const [id, status] = review.dataset.wmLeave.split(':');
-    api(`/api/work-mgmt/leave/${Number(id)}`, {method: 'PATCH', body: JSON.stringify({status})})
-      .then(() => { notify(status === 'approved' ? 'Leave approved.' : 'Leave rejected.'); wmLoadAll(); })
-      .catch(err => notify(err.message, true));
+  if (e.target.closest('[data-wm-open-leave]')) {
+    switchView('leave');
     return;
   }
 });
@@ -458,22 +456,6 @@ document.addEventListener('submit', async e => {
         }),
       });
       notify('BOQ item added.');
-      wmLoadAll();
-    } catch (err) { notify(err.message, true); }
-  } else if (e.target.id === 'wmLeaveForm') {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    try {
-      await api('/api/work-mgmt/leave', {
-        method: 'POST',
-        body: JSON.stringify({
-          kind: String(f.get('kind') || 'leave'),
-          from_date: String(f.get('from_date') || ''),
-          to_date: String(f.get('to_date') || ''),
-          reason: String(f.get('reason') || '').trim(),
-        }),
-      });
-      notify('Leave request submitted.');
       wmLoadAll();
     } catch (err) { notify(err.message, true); }
   }

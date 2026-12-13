@@ -642,6 +642,8 @@ def review_leave(leave_id: int, v: LeaveReviewIn, user: User = Depends(permit(*A
         raise HTTPException(404, 'Leave request not found.')
     if v.status not in ('approved', 'rejected'):
         raise HTTPException(422, 'Status must be approved or rejected.')
+    if r.status != 'pending':
+        raise HTTPException(409, 'This leave request has already been decided or cancelled, so there is nothing to decide.')
     if r.user_id == user.id and user.role != 'admin':
         raise HTTPException(403, 'Someone else must review your own leave request.')
     r.status = v.status

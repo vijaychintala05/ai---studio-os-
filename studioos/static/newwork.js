@@ -8,7 +8,7 @@ Object.assign(state, {nw: {today: null, time: null, plan: null, projectId: null,
 
 const nwApi = (path, body) => api(path, body ? {method: 'POST', body: JSON.stringify(body)} : undefined);
 const NW_REASON = {overdue: ['Overdue', 'critical'], due_today: ['Due today', 'warn'], ready: ['Ready to start', 'good'], snag: ['Open snag', 'warn']};
-const NW_STATUS = {draft: 'Waiting for approval', submitted: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back'};
+const NW_STATUS = {draft: 'Not submitted', submitted: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back'};
 const NW_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], overrun: ['Over budget', 'critical']};
 const nwMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const nwRs = p => p === null || p === undefined ? '—' : inr(Number(p) / 100);
@@ -86,16 +86,26 @@ function nwTimerPanel(tm) {
     `<button class="btn btn-primary" type="submit">Start timer</button></div><p class="muted">Pick one: a task, or a named activity.</p></form>`;
 }
 
+// People to pick from: active staff, and anyone already assigned a task.
+function nwPeopleNames() {
+  const names = (state.users || []).filter(u => u.active !== false).map(u => String(u.display_name || u.username || '').trim())
+    .concat((state.tasks || []).map(t => String(t.assignee || '').trim()));
+  return [...new Set(names.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+}
+
 function nwWorkloadPanel() {
   if (!['admin', 'manager', 'architect'].includes(state.user?.role)) return '';
   const r = state.nw.workload;
   const out = !r ? '' : `<div class="w-sub">Result</div>` + (r.warnings.length ? `<ul>${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p>No load or leave problem found.</p>') +
     `<p class="muted">Busiest day: ${esc(nwMins(r.peak_minutes))}.${r.overloaded_days.length ? ' Over capacity on ' + r.overloaded_days.map(x => esc(dayText(x))).join(', ') + '.' : ''}${r.person_known ? '' : ' That person was not found, so leave is not considered.'}</p>`;
   return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Check workload before assigning</div><div class="panel-sub">Warns about load and leave. It never blocks.</div></div></div><div class="panel-body">` +
-    `<form id="nwWorkloadForm" class="v-ask"><input class="form-input" name="assignee" maxlength="80" placeholder="Person" aria-label="Person" required>` +
+    `<form id="nwWorkloadForm" class="v-ask"><input class="form-input" name="assignee" maxlength="80" placeholder="Person" aria-label="Person" list="nwWorkloadPeople" autocomplete="off" required>` +
+    `<datalist id="nwWorkloadPeople">${nwPeopleNames().map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>` +
     `<input class="form-input" name="due" type="date" aria-label="Due date" required><input class="form-input" name="start" type="date" aria-label="Start date (optional)">` +
     `<input class="form-input" name="hours" inputmode="decimal" placeholder="Estimate in hours" aria-label="Estimate in hours"><button class="btn btn-secondary" type="submit">Check</button></form>${out}</div></section>`;
 }
+
+const NW_LEAVE_WORDS = {leave: 'Leave', sick: 'Sick', comp_off: 'Comp off', casual: 'Casual', earned: 'Earned', holiday: 'Holiday', other: 'Other'};
 
 function nwTimeView() {
   if (!state.nw.time) {
@@ -108,15 +118,16 @@ function nwTimeView() {
   const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(dayText(e.work_date))}</td><td data-label="On">${e.task_id ? esc(nwTaskNames([e.task_id])) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
     `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
-  const leave = (cal.leave || []).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(l.kind) : ''}</li>`).join('');
+  // The calendar holds everyone's leave; this list is your own.
+  const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}</li>`).join('');
   const hol = (cal.holidays || []).map(h => `<li>${esc(dayText(h.date))} · ${esc(h.name)}</li>`).join('');
   return head('My time', `Approved so far: ${esc(nwMins(approved))}. Limits: ${esc(nwMins(settings.time_daily_limit_minutes))} a day, ${esc(nwMins(settings.time_weekly_limit_minutes))} a week.`) +
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${nwTimerPanel(timer)}</section>` +
-    `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. Nobody approves their own time.</div></div></div>` +
+    `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. ${state.user?.role === 'admin' ? 'You can decide on your own time.' : 'Someone else decides on your own time.'}</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + shownNote + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Leave and holidays</div></div><div class="panel-body">` +
-    (leave ? `<div class="w-sub">Leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded.</p>') +
+    (leave ? `<div class="w-sub">Your leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded for you.</p>') +
     (hol ? `<div class="w-sub">Holidays</div><ul>${hol}</ul>` : '') + '</div></section>' + nwWorkloadPanel();
 }
 

@@ -171,7 +171,7 @@ function tpRenderReviewSection(d) {
       <label for="tpReviewer">Internal reviewer <span class="req-star">*</span></label>
       <select class="form-input" id="tpReviewer" data-tp-field="reviewer" required>
         <option value="">Choose reviewer…</option>
-        ${people.map(p => `<option value="${esc(p.display_name)}"${p.display_name === d.reviewer ? ' selected' : ''}>${esc(p.display_name)} (${esc(p.role)})</option>`).join('')}
+        ${people.map(p => `<option value="${esc(p.display_name)}"${p.display_name === d.reviewer ? ' selected' : ''}>${esc(p.display_name)} (${esc(TP_ROLE_LABELS[p.role] || String(p.role || '').replaceAll('_', ' '))})</option>`).join('')}
       </select>
     </div>` : ''}
     ${needClient ? `<div class="field">
@@ -185,6 +185,23 @@ function tpRenderReviewSection(d) {
     ${(needInternal || needClient) && req !== 'internal_and_client' ? `<div class="tp-hint">Submitting this task for review will require at least one attachment or link as evidence.</div>` : ''}`;
 }
 
+const TP_REVIEW_RULE_WORDS = {none: 'No review', internal: 'Internal review', client: 'Client approval', internal_and_client: 'Internal review, then client approval'};
+const TP_VISIBILITY_WORDS = {project: 'Project team', team: 'Whole team', private: 'Only me'};
+const TP_STAGE_WORDS = {internal_pending: 'Waiting for internal review', client_pending: 'Waiting for client approval',
+  changes_requested: 'Changes requested', approved: 'Approved', internal: 'Internal review', client: 'Client approval'};
+
+function tpStageWords(stage) {
+  return TP_STAGE_WORDS[stage] || String(stage || '').replaceAll('_', ' ');
+}
+
+// 135 minutes reads as "2 h 15 min"; under an hour stays in minutes.
+function tpHoursText(minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0));
+  const h = Math.floor(m / 60), rest = m % 60;
+  if (!h) return `${rest} min`;
+  return rest ? `${h} h ${rest} min` : `${h} h`;
+}
+
 function tpRenderPreview(d) {
   if (!tpState.previewOpen) return '';
   const projName = d.mode === 'personal' ? 'Personal (no project)' : ((state.projects || []).find(p => String(p.id) === String(d.project_id))?.name || 'Not selected');
@@ -196,7 +213,7 @@ function tpRenderPreview(d) {
       <div class="tp-meta-card"><small>Scope</small><strong>${esc(projName)}</strong></div>
       <div class="tp-meta-card"><small>Type</small><strong>${esc(meta.label)}</strong></div>
       <div class="tp-meta-card"><small>Assignee</small><strong>${esc(d.assignee || 'Unassigned')}${d.collaborators.length ? ' +' + d.collaborators.length : ''}</strong></div>
-      <div class="tp-meta-card"><small>Dates</small><strong>${esc(d.start_date || '—')} → ${esc(d.due_date || '—')}</strong></div>
+      <div class="tp-meta-card"><small>Dates</small><strong>${esc(d.start_date ? dayText(d.start_date) : '—')} → ${esc(d.due_date ? dayText(d.due_date) : '—')}</strong></div>
       <div class="tp-meta-card"><small>Priority · Status</small><strong>${esc(d.priority)} · ${esc(statusWords(d.status))}</strong></div>
     </div>
   </div>`;
@@ -614,7 +631,7 @@ async function openTaskDetailDrawer(taskId) {
     const reviewLabels = {submitted: 'Submitted for review', request_changes: 'Changes requested', approve: 'Review approved'};
     const revRows = (t.review_history || []).slice().reverse().map(r => `<div class="tp-comment">
       <strong>${esc(reviewLabels[r.action] || r.action)}</strong>
-      <small class="muted">${esc((r.stage || '').replaceAll('_', ' '))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
+      <small class="muted">${esc(tpStageWords(r.stage))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
     const canSubmitReview = !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review';   // nothing to review on finished or cancelled work
@@ -666,9 +683,9 @@ async function openTaskDetailDrawer(taskId) {
         <div class="tp-prop-row"><span class="tp-prop-k">Assignee</span><strong class="tp-prop-v">${esc(t.assignee || 'Unassigned')}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Schedule</span><strong class="tp-prop-v">${esc(dateRange)}</strong></div>
         <div class="tp-prop-row"><span class="tp-prop-k">Progress</span><strong class="tp-prop-v">${Number(t.progress || 0)}%</strong></div>
-        <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(t.review_requirement === 'none' ? 'No review' : (t.review_requirement || 'No review').replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
-        <div class="tp-prop-row"><span class="tp-prop-k">Visibility</span><strong class="tp-prop-v">${esc(t.visibility || 'project')}</strong></div>
-        <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${Number(t.time_spent_minutes || 0)} min${t.estimated_minutes ? ' / ' + Number(t.estimated_minutes) + ' est' : ''}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Review rule</span><strong class="tp-prop-v">${esc(TP_REVIEW_RULE_WORDS[t.review_requirement || 'none'] || String(t.review_requirement).replaceAll('_', ' '))}${t.reviewer ? ' · ' + esc(t.reviewer) : ''}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Visibility</span><strong class="tp-prop-v">${esc(TP_VISIBILITY_WORDS[t.visibility || 'project'] || t.visibility)}</strong></div>
+        <div class="tp-prop-row"><span class="tp-prop-k">Time logged</span><strong class="tp-prop-v">${esc(tpHoursText(t.time_spent_minutes))}${t.estimated_minutes ? ' of ' + esc(tpHoursText(t.estimated_minutes)) + ' estimated' : ''}</strong></div>
       </div>
 
       ${revRows ? `<div class="tp-section"><div class="tp-section-title">Review history</div>
@@ -676,7 +693,7 @@ async function openTaskDetailDrawer(taskId) {
       ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
       ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
       ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
-      ${(!t.is_personal && canEdit) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
+      ${(!t.is_personal && canEdit && !(t.is_closed ?? ['done', 'closed', 'cancelled'].includes(t.status))) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
         <div class="row-actions">
           <button type="button" class="tp-act-btn" data-tp-log-time="30" data-id="${Number(t.id)}">+30 min</button>
           <button type="button" class="tp-act-btn" data-tp-log-time="60" data-id="${Number(t.id)}">+1 hr</button>
@@ -704,7 +721,7 @@ async function openTaskDetailDrawer(taskId) {
         </div>
       </div>` : ''}
       ${canDecideReview ? submissionEvidence((t.review_history || []).findLast(entry => entry.action === 'submitted')) : ''}
-      ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(t.review_stage || 'pending')})</div>
+      ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(tpStageWords(t.review_stage || 'internal_pending'))})</div>
         <div class="row-actions">
           <button type="button" class="btn btn-primary btn-sm" data-tp-action="review-approve" data-id="${Number(t.id)}">Approve review</button>
           <button type="button" class="btn btn-secondary btn-sm" data-tp-action="review-changes" data-id="${Number(t.id)}">Request changes</button>
@@ -1650,7 +1667,8 @@ document.addEventListener('click', async e => {
     timeBtn.disabled = true;
     try {
       const res = await api(`/api/tasks/${id}`, {method: 'PATCH', body: JSON.stringify({add_time_minutes: mins, direct_save: true})});
-      notify(res.direct_saved ? `Logged ${mins} min.` : `Logged ${mins} min (change request #${res.ticket_id}). Approve to save.`);
+      notify(res.direct_saved ? `Added ${tpHoursText(mins)} to My time for today as a draft. Submit it there for approval.`
+        : `${tpHoursText(mins)} will be added to My time as a draft once change request #${res.ticket_id} is approved.`);
       await refresh();
     } catch (err) {
       notify(err.message || 'Could not log time.', true);
