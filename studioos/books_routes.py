@@ -49,11 +49,11 @@ def bank_balance_rows(db):
     net = case((GLJournal.id.is_(None), 0), (GLLine.side == 'debit', GLLine.amount_paise),
                else_=-GLLine.amount_paise)
     query = (select(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier,
-                    func.coalesce(func.sum(net), 0).label('balance_paise'))
+                    func.coalesce(func.sum(net), 0).label('balance_paise'), bank.gl_account_id)
              .select_from(bank).outerjoin(GLLine, GLLine.account_id == bank.gl_account_id)
              .outerjoin(GLJournal, and_(GLJournal.id == GLLine.journal_id, GLJournal.entity_id == bank.entity_id,
                                         GLJournal.status == 'posted'))
-             .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier)
+             .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier, bank.gl_account_id)
              .order_by(bank.entity_id, bank.id))
     return db.execute(query)
 
@@ -280,8 +280,10 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
             'cost_to_date_paise': totals.get(project.id, {}).get('actual_paise', 0),
         })
     banks = defaultdict(list)
-    for entity_id, bank_id, name, masked, balance in bank_balance_rows(db):
-        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance)})
+    for entity_id, bank_id, name, masked, balance, gl_account_id in bank_balance_rows(db):
+        # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
+        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
+                                 'gl_account_id': gl_account_id})
     from .sales_receipts import open_invoice_balances
     receivable = defaultdict(lambda: [0, 0])
     for inv, owed in open_invoice_balances(db):

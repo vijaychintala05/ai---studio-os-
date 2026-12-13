@@ -223,7 +223,8 @@ function bfFeedLinesHtml() {
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
       (state.bf.ruleFor === line.id ? bfRuleFormHtml(line)
         : `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
-          (Number(line.signed_amount_paise) < 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>` : '') +
+          (Number(line.signed_amount_paise) < 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>`
+            : `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-receipt" data-line="${Number(line.id)}">+ Record client payment</button>`) +
           `</div>`) +
       `</div></li>`;
   }).join('');
@@ -383,6 +384,21 @@ document.addEventListener('click', e => {
         reference: String(line.statement_reference || '').slice(0, 80),
         note: String(line.statement_reference || '').slice(0, 300),
         expense_account_id: line.rule_suggestion?.suggested_account_id ? String(line.rule_suggestion.suggested_account_id) : '',
+      });
+    }
+    return;
+  }
+  if (action === 'record-receipt') {
+    // Money in: record it as a client payment on Receipts, with this deposit's details and this bank filled in.
+    const line = (state.bf.feed?.uncategorised || []).find(l => Number(l.id) === Number(t.dataset.line));
+    const bank = bfBanks().find(b => Number(b.id) === Number(state.bf.bankId));
+    if (line && typeof salesStartReceiptFromBank === 'function') {
+      salesStartReceiptFromBank({
+        companyId: state.bf.entityId,
+        depositAccountId: bank?.gl_account_id ?? null,
+        date: line.booking_date || '',
+        amount: (Math.abs(Number(line.signed_amount_paise || 0)) / 100).toFixed(2),
+        reference: String(line.statement_reference || '').slice(0, 120),
       });
     }
     return;

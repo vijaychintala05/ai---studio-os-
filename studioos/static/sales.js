@@ -390,8 +390,8 @@ function salesForm(book) {
     salesOption('', 'Choose a client', selected) + salesOptions(options.clients, selected), true, locked);
   const project = (selected, locked = false) => salesSelect('project_id', 'Project',
     salesOption('', 'No project', selected) + salesOptions(options.projects.filter(row => row.company_id), selected) + bkWaitingProjects(options.projects), false, locked);
-  const deposit = () => salesSelect('deposit_account_id', 'Received into',
-    salesOption('', 'Choose a bank or cash account', null) + salesOptions(company.deposit_accounts));
+  const deposit = (selected = null) => salesSelect('deposit_account_id', 'Received into',
+    salesOption('', 'Choose a bank or cash account', selected) + salesOptions(company.deposit_accounts, selected));
   const invoicePicker = (rows, selected = null) => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', selected) +
     rows.filter(row => row.owed_paise > 0).map(row =>
       salesOption(row.id, `${row.invoice_number} · ${salesMoney(row.owed_paise)} due`, selected)).join(''));
@@ -437,10 +437,12 @@ function salesForm(book) {
     const unpaidRows = (statement?.invoices || []).filter(row => row.owed_paise > 0);
     // Opened from an invoice's Record payment button: that invoice is chosen and its balance filled in, as in Zoho.
     const chosen = unpaidRows.find(row => row.id === book.form.invoiceId);
+    // Opened from a bank deposit on the bank feed: its amount, date, reference and bank are filled in.
+    const pre = book.form.prefill || {};
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
-      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : '') + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
-      deposit() + salesInput('date', 'Payment date', today, 'date') +
-      salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
+      salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
+      deposit(pre.depositAccountId ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date') +
+      salesInput('reference', 'Payment reference', pre.reference || '', 'text', ' required maxlength="120"');
   } else if (type === 'advance') {
     fields = client() + project() + deposit() + salesAmount('amount', 'Amount received (₹)') +
       salesInput('date', 'Payment date', today, 'date') + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
@@ -785,6 +787,22 @@ function salesToggleBillable(form, book, checkbox) {
 }
 
 const salesPreviousRender = render;
+// Record a client payment from a bank deposit (the bank feed's "+ Record client payment"), like Zoho's bank feed: open
+// the payment form on Receipts for that company with the deposit's date, amount, reference and bank filled in.
+function salesStartReceiptFromBank(prefill) {
+  const book = salesBook();
+  if (prefill.companyId && book.companyId !== prefill.companyId) {
+    book.companyId = prefill.companyId;
+    book.clientId = null;                       // a client chosen before may belong to another company
+    book.statement = null;
+  }
+  switchView('receipts');
+  book.form = {type: 'receipt', id: null, invoiceId: null, key: formRequestKey(),   // the switch clears forms
+    prefill: {depositAccountId: prefill.depositAccountId ?? null, date: prefill.date || '',
+      amount: prefill.amount || '', reference: prefill.reference || ''}};
+  render();
+}
+
 render = function () {
   const label = SALES_VIEWS[state.view];
   if (!label || state.mustSetup2fa) return salesPreviousRender();
