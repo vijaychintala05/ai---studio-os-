@@ -26,7 +26,7 @@ def test_sales_by_client_counts_invoices_in_the_range_less_credit_notes(admin):
     save(admin, propose(admin, 'sales_credit_note', {
         'entity_id': entity, 'client_id': cid, 'project_id': pid, 'note_number': 'SBC-CN', 'note_date': _day(-3),
         'ar_account_id': _acc_by_code(entity, 'TDS_RECEIVABLE').id, 'invoice_id': _invoice_id('SBC-A'),
-        'income_account_id': _acc_by_code(entity, 'TURNKEY_REVENUE').id, 'tax_account_id': _acc_by_code(entity, 'OUTPUT_CGST').id,
+        'income_account_id': _acc_by_code(entity, 'TURNKEY_REVENUE').id,
         'taxable_paise': 100_000, 'tax_paise': 18_000, 'reason': 'Fictional discount'}))
 
     r = admin.get(f'/api/books/reports/sales-by-client?entity_id={entity}&date_from={_day(-10)}&date_to={_day(0)}')

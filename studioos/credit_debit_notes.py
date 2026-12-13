@@ -103,6 +103,38 @@ def invoice_gst_accounts(db: Session, inv: SalesInvoice) -> tuple[int | None, in
     return None, None, None
 
 
+def check_gst_heads(db: Session, doc: str, cgst: int, sgst: int, igst: int, tax_acc_id: int | None,
+                    sgst_acc_id: int | None, known: tuple[int | None, int | None, int | None] = (None, None, None)) -> None:
+    """A credit against an invoice or bill takes its GST back off the same kind of GST the document charged: IGST
+    for an inter-state one, CGST and SGST for one within the state. Taken off the wrong kind, GSTR-1 and GSTR-3B
+    showed the credit lowering CGST on an invoice that only charged IGST (or the other way round)."""
+    from .tax_engine import _gst_bucket, _names_gst
+
+    def head(acc_id):
+        acc = db.get(GLAccount, acc_id) if acc_id else None
+        return (_gst_bucket(acc.code, acc.name) if acc and _names_gst(acc.code, acc.name) else None), acc
+    known_cgst, known_sgst, known_igst = known
+    if igst and not (cgst or sgst):
+        kind, _ = head(tax_acc_id)
+        if sgst_acc_id or kind in ('cgst_paise', 'sgst_paise') or (known_igst and tax_acc_id != known_igst):
+            used = db.get(GLAccount, known_igst).name if known_igst else 'an IGST account'
+            raise ValueError(f'{doc} charged IGST, so this credit takes its GST off {used}, with no SGST split. '
+                             + ('Leave the GST accounts empty to use the one it charged.' if known_igst else
+                                'Choose an IGST account and leave the SGST account empty.'))
+    elif (cgst or sgst) and not igst:
+        if known_cgst and known_sgst:
+            ok = (tax_acc_id, sgst_acc_id) == (known_cgst, known_sgst)
+        else:
+            ok = sgst_acc_id is not None and all(
+                head(acc_id)[0] in (None, want) for acc_id, want in ((tax_acc_id, 'cgst_paise'), (sgst_acc_id, 'sgst_paise')))
+        if not ok:
+            used = (f'{db.get(GLAccount, known_cgst).name} and {db.get(GLAccount, known_sgst).name}'
+                    if known_cgst and known_sgst else 'a CGST account and an SGST account')
+            raise ValueError(f'{doc} charged CGST and SGST, so this credit takes its GST off {used}, split half and half. '
+                             + ('Leave the GST accounts empty to use the ones it charged.' if known_cgst and known_sgst else
+                                'Choose the CGST account, then the SGST account.'))
+
+
 def tax_parts(note) -> list[tuple[int, int]]:
     """(account, amount) for each GST line of a credit note or supplier credit: one line, or CGST and SGST halves."""
     tax = int(note['tax_paise'] if isinstance(note, dict) else note.tax_paise)
@@ -172,6 +204,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if tax > left:
                 raise ValueError(f'The GST on this credit (₹{tax / 100:,.2f}) is more than the GST left on bill '
                                  f'{bill.invoice_number} (₹{left / 100:,.2f}).')
+            if tax > 0:
+                check_gst_heads(db, f'Bill {bill.invoice_number}', bill.cgst_paise, bill.sgst_paise, bill.igst_paise,
+                                tax_acc_id, sgst_acc_id)
             bill_id = bill.id
         return {
             'entity_id': ent_id, 'supplier_id': sup.id, 'bill_id': bill_id, 'project_id': proj_id,
@@ -273,6 +308,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if tax > left:
                 raise ValueError(f'The GST on this credit note (₹{tax / 100:,.2f}) is more than the GST left on invoice '
                                  f'{inv.invoice_number} (₹{left / 100:,.2f}).')
+            if tax > 0:
+                check_gst_heads(db, f'Invoice {inv.invoice_number}', inv.cgst_paise, inv.sgst_paise, inv.igst_paise,
+                                tax_acc_id, sgst_acc_id, invoice_gst_accounts(db, inv))
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 3:
             raise ValueError('Reason is required.')

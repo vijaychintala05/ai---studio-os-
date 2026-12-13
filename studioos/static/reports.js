@@ -357,7 +357,8 @@ function rpBodyHtml() {
       `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Total</th></tr></thead><tbody>` +
       [['Output GST (3.1)', o], ['Eligible ITC (4)', i]].map(([label, x]) =>
         `<tr><td>${esc(label)}</td><td class="num">${esc(bkRs(x.cgst_paise || 0))}</td><td class="num">${esc(bkRs(x.sgst_paise || 0))}</td><td class="num">${esc(bkRs(x.igst_paise || 0))}</td><td class="num">${esc(bkRs(x.total_paise || 0))}</td></tr>`).join('') +
-      `</tbody></table></div>`;
+      `</tbody></table></div>` +
+      (d.gst_paid_paise ? `<p class="muted">GST paid or set off by journal in these dates: ${esc(bkRs(d.gst_paid_paise))}. It is a payment of tax already counted, so it is not in the figures above.</p>` : '');
   }
   if (state.rp.tab === 'tds') {
     const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td><span class="code-mono">${esc(x.pan || 'Missing')}</span></td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');
