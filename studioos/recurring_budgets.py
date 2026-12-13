@@ -41,10 +41,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         cadence = str(d.get('cadence') or 'monthly').strip().lower()
         if cadence not in CADENCES:
             raise ValueError('Cadence must be monthly, quarterly, or yearly.')
-        nrd = str(d.get('next_run_date') or '').strip()
-        if len(nrd) != 10:
-            raise ValueError('Next run date must be YYYY-MM-DD.')
-        date.fromisoformat(nrd)
+        from .sales_invoices import iso_day
+        nrd = iso_day(d.get('next_run_date'), 'Next run date')
         payload = d.get('payload_json')
         if not isinstance(payload, dict) or not payload:
             raise ValueError('Add the details to repeat on this template.')
