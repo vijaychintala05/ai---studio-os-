@@ -1985,6 +1985,41 @@ class FinanceAccountBudgetClear(Base):
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class FinanceChartSettings(Base):
+    """v91: how account codes are made for a company. Append-only: the newest row is the current rule."""
+    __tablename__ = 'finance_chart_settings'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    auto_codes: Mapped[bool] = mapped_column(Boolean, default=True)
+    require_code: Mapped[bool] = mapped_column(Boolean, default=False)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class FinanceDefaultAccount(Base):
+    """v91: the account a company uses for a purpose (see chart_rules.ACCOUNT_PURPOSES). Append-only; the newest row
+    for (company, purpose) wins and only applies to postings made after it was approved."""
+    __tablename__ = 'finance_default_accounts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    purpose: Mapped[str] = mapped_column(String(60), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class FinanceEntryMove(Base):
+    """v91: one posted line that was moved to another account by a correcting journal. Append-only and unique on the
+    original line, so a line can be moved only once; the history of both journals stays untouched."""
+    __tablename__ = 'finance_entry_moves'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    original_line_id: Mapped[int] = mapped_column(ForeignKey('gl_lines.id'), unique=True)
+    from_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), index=True)
+    to_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), index=True)
+    correcting_journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), index=True)
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 # v0.9.14: chart of accounts in groups, approved posting recipes and text entries.
 # Engine tables, created once: a new account, group or recipe is an approved ROW.
 class GLAccountProfile(Base):
@@ -2003,6 +2038,12 @@ class GLAccountProfile(Base):
     aliases: Mapped[list] = mapped_column(JSON_TYPE, default=list)
     party_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True)
     standard_key: Mapped[str] = mapped_column(String(60), default='')
+    # v91: a name and display code that replace the account's own for people (the account row is never edited),
+    # the purpose that makes it a system account, and the kind new postings use if its type was set by ticket.
+    name: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    display_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    system_key: Mapped[str] = mapped_column(String(60), default='')
+    gl_kind: Mapped[str | None] = mapped_column(String(24), nullable=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -2077,7 +2118,7 @@ def _protect_posted_journals(session, _context, _instances):
             obj in session.deleted or session.is_modified(obj, include_collections=False)
         ):
             raise PermissionError('Work history is immutable')
-        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount)):
+        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove)):
             raise PermissionError('Posted journal history is immutable; use an approved reversing journal')
         if isinstance(obj, (FinanceExpense, FinanceExpenseCategory, FinanceStaffAccount, FinanceStaffReimbursement, FinanceProjectCompany, FinanceDirectBillLine, FinanceDirectBillAllocation)):
             raise PermissionError('Posted expense history is immutable; use an approved reversing journal')
@@ -2140,6 +2181,7 @@ _TRACKED = frozenset({
     'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_client_refunds', 'finance_supplier_refunds',
     'sales_credit_note_allocations', 'finance_allocation_undos',
     'sales_invoice_write_offs', 'finance_account_budget_clears',
+    'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves',
     'field_rules',
     'custom_field_values',
     'record_attachments',

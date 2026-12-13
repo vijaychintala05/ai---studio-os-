@@ -80,7 +80,7 @@ def test_type_change_and_inactive_refused_once_an_account_has_entries(admin):
     from .test_v0914_chart_of_accounts import chat, approve, CEMENT
     pid, entity = books(admin)
     reply = chat(admin, CEMENT)
-    r = approve(admin, reply, confirmed=[i['id'] for i in reply['preview']['items']])
+    r = approve(admin, reply)
     assert r.status_code == 200, r.text
     cement = account(entity, 'Cement')
     with SessionLocal() as db:
@@ -95,7 +95,10 @@ def test_type_change_and_inactive_refused_once_an_account_has_entries(admin):
     assert bad.status_code == 422 and 'still holds' in bad.text
     # an unused account may still change type and go inactive
     with SessionLocal() as db:
-        free = db.scalar(select(GLAccount).where(GLAccount.entity_id == entity, GLAccount.kind == 'expense', GLAccount.id != cement.id,
-                                                  GLAccount.posting_allowed.is_(True)))
+        from studioos.db import AccountingPolicy, GLLine
+        control = {x for p in db.scalars(select(AccountingPolicy)) for x in (p.expense_account_id, p.payable_account_id)}
+        used = set(db.scalars(select(GLLine.account_id)))
+        free = db.scalar(select(GLAccount).where(GLAccount.entity_id == entity, GLAccount.kind == 'expense', GLAccount.posting_allowed.is_(True),
+                                                  GLAccount.id.not_in(control | used)))
     ok = write(admin, 'post', '/api/books/accounts/update', {'entity_id': entity, 'account_id': free.id, 'is_active': False, 'why': 'Unused'})
     assert ok.status_code == 200, ok.text

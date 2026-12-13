@@ -93,7 +93,7 @@ def name_key(name: str) -> str:
 
 # Every column a profile row carries except its identity and time stamp. next_profile copies all of these.
 PROFILE_COPY_FIELDS = ('parent_id', 'is_group', 'nature', 'account_type', 'description', 'is_active',
-                       'child_kind', 'aliases', 'party_id', 'standard_key')
+                       'child_kind', 'aliases', 'party_id', 'standard_key', 'name', 'display_code', 'system_key', 'gl_kind')
 
 
 def latest_profile(db: Session, account_id: int) -> GLAccountProfile | None:

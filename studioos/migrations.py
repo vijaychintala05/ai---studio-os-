@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 90
+LATEST_VERSION = 91
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -67,6 +67,10 @@ ZOHO_BOOKKEEPING_COLUMNS = {
         'account_type': "VARCHAR(32) NOT NULL DEFAULT ''",
         'description': "VARCHAR(300) NOT NULL DEFAULT ''",
         'is_active': 'BOOLEAN NOT NULL DEFAULT TRUE',
+        'name': 'VARCHAR(180)',
+        'display_code': 'VARCHAR(30)',
+        'system_key': "VARCHAR(60) NOT NULL DEFAULT ''",
+        'gl_kind': 'VARCHAR(24)',
     },
     'finance_direct_bills': {
         'taxable_paise': 'BIGINT',
@@ -586,6 +590,13 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 90, 'Bank rules can suggest a project', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=90)"))
+        # v91: chart of accounts. Four nullable or defaulted profile columns; the three new tables (code settings, default
+        # accounts, moved entries) come from create_all above. Additive only: no row is changed or removed.
+        for column, spec in ZOHO_BOOKKEEPING_COLUMNS['gl_account_profiles'].items():
+            add_column('gl_account_profiles', column, spec)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 91, 'Chart of accounts: names and codes, system accounts, default accounts, moved entries', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=91)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 
