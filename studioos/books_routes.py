@@ -945,6 +945,7 @@ class BankRuleIn(BaseModel):
     direction: str = Field(default='any', max_length=10)
     suggested_account_id: int
     suggested_party_id: int | None = None
+    suggested_project_id: int | None = None
     note: str = Field(default='', max_length=300)
     request_key: str | None = Field(default=None, max_length=120)
 

@@ -1583,6 +1583,7 @@ class FinanceBankRule(Base):
     direction: Mapped[str] = mapped_column(String(10), CheckConstraint("direction IN ('outflow','inflow','any')", name='ck_bank_rule_direction'))
     suggested_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     suggested_party_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True)
+    suggested_project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True, index=True)
     note: Mapped[str] = mapped_column(String(300), default='')
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
