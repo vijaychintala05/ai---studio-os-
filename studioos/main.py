@@ -3396,7 +3396,7 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
     for item in card['items']:
-        if item['item_type'] in coa.NEW_ITEM_TYPES:
+        if item['item_type'] in coa.CHART_TYPES:
             item['ticket_id']=ticket.id
             from . import chart_card
             chart_card.fill(db,item)   # v0.9.14: drawn from the approved recipe and chart
@@ -4203,7 +4203,7 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
                 N.check_actor(db,user,v.after.get('type_key'),v.after.get('project_id'))
                 W.validate_import(db,v.after)
             except ValueError as ex:raise HTTPException(422,str(ex))
-    if item.item_type in coa.NEW_ITEM_TYPES:
+    if item.item_type in coa.CHART_TYPES:
         from . import chart_card
         try:chart_card.edit(db,user,ticket,item,v.after,v.note)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))

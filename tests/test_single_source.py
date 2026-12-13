@@ -279,3 +279,33 @@ def test_client_deliverable_kinds_agree_everywhere():
     assert set(document_categories.DELIVERABLE_KIND_MAP.values()) <= set(options)
     assert set(document_categories.DELIVERABLE_KIND_MAP) <= set(document_categories.FILE_CATEGORIES)
     assert {k for k in options if k in document_categories.FILE_CATEGORIES} == set(document_categories.DELIVERABLE_KIND_MAP)
+
+
+def test_chart_of_accounts_lists_are_defined_once():
+    """Plan step 1: chart ticket types and fields live in chart_of_accounts.py; account types, purposes and
+    where-used reasons live in chart_rules.py; chart roles live in roles.py. Everyone else imports them."""
+    from studioos import chart_of_accounts, chart_rules, tickets
+    assert tickets.CHART_TYPES is chart_of_accounts.CHART_TYPES
+    assert chart_of_accounts.ZOHO_ACCOUNT_TYPES is chart_rules.ACCOUNT_TYPES
+    for typ in chart_of_accounts.CHART_TYPES:
+        assert tickets.ALLOWED_FIELDS[typ] == chart_of_accounts.CHART_FIELDS[typ]
+        assert typ in tickets.FINANCE_TYPES
+    assert set(chart_of_accounts.CHART_FIELDS) == set(chart_of_accounts.CHART_TYPES)
+    assert roles.CHART_EDIT_ROLES and set(roles.CHART_EDIT_ROLES) <= set(roles.ALL_ROLES)
+    names = ('CHART_TYPES', 'CHART_FIELDS', 'ACCOUNT_TYPES', 'ZOHO_ACCOUNT_TYPES', 'ACCOUNT_PURPOSES', 'WHERE_USED')
+    homes = {'chart_of_accounts.py', 'chart_rules.py'}
+    for path in MODULES:
+        if path.name in homes:
+            continue
+        for name in names:
+            assert not re.search(rf'^{name}\s*=', code_of(path), re.M), f'{path.name} defines {name} again'
+    for key, (label, natures, types, locked) in chart_rules.ACCOUNT_PURPOSES.items():
+        assert label and natures and types and isinstance(locked, bool)
+        for t in types:
+            assert t in chart_rules.ACCOUNT_TYPES and chart_rules.ACCOUNT_TYPES[t][0] in natures, key
+
+
+def test_account_names_compare_the_same_everywhere():
+    from studioos.chart_rules import name_key
+    assert name_key('  Site   Tea ') == name_key('site tea') == name_key('Site-Tea')
+    assert name_key('Rent') != name_key('Rent Paid')

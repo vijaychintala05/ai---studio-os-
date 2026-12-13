@@ -30,6 +30,7 @@ from .operating_totals import company_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
+from .roles import CHART_EDIT_ROLES
 from .security import FINANCE_WRITE, current_user, permit
 
 router = APIRouter(prefix='/api/books', tags=['Books'])
@@ -1659,7 +1660,7 @@ class UpdateAccountIn(BaseModel):
 
 
 @router.post('/accounts')
-def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
     """Draft a new Zoho-style account, sub-account, group, bank account, or credit card."""
     from .main import _manual_draft
     try:
@@ -1684,7 +1685,7 @@ def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*FINANCE_WR
 
 
 @router.post('/accounts/update')
-def update_account_draft(v: UpdateAccountIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def update_account_draft(v: UpdateAccountIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
     """Draft an account update (reparent, change account type, edit description, or archive)."""
     from .main import _manual_draft
     payload = v.model_dump(exclude={'request_key'}, exclude_unset=True)

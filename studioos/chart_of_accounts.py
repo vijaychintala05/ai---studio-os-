@@ -27,7 +27,7 @@ from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLin
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
                  ApprovalTicketItem, Party, Project, add_audit)
 from . import finance_text as T
-from .chart_rules import next_profile, latest_profile
+from .chart_rules import ACCOUNT_TYPES, next_profile, latest_profile
 
 STANDARDS = Path(__file__).resolve().parent / 'finance_standards'
 KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'advance': 'asset', 'inventory': 'asset',
@@ -35,32 +35,12 @@ KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'a
                'liability': 'liability', 'equity': 'equity', 'income': 'income', 'creditor': 'liability', 'debtor': 'asset',
                'credit_card': 'liability'}
 
-# Zoho Books account types: key -> (nature, default_gl_kind, human_label, default_group_code)
-ZOHO_ACCOUNT_TYPES = {
-    'cash': ('asset', 'cash', 'Cash', 'CURRENT_ASSETS'),
-    'bank': ('asset', 'bank', 'Bank', 'BANK_ACCOUNTS'),
-    'accounts_receivable': ('asset', 'debtor', 'Accounts Receivable', 'SUNDRY_DEBTORS'),
-    'other_current_asset': ('asset', 'asset', 'Other Current Asset', 'CURRENT_ASSETS'),
-    'stock': ('asset', 'inventory', 'Stock / Inventory', 'CURRENT_ASSETS'),
-    'fixed_asset': ('asset', 'asset', 'Fixed Asset', 'FIXED_ASSETS'),
-    'input_tax': ('asset', 'input_tax', 'Input Tax (GST)', 'INPUT_TAX'),
-    'accounts_payable': ('liability', 'creditor', 'Accounts Payable', 'SUNDRY_CREDITORS'),
-    'credit_card': ('liability', 'credit_card', 'Credit Card', 'CURRENT_LIABILITIES'),
-    'other_current_liability': ('liability', 'liability', 'Other Current Liability', 'CURRENT_LIABILITIES'),
-    'long_term_liability': ('liability', 'liability', 'Long Term Liability', 'LIABILITIES'),
-    'output_tax': ('liability', 'output_tax', 'Output Tax (GST)', 'DUTIES_TAXES'),
-    'equity': ('equity', 'equity', 'Equity', 'EQUITY'),
-    'income': ('income', 'income', 'Income', 'DIRECT_INCOME'),
-    'other_income': ('income', 'income', 'Other Income', 'INCOME'),
-    'cost_of_goods_sold': ('expense', 'expense', 'Cost of Goods Sold', 'DIRECT_COSTS'),
-    'expense': ('expense', 'expense', 'Expense', 'INDIRECT_EXPENSES'),
-    'other_expense': ('expense', 'expense', 'Other Expense', 'INDIRECT_EXPENSES'),
-}
+ZOHO_ACCOUNT_TYPES = ACCOUNT_TYPES   # the one list lives in chart_rules.py
 
-NEW_ITEM_TYPES = ('finance_account_alias', 'finance_install_chart', 'finance_open_account',
+CHART_TYPES = ('finance_account_alias', 'finance_install_chart', 'finance_open_account',
                   'finance_open_bank_account', 'finance_update_account',
                   'finance_text_entry', 'finance_reverse_text_entry', 'finance_opening_balances')
-ALLOWED_FIELDS = {
+CHART_FIELDS = {
     'finance_account_alias': {'entity_id','account_id','alias','why'},
     'finance_install_chart': {'entity_id', 'standard'},
     'finance_opening_balances': {'entity_id','as_of','balances'},
@@ -540,7 +520,7 @@ def opening_plan(db: Session, d: dict) -> list[dict]:
 
 
 def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor=None) -> None:
-    if not isinstance(d, dict) or set(d) - ALLOWED_FIELDS[typ]:
+    if not isinstance(d, dict) or set(d) - CHART_FIELDS[typ]:
         raise ValueError('Unrecognised details for this entry')
     if typ == 'finance_account_alias':
         if set(d)!={'entity_id','account_id','alias','why'}:raise ValueError('Account wording needs a company, account, wording and reason')

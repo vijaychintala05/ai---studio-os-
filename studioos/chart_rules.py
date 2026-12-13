@@ -13,6 +13,84 @@ from sqlalchemy.orm import Session, object_session
 
 from .db import GLAccount, GLAccountProfile
 
+# Zoho Books account types: key -> (nature, default_gl_kind, human_label, default_group_code)
+ACCOUNT_TYPES = {
+    'cash': ('asset', 'cash', 'Cash', 'CURRENT_ASSETS'),
+    'bank': ('asset', 'bank', 'Bank', 'BANK_ACCOUNTS'),
+    'accounts_receivable': ('asset', 'debtor', 'Accounts Receivable', 'SUNDRY_DEBTORS'),
+    'other_current_asset': ('asset', 'asset', 'Other Current Asset', 'CURRENT_ASSETS'),
+    'stock': ('asset', 'inventory', 'Stock / Inventory', 'CURRENT_ASSETS'),
+    'fixed_asset': ('asset', 'asset', 'Fixed Asset', 'FIXED_ASSETS'),
+    'input_tax': ('asset', 'input_tax', 'Input Tax (GST)', 'INPUT_TAX'),
+    'accounts_payable': ('liability', 'creditor', 'Accounts Payable', 'SUNDRY_CREDITORS'),
+    'credit_card': ('liability', 'credit_card', 'Credit Card', 'CURRENT_LIABILITIES'),
+    'other_current_liability': ('liability', 'liability', 'Other Current Liability', 'CURRENT_LIABILITIES'),
+    'long_term_liability': ('liability', 'liability', 'Long Term Liability', 'LIABILITIES'),
+    'output_tax': ('liability', 'output_tax', 'Output Tax (GST)', 'DUTIES_TAXES'),
+    'equity': ('equity', 'equity', 'Equity', 'EQUITY'),
+    'income': ('income', 'income', 'Income', 'DIRECT_INCOME'),
+    'other_income': ('income', 'income', 'Other Income', 'INCOME'),
+    'cost_of_goods_sold': ('expense', 'expense', 'Cost of Goods Sold', 'DIRECT_COSTS'),
+    'expense': ('expense', 'expense', 'Expense', 'INDIRECT_EXPENSES'),
+    'other_expense': ('expense', 'expense', 'Other Expense', 'INDIRECT_EXPENSES'),
+}
+
+# What each purpose is for. One list: the chart rules, the defaults screen, the chat and the ontology all read it.
+# key -> (label, natures allowed, account types allowed, locked). Locked accounts cannot change type, go inactive,
+# be merged away or have entries moved out of them; renaming and the display code stay allowed.
+ACCOUNT_PURPOSES = {
+    'accounts_receivable': ('Accounts Receivable', ('asset',), ('accounts_receivable',), True),
+    'accounts_payable': ('Accounts Payable', ('liability',), ('accounts_payable',), True),
+    'cash_in_hand': ('Cash in hand', ('asset',), ('cash',), True),
+    'opening_balance_adjustments': ('Opening Balance Adjustments', ('equity',), ('equity',), True),
+    'retained_earnings': ('Retained Earnings', ('equity',), ('equity',), True),
+    'input_cgst': ('Input CGST', ('asset',), ('input_tax',), True),
+    'input_sgst': ('Input SGST', ('asset',), ('input_tax',), True),
+    'input_igst': ('Input IGST', ('asset',), ('input_tax',), True),
+    'output_cgst': ('Output CGST', ('liability',), ('output_tax',), True),
+    'output_sgst': ('Output SGST', ('liability',), ('output_tax',), True),
+    'output_igst': ('Output IGST', ('liability',), ('output_tax',), True),
+    'tds_payable': ('TDS Payable', ('liability',), ('other_current_liability',), True),
+    'tds_receivable': ('TDS Receivable', ('asset',), ('other_current_asset',), True),
+    'customer_advances': ('Customer Advances', ('liability',), ('other_current_liability',), True),
+    'supplier_advances': ('Supplier Advances', ('asset',), ('other_current_asset',), True),
+    'inventory': ('Inventory', ('asset',), ('stock',), True),
+    'grni': ('Goods Received Not Invoiced', ('liability',), ('other_current_liability',), True),
+    'discount': ('Discount', ('expense',), ('expense', 'other_expense'), False),
+    'bad_debt': ('Bad Debts', ('expense',), ('expense', 'other_expense'), False),
+    'shipping': ('Shipping Charges', ('income',), ('income', 'other_income'), False),
+    'undeposited_funds': ('Undeposited Funds', ('asset',), ('other_current_asset',), True),
+    'mileage': ('Mileage', ('expense',), ('expense', 'other_expense'), False),
+}
+
+
+def purpose_is_locked(key: str) -> bool:
+    return bool(key) and key in ACCOUNT_PURPOSES and ACCOUNT_PURPOSES[key][3]
+
+
+# Where an account can be in use: every place that blocks "make inactive", a type change or a merge.
+# key -> plain-English phrase used in the refusal message. The "where used" reader (plan 5.N) answers each one.
+WHERE_USED = {
+    'balance': 'it still holds a balance',
+    'sub_accounts': 'it has active sub-accounts',
+    'default_account': 'it is a default account',
+    'expense_category': 'an expense category uses it',
+    'recurring_template': 'a recurring template uses it',
+    'budget': 'a budget uses it',
+    'bank_rule': 'a bank rule uses it',
+    'recipe': 'an entry recipe uses it',
+    'bank_account': 'it is a registered bank account',
+    'open_documents': 'unpaid bills or invoices still use it',
+    'pending_ticket': 'a pending approval uses it',
+}
+
+
+def name_key(name: str) -> str:
+    """The form of an account name used to compare two names: case, spaces and the odd dash ignored."""
+    import re
+    return re.sub(r'[\s\-_/]+', ' ', str(name or '')).strip().casefold()
+
+
 # Every column a profile row carries except its identity and time stamp. next_profile copies all of these.
 PROFILE_COPY_FIELDS = ('parent_id', 'is_group', 'nature', 'account_type', 'description', 'is_active',
                        'child_kind', 'aliases', 'party_id', 'standard_key')

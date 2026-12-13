@@ -379,7 +379,7 @@ def edit(db: Session, user, ticket, item, after: dict, note: str):
     if item.item_type == 'finance_open_account':
         if after.get('entity_id') != old.get('entity_id'):
             raise ValueError('The company cannot be changed')
-        new = {k: v for k, v in after.items() if k in coa.ALLOWED_FIELDS['finance_open_account']}
+        new = {k: v for k, v in after.items() if k in coa.CHART_FIELDS['finance_open_account']}
         coa.validate(db, 'finance_open_account', new, item.ticket_id)
         item.after_data = new
         if new != old:
