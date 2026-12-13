@@ -723,7 +723,7 @@ def validate_item(db:Session,item):
         if d.get('contract_value_paise') is not None and (not isinstance(d['contract_value_paise'], int) or isinstance(d['contract_value_paise'], bool) or d['contract_value_paise'] < 0):
             raise ValueError('Enter the client contract value as an amount of zero or more.')
         if d.get('contract_status') and d['contract_status'] not in project_budget.CONTRACT_STATUSES:
-            raise ValueError('Choose a valid contract status (not_decided, estimated, finalised)')
+            raise ValueError('Choose the contract value status: not decided yet, estimated, or finalised.')
         if kind=='update_project' and not item.before_data:raise ValueError('Existing project ID required')
         project = db.get(Project, d['id']) if kind == 'update_project' else None
         validate_project_links(db, d, project)

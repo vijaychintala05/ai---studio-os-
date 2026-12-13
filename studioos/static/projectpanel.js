@@ -43,6 +43,28 @@ function ppResetProjectDraft(opts = {}) {
   };
 }
 
+// '25,00,000' or '2500000' -> '₹25,00,000' for reading; anything else is shown as typed.
+function ppRupees(raw) {
+  const text = String(raw ?? '').trim();
+  const n = Number(text.replace(/[₹,\s]/g, ''));
+  return text && Number.isFinite(n) ? inr(n) : text;
+}
+
+// The budget the chosen invoice and margin would give, worked out the way the server does (paise, rounded).
+function ppBudgetResult(form) {
+  const out = form?.querySelector('#ppBudResult');
+  if (!out) return;
+  const opt = form.elements.invoice_id?.selectedOptions?.[0];
+  const pretax = Number(opt?.dataset.pretax || 0);
+  const full = form.elements.basis.value === 'full_invoice';
+  const pct = Number(form.elements.margin_bps_pct.value);
+  form.elements.margin_bps_pct.disabled = full;
+  if (!full && (!Number.isFinite(pct) || pct < 0 || pct > 90)) { out.textContent = 'Give a target margin from 0 to 90%.'; return; }
+  const bps = full ? 0 : Math.round(pct * 100);
+  const paise = Math.floor((pretax * (10000 - bps) + 5000) / 10000);
+  out.textContent = `The project budget will be ${inr(paise / 100)}.`;
+}
+
 function ppRenderProjectPanel() {
   const d = ppFormState.draft;
   const o = ppFormState.options || {};
@@ -59,7 +81,7 @@ function ppRenderProjectPanel() {
       <div class="tp-meta-card"><small>Project</small><strong>${esc(d.name || 'Untitled project')}</strong></div>
       <div class="tp-meta-card"><small>Code · Cost centre</small><strong>${esc(d.project_code || o.next_project_code || 'Auto')} · ${esc(d.cost_centre || o.next_cost_centre || 'Auto')}</strong></div>
       <div class="tp-meta-card"><small>Stage · Type</small><strong>${esc(d.stage)} · ${esc(d.project_type)}</strong></div>
-      <div class="tp-meta-card"><small>Client contract</small><strong>${d.contract_status === 'not_decided' ? 'Not decided' : esc(d.contract_value || 'Not entered')}</strong></div>
+      <div class="tp-meta-card"><small>Client contract</small><strong>${d.contract_status === 'not_decided' ? 'Not decided' : esc(ppRupees(d.contract_value) || 'Not entered')}</strong></div>
       <div class="tp-meta-card"><small>Internal budget</small><strong>Not decided (set from approved invoice)</strong></div>
     </div>
   </div>` : '';
@@ -288,7 +310,7 @@ async function openDeriveBudgetDrawer(projectId) {
           <div class="field">
             <label for="ppBudInv">Approved client invoice <span class="req-star">*</span></label>
             <select class="form-input tp-select" id="ppBudInv" name="invoice_id" required>
-              ${invs.map(inv => `<option value="${Number(inv.id)}" data-pretax="${Number(inv.subtotal_paise)}">${esc(inv.invoice_number)} · ${esc(inv.invoice_date)} · Pre-tax ${inr(inv.subtotal_paise / 100)} (Total ${inr(inv.total_paise / 100)})</option>`).join('')}
+              ${invs.map(inv => `<option value="${Number(inv.id)}" data-pretax="${Number(inv.subtotal_paise)}">${esc(inv.invoice_number)} · ${esc(dayText(inv.invoice_date))} · Pre-tax ${inr(inv.subtotal_paise / 100)} (Total ${inr(inv.total_paise / 100)})</option>`).join('')}
             </select>
           </div>
           <div class="tp-grid-2">
@@ -304,6 +326,7 @@ async function openDeriveBudgetDrawer(projectId) {
               <input class="form-input" id="ppBudMargin" name="margin_bps_pct" type="number" min="0" max="90" step="1" value="${defaultMarginPct}">
             </div>
           </div>
+          <p class="muted" id="ppBudResult" aria-live="polite"></p>
           <div class="field">
             <label for="ppBudReason">Reason / note${data.project.approved_budget_paise !== null ? ' *' : ''}</label>
             <input class="form-input" id="ppBudReason" name="reason" type="text" maxlength="300" placeholder="e.g. Initial execution budget from approved tax invoice" ${data.project.approved_budget_paise !== null ? 'required' : ''}>
@@ -318,6 +341,7 @@ async function openDeriveBudgetDrawer(projectId) {
         </div>`;
     if (typeof openSenseDrawer === 'function') {
       openSenseDrawer('Derive budget from invoice', data.project.name, body, '', 'derive-budget');
+      ppBudgetResult(document.getElementById('ppDeriveBudgetForm'));
     }
   } catch (err) {
     notify(err.message || 'Could not load invoice budget options.', true);
@@ -353,12 +377,16 @@ function projectControlsPanelHtml() {
 }
 
 document.addEventListener('input', e => {
+  const budgetForm = e.target.closest && e.target.closest('#ppDeriveBudgetForm');
+  if (budgetForm) { ppBudgetResult(budgetForm); return; }
   const el = e.target;
   if (!ppFormState.draft || !el.closest || !el.closest('.pp-panel')) return;
   if (el.dataset.ppF) ppFormState.draft[el.dataset.ppF] = el.value;
 });
 
 document.addEventListener('change', e => {
+  const budgetForm = e.target.closest && e.target.closest('#ppDeriveBudgetForm');
+  if (budgetForm) { ppBudgetResult(budgetForm); return; }
   const el = e.target;
   if (!ppFormState.draft || !el.closest || !el.closest('.pp-panel')) return;
   if (el.dataset.ppF) {
