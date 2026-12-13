@@ -104,8 +104,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         ikey = required_text(data.get('idempotency_key'), 'Idempotency key', 120)
         if db.scalar(select(FinanceTransfer.id).where(FinanceTransfer.idempotency_key == ikey)):
             raise ValueError('This transfer was already posted.')
-        ref = (data.get('reference') or '').strip()
-        note = (data.get('note') or '').strip()
+        ref = str(data.get('reference') or '').strip()
+        note = str(data.get('note') or '').strip()
         if len(ref) > 120 or len(note) > 400:
             raise ValueError('Reference or note is too long.')
         return ent, policy, src, dst, tdate, ref, note, ikey
@@ -120,7 +120,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     _, policy, _, _ = _policy(db, ent.id)
     edate = _calendar_date(data.get('entry_date'), 'Journal date')
     narration = required_text(data.get('narration'), 'Narration', 400)
-    ref = (data.get('reference') or '').strip()
+    ref = str(data.get('reference') or '').strip()
     if len(ref) > 120:
         raise ValueError('Reference is too long.')
     ikey = required_text(data.get('idempotency_key'), 'Idempotency key', 120)
@@ -156,7 +156,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if sid is not None:
             party = db.get(Party, sid) if type(sid) is int else None
             if party is None or party.deleted_at:
-                raise ValueError(f'Journal line {idx}: party not found.')
+                raise ValueError(f'Journal line {idx}: contact not found.')
         if side == 'debit':
             debit_total += amt
         else:
@@ -189,7 +189,9 @@ def preview(db: Session, kind: str, data: dict, actor=None) -> dict:
     ent, _, edate, ref, narration, lines, total, _ = validate(db, kind, data, actor)
     return {'type': kind, 'entity_id': ent.id, 'entry_date': edate, 'reference': ref,
             'narration': narration, 'total_paise': total,
-            'lines': [{'side': ln['side'], 'account': ln['account'].name, 'amount_paise': ln['amount_paise']} for ln in lines]}
+            'lines': [{'side': ln['side'], 'account': ln['account'].name, 'amount_paise': ln['amount_paise'],
+                       **({'contact': db.get(Party, ln['supplier_id']).name} if ln['supplier_id'] is not None else {})}
+                      for ln in lines]}
 
 
 def apply(db: Session, item, actor: str) -> dict:
@@ -264,6 +266,7 @@ def apply(db: Session, item, actor: str) -> dict:
         lines=[(ln['account_id'], ln['side'], ln['amount_paise'], ln['project_id']) for ln in lines],
         ticket_id=item.ticket_id, policy_version=policy.policy_version,
         entry_date=edate,
+        line_parties={ln['account_id']: ln['supplier_id'] for ln in lines if ln['supplier_id'] is not None},
     )
     mj.journal_id = j.id
     add_audit(db, 'finance_manual_journal', 'manual_journal', mj.id,

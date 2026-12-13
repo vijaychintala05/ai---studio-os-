@@ -446,7 +446,15 @@ function bkJournalLineRow(opts, entId, side = 'debit', canRemove = false) {
     `<label class="g-field"><span>Side</span><select name="jr_side" class="form-input"><option value="debit"${side === 'debit' ? ' selected' : ''}>Debit</option><option value="credit"${side === 'credit' ? ' selected' : ''}>Credit</option></select></label>` +
     `<label class="g-field"><span>Amount (₹)</span><input name="jr_amount" class="form-input" inputmode="decimal" required placeholder="0.00"></label>` +
     `<label class="g-field"><span>Project (optional)</span><select name="jr_project" class="form-input">${projOpts}</select></label>` +
+    `<label class="g-field"><span>Contact (optional)</span><select name="jr_party" class="form-input">${bkJournalPartyOptions(opts)}</select></label>` +
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="rm-jr-line"${canRemove ? '' : ' disabled'}>Remove</button></div></div>`;
+}
+
+// A journal line can name the supplier or client it concerns, so it shows on their ledger (Zoho's Contact column).
+function bkJournalPartyOptions(opts) {
+  const kindLabel = kind => kind === 'vendor' ? 'Supplier' : 'Client';
+  return '<option value="">No contact</option>' + (opts.parties || []).map(p =>
+    `<option value="${Number(p.id)}">${esc(p.name)} (${kindLabel(p.kind)})</option>`).join('');
 }
 
 function bkUpdateJournalBalance(form) {
@@ -489,7 +497,7 @@ function bkOpeningBalances(lines) {
 // In opening mode the project column is cleared and switched off, because opening balances have no project.
 function bkApplyOpeningMode(form) {
   const on = Boolean(form?.opening?.checked);
-  form?.querySelectorAll('[name="jr_project"]').forEach(sel => { if (on) sel.value = ''; sel.disabled = on; });
+  form?.querySelectorAll('[name="jr_project"], [name="jr_party"]').forEach(sel => { if (on) sel.value = ''; sel.disabled = on; });
 }
 
 /* Posted manual journals and money moves, so a wrong one can be reversed here rather than only by chat. */
@@ -1448,6 +1456,7 @@ document.addEventListener('submit', async e => {
       side: row.querySelector('[name="jr_side"]').value,
       amount_paise: bkParsePaise(row.querySelector('[name="jr_amount"]').value),
       project_id: row.querySelector('[name="jr_project"]').value ? Number(row.querySelector('[name="jr_project"]').value) : null,
+      supplier_id: row.querySelector('[name="jr_party"]')?.value ? Number(row.querySelector('[name="jr_party"]').value) : null,
     }));
     const dr = lines.filter(l => l.side === 'debit').reduce((s, l) => s + l.amount_paise, 0);
     const cr = lines.filter(l => l.side === 'credit').reduce((s, l) => s + l.amount_paise, 0);
