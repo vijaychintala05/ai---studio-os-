@@ -305,7 +305,12 @@ function rpBodyHtml() {
     return `<div class="money-summary-bar"><span>${badge} ${pill('Basis: Accrual', '')} <strong>Assets</strong> ${esc(bkRs(d.total_assets_paise))} · <strong>Liabilities</strong> ${esc(bkRs(d.total_liabilities_paise))} · <strong>Equity + Net Profit</strong> ${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</span></div>` +
       secGrouped('Assets', d.assets_grouped, d.assets || []) +
       secGrouped('Liabilities', d.liabilities_grouped, d.liabilities || []) +
-      secGrouped('Equity', d.equity_grouped, d.equity || []);
+      secGrouped('Equity', d.equity_grouped, d.equity || []) +
+      `<div class="w-table-wrap"><table class="w-table"><tbody>` +
+      `<tr><td>Retained earnings (profit before ${esc(d.financial_year_start || 'this financial year')})</td><td class="num">${esc(bkRs(d.retained_earnings_paise || 0))}</td></tr>` +
+      `<tr><td>Current year earnings</td><td class="num">${esc(bkRs(d.current_year_earnings_paise || 0))}</td></tr>` +
+      `<tr><th>Total equity and earnings</th><th class="num">${esc(bkRs((d.total_equity_paise || 0) + (d.retained_net_profit_paise || 0)))}</th></tr>` +
+      `</tbody></table></div>`;
   }
   if (state.rp.tab === 'tb') {
     const columns = [
@@ -339,11 +344,20 @@ function rpBodyHtml() {
     return `<div class="money-summary-bar"><span>Taxable <strong>${esc(bkRs(t.taxable_paise || 0))}</strong> · GST <strong>${esc(bkRs(t.total_tax_paise || 0))}</strong> <span class="muted">(CGST ${esc(bkRs(t.cgst_paise || 0))}, SGST ${esc(bkRs(t.sgst_paise || 0))}, IGST ${esc(bkRs(t.igst_paise || 0))})</span></span></div>` +
       table('To registered clients (B2B)', d.b2b, 'invoice_number', 'invoice_date') +
       table('To unregistered clients (B2C)', d.b2c, 'invoice_number', 'invoice_date') +
-      table('Credit notes', d.credit_notes, 'note_number', 'note_date');
+      table('Credit notes', d.credit_notes, 'note_number', 'note_date') +
+      `<div class="w-sub">HSN / SAC summary</div>` + ((d.hsn_summary || []).length
+        ? (d.lines_without_hsn ? `<p class="muted">Some invoice lines have no HSN or SAC code. Add it on those invoices before you file.</p>` : '') +
+          `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>HSN / SAC</th><th class="num">Rate</th><th class="num">Quantity</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th></tr></thead><tbody>${d.hsn_summary.map(x =>
+            `<tr><td>${esc(x.sac_hsn || 'Not given')}</td><td class="num">${esc(String(x.tax_rate_bps / 100))}%</td><td class="num">${esc(String(x.quantity_milli / 1000))}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.cgst_paise))}</td><td class="num">${esc(bkRs(x.sgst_paise))}</td><td class="num">${esc(bkRs(x.igst_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="muted">None in these dates.</p>');
   }
   if (state.rp.tab === 'gstr3b') {
     const o = d.outward_tax || {}, i = d.eligible_itc || {};
-    return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(o.total_paise || 0))}</div><div class="v-tile-label">Output GST</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(i.total_paise || 0))}</div><div class="v-tile-label">Eligible ITC</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.net_payable_paise || 0))}</div><div class="v-tile-label">Net GST Payable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.itc_carry_forward_paise || 0))}</div><div class="v-tile-label">ITC Carry Forward</div></div></div>`;
+    return `<div class="v-tiles"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(o.total_paise || 0))}</div><div class="v-tile-label">Output GST</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(i.total_paise || 0))}</div><div class="v-tile-label">Eligible ITC</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.net_payable_paise || 0))}</div><div class="v-tile-label">Net GST Payable</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(d.itc_carry_forward_paise || 0))}</div><div class="v-tile-label">ITC Carry Forward</div></div></div>` +
+      `<div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Total</th></tr></thead><tbody>` +
+      [['Output GST (3.1)', o], ['Eligible ITC (4)', i]].map(([label, x]) =>
+        `<tr><td>${esc(label)}</td><td class="num">${esc(bkRs(x.cgst_paise || 0))}</td><td class="num">${esc(bkRs(x.sgst_paise || 0))}</td><td class="num">${esc(bkRs(x.igst_paise || 0))}</td><td class="num">${esc(bkRs(x.total_paise || 0))}</td></tr>`).join('') +
+      `</tbody></table></div>`;
   }
   if (state.rp.tab === 'tds') {
     const rows = (d.rows || []).map(x => `<tr><td>${esc(x.bill_date)}</td><td>${esc(x.invoice_number)}</td><td>${esc(x.supplier_name)}</td><td>${esc(x.tds_section)}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.tds_paise))}</td></tr>`).join('');

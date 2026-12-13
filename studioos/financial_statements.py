@@ -143,7 +143,15 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
     rows = _posted_lines(db, entity_id, date_to=as_of)
     assets_m, liab_m, eq_m = {}, {}, {}
     tot_inc = tot_exp = 0
+    # Indian financial year (1 April to 31 March) that as_of falls in: profit before it is retained earnings.
+    from .chart_of_accounts import local_today
+    asof_day = as_of or local_today().isoformat()
+    fy_year = int(asof_day[:4]) if asof_day[5:7] >= '04' else int(asof_day[:4]) - 1
+    fy_start = f'{fy_year}-04-01'
+    prior_profit = 0
     for r in rows:
+        day = _effective_date(r.entry_date, r.posted_at)
+        before_fy = bool(day) and day < fy_start
         kind = (r.kind or '').lower()
         m = meta.get(r.id, {})
         at = m.get('account_type', '')
@@ -161,9 +169,13 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
                                          'account_type': at or 'equity', 'parent_id': parent_id, 'amount_paise': 0})
             rec['amount_paise'] += r.amount_paise if r.side == 'credit' else -r.amount_paise
         elif kind in INCOME_KINDS:
-            tot_inc += r.amount_paise if r.side == 'credit' else -r.amount_paise
+            amt = r.amount_paise if r.side == 'credit' else -r.amount_paise
+            tot_inc += amt
+            prior_profit += amt if before_fy else 0
         elif kind in EXPENSE_KINDS:
-            tot_exp += r.amount_paise if r.side == 'debit' else -r.amount_paise
+            amt = r.amount_paise if r.side == 'debit' else -r.amount_paise
+            tot_exp += amt
+            prior_profit -= amt if before_fy else 0
 
     assets = sorted(assets_m.values(), key=lambda x: x['code'])
     liabilities = sorted(liab_m.values(), key=lambda x: x['code'])
@@ -183,6 +195,10 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
         'total_liabilities_paise': tot_liab,
         'total_equity_paise': tot_eq,
         'retained_net_profit_paise': net_profit,
+        # The same profit split as Zoho Books shows it: earned before this financial year, and in it so far.
+        'financial_year_start': fy_start,
+        'retained_earnings_paise': prior_profit,
+        'current_year_earnings_paise': net_profit - prior_profit,
         'balanced': tot_assets == rhs,
         'difference_paise': tot_assets - rhs,
     }
@@ -484,7 +500,9 @@ def report_to_csv(kind: str, data: dict) -> str:
         for sec, key in (('Assets', 'assets'), ('Liabilities', 'liabilities'), ('Equity', 'equity')):
             for r in data.get(key, []):
                 w.writerow([sec, r.get('account_type', ''), r['code'], r['name'], rs(r['amount_paise'])])
-        w.writerow(['Equity', 'retained_earnings', '', 'Net Profit / Retained', rs(data.get('retained_net_profit_paise', 0))])
+        w.writerow(['Equity', 'retained_earnings', '', 'Retained earnings (before this financial year)',
+                    rs(data.get('retained_earnings_paise', 0))])
+        w.writerow(['Equity', 'current_year_earnings', '', 'Current year earnings', rs(data.get('current_year_earnings_paise', 0))])
     elif kind == 'trial-balance':
         w.writerow(['Code', 'Account', 'Account Type', 'Opening Dr', 'Opening Cr', 'Period Dr', 'Period Cr', 'Closing Dr', 'Closing Cr'])
         amount_keys = (
@@ -549,7 +567,16 @@ def report_to_csv(kind: str, data: dict) -> str:
                             rs(row['total_paise'])])
         for row in data['credit_notes']:
             w.writerow(['Credit note', row['note_number'], row['note_date'], row['client_name'], row['gstin'],
-                        '', rs(row['taxable_paise']), '', '', '', rs(row['tax_paise']), rs(row['total_paise'])])
+                        '', rs(row['taxable_paise']), *(rs(row.get(key, 0)) for key in components),
+                        rs(row['tax_paise']), rs(row['total_paise'])])
+        if data.get('hsn_summary'):
+            w.writerow([])
+            w.writerow(['HSN / SAC', 'GST rate (%)', 'Quantity', '', '', '', 'Taxable (INR)', 'CGST (INR)', 'SGST (INR)',
+                        'IGST (INR)', 'GST (INR)', ''])
+            for row in data['hsn_summary']:
+                w.writerow([row['sac_hsn'] or 'Not given', f"{row['tax_rate_bps'] / 100:g}", f"{row['quantity_milli'] / 1000:g}",
+                            '', '', '', rs(row['taxable_paise']), *(rs(row[key]) for key in components),
+                            rs(row['total_tax_paise']), ''])
     elif kind == 'gstr3b':
         w.writerow(['Measure', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'Amount (INR)'])
         for label, key in (('Output GST', 'outward_tax'), ('Eligible ITC', 'eligible_itc')):
