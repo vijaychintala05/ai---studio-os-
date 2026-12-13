@@ -122,6 +122,10 @@
 /api/new-types/{inbox_id}/capability
 /api/new-types/{inbox_id}/dashboard/{chart_index}
 /api/payments
+/api/people
+/api/people/calendar
+/api/people/choices
+/api/people/{person_id}
 /api/period/check
 /api/period/holds
 /api/period/locks

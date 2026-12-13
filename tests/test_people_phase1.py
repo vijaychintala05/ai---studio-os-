@@ -199,13 +199,13 @@ def test_people_changes_are_never_undone_by_hiding(admin):
     assert PEOPLE_TYPES <= TIME_UNDO_BLOCKED
 
 
-def test_v88_upgraded_schema_matches_fresh_schema(tmp_path):
+def test_v87_upgraded_schema_matches_fresh_schema(tmp_path):
     fresh = create_engine(f'sqlite:///{tmp_path / "fresh.db"}')
     upgraded = create_engine(f'sqlite:///{tmp_path / "upgraded.db"}')
     try:
         Base.metadata.create_all(fresh)
         apply_migrations(upgraded)
-        # Make the upgraded database look like v86: the new columns gone and the v88 marker not there.
+        # Make the upgraded database look like v86: the new columns gone and the v87 marker not there.
         with upgraded.begin() as conn:
             conn.execute(text('ALTER TABLE work_holidays DROP COLUMN state'))
             conn.execute(text('ALTER TABLE work_holidays DROP COLUMN half_day'))
@@ -216,7 +216,7 @@ def test_v88_upgraded_schema_matches_fresh_schema(tmp_path):
             conn.execute(text('DELETE FROM schema_migrations WHERE version >= 87'))
         apply_migrations(upgraded)
         with upgraded.connect() as conn:
-            assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION == 88
+            assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION == 87
         f, u = inspect(fresh), inspect(upgraded)
         for table in ('work_holidays', 'staff_salaries', 'people_jobs', 'people_profiles', 'people_leave_policies'):
             assert {c['name'] for c in f.get_columns(table)} == {c['name'] for c in u.get_columns(table)}, table

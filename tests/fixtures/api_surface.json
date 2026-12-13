@@ -170,6 +170,11 @@
   "POST /api/time/timer/start",
   "POST /api/time/timer/discard",
   "POST /api/time/timer/stop",
+  "GET /api/people",
+  "GET /api/people/calendar",
+  "GET /api/people/choices",
+  "POST /api/people/propose",
+  "GET /api/people/{person_id}",
   "GET /api/rhythm/mine",
   "GET /api/rhythm/projects",
   "POST /api/rhythm/status/reply",
@@ -559,7 +564,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 493,
+ "route_count": 498,
  "routes": [
   {
    "dependencies": [],
@@ -3472,6 +3477,68 @@
     "POST"
    ],
    "path": "/api/payments/{payment_id}/reverse",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "directory",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "calendar",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/calendar",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "choices",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/choices",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager')]"
+   ],
+   "handler": "propose",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/people/propose",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "person",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/{person_id}",
    "status_code": null
   },
   {
