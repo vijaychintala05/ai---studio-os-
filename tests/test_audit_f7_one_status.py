@@ -6,7 +6,7 @@ from .test_v0100_one_graph import add_user, client_for
 def _my_requests(client):
     home = client.get('/api/home').json()
     widget = next(w for w in home['widgets'] if w['key'] == 'my_requests')
-    return {int(r['label'].split()[0].lstrip('#')): r for r in widget['rows']}
+    return {int(r['label'].split('#')[1].split(':')[0]): r for r in widget['rows'] if r['label'].startswith('Change request #')}
 
 
 def _submit(client, title):
@@ -53,5 +53,5 @@ def test_home_shows_approved_task_done_and_changes_requested(admin):
     with client_for('fictional.f7.done') as architect:
         widget = next(w for w in architect.get('/api/home').json()['widgets'] if w['key'] == 'my_requests')
     by_label = {r['label']: r for r in widget['rows']}
-    assert by_label[f"Task #{ids['done']} Fictional F7 done"]['status'] == 'Approved, task done'
-    assert by_label[f"Task #{ids['back']} Fictional F7 back"]['status'] == 'Changes requested'
+    assert by_label["Fictional F7 done"]['status'] == 'Approved, task done'
+    assert by_label["Fictional F7 back"]['status'] == 'Changes requested'

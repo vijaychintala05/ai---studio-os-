@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import rhythm
+from . import rhythm_core
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .access import task_visible, visible_project_ids
 from .books_routes import BOOKS_ROLES, bank_balance_rows, bill_rows, unmatched_payment_totals
@@ -55,7 +56,7 @@ def listing(key, title, rows, empty='Nothing.', screen=''):
 def _approvals(db):
     ids = db.scalars(select(ApprovalTicketItem.ticket_id).where(ApprovalTicketItem.status == 'pending').distinct()).all()
     rows = db.scalars(select(ApprovalTicket).where(ApprovalTicket.id.in_(ids or [-1]), ApprovalTicket.status.notin_(['committed', 'reversed'])).order_by(ApprovalTicket.id)).all()
-    return [{'label': f"Ticket #{t.id}: {(t.summary or 'waiting for a decision')[:70]}"} for t in rows]
+    return [{'label': f"Change request #{t.id}: {(t.summary or 'waiting for a decision')[:70]}"} for t in rows]
 
 
 # F7: the words and colour a request outcome has on every screen (same as the front end's ticketStatusWords / ticketTone).
@@ -73,7 +74,7 @@ def _my_requests(db, user):
     for t in tickets:
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id).order_by(ApprovalTicketItem.id)).all()
         outcome = ticket_outcome(t, items)
-        rows.append({'label': f"#{t.id} {(t.summary or 'Change request')[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
+        rows.append({'label': f"Change request #{t.id}: {(t.summary or 'no summary')[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
                      'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
     return _review_decisions(db, user, cutoff) + rows
 
@@ -100,7 +101,7 @@ def _review_decisions(db, user, cutoff):
         approved = last['action'] == 'approve' and task.status == 'done'
         if last['action'] == 'approve' and not approved:
             continue    # an internal approval that still waits for the client is not an outcome yet
-        found.append((at, {'label': f"Task #{task.id} {task.title[:60]}", 'screen': 'tasks',
+        found.append((at, {'label': task.title[:60], 'screen': 'tasks',
                            'status': 'Approved, task done' if approved else 'Changes requested',
                            'tone': 'good' if approved else 'warn'}))
     return [row for _, row in sorted(found, key=lambda x: x[0], reverse=True)]
@@ -136,18 +137,18 @@ def build(db, user, today):
     out = {}
     out['approvals'] = lambda: (lambda rows: metric('approvals', 'Approvals waiting', len(rows), '; '.join(r['label'] for r in rows[:2]), 'warn' if rows else 'good', 'tickets'))(_approvals(db))
     out['my_requests'] = lambda: listing('my_requests', 'Your requests', _my_requests(db, user), 'No recent requests.', 'tickets')
-    out['project_health'] = lambda: listing('project_health', 'Projects', [{'label': f"{h['project']}: {h['status'].replace('_', ' ')}", 'tone': {'delayed': 'critical', 'at_risk': 'warn'}.get(h['status'], 'good')} for h in health], 'No projects yet.', 'projects')
-    out['projects_at_risk'] = lambda: listing('projects_at_risk', 'Projects at risk', [{'label': f"{h['project']}: {h['status'].replace('_', ' ')}", 'tone': 'critical' if h['status'] == 'delayed' else 'warn'} for h in health if h['status'] != 'on_track'], 'Every project is on track.', 'projects')
+    out['project_health'] = lambda: listing('project_health', 'Projects', [{'label': f"{h['project']}: {rhythm_core.LABELS[h['status']]}", 'tone': {'delayed': 'critical', 'at_risk': 'warn'}.get(h['status'], 'good')} for h in health], 'No projects yet.', 'projects')
+    out['projects_at_risk'] = lambda: listing('projects_at_risk', 'Projects at risk', [{'label': f"{h['project']}: {rhythm_core.LABELS[h['status']]}" + (f", {h['blocking']['title']} {h['blocking']['reason']}" if h.get('blocking') else ''), 'tone': 'critical' if h['status'] == 'delayed' else 'warn'} for h in health if h['status'] != 'on_track'], 'Every project is on track.', 'projects')
     pnames, overdue = {}, []
     if 'tasks_overdue' in widgets:
         pnames = {p.id: p.name for p in db.scalars(select(Project).where(Project.deleted_at.is_(None)))}
         overdue = [t for t in db.scalars(select(Task).where(Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES), Task.due_date != '', Task.due_date < today.isoformat()).order_by(Task.due_date))
                    if task_visible(user, allowed, t)]
-    out['tasks_overdue'] = lambda: listing('tasks_overdue', 'Overdue tasks', [{'label': f"#{t.id} {t.title} ({pnames.get(t.project_id, 'Personal') if t.project_id else 'Personal'}) due {t.due_date}" + (f", {t.assignee}" if t.assignee else ''), 'tone': 'critical'} for t in overdue], 'Nothing overdue.', 'tasks')
-    out['my_tasks'] = lambda: listing('my_tasks', 'My tasks today', [{'label': f"#{i['task_id']} {i['title']}: {i['reason'].replace('_', ' ')}", 'tone': 'critical' if i['reason'] == 'overdue' else ''} for i in todos], 'Nothing is due today.', 'today')
+    out['tasks_overdue'] = lambda: listing('tasks_overdue', 'Overdue tasks', [{'label': f"{t.title} ({pnames.get(t.project_id, 'Personal') if t.project_id else 'Personal'}) was due {rhythm_core.day_text(t.due_date)}" + (f", {t.assignee}" if t.assignee else ''), 'tone': 'critical'} for t in overdue], 'Nothing overdue.', 'tasks')
+    out['my_tasks'] = lambda: listing('my_tasks', 'My tasks today', [{'label': f"{'Snag: ' if i['reason'] == 'snag' else ''}{i['title']}: {rhythm_core.REASONS[i['reason']]}", 'tone': 'critical' if i['reason'] == 'overdue' else ''} for i in todos], 'Nothing is due today.', 'today')
     week_query = select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES), Task.due_date >= today.isoformat(), Task.due_date <= tomorrow_week).order_by(Task.due_date)
     week = [t for t in db.scalars(week_query).all() if task_visible(user, allowed, t)] if names and 'tasks_week' in widgets else []
-    out['tasks_week'] = lambda: listing('tasks_week', 'My tasks this week', [{'label': f"{t.title} due {t.due_date}"} for t in week], 'Nothing due this week.', 'tasks')
+    out['tasks_week'] = lambda: listing('tasks_week', 'My tasks this week', [{'label': f"{t.title} due {rhythm_core.day_text(t.due_date)}"} for t in week], 'Nothing due this week.', 'tasks')
     snags = _snags(db, allowed) if {'snags_urgent','snags_mine'}.intersection(widgets) else []
     urgent = [(r, d) for r, d in snags if str(d.get('severity', '')).casefold() in ('critical', 'high')]
     out['snags_urgent'] = lambda: metric('snags_urgent', 'Urgent snags', len(urgent), '; '.join(str(d.get('title', 'Snag')) for _, d in urgent[:2]), 'critical' if urgent else 'good', 'projects')
