@@ -18,7 +18,7 @@ const root = process.argv[2];
 const load = name => fs.readFileSync(path.join(root, name), 'utf8');
 const esc = text => String(text ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
 const ctx = vm.createContext({
-  assert, esc, inr: n => 'Rs ' + n, state: {}, render() {}, refresh() {}, switchView() {},
+  assert, esc, accountName: a => String(a?.name || a?.code || '').trim(), inr: n => 'Rs ' + n, state: {}, render() {}, refresh() {}, switchView() {},
   document: {addEventListener() {}, querySelector() { return null; }},
   FormData: class { constructor(form) { return Object.entries(form.values); } },
   async api(url) { assert.equal(url, '/api/finance-ledger/entry-form/2'); return ctx.otherOptions; }

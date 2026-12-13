@@ -416,7 +416,7 @@ function salesForm(book) {
     salesOption('', 'Choose a client', selected) + salesOptions(options.clients, selected), true, locked);
   const project = (selected, locked = false) => salesSelect('project_id', 'Project',
     salesOption('', 'No project', selected) + salesOptions(options.projects.filter(row => row.company_id), selected) + bkWaitingProjects(options.projects), false, locked);
-  const deposit = (selected = null) => salesSelect('deposit_account_id', 'Received into',
+  const deposit = (selected = company.accounts?.deposit ?? null) => salesSelect('deposit_account_id', 'Received into',   // starts in the only bank account
     salesOption('', 'Choose a bank or cash account', selected) + salesOptions(company.deposit_accounts, selected));
   const invoicePicker = (rows, selected = null) => salesSelect('invoice_id', 'Unpaid invoice', salesOption('', 'Choose an invoice', selected) +
     rows.filter(row => row.owed_paise > 0).map(row =>
@@ -469,7 +469,7 @@ function salesForm(book) {
     const pre = book.form.prefill || {};
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
       salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
-      deposit(pre.depositAccountId ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date') +
+      deposit(pre.depositAccountId ?? company.accounts?.deposit ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date') +
       salesInput('reference', 'Payment reference', pre.reference || '', 'text', ' required maxlength="120"');
   } else if (type === 'advance') {
     fields = client() + project() + deposit() + salesAmount('amount', 'Amount received (₹)') +
@@ -660,7 +660,7 @@ function syncSalesProject(form, book) {
     const picked = choices.some(choice => choice.id === previous) ? previous : fallback;
     field.innerHTML = salesOption('', placeholder, picked) + salesOptions(choices, picked);
   };
-  refreshSelect(form.elements.deposit_account_id, company.deposit_accounts, 'Choose a bank or cash account');
+  refreshSelect(form.elements.deposit_account_id, company.deposit_accounts, 'Choose a bank or cash account', company.accounts?.deposit ?? null);
   refreshSelect(form.elements.tax_account_id, book.form.vendor ? company.input_tax_accounts : company.output_tax_accounts, 'Choose a GST account');
   refreshSelect(form.elements.income_account_id, company.income_accounts, 'Choose an income account', company.accounts.income);
   if (form.dataset.salesForm === 'invoice') {
