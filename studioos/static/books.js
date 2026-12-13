@@ -445,9 +445,16 @@ function bkTransferFormHtml() {
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary"${sameBlocked ? ' disabled' : ''}>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
+// Accounts Payable and Receivable are kept by bills and invoices, so a journal offers them only for opening balances.
+function bkJournalAccountOption(a) {
+  return a.control
+    ? `<option value="${Number(a.id)}" data-control="1" hidden disabled>${esc(accountName(a))}</option>`
+    : `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`;
+}
+
 function bkJournalLineRow(opts, entId, side = 'debit', canRemove = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId));
-  const accOpts = accs.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
+  const accOpts = accs.map(bkJournalAccountOption).join('');
   const projOpts = '<option value="">No project</option>' + (opts.projects || []).filter(p => p.company_id === entId).map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-jr-line">` +
     `<label class="g-field"><span>Account</span><select name="jr_account" class="form-input" required>${accOpts}</select></label>` +
@@ -506,6 +513,10 @@ function bkOpeningBalances(lines) {
 function bkApplyOpeningMode(form) {
   const on = Boolean(form?.opening?.checked);
   form?.querySelectorAll('[name="jr_project"], [name="jr_party"]').forEach(sel => { if (on) sel.value = ''; sel.disabled = on; });
+  form?.querySelectorAll('[name="jr_account"]').forEach(sel => {
+    sel.querySelectorAll('option[data-control]').forEach(o => { o.hidden = !on; o.disabled = !on; });
+    if (!on && sel.selectedOptions[0]?.dataset.control) sel.value = sel.querySelector('option:not([data-control])')?.value || '';
+  });
 }
 
 /* Posted manual journals and money moves, so a wrong one can be reversed here rather than only by chat. */
@@ -1498,7 +1509,7 @@ document.addEventListener('change', e => {
       }
       const accounts = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
       const projects = (state.bk.journalOpts.projects || []).filter(p => Number(p.company_id) === entId);
-      const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
+      const accOpts = '<option value="">Choose an account</option>' + accounts.map(bkJournalAccountOption).join('');
       const projOpts = '<option value="">No project</option>' + projects.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(state.bk.journalOpts.projects);
       jrForm.querySelectorAll('[name="jr_account"]').forEach(sel => { sel.innerHTML = accOpts; });
       jrForm.querySelectorAll('[name="jr_project"]').forEach(sel => { sel.innerHTML = projOpts; });

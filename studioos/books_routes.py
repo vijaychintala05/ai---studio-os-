@@ -777,7 +777,11 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
                   'opening_allowed': installed(db, e.id) is not None
                   and db.scalar(select(GLJournal.id).where(GLJournal.entity_id == e.id).limit(1)) is None}
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
-    accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
+    from .transfers_journals import control_account_ids
+    # Accounts Payable and Receivable are kept by bills and invoices: the journal form offers them only for opening balances.
+    controls = {cid for e in companies for cid in control_account_ids(db, e['id'])}
+    accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind,
+                 **({'control': True} if a.id in controls else {})}
                 for a in db.scalars(select(GLAccount).where(
                     GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)
                 ).order_by(GLAccount.code))]

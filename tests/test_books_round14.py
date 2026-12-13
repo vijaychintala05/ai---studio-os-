@@ -1,0 +1,56 @@
+"""Round 14: money and data checks in Books. Fictional data only."""
+from sqlalchemy import select
+
+from studioos.db import GLAccount, SessionLocal
+from tests.conftest import write
+from tests.test_m2_bill_form import _setup_company_and_vendor
+from tests.test_m3_invoices import _setup_sales_accounts
+
+
+def _approve(admin, res):
+    assert res.status_code == 200, res.text
+    tid = res.json()['ticket_id']
+    ok = write(admin, 'post', f'/api/tickets/{tid}/approve-and-save', {'confirmed': [], 'note': 'ok'})
+    assert ok.status_code == 200, ok.text
+    return ok
+
+
+def _journal(admin, entity_id, lines, ref='MJ-R14'):
+    return write(admin, 'post', '/api/books/manual-journals', {
+        'entity_id': entity_id, 'entry_date': '2026-11-15', 'reference': ref,
+        'narration': 'Fictional adjustment', 'lines': lines})
+
+
+def test_manual_journal_cannot_post_to_accounts_payable(admin):
+    """A journal straight to Accounts Payable left the ledger owing a supplier ₹50 that no bill, ageing report or
+    supplier statement showed."""
+    entity_id, vendor_id, exp_id, _, _ = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        ap_id = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == entity_id, GLAccount.code == '2000'))
+    res = _journal(admin, entity_id, [
+        {'account_id': exp_id, 'side': 'debit', 'amount_paise': 5_000},
+        {'account_id': ap_id, 'side': 'credit', 'amount_paise': 5_000, 'supplier_id': vendor_id}])
+    assert res.status_code in (400, 422), res.text
+    assert 'supplier credit' in res.text
+    opts = admin.get('/api/books/journal-options').json()
+    ap = next(a for a in opts['accounts'] if a['id'] == ap_id)
+    assert ap.get('control') is True
+    assert not next(a for a in opts['accounts'] if a['id'] == exp_id).get('control')
+
+
+def test_manual_journal_cannot_post_to_accounts_receivable(admin):
+    entity_id, _, _, _, proj_id = _setup_company_and_vendor(admin)
+    sa = _setup_sales_accounts(entity_id)
+    _approve(admin, write(admin, 'post', '/api/sales/invoices', {
+        'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id,
+        'invoice_number': 'FICT-R14-1', 'invoice_date': '2026-11-10', 'due_date': '2026-12-10',
+        'place_of_supply': 'Karnataka (29)', 'supply_type': 'intra',
+        'ar_account_id': sa['ar_id'], 'cgst_account_id': sa['cgst_id'],
+        'sgst_account_id': sa['sgst_id'], 'rounding_account_id': sa['rnd_id'],
+        'lines': [{'income_account_id': sa['rev_id'], 'description': 'Fictional design', 'sac_hsn': '998391',
+                   'quantity': 1, 'rate_paise': 10_000, 'tax_rate_bps': 1800}]}))
+    res = _journal(admin, entity_id, [
+        {'account_id': sa['ar_id'], 'side': 'debit', 'amount_paise': 5_000},
+        {'account_id': sa['rev_id'], 'side': 'credit', 'amount_paise': 5_000}])
+    assert res.status_code in (400, 422), res.text
+    assert 'credit note' in res.text
