@@ -1483,6 +1483,15 @@ def _report_dates(date_from: str | None = None, date_to: str | None = None, as_o
         raise HTTPException(422, 'The From date is after the To date. Pick a From date on or before the To date.')
 
 
+def _int_list(text):
+    if not text:
+        return None
+    try:
+        return [int(x) for x in text.split(',') if x.strip()]
+    except ValueError:
+        raise HTTPException(422, 'Projects to compare must be numbers separated by commas.')
+
+
 def _run_report(db, kind, params, user=None):
     from .report_engine import run_report
     try:
@@ -1493,10 +1502,12 @@ def _run_report(db, kind, params, user=None):
 
 @router.get('/reports/run')
 def report_run(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
-               date_to: str | None = None, compare: int = 0, tag: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+               date_to: str | None = None, compare: int = 0, tag: str | None = None, compare_projects: str | None = None,
+               user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """One runner for every statement report: period presets, compare columns and a drill-down filter."""
     return _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from,
-                                  'date_to': date_to, 'compare': compare, 'tag': tag}, user)
+                                  'date_to': date_to, 'compare': compare, 'tag': tag,
+                                  'compare_projects': _int_list(compare_projects)}, user)
 
 
 @router.get('/reports/run.pdf')
@@ -2127,6 +2138,46 @@ def create_account_budget_draft(v: AccountBudgetIn, user: User = Depends(permit(
         raise HTTPException(422, str(exc))
 
 
+class BudgetYearIn(BaseModel):
+    entity_id: int
+    account_id: int
+    start_year: int
+    annual_paise: int | None = None
+    monthly_paise: list[int] | None = None
+    note: str = Field(default='', max_length=250)
+
+
+class BudgetCopyIn(BaseModel):
+    entity_id: int
+    from_year: int
+    to_year: int
+    rise_bps: int = 0
+
+
+@router.post('/account-budgets/year')
+def create_year_budget_draft(v: BudgetYearIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a whole financial year of monthly budgets for one account as one ticket."""
+    from .budget_tools import year_payloads
+    try:
+        payloads = year_payloads(v.entity_id, v.account_id, v.start_year, annual_paise=v.annual_paise, monthly_paise=v.monthly_paise, note=v.note)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_account_budget', payloads, f'{len(payloads)} monthly budgets for one account')
+    return {'ticket_id': t.id, 'budget_count': len(payloads), 'status': t.status}
+
+
+@router.post('/account-budgets/copy-year')
+def copy_year_budget_draft(v: BudgetCopyIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft next year's budgets from this year's, each raised by a percentage, as one ticket."""
+    from .budget_tools import copy_payloads
+    try:
+        payloads = copy_payloads(db, v.entity_id, v.from_year, v.to_year, rise_bps=v.rise_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_account_budget', payloads, f'{len(payloads)} budgets copied to the next financial year')
+    return {'ticket_id': t.id, 'budget_count': len(payloads), 'status': t.status}
+
+
 @router.get('/reports/budget-vs-actual')
 def report_budget_vs_actual(entity_id: int, year_month: str,
                             user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -2177,10 +2228,7 @@ def report_ap_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date, today or as of a day."""
     _report_dates(as_of=as_of)
-    try:
-        return ap_ageing(db, entity_id, as_of=as_of)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'ap_ageing', {'entity_id': entity_id, 'date_to': as_of}, user)
 
 
 @router.get('/reports/ar-ageing')
@@ -2188,11 +2236,7 @@ def report_ar_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Receivable ageing across open client invoices."""
     _report_dates(as_of=as_of)
-    from .sales_receipts import ar_ageing
-    try:
-        return ar_ageing(db, entity_id, as_of=as_of)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'ar_ageing', {'entity_id': entity_id, 'date_to': as_of}, user)
 
 
 @router.get('/reports/sales-by-client')
@@ -2228,11 +2272,7 @@ def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | No
                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-1 outward supplies summary (B2B, B2C, Credit Notes)."""
     _report_dates(date_from, date_to)
-    from .tax_engine import gstr1_summary
-    try:
-        return gstr1_summary(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'gstr1', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 @router.get('/reports/gstr3b')
@@ -2240,11 +2280,7 @@ def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | N
                   user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-3B output tax vs eligible ITC summary."""
     _report_dates(date_from, date_to)
-    from .tax_engine import gstr3b_summary
-    try:
-        return gstr3b_summary(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'gstr3b', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 @router.get('/reports/tds-register')
@@ -2252,11 +2288,7 @@ def report_tds_register(entity_id: int, date_from: str | None = None, date_to: s
                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Section-wise and vendor-wise TDS Payable register."""
     _report_dates(date_from, date_to)
-    from .tax_engine import tds_payable_register
-    try:
-        return tds_payable_register(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'tds_register', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 @router.get('/reports/export.csv')

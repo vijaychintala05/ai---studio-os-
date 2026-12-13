@@ -10,7 +10,8 @@ const BM_KINDS = [
   ['expenses_by_project', 'Expenses by project'], ['expenses_by_client', 'Expenses by client'], ['billable_expenses', 'Billable expenses'],
   ['expense_details', 'Expense details'], ['bank_status', 'Bank reconciliation status'], ['unmatched_by_age', 'Unmatched bank lines by age'],
   ['pnl_by_tag', 'Profit and loss by tag'], ['pnl', 'Profit and loss'], ['balance_sheet', 'Balance sheet'], ['trial_balance', 'Trial balance'],
-  ['cash_flow', 'Cash flow'], ['moved_entries', 'Moved entries'],
+  ['cash_flow', 'Cash flow'], ['moved_entries', 'Moved entries'], ['year_end_adjustments', 'Year-end adjustments'], ['budget_vs_actual', 'Budget vs actual'],
+  ['ap_ageing', 'Payables ageing'], ['ar_ageing', 'Receivables ageing'], ['gstr1', 'GSTR-1 summary'], ['gstr3b', 'GSTR-3B summary'], ['tds_register', 'TDS register'],
 ];
 const BM_PRESETS = [['this_year', 'This financial year'], ['last_year', 'Last financial year'], ['this_quarter', 'This quarter'], ['last_quarter', 'Last quarter'], ['this_month', 'This month'], ['last_month', 'Last month'], ['year_to_date', 'Year to date'], ['custom', 'Custom dates']];
 
@@ -24,6 +25,7 @@ function bmTables(data) {
   const out = [];
   Object.entries(data || {}).forEach(([name, value]) => {
     if (name === 'report' || name === 'drill' || name === 'compare') return;
+    if (name === 'compare_projects') { out.push(`<h3>Compared projects</h3>` + value.map(c => `<h4>${bmEsc(c.name)}</h4>${bmTables(c.data)}`).join('')); return; }
     if (Array.isArray(value) && value.length && value.every(r => r && typeof r === 'object' && !Array.isArray(r))) {
       const cols = Object.keys(value[0]).filter(k => typeof value[0][k] !== 'object' || value[0][k] === null).slice(0, 8);
       out.push(`<h3>${bmEsc(bmLabel(name))}</h3><div class="w-table-wrap"><table class="w-table"><thead><tr>${cols.map(c => `<th scope="col">${bmEsc(bmLabel(c))}</th>`).join('')}</tr></thead><tbody>` +
@@ -49,6 +51,7 @@ function bmReportsPanel() {
     `<label class="g-field"><span>Period</span><select name="preset" class="form-input">${presets}</select></label>` +
     '<label class="g-field"><span>From (custom)</span><input type="date" name="date_from" class="form-input"></label><label class="g-field"><span>To (custom)</span><input type="date" name="date_to" class="form-input"></label>' +
     '<label class="g-field"><span>Tag name (for “by tag”)</span><input name="tag" class="form-input" maxlength="60"></label>' +
+    `<label class="g-field"><span>Compare projects (profit and loss, cash flow; hold Ctrl to pick 2 to 6)</span><select name="projects" class="form-input" multiple size="4">${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
     '<label class="g-field"><span>Earlier periods to compare</span><input type="number" name="compare" class="form-input" min="0" max="5" value="0"></label></div>' +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Run</button> ${pdf}</div></form>` +
     (b.result ? `<div class="section-gap"><h3>${bmEsc(b.result.report.title)}</h3>${bmTables(b.result)}</div>` +
@@ -174,6 +177,21 @@ function bmJournalPanel() {
     (state.bm.jprev ? `<p>${state.bm.jprev.length} journal(s) ready.</p><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>');
 }
 
+function bmBudgetPanel() {
+  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
+  const yr = new Date().getFullYear();
+  const years = [yr - 1, yr, yr + 1].map(y => `<option value="${y}"${y === yr ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('');
+  return bmPanel('Yearly budgets', 'Set a whole financial year (April to March) for one account in one go, or copy one year to the next with a rise. Each is one ticket; the Budget vs actual report shows the result.',
+    `<form id="bmBudgetYearForm"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +
+    `<label class="g-field"><span>Financial year</span><select name="year" class="form-input">${years}</select></label>` +
+    '<label class="g-field"><span>Yearly amount (₹), split evenly over 12 months</span><input name="annual" class="form-input" required inputmode="decimal"></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' +
+    `<form id="bmBudgetCopyForm" class="section-gap"><h3>Copy a year to the next</h3><div class="g-form"><label class="g-field"><span>Copy from</span><select name="from" class="form-input">${years}</select></label>` +
+    `<label class="g-field"><span>Copy to</span><select name="to" class="form-input">${[yr, yr + 1, yr + 2].map(y => `<option value="${y}"${y === yr + 1 ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('')}</select></label>` +
+    '<label class="g-field"><span>Rise (%)</span><input name="rise" class="form-input" inputmode="decimal" value="0"></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>');
+}
+
 function bmGstrPanel() {
   const g = state.bm.gstr;
   const t = g && g.totals;
@@ -218,7 +236,7 @@ function bmExpensePanel() {
 function bmToolbar() {
   const b = (k, l) => `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="${k}" aria-pressed="${state.bm.tool === k}">${bmEsc(l)}</button>`;
   return '<div class="money-filter-row section-gap" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' +
-    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('gstr', 'GSTR-2B check') + '</div></div>';
+    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + '</div></div>';
 }
 
 function bmToolPanel() {
@@ -228,6 +246,7 @@ function bmToolPanel() {
     case 'tags': return bmTagsPanel();
     case 'assets': return bmAssetsPanel();
     case 'journals': return bmJournalPanel();
+    case 'budgets': return bmBudgetPanel();
     case 'gstr': return bmGstrPanel();
     case 'expenses': return bmExpensePanel();
     default: return '';
@@ -258,6 +277,8 @@ function bmParams(f) {
   if (f.preset.value === 'custom') { if (f.date_from.value) p.set('date_from', f.date_from.value); if (f.date_to.value) p.set('date_to', f.date_to.value); }
   if (f.tag.value.trim()) p.set('tag', f.tag.value.trim());
   if (Number(f.compare.value) > 0) p.set('compare', String(Number(f.compare.value)));
+  const picked = Array.from(f.projects.selectedOptions).map(o => o.value);
+  if (picked.length) p.set('compare_projects', picked.join(','));
   return p;
 }
 
@@ -276,6 +297,7 @@ async function bmLoad(tool) {
     b.banks = await api(`/api/finance-ledger/banks/${ent}`); b.dash = null; b.feed = null; b.cat = null;
     b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
   }
+  if (tool === 'budgets') b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
   if (tool === 'journals') {
     b.journals = (await api('/api/books/journals-and-transfers')).manual_journals;
     b.templates = (await api(`/api/books/journal-templates?entity_id=${ent}`)).templates;
@@ -389,7 +411,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm');
+  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm, #bmBudgetYearForm, #bmBudgetCopyForm');
   if (!f) return;
   e.preventDefault();
   const b = state.bm, ent = bmEntity();
@@ -474,6 +496,16 @@ document.addEventListener('submit', async e => {
         expenses.push({...base, date: day.trim(), amount_paise: paise, note: note.join(',').trim()});
       }
       bmTicket(await api('/api/books/expenses/bulk', {method: 'POST', body: JSON.stringify({expenses, batch_key: key('bulk')})}), 'Approve it to record the expenses.'); return;
+    }
+    if (f.id === 'bmBudgetYearForm') {
+      const amt = bmPaise(f.annual.value);
+      if (amt === null || amt < 12) { notify('Enter the yearly amount like 120000 or 120000.50', true); return; }
+      bmTicket(await api('/api/books/account-budgets/year', {method: 'POST', body: JSON.stringify({entity_id: ent, account_id: Number(f.account.value), start_year: Number(f.year.value), annual_paise: amt})}), 'Approve it to set the 12 monthly budgets.'); return;
+    }
+    if (f.id === 'bmBudgetCopyForm') {
+      const rise = bmPaise(f.rise.value || '0');
+      if (rise === null) { notify('Enter the rise like 10 or 7.5', true); return; }
+      bmTicket(await api('/api/books/account-budgets/copy-year', {method: 'POST', body: JSON.stringify({entity_id: ent, from_year: Number(f.from.value), to_year: Number(f.to.value), rise_bps: rise})}), 'Approve it to set the copied budgets.'); return;
     }
     if (f.id === 'bmJTemplateForm') {
       const byCode = {}; (b.accounts || []).forEach(a => { byCode[String(a.code).toLowerCase()] = Number(a.id); });

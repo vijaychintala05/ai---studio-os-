@@ -103,7 +103,8 @@ MORE_KINDS = {'day_book': 'Day book', 'journal_report': 'Journal report', 'gener
               'expenses_by_project': 'Expenses by project', 'expenses_by_client': 'Expenses by client',
               'billable_expenses': 'Billable expenses', 'expense_details': 'Expense details',
               'bank_status': 'Bank reconciliation status', 'pnl_by_tag': 'Profit and loss by tag', 'unmatched_by_age': 'Unmatched bank lines by age',
-              'year_end_adjustments': 'Year-end adjustments'}
+              'year_end_adjustments': 'Year-end adjustments', 'budget_vs_actual': 'Budget vs actual', 'ap_ageing': 'Payables ageing',
+              'ar_ageing': 'Receivables ageing', 'gstr1': 'GSTR-1 summary', 'gstr3b': 'GSTR-3B summary', 'tds_register': 'TDS register'}
 ALL_KINDS = {**KINDS, **MORE_KINDS}
 PROJECT_KINDS = {'pnl', 'cash_flow'}
 
@@ -153,6 +154,23 @@ def run_report(db: Session, kind: str, params: dict, user=None) -> dict:
     result['report'] = {'kind': kind, 'title': ALL_KINDS[kind], 'filters': filters}
     result['drill'] = {'ledger_filters': filters}  # a click on an amount opens the account ledger with these same filters
     cmp_ = compare_periods(params, a, b) if kind != 'balance_sheet' else []
+    pids = params.get('compare_projects')
+    if pids:
+        if kind not in PROJECT_KINDS or project_id is not None or params.get('compare'):
+            raise ValueError('Comparing projects works on profit and loss and cash flow, for the whole company, without a period comparison.')
+        if not isinstance(pids, list) or not 2 <= len(pids) <= MAX_COMPARE or any(type(x) is not int for x in pids) or len(set(pids)) != len(pids):
+            raise ValueError(f'Pick between 2 and {MAX_COMPARE} different projects to compare.')
+        from .db import Project
+        out = []
+        for pid in pids:
+            if user is not None:
+                from .access import require_project_access
+                require_project_access(db, user, pid)
+            proj = db.get(Project, pid)
+            if proj is None:
+                raise ValueError('A project to compare was not found.')
+            out.append({'project_id': pid, 'name': proj.name, 'data': _one(db, kind, entity_id, a, b, pid)})
+        result['compare_projects'] = out
     if kind == 'balance_sheet' and params.get('compare'):
         raise ValueError('Compare is for reports over a period, not the balance sheet.')
     if cmp_:
@@ -189,6 +207,20 @@ def _more(db, kind, entity_id, a, b, params, user):
         data = rm.business_ratios(db, entity_id, **kw)
     elif kind.startswith('expenses_by_'):
         data = rm.expense_summary(db, entity_id, group_by=kind[len('expenses_by_'):], **kw)
+    elif kind == 'budget_vs_actual':
+        from .budget_tools import budget_report
+        data = budget_report(db, entity_id, a, b)
+    elif kind in ('ap_ageing', 'ar_ageing'):
+        if kind == 'ap_ageing':
+            from .books_routes import ap_ageing as _ap
+            data = _ap(db, entity_id, as_of=b)
+        else:
+            from .sales_receipts import ar_ageing as _ar
+            data = _ar(db, entity_id, as_of=b)
+    elif kind in ('gstr1', 'gstr3b', 'tds_register'):
+        from . import tax_engine as te
+        fn = {'gstr1': te.gstr1_summary, 'gstr3b': te.gstr3b_summary, 'tds_register': te.tds_payable_register}[kind]
+        data = fn(db, entity_id, date_from=a, date_to=b)
     elif kind == 'year_end_adjustments':
         from .journal_tools import year_end_adjustments
         data = year_end_adjustments(db, entity_id)

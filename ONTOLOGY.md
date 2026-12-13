@@ -193,7 +193,7 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 | Label | Routes | Meaning |
 | --- | --- | --- |
 | `ready` | 72 | Chat can do it today. |
-| `link` | 164 | Sensitive screen: chat gives a link, never a change. |
+| `link` | 166 | Sensitive screen: chat gives a link, never a change. |
 | `unsupported` | 206 | This operation is not implemented as a chat answer or proposal. |
 | `never` | 120 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
@@ -282,6 +282,8 @@ Every change below is an approval-ticket item. Money is whole paise. Tables are 
 - **Screens:** `static/books_more.js` (under Reports) covers more reports, bank reconciliation, tags, fixed assets and the GSTR-2B check.
 
 **Journal tools (v99).** `journal_tools.py`: `finance_journal_templates` (a person's saved layout, a preference) and `finance_auto_reversals` (a plan to reverse a posted manual journal on a later date; the daily rhythm job drafts the reversing `finance_manual_journal` for approval, once). Copy, CSV import and print reuse the existing manual-journal ticket and `render_report_pdf`. The `year_end_adjustments` report lists journals entered after their financial year ended.
+
+**Budgets v2.** `budget_tools.py` builds twelve `finance_account_budget` items for a year, or copies a year with a rise; no new tables. The runner gained `budget_vs_actual`, `ap_ageing`, `ar_ageing`, `gstr1`, `gstr3b` and `tds_register`, and `compare_projects` for profit and loss and cash flow.
 
 ## 4. Shared categories (Taxonomy rules)
 

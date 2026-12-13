@@ -285,6 +285,8 @@
   "POST /api/books/recurring",
   "POST /api/books/recurring/{entry_id}/generate-draft",
   "POST /api/books/account-budgets",
+  "POST /api/books/account-budgets/year",
+  "POST /api/books/account-budgets/copy-year",
   "GET /api/books/reports/budget-vs-actual",
   "GET /api/books/reports/trial-balance",
   "GET /api/books/reports/moved-entries",
@@ -625,7 +627,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 559,
+ "route_count": 561,
  "routes": [
   {
    "dependencies": [],
@@ -1085,6 +1087,32 @@
     "POST"
    ],
    "path": "/api/books/account-budgets",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "copy_year_budget_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/account-budgets/copy-year",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_year_budget_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/account-budgets/year",
    "status_code": null
   },
   {
