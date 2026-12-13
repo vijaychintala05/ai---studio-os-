@@ -45,6 +45,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 SalesQuoteAcceptance.quote_id.in_(existing_ids)))
             if acc:
                 raise ValueError(f'Quote {qno} is already accepted and cannot be revised.')
+            # A revision stays with its client and project; the same number for someone else would be filed as a
+            # new version of their quote and replace it on the Quotes list.
+            first = db.get(SalesQuote, min(existing_ids))
+            if first.client_id != client.id:
+                raise ValueError(f'Quote number {qno} is already used for another client. Choose a new quote number.')
+            if proj_id is not None and first.project_id is not None and first.project_id != proj_id:
+                raise ValueError(f'Quote {qno} is for another project. Choose a new quote number for this project.')
         qdate = _iso(d.get('quote_date'), 'Quote date')
         valid_until = _iso(d.get('valid_until'), 'Valid until date')
         if valid_until < qdate:
