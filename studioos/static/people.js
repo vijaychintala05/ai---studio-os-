@@ -1,6 +1,7 @@
 'use strict';
-/* People (phase 1): the directory and org chart, one person's record with their dated job history, and the work
-   calendar (state holidays, half days, the states the firm employs people in, and the yearly leave policy).
+/* People: the directory and org chart, one person's record with their dated job history, the work calendar (state
+   holidays, half days, the states the firm employs people in, and the yearly leave policy), and (phase 2) leave:
+   balances, asking for leave, the team leave calendar, requests to decide and the daily attendance status.
    People owns every fact about a person; Work and Books only read them. Every change drafts a change request
    (POST /api/people/propose, or /api/time/propose for holidays and pay), and nothing is saved until it is approved.
    What each part shows follows the server: it leaves out what a role may not see. Loaded after gapkit.js. */
@@ -165,6 +166,7 @@ function pePersonView() {
       gkForm('pay', gkInput('Monthly salary (₹)', 'rupees', 'required inputmode="decimal"') + gkInput('Applies from', 'effective_from', 'required', 'date') +
         gkInput('Why (optional)', 'reason', 'maxlength="300"'), 'Draft pay change', `data-id="${Number(p.id)}"`))]);
   }
+  if (d.jobs) parts.push(['leave', 'Leave', () => peLeavePanels(p.id, d.is_owner)]);
   if (d.can_edit) {
     let forms = gkWait(choices);
     if (choices && !choices.gkError) {
@@ -187,8 +189,15 @@ gkScreen('person', {
   click: {
     openPerson: el => peOpenPerson(el.dataset.id),
     backToPeople: () => switchView('people'),
+    month: el => { state.gk.ui.peMonth = el.dataset.month; },
   },
   submit: {
+    adjust: async form => {
+      const v = gkValues(form), days = Number(v.days);
+      if (!v.days || !Number.isFinite(days) || days * 2 !== Math.round(days * 2)) throw new Error('Give the days in half days, like 1.5 or -2.');
+      await pePropose('people_leave_adjust', {user_id: Number(form.dataset.id), year: Number(form.dataset.year), leave_type: v.leave_type,
+        days, note: v.note || ''});
+    },
     job: async form => {
       const v = gkValues(form);
       await pePropose('person_job_change', {
@@ -213,13 +222,14 @@ gkScreen('person', {
 
 /* ------------------------------------------------------------ Work calendar --------------------------- */
 
-function peLeaveForm(year, policy) {
+function peLeaveForm(year, policy, monthly) {
   const rows = [...(policy || [])];
   while (rows.length < PE_LEAVE_ROWS) rows.push({name: '', yearly_days: '', carry_forward_max: ''});
   return gkForm('leavePolicy', rows.map((t, i) =>
     gkInput(`Leave type ${i + 1}`, `name${i}`, 'maxlength="60"', 'text', t.name) +
     gkInput('Days a year', `days${i}`, 'inputmode="numeric"', 'text', t.yearly_days ?? '') +
-    gkInput('Most days carried to next year (empty for no limit)', `carry${i}`, 'inputmode="numeric"', 'text', t.carry_forward_max ?? '')).join(''),
+    gkInput('Most days carried to next year (empty for no limit)', `carry${i}`, 'inputmode="numeric"', 'text', t.carry_forward_max ?? '')).join('') +
+    gkInput('Most paid leave days in a month (empty for no limit)', 'monthly_limit', 'inputmode="numeric"', 'text', monthly ?? ''),
   `Draft leave policy for ${year}`, `data-year="${Number(year)}"`);
 }
 
@@ -248,7 +258,8 @@ function peCalendarView() {
   const leave = (policy ? gkStackTable(['Leave type', 'Days a year', 'Carried to next year'], policy.map(t => [esc(t.name), esc(String(t.yearly_days)),
     t.carry_forward_max === null ? 'No limit' : esc(peDays(t.carry_forward_max))]), 'No leave types: nobody gets paid leave this year.')
     : `<p class="muted">${cal.is_owner ? `Not set for ${year}. Until it is, the cost per productive hour takes no paid leave off.` : `The owner has not set the leave policy for ${year} yet.`}</p>`) +
-    (cal.is_owner ? peLeaveForm(year, policy) : '');
+    (policy && cal.monthly_limit ? `<p>Up to ${esc(peDays(cal.monthly_limit))} of paid leave a month. Sick leave is outside this limit.</p>` : '') +
+    (cal.is_owner ? peLeaveForm(year, policy, cal.monthly_limit) : '');
   return head(title, 'The days the firm works, and the holidays and leave that take time off.') + yearBar + gkSections('peCalSection', [
     ['summary', 'Working days', () => gkPanel(`Working days in ${year}`, 'A half-day holiday counts as half a day.', summary)],
     ['holidays', 'Holidays', () => gkPanel('Holidays', 'A state holiday is a day off only for people who work in that state.', holidays)],
@@ -285,6 +296,118 @@ gkScreen('workcalendar', {
       const v = gkValues(form);
       await pePropose('people_states_set', {states: Object.keys(v).filter(k => k.startsWith('st_')).map(k => v[k]).sort()});
     },
-    leavePolicy: async form => { await pePropose('people_leave_policy_set', {year: Number(form.dataset.year), types: peLeaveTypes(gkValues(form))}); },
+    leavePolicy: async form => {
+      const v = gkValues(form);
+      await pePropose('people_leave_policy_set', {year: Number(form.dataset.year), types: peLeaveTypes(v),
+        monthly_limit: peNumberOrNull(v.monthly_limit, 'The most leave days in a month')});
+    },
+  },
+});
+
+/* ------------------------------------------------------------ Leave (phase 2) ------------------------- */
+/* Balances are worked out by the server from the policy, carry-forward, comp-off earned, approved leave and requests
+   still waiting. Asking for leave drafts a request that a manager or the owner approves. */
+
+const PE_STATUS = {leave: ['On leave', 'warn'], off: ['Weekly off', ''], holiday: ['Holiday', ''], off_worked: ['Worked on a day off', 'good'],
+  present: ['Time logged', 'good'], no_time: ['No time logged', 'critical'], future: ['', '']};
+const peMonthNow = () => state.gk.ui.peMonth || localTodayIso().slice(0, 7);
+const peShiftMonth = (ym, by) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + by, 1)); return d.toISOString().slice(0, 7); };
+const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(ym)}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
+const peNum = n => (n === null || n === undefined) ? '' : esc(String(Number(n)));
+
+function peBalances(b) {
+  const rows = (b.types || []).filter(t => t.has_balance || t.taken || t.waiting).map(t => [
+    esc(t.type), t.has_balance ? peNum(t.allowed) : 'No limit', peNum(t.taken), peNum(t.waiting), t.has_balance ? `<strong>${peNum(t.left)}</strong>` : '']);
+  const notes = [];
+  if (!b.policy_set) notes.push(`The owner has not set the leave policy for ${b.year} yet, so only comp-off and loss of pay can be asked for.`);
+  if (b.monthly_limit) notes.push(`Paid leave is up to ${peDays(b.monthly_limit)} a month; sick leave is outside this limit.`);
+  if (b.other_leave_days) notes.push(`${peDays(b.other_leave_days)} of leave was saved without a leave type and is not counted above.`);
+  const carried = (b.types || []).filter(t => t.carried_in);
+  if (carried.length) notes.push('Carried in from last year: ' + carried.map(t => `${t.type} ${peDays(t.carried_in)}`).join(', ') + '.');
+  return gkStackTable(['Leave type', 'Days this year', 'Taken', 'Waiting', 'Left'], rows, 'No leave types.') +
+    notes.map(n => `<p class="muted">${esc(n)}</p>`).join('');
+}
+
+function peAttendance(a) {
+  const counts = a.counts || {};
+  const summary = ['present', 'leave', 'no_time', 'off_worked'].filter(k => counts[k]).map(k => `${PE_STATUS[k][0]}: ${peDays(counts[k])}`).join(' · ');
+  return (summary ? `<p>${esc(summary)}</p>` : '') + gkStackTable(['Date', 'Day', 'Status', 'Time'], (a.days || []).filter(x => x.status !== 'future').map(x => [
+    esc(x.date), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
+    x.minutes ? esc(peHours(x.minutes)) : '']), 'No days yet this month.');
+}
+
+function peLeavePanels(id, isOwner) {
+  const year = Number(localTodayIso().slice(0, 4));
+  const month = peMonthNow();
+  const d = gkGet(`pe:leave:${id}:${month}`, () => api(`/api/people/${Number(id)}/leave?year=${year}&month=${month}`));
+  if (!d || d.gkError) return gkWait(d);
+  const adjust = isOwner ? `<h3 class="panel-sub">Change a balance</h3>` + gkForm('adjust',
+    gkSelect('Leave type', 'leave_type', d.leave_types.filter(t => t !== 'Loss of pay').map(t => [t, t]), '') +
+    gkInput('Days to add (a minus sign takes away)', 'days', 'required inputmode="decimal"') +
+    gkInput('Why', 'note', 'required maxlength="300"'), `Draft balance change for ${year}`, `data-id="${Number(id)}" data-year="${year}"`) : '';
+  return gkPanel(`Leave in ${year}`, 'Worked out from the leave policy, leave carried in, comp-off earned and approved leave.', peBalances(d.balances) + adjust) +
+    gkPanel('Attendance', 'Each day of the month from the work calendar, approved leave and logged time.', peMonthBar(month) + peAttendance(d.attendance));
+}
+
+function peLeaveView() {
+  const title = 'Leave';
+  const me = state.user?.id;
+  if (!me) return head(title, '') + gkWait(null);
+  const month = peMonthNow();
+  const reqs = gkGet('pe:requests', () => api('/api/people/requests'));
+  const team = gkGet(`pe:team:${month}`, () => api(`/api/people/leave?month=${month}`));
+  const mine = gkGet(`pe:leave:${me}:${month}`, () => api(`/api/people/${Number(me)}/leave?month=${month}`));
+  const today = localTodayIso();
+  const askForm = mine && !mine.gkError ? gkForm('ask',
+    gkSelect('Leave type', 'leave_type', mine.leave_types.map(t => [t, t]), mine.leave_types[0] || '') +
+    gkInput('First day', 'from_date', 'required', 'date') + gkInput('Last day', 'to_date', 'required', 'date') +
+    gkInput('Reason (optional)', 'reason', 'maxlength="300"'), 'Ask for leave') : gkWait(mine);
+  const myRequests = reqs && !reqs.gkError ? gkStackTable(['Leave type', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
+    esc(r.leave_type || ''), esc(r.from_date), esc(r.to_date),
+    pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
+      r.status === 'approved' ? 'good' : r.status === 'waiting' ? 'warn' : ''),
+    r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}"`) : '']),
+    'You have not asked for leave yet.') : gkWait(reqs);
+  const claims = reqs && !reqs.gkError ? reqs.claims || {} : {};
+  const claimRows = [...(claims.pending || []).map(c => [c, 'Waiting for approval']), ...(claims.rejected || []).map(c => [c, 'Sent back']),
+    ...(claims.paid || []).map(c => [c, 'Paid'])];
+  const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(c.date), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
+    'No staff expense claims.') + `<p class="muted">Expense claims are made and paid in Books, under My claims.</p>`;
+  const toDecide = reqs && !reqs.gkError && reqs.can_decide ? gkStackTable(['Name', 'Leave type', 'From', 'To', 'Reason', ''], (reqs.to_decide || []).map(r => [
+    peOpen(r.user_id, r.name), esc(r.leave_type), esc(r.from_date), esc(r.to_date), esc(r.reason), gkButton('review', 'Review', `data-id="${Number(r.ticket_id)}"`)]),
+    'Nothing waiting for you.') : '';
+  const teamList = team && !team.gkError ? gkStackTable(['Name', 'Leave', 'From', 'To', ''], (team.leave || []).map(r => [
+    peOpen(r.user_id, r.name), esc(r.leave_type), esc(r.from_date), esc(r.to_date), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
+    'Nobody is on leave this month.') : gkWait(team);
+  return head(title, 'Ask for leave, see what you have left, and who is away.') + gkSections('peLeaveSection', [
+    ['mine', 'My leave', () => (mine && !mine.gkError ? gkPanel(`My leave in ${mine.balances.year}`, '', peBalances(mine.balances)) : gkWait(mine)) +
+      gkPanel('Ask for leave', 'Your request goes to a manager or the owner; nothing is booked until it is approved. Weekly offs and holidays are not counted.', askForm)],
+    toDecide && ['decide', 'To decide', () => gkPanel('Leave waiting for your decision', 'Open each one to approve or send it back.', toDecide)],
+    ['team', 'Team calendar', () => gkPanel('Who is away', '', peMonthBar(month) + teamList)],
+    ['requests', 'My requests', () => gkPanel('My leave requests', '', myRequests) + gkPanel('My expense claims', '', claimList)],
+    ['attendance', 'Attendance', () => mine && !mine.gkError ? gkPanel('My attendance', 'Each day of the month from the work calendar, approved leave and logged time.',
+      peMonthBar(month) + peAttendance(mine.attendance)) : gkWait(mine)],
+  ]);
+}
+
+gkScreen('leave', {
+  title: 'Leave', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts'], view: peLeaveView,
+  click: {
+    openPerson: el => peOpenPerson(el.dataset.id),
+    month: el => { state.gk.ui.peMonth = el.dataset.month; },
+    review: el => senseOfferImmediateReview(Number(el.dataset.id), 'Leave request'),
+    cancelLeave: async el => {
+      if (await askConfirm('Draft cancelling this leave?', 'Draft cancel')) {
+        await gkDraft(`/api/people/leave/${Number(el.dataset.id)}/cancel`, {});
+        gkForget('pe:');
+      }
+    },
+  },
+  submit: {
+    ask: async form => {
+      const v = gkValues(form);
+      await gkDraft('/api/people/leave/ask', {leave_type: v.leave_type, from_date: v.from_date, to_date: v.to_date, reason: v.reason || ''}, 'Leave asked for');
+      gkForget('pe:');
+    },
   },
 });

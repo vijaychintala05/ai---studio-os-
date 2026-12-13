@@ -44,7 +44,7 @@ def still_linked(db, entity_type, entity_id, undoing=frozenset()):
     return list(dict.fromkeys(found))
 
 
-TIME_UNDO_BLOCKED={'view_create','view_change','view_rollback','tax_rule_add','tax_rule_retire','budget_set','budget_retire','budget_ack','budget_setting','period_area_lock','period_area_reopen','legal_hold_place','legal_hold_release','party_tax_profile','time_log','time_edit','time_submit','time_approve','time_reject','time_send_back','leave_record','leave_cancel','holiday_add','holiday_remove','rate_set','task_estimate','time_setting','staff_salary_set','person_profile_set','person_job_change','people_states_set','people_leave_policy_set'}   # v0.18: corrected by the review steps, never hidden
+TIME_UNDO_BLOCKED={'view_create','view_change','view_rollback','tax_rule_add','tax_rule_retire','budget_set','budget_retire','budget_ack','budget_setting','period_area_lock','period_area_reopen','legal_hold_place','legal_hold_release','party_tax_profile','time_log','time_edit','time_submit','time_approve','time_reject','time_send_back','leave_record','leave_cancel','holiday_add','holiday_remove','rate_set','task_estimate','time_setting','staff_salary_set','person_profile_set','person_job_change','people_states_set','people_leave_policy_set','people_leave_request','people_leave_adjust'}   # v0.18: corrected by the review steps, never hidden
 
 
 def plan(db,ticket_id):
