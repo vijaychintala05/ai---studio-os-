@@ -22,7 +22,7 @@ def test_headings_are_the_owners_and_empty_sections_say_nothing():
                                   'Decisions & Approvals', 'Financial Transactions', "Tomorrow's Priorities")
     text = c.render_summary('Good morning Asha.', TODAY, c.MORNING_HEADINGS, {"Today's Priorities": ['#1 Pour slab (Villa A) due 2026-11-20']})
     lines = text.split(chr(10))
-    assert lines[0] == 'Good morning Asha. (2026-11-20)' and [l for l in lines if l.endswith(':')] == [h + ':' for h in c.MORNING_HEADINGS]
+    assert lines[0] == 'Good morning Asha. (20 Nov 2026)' and [l for l in lines if l.endswith(':')] == [h + ':' for h in c.MORNING_HEADINGS]
     assert '  - #1 Pour slab (Villa A) due 2026-11-20' in lines and text.count('  Nothing.') == 6
 
 

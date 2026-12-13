@@ -28,10 +28,25 @@ def day_text(value):
     return f'{day.day} {day.strftime("%b %Y")}' if day else str(value or '')
 
 
+def _quoted(title):
+    """An earlier task named in a sentence: its title in quotes, or "an earlier task" when the title is not known."""
+    return f'"{title}"' if title else 'an earlier task'
+
+
+def _waiting_words(item):
+    """'waiting for "Pour slab"' from the titles a caller added, or a count when only task numbers are known."""
+    titles = [t for t in (item.get('blocked_by_titles') or []) if t]
+    if titles:
+        return 'waiting for ' + ', '.join(_quoted(t) for t in titles)
+    n = len(item.get('blocked_by') or [])
+    return f"waiting for {n} earlier task{'s' if n != 1 else ''}" if n else ''
+
+
 def open_blockers(task_id, links, status_of):
     """Open hard predecessors of a task. links: [{'predecessor_id','successor_id','kind'}]."""
     return sorted(l['predecessor_id'] for l in links
-                  if l['successor_id'] == task_id and l['kind'] == 'hard' and status_of.get(l['predecessor_id'], 'open') not in CLOSED)
+                  if l['successor_id'] == task_id and l['kind'] == 'hard'
+                  and status_of.get(l['predecessor_id'], 'open') not in CLOSED and status_of.get(l['predecessor_id']) != 'deleted')
 
 
 def has_hard_predecessor(task_id, links):
@@ -87,7 +102,7 @@ def project_health(tasks, links, today):
         due, tid, blocker = sorted(risky)[0]
         return {'status': 'at_risk', 'overdue': 0, 'open': len(open_tasks),
                 'blocking': {'task_id': tid, 'title': by_id[tid]['title'],
-                             'reason': f"due {day_text(due)} but waiting for #{blocker} {by_id.get(blocker, {}).get('title', '')}".strip()}}
+                             'reason': f"due {day_text(due)} but waiting for {_quoted(by_id.get(blocker, {}).get('title'))}"}}
     return {'status': 'on_track', 'overdue': 0, 'open': len(open_tasks), 'blocking': None}
 
 
@@ -113,20 +128,23 @@ def snag_items(records, user_id, today):
 
 def morning_text(name, items, today):
     if not items:
-        return f'Good morning {name}. Nothing is due today or waiting to start ({today.isoformat()}).'
-    lines = [f'Good morning {name}. Your tasks for {today.isoformat()}:']
+        return f'Good morning {name}. Nothing is due today or waiting to start ({day_text(today)}).'
+    lines = [f'Good morning {name}. Your tasks for {day_text(today)}:']
     for i in items:
-        extra = f" (waiting for {', '.join('#' + str(b) for b in i['blocked_by'])})" if i['blocked_by'] else ''
-        label = f"snag #{i['snag_id']}" if i['reason'] == 'snag' else f"#{i['task_id']}"
-        lines.append(f"- {label} {i['title']}: {REASONS[i['reason']]}{extra}")
+        waiting = _waiting_words(i)
+        extra = f' ({waiting})' if waiting else ''
+        label = f"Snag: {i['title']}" if i['reason'] == 'snag' else i['title']
+        lines.append(f"- {label}: {REASONS[i['reason']]}{extra}")
     return '\n'.join(lines)
 
 
 def owner_text(project_name, health, today):
-    line = f"{project_name} on {today.isoformat()}: {LABELS[health['status']]}. {health['open']} open task(s), {health['overdue']} overdue."
+    n = health['open']
+    line = (f"{project_name} on {day_text(today)}: {LABELS[health['status']]}. "
+            f"{n} open task{'s' if n != 1 else ''}, {health['overdue']} overdue.")
     if health['blocking']:
         b = health['blocking']
-        line += f" Blocking: #{b['task_id']} {b['title']} ({b['reason']})."
+        line += f" Holding it up: {_quoted(b['title'])} ({b['reason']})."
     return line
 
 
@@ -169,20 +187,21 @@ def urgent(todos, today):
 
 
 def item_line(i, today=None):
-    label = f"snag #{i['snag_id']}" if i['reason'] == 'snag' else f"#{i['task_id']}"
-    bits = [f"{label} {i['title']}"]
+    """One line a person reads: the task or snag by its title, its project, a readable due day and what it waits for."""
+    bits = [f"Snag: {i['title']}" if i['reason'] == 'snag' else i['title']]
     if i.get('project'):
         bits.append(f"({i['project']})")
     if i.get('due'):
-        bits.append(f"due {i['due']}")
-    if i.get('blocked_by'):
-        bits.append('waiting for ' + ', '.join('#' + str(b) for b in i['blocked_by']))
+        bits.append(f"due {day_text(i['due'])}")
+    waiting = _waiting_words(i)
+    if waiting:
+        bits.append(waiting)
     return ' '.join(bits)
 
 
 def render_summary(greeting, today, headings, sections, per_section=8):
     """sections: {heading: [lines]}. Every heading is printed; an empty one says Nothing. Long lists are cut with a count."""
-    out = [f'{greeting} ({today.isoformat()})']
+    out = [f'{greeting} ({day_text(today)})']
     for h in headings:
         lines = [l for l in sections.get(h, []) if l]
         out.append(f'{h}:')
