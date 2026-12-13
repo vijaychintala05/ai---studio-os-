@@ -6,7 +6,7 @@
 Object.assign(state, {
   rp: {
     opts: null, entityId: null, projectId: '', dateFrom: '', dateTo: '',
-    month: new Date().toISOString().slice(0, 7),
+    month: (typeof localMonthIso === 'function' ? localMonthIso() : new Date().toISOString().slice(0, 7)),
     tab: 'pnl', data: null, loading: false, reportLoading: false, reportSeq: 0,
     taxPreview: null, recurring: [],
   },
@@ -70,7 +70,7 @@ function rpReportFilters(tab) {
   const {entityId, projectId, dateFrom, dateTo, month} = state.rp;
   const query = new URLSearchParams({entity_id: String(entityId)});
   if (tab === 'bva') {
-    query.set('year_month', month || new Date().toISOString().slice(0, 7));
+    query.set('year_month', month || (typeof localMonthIso === 'function' ? localMonthIso() : new Date().toISOString().slice(0, 7)));
   } else if (tab === 'bs' || tab === 'ar' || tab === 'ap') {
     if (dateTo) query.set('as_of', dateTo);
   } else {
@@ -82,7 +82,7 @@ function rpReportFilters(tab) {
 }
 
 function rpDateRangePreset(preset, todayIso) {
-  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || '')) ? todayIso : new Date().toISOString().slice(0, 10);
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || '')) ? todayIso : (typeof localTodayIso === 'function' ? localTodayIso() : new Date().toISOString().slice(0, 10));
   const [y, m] = base.split('-').map(Number);
   const pad = n => String(n).padStart(2, '0');
   const lastDay = (yr, mo) => `${yr}-${pad(mo)}-${pad(new Date(Date.UTC(yr, mo, 0)).getUTCDate())}`;
@@ -450,7 +450,7 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>Title</span><input name="title" class="form-input" required minlength="2" maxlength="120" placeholder="e.g. Monthly office rent"></label>` +
     `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +
     `<label class="g-field"><span>Cadence</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
-    `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(new Date().toISOString().slice(0, 10))}"></label>` +
+    `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc((typeof localTodayIso === 'function' ? localTodayIso() : new Date().toISOString().slice(0, 10)))}"></label>` +
     `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" required><option value="">Loading…</option></select></label>` +
     `</div><p class="muted">Each draft copies the saved entry's supplier or client, lines and tax, dated for its own period.</p>` +
     `<div class="section-gap"><button type="submit" class="btn btn-primary">Send template for approval</button></div></form>` +
