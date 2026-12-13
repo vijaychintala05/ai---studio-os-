@@ -423,6 +423,7 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
                                   'attachments': payment_receipts.get((record_kind, p.id), [])}
                                  for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
+                    'today': _today().isoformat(),
                     'credits': credits,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
