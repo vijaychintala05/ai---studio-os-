@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from .accounting_kernel import MAX_AMOUNT, _calendar_date
 from .chart_of_accounts import local_today
+from .chart_rules import account_is_postable, postable_clause
 from .db import (
     AccountingPolicy, ApprovalTicket, ApprovalTicketItem, Cost, FinanceReversal, GLAccount, GLJournal,
     Party, Payment, PaymentReversal, Project,
@@ -108,7 +109,7 @@ def preview_entry(db, entity_id, mapping, sources):
         issues.append('The chosen supplier differs from the original record. Review the supplier mapping.')
 
     debit = db.get(GLAccount, mapping.expense_account_id) if mapping.expense_account_id is not None else None
-    if debit is None or debit.kind != 'expense' or debit.entity_id != entity_id or not debit.active or not debit.posting_allowed:
+    if debit is None or debit.kind != 'expense' or debit.entity_id != entity_id or not account_is_postable(db, debit):
         issues.append('Choose an active expense account for this company.')
     approved_paid = sum(p['amount_paise'] for p in payments if p['status'] == 'approved')
     partly_paid = 0 < approved_paid < amount
@@ -128,8 +129,7 @@ def preview_entry(db, entity_id, mapping, sources):
         else:
             payable = db.scalar(select(GLAccount).join(AccountingPolicy, AccountingPolicy.payable_account_id == GLAccount.id)
                                 .where(AccountingPolicy.entity_id == entity_id, GLAccount.entity_id == entity_id,
-                                       GLAccount.kind == 'payable', GLAccount.active.is_(True),
-                                       GLAccount.posting_allowed.is_(True)))
+                                       GLAccount.kind == 'payable', postable_clause()))
             if payable is None:
                 issues.append('Set up an active Accounts Payable account for this company.')
             else:

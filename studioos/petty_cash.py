@@ -2,6 +2,7 @@
 from sqlalchemy import case, func, select
 
 from .access import visible_project_ids
+from .chart_rules import postable_clause
 from .db import AccountingEntity, ApprovalTicket, FinanceExpense, FinancePettyCashAccount, FinanceReversal, GLAccount, GLJournal, GLLine, User, add_audit
 from .paid_through import CASH_CODE
 
@@ -25,7 +26,7 @@ def my_accounts(db, user):
     ).join(FinancePettyCashAccount, FinancePettyCashAccount.account_id == GLAccount.id).where(
         FinancePettyCashAccount.user_id == user.id,
         FinancePettyCashAccount.entity_id == GLAccount.entity_id,
-        GLAccount.kind == 'cash', GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True),
+        GLAccount.kind == 'cash', postable_clause(),
     ).order_by(AccountingEntity.name, GLAccount.id)).all()
     if not accounts:
         return []

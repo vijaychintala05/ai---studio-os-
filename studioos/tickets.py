@@ -16,6 +16,7 @@ from .sales_quotes import SALES_QUOTE_FIELDS, SALES_QUOTE_TYPES
 from .sales_invoices import SALES_INVOICE_FIELDS, SALES_INVOICE_TYPES
 from .sales_receipts import SALES_RECEIPT_FIELDS, SALES_RECEIPT_TYPES
 from .credit_debit_notes import NOTE_FIELDS, NOTE_TYPES
+from .chart_of_accounts import CHART_TYPES, CHART_FIELDS
 from .tax_engine import TAX_SETTING_FIELDS, TAX_SETTING_TYPES
 from .recurring_budgets import RECURRING_BUDGET_FIELDS, RECURRING_BUDGET_TYPES
 from .books_extras import BOOKS_EXTRA_FIELDS, BOOKS_EXTRA_TYPES
@@ -53,11 +54,10 @@ RETIRED_TRACKER_FINANCE_KINDS = frozenset({
 RETIRED_TRACKER_KINDS = frozenset({'record_cost', 'update_cost', 'record_payment', 'legacy_money_action'}) | RETIRED_TRACKER_FINANCE_KINDS
 
 UNIVERSAL_TYPES={'metadata_summary','metadata_import','intake_file_accept','metadata_type_change','metadata_type_change_undo','metadata_pack_upgrade','metadata_dashboard','metadata_layout','metadata_alias','metadata_type_options','metadata_edge_remove','metadata_report','metadata_pack_install','metadata_type_adopt','metadata_type','metadata_type_extend','metadata_relation','metadata_record','metadata_record_update','metadata_record_delete','metadata_edge','metadata_view','metadata_workflow','metadata_calculation','metadata_document','metadata_document_revision','metadata_document_issue','metadata_document_withdraw'}
-FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
-             'finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',
+FINANCE_TYPES={'finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
+             *CHART_TYPES,
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
-CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
@@ -152,15 +152,8 @@ ALLOWED_FIELDS={
  'finance_inventory_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_material_issue':{'po_id','quantity','issue_reference','idempotency_key'},
  'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','signed_amount_paise','evidence_document_id'},
- 'finance_reconcile_bank':{'statement_line_id','journal_id'},
- 'finance_install_chart':{'entity_id','standard'},
- 'finance_opening_balances':{'entity_id','as_of','balances'},
- 'finance_account_alias':{'entity_id','account_id','alias','why'},
- 'finance_open_account':{'entity_id','name','parent_id','account_type','code','description','is_group','aliases','why'},
- 'finance_open_bank_account':{'entity_id','name','code','masked_identifier','parent_id','description'},
- 'finance_update_account':{'entity_id','account_id','parent_id','account_type','description','is_active','why'},
- 'finance_text_entry':{'entity_id','recipe','slots','accounts','project_id','idempotency_key'},
- 'finance_reverse_text_entry':{'entry_id','reason'}}
+ 'finance_reconcile_bank':{'statement_line_id','journal_id'}}
+ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
 ALLOWED_FIELDS.update(WORK_FIELDS)
 ALLOWED_FIELDS.update(TIME_FIELDS)
 ALLOWED_FIELDS.update(PEOPLE_FIELDS)

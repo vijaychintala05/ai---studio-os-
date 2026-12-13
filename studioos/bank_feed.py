@@ -14,12 +14,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .books_extras import bank_rule_stopped
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
                  GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
 
-BANK_FEED_TYPES = frozenset({'finance_bank_rule', 'finance_unreconcile_bank'})
+from .bank_matching import BANK_MATCH_FIELDS, BANK_MATCH_TYPES
+
+BANK_FEED_TYPES = frozenset({'finance_bank_rule', 'finance_unreconcile_bank'}) | BANK_MATCH_TYPES
 BANK_FEED_FIELDS = {
+    **BANK_MATCH_FIELDS,
     'finance_bank_rule': {'entity_id', 'bank_id', 'match_text', 'direction',
                           'suggested_account_id', 'suggested_party_id', 'suggested_project_id', 'note'},
     'finance_unreconcile_bank': {'reconciliation_id', 'reason'},
@@ -202,6 +206,12 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
             continue
         reconciled_stmt_ids.add(line_id)
         reconciled_journal_ids.add(journal_id)
+    from .bank_matching import active_matches
+    for m in active_matches(db, bank.id):
+        if as_of and m['last_day'] and m['last_day'] > as_of:
+            continue
+        reconciled_stmt_ids.update(m['line_ids'])
+        reconciled_journal_ids.update(m['journal_ids'])
 
     # Book GL lines on this bank's GL account
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
@@ -276,6 +286,9 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
+    if typ in BANK_MATCH_TYPES:
+        from . import bank_matching
+        return bank_matching.validate(db, typ, d, actor)
     if typ == 'finance_bank_rule':
         ent_id = int(d.get('entity_id') or 0)
         if not db.get(AccountingEntity, ent_id):
@@ -294,7 +307,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError('Direction must be outflow, inflow, or any.')
         acc_id = int(d.get('suggested_account_id') or 0)
         acc = db.get(GLAccount, acc_id)
-        if not acc or acc.entity_id != ent_id or not acc.active or not acc.posting_allowed:
+        if not acc or acc.entity_id != ent_id or not account_is_postable(db, acc):
             raise ValueError('Choose an active posting account in this company.')
         party_id = d.get('suggested_party_id')
         if party_id is not None:
@@ -346,6 +359,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 
 
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
+    if typ in BANK_MATCH_TYPES:
+        from . import bank_matching
+        return bank_matching.preview(db, typ, d, actor)
     clean = validate(db, typ, d, actor)
     if typ == 'finance_bank_rule':
         project = db.get(Project, clean['suggested_project_id']) if clean['suggested_project_id'] else None
@@ -357,6 +373,9 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 
 def apply(db: Session, item, actor) -> dict:
     typ = item.item_type
+    if typ in BANK_MATCH_TYPES:
+        from . import bank_matching
+        return bank_matching.apply(db, item, actor)
     clean = validate(db, typ, item.after_data, actor)
     if typ == 'finance_bank_rule':
         row = FinanceBankRule(
@@ -430,6 +449,10 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     all_recs = db.scalars(select(FinanceBankReconciliation).order_by(FinanceBankReconciliation.id.desc())).all()
     active_stmt_ids = {r.statement_line_id for r in all_recs if r.id not in unrec_ids}
     active_journal_ids = {r.journal_id for r in all_recs if r.id not in unrec_ids}
+    from .bank_matching import active_matches
+    for m in active_matches(db, bank.id):
+        active_stmt_ids.update(m['line_ids'])
+        active_journal_ids.update(m['journal_ids'])
     reversed_journals = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
 
     # Candidate posted journals on this bank's GL account that are not actively matched or reversed.

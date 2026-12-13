@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .access import visible_project_ids
 from .chart_of_accounts import chart_rows
 from .quantity import line_milli, qty_number
+from .chart_rules import postable_clause
 from .db import (AccountingEntity, AccountingPolicy, FinanceReversal, FinanceTaxSetting, GLAccount, GLJournal,
                  Party, Project, SalesAdvance, SalesInvoice, SalesInvoiceLine, SalesQuote,
                  SalesCreditNote, SalesQuoteAcceptance, SalesQuoteLine, SalesReceipt, User)
@@ -60,8 +61,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             vendors.append(choice)
 
     active_accounts = {}
-    for account in db.scalars(select(GLAccount).where(GLAccount.active.is_(True),
-            GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name, GLAccount.id)):
+    for account in db.scalars(select(GLAccount).where(postable_clause()).order_by(GLAccount.name, GLAccount.id)):
         active_accounts.setdefault(account.entity_id, []).append(account)
     tax_settings = {}
     for ts in db.scalars(select(FinanceTaxSetting).order_by(FinanceTaxSetting.id)).all():
@@ -480,12 +480,10 @@ def sales_invoice_payment_history(invoice_id: int, user: User = Depends(permit(*
                                     number=inv.invoice_number, total=hist['total_paise'], owed=hist['owed_paise'], due_date=inv.due_date,
                                     today=_today().isoformat())
     accounts = [{'id': a.id, 'name': a.name} for a in db.scalars(select(GLAccount).where(
-        GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), GLAccount.active.is_(True),
-        GLAccount.posting_allowed.is_(True)).order_by(GLAccount.name))]
+        GLAccount.entity_id == inv.entity_id, GLAccount.kind.in_(('bank', 'cash')), postable_clause()).order_by(GLAccount.name))]
     # v88: expense accounts a bad debt can be written off to, the likeliest (named bad debt) first.
     expense = sorted(db.scalars(select(GLAccount).where(
-        GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', GLAccount.active.is_(True),
-        GLAccount.posting_allowed.is_(True))), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
+        GLAccount.entity_id == inv.entity_id, GLAccount.kind == 'expense', postable_clause())), key=lambda a: ('bad debt' not in (a.name or '').lower(), a.name or ''))
     return {**hist, 'show_by_default': load_brand(db)['show_payments_default'], 'entity_id': inv.entity_id,
             'expense_accounts': [{'id': a.id, 'name': a.name} for a in expense],
             'accounts': accounts, 'today': _today().isoformat(), 'share': share_block(client, subject, body),

@@ -52,7 +52,7 @@ def test_install_adds_groups_places_setup_accounts_and_is_not_repeated(admin):
     assert by_code['SUNDRY_CREDITORS']['is_group'] and not by_code['SUNDRY_CREDITORS']['postable']
     assert by_code['1000']['parent'] == by_code['BANK_ACCOUNTS']['id']             # the approved ICICI bank account, placed
     assert by_code['2100']['parent'] == by_code['CURRENT_LIABILITIES']['id']        # the AP control account, placed
-    assert chart['balanced'] and chart['standard'] == {'key': 'india_interiors', 'version': 1}
+    assert chart['balanced'] and chart['standard'] == {'key': 'india_interiors', 'version': 2}
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(GLPostingRecipe)) == 5
     again = write(admin, 'post', '/api/universal/proposals', {'kind': 'finance_install_chart', 'data': {'entity_id': entity, 'standard': 'india_interiors'},

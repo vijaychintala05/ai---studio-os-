@@ -153,9 +153,11 @@ def bills_due(db: Session, today: dt.date) -> int:
 
 def bank_lines_unmatched(db: Session, today: dt.date) -> int:
     cutoff = (today - dt.timedelta(days=BANK_LINE_AGE_DAYS)).isoformat()
+    from .bank_matching import matched_line_ids
     count = db.scalar(select(func.count(FinanceBankStatementLine.id)).where(
         FinanceBankStatementLine.booking_date <= cutoff,
-        ~select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id).exists())) or 0
+        ~select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id).exists(),
+        FinanceBankStatementLine.id.notin_(matched_line_ids(db) or {-1}))) or 0
     if not count:
         return 0
     body = f'{count} bank line{"s" if count != 1 else ""} older than {BANK_LINE_AGE_DAYS} days still not matched to a record.'

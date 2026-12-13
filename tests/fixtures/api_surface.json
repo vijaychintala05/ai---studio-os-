@@ -77,6 +77,9 @@
   "GET /api/finance-ledger/staff-payments/{entity_id}",
   "POST /api/finance-ledger/legacy-expenses/{entity_id}/preview",
   "GET /api/finance-ledger/general-ledger/{entity_id}/{account_id}",
+  "GET /api/finance-ledger/account/{entity_id}/{account_id}",
+  "GET /api/finance-ledger/watchlist",
+  "PUT /api/finance-ledger/account/{entity_id}/{account_id}/watch",
   "GET /api/finance-ledger/integrity/{entity_id}",
   "GET /api/finance-ledger/trial-balance/{entity_id}",
   "GET /api/finance-ledger/bills/{bill_id}",
@@ -229,6 +232,8 @@
   "POST /api/books/bank-feed/{bank_id}/import-csv",
   "POST /api/books/bank-rules",
   "POST /api/books/bank-unreconcile",
+  "POST /api/books/bank-matches",
+  "POST /api/books/bank-matches/undo",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
   "POST /api/books/tax/preview",
@@ -243,6 +248,7 @@
   "POST /api/books/account-budgets",
   "GET /api/books/reports/budget-vs-actual",
   "GET /api/books/reports/trial-balance",
+  "GET /api/books/reports/moved-entries",
   "GET /api/books/reports/project-profitability",
   "GET /api/books/reports/ap-ageing",
   "GET /api/books/reports/ar-ageing",
@@ -256,6 +262,16 @@
   "POST /api/books/bills/allocate",
   "POST /api/books/accounts",
   "POST /api/books/accounts/update",
+  "POST /api/books/accounts/move-entries",
+  "POST /api/books/accounts/merge",
+  "POST /api/books/chart-settings",
+  "POST /api/books/default-accounts",
+  "POST /api/books/opening-balances/csv",
+  "POST /api/books/accounts/bulk/preview",
+  "POST /api/books/accounts/bulk",
+  "GET /api/books/accounts/export.csv",
+  "POST /api/books/accounts/import/preview",
+  "POST /api/books/accounts/import/draft",
   "POST /api/books/parties/{party_id}/edit",
   "POST /api/books/vendors",
   "POST /api/books/clients",
@@ -570,7 +586,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 504,
+ "route_count": 520,
  "routes": [
   {
    "dependencies": [],
@@ -1051,6 +1067,97 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "bulk_accounts_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/bulk",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "bulk_accounts_preview",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/bulk/preview",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "export_accounts_csv",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/accounts/export.csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "import_accounts_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/import/draft",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "import_accounts_preview",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/import/preview",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "merge_accounts_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/merge",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "move_entries_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/move-entries",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "update_account_draft",
    "methods": [
     "POST"
@@ -1108,6 +1215,32 @@
     "POST"
    ],
    "path": "/api/books/bank-feed/{bank_id}/import-csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_bank_match_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-matches",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_bank_unmatch_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-matches/undo",
    "status_code": null
   },
   {
@@ -1259,11 +1392,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "chart_settings_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/chart-settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_client_draft",
    "methods": [
     "POST"
    ],
    "path": "/api/books/clients",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "default_account_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/default-accounts",
    "status_code": null
   },
   {
@@ -1342,6 +1501,19 @@
     "GET"
    ],
    "path": "/api/books/month-end",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "opening_balances_from_csv",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/opening-balances/csv",
    "status_code": null
   },
   {
@@ -1614,6 +1786,19 @@
     "GET"
    ],
    "path": "/api/books/reports/gstr3b",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_moved_entries",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/moved-entries",
    "status_code": null
   },
   {
@@ -2163,6 +2348,30 @@
     "_db",
     "current_user"
    ],
+   "handler": "account_details_report",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/account/{entity_id}/{account_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "watch_account",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/finance-ledger/account/{entity_id}/{account_id}/watch",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
    "handler": "supplier_advances",
    "methods": [
     "GET"
@@ -2515,6 +2724,18 @@
     "GET"
    ],
    "path": "/api/finance-ledger/trial-balance/{entity_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "_db",
+    "current_user"
+   ],
+   "handler": "account_watchlist",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/finance-ledger/watchlist",
    "status_code": null
   },
   {

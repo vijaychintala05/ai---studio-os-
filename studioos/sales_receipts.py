@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .number_input import whole_number
 from .project_links import project_client, project_for_company
+from .chart_rules import account_is_postable
 from .db import (AccountingEntity, FinanceReversal, GLAccount, GLJournal, GLLine,
                  Party, SalesAdvance, SalesAdvanceAllocation, SalesCreditNote, SalesInvoice,
                  SalesReceipt, add_audit)
@@ -134,7 +135,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         tds_acc_id = None
         if tds > 0:
             tacc = db.get(GLAccount, int(d.get('tds_account_id') or 0))
-            if not tacc or tacc.entity_id != inv.entity_id or not tacc.active or not tacc.posting_allowed:
+            if not tacc or tacc.entity_id != inv.entity_id or not account_is_postable(db, tacc):
                 raise ValueError('Choose an active TDS Receivable account when TDS is deducted.')
             tds_acc_id = tacc.id
         if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == inv.journal_id)):
@@ -200,7 +201,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if not dep or dep.entity_id != ent_id or dep.kind not in ('bank', 'cash') or not dep.active:
             raise ValueError('Choose an active bank or cash account.')
         adv_acc = db.get(GLAccount, int(d.get('advance_account_id') or 0))
-        if not adv_acc or adv_acc.entity_id != ent_id or not adv_acc.active or not adv_acc.posting_allowed:
+        if not adv_acc or adv_acc.entity_id != ent_id or not account_is_postable(db, adv_acc):
             raise ValueError('Choose an active Client Advances liability account.')
         if adv_acc.kind != 'liability':
             # Money held for a client is owed back until it pays an invoice; an income or bank account would

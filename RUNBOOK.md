@@ -432,3 +432,15 @@ Set the switch to `false` to return to the existing chat and views paths. Previo
 Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
 `/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
 the component tree before conversion. The browser uses the built-in renderer with its existing format.
+
+## Chart of accounts: moving, merging, opening balances (v91)
+
+Every chart change is an approval ticket; a person reviews it before anything posts.
+
+- **Move entries** (Chart of accounts, Chart tools, Move entries): pick the "from" account, tick the entries, give a reason of at least 10 characters. Approval posts one correcting journal per moved entry, dated like the original (or today). The original is never edited. A line can be moved once; to undo, move the correcting line back. Customer, supplier and bank accounts (control accounts) cannot be moved this way.
+- **Merge accounts**: moves every entry (up to 500) to the account that remains, makes the old account inactive and keeps its name as another name for the remaining account.
+- **Opening balances**: enter them once, before other entries. If debits and credits differ, the difference is posted to "Opening Balance Adjustments" and shown on the card; ask the accountant to clear it. To correct an opening, reverse the opening journal and enter it again.
+- **Period lock area "Accounts"**: locking a month in this area blocks manual journals, typed entries, moves and openings dated in that month.
+- **Account codes and default accounts**: changes apply to entries made from now on.
+- **Moved entries report**: Books reports, `moved-entries` (CSV export supported).
+- **Database**: version 91 adds columns and four tables (additive only). It touches `db.py` and a migration, so the pull request waits for the owner's yes before merge.
