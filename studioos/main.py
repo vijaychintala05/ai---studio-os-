@@ -1464,8 +1464,19 @@ def propose_petty_cash_topup(v: PettyCashTopupIn, user: User = Depends(current_u
             raise HTTPException(409, 'This request was already used for a different top-up.')
     return result
 
+def _plain_audit(x):
+    """'Ticket #14, item #14: update_task' read as 'Saved: Task update' (and the owner's self-approval note in plain words)
+    for Home's recent activity; the log itself is unchanged."""
+    from .chat_ux import ITEM_TITLES
+    if x.action=='owner_self_approval':
+        m=re.fullmatch(r'Owner approved their own money entry \(ticket #\d+, ([a-z ]+)\)',x.description or '')
+        kind=m.group(1).replace(' ','_') if m else ''
+        return f'Owner approved their own entry: {ITEM_TITLES[kind]}' if kind in ITEM_TITLES else None
+    m=re.fullmatch(r'Ticket #\d+, item #\d+: ([a-z_]+)',x.description or '') if x.action=='ticket_commit' else None
+    return f'Saved: {ITEM_TITLES[m.group(1)]}' if m and m.group(1) in ITEM_TITLES else None
+
 def audit_rows(db):
-    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(80)).all()]
+    return [{'id':x.id,'action':x.action,'entity_type':x.entity_type,'entity_id':x.entity_id,'description':x.description,'plain':_plain_audit(x),'actor':x.actor,'created_at':x.created_at.isoformat()} for x in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(80)).all()]
 
 @app.get('/api/activity')
 def activity(user:User=Depends(permit(*FINANCE_READ)),db:Session=Depends(get_db)):

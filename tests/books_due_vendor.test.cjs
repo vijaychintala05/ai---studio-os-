@@ -27,7 +27,7 @@ function setup() {
   } };
 }
 
-test('vendor focus and Show all vendors preserve bill identity and due groups', () => {
+test('vendor focus and Show all suppliers preserve bill identity and due groups', () => {
   const { html, clear } = setup();
   const focused = html();
   assert.match(focused, /Showing bills for <strong>Fictional Tiles/);
@@ -47,11 +47,11 @@ test('unmatched, invalid and empty vendor focus retain a way back to all bills',
     book.dueFilterVendor.id = id;
     const empty = html();
     assert.match(empty, /No unpaid bills match this filter/);
-    assert.match(empty, /Show all vendors/);
+    assert.match(empty, /Show all suppliers/);
     assert.doesNotMatch(empty, /due_pick|Select all/);
   }
   book.dueData = {};
-  assert.match(html(), /Show all vendors/);
+  assert.match(html(), /Show all suppliers/);
   clear();
   assert.match(html(), /No unpaid bills right now/);
 });

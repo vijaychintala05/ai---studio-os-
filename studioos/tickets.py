@@ -1160,7 +1160,41 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
             try:return merged(db,item)
             except ValueError:pass  # invalid drafts remain visible; approval still validates them
         return item.flags or []
+    def id_names(item):
+        """The names behind the ids a change refers to, so its review reads "SP-101 paid from Current Account", not "bill 1 paid through 3"."""
+        from .db import FinanceDirectBill, FinanceSupplierBill, SalesInvoice, SalesQuote
+        data = item.after_data or {}
+        names = {}
+        for key, ident in data.items():
+            if type(ident) is not int:
+                continue
+            if key == 'paid_through_id' or key.endswith('account_id'):
+                row = db.get(GLAccount, ident)
+                name = row.name if row else None
+            elif key == 'invoice_id':
+                row = db.get(SalesInvoice, ident)
+                name = row.invoice_number if row else None
+            elif key == 'quote_id':
+                row = db.get(SalesQuote, ident)
+                name = row.quote_number if row else None
+            elif key == 'bill_id':
+                row = db.get(FinanceDirectBill if item.item_type in DIRECT_BILL_TYPES else FinanceSupplierBill, ident)
+                name = row.invoice_number if row else None
+            elif key == 'project':
+                row = db.get(Project, ident)
+                name = row.name if row else None
+            else:
+                continue
+            if name:
+                names[key] = name
+        return names
     def display_values(item):
+        out = item_display_values(item)
+        names = id_names(item)
+        if names:
+            out = {**out, 'display_values': {**names, **(out.get('display_values') or {})}}
+        return out
+    def item_display_values(item):
         data = item.after_data or {}
         if item.item_type == form_fields.SALARY_TYPE:
             ident = data.get('user_id')
