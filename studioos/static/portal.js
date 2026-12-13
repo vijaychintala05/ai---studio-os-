@@ -131,6 +131,7 @@
     var msg = el('p', 'msg', ''); msg.hidden = true; msg.setAttribute('role', 'alert');
     var buttons = el('div', 'buttons');
     var approve = el('button', 'btn primary', a.state === 'approved' ? 'Approved' : 'Approve'); approve.type = 'button';
+    if (a.state === 'approved') { approve.disabled = true; approve.setAttribute('aria-disabled', 'true'); }   // already answered: nothing to press
     var change = el('button', 'btn', 'Ask for changes'); change.type = 'button';
     var form = el('div', ''); form.hidden = true;
     var ta = el('textarea', ''); ta.rows = 3; ta.maxLength = 2000; ta.setAttribute('aria-label', 'What would you like changed?');
@@ -143,7 +144,7 @@
       }).catch(function (e) {
         msg.textContent = e.status === 401 ? 'Your session ended. Sign in again.' : e.message; msg.hidden = false;
         if (e.status === 401) toLogin('Your session ended. Sign in again.');
-      }).then(function () { buttonsToLock.forEach(function (b) { b.disabled = false; }); });
+      }).then(function () { buttonsToLock.forEach(function (b) { b.disabled = b === approve && a.state === 'approved'; }); });
     }
     approve.addEventListener('click', function () { if (a.state !== 'approved') submit('approved', '', [approve, change]); });
     change.addEventListener('click', function () { form.hidden = !form.hidden; if (!form.hidden) ta.focus(); });
@@ -163,7 +164,7 @@
         var li = el('li', 'item'); li.id = 'file-' + it.id;
         li.appendChild(el('h2', '', it.title));
         var row = el('div', 'row');
-        row.appendChild(el('span', 'tag', it.kind));
+        if (it.kind) row.appendChild(el('span', 'tag', it.kind));
         if (it.added) row.appendChild(el('span', 'muted', 'Added ' + when(it.added)));
         li.appendChild(row);
         if (it.note) li.appendChild(el('p', '', it.note));
