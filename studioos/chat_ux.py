@@ -41,6 +41,7 @@ ITEM_TITLES = {
     'propose_data_type': 'New kind of information',
     'finance_install_chart': 'Chart of accounts', 'finance_open_account': 'New account',
     'finance_text_entry': 'Entry', 'finance_reverse_text_entry': 'Entry reversal',
+    'finance_move_entries': 'Move entries', 'finance_merge_accounts': 'Merge accounts',
     'finance_expense': 'Expense', 'finance_reverse_expense': 'Expense reversal',
     'finance_correct_expense': 'Correct an expense',
     'finance_direct_bill': 'Supplier bill', 'finance_reverse_direct_bill': 'Supplier bill reversal',

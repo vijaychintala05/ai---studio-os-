@@ -1700,6 +1700,52 @@ def update_account_draft(v: UpdateAccountIn, user: User = Depends(permit(*CHART_
         raise HTTPException(422, str(exc))
 
 
+class MoveEntriesIn(BaseModel):
+    entity_id: int
+    from_account_id: int
+    to_account_id: int
+    line_ids: list[int] = Field(min_length=1, max_length=500)
+    date_rule: str = Field(default='original', max_length=10)
+    reason: str = Field(min_length=10, max_length=400)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class MergeAccountsIn(BaseModel):
+    entity_id: int
+    from_account_id: int
+    into_account_id: int
+    date_rule: str = Field(default='original', max_length=10)
+    reason: str = Field(min_length=10, max_length=400)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/accounts/move-entries')
+def move_entries_draft(v: MoveEntriesIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """Draft a move of chosen entries from one account to another. Posts only after approval, by a second person."""
+    from .main import _manual_draft
+    payload = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    try:
+        from .chart_of_accounts import validate as _coa_validate
+        _coa_validate(db, 'finance_move_entries', payload, None, actor=user)   # project access needs the person drafting
+        return _manual_draft(db, user, 'finance_move_entries', payload, evidence=f'Move {len(v.line_ids)} entries', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/accounts/merge')
+def merge_accounts_draft(v: MergeAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    payload = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    try:
+        from .chart_of_accounts import validate as _coa_validate
+        _coa_validate(db, 'finance_merge_accounts', payload, None, actor=user)
+        return _manual_draft(db, user, 'finance_merge_accounts', payload, evidence='Merge accounts', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 class ZohoPartyIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     phone: str = Field(default='', max_length=20)

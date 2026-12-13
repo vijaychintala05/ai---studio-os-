@@ -40,10 +40,12 @@ KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'a
 
 ZOHO_ACCOUNT_TYPES = ACCOUNT_TYPES   # the one list lives in chart_rules.py
 
-CHART_TYPES = ('finance_account_alias', 'finance_install_chart', 'finance_open_account',
+CHART_TYPES = ('finance_move_entries', 'finance_merge_accounts', 'finance_account_alias', 'finance_install_chart', 'finance_open_account',
                   'finance_open_bank_account', 'finance_update_account',
                   'finance_text_entry', 'finance_reverse_text_entry', 'finance_opening_balances')
 CHART_FIELDS = {
+    'finance_move_entries': {'entity_id', 'from_account_id', 'to_account_id', 'line_ids', 'date_rule', 'reason', 'idempotency_key'},
+    'finance_merge_accounts': {'entity_id', 'from_account_id', 'into_account_id', 'date_rule', 'reason', 'idempotency_key'},
     'finance_account_alias': {'entity_id','account_id','alias','why'},
     'finance_install_chart': {'entity_id', 'standard'},
     'finance_opening_balances': {'entity_id','as_of','balances'},
@@ -765,6 +767,14 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             if blocked:
                 raise ValueError(f'"{row["name"]}" cannot be made inactive yet: {blockers_text(blocked)}.')
         return
+    if typ in ('finance_move_entries', 'finance_merge_accounts'):
+        merging = typ == 'finance_merge_accounts'
+        need = {'entity_id', 'from_account_id', 'into_account_id' if merging else 'to_account_id', 'reason'} | (set() if merging else {'line_ids'})
+        if not need <= set(d):
+            raise ValueError('Name the company, the two accounts, the reason' + ('' if merging else ' and the entries'))
+        from .chart_moves import validate_move
+        validate_move(db, d, actor, merging)
+        return
     if typ == 'finance_text_entry':
         if not {'entity_id', 'recipe', 'slots', 'accounts', 'idempotency_key'} <= set(d):
             raise ValueError('An entry needs a company, what kind of entry it is, its details and the accounts used')
@@ -823,6 +833,17 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             require_project_access(db, actor, entry.project_id)
         return
     raise ValueError('Unsupported entry')
+
+
+def _check_open_day(db: Session, entity_id: int, day, label: str) -> None:
+    """A posting dated ``day`` must fall in an open month. The final close and the books' area locks both apply."""
+    from .accounting_kernel import _check_open
+    _check_open(db, entity_id, day.isoformat())
+
+
+def next_profile_for_update(db: Session, account_id: int, ticket_id: int, **changes):
+    """A new profile row for an account: everything from its newest row, then ``changes`` (an approved ticket's doing)."""
+    return next_profile(latest_profile(db, account_id), account_id=account_id, ticket_id=ticket_id, **changes)
 
 
 def _posted_line_count(db: Session, account_id: int) -> int:
@@ -891,6 +912,9 @@ def apply(db: Session, item, actor: str) -> dict:
             validate_source(db,item)
         from .finance_review import require_current_confirmation
         require_current_confirmation(db,item)
+    if typ in ('finance_move_entries', 'finance_merge_accounts'):
+        from .chart_moves import apply_move, apply_merge
+        return apply_merge(db, item, actor) if typ == 'finance_merge_accounts' else apply_move(db, item, actor)
     if typ == 'finance_account_alias':
         previous=db.scalar(select(GLAccountProfile).where(GLAccountProfile.account_id==d['account_id']).order_by(GLAccountProfile.id.desc()))
         row=next_profile(previous,account_id=previous.account_id,ticket_id=item.ticket_id,

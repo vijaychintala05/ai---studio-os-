@@ -469,6 +469,27 @@ def fill(db: Session, item: dict) -> None:
         ]
         _problems(db, item)
         return
+    if typ in ('finance_move_entries', 'finance_merge_accounts'):
+        rows = coa.chart_rows(db, after.get('entity_id')) if type(after.get('entity_id')) is int else {}
+        src = rows.get(after.get('from_account_id'))
+        dst = rows.get(after.get('into_account_id') if typ == 'finance_merge_accounts' else after.get('to_account_id'))
+        n = len(after.get('line_ids') or [])
+        merge = typ == 'finance_merge_accounts'
+        item['title'] = 'Merge accounts' if merge else 'Move entries'
+        item['line'] = (f'Merge "{src["name"] if src else "?"}" into "{dst["name"] if dst else "?"}"' if merge
+                        else f'Move {n} entr{"y" if n == 1 else "ies"} from "{src["name"] if src else "?"}" to "{dst["name"] if dst else "?"}"')
+        item['fields'] = [
+            {'key': 'from_account_id', 'label': 'From', 'display': src['name'] if src else '—', 'raw': after.get('from_account_id'), 'marker': 'sourced', 'locked': True},
+            {'key': 'to_account_id', 'label': 'Into' if merge else 'To', 'display': dst['name'] if dst else '—', 'raw': dst['id'] if dst else None, 'marker': 'sourced', 'locked': True},
+            {'key': 'date_rule', 'label': 'Dated', 'display': 'Today' if after.get('date_rule') == 'today' else 'The original date of each entry',
+             'raw': after.get('date_rule', 'original'), 'marker': 'sourced', 'locked': True},
+            {'key': 'reason', 'label': 'Why', 'display': after.get('reason') or '—', 'raw': after.get('reason'), 'marker': 'sourced', 'locked': True}]
+        item['notes'] = ['Nothing posted before is changed. Each entry gets a correcting entry that takes it out of the old account and puts it in the new one.',
+                         'Totals of the two accounts change from the dates shown; reports for closed months keep their old figures only if the month is closed.']
+        if merge:
+            item['notes'].append('The old account becomes inactive and its name is kept as another name of the account that remains.')
+        _problems(db, item)
+        return
     if typ == 'finance_update_account':
         rows = coa.chart_rows(db, after.get('entity_id')) if type(after.get('entity_id')) is int else {}
         acc = rows.get(after.get('account_id'))

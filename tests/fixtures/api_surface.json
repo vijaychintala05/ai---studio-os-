@@ -253,6 +253,8 @@
   "POST /api/books/bills/allocate",
   "POST /api/books/accounts",
   "POST /api/books/accounts/update",
+  "POST /api/books/accounts/move-entries",
+  "POST /api/books/accounts/merge",
   "POST /api/books/parties/{party_id}/edit",
   "POST /api/books/vendors",
   "POST /api/books/clients",
@@ -567,7 +569,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 501,
+ "route_count": 503,
  "routes": [
   {
    "dependencies": [],
@@ -1040,6 +1042,32 @@
     "POST"
    ],
    "path": "/api/books/accounts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "merge_accounts_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/merge",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "move_entries_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/accounts/move-entries",
    "status_code": null
   },
   {
