@@ -54,3 +54,20 @@ def test_manual_journal_cannot_post_to_accounts_receivable(admin):
         {'account_id': sa['rev_id'], 'side': 'credit', 'amount_paise': 5_000}])
     assert res.status_code in (400, 422), res.text
     assert 'credit note' in res.text
+
+
+def test_bank_charges_posted_by_journal_can_be_matched_to_the_statement(admin):
+    """Bank charges and interest are entered as manual journals, but no journal could be matched to its statement
+    line, so the bank reconciliation stayed open forever."""
+    from studioos.accounting_kernel import _bank_movement
+    from studioos.db import FinanceManualJournal, RegisteredBank
+    entity_id, _, exp_id, _, _ = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        bank = db.scalar(select(RegisteredBank).where(RegisteredBank.entity_id == entity_id))
+        bank_id, bank_gl = bank.id, bank.gl_account_id
+    _approve(admin, _journal(admin, entity_id, [
+        {'account_id': exp_id, 'side': 'debit', 'amount_paise': 1_180},
+        {'account_id': bank_gl, 'side': 'credit', 'amount_paise': 1_180}], ref='BANK-CHG'))
+    with SessionLocal() as db:
+        jid = db.scalar(select(FinanceManualJournal.journal_id).where(FinanceManualJournal.reference == 'BANK-CHG'))
+        assert _bank_movement(db, bank_id, jid) == -1_180
