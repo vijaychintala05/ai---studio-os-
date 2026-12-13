@@ -269,6 +269,14 @@
   "POST /api/books/reports/saved",
   "POST /api/books/reports/saved/{report_id}/remove",
   "POST /api/books/reports/schedules",
+  "GET /api/books/journal-templates",
+  "POST /api/books/journal-templates",
+  "POST /api/books/journal-templates/{template_id}/remove",
+  "POST /api/books/journal-templates/{template_id}/use",
+  "POST /api/books/manual-journals/{manual_journal_id}/copy",
+  "POST /api/books/manual-journals/{manual_journal_id}/reverse-on",
+  "GET /api/books/manual-journals/{manual_journal_id}/print.pdf",
+  "POST /api/books/manual-journals/import",
   "GET /api/books/reports/pnl",
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
@@ -617,7 +625,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 551,
+ "route_count": 559,
  "routes": [
   {
    "dependencies": [],
@@ -1759,6 +1767,58 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "list_journal_templates",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/journal-templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "save_journal_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/journal-templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "remove_journal_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/journal-templates/{template_id}/remove",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "use_journal_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/journal-templates/{template_id}/use",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
    ],
    "handler": "journals_and_transfers",
@@ -1779,6 +1839,58 @@
     "POST"
    ],
    "path": "/api/books/manual-journals",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "import_manual_journals",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/manual-journals/import",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "copy_manual_journal",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/manual-journals/{manual_journal_id}/copy",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "print_manual_journal",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/manual-journals/{manual_journal_id}/print.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "plan_journal_reversal",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/manual-journals/{manual_journal_id}/reverse-on",
    "status_code": null
   },
   {

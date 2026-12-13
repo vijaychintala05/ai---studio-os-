@@ -153,6 +153,27 @@ function bmAssetsPanel(ch) {
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
 }
 
+function bmJournalPanel() {
+  const j = state.bm.journals || [], t = state.bm.templates || [];
+  const rows = j.filter(x => Number(x.entity_id) === bmEntity()).slice(0, 30).map(x => `<tr><td>${bmEsc(x.entry_date)}</td><td>${bmEsc(x.reference)}</td><td>${bmEsc(x.narration)}</td><td class="b-num">${bmEsc(bmRs(x.total_paise))}</td>` +
+    `<td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-jcopy" data-id="${Number(x.id)}">Copy</button> ` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-jrev" data-id="${Number(x.id)}">Reverse on a date</button> ` +
+    `<a class="btn btn-secondary btn-sm" href="/api/books/manual-journals/${Number(x.id)}/print.pdf" target="_blank" rel="noopener">Print</a></td></tr>`).join('');
+  const trows = t.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(x.narration)}</td><td>${(x.lines || []).length} lines</td><td>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-juse" data-id="${Number(x.id)}">Use</button> ` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-jtdel" data-id="${Number(x.id)}">Remove</button></td></tr>`).join('');
+  return bmPanel('Journal tools', 'Copy a journal, reuse a template, import many journals from a CSV, or plan a reversing journal for a later date. Every journal is still a ticket that a person approves.',
+    `<h3>Posted journals</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Reference</th><th scope="col">Narration</th><th scope="col">Total</th><th scope="col">Actions</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No journals yet.</td></tr>'}</tbody></table></div>` +
+    `<h3 class="section-gap">Templates</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Name</th><th scope="col">Narration</th><th scope="col">Lines</th><th scope="col">Actions</th></tr></thead><tbody>${trows || '<tr><td colspan="4">No templates yet.</td></tr>'}</tbody></table></div>` +
+    '<form id="bmJTemplateForm" class="section-gap"><h3>Save a template</h3><div class="g-form"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="120"></label>' +
+    '<label class="g-field"><span>Narration</span><input name="narration" class="form-input" maxlength="400"></label>' +
+    '<label class="g-field"><span>Lines: one per row as account code, debit or credit, amount in ₹</span><textarea name="rows" class="form-input" rows="4" required></textarea></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Save template</button></div></form>' +
+    '<form id="bmJImportForm" class="section-gap"><h3>Import journals from a CSV</h3><p>Columns: date, reference, narration, account, debit, credit. Rows with the same date and reference make one journal. Up to 50 journals.</p>' +
+    '<label class="g-field"><span>CSV file</span><input type="file" id="bmJFile" class="form-input" accept=".csv,text/csv"></label>' +
+    (state.bm.jprev ? `<p>${state.bm.jprev.length} journal(s) ready.</p><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>');
+}
+
 function bmGstrPanel() {
   const g = state.bm.gstr;
   const t = g && g.totals;
@@ -197,7 +218,7 @@ function bmExpensePanel() {
 function bmToolbar() {
   const b = (k, l) => `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="${k}" aria-pressed="${state.bm.tool === k}">${bmEsc(l)}</button>`;
   return '<div class="money-filter-row section-gap" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' +
-    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('gstr', 'GSTR-2B check') + '</div></div>';
+    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('gstr', 'GSTR-2B check') + '</div></div>';
 }
 
 function bmToolPanel() {
@@ -206,6 +227,7 @@ function bmToolPanel() {
     case 'bank': return bmBankPanel();
     case 'tags': return bmTagsPanel();
     case 'assets': return bmAssetsPanel();
+    case 'journals': return bmJournalPanel();
     case 'gstr': return bmGstrPanel();
     case 'expenses': return bmExpensePanel();
     default: return '';
@@ -254,6 +276,12 @@ async function bmLoad(tool) {
     b.banks = await api(`/api/finance-ledger/banks/${ent}`); b.dash = null; b.feed = null; b.cat = null;
     b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
   }
+  if (tool === 'journals') {
+    b.journals = (await api('/api/books/journals-and-transfers')).manual_journals;
+    b.templates = (await api(`/api/books/journal-templates?entity_id=${ent}`)).templates;
+    b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
+    b.jprev = null; b.jcsv = null;
+  }
   if (tool === 'tags') b.tags = (await api(`/api/books/tags?entity_id=${ent}`)).tags;
   if (tool === 'assets') {
     b.assets = await api(`/api/books/fixed-assets?entity_id=${ent}`);
@@ -280,6 +308,25 @@ document.addEventListener('click', async e => {
     if (a === 'bm-remove-saved') {
       await api(`/api/books/reports/saved/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
       b.saved = (await api('/api/books/reports/saved')).reports; render(); return;
+    }
+    const jday = q => { const d = window.prompt(q); return d && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()) ? d.trim() : null; };
+    const jkey = () => 'j-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    if (a === 'bm-jcopy') {
+      const day = jday('Date for the new journal (YYYY-MM-DD)'); if (!day) return;
+      bmTicket(await api(`/api/books/manual-journals/${Number(el.dataset.id)}/copy`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the copy.'); return;
+    }
+    if (a === 'bm-jrev') {
+      const day = jday('Date to reverse it on (YYYY-MM-DD, after the journal)'); if (!day) return;
+      await api(`/api/books/manual-journals/${Number(el.dataset.id)}/reverse-on`, {method: 'POST', body: JSON.stringify({reverse_on: day})});
+      notify('Planned. On that day a reversing journal is drafted for approval.'); return;
+    }
+    if (a === 'bm-juse') {
+      const day = jday('Date for the journal (YYYY-MM-DD)'); if (!day) return;
+      bmTicket(await api(`/api/books/journal-templates/${Number(el.dataset.id)}/use`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the journal.'); return;
+    }
+    if (a === 'bm-jtdel') {
+      await api(`/api/books/journal-templates/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
+      b.templates = (await api(`/api/books/journal-templates?entity_id=${bmEntity()}`)).templates; render(); return;
     }
     if (a === 'bm-cat-cancel') { b.cat = null; render(); return; }
     if (a === 'bm-approve-all') {
@@ -323,6 +370,14 @@ document.addEventListener('change', async e => {
       state.bm.impPrev = await api('/api/books/expenses/import', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), ...c, csv_text: text, preview: true, batch_key: 'preview-' + Date.now()})});
       state.bm.impCsv = text; render(); return;
     }
+    if (e.target.id === 'bmJFile') {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 1000000) { notify('The file is larger than 1 MB.', true); return; }
+      const text = await file.text();
+      state.bm.jprev = (await api('/api/books/manual-journals/import', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), csv_text: text, preview: true})})).journals;
+      state.bm.jcsv = text; render(); return;
+    }
     if (e.target.id === 'bmGstrFile') {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -334,7 +389,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm');
+  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm');
   if (!f) return;
   e.preventDefault();
   const b = state.bm, ent = bmEntity();
@@ -419,6 +474,23 @@ document.addEventListener('submit', async e => {
         expenses.push({...base, date: day.trim(), amount_paise: paise, note: note.join(',').trim()});
       }
       bmTicket(await api('/api/books/expenses/bulk', {method: 'POST', body: JSON.stringify({expenses, batch_key: key('bulk')})}), 'Approve it to record the expenses.'); return;
+    }
+    if (f.id === 'bmJTemplateForm') {
+      const byCode = {}; (b.accounts || []).forEach(a => { byCode[String(a.code).toLowerCase()] = Number(a.id); });
+      const lines = [];
+      for (const row of f.rows.value.split('\n').map(x => x.trim()).filter(Boolean)) {
+        const [code, side, amt] = row.split(',').map(x => x.trim());
+        const paise = bmPaise(amt), aid = byCode[String(code).toLowerCase()];
+        if (!aid || !['debit', 'credit'].includes((side || '').toLowerCase()) || !paise || paise <= 0) { notify(`Check this line: ${row}`, true); return; }
+        lines.push({account_id: aid, side: side.toLowerCase(), amount_paise: paise});
+      }
+      await api('/api/books/journal-templates', {method: 'POST', body: JSON.stringify({entity_id: ent, name: f.name.value.trim(), narration: f.narration.value.trim(), lines})});
+      b.templates = (await api(`/api/books/journal-templates?entity_id=${ent}`)).templates; notify('Template saved.'); render(); return;
+    }
+    if (f.id === 'bmJImportForm') {
+      if (!b.jcsv) { notify('Choose a CSV file first.', true); return; }
+      bmTicket(await api('/api/books/manual-journals/import', {method: 'POST', body: JSON.stringify({entity_id: ent, csv_text: b.jcsv, preview: false, batch_key: key('jimport')})}), 'Approve it to post the journals.');
+      b.jprev = null; b.jcsv = null; return;
     }
     if (f.id === 'bmPeriodForm') {
       const closing = bmPaise(f.closing.value);

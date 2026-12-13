@@ -7,6 +7,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date
 from .db import FinanceExpense
 from .expense_entry import EXPENSE_FIELDS
 
@@ -131,7 +132,7 @@ def inbox_matches(db: Session, entity_id: int, allowed_projects=None, limit: int
     out = []
     for e in rows:
         want = forms(e.amount_paise)
-        hits = [{'intake_id': i.id, 'filename': i.filename, 'source': i.source, 'sender': i.sender, 'received': i.created_at.date().isoformat()}
+        hits = [{'intake_id': i.id, 'filename': i.filename, 'source': i.source, 'sender': i.sender, 'received': local_date(i.created_at).isoformat()}
                 for i in items if any(re.search(r'(?<![\d.,])' + re.escape(w) + r'(?![\d])', i.text) for w in want)][:3]
         if hits:
             out.append({'expense_id': e.id, 'date': e.date, 'amount_paise': e.amount_paise, 'note': e.note, 'candidates': hits})

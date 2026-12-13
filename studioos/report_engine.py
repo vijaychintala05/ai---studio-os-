@@ -102,7 +102,8 @@ MORE_KINDS = {'day_book': 'Day book', 'journal_report': 'Journal report', 'gener
               'expenses_by_category': 'Expenses by category', 'expenses_by_employee': 'Expenses by employee',
               'expenses_by_project': 'Expenses by project', 'expenses_by_client': 'Expenses by client',
               'billable_expenses': 'Billable expenses', 'expense_details': 'Expense details',
-              'bank_status': 'Bank reconciliation status', 'pnl_by_tag': 'Profit and loss by tag', 'unmatched_by_age': 'Unmatched bank lines by age'}
+              'bank_status': 'Bank reconciliation status', 'pnl_by_tag': 'Profit and loss by tag', 'unmatched_by_age': 'Unmatched bank lines by age',
+              'year_end_adjustments': 'Year-end adjustments'}
 ALL_KINDS = {**KINDS, **MORE_KINDS}
 PROJECT_KINDS = {'pnl', 'cash_flow'}
 
@@ -188,6 +189,9 @@ def _more(db, kind, entity_id, a, b, params, user):
         data = rm.business_ratios(db, entity_id, **kw)
     elif kind.startswith('expenses_by_'):
         data = rm.expense_summary(db, entity_id, group_by=kind[len('expenses_by_'):], **kw)
+    elif kind == 'year_end_adjustments':
+        from .journal_tools import year_end_adjustments
+        data = year_end_adjustments(db, entity_id)
     elif kind == 'billable_expenses':
         data = rm.billable_expenses(db, entity_id, **kw)
     elif kind == 'expense_details':

@@ -114,6 +114,12 @@ def run_owner(db, today):
             made += run_due(db, today)
     except Exception:
         pass
+    try:
+        with db.begin_nested():
+            from .journal_tools import run_due as reversals_due
+            made += reversals_due(db, today)
+    except Exception:
+        pass
     return made
 
 

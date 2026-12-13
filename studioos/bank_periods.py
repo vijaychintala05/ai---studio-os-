@@ -235,5 +235,7 @@ def visible_bank_ids(db: Session, user) -> set[int]:
 
 def require_bank_visible(db: Session, user, bank_id: int) -> None:
     from fastapi import HTTPException
+    if getattr(user, 'role', None) == 'admin':
+        return   # Admin always sees every bank; a missing bank is reported by the route itself
     if bank_id not in visible_bank_ids(db, user):
         raise HTTPException(404, 'Bank account not found.')

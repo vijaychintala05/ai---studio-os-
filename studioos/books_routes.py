@@ -1751,6 +1751,140 @@ def schedule_report(v: ReportScheduleIn, user: User = Depends(permit(*BOOKS_ROLE
     return {'id': row.id, 'cadence': row.cadence, 'recipient_ids': row.recipient_ids}
 
 
+class JournalTemplateIn(BaseModel):
+    entity_id: int
+    name: str = Field(min_length=2, max_length=120)
+    narration: str = Field(default='', max_length=400)
+    lines: list[ManualJournalLineIn] = Field(min_length=2, max_length=50)
+
+
+class JournalUseIn(BaseModel):
+    entry_date: str = Field(min_length=10, max_length=10)
+    reference: str = Field(default='', max_length=120)
+    request_key: str = Field(min_length=12, max_length=100)
+
+
+class JournalReverseOnIn(BaseModel):
+    reverse_on: str = Field(min_length=10, max_length=10)
+
+
+class JournalImportIn(BaseModel):
+    entity_id: int
+    csv_text: str = Field(min_length=10, max_length=1_000_000)
+    preview: bool = True
+    batch_key: str | None = Field(default=None, min_length=8, max_length=80)
+
+
+def _journal_for(db, user, mj_id):
+    """A posted manual journal the person may see: refused when any line is on a project outside their reach."""
+    from .db import FinanceManualJournal
+    mj = db.get(FinanceManualJournal, mj_id)
+    if mj is None or not mj.journal_id:
+        raise HTTPException(404, 'Journal not found.')
+    allowed = visible_project_ids(db, user)
+    if allowed is not None:
+        projects = set(db.scalars(select(GLLine.project_id).where(GLLine.journal_id == mj.journal_id, GLLine.project_id.is_not(None))))
+        if projects - allowed:
+            raise HTTPException(404, 'Journal not found.')
+    return mj
+
+
+@router.get('/journal-templates')
+def list_journal_templates(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    return {'templates': [{'id': t.id, 'entity_id': t.entity_id, 'name': t.name, 'narration': t.narration, 'lines': t.lines}
+                          for t in journal_tools.my_templates(db, user, entity_id)]}
+
+
+@router.post('/journal-templates')
+def save_journal_template(v: JournalTemplateIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    try:
+        row = journal_tools.save_template(db, user, entity_id=v.entity_id, name=v.name, narration=v.narration, lines=[l.model_dump() for l in v.lines])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return {'id': row.id}
+
+
+@router.post('/journal-templates/{template_id}/remove')
+def remove_journal_template(template_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    try:
+        journal_tools.retire_template(db, user, template_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    db.commit()
+    return {'ok': True}
+
+
+@router.post('/journal-templates/{template_id}/use')
+def use_journal_template(template_id: int, v: JournalUseIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a manual journal from a saved template for a chosen date. It still needs approval."""
+    from . import journal_tools
+    from .main import _manual_draft
+    try:
+        payload = journal_tools.template_payload(db, user, template_id, v.entry_date, v.reference, v.request_key)
+        return _manual_draft(db, user, 'finance_manual_journal', payload, evidence='Manual journal drafted from a template', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/manual-journals/{manual_journal_id}/copy')
+def copy_manual_journal(manual_journal_id: int, v: JournalUseIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a new manual journal with the same lines as a posted one, on a new date."""
+    from . import journal_tools
+    from .main import _manual_draft
+    mj = _journal_for(db, user, manual_journal_id)
+    try:
+        payload = journal_tools.copy_payload(db, user, mj.id, v.entry_date, v.request_key)
+        return _manual_draft(db, user, 'finance_manual_journal', payload, evidence=f'Copied from journal {mj.reference or mj.id}', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/manual-journals/{manual_journal_id}/reverse-on')
+def plan_journal_reversal(manual_journal_id: int, v: JournalReverseOnIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Plan a reversing journal for a later date. On that day the app drafts it for approval; it never posts by itself."""
+    from . import journal_tools
+    mj = _journal_for(db, user, manual_journal_id)
+    try:
+        row = journal_tools.schedule_reversal(db, user, mj.id, v.reverse_on)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return {'id': row.id, 'reverse_on': row.reverse_on}
+
+
+@router.get('/manual-journals/{manual_journal_id}/print.pdf')
+def print_manual_journal(manual_journal_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    from .report_pdf import render_report_pdf
+    from .chart_of_accounts import local_today
+    mj = _journal_for(db, user, manual_journal_id)
+    ent = db.get(AccountingEntity, mj.entity_id)
+    pdf = render_report_pdf(db, journal_tools.print_data(db, mj), getattr(ent, 'name', '') or '', local_today().isoformat())
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="journal-{mj.id}.pdf"'})
+
+
+@router.post('/manual-journals/import')
+def import_manual_journals(v: JournalImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Journals from a CSV (date, reference, narration, account, debit, credit). Preview first; the real run drafts one ticket for all."""
+    from . import journal_tools
+    try:
+        journals = journal_tools.parse_import(db, v.entity_id, v.csv_text)
+        if v.preview:
+            return {'preview': True, 'journals': [{**j, 'total_paise': sum(l['amount_paise'] for l in j['lines'] if l['side'] == 'debit')} for j in journals]}
+        if not v.batch_key:
+            raise ValueError('A batch key is needed to import.')
+        payloads = [{'entity_id': v.entity_id, 'entry_date': j['entry_date'], 'reference': j['reference'], 'narration': j['narration'], 'lines': j['lines'],
+                     'idempotency_key': f'journal-import:{user.id}:{v.batch_key}:{n}'[:120]} for n, j in enumerate(journals)]
+        t = _multi_item_ticket(db, user, 'finance_manual_journal', payloads, f'{len(payloads)} journals imported from a CSV')
+        return {'ticket_id': t.id, 'journal_count': len(payloads), 'status': t.status}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -2175,8 +2309,6 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
 def bank_brs(bank_id: int, as_of: str | None = None,
              user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Formal Bank Reconciliation Statement (Book Balance vs Statement Balance)."""
-    from .bank_periods import require_bank_visible
-    require_bank_visible(db, user, bank_id)
     from .bank_feed import bank_reconciliation_statement
     if as_of:
         # Dates are compared as text below, so a badly written one (2026-4-1) would quietly give a wrong statement.
@@ -2186,6 +2318,8 @@ def bank_brs(bank_id: int, as_of: str | None = None,
             date.fromisoformat(as_of)
         except ValueError:
             raise HTTPException(422, 'The As of date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     try:
         return bank_reconciliation_statement(db, bank_id, as_of=as_of)
     except ValueError as exc:

@@ -293,3 +293,5 @@
 /api/books/deposits/pending
 /api/books/finance-people
 /api/books/expenses/inbox-matches
+/api/books/journal-templates
+/api/books/manual-journals/{manual_journal_id}/print.pdf

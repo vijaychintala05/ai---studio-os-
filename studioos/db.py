@@ -1450,6 +1450,31 @@ class FinanceAssetDepreciation(Base):
     __table_args__ = (UniqueConstraint('asset_id', 'year_month', name='ux_asset_dep_month'),)
 
 
+class FinanceJournalTemplate(Base):
+    """v99: a person's saved manual-journal layout (accounts, sides and amounts), reused to draft a journal. A preference."""
+    __tablename__ = 'finance_journal_templates'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    narration: Mapped[str] = mapped_column(String(400), default='')
+    lines: Mapped[list] = mapped_column(JSON, default=list)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAutoReversal(Base):
+    """v99: a request that a posted manual journal be reversed by a new journal on a later date. On that day the app drafts the
+    reversing journal for approval; it never posts by itself. A schedule, like a report schedule."""
+    __tablename__ = 'finance_auto_reversals'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manual_journal_id: Mapped[int] = mapped_column(ForeignKey('finance_manual_journals.id'), unique=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    reverse_on: Mapped[str] = mapped_column(String(10), index=True)
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey('approval_tickets.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class FinanceSavedReport(Base):
     """v96: a report a person saved (kind, filters). A preference, not a business record: the owner may change it."""
     __tablename__ = 'finance_saved_reports'

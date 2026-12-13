@@ -159,6 +159,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|project-costs)(/.*)?$', LINK, 'ledger'),
     # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
     (r'^POST /api/books/reports/(saved|saved/\{report_id\}/remove|schedules|gstr2b-reconcile)$', LINK, 'reports'),
+    (r'^(POST /api/books/(journal-templates|journal-templates/\{template_id\}/remove|journal-templates/\{template_id\}/use|manual-journals/import|manual-journals/\{manual_journal_id\}/(copy|reverse-on))|GET /api/books/(journal-templates|manual-journals/\{manual_journal_id\}/print\.pdf))$', LINK, 'books'),
     (r'^(POST /api/books/(tags|tags/assign|fixed-assets|fixed-assets/depreciate|expenses/split|expenses/bulk|expenses/import|expenses/\{expense_id\}/clone)|GET /api/books/(tags|fixed-assets|expenses/inbox-matches))$', LINK, 'books'),
     (r'^GET /api/books/(bank-lines/set-aside|deposits/pending|finance-people)$', LINK, 'books'),
     (r'^GET /api/books/(reports/moved-entries|bank-dashboard/\{bank_id\})$', LINK, 'books'),
