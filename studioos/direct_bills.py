@@ -198,7 +198,7 @@ def _resolve_bill_account(db: Session, entity_id: int, explicit_id, *, code: str
 
 def validate(db: Session, kind: str, data: dict, actor=None):
     from .accounting_kernel import (
-        _calendar_date, _check_bill_dates, _check_dated_posting, _is_reversed, _policy,
+        _calendar_date, _check_bill_dates, _check_dated_posting, _is_reversed, _policy, payment_not_before_bill,
         _supplier_payment_source, positive_minor, require_three_links, required_text,
     )
     if not isinstance(data, dict) or set(data) - DIRECT_BILL_FIELDS[kind]:
@@ -262,6 +262,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         pdate = _calendar_date(data.get('payment_date'), 'Payment date')
         source, bank = _supplier_payment_source(db, bill.entity_id, {'paid_through_id': data.get('paid_through_id')}, actor)
         _check_dated_posting(db, bill.entity_id, 'bank' if bank else 'purchases', pdate, 'Payment date')
+        payment_not_before_bill(pdate, bill)
         ref = required_text(data.get('payment_reference'), 'Payment reference', 120)
         ikey = required_text(data.get('idempotency_key'), 'Idempotency key', 120)
         if db.scalar(select(FinanceDirectBillPayment.id).where(FinanceDirectBillPayment.idempotency_key == ikey)):

@@ -49,11 +49,11 @@ def bank_balance_rows(db):
     net = case((GLJournal.id.is_(None), 0), (GLLine.side == 'debit', GLLine.amount_paise),
                else_=-GLLine.amount_paise)
     query = (select(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier,
-                    func.coalesce(func.sum(net), 0).label('balance_paise'))
+                    func.coalesce(func.sum(net), 0).label('balance_paise'), bank.gl_account_id)
              .select_from(bank).outerjoin(GLLine, GLLine.account_id == bank.gl_account_id)
              .outerjoin(GLJournal, and_(GLJournal.id == GLLine.journal_id, GLJournal.entity_id == bank.entity_id,
                                         GLJournal.status == 'posted'))
-             .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier)
+             .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier, bank.gl_account_id)
              .order_by(bank.entity_id, bank.id))
     return db.execute(query)
 
@@ -135,7 +135,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
     out = []
     for b, project_id, posted_at, paid_paise, allocated_paise, reversed_bill in db.execute(stmt):
         owed = 0 if reversed_bill else b.amount_paise - int(paid_paise) - int(allocated_paise)
-        age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id, 'po_id': b.po_id, 'invoice_number': b.invoice_number,
                     'project_id': project_id, 'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
@@ -176,7 +176,7 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
         dstmt = dstmt.where(~hidden_line)
     for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
-        age = max(0, (today - posted_at.date()).days) if posted_at else 0
+        age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
                     'po_id': None, 'invoice_number': b.invoice_number,
@@ -185,6 +185,18 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
                     'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
                     'days_overdue': late})
     return out
+
+
+def _bill_age(today, bill_date, posted_at) -> int:
+    """How many days old a bill is, counted from the bill's own date like Zoho Books, not from the day it was
+    approved; a bill keyed in weeks late is as old as its date says. Falls back to the posting day."""
+    try:
+        start = date.fromisoformat(str(bill_date)[:10]) if bill_date else None
+    except ValueError:
+        start = None
+    if start is None and posted_at:
+        start = posted_at.date()
+    return max(0, (today - start).days) if start else 0
 
 
 def supplier_payment_rows(db, bills, limit, truncate=False):
@@ -268,8 +280,10 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
             'cost_to_date_paise': totals.get(project.id, {}).get('actual_paise', 0),
         })
     banks = defaultdict(list)
-    for entity_id, bank_id, name, masked, balance in bank_balance_rows(db):
-        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance)})
+    for entity_id, bank_id, name, masked, balance, gl_account_id in bank_balance_rows(db):
+        # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
+        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
+                                 'gl_account_id': gl_account_id})
     from .sales_receipts import open_invoice_balances
     receivable = defaultdict(lambda: [0, 0])
     for inv, owed in open_invoice_balances(db):
@@ -351,6 +365,8 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                                              'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
             # Purchase-order bills and direct bills are numbered separately; the page needs to know which this is.
             bill['direct_bill'] = bool(row.get('direct_bill'))
+            # A reversed bill shows owed 0; the page and statement must say Reversed, not read it as paid.
+            bill['reversed'] = bool(row.get('reversed'))
             if row.get('direct_bill') and (receipts := for_record(db, 'direct_bill', row['id'])):
                 bill['attachments'] = receipts
             public_bills.append(bill)
@@ -429,6 +445,7 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                                   'attachments': payment_receipts.get((record_kind, p.id), [])}
                                  for p, matched, kind, record_kind in pay],
                     'unallocated_advances': unallocated,
+                    'today': _today().isoformat(),
                     'credits': credits,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
                     'owed_paise': sum(r['owed_paise'] for r in rows),
@@ -609,6 +626,30 @@ def bills_list(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depend
     return {'today': today.isoformat(), 'bills': out[:500], 'counts': counts, 'total': len(out)}
 
 
+@router.get('/payments-made')
+def payments_made(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Every posted payment to a supplier, newest first, like Zoho's Payments Made list. Until now a payment could
+    only be found on its supplier's own page. Reversed payments are left out, as on the supplier page."""
+    today = _today()
+    rows = bill_rows(db, today, allowed_projects=visible_project_ids(db, user))
+    bills = {(bool(r.get('direct_bill')), r['id']): r for r in rows}
+    names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_({r['supplier_id'] for r in rows} or {-1})))}
+    out = []
+    for p, company, matched in supplier_payment_rows(db, rows, limit=500, truncate=True):
+        direct = isinstance(p, FinanceDirectBillPayment)
+        cash = isinstance(p, FinanceSupplierCashPayment)
+        record_kind = ('supplier_cash_payment' if cash else 'direct_bill_payment' if direct else 'supplier_payment')
+        bill = bills.get((direct, p.bill_id), {})
+        out.append({'id': p.id, 'bill_id': p.bill_id, 'bill_number': bill.get('invoice_number', ''),
+                    'direct': direct, 'supplier_id': bill.get('supplier_id'),
+                    'supplier_name': names.get(bill.get('supplier_id'), ''), 'company': company,
+                    'amount_paise': p.amount_paise, 'reference': p.payment_reference,
+                    'payment_date': p.payment_date,
+                    'paid_through': 'Cash' if cash or (direct and not p.bank_id) else 'Bank',
+                    'matched': bool(matched) and not cash, 'pdf_kind': PAYMENT_PDF_KIND[record_kind]})
+    return {'today': today.isoformat(), 'payments': out, 'total_paise': sum(x['amount_paise'] for x in out)}
+
+
 @router.post('/pay-selected')
 def pay_selected_bills(v: PaySelectedIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-2: Create one multi-item approval ticket to pay selected supplier bills from one bank or cash source."""
@@ -786,6 +827,9 @@ def journals_and_transfers(user: User = Depends(permit(*AMOUNT_ROLES)), db: Sess
     return {'manual_journals': journals, 'transfers': transfers}
 
 
+EXPENSES_LIST_LIMIT = 200
+
+
 @router.get('/expenses')
 def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
@@ -795,12 +839,14 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
     from .accounting_kernel import _reconciled
     allowed = visible_project_ids(db, user)
     query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
-             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(200))
+             .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(EXPENSES_LIST_LIMIT + 1))
     if entity_id is not None:
         query = query.where(FinanceExpense.entity_id == entity_id)
     if allowed is not None:
         query = query.where(FinanceExpense.project_id.in_(allowed))
     rows = list(db.scalars(query))
+    truncated = len(rows) > EXPENSES_LIST_LIMIT
+    rows = rows[:EXPENSES_LIST_LIMIT]
     names = {e.id: e.name for e in db.scalars(select(AccountingEntity))}
     accounts = {a.id: (f'{a.code} {a.name}', a.kind) for a in db.scalars(select(GLAccount))}
     categories = {c.id: c.name for c in db.scalars(select(FinanceExpenseCategory))}
@@ -826,7 +872,7 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
                     'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
                     'reference_number': r.reference_number or '', 'billing': billing,
                     'can_reverse': not blocked, 'blocked_reason': blocked})
-    return {'expenses': out}
+    return {'expenses': out, 'truncated': truncated}
 
 
 @router.get('/parties/{party_id}/statement.pdf')
@@ -1054,10 +1100,29 @@ def create_tax_setting_draft(v: TaxSettingIn, user: User = Depends(permit(*FINAN
         raise HTTPException(422, str(exc))
 
 
+def _report_dates(date_from: str | None = None, date_to: str | None = None, as_of: str | None = None) -> None:
+    """Refuse report dates that would quietly give a wrong answer: a day that does not exist, or a From date after the
+    To date (which shows every account at zero, reading as "nothing happened")."""
+    days = {}
+    for label, value in (('From date', date_from), ('To date', date_to), ('As of date', as_of)):
+        if value in (None, ''):
+            continue
+        try:
+            day = date.fromisoformat(str(value))
+        except ValueError:
+            raise HTTPException(422, f'{label} must be a real day written as YYYY-MM-DD, like 2026-04-01.') from None
+        if day.isoformat() != str(value):
+            raise HTTPException(422, f'{label} must be a real day written as YYYY-MM-DD, like 2026-04-01.')
+        days[label] = day
+    if 'From date' in days and 'To date' in days and days['From date'] > days['To date']:
+        raise HTTPException(422, 'The From date is after the To date. Pick a From date on or before the To date.')
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Profit & Loss statement from posted GL lines (owner & accounts only)."""
+    _report_dates(date_from, date_to)
     from .financial_statements import profit_and_loss
     try:
         return profit_and_loss(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
@@ -1069,6 +1134,7 @@ def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | N
 def report_balance_sheet(entity_id: int, as_of: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Balance Sheet from posted GL lines (owner & accounts only)."""
+    _report_dates(as_of=as_of)
     from .financial_statements import balance_sheet
     try:
         return balance_sheet(db, entity_id, as_of=as_of)
@@ -1080,6 +1146,7 @@ def report_balance_sheet(entity_id: int, as_of: str | None = None,
 def report_cash_flow(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only)."""
+    _report_dates(date_from, date_to)
     from .financial_statements import cash_flow_statement
     try:
         return cash_flow_statement(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1301,6 +1368,12 @@ def report_budget_vs_actual(entity_id: int, year_month: str,
     """M3-6: Account-level Budget vs. Actual report from posted GL lines."""
     from .recurring_budgets import budget_vs_actual
     try:
+        if len(year_month) != 7:
+            raise ValueError
+        date.fromisoformat(year_month + '-01')
+    except ValueError:
+        raise HTTPException(422, 'The month must be written as YYYY-MM, like 2026-08.')
+    try:
         return budget_vs_actual(db, entity_id, year_month)
     except ValueError as exc:
         raise HTTPException(404, str(exc))
@@ -1310,6 +1383,7 @@ def report_budget_vs_actual(entity_id: int, year_month: str,
 def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Trial Balance with Opening, Period, and Closing Dr/Cr from posted GL lines."""
+    _report_dates(date_from, date_to)
     from .financial_statements import trial_balance_report
     try:
         return trial_balance_report(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1321,6 +1395,7 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
 def report_project_profitability(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Job-costing report: Revenue, COGS, Gross Profit, Operating Expenses, and Net Margin per project."""
+    _report_dates(date_from, date_to)
     from .financial_statements import project_profitability
     try:
         return project_profitability(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1332,6 +1407,7 @@ def report_project_profitability(entity_id: int, date_from: str | None = None, d
 def report_ap_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date, today or as of a day."""
+    _report_dates(as_of=as_of)
     try:
         return ap_ageing(db, entity_id, as_of=as_of)
     except ValueError as exc:
@@ -1342,6 +1418,7 @@ def report_ap_ageing(entity_id: int, as_of: str | None = None,
 def report_ar_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Receivable ageing across open client invoices."""
+    _report_dates(as_of=as_of)
     from .sales_receipts import ar_ageing
     try:
         return ar_ageing(db, entity_id, as_of=as_of)
@@ -1353,6 +1430,7 @@ def report_ar_ageing(entity_id: int, as_of: str | None = None,
 def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                            user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Sales by client: invoices dated in the range, less credit notes, and what is still owed on them."""
+    _report_dates(date_from, date_to)
     from .party_reports import sales_by_client
     try:
         return sales_by_client(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1366,6 +1444,7 @@ def report_sales_by_client(entity_id: int, date_from: str | None = None, date_to
 def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Purchases by supplier: bills dated in the range, less supplier credits, and what is still owed on them."""
+    _report_dates(date_from, date_to)
     from .party_reports import purchases_by_supplier
     try:
         return purchases_by_supplier(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1379,6 +1458,7 @@ def report_purchases_by_supplier(entity_id: int, date_from: str | None = None, d
 def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-1 outward supplies summary (B2B, B2C, Credit Notes)."""
+    _report_dates(date_from, date_to)
     from .tax_engine import gstr1_summary
     try:
         return gstr1_summary(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1390,6 +1470,7 @@ def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | No
 def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                   user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-3B output tax vs eligible ITC summary."""
+    _report_dates(date_from, date_to)
     from .tax_engine import gstr3b_summary
     try:
         return gstr3b_summary(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1401,6 +1482,7 @@ def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | N
 def report_tds_register(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Section-wise and vendor-wise TDS Payable register."""
+    _report_dates(date_from, date_to)
     from .tax_engine import tds_payable_register
     try:
         return tds_payable_register(db, entity_id, date_from=date_from, date_to=date_to)
@@ -1414,6 +1496,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
                       year_month: str | None = Query(default=None, pattern=r'^[0-9]{4}-(0[1-9]|1[0-2])$'),
                       user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Export financial or tax reports as CSV for the accountant/CA."""
+    _report_dates(date_from, date_to, as_of)
     from .financial_statements import (balance_sheet, cash_flow_statement, profit_and_loss, project_profitability,
                                        report_to_csv, trial_balance_report)
     from .recurring_budgets import budget_vs_actual
@@ -1456,6 +1539,14 @@ def bank_brs(bank_id: int, as_of: str | None = None,
              user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Formal Bank Reconciliation Statement (Book Balance vs Statement Balance)."""
     from .bank_feed import bank_reconciliation_statement
+    if as_of:
+        # Dates are compared as text below, so a badly written one (2026-4-1) would quietly give a wrong statement.
+        try:
+            if len(as_of) != 10:
+                raise ValueError
+            date.fromisoformat(as_of)
+        except ValueError:
+            raise HTTPException(422, 'The As of date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
     try:
         return bank_reconciliation_statement(db, bank_id, as_of=as_of)
     except ValueError as exc:

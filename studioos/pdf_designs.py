@@ -646,7 +646,8 @@ def _asof(d):
     try:
         return _date.fromisoformat(str(d.get('as_of') or '')[:10])
     except ValueError:
-        return _date.today()
+        from .chart_of_accounts import local_today
+        return local_today()
 
 
 def _statement_head(look, title, number, style, who, sub, width=CW):
@@ -656,6 +657,24 @@ def _statement_head(look, title, number, style, who, sub, width=CW):
 
 def client_statement(d, look):
     return _two(d, look, _cs_a, _cs_b)
+
+
+def _cs_account(d, look):
+    """For a statement asked for a period: what the client owed when it began, each item with the balance after
+    it, and what the client owed at its end, like Zoho's statement of account."""
+    acc = d.get('account') or {}
+    if not (acc.get('date_from') or acc.get('date_to')):
+        return []
+    start = f"Opening balance on {pretty_date(acc['date_from'])}" if acc.get('date_from') else 'Opening balance'
+    end = f"Closing balance on {pretty_date(acc['date_to'])}" if acc.get('date_to') else 'Closing balance'
+    kinds = {'invoice': 'Invoice', 'payment': 'Payment', 'retainer_applied': 'Retainer applied', 'credit_note': 'Credit note'}
+    rows = [['Date', 'Item', 'Invoiced', 'Paid or credited', 'Balance'], ['', start, '', '', num(acc.get('opening_balance_paise', 0))]]
+    rows += [[pretty_date(r.get('date')), f"{kinds.get(r['kind'], r['kind'])} {r.get('reference') or ''}".strip(),
+              num(r['charge_paise']) if r['charge_paise'] else '', num(r['credit_paise']) if r['credit_paise'] else '',
+              num(r['balance_paise'])] for r in acc.get('activity') or []]
+    rows.append(['', end, '', '', num(acc.get('closing_balance_paise', 0))])
+    return [gap(16), Label('Account for this period', look.text), gap(6),
+            grid(rows, [80, 150, 95, 95, 95], look, ['l', 'l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=6)]
 
 
 def _cs_a(d, look):
@@ -681,6 +700,11 @@ def _cs_a(d, look):
         text = [P(inv['invoice_number'], look, 'Helvetica-Bold', 14), P(f"{state}  /  invoice total {num(inv['total_paise'])}", look, 'Helvetica-Bold' if past else 'Helvetica', 9.5,
                                                                          PAST_DUE if past else MUTED)]
         story += [keep([columns([[tile], text, [gap(14), P(rs(inv['owed_paise']), look, 'Helvetica-Bold', 15, INK, 2)]], [74, CW - 74 - 170, 170]), gap(10)])]
+    if d.get('payments'):
+        story += [Rule(LINE, 0.6), gap(8), Label('Payments received')]
+        for pay in d['payments']:
+            story += [gap(6), columns([[P(f"{pay['reference']}  /  {pretty_date(pay.get('receipt_date'))}  /  invoice {pay.get('invoice_number') or ''}", look, 'Helvetica-Bold', 11)],
+                                       [P(rs(pay['amount_paise'] + (pay.get('tds_paise') or 0)), look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.62, CW * 0.38])]
     if d.get('advances'):
         story += [Rule(LINE, 0.6), gap(8), Label('Unused retainer')]
         for adv in d['advances']:
@@ -693,6 +717,7 @@ def _cs_a(d, look):
                                        [P(f"{rs(cn['total_paise'])} credit", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.55, CW * 0.45])]
         story += [gap(6), columns([[P('Balance after credit notes', look, size=10.5)],
                                    [P(rs(d.get('balance_due_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    story += _cs_account(d, look)
     story += [gap(14), keep([Label('How to pay', look.text), gap(4), P('Quote the invoice number as the payment reference.', look, size=9.5), *_bank_line(look)])]
     return build_pdf(story, look, f"Client statement {today.strftime('%b %Y')}", f"Statement {client['name']}")
 
@@ -706,9 +731,16 @@ def _cs_b(d, look):
                                 [CW * 0.62, CW * 0.38])], 130)
     story = [band, gap(34), *_party(look, 'Client', client['name'], f"GSTIN {client['gstin']}" if client.get('gstin') else '', size=13), gap(16), Label('Invoices', look.text), gap(6)]
     invs = d.get('invoices') or []
-    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']), num(i['owed_paise'])] for i in invs]
+    # A reversed invoice stays on the statement, marked, so a 0.00 still owed is not read as an invoice the client paid.
+    rows = [['Invoice', 'Issued', 'Due', 'Total', 'Still owed']] + [[i['invoice_number'], pretty_date(i.get('invoice_date')), pretty_date(i.get('due_date')), num(i['total_paise']),
+                                                                    'Reversed' if i.get('reversed') else num(i['owed_paise'])] for i in invs]
     story += [grid(rows, [95, 85, 85, 125, 125], look, ['l', 'l', 'l', 'r', 'r'], head_fill=look.t1, bold_last=True, row_pad=7) if invs else P('No invoices recorded.', look, size=9.5, color=MUTED), gap(8),
               columns([[P('Total open receivable', look, size=10.5)], [P(rs(d.get('receivable_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    if d.get('payments'):
+        story += [gap(16), Label('Payments received', look.text), gap(6),
+                  grid([['Reference', 'Date', 'Invoice', 'Amount']] + [[p['reference'], pretty_date(p.get('receipt_date')), p.get('invoice_number') or '',
+                                                                       num(p['amount_paise'] + (p.get('tds_paise') or 0))] for p in d['payments']],
+                       [140, 110, 130, 135], look, ['l', 'l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7)]
     if d.get('advances'):
         story += [gap(16), Label('Retainers', look.text), gap(6),
                   grid([['Reference', 'Received', 'Original', 'Still available']] + [[a['reference'], pretty_date(a.get('receipt_date')), num(a['amount_paise']), num(a['remaining_paise'])] for a in d['advances']],
@@ -718,8 +750,14 @@ def _cs_b(d, look):
                   grid([['Credit note', 'Date', 'Amount']] + [[c['note_number'], pretty_date(c.get('note_date')), num(c['total_paise'])] for c in d['credit_notes']],
                        [170, 170, 175], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, row_pad=7), gap(8),
                   columns([[P('Balance after credit notes', look, size=10.5)], [P(rs(d.get('balance_due_paise', 0)), look, 'Helvetica-Bold', 13, look.text, 2)]], [CW * 0.5, CW * 0.5])]
+    story += _cs_account(d, look)
     story += [gap(16), P('Please quote the reference for any account queries.', look, size=9.5, color=MUTED), *_bank_line(look)]
     return build_pdf(story, look, f"Statement {today.strftime('%b %Y')}", f"Statement {client['name']}", top_first=40, deco_first=_band_deco(look, 170))
+
+
+def _owed_or_reversed(bill):
+    """A reversed bill owes nothing because it was undone, not paid, so the statement says Reversed."""
+    return '(Reversed)' if bill.get('reversed') else num(bill.get('owed_paise', 0))
 
 
 def vendor_statement(d, look):
@@ -746,7 +784,7 @@ def _vs_account(d, look):
 
 def _ageing(d):
     a = d.get('ageing') or {}
-    return [('Not due', a.get('not_due', 0)), ('0-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
+    return [('Not due', a.get('not_due', 0)), ('1-30', a.get('current', 0)), ('31-60', a.get('days_31_60', 0)),
             ('61-90', a.get('days_61_90', 0)), ('91+', a.get('over_90', 0))]
 
 
@@ -770,7 +808,7 @@ def _vs_a(d, look):
                        [Label('Ageing of outstanding amounts (days)', look.text), gap(6), bars]], [CW - 270, 270]), gap(18), Label('Open bills', look.text), gap(6)]
     bills = d.get('bills') or []
     story += [grid([['Bill', 'Due', 'Amount', 'Paid', 'Still owed']] + [[b.get('invoice_number'), pretty_date(b.get('due_date')), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)),
-                                                                         num(b.get('owed_paise', 0))] for b in bills], [120, 90, 105, 100, 100], look, ['l', 'l', 'r', 'r', 'r'],
+                                                                         _owed_or_reversed(b)] for b in bills], [120, 90, 105, 100, 100], look, ['l', 'l', 'r', 'r', 'r'],
                    head_fill=look.t1, bold_last=True, row_pad=7) if bills else P('No bills recorded.', look, size=9.5, color=MUTED), gap(16), Label('Recent payments', look.text), gap(6)]
     pays = d.get('payments') or []
     story += [grid([['Reference', 'Date', 'Method', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), str(p.get('kind') or 'bank').title(), num(p.get('amount_paise', 0))] for p in pays],
@@ -787,12 +825,12 @@ def _vs_b(d, look):
              P(ids, look, size=8.5, color=MUTED), Rule(look.colour, 1.2, space=5), gap(8)]
     bills, pays = d.get('bills') or [], d.get('payments') or []
     lw, rw = 245, CW - 245 - 20
-    lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), num(b.get('owed_paise', 0))] for b in bills],
+    lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), _owed_or_reversed(b)] for b in bills],
               [70, 62, 55, 58], look, ['l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if bills else P('No bills recorded.', look, size=9.5, color=MUTED)
     rt = grid([['Payment', 'Date', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), num(p.get('amount_paise', 0))] for p in pays],
               [78, 80, rw - 158], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if pays else P('No payments recorded.', look, size=9.5, color=MUTED)
     if max(len(bills), len(pays)) > 8:     # too long for two columns: stack the lists
-        lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), num(b.get('owed_paise', 0))] for b in bills],
+        lt = grid([['Bill', 'Amount', 'Paid', 'Owed']] + [[b.get('invoice_number'), num(b.get('amount_paise', 0)), num(b.get('paid_paise', 0)), _owed_or_reversed(b)] for b in bills],
                   [195, 110, 105, 105], look, ['l', 'r', 'r', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if bills else lt
         rt = grid([['Payment', 'Date', 'Amount']] + [[p.get('reference'), pretty_date(p.get('payment_date')), num(p.get('amount_paise', 0))] for p in pays],
                   [195, 150, 170], look, ['l', 'l', 'r'], head_fill=look.t1, bold_last=True, size=8.5, row_pad=7) if pays else rt

@@ -4,6 +4,7 @@ append-only reversal, and ReportLab Tax Invoice PDF.
 """
 from __future__ import annotations
 
+import re
 from datetime import date
 from io import BytesIO
 
@@ -32,12 +33,23 @@ SALES_INVOICE_FIELDS = {
 }
 
 
-def _iso(val: str, label: str) -> str:
+_ISO_DAY = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+
+
+def iso_day(val, label: str) -> str:
+    """A real calendar day written as YYYY-MM-DD. date.fromisoformat alone also takes week dates such as
+    2026-W48-1 (stored as typed, so they broke every date comparison) and refuses a bad day in Python's words."""
     s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    try:
+        if not _ISO_DAY.match(s):
+            raise ValueError
+        return date.fromisoformat(s).isoformat()
+    except ValueError:
+        raise ValueError(f'{label} must be a real day written as YYYY-MM-DD, like 2026-11-30.') from None
+
+
+def _iso(val: str, label: str) -> str:
+    return iso_day(val, label)
 
 
 def round_nearest_rupee_paise(raw_paise: int) -> tuple[int, int]:
@@ -69,6 +81,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError('Choose an accepted quote for this company, client, and project.')
             if not db.scalar(select(SalesQuoteAcceptance.id).where(SalesQuoteAcceptance.quote_id == q.id)):
                 raise ValueError('Approve acceptance of the quote before turning it into an invoice.')
+            # One quote, one invoice (the Quotes list shows it as Invoiced). Approval checks again, so a second draft
+            # made before the first posted cannot bill the same quote twice. A reversed invoice frees the quote.
+            billed = db.scalar(select(SalesInvoice.invoice_number).where(
+                SalesInvoice.quote_id == q.id, SalesInvoice.journal_id.is_not(None),
+                SalesInvoice.journal_id.not_in(select(FinanceReversal.original_journal_id))).limit(1))
+            if billed:
+                raise ValueError(f'Quote {q.quote_number} was already turned into invoice {billed}. '
+                                 'Reverse that invoice first if it needs to be raised again.')
             quote_id = q.id
         inv_no = str(d.get('invoice_number') or '').strip()
         if not inv_no or len(inv_no) > 80:

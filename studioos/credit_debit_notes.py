@@ -4,7 +4,6 @@ each with append-only reversal and balanced GL posting.
 """
 from __future__ import annotations
 
-from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,11 +31,8 @@ NOTE_FIELDS = {
 
 
 def _iso(val: str, label: str) -> str:
-    s = str(val or '').strip()
-    if len(s) != 10:
-        raise ValueError(f'{label} must be YYYY-MM-DD.')
-    date.fromisoformat(s)
-    return s
+    from .sales_invoices import iso_day
+    return iso_day(val, label)
 
 
 def _acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
@@ -82,6 +78,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             bill = db.get(FinanceDirectBill, int(bill_id))
             if not bill or bill.entity_id != ent_id or bill.supplier_id != sup.id or not bill.journal_id:
                 raise ValueError('Choose a posted direct bill for this company and supplier.')
+            if ndate < bill.bill_date:   # as a client credit note can't predate its invoice
+                raise ValueError(f"The supplier credit date cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}).")
             owed = direct_bill_outstanding(db, bill.id)
             if taxable + tax > owed:
                 raise ValueError(f'This credit is more than is still owed on bill {bill.invoice_number} '

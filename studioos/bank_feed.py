@@ -355,20 +355,22 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
 
     # Candidate posted journals on this bank's GL account that are not actively matched or reversed.
     cand_rows = db.execute(
-        select(GLJournal.id, GLJournal.posted_at, GLJournal.source_event, GLLine.side, GLLine.amount_paise)
+        select(GLJournal.id, GLJournal.entry_date, GLJournal.posted_at, GLJournal.source_event, GLLine.side, GLLine.amount_paise)
         .join(GLLine, GLLine.journal_id == GLJournal.id)
         .where(GLJournal.entity_id == bank.entity_id, GLJournal.status == 'posted',
                GLLine.account_id == bank.gl_account_id)
         .order_by(GLJournal.id.desc())
     ).all()
+    from .financial_statements import _effective_date
     candidates = []
-    for jid, posted_at, memo, side, amt in cand_rows:
+    for jid, entry_date, posted_at, memo, side, amt in cand_rows:
         if jid in active_journal_ids or jid in reversed_journals:
             continue
         signed = amt if side == 'debit' else -amt
         candidates.append({
             'journal_id': jid,
-            'posted_date': posted_at.date().isoformat() if posted_at else None,
+            # The day the money moved (the entry's own date), not the day it was approved.
+            'posted_date': _effective_date(entry_date, posted_at) or None,
             'memo': memo,
             'signed_amount_paise': signed,
         })
@@ -417,7 +419,8 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
             'booking_date': line.booking_date,
             'statement_reference': line.statement_reference,
             'signed_amount_paise': line.signed_amount_paise,
-            'match_suggestions': matches[:5],
+            # Closest amount first, then closest date, so the likely entry is never pushed out of the five shown.
+            'match_suggestions': sorted(matches, key=lambda m: (m['diff_paise'], m['day_gap']))[:5],
             'rule_suggestion': rule_hit,
         })
 
