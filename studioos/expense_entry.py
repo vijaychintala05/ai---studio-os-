@@ -183,6 +183,12 @@ def validate(db, data, actor):
             who = f'{vendor.name} has no GSTIN' if vendor is not None else 'No supplier is chosen'
             raise ValueError(f'{who}, so this expense cannot claim GST. Choose the supplier and add their GSTIN, '
                              'or record the expense without GST.')
+        sup_state = (vendor.gstin or '').strip()[:2] if figures['tax_paise'] > 0 else ''
+        if sup_state.isdigit() and figures['place_of_supply'] != sup_state:
+            # The supplier's GSTIN says the state it bills from, which decides CGST + SGST or IGST.
+            from .gst_states import place_label
+            raise ValueError(f"{vendor.name}'s GSTIN is from {place_label(sup_state)}. Choose that as the place of supply, "
+                             'so the GST is split the way their invoice charges it.')
         for ln in figures['lines'][1:]:
             if source is not None:
                 require_three_links('finance_expense', entity_id=entity_id, party=vendor, source=source,

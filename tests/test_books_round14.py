@@ -137,3 +137,25 @@ def test_a_bill_from_another_state_carries_igst(admin):
     assert write(admin, 'post', '/api/books/bills', {**base, 'supply_type': 'inter'}).status_code == 200
     opts = admin.get('/api/books/bill-options').json()
     assert next(c for c in opts['companies'] if c['id'] == entity_id)['state_code'] == '29'
+
+
+def test_an_expense_from_another_state_uses_that_state_as_place_of_supply(admin):
+    from studioos.db import Party
+    from tests.test_finance_expense import expense_data
+    from tests.test_money_document_dates import draft
+    entity_id, _, acc1, _, proj_id = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        for code, name in (('INPUT_CGST', 'Input CGST'), ('INPUT_SGST', 'Input SGST'), ('INPUT_IGST', 'Input IGST')):
+            db.add(GLAccount(entity_id=entity_id, code=code, name=name, kind='input_tax', active=True, posting_allowed=True))
+        mh = Party(kind='vendor', name='Fictional Mumbai Hardware', gstin='27AABCM1234F1Z5')
+        db.add(mh)
+        db.commit()
+        mh_id = mh.id
+    base = expense_data(admin, entity_id, project_id=proj_id, expense_account_id=acc1, request_key='fict-r14-mh-exp-1',
+                        vendor_id=mh_id)
+    payload = {**base, 'tax_mode': 'exclusive', 'amount_paise': 11_800,
+               'lines': [{'expense_account_id': acc1, 'description': 'Fictional hinges', 'amount_paise': 10_000,
+                          'tax_bps': 1800}]}
+    res = draft(admin, 'finance_expense', payload)
+    assert res.status_code == 422 and 'Maharashtra (27)' in res.text, res.text
+    assert draft(admin, 'finance_expense', {**payload, 'place_of_supply': '27'}).status_code == 200
