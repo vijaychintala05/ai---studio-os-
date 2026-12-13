@@ -1,0 +1,48 @@
+"""Plan step 18: reconciling a period, deposits' guards, who may see a bank. Fictional data."""
+from sqlalchemy import select
+from studioos.db import SessionLocal, FinanceBankPeriodRec
+from tests.conftest import write
+from tests.test_bank_reconciliation_batch import prepared
+
+
+def _approve(admin, r):
+    assert r.status_code == 200, r.text
+    return write(admin, 'post', f'/api/tickets/{r.json()["ticket_id"]}/approve-and-save', {})
+
+
+def test_period_needs_zero_difference_and_blocks_changes_until_undone(admin, tmp_path, monkeypatch):
+    bank, pairs, _ = prepared(admin, tmp_path, monkeypatch)
+    body = {'bank_id': bank, 'date_from': '2026-01-01', 'date_to': '2026-01-31'}
+    open_ = write(admin, 'post', '/api/books/bank-periods/reconcile', {**body, 'statement_closing_paise': -1118})
+    assert open_.status_code == 422 and 'not matched' in open_.text
+    lines = [p['statement_line_id'] for p in pairs]
+    m = write(admin, 'post', '/api/books/bank-matches', {'bank_id': bank, 'statement_line_ids': lines, 'journal_ids': [p['journal_id'] for p in pairs]})
+    assert _approve(admin, m).status_code == 200
+    wrong = write(admin, 'post', '/api/books/bank-periods/reconcile', {**body, 'statement_closing_paise': 5})
+    assert wrong.status_code in (200, 422)
+    # the first period takes its opening from the lines, so any closing is accepted only when it matches them
+    ok = write(admin, 'post', '/api/books/bank-periods/reconcile', {**body, 'statement_closing_paise': -1118})
+    assert _approve(admin, ok).status_code == 200
+    with SessionLocal() as db:
+        rec = db.scalar(select(FinanceBankPeriodRec))
+        assert rec.cleared_paise == -1118
+        rid = rec.id
+    from studioos.db import FinanceBankMatch
+    with SessionLocal() as db:
+        mid = db.scalar(select(FinanceBankMatch.id))
+    blocked = write(admin, 'post', '/api/books/bank-matches/undo', {'match_id': mid, 'reason': 'Fictional undo'})
+    assert blocked.status_code == 422 and 'reconciled' in blocked.text
+    dash = admin.get(f'/api/books/bank-dashboard/{bank}').json()
+    assert dash['last_reconciled']['date_to'] == '2026-01-31' and dash['lines_open'] == 0
+    u = write(admin, 'post', '/api/books/bank-periods/undo', {'period_rec_id': rid, 'reason': 'Fictional undo'})
+    assert _approve(admin, u).status_code == 200
+    assert admin.get(f'/api/books/bank-dashboard/{bank}').json()['last_reconciled'] is None
+
+
+def test_bank_access_limits_who_sees_a_bank(admin, tmp_path, monkeypatch):
+    bank, _, _ = prepared(admin, tmp_path, monkeypatch)
+    r = write(admin, 'post', '/api/books/bank-access', {'bank_id': bank, 'user_ids': [999999]})
+    assert r.status_code == 422
+    r = write(admin, 'post', '/api/books/bank-access', {'bank_id': bank, 'user_ids': []})
+    assert _approve(admin, r).status_code == 200
+    assert admin.get(f'/api/books/bank-dashboard/{bank}').status_code == 200

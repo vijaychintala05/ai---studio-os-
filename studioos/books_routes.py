@@ -1223,6 +1223,88 @@ def restore_bank_lines_draft(v: BankLinesRestoreIn, user: User = Depends(permit(
         raise HTTPException(422, str(exc))
 
 
+class BankPeriodIn(BaseModel):
+    bank_id: int
+    date_from: str = Field(min_length=10, max_length=10)
+    date_to: str = Field(min_length=10, max_length=10)
+    statement_closing_paise: int
+    evidence_document_id: int | None = None
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class BankPeriodUndoIn(BaseModel):
+    period_rec_id: int
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class DepositIn(BaseModel):
+    bank_id: int
+    receipt_journal_ids: list[int] = Field(min_length=1, max_length=50)
+    note: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class BankAccessIn(BaseModel):
+    bank_id: int
+    user_ids: list[int] = Field(max_length=50)
+    why: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+def _bank_draft(db, user, kind, v, evidence):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, kind, v.model_dump(exclude={'request_key'}), evidence=evidence, request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/bank-periods/reconcile')
+def reconcile_bank_period_draft(v: BankPeriodIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, v.bank_id)
+    return _bank_draft(db, user, 'finance_bank_period_reconcile', v, 'Bank period reconciled in Books')
+
+
+@router.post('/bank-periods/undo')
+def undo_bank_period_draft(v: BankPeriodUndoIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_bank_period_unreconcile', v, 'Bank reconciliation undone in Books')
+
+
+@router.post('/deposits')
+def bank_deposit_draft(v: DepositIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, v.bank_id)
+    return _bank_draft(db, user, 'finance_deposit', v, 'Receipts banked together in Books')
+
+
+@router.post('/bank-access')
+def bank_access_draft(v: BankAccessIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_bank_access', v, 'Bank visibility changed in Books')
+
+
+@router.get('/bank-dashboard/{bank_id}')
+def bank_dashboard(bank_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    from .bank_periods import active_periods, require_bank_visible, _book_movement_on_bank
+    from .bank_matching import settled_line_ids, excluded_line_ids
+    from .db import FinanceBankStatementLine, RegisteredBank
+    require_bank_visible(db, user, bank_id)
+    bank = db.get(RegisteredBank, bank_id)
+    lines = list(db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id)))
+    settled, excluded = settled_line_ids(db), excluded_line_ids(db)
+    periods = active_periods(db, bank_id)
+    last = periods[-1] if periods else None
+    return {'bank_id': bank_id, 'name': bank.display_name, 'kind': bank.kind or 'bank',
+            'lines_total': len(lines), 'lines_open': sum(1 for l in lines if l.id not in settled),
+            'lines_set_aside': sum(1 for l in lines if l.id in excluded),
+            'last_line_date': max((l.booking_date for l in lines), default=None),
+            'last_reconciled': ({'id': last.id, 'date_from': last.date_from, 'date_to': last.date_to,
+                                 'statement_closing_paise': last.statement_closing_paise} if last else None),
+            'book_balance_paise': _book_movement_on_bank(db, bank, '9999-12-31'),
+            'statement_balance_paise': sum(l.signed_amount_paise for l in lines if l.id not in excluded)}
+
+
 @router.post('/bank-matches/undo')
 def create_bank_unmatch_draft(v: BankUnmatchIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     from .main import _manual_draft

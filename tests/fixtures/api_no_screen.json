@@ -1,6 +1,11 @@
 {
  "note": "Page-facing routes that no page script calls yet, each with a reason. Checked by tests/test_frontend_api_coverage.py. A branch that gives a route a screen must remove its line here. Print the report: python -m tests.frontend_api_coverage",
  "routes": {
+  "GET /api/books/bank-dashboard/{bank_id}": "The bank dashboard screen comes in plan step 25.",
+  "POST /api/books/bank-periods/reconcile": "The screen for this comes in plan step 25.",
+  "POST /api/books/bank-periods/undo": "The screen for this comes in plan step 25.",
+  "POST /api/books/deposits": "The screen for this comes in plan step 25.",
+  "POST /api/books/bank-access": "The screen for this comes in plan step 25.",
   "POST /api/books/bank-lines/exclude": "The set-aside and undo-import buttons come in plan step 25.",
   "POST /api/books/bank-lines/restore": "The put-back button comes in plan step 25.",
   "POST /api/books/bank-lines/categorise": "The categorise button on a bank line comes in plan step 25.",

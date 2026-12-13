@@ -237,6 +237,11 @@
   "POST /api/books/bank-lines/categorise",
   "POST /api/books/bank-feed/{bank_id}/approve-suggested",
   "POST /api/books/bank-lines/restore",
+  "POST /api/books/bank-periods/reconcile",
+  "POST /api/books/bank-periods/undo",
+  "POST /api/books/deposits",
+  "POST /api/books/bank-access",
+  "GET /api/books/bank-dashboard/{bank_id}",
   "POST /api/books/bank-matches/undo",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
@@ -590,7 +595,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 524,
+ "route_count": 529,
  "routes": [
   {
    "dependencies": [],
@@ -1201,6 +1206,32 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "bank_access_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-access",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "bank_dashboard",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bank-dashboard/{bank_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "get_bank_feed",
    "methods": [
     "GET"
@@ -1297,6 +1328,32 @@
     "POST"
    ],
    "path": "/api/books/bank-matches/undo",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "reconcile_bank_period_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-periods/reconcile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "undo_bank_period_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-periods/undo",
    "status_code": null
   },
   {
@@ -1479,6 +1536,19 @@
     "POST"
    ],
    "path": "/api/books/default-accounts",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "bank_deposit_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/deposits",
    "status_code": null
   },
   {

@@ -799,6 +799,7 @@ class RegisteredBank(Base):
     display_name: Mapped[str] = mapped_column(String(150))
     masked_identifier: Mapped[str] = mapped_column(String(40), default='')
     gl_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), unique=True)
+    kind: Mapped[str | None] = mapped_column(String(10), nullable=True, default='bank')   # v95: 'bank' or 'card'
     __table_args__=(UniqueConstraint('entity_id','display_name',name='ux_bank_name_entity'),)
 
 class FinanceProjectCompany(Base):
@@ -2079,6 +2080,61 @@ class FinanceBankLineExclusion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class FinanceBankPeriodRec(Base):
+    """v95: one reconciled bank period. While it stands nothing dated inside it may touch that bank's account."""
+    __tablename__ = 'finance_bank_period_recs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    date_from: Mapped[str] = mapped_column(String(10))
+    date_to: Mapped[str] = mapped_column(String(10))
+    statement_closing_paise: Mapped[int] = mapped_column(BigInteger)
+    cleared_paise: Mapped[int] = mapped_column(BigInteger)
+    evidence_document_id: Mapped[int | None] = mapped_column(ForeignKey('documents.id'), nullable=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceBankPeriodRecUndo(Base):
+    """v95: undo of the latest reconciled period, with the reason."""
+    __tablename__ = 'finance_bank_period_rec_undos'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period_rec_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_period_recs.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceDeposit(Base):
+    """v95: several receipts held in Undeposited Funds banked together in one journal."""
+    __tablename__ = 'finance_deposits'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), unique=True)
+    total_paise: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceDepositPart(Base):
+    """v95: one receipt journal inside a deposit. A receipt is deposited once."""
+    __tablename__ = 'finance_deposit_parts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    deposit_id: Mapped[int] = mapped_column(ForeignKey('finance_deposits.id'), index=True)
+    receipt_journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), unique=True)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+
+
+class FinanceBankAccess(Base):
+    """v95: who may see one bank's lines. The newest row wins; no row means every finance role."""
+    __tablename__ = 'finance_bank_access'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    user_ids: Mapped[list] = mapped_column(JSON, default=list)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class FinanceBankLineRestore(Base):
     """v95: puts an excluded line back. One per exclusion; append-only."""
     __tablename__ = 'finance_bank_line_restores'
@@ -2187,7 +2243,7 @@ def _protect_posted_journals(session, _context, _instances):
             obj in session.deleted or session.is_modified(obj, include_collections=False)
         ):
             raise PermissionError('Work history is immutable')
-        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch,FinanceBankLineExclusion,FinanceBankLineRestore)):
+        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch,FinanceBankLineExclusion,FinanceBankLineRestore,FinanceBankPeriodRec,FinanceBankPeriodRecUndo,FinanceDeposit,FinanceDepositPart,FinanceBankAccess)):
             raise PermissionError('Posted journal history is immutable; use an approved reversing journal')
         if isinstance(obj, (FinanceExpense, FinanceExpenseCategory, FinanceStaffAccount, FinanceStaffReimbursement, FinanceProjectCompany, FinanceDirectBillLine, FinanceDirectBillAllocation)):
             raise PermissionError('Posted expense history is immutable; use an approved reversing journal')
@@ -2251,6 +2307,7 @@ _TRACKED = frozenset({
     'sales_credit_note_allocations', 'finance_allocation_undos',
     'sales_invoice_write_offs', 'finance_account_budget_clears',
     'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches', 'finance_bank_line_exclusions', 'finance_bank_line_restores',
+    'finance_bank_period_recs', 'finance_bank_period_rec_undos', 'finance_deposits', 'finance_deposit_parts', 'finance_bank_access',
     'field_rules',
     'custom_field_values',
     'record_attachments',

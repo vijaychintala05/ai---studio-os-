@@ -12,12 +12,15 @@ from .chart_rules import account_is_postable
 from .db import (FinanceBankLineExclusion, FinanceBankLineRestore, FinanceBankMatch, FinanceBankMatchPart, FinanceBankReconciliation, FinanceBankStatementLine,
                  FinanceBankUnmatch, FinanceBankUnreconcile, GLAccount, RegisteredBank)
 
-BANK_MATCH_TYPES = frozenset({'finance_bank_match', 'finance_bank_unmatch', 'finance_bank_line_exclude', 'finance_bank_line_restore'})
+from .bank_periods import PERIOD_FIELDS, PERIOD_TYPES
+
+BANK_MATCH_TYPES = frozenset({'finance_bank_match', 'finance_bank_unmatch', 'finance_bank_line_exclude', 'finance_bank_line_restore'}) | PERIOD_TYPES
 BANK_MATCH_FIELDS = {
     'finance_bank_match': {'bank_id', 'statement_line_ids', 'journal_ids', 'adjustments', 'note'},
     'finance_bank_unmatch': {'match_id', 'reason'},
     'finance_bank_line_exclude': {'bank_id', 'statement_line_ids', 'reason'},
     'finance_bank_line_restore': {'exclusion_ids', 'reason'},
+    **PERIOD_FIELDS,
 }
 MAX_LINES = 50
 MAX_JOURNALS = 50
@@ -104,6 +107,9 @@ def _clean_adjustments(db: Session, bank: RegisteredBank, raw) -> list[dict]:
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
+    if typ in PERIOD_TYPES:
+        from . import bank_periods
+        return bank_periods.validate(db, typ, d, actor)
     from .accounting_kernel import _bank_movement, _check_dated_posting
     if not isinstance(d, dict) or set(d) - BANK_MATCH_FIELDS[typ]:
         raise ValueError('Unrecognised details for this bank match')
@@ -142,7 +148,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for undoing the match.')
-        _check_reconciled_period(db, match.bank_id, [])
+        days = [db.get(FinanceBankStatementLine, p).booking_date for p in db.scalars(
+            select(FinanceBankMatchPart.statement_line_id).where(FinanceBankMatchPart.match_id == match.id, FinanceBankMatchPart.statement_line_id.is_not(None)))]
+        _check_reconciled_period(db, match.bank_id, days)
         return {'match_id': match.id, 'reason': reason[:300]}
     bank = db.get(RegisteredBank, d.get('bank_id')) if type(d.get('bank_id')) is int else None
     if bank is None:
@@ -176,15 +184,15 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 
 def _check_reconciled_period(db: Session, bank_id: int, days: list[str]) -> None:
     """Hook for plan 14.5: a reconciled period refuses changes. Installed by bank_periods when that step lands."""
-    try:
-        from .bank_periods import check_bank_period_open
-    except ImportError:
-        return
+    from .bank_periods import check_bank_period_open
     for day in days or [None]:
         check_bank_period_open(db, bank_id, day)
 
 
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
+    if typ in PERIOD_TYPES:
+        from . import bank_periods
+        return bank_periods.preview(db, typ, d, actor)
     clean = validate(db, typ, d, actor)
     if typ == 'finance_bank_line_exclude':
         return {'summary': f"Set aside {len(clean['statement_line_ids'])} bank lines ({clean['reason']})", 'lines': []}
@@ -201,6 +209,9 @@ def preview(db: Session, typ: str, d: dict, actor=None) -> dict:
 def apply(db: Session, item, actor) -> dict:
     from .accounting_kernel import _post_lines
     typ = item.item_type
+    if typ in PERIOD_TYPES:
+        from . import bank_periods
+        return bank_periods.apply(db, item, actor)
     clean = validate(db, typ, item.after_data, actor)
     if typ == 'finance_bank_line_exclude':
         for lid in clean['statement_line_ids']:

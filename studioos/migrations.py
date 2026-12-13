@@ -619,6 +619,7 @@ def _apply_migrations(engine, connection=None):
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=94)"))
         # v95: excluded bank lines (two new append-only tables from create_all above) and bank rules version 2 (three
         # nullable or defaulted columns); additive only.
+        add_column('registered_banks', 'kind', "VARCHAR(10) DEFAULT 'bank'")
         add_column('finance_bank_rules', 'criteria', 'JSON')
         add_column('finance_bank_rules', 'match_all', 'BOOLEAN DEFAULT TRUE')
         add_column('finance_bank_rules', 'record_as', 'VARCHAR(20)')

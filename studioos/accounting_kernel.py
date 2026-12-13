@@ -1039,6 +1039,11 @@ def _post(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
     return j
 
 
+def _today_iso():
+    from .chart_of_accounts import local_today
+    return local_today().isoformat()
+
+
 def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
                 lines:list,ticket_id:int,policy_version:int,supplier_id:int | None=None,
                 entry_date:str | None=None,party_id:int | None=None,
@@ -1063,6 +1068,8 @@ def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_i
         a=db.get(GLAccount,account_id)
         if not a or a.entity_id!=entity_id or not account_is_postable(db, a):
             raise ValueError('Journal account inactive, nonpostable or cross-entity')
+    from .bank_periods import check_posting_dates
+    check_posting_dates(db,[a for a,_,_,_ in lines],entry_date or _today_iso())
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
     j=GLJournal(entity_id=entity_id,source_event=event_kind,event_key=event_key,source_id=source_id,
