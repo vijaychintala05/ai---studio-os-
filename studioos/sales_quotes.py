@@ -111,6 +111,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         adate = _iso(d.get('accepted_date'), 'Accepted date')
         if adate < q.quote_date:
             raise ValueError(f'Accepted date cannot be earlier than the quote date ({q.quote_date}).')
+        from .chart_of_accounts import local_today
+        if adate > local_today().isoformat():
+            raise ValueError('Accepted date cannot be in the future. Record the acceptance on the day the client accepts.')
         return {'quote_id': q.id, 'accepted_date': adate, 'note': str(d.get('note') or '').strip()[:300]}
 
     raise ValueError(f'Unknown sales quote item type: {typ}')

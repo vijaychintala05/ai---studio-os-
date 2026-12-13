@@ -245,6 +245,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f"The date applied cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
         if adate < adv.receipt_date:
             raise ValueError(f'The date applied cannot be earlier than the date the advance was received ({adv.receipt_date}).')
+        from .chart_of_accounts import local_today
+        if adate > local_today().isoformat():
+            raise ValueError('The date applied cannot be in the future.')
         assert_dated_open(db, inv.entity_id, adate, 'sales')
         idem = str(d.get('idempotency_key') or '').strip()
         if not idem or db.scalar(select(SalesAdvanceAllocation.id).where(SalesAdvanceAllocation.idempotency_key == idem)):
