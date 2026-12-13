@@ -453,7 +453,7 @@ document.addEventListener('submit', async e => {
     try {
       const res = await api(`/api/projects/${pid}/budget-from-invoice`, {method: 'POST', body: JSON.stringify(body)});
       if (typeof closeSenseDrawer === 'function') closeSenseDrawer();
-      notify(`Project budget request #${res.ticket_id} sent for approval.`);
+      notify(`Change request #${res.ticket_id} for the project budget sent for approval. Track it in Inbox under Change requests.`);
       await refresh();
     } catch (err) { notify(err.message, true); }
     return;
@@ -471,7 +471,7 @@ document.addEventListener('submit', async e => {
     };
     try {
       const res = await api('/api/projects/controls', {method: 'POST', body: JSON.stringify(payload)});
-      notify(`Project controls update #${res.ticket_id} sent for approval.`);
+      notify(`Change request #${res.ticket_id} for the project controls sent for approval. Track it in Inbox under Change requests.`);
       await refresh();
     } catch (err) { notify(err.message, true); }
   }

@@ -110,7 +110,7 @@ function ppSection(key, d) {
       : '';
     const companyNotice = d.company_ready === false ? (d.books_ready === false ? `<div class="pp-reminder-banner"><strong>Books has no company yet.</strong> Site expenses can’t be sent until the company is set up in Books.${state.user?.role === 'admin' ? ' <div class="row-actions section-gap"><button type="button" class="btn btn-primary btn-sm" data-pp-books-setup="1">Set up the company in Books</button></div>' : ' Ask the owner to set it up.'}</div>` : `<div class="pp-reminder-banner"><strong>No company is chosen for this project.</strong> Choose one on the project before recording money.</div>`) : '';
     const base = companyNotice + reminder + `<div class="pp-fin-grid">` +
-      `<div class="pp-fin-tile"><small>Client contract value (${esc((d.contract_status || 'not_decided').replaceAll('_', ' '))})</small><strong>${esc(contractLabel)}</strong></div>` +
+      `<div class="pp-fin-tile"><small>Client contract value${({estimated: ' (estimate)', finalised: ' (final)'})[d.contract_status] || ''}</small><strong>${esc(contractLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Approved spending budget</small><strong>${esc(budgetLabel)}</strong></div>` +
       `<div class="pp-fin-tile"><small>Actual costs incurred</small><strong>${esc(ppRs(d.cost_to_date_paise))}</strong><small>Books ${esc(ppRs(d.posted_cost_paise || 0))} · staff time ${esc(ppRs(d.staff_time_cost_paise || 0))}</small></div>` +
       `<div class="pp-fin-tile"><small>Committed costs (POs)</small><strong>${esc(ppRs(d.committed_paise || 0))}</strong></div>` +
@@ -388,7 +388,7 @@ document.addEventListener('submit', async e => {
         evidence: 'Project contact change requested on the project page',
       })});
       if (state.pp.id === projectId) { state.pp.contactEdit = null; render(); }
-      notify(`Project contact change #${ticket.ticket_id} sent for approval.`);
+      notify(`Change request #${ticket.ticket_id} for the project contacts sent for approval. Track it in Inbox under Change requests.`);
     } catch (error) { notify(error.message, true); }
     finally { if (button) button.disabled = false; }
     return;

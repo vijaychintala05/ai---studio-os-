@@ -1198,7 +1198,7 @@ def test_my_work_open_record_hands_off_the_selected_task(admin, browser, width):
         expect(title).to_have_text(titles[1])
         activate(open_task)
         expect(title).to_have_text(re.compile(r' · ' + titles[1] + r'$'))
-        expect(status).to_have_text('Open')
+        expect(status).to_have_text('Not started')   # same words as the status menu (round 7)
         for control in (status, action):
             expect(control).to_be_in_viewport(ratio=1)
             box = control.bounding_box()

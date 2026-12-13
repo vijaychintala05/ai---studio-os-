@@ -224,7 +224,7 @@ function nwRecycleView() {
   }
   const {recycle, templates, workflows} = state.nw.recycle;
   const del = recycle.items.map(i => `<tr><td><strong>${esc(i.title)}</strong><br><small class="muted">${esc(i.project)}</small></td><td>${esc(i.deleted_by)}</td><td>${esc(time(i.deleted_at))}</td><td>${esc(time(i.restore_until))}</td><td>${esc(i.reason || '—')}</td>` +
-    `<td><button class="btn btn-secondary btn-sm" data-nw="restore" data-id="${Number(i.task_id)}">Propose restore</button></td></tr>`).join('');
+    `<td><button class="btn btn-secondary btn-sm" data-nw="restore" data-id="${Number(i.task_id)}" data-title="${esc(i.title)}">Propose restore</button></td></tr>`).join('');
   const list = (rows, noun) => rows.length ? `<ul>${rows.map(r => `<li><strong>${esc(r.name)}</strong> <span class="muted">${esc(r.key)} · version ${Number(r.version)}</span></li>`).join('')}</ul>` : `<p class="muted">No ${noun} yet. They are proposed as change requests.</p>`;
   return head('Recycle and templates', `A deleted task can be restored for ${Number(recycle.restore_days)} days.`) +
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Deleted tasks</div><div class="panel-sub">Restoring opens a change request; the task returns when it is approved.</div></div></div>` +
@@ -316,7 +316,7 @@ document.addEventListener('click', async e => {
       return;
     } else if (b.dataset.nw === 'restore') {
       const r = await nwApi('/api/work/propose', {kind: 'work_task_restore', data: {task_id: Number(b.dataset.id)}});
-      notify(`Change request #${r.ticket_id} opened to restore task ${b.dataset.id}. It returns when approved.`);
+      notify(`Change request #${r.ticket_id} opened to restore "${b.dataset.title || 'the task'}". It returns when approved.`);
       await refresh();
       return;
     } else if (b.dataset.nw === 'use-template') {
