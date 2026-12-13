@@ -233,12 +233,51 @@
   "POST /api/books/bank-rules",
   "POST /api/books/bank-unreconcile",
   "POST /api/books/bank-matches",
+  "POST /api/books/bank-lines/exclude",
+  "POST /api/books/bank-lines/categorise",
+  "POST /api/books/bank-feed/{bank_id}/approve-suggested",
+  "POST /api/books/bank-lines/restore",
+  "GET /api/books/bank-lines/set-aside",
+  "GET /api/books/deposits/pending",
+  "GET /api/books/finance-people",
+  "POST /api/books/bank-periods/reconcile",
+  "POST /api/books/bank-periods/undo",
+  "POST /api/books/deposits",
+  "POST /api/books/bank-access",
+  "GET /api/books/bank-dashboard/{bank_id}",
   "POST /api/books/bank-matches/undo",
   "POST /api/books/bank-matches/pairs",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
   "POST /api/books/tax/preview",
   "POST /api/books/tax/settings",
+  "GET /api/books/reports/run",
+  "GET /api/books/reports/run.pdf",
+  "POST /api/books/expenses/split",
+  "POST /api/books/expenses/import",
+  "GET /api/books/expenses/inbox-matches",
+  "POST /api/books/expenses/{expense_id}/clone",
+  "POST /api/books/expenses/bulk",
+  "GET /api/books/tags",
+  "POST /api/books/tags",
+  "POST /api/books/tags/assign",
+  "GET /api/books/fixed-assets",
+  "POST /api/books/fixed-assets",
+  "POST /api/books/fixed-assets/depreciate",
+  "POST /api/books/reports/gstr2b-reconcile",
+  "GET /api/books/reports/tds-receivable",
+  "GET /api/books/reports/saved",
+  "POST /api/books/reports/saved",
+  "POST /api/books/reports/saved/{report_id}/remove",
+  "POST /api/books/reports/schedules",
+  "GET /api/books/journal-templates",
+  "POST /api/books/journal-templates",
+  "POST /api/books/journal-templates/{template_id}/remove",
+  "POST /api/books/journal-templates/{template_id}/use",
+  "POST /api/books/manual-journals/{manual_journal_id}/copy",
+  "POST /api/books/manual-journals/{manual_journal_id}/reverse-on",
+  "GET /api/books/manual-journals/{manual_journal_id}/print.pdf",
+  "POST /api/books/manual-journals/import",
   "GET /api/books/reports/pnl",
   "GET /api/books/reports/balance-sheet",
   "GET /api/books/reports/cash-flow",
@@ -247,6 +286,8 @@
   "POST /api/books/recurring",
   "POST /api/books/recurring/{entry_id}/generate-draft",
   "POST /api/books/account-budgets",
+  "POST /api/books/account-budgets/year",
+  "POST /api/books/account-budgets/copy-year",
   "GET /api/books/reports/budget-vs-actual",
   "GET /api/books/reports/trial-balance",
   "GET /api/books/reports/moved-entries",
@@ -587,7 +628,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 521,
+ "route_count": 562,
  "routes": [
   {
    "dependencies": [],
@@ -1055,6 +1096,32 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "copy_year_budget_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/account-budgets/copy-year",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_year_budget_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/account-budgets/year",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "open_account_draft",
    "methods": [
     "POST"
@@ -1198,6 +1265,32 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "bank_access_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-access",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "bank_dashboard",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bank-dashboard/{bank_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "get_bank_feed",
    "methods": [
     "GET"
@@ -1211,11 +1304,76 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "approve_suggested_bank_lines",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-feed/{bank_id}/approve-suggested",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "import_bank_csv",
    "methods": [
     "POST"
    ],
    "path": "/api/books/bank-feed/{bank_id}/import-csv",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "categorise_bank_line_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-lines/categorise",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "exclude_bank_lines_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-lines/exclude",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "restore_bank_lines_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-lines/restore",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "set_aside_lines",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bank-lines/set-aside",
    "status_code": null
   },
   {
@@ -1255,6 +1413,32 @@
     "POST"
    ],
    "path": "/api/books/bank-matches/undo",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "reconcile_bank_period_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-periods/reconcile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "undo_bank_period_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-periods/undo",
    "status_code": null
   },
   {
@@ -1443,6 +1627,32 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "bank_deposit_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/deposits",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "deposits_pending",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/deposits/pending",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
    ],
    "handler": "expenses_list",
@@ -1450,6 +1660,123 @@
     "GET"
    ],
    "path": "/api/books/expenses",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "bulk_expense_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/bulk",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "import_expenses_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/import",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "expense_inbox_matches",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/expenses/inbox-matches",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "split_expense_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/split",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "clone_expense_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/{expense_id}/clone",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "finance_people",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/finance-people",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "fixed_assets_register",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/fixed-assets",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "register_asset_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/fixed-assets",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "depreciate_assets_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/fixed-assets/depreciate",
    "status_code": null
   },
   {
@@ -1482,6 +1809,58 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "list_journal_templates",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/journal-templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "save_journal_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/journal-templates",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "remove_journal_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/journal-templates/{template_id}/remove",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "use_journal_template",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/journal-templates/{template_id}/use",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
    ],
    "handler": "journals_and_transfers",
@@ -1502,6 +1881,58 @@
     "POST"
    ],
    "path": "/api/books/manual-journals",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "import_manual_journals",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/manual-journals/import",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "copy_manual_journal",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/manual-journals/{manual_journal_id}/copy",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "print_manual_journal",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/manual-journals/{manual_journal_id}/print.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "plan_journal_reversal",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/manual-journals/{manual_journal_id}/reverse-on",
    "status_code": null
   },
   {
@@ -1795,6 +2226,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'accounts')]"
    ],
+   "handler": "gstr2b_reconcile",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/gstr2b-reconcile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
    "handler": "report_gstr3b",
    "methods": [
     "GET"
@@ -1860,11 +2304,102 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'accounts')]"
    ],
+   "handler": "report_run",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/run",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_run_pdf",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/run.pdf",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
    "handler": "report_sales_by_client",
    "methods": [
     "GET"
    ],
    "path": "/api/books/reports/sales-by-client",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "saved_reports",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/saved",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "save_report",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/saved",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "remove_saved_report",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/saved/{report_id}/remove",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "schedule_report",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/schedules",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_tds_receivable",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/tds-receivable",
    "status_code": null
   },
   {
@@ -1891,6 +2426,45 @@
     "GET"
    ],
    "path": "/api/books/reports/trial-balance",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "list_tags",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/tags",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "define_tag_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/tags",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "assign_tag_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/tags/assign",
    "status_code": null
   },
   {

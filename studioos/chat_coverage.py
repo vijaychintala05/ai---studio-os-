@@ -151,15 +151,20 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/site-expenses$', READY, 'site_expense_draft'),
     # ---- ready: Package 4 (Reports & tax) --------------------------------------------------------------------------
     (r'^GET /api/books/reports/(pnl|trial-balance)$', READY, 'books_reports'),
-    (r'^GET /api/books/reports/(ap-ageing|ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|purchases-by-supplier|sales-by-client|tds-register)$', LINK, 'reports'),
+    (r'^GET /api/books/reports/(run|run\.pdf|saved|tds-receivable|ap-ageing|ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|purchases-by-supplier|sales-by-client|tds-register)$', LINK, 'reports'),
     (r'^GET /api/period/(holds|tax-profiles)$', LINK, 'reports'),
     (r'^GET /api/(period/(check|locks)|tax-rules(/resolve)?)$', READY, 'period_and_tax_read'),
     (r'^POST /api/(period|tax-rules)/propose$', READY, 'period_and_tax_draft'),
     (r'^GET /api/finance-ledger/(payables|trial-balance)/\{entity_id\}$', READY, 'ledger_reports'),
     (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|project-costs)(/.*)?$', LINK, 'ledger'),
     # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
-    (r'^GET /api/books/reports/moved-entries$', LINK, 'books'),
-    (r'^POST /api/books/bank-matches(/undo|/pairs)?$', LINK, 'books'),
+    (r'^POST /api/books/reports/(saved|saved/\{report_id\}/remove|schedules|gstr2b-reconcile)$', LINK, 'reports'),
+    (r'^POST /api/books/account-budgets/(year|copy-year)$', LINK, 'books'),
+    (r'^(POST /api/books/(journal-templates|journal-templates/\{template_id\}/remove|journal-templates/\{template_id\}/use|manual-journals/import|manual-journals/\{manual_journal_id\}/(copy|reverse-on))|GET /api/books/(journal-templates|manual-journals/\{manual_journal_id\}/print\.pdf))$', LINK, 'books'),
+    (r'^(POST /api/books/(tags|tags/assign|fixed-assets|fixed-assets/depreciate|expenses/split|expenses/bulk|expenses/import|expenses/\{expense_id\}/clone)|GET /api/books/(tags|fixed-assets|expenses/inbox-matches))$', LINK, 'books'),
+    (r'^GET /api/books/(bank-lines/set-aside|deposits/pending|finance-people)$', LINK, 'books'),
+    (r'^GET /api/books/(reports/moved-entries|bank-dashboard/\{bank_id\})$', LINK, 'books'),
+    (r'^POST /api/books/(bank-matches(/undo|/pairs)?|bank-lines/(exclude|restore|categorise)|bank-periods/(reconcile|undo)|deposits|bank-access|bank-feed/\{bank_id\}/approve-suggested)$', LINK, 'books'),
     (r'^POST /api/books/(tax/settings|bank-rules|opening-balances/csv|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
     (r'^GET /api/books/accounts/export\.csv$', NEVER, 'A spreadsheet file for download from the chart screen.'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------

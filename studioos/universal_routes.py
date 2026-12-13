@@ -54,6 +54,8 @@ def propose_bank_reconciliation_batch(bank_id:int,body:BankReconciliationBatch,
     recheck the ordinary validators; this endpoint never reconciles a row.
     """
     if user.role not in FINANCE_WRITE:raise HTTPException(403,'Finance role required')
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db,user,bank_id)
     if not db.get(RegisteredBank,bank_id):raise HTTPException(404,'Registered bank not found')
     pairs=[match.model_dump()for match in body.matches]
     if (len({row['statement_line_id']for row in pairs})!=len(pairs)
@@ -542,9 +544,11 @@ def companies(user:User=Depends(current_user),db:Session=Depends(_db)):
 @finance.get('/banks/{entity_id}')
 def banks(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .bank_periods import visible_bank_ids
+    seen=visible_bank_ids(db,user)
     return [{'id':b.id,'name':b.display_name,'masked_identifier':b.masked_identifier,
-             'gl_account_id':b.gl_account_id} for b in db.scalars(select(RegisteredBank)
-                   .where(RegisteredBank.entity_id==entity_id))]
+             'gl_account_id':b.gl_account_id,'kind':b.kind or 'bank'} for b in db.scalars(select(RegisteredBank)
+                   .where(RegisteredBank.entity_id==entity_id)) if b.id in seen]
 
 @finance.get('/paid-through/{entity_id}')
 def paid_through(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
@@ -806,6 +810,8 @@ def statement_lines(bank_id:int,limit:int=Query(default=500,ge=1,le=500),offset:
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     bank=db.get(RegisteredBank,bank_id)
     if not bank:raise HTTPException(404,'Bank not found')
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db,user,bank_id)
     rows=db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id==bank_id)
         .order_by(FinanceBankStatementLine.id).limit(limit).offset(offset)).all()
     total=db.scalar(select(func.count()).select_from(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id==bank_id))or 0
@@ -826,6 +832,8 @@ def bank_reconciliations(bank_id:int,limit:int=Query(default=500,ge=1,le=500),of
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     bank=db.get(RegisteredBank,bank_id)
     if not bank:raise HTTPException(404,'Bank not found')
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db,user,bank_id)
     from .bank_feed import entry_kind_label
     from .db import FinanceBankUnreconcile
     rows=db.execute(select(FinanceBankReconciliation,FinanceBankStatementLine,GLJournal.source_event)
@@ -875,6 +883,8 @@ def bank_book(bank_id:int,user:User=Depends(current_user),db:Session=Depends(_db
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     bank=db.get(RegisteredBank,bank_id)
     if not bank:raise HTTPException(404,'Bank not found')
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db,user,bank_id)
     # A match that was later un-matched no longer counts as matched.
     from .bank_feed import entry_kind_label
     from .bank_matching import matched_journal_ids

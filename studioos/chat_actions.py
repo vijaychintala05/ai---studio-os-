@@ -640,8 +640,12 @@ def _bank_lines(db, user) -> dict:
         return _no('bank statements')
     from .bank_feed import bank_feed_for_bank
     from .db import RegisteredBank
+    from .bank_periods import visible_bank_ids
+    seen = visible_bank_ids(db, user)
     lines, total = [], 0
     for bank in db.scalars(select(RegisteredBank).order_by(RegisteredBank.id)):
+        if bank.id not in seen:
+            continue
         feed = bank_feed_for_bank(db, bank.id)
         for row in feed['uncategorised']:
             total += 1

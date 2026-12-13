@@ -799,6 +799,7 @@ class RegisteredBank(Base):
     display_name: Mapped[str] = mapped_column(String(150))
     masked_identifier: Mapped[str] = mapped_column(String(40), default='')
     gl_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), unique=True)
+    kind: Mapped[str | None] = mapped_column(String(10), nullable=True, default='bank')   # v95: 'bank' or 'card'
     __table_args__=(UniqueConstraint('entity_id','display_name',name='ux_bank_name_entity'),)
 
 class FinanceProjectCompany(Base):
@@ -1395,6 +1396,110 @@ class NotificationRead(Base):
     event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+class FinanceReportingTag(Base):
+    """v97: a reporting tag and its options (newest row per name wins). Append-only."""
+    __tablename__ = 'finance_reporting_tags'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    options: Mapped[list] = mapped_column(JSON)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceJournalTag(Base):
+    """v97: one option of one tag put on a posted entry (newest row per entry and tag wins). Append-only."""
+    __tablename__ = 'finance_journal_tags'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), index=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey('finance_reporting_tags.id'), index=True)
+    option: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceFixedAsset(Base):
+    """v98: a registered fixed asset. Append-only; depreciation is a separate row per month."""
+    __tablename__ = 'finance_fixed_assets'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    purchase_date: Mapped[str] = mapped_column(String(10))
+    cost_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('cost_paise > 0', name='ck_asset_cost_pos'))
+    salvage_paise: Mapped[int] = mapped_column(BigInteger, default=0)
+    method: Mapped[str] = mapped_column(String(4))
+    life_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_bps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    asset_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    expense_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    accum_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAssetDepreciation(Base):
+    """v98: one month of depreciation of one asset and the journal that posted it. Append-only."""
+    __tablename__ = 'finance_asset_depreciations'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey('finance_fixed_assets.id'), index=True)
+    year_month: Mapped[str] = mapped_column(String(7))
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), unique=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('asset_id', 'year_month', name='ux_asset_dep_month'),)
+
+
+class FinanceJournalTemplate(Base):
+    """v99: a person's saved manual-journal layout (accounts, sides and amounts), reused to draft a journal. A preference."""
+    __tablename__ = 'finance_journal_templates'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    narration: Mapped[str] = mapped_column(String(400), default='')
+    lines: Mapped[list] = mapped_column(JSON, default=list)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAutoReversal(Base):
+    """v99: a request that a posted manual journal be reversed by a new journal on a later date. On that day the app drafts the
+    reversing journal for approval; it never posts by itself. A schedule, like a report schedule."""
+    __tablename__ = 'finance_auto_reversals'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    manual_journal_id: Mapped[int] = mapped_column(ForeignKey('finance_manual_journals.id'), unique=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    reverse_on: Mapped[str] = mapped_column(String(10), index=True)
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey('approval_tickets.id'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceSavedReport(Base):
+    """v96: a report a person saved (kind, filters). A preference, not a business record: the owner may change it."""
+    __tablename__ = 'finance_saved_reports'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    shared_roles: Mapped[list] = mapped_column(JSON, default=list)
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceReportSchedule(Base):
+    """v96: a saved report delivered as an in-app notice with a sign-in link (never figures). Preference-like."""
+    __tablename__ = 'finance_report_schedules'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    saved_report_id: Mapped[int] = mapped_column(ForeignKey('finance_saved_reports.id'), index=True)
+    cadence: Mapped[str] = mapped_column(String(10))
+    recipient_ids: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_sent_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class NotificationPreference(Base):
     """One person's quiet hours (IST, whole hours). Defaults: 9 pm to 7 am."""
     __tablename__ = 'notification_preferences'
@@ -1586,6 +1691,10 @@ class FinanceBankRule(Base):
     suggested_project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True, index=True)
     note: Mapped[str] = mapped_column(String(300), default='')
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # v95: rules version 2. criteria is a list of {field, op, value}; None means the old single 'contains' rule.
+    criteria: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    match_all: Mapped[bool] = mapped_column(Boolean, default=True)
+    record_as: Mapped[str | None] = mapped_column(String(20), nullable=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -2064,6 +2173,82 @@ class FinanceBankUnmatch(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class FinanceBankLineExclusion(Base):
+    """v95: a statement line set aside as wrong, duplicate or not ours. Append-only; the line itself is never deleted."""
+    __tablename__ = 'finance_bank_line_exclusions'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    statement_line_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_statement_lines.id'), index=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceBankPeriodRec(Base):
+    """v95: one reconciled bank period. While it stands nothing dated inside it may touch that bank's account."""
+    __tablename__ = 'finance_bank_period_recs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    date_from: Mapped[str] = mapped_column(String(10))
+    date_to: Mapped[str] = mapped_column(String(10))
+    statement_closing_paise: Mapped[int] = mapped_column(BigInteger)
+    cleared_paise: Mapped[int] = mapped_column(BigInteger)
+    evidence_document_id: Mapped[int | None] = mapped_column(ForeignKey('documents.id'), nullable=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceBankPeriodRecUndo(Base):
+    """v95: undo of the latest reconciled period, with the reason."""
+    __tablename__ = 'finance_bank_period_rec_undos'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period_rec_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_period_recs.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceDeposit(Base):
+    """v95: several receipts held in Undeposited Funds banked together in one journal."""
+    __tablename__ = 'finance_deposits'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), unique=True)
+    total_paise: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceDepositPart(Base):
+    """v95: one receipt journal inside a deposit. A receipt is deposited once."""
+    __tablename__ = 'finance_deposit_parts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    deposit_id: Mapped[int] = mapped_column(ForeignKey('finance_deposits.id'), index=True)
+    receipt_journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), unique=True)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+
+
+class FinanceBankAccess(Base):
+    """v95: who may see one bank's lines. The newest row wins; no row means every finance role."""
+    __tablename__ = 'finance_bank_access'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    user_ids: Mapped[list] = mapped_column(JSON, default=list)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceBankLineRestore(Base):
+    """v95: puts an excluded line back. One per exclusion; append-only."""
+    __tablename__ = 'finance_bank_line_restores'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    exclusion_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_line_exclusions.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 # v0.9.14: chart of accounts in groups, approved posting recipes and text entries.
 # Engine tables, created once: a new account, group or recipe is an approved ROW.
 class GLAccountProfile(Base):
@@ -2162,7 +2347,7 @@ def _protect_posted_journals(session, _context, _instances):
             obj in session.deleted or session.is_modified(obj, include_collections=False)
         ):
             raise PermissionError('Work history is immutable')
-        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch)):
+        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch,FinanceBankLineExclusion,FinanceBankLineRestore,FinanceBankPeriodRec,FinanceBankPeriodRecUndo,FinanceDeposit,FinanceDepositPart,FinanceBankAccess,FinanceReportingTag,FinanceJournalTag,FinanceFixedAsset,FinanceAssetDepreciation)):
             raise PermissionError('Posted journal history is immutable; use an approved reversing journal')
         if isinstance(obj, (FinanceExpense, FinanceExpenseCategory, FinanceStaffAccount, FinanceStaffReimbursement, FinanceProjectCompany, FinanceDirectBillLine, FinanceDirectBillAllocation)):
             raise PermissionError('Posted expense history is immutable; use an approved reversing journal')
@@ -2225,7 +2410,9 @@ _TRACKED = frozenset({
     'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_client_refunds', 'finance_supplier_refunds',
     'sales_credit_note_allocations', 'finance_allocation_undos',
     'sales_invoice_write_offs', 'finance_account_budget_clears',
-    'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches',
+    'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches', 'finance_bank_line_exclusions', 'finance_bank_line_restores',
+    'finance_bank_period_recs', 'finance_bank_period_rec_undos', 'finance_deposits', 'finance_deposit_parts', 'finance_bank_access',
+    'finance_reporting_tags', 'finance_journal_tags', 'finance_fixed_assets', 'finance_asset_depreciations',
     'field_rules',
     'custom_field_values',
     'record_attachments',

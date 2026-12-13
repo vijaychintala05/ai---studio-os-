@@ -282,3 +282,16 @@
 /health/ready
 /api/finance-ledger/watchlist
 /api/books/accounts/export.csv
+/api/books/bank-dashboard/{bank_id}
+/api/books/reports/run
+/api/books/reports/run.pdf
+/api/books/reports/saved
+/api/books/reports/tds-receivable
+/api/books/tags
+/api/books/fixed-assets
+/api/books/bank-lines/set-aside
+/api/books/deposits/pending
+/api/books/finance-people
+/api/books/expenses/inbox-matches
+/api/books/journal-templates
+/api/books/manual-journals/{manual_journal_id}/print.pdf

@@ -78,7 +78,7 @@ def test_text_history_batches_lines_preserving_limits_scope_and_reversals(admin)
     with measure_request('finance approval at 24 entries') as approval:
         saved = write(admin, 'post', f'/api/tickets/{proposed["ticket_id"]}/approve-and-save')
     assert saved.status_code == 200 and saved.json()['status'] == 'committed', saved.text
-    assert len(approval) <= 101, len(approval)  # +1: the accounts lock area is read once at approval
+    assert len(approval) <= 102, len(approval)  # +1: the accounts lock area is read once at approval; +1: the reconciled-bank-period guard is read once
 
 
 def test_chart_ideas_preserve_review_counts_without_loading_whole_ticket_items(admin, monkeypatch):

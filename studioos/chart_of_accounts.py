@@ -52,7 +52,7 @@ CHART_FIELDS = {
     'finance_install_chart': {'entity_id', 'standard'},
     'finance_opening_balances': {'entity_id','as_of','balances'},
     'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'display_code', 'description', 'is_group', 'aliases', 'why'},
-    'finance_open_bank_account': {'entity_id', 'name', 'code', 'masked_identifier', 'parent_id', 'description'},
+    'finance_open_bank_account': {'entity_id', 'name', 'code', 'masked_identifier', 'parent_id', 'description', 'kind'},
     'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why',
                                'name', 'display_code', 'aliases_add', 'aliases_remove'},
     'finance_text_entry': {'entity_id', 'recipe', 'slots', 'accounts', 'project_id', 'idempotency_key'},
@@ -683,6 +683,8 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
     if typ == 'finance_open_bank_account':
         if not {'entity_id', 'name', 'masked_identifier'} <= set(d):
             raise ValueError('A new bank account needs a company, display name and masked identifier (last 4 digits)')
+        if d.get('kind') not in (None, 'bank', 'card'):
+            raise ValueError('The account kind must be bank or card')
         _entity(db, d['entity_id'])
         rows = chart_rows(db, d['entity_id'])
         name = d.get('name')
@@ -1052,13 +1054,14 @@ def apply(db: Session, item, actor: str) -> dict:
         mask = str(d['masked_identifier']).strip()
         code = d['code'].strip().upper() if d.get('code') and str(d['code']).strip() else _code_for(db, d['entity_id'], name)
         parent = rows.get(d['parent_id']) if type(d.get('parent_id')) is int else group_by_code(rows, 'BANK_ACCOUNTS')
-        account = GLAccount(entity_id=d['entity_id'], code=code, name=name, kind='bank', active=True, posting_allowed=True)
+        is_card = d.get('kind') == 'card'
+        account = GLAccount(entity_id=d['entity_id'], code=code, name=name, kind='credit_card' if is_card else 'bank', active=True, posting_allowed=True)
         db.add(account)
         db.flush()
-        bank = RegisteredBank(entity_id=d['entity_id'], display_name=name, masked_identifier=mask, gl_account_id=account.id)
+        bank = RegisteredBank(entity_id=d['entity_id'], display_name=name, masked_identifier=mask, gl_account_id=account.id, kind='card' if is_card else 'bank')
         db.add(bank)
         db.add(GLAccountProfile(account_id=account.id, parent_id=parent['id'] if parent else None, is_group=False,
-                                nature='asset', account_type='bank', description=str(d.get('description') or '').strip()[:300],
+                                nature='liability' if is_card else 'asset', account_type='credit_card' if is_card else 'bank', description=str(d.get('description') or '').strip()[:300],
                                 is_active=True, child_kind='', aliases=[mask] if mask else [], ticket_id=item.ticket_id))
         db.flush()
         add_audit(db, 'finance_open_bank_account', 'registered_bank', bank.id,

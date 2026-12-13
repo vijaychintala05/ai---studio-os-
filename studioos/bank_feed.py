@@ -25,10 +25,59 @@ BANK_FEED_TYPES = frozenset({'finance_bank_rule', 'finance_unreconcile_bank'}) |
 BANK_FEED_FIELDS = {
     **BANK_MATCH_FIELDS,
     'finance_bank_rule': {'entity_id', 'bank_id', 'match_text', 'direction',
-                          'suggested_account_id', 'suggested_party_id', 'suggested_project_id', 'note'},
+                          'suggested_account_id', 'suggested_party_id', 'suggested_project_id', 'note',
+                          'criteria', 'match_all', 'record_as'},
     'finance_unreconcile_bank': {'reconciliation_id', 'reason'},
 }
 DIRECTIONS = ('outflow', 'inflow', 'any')
+RECORD_AS = ('expense', 'charges', 'interest', 'drawing', 'contribution', 'refund', 'loan', 'transfer', 'supplier_payment', 'client_receipt')
+TEXT_FIELDS = ('payee', 'narration', 'reference')
+TEXT_OPS = ('is', 'contains', 'starts with', 'is empty')
+AMOUNT_OPS = ('=', '>', '>=', '<', '<=')
+
+
+def clean_criteria(raw) -> list[dict]:
+    """The conditions of a rule: text conditions on the line's wording, amount conditions in paise."""
+    if raw in (None, []):
+        return []
+    if not isinstance(raw, list) or len(raw) > 5:
+        raise ValueError('A rule can have at most five conditions.')
+    out = []
+    for c in raw:
+        if not isinstance(c, dict) or set(c) - {'field', 'op', 'value'} or c.get('field') is None or c.get('op') is None:
+            raise ValueError('Each condition needs a field, a test and a value.')
+        field, op, value = c['field'], c['op'], c.get('value')
+        if field == 'amount':
+            if op not in AMOUNT_OPS or type(value) is not int or value < 0:
+                raise ValueError('An amount condition needs one of = > >= < <= and a whole number of paise.')
+        elif field in TEXT_FIELDS:
+            if op not in TEXT_OPS:
+                raise ValueError('A wording condition is: is, contains, starts with or is empty.')
+            value = str(value or '').strip()[:120]
+            if op != 'is empty' and len(value) < 2:
+                raise ValueError('A wording condition needs at least 2 characters.')
+        else:
+            raise ValueError('A condition is on the payee, narration, reference or amount.')
+        out.append({'field': field, 'op': op, 'value': value})
+    return out
+
+
+def rule_hits(rule, line) -> bool:
+    """Does a rule recognise a statement line? Old rules are one 'contains' on the line's wording. A line keeps one piece of
+    wording (its reference), so payee, narration and reference conditions all read that."""
+    if not getattr(rule, 'criteria', None):
+        return rule.match_text.casefold() in line.statement_reference.casefold()
+    text = line.statement_reference.casefold()
+    amount = abs(line.signed_amount_paise)
+    results = []
+    for c in rule.criteria:
+        if c['field'] == 'amount':
+            v = c['value']
+            results.append({'=': amount == v, '>': amount > v, '>=': amount >= v, '<': amount < v, '<=': amount <= v}[c['op']])
+        else:
+            v = str(c['value']).casefold()
+            results.append({'is': text == v, 'contains': v in text, 'starts with': text.startswith(v), 'is empty': not text}[c['op']])
+    return all(results) if rule.match_all else any(results)
 
 
 def _parse_rupees_to_paise(raw: str) -> int:
@@ -239,10 +288,12 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
             else:
                 uncleared_payments.append(item)
 
-    stmt_rows = db.scalars(
+    from .bank_matching import excluded_line_ids
+    _excluded = excluded_line_ids(db)
+    stmt_rows = [s for s in db.scalars(
         select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank.id)
         .order_by(FinanceBankStatementLine.booking_date, FinanceBankStatementLine.id)
-    ).all()
+    ).all() if s.id not in _excluded]
     stmt_balance = 0
     unrecorded_credits = []
     unrecorded_debits = []
@@ -299,9 +350,18 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if not bank or bank.entity_id != ent_id:
                 raise ValueError('Bank account does not belong to the chosen company.')
             bank_id = bank.id
+        criteria = clean_criteria(d.get('criteria'))
         match_text = str(d.get('match_text') or '').strip()
+        if criteria and len(match_text) < 2:
+            match_text = next((c['value'] for c in criteria if c['field'] != 'amount' and len(str(c['value'])) >= 2), 'rule')
         if len(match_text) < 2:
             raise ValueError('Match text must be at least 2 characters.')
+        match_all = d.get('match_all', True)
+        if type(match_all) is not bool:
+            raise ValueError('Choose whether all or any of the conditions must match.')
+        record_as = d.get('record_as')
+        if record_as is not None and record_as not in RECORD_AS:
+            raise ValueError('Choose how to record this: ' + ', '.join(RECORD_AS) + '.')
         direction = str(d.get('direction') or 'any').strip().lower()
         if direction not in DIRECTIONS:
             raise ValueError('Direction must be outflow, inflow, or any.')
@@ -318,7 +378,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         same = db.scalars(select(FinanceBankRule).where(
             FinanceBankRule.entity_id == ent_id, FinanceBankRule.active.is_(True), ~bank_rule_stopped())).all()
         for rule in same:
-            if (rule.bank_id == bank_id and rule.direction == direction
+            if (not criteria and not rule.criteria and rule.bank_id == bank_id and rule.direction == direction
                     and rule.match_text.casefold() == match_text[:120].casefold()):
                 raise ValueError(f'A rule for "{rule.match_text}" already exists for this bank. It is listed under '
                                  'Matching rules on the bank feed.')
@@ -339,6 +399,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             'suggested_party_id': party_id,
             'suggested_project_id': project_id,
             'note': str(d.get('note') or '').strip()[:300],
+            'criteria': criteria or None, 'match_all': match_all, 'record_as': record_as,
         }
 
     if typ == 'finance_unreconcile_bank':
@@ -387,6 +448,7 @@ def apply(db: Session, item, actor) -> dict:
             suggested_party_id=clean['suggested_party_id'],
             suggested_project_id=clean['suggested_project_id'],
             note=clean['note'],
+            criteria=clean['criteria'], match_all=clean['match_all'], record_as=clean['record_as'],
             active=True,
             ticket_id=item.ticket_id,
         )
@@ -449,7 +511,8 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
     all_recs = db.scalars(select(FinanceBankReconciliation).order_by(FinanceBankReconciliation.id.desc())).all()
     active_stmt_ids = {r.statement_line_id for r in all_recs if r.id not in unrec_ids}
     active_journal_ids = {r.journal_id for r in all_recs if r.id not in unrec_ids}
-    from .bank_matching import active_matches
+    from .bank_matching import active_matches, excluded_line_ids
+    active_stmt_ids |= excluded_line_ids(db)
     for m in active_matches(db, bank.id):
         active_stmt_ids.update(m['line_ids'])
         active_journal_ids.update(m['journal_ids'])
@@ -507,14 +570,14 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
         direction = 'inflow' if line.signed_amount_paise > 0 else 'outflow'
         ref_low = line.statement_reference.casefold()
         for r in rules:
-            if r.direction in ('any', direction) and r.match_text.casefold() in ref_low:
+            if r.direction in ('any', direction) and rule_hits(r, line):
                 rule_hit = {
                     'rule_id': r.id,
                     'match_text': r.match_text,
                     'suggested_account_id': r.suggested_account_id,
                     'suggested_party_id': r.suggested_party_id,
                     **_rule_project(db, r),
-                    'note': r.note,
+                    'note': r.note, 'record_as': r.record_as,
                 }
                 break
 
@@ -546,7 +609,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
         'rules': [
             {'id': r.id, 'match_text': r.match_text, 'direction': r.direction, 'bank_id': r.bank_id,
              'suggested_account_id': r.suggested_account_id, 'suggested_party_id': r.suggested_party_id,
-             **_rule_project(db, r), 'note': r.note}
+             **_rule_project(db, r), 'note': r.note, 'criteria': r.criteria, 'match_all': r.match_all, 'record_as': r.record_as}
             for r in rules
         ],
         'reconciliations': bank_recs[:50],

@@ -877,7 +877,9 @@ EXPENSES_LIST_LIMIT = 200
 
 
 @router.get('/expenses')
-def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+def expenses_list(entity_id: int | None = None, submitted_by: int | None = None, billing: str | None = None, date_from: str | None = None,
+                  date_to: str | None = None, q: str | None = Query(default=None, max_length=80),
+                  user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
     from .db import FinanceExpense, FinanceExpenseCategory
     from .expense_billing import status_of
@@ -886,8 +888,19 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
     allowed = visible_project_ids(db, user)
     query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
              .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(EXPENSES_LIST_LIMIT + 1))
+    if billing is not None and billing not in ('unbilled', 'invoiced', 'non_billable'):
+        raise HTTPException(422, 'Billing must be unbilled, invoiced or non_billable.')
+    _report_dates(date_from, date_to)
     if entity_id is not None:
         query = query.where(FinanceExpense.entity_id == entity_id)
+    if submitted_by is not None:
+        query = query.where(FinanceExpense.submitted_by_id == submitted_by)
+    if date_from:
+        query = query.where(FinanceExpense.date >= date_from)
+    if date_to:
+        query = query.where(FinanceExpense.date <= date_to)
+    if q and q.strip():
+        query = query.where(FinanceExpense.note.ilike('%' + q.strip().replace('%', '').replace('_', '') + '%'))
     if allowed is not None:
         query = query.where(FinanceExpense.project_id.in_(allowed))
     rows = list(db.scalars(query))
@@ -901,8 +914,12 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
     project_ids = {r.project_id for r in rows if r.project_id}
     projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
     out = []
+    people = {u.id: (u.display_name or u.username) for u in db.scalars(select(User).where(User.id.in_({r.submitted_by_id for r in rows})))} if rows else {}
+    want = billing   # the filter the caller asked for; `billing` below is each expense's own status
     for r in rows:
         billing = status_of(db, r)
+        if want is not None and want != (billing or 'non_billable'):
+            continue
         blocked = ''
         if db.scalar(active_payment(r.id)) is not None:
             blocked = 'Undo the staff payback first.'
@@ -917,6 +934,7 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
                     'paid_through': paid_name, 'staff_claim': paid_kind in ('payable', 'liability'),
                     'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
                     'reference_number': r.reference_number or '', 'billing': billing,
+                    'submitted_by_id': r.submitted_by_id, 'submitted_by': people.get(r.submitted_by_id, ''),
                     'can_reverse': not blocked, 'blocked_reason': blocked})
     return {'expenses': out, 'truncated': truncated}
 
@@ -944,7 +962,11 @@ def party_statement_pdf(party_id: int, date_from: str | None = None, date_to: st
 
 
 class BankCsvImportIn(BaseModel):
-    csv_text: str = Field(min_length=5, max_length=200_000)
+    csv_text: str = Field(default='', max_length=5_000_000)
+    format: str = Field(default='csv', max_length=10)
+    file_b64: str | None = Field(default=None, max_length=7_000_000)
+    sheet: int = Field(default=1, ge=1, le=20)
+    preview: bool = False
     evidence_document_id: int | None = Field(default=None, gt=0)
     inspect_only: bool = False
     columns: dict[str, str] | None = Field(default=None, max_length=6)
@@ -954,12 +976,15 @@ class BankCsvImportIn(BaseModel):
 class BankRuleIn(BaseModel):
     entity_id: int
     bank_id: int | None = None
-    match_text: str = Field(min_length=2, max_length=120)
+    match_text: str = Field(default='', max_length=120)
     direction: str = Field(default='any', max_length=10)
     suggested_account_id: int
     suggested_party_id: int | None = None
     suggested_project_id: int | None = None
     note: str = Field(default='', max_length=300)
+    criteria: list[dict] | None = Field(default=None, max_length=5)
+    match_all: bool = True
+    record_as: str | None = Field(default=None, max_length=20)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -973,6 +998,8 @@ class BankUnreconcileIn(BaseModel):
 def get_bank_feed(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-5: Uncategorised bank statement lines, match suggestions, and suggest-only rules."""
     from .bank_feed import bank_feed_for_bank
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     try:
         return bank_feed_for_bank(db, bank_id)
     except ValueError as exc:
@@ -982,20 +1009,38 @@ def get_bank_feed(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db
 @router.post('/bank-feed/{bank_id}/import-csv')
 def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-5: Parse a bank statement CSV and create one multi-item draft ticket for approval."""
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     from .bank_feed import inspect_bank_csv, parse_bank_csv
+    from . import bank_formats as bfmt
     from .db import FinanceBankStatementLine
     from .tickets import add_proposal, validate_item
     bank = db.get(RegisteredBank, bank_id)
     if not bank:
         raise HTTPException(404, 'Bank account not found.')
     try:
+        payload = bfmt.decode_upload(v.format, v.csv_text, v.file_b64)
+        csv_text = v.csv_text
+        if v.format == 'xlsx':
+            csv_text = bfmt.xlsx_to_csv(payload if isinstance(payload, bytes) else b'', v.sheet)
         if v.inspect_only:
-            return inspect_bank_csv(v.csv_text)
-        if not v.evidence_document_id:
+            if v.format in ('csv', 'xlsx'):
+                return inspect_bank_csv(csv_text)
+            return {'rows': len(bfmt.parse_other(v.format, payload)), 'headers': [], 'suggested_columns': {}}
+        if not v.preview and not v.evidence_document_id:
             raise ValueError('Choose the proof document for this bank statement.')
-        parsed = parse_bank_csv(v.csv_text, v.columns)
+        parsed = parse_bank_csv(csv_text, v.columns) if v.format in ('csv', 'xlsx') else bfmt.parse_other(v.format, payload)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+    if v.preview:
+        known = {r.statement_reference for r in db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id))}
+        seen = {(r.booking_date, r.signed_amount_paise) for r in db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id))}
+        out = []
+        for row in parsed:
+            status = 'already imported' if row['statement_reference'] in known else \
+                'possible duplicate' if (row['booking_date'], row['signed_amount_paise']) in seen else 'new'
+            out.append({**row, 'status': status})
+        return {'rows': out[:500], 'total': len(out), 'counts': {k: sum(1 for r in out if r['status'] == k) for k in ('new', 'already imported', 'possible duplicate')}}
     existing_refs = set(db.scalars(select(FinanceBankStatementLine.statement_reference).where(
         FinanceBankStatementLine.bank_id == bank_id)).all())
     # Lines from an earlier import that still wait for approval count as imported too. Otherwise both drafts held them
@@ -1093,6 +1138,236 @@ def create_bank_match_draft(v: BankMatchIn, user: User = Depends(permit(*FINANCE
                              evidence='Bank lines matched to entries in Books', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+class BankLinesExcludeIn(BaseModel):
+    bank_id: int
+    statement_line_ids: list[int] = Field(default_factory=list, max_length=200)
+    undo_import_ticket_id: int | None = None
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class BankLinesRestoreIn(BaseModel):
+    exclusion_ids: list[int] = Field(min_length=1, max_length=200)
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-lines/exclude')
+def exclude_bank_lines_draft(v: BankLinesExcludeIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Set lines aside (wrong, duplicate or not ours). With undo_import_ticket_id: every still-unmatched line of that import."""
+    from .bank_matching import settled_line_ids
+    from .db import FinanceBankStatementLine
+    from .main import _manual_draft
+    ids = list(v.statement_line_ids)
+    if v.undo_import_ticket_id is not None:
+        settled = settled_line_ids(db)
+        ids = [i for i in db.scalars(select(FinanceBankStatementLine.id).where(
+            FinanceBankStatementLine.bank_id == v.bank_id, FinanceBankStatementLine.ticket_id == v.undo_import_ticket_id)) if i not in settled]
+        if not ids:
+            raise HTTPException(422, 'Every line of that import is already matched or set aside.')
+    try:
+        return _manual_draft(db, user, 'finance_bank_line_exclude', {'bank_id': v.bank_id, 'statement_line_ids': ids, 'reason': v.reason},
+                             evidence='Bank lines set aside in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BankCategoriseIn(BaseModel):
+    bank_id: int
+    statement_line_id: int
+    account_id: int
+    project_id: int | None = None
+    record_as: str = Field(default='expense', pattern='^(expense|charges|interest|drawing|contribution|refund|loan|transfer)$')
+    note: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-lines/categorise')
+def categorise_bank_line_draft(v: BankCategoriseIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One click from an unmatched line: post the entry for it (charges, interest, drawing and so on) and match it, in one
+    ticket item. Money out is debited to the chosen account, money in is credited to it."""
+    from .db import FinanceBankStatementLine
+    from .main import _manual_draft
+    line = db.get(FinanceBankStatementLine, v.statement_line_id)
+    if line is None or line.bank_id != v.bank_id:
+        raise HTTPException(422, 'That statement line is not on this bank.')
+    side = 'debit' if line.signed_amount_paise < 0 else 'credit'
+    adj = {'account_id': v.account_id, 'side': side, 'amount_paise': abs(line.signed_amount_paise)}
+    if v.project_id:
+        adj['project_id'] = v.project_id
+    try:
+        return _manual_draft(db, user, 'finance_bank_match', {'bank_id': v.bank_id, 'statement_line_ids': [line.id], 'journal_ids': [],
+                             'adjustments': [adj], 'note': (v.note or f'Recorded as {v.record_as} from the bank line')[:300]},
+                             evidence=f'Bank line categorised as {v.record_as}', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/bank-feed/{bank_id}/approve-suggested')
+def approve_suggested_bank_lines(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One ticket with a categorise-and-match item for every unmatched line an approved rule recognised (at most 100).
+    Nothing is approved here: a person approves the ticket, and each item is checked again when they do."""
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
+    from .bank_feed import bank_feed_for_bank
+    try:
+        feed = bank_feed_for_bank(db, bank_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    payloads = []
+    for line in feed['uncategorised']:
+        hit = line.get('rule_suggestion')
+        if not hit or not hit.get('suggested_account_id'):
+            continue
+        adj = {'account_id': hit['suggested_account_id'], 'side': 'debit' if line['signed_amount_paise'] < 0 else 'credit',
+               'amount_paise': abs(line['signed_amount_paise'])}
+        if hit.get('suggested_project_id'):
+            adj['project_id'] = hit['suggested_project_id']
+        payloads.append({'bank_id': bank_id, 'statement_line_ids': [line['id']], 'journal_ids': [], 'adjustments': [adj],
+                         'note': f"Rule \"{hit['match_text']}\""[:300]})
+        if len(payloads) == 100:
+            break
+    if not payloads:
+        raise HTTPException(422, 'No unmatched line is recognised by a rule.')
+    try:
+        ticket = _multi_item_ticket(db, user, 'finance_bank_match', payloads, f'Categorise {len(payloads)} bank lines by rule')
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return {'ticket_id': ticket.id, 'line_count': len(payloads), 'status': ticket.status}
+
+
+@router.post('/bank-lines/restore')
+def restore_bank_lines_draft(v: BankLinesRestoreIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_bank_line_restore', {'exclusion_ids': v.exclusion_ids, 'reason': v.reason},
+                             evidence='Bank lines put back in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BankPeriodIn(BaseModel):
+    bank_id: int
+    date_from: str = Field(min_length=10, max_length=10)
+    date_to: str = Field(min_length=10, max_length=10)
+    statement_closing_paise: int
+    evidence_document_id: int | None = None
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class BankPeriodUndoIn(BaseModel):
+    period_rec_id: int
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class DepositIn(BaseModel):
+    bank_id: int
+    receipt_journal_ids: list[int] = Field(min_length=1, max_length=50)
+    note: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class BankAccessIn(BaseModel):
+    bank_id: int
+    user_ids: list[int] = Field(max_length=50)
+    why: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+def _bank_draft(db, user, kind, v, evidence):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, kind, v.model_dump(exclude={'request_key'}), evidence=evidence, request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.get('/bank-lines/set-aside')
+def set_aside_lines(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Lines set aside for a bank that have not been put back, so they can be put back."""
+    from .bank_periods import require_bank_visible
+    from .db import FinanceBankLineExclusion, FinanceBankLineRestore, FinanceBankStatementLine
+    require_bank_visible(db, user, bank_id)
+    back = select(FinanceBankLineRestore.id).where(FinanceBankLineRestore.exclusion_id == FinanceBankLineExclusion.id).exists()
+    rows = db.execute(select(FinanceBankLineExclusion, FinanceBankStatementLine)
+                      .join(FinanceBankStatementLine, FinanceBankStatementLine.id == FinanceBankLineExclusion.statement_line_id)
+                      .where(FinanceBankLineExclusion.bank_id == bank_id, ~back).order_by(FinanceBankLineExclusion.id.desc()).limit(200)).all()
+    return {'lines': [{'exclusion_id': x.id, 'statement_line_id': l.id, 'booking_date': l.booking_date, 'signed_amount_paise': l.signed_amount_paise,
+                       'statement_reference': l.statement_reference, 'reason': x.reason} for x, l in rows]}
+
+
+@router.get('/deposits/pending')
+def deposits_pending(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Receipts held in Undeposited Funds that have not been banked yet."""
+    from .bank_periods import require_bank_visible, undeposited_account
+    from .db import FinanceDepositPart, GLJournal, GLLine, RegisteredBank
+    require_bank_visible(db, user, bank_id)
+    bank = db.get(RegisteredBank, bank_id)
+    undep = undeposited_account(db, bank.entity_id) if bank else None
+    if undep is None:
+        return {'receipts': []}
+    banked = set(db.scalars(select(FinanceDepositPart.receipt_journal_id)))
+    rows = db.execute(select(GLJournal.id, GLJournal.entry_date, GLJournal.source_event, GLLine.amount_paise)
+                      .join(GLLine, GLLine.journal_id == GLJournal.id)
+                      .where(GLJournal.entity_id == bank.entity_id, GLJournal.status == 'posted', GLLine.account_id == undep.id, GLLine.side == 'debit')
+                      .order_by(GLJournal.id.desc()).limit(300)).all()
+    return {'receipts': [{'journal_id': j, 'date': d, 'source': src, 'amount_paise': a} for j, d, src, a in rows if j not in banked]}
+
+
+@router.get('/finance-people')
+def finance_people(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Active people in roles that already see amounts: who a report may be sent to, and who may be named for a bank."""
+    from .db import User as U
+    return {'people': [{'id': u.id, 'name': u.display_name or u.username, 'role': u.role}
+                       for u in db.scalars(select(U).where(U.active.is_(True), U.role.in_(AMOUNT_ROLES)).order_by(U.username))]}
+
+
+@router.post('/bank-periods/reconcile')
+def reconcile_bank_period_draft(v: BankPeriodIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, v.bank_id)
+    return _bank_draft(db, user, 'finance_bank_period_reconcile', v, 'Bank period reconciled in Books')
+
+
+@router.post('/bank-periods/undo')
+def undo_bank_period_draft(v: BankPeriodUndoIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_bank_period_unreconcile', v, 'Bank reconciliation undone in Books')
+
+
+@router.post('/deposits')
+def bank_deposit_draft(v: DepositIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, v.bank_id)
+    return _bank_draft(db, user, 'finance_deposit', v, 'Receipts banked together in Books')
+
+
+@router.post('/bank-access')
+def bank_access_draft(v: BankAccessIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_bank_access', v, 'Bank visibility changed in Books')
+
+
+@router.get('/bank-dashboard/{bank_id}')
+def bank_dashboard(bank_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    from .bank_periods import active_periods, require_bank_visible, _book_movement_on_bank
+    from .bank_matching import settled_line_ids, excluded_line_ids
+    from .db import FinanceBankStatementLine, RegisteredBank
+    require_bank_visible(db, user, bank_id)
+    bank = db.get(RegisteredBank, bank_id)
+    lines = list(db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id)))
+    settled, excluded = settled_line_ids(db), excluded_line_ids(db)
+    periods = active_periods(db, bank_id)
+    last = periods[-1] if periods else None
+    return {'bank_id': bank_id, 'name': bank.display_name, 'kind': bank.kind or 'bank',
+            'lines_total': len(lines), 'lines_open': sum(1 for l in lines if l.id not in settled),
+            'lines_set_aside': sum(1 for l in lines if l.id in excluded),
+            'last_line_date': max((l.booking_date for l in lines), default=None),
+            'last_reconciled': ({'id': last.id, 'date_from': last.date_from, 'date_to': last.date_to,
+                                 'statement_closing_paise': last.statement_closing_paise} if last else None),
+            'book_balance_paise': _book_movement_on_bank(db, bank, '9999-12-31'),
+            'statement_balance_paise': sum(l.signed_amount_paise for l in lines if l.id not in excluded)}
 
 
 @router.post('/bank-matches/undo')
@@ -1268,16 +1543,425 @@ def _report_dates(date_from: str | None = None, date_to: str | None = None, as_o
         raise HTTPException(422, 'The From date is after the To date. Pick a From date on or before the To date.')
 
 
+def _int_list(text):
+    if not text:
+        return None
+    try:
+        return [int(x) for x in text.split(',') if x.strip()]
+    except ValueError:
+        raise HTTPException(422, 'Projects to compare must be numbers separated by commas.')
+
+
+def _run_report(db, kind, params, user=None):
+    from .report_engine import run_report
+    try:
+        return run_report(db, kind, params, user)
+    except ValueError as exc:
+        raise HTTPException(404 if 'Company not found' in str(exc) else 422, str(exc))
+
+
+@router.get('/reports/run')
+def report_run(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
+               date_to: str | None = None, compare: int = 0, tag: str | None = None, compare_projects: str | None = None,
+               user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """One runner for every statement report: period presets, compare columns and a drill-down filter."""
+    return _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from,
+                                  'date_to': date_to, 'compare': compare, 'tag': tag,
+                                  'compare_projects': _int_list(compare_projects)}, user)
+
+
+@router.get('/reports/run.pdf')
+def report_run_pdf(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
+                   date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """The same report as the screen, as a PDF with the company, period and filters at the top."""
+    from .db import AccountingEntity
+    from .report_pdf import render_report_pdf
+    from .chart_of_accounts import local_today
+    data = _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to}, user)
+    ent = db.get(AccountingEntity, entity_id)
+    pdf = render_report_pdf(db, data, getattr(ent, 'name', '') or '', local_today().isoformat())
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{kind}.pdf"'})
+
+
+class ExpenseSplitIn(BaseModel):
+    common: dict
+    shares: list[dict] = Field(min_length=2, max_length=20)
+    batch_key: str = Field(min_length=8, max_length=80)
+
+
+class ExpenseCloneIn(BaseModel):
+    date: str = Field(min_length=10, max_length=10)
+    request_key: str = Field(min_length=12, max_length=100)
+
+
+class ExpenseImportIn(BaseModel):
+    entity_id: int
+    paid_through_id: int
+    expense_account_id: int
+    vendor_id: int
+    csv_text: str = Field(min_length=10, max_length=1_000_000)
+    preview: bool = False
+    batch_key: str = Field(min_length=8, max_length=80)
+
+
+class ExpenseBulkIn(BaseModel):
+    expenses: list[dict] = Field(min_length=1, max_length=50)
+    batch_key: str = Field(min_length=8, max_length=80)
+
+
+@router.post('/expenses/split')
+def split_expense_draft(v: ExpenseSplitIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One bill shared across projects: one expense per project on one ticket."""
+    from .expense_tools import split_payloads
+    try:
+        payloads = split_payloads(v.common, v.shares, v.batch_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expense split across projects in Books')
+    return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+@router.post('/expenses/import')
+def import_expenses_draft(v: ExpenseImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A CSV of date, amount and note for up to 50 expenses with one supplier, account and paying account. preview=true drafts nothing."""
+    from .expense_tools import bulk_payloads, parse_csv
+    try:
+        rows = parse_csv(v.csv_text)
+        if v.preview:
+            return {'rows': rows, 'total_paise': sum(r['amount_paise'] for r in rows)}
+        base = {'paid_through_id': v.paid_through_id, 'expense_account_id': v.expense_account_id, 'vendor_id': v.vendor_id}
+        payloads = bulk_payloads([{**base, 'date': r['date'], 'amount_paise': r['amount_paise'], 'note': r['note']} for r in rows], v.batch_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expenses imported from a file in Books')
+    return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+@router.get('/expenses/inbox-matches')
+def expense_inbox_matches(entity_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Expenses with no receipt, with inbox items whose text shows the same amount. Suggestions only."""
+    from .expense_tools import inbox_matches
+    return {'matches': inbox_matches(db, entity_id, visible_project_ids(db, user))}
+
+
+@router.post('/expenses/{expense_id}/clone')
+def clone_expense_draft(expense_id: int, v: ExpenseCloneIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A new expense like an earlier one, on another date."""
+    from .main import _manual_draft
+    from .expense_tools import clone_payload
+    try:
+        data = clone_payload(db, expense_id, date=v.date, request_key=v.request_key)
+        return _manual_draft(db, user, 'finance_expense', data, evidence='Expense copied in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(404 if 'not found' in str(exc) else 422, str(exc))
+
+
+@router.post('/expenses/bulk')
+def bulk_expense_draft(v: ExpenseBulkIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Up to 50 expenses on one ticket (also the path for a pasted or imported list)."""
+    from .expense_tools import bulk_payloads
+    try:
+        payloads = bulk_payloads(v.expenses, v.batch_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expenses added together in Books')
+    return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+class TagDefineIn(BaseModel):
+    entity_id: int
+    name: str = Field(min_length=1, max_length=60)
+    options: list[str] = Field(min_length=1, max_length=200)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class TagAssignIn(BaseModel):
+    entity_id: int
+    tag_id: int
+    option: str | None = Field(default=None, max_length=60)
+    journal_ids: list[int] = Field(min_length=1, max_length=200)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.get('/tags')
+def list_tags(entity_id: int, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from .report_tags import current_tags
+    return {'tags': [{'id': t.id, 'name': t.name, 'options': t.options} for t in current_tags(db, entity_id).values()]}
+
+
+@router.post('/tags')
+def define_tag_draft(v: TagDefineIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_tag_define', v, 'Reporting tag changed in Books')
+
+
+@router.post('/tags/assign')
+def assign_tag_draft(v: TagAssignIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_tag_assign', v, 'Entries marked with a tag in Books')
+
+
+class AssetIn(BaseModel):
+    entity_id: int
+    name: str = Field(min_length=2, max_length=150)
+    purchase_date: str = Field(min_length=10, max_length=10)
+    cost_paise: int
+    salvage_paise: int = 0
+    method: str = Field(max_length=4)
+    life_months: int | None = None
+    rate_bps: int | None = None
+    asset_account_id: int
+    expense_account_id: int
+    accum_account_id: int
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+class DepreciateIn(BaseModel):
+    entity_id: int
+    year_month: str = Field(min_length=7, max_length=7)
+    request_key: str | None = Field(default=None, max_length=80)
+
+
+@router.get('/fixed-assets')
+def fixed_assets_register(entity_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    from .fixed_assets import register
+    return register(db, entity_id)
+
+
+@router.post('/fixed-assets')
+def register_asset_draft(v: AssetIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_asset_register', v, 'Fixed asset registered in Books')
+
+
+@router.post('/fixed-assets/depreciate')
+def depreciate_assets_draft(v: DepreciateIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    return _bank_draft(db, user, 'finance_asset_depreciate', v, 'Monthly depreciation in Books')
+
+
+class Gstr2bIn(BaseModel):
+    entity_id: int
+    file_text: str = Field(min_length=2, max_length=5_000_000)
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+@router.post('/reports/gstr2b-reconcile')
+def gstr2b_reconcile(v: Gstr2bIn, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Compare an uploaded GSTR-2B file with the recorded supplier bills. Nothing is saved."""
+    from .gst_recon import parse_2b, reconcile_2b
+    _report_dates(v.date_from, v.date_to)
+    try:
+        return reconcile_2b(db, v.entity_id, parse_2b(v.file_text), date_from=v.date_from, date_to=v.date_to)
+    except ValueError as exc:
+        raise HTTPException(404 if 'Company not found' in str(exc) else 422, str(exc))
+
+
+@router.get('/reports/tds-receivable')
+def report_tds_receivable(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Tax your clients deducted from their payments, by client."""
+    from .gst_recon import tds_receivable
+    _report_dates(date_from, date_to)
+    try:
+        return tds_receivable(db, entity_id, date_from=date_from, date_to=date_to)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
+class SavedReportIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    kind: str = Field(max_length=40)
+    params: dict = Field(default_factory=dict)
+    shared_roles: list[str] = Field(default_factory=list, max_length=6)
+
+
+class ReportScheduleIn(BaseModel):
+    saved_report_id: int
+    cadence: str = Field(max_length=10)
+    recipient_ids: list[int] = Field(min_length=1, max_length=20)
+
+
+def _saved_view(r):
+    return {'id': r.id, 'name': r.name, 'kind': r.kind, 'params': r.params, 'shared_roles': r.shared_roles, 'owner_id': r.owner_id}
+
+
+@router.get('/reports/saved')
+def saved_reports(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    return {'reports': [_saved_view(r) for r in report_saved.visible(db, user)]}
+
+
+@router.post('/reports/saved')
+def save_report(v: SavedReportIn, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    try:
+        row = report_saved.save(db, user, name=v.name, kind=v.kind, params=v.params, shared_roles=v.shared_roles)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return _saved_view(row)
+
+
+@router.post('/reports/saved/{report_id}/remove')
+def remove_saved_report(report_id: int, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    try:
+        report_saved.retire(db, user, report_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    db.commit()
+    return {'ok': True}
+
+
+@router.post('/reports/schedules')
+def schedule_report(v: ReportScheduleIn, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    from . import report_saved
+    try:
+        row = report_saved.schedule(db, user, report_id=v.saved_report_id, cadence=v.cadence, recipient_ids=v.recipient_ids)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return {'id': row.id, 'cadence': row.cadence, 'recipient_ids': row.recipient_ids}
+
+
+class JournalTemplateIn(BaseModel):
+    entity_id: int
+    name: str = Field(min_length=2, max_length=120)
+    narration: str = Field(default='', max_length=400)
+    lines: list[ManualJournalLineIn] = Field(min_length=2, max_length=50)
+
+
+class JournalUseIn(BaseModel):
+    entry_date: str = Field(min_length=10, max_length=10)
+    reference: str = Field(default='', max_length=120)
+    request_key: str = Field(min_length=12, max_length=100)
+
+
+class JournalReverseOnIn(BaseModel):
+    reverse_on: str = Field(min_length=10, max_length=10)
+
+
+class JournalImportIn(BaseModel):
+    entity_id: int
+    csv_text: str = Field(min_length=10, max_length=1_000_000)
+    preview: bool = True
+    batch_key: str | None = Field(default=None, min_length=8, max_length=80)
+
+
+def _journal_for(db, user, mj_id):
+    """A posted manual journal the person may see: refused when any line is on a project outside their reach."""
+    from .db import FinanceManualJournal
+    mj = db.get(FinanceManualJournal, mj_id)
+    if mj is None or not mj.journal_id:
+        raise HTTPException(404, 'Journal not found.')
+    allowed = visible_project_ids(db, user)
+    if allowed is not None:
+        projects = set(db.scalars(select(GLLine.project_id).where(GLLine.journal_id == mj.journal_id, GLLine.project_id.is_not(None))))
+        if projects - allowed:
+            raise HTTPException(404, 'Journal not found.')
+    return mj
+
+
+@router.get('/journal-templates')
+def list_journal_templates(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    return {'templates': [{'id': t.id, 'entity_id': t.entity_id, 'name': t.name, 'narration': t.narration, 'lines': t.lines}
+                          for t in journal_tools.my_templates(db, user, entity_id)]}
+
+
+@router.post('/journal-templates')
+def save_journal_template(v: JournalTemplateIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    try:
+        row = journal_tools.save_template(db, user, entity_id=v.entity_id, name=v.name, narration=v.narration, lines=[l.model_dump() for l in v.lines])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return {'id': row.id}
+
+
+@router.post('/journal-templates/{template_id}/remove')
+def remove_journal_template(template_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    try:
+        journal_tools.retire_template(db, user, template_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    db.commit()
+    return {'ok': True}
+
+
+@router.post('/journal-templates/{template_id}/use')
+def use_journal_template(template_id: int, v: JournalUseIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a manual journal from a saved template for a chosen date. It still needs approval."""
+    from . import journal_tools
+    from .main import _manual_draft
+    try:
+        payload = journal_tools.template_payload(db, user, template_id, v.entry_date, v.reference, v.request_key)
+        return _manual_draft(db, user, 'finance_manual_journal', payload, evidence='Manual journal drafted from a template', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/manual-journals/{manual_journal_id}/copy')
+def copy_manual_journal(manual_journal_id: int, v: JournalUseIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a new manual journal with the same lines as a posted one, on a new date."""
+    from . import journal_tools
+    from .main import _manual_draft
+    mj = _journal_for(db, user, manual_journal_id)
+    try:
+        payload = journal_tools.copy_payload(db, user, mj.id, v.entry_date, v.request_key)
+        return _manual_draft(db, user, 'finance_manual_journal', payload, evidence=f'Copied from journal {mj.reference or mj.id}', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/manual-journals/{manual_journal_id}/reverse-on')
+def plan_journal_reversal(manual_journal_id: int, v: JournalReverseOnIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Plan a reversing journal for a later date. On that day the app drafts it for approval; it never posts by itself."""
+    from . import journal_tools
+    mj = _journal_for(db, user, manual_journal_id)
+    try:
+        row = journal_tools.schedule_reversal(db, user, mj.id, v.reverse_on)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return {'id': row.id, 'reverse_on': row.reverse_on}
+
+
+@router.get('/manual-journals/{manual_journal_id}/print.pdf')
+def print_manual_journal(manual_journal_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    from . import journal_tools
+    from .report_pdf import render_report_pdf
+    from .chart_of_accounts import local_today
+    mj = _journal_for(db, user, manual_journal_id)
+    ent = db.get(AccountingEntity, mj.entity_id)
+    pdf = render_report_pdf(db, journal_tools.print_data(db, mj), getattr(ent, 'name', '') or '', local_today().isoformat())
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="journal-{mj.id}.pdf"'})
+
+
+@router.post('/manual-journals/import')
+def import_manual_journals(v: JournalImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Journals from a CSV (date, reference, narration, account, debit, credit). Preview first; the real run drafts one ticket for all."""
+    from . import journal_tools
+    try:
+        journals = journal_tools.parse_import(db, v.entity_id, v.csv_text)
+        if v.preview:
+            return {'preview': True, 'journals': [{**j, 'total_paise': sum(l['amount_paise'] for l in j['lines'] if l['side'] == 'debit')} for j in journals]}
+        if not v.batch_key:
+            raise ValueError('A batch key is needed to import.')
+        payloads = [{'entity_id': v.entity_id, 'entry_date': j['entry_date'], 'reference': j['reference'], 'narration': j['narration'], 'lines': j['lines'],
+                     'idempotency_key': f'journal-import:{user.id}:{v.batch_key}:{n}'[:120]} for n, j in enumerate(journals)]
+        t = _multi_item_ticket(db, user, 'finance_manual_journal', payloads, f'{len(payloads)} journals imported from a CSV')
+        return {'ticket_id': t.id, 'journal_count': len(payloads), 'status': t.status}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @router.get('/reports/pnl')
 def report_pnl(entity_id: int, project_id: int | None = None, date_from: str | None = None,
                date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Profit & Loss statement from posted GL lines (owner & accounts only)."""
     _report_dates(date_from, date_to)
-    from .financial_statements import profit_and_loss
-    try:
-        return profit_and_loss(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'pnl', {'entity_id': entity_id, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to})
 
 
 @router.get('/reports/balance-sheet')
@@ -1285,11 +1969,7 @@ def report_balance_sheet(entity_id: int, as_of: str | None = None,
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Balance Sheet from posted GL lines (owner & accounts only)."""
     _report_dates(as_of=as_of)
-    from .financial_statements import balance_sheet
-    try:
-        return balance_sheet(db, entity_id, as_of=as_of)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'balance_sheet', {'entity_id': entity_id, 'date_to': as_of})
 
 
 @router.get('/reports/cash-flow')
@@ -1297,14 +1977,7 @@ def report_cash_flow(entity_id: int, project_id: int | None = None, date_from: s
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """M3-5: Cash Flow statement from posted bank and cash GL lines (owner & accounts only); optionally one project."""
     _report_dates(date_from, date_to)
-    from .financial_statements import cash_flow_statement
-    if project_id is not None:
-        from .access import require_project_access
-        require_project_access(db, user, project_id)
-    try:
-        return cash_flow_statement(db, entity_id, project_id=project_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'cash_flow', {'entity_id': entity_id, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 class RecurringEntryIn(BaseModel):
@@ -1525,6 +2198,46 @@ def create_account_budget_draft(v: AccountBudgetIn, user: User = Depends(permit(
         raise HTTPException(422, str(exc))
 
 
+class BudgetYearIn(BaseModel):
+    entity_id: int
+    account_id: int
+    start_year: int
+    annual_paise: int | None = None
+    monthly_paise: list[int] | None = None
+    note: str = Field(default='', max_length=250)
+
+
+class BudgetCopyIn(BaseModel):
+    entity_id: int
+    from_year: int
+    to_year: int
+    rise_bps: int = 0
+
+
+@router.post('/account-budgets/year')
+def create_year_budget_draft(v: BudgetYearIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a whole financial year of monthly budgets for one account as one ticket."""
+    from .budget_tools import year_payloads
+    try:
+        payloads = year_payloads(v.entity_id, v.account_id, v.start_year, annual_paise=v.annual_paise, monthly_paise=v.monthly_paise, note=v.note)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_account_budget', payloads, f'{len(payloads)} monthly budgets for one account')
+    return {'ticket_id': t.id, 'budget_count': len(payloads), 'status': t.status}
+
+
+@router.post('/account-budgets/copy-year')
+def copy_year_budget_draft(v: BudgetCopyIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft next year's budgets from this year's, each raised by a percentage, as one ticket."""
+    from .budget_tools import copy_payloads
+    try:
+        payloads = copy_payloads(db, v.entity_id, v.from_year, v.to_year, rise_bps=v.rise_bps)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_account_budget', payloads, f'{len(payloads)} budgets copied to the next financial year')
+    return {'ticket_id': t.id, 'budget_count': len(payloads), 'status': t.status}
+
+
 @router.get('/reports/budget-vs-actual')
 def report_budget_vs_actual(entity_id: int, year_month: str,
                             user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -1547,11 +2260,7 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Trial Balance with Opening, Period, and Closing Dr/Cr from posted GL lines."""
     _report_dates(date_from, date_to)
-    from .financial_statements import trial_balance_report
-    try:
-        return trial_balance_report(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'trial_balance', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to})
 
 
 @router.get('/reports/moved-entries')
@@ -1559,11 +2268,7 @@ def report_moved_entries(entity_id: int, date_from: str | None = None, date_to: 
                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Entries that an approved correction moved from one account to another."""
     _report_dates(date_from, date_to)
-    from .financial_statements import moved_entries_report
-    try:
-        return moved_entries_report(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'moved_entries', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to})
 
 
 @router.get('/reports/project-profitability')
@@ -1583,10 +2288,7 @@ def report_ap_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Payable ageing: what is owed to each supplier, by days past the bill's due date, today or as of a day."""
     _report_dates(as_of=as_of)
-    try:
-        return ap_ageing(db, entity_id, as_of=as_of)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'ap_ageing', {'entity_id': entity_id, 'date_to': as_of}, user)
 
 
 @router.get('/reports/ar-ageing')
@@ -1594,11 +2296,7 @@ def report_ar_ageing(entity_id: int, as_of: str | None = None,
                      user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Accounts Receivable ageing across open client invoices."""
     _report_dates(as_of=as_of)
-    from .sales_receipts import ar_ageing
-    try:
-        return ar_ageing(db, entity_id, as_of=as_of)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'ar_ageing', {'entity_id': entity_id, 'date_to': as_of}, user)
 
 
 @router.get('/reports/sales-by-client')
@@ -1634,11 +2332,7 @@ def report_gstr1(entity_id: int, date_from: str | None = None, date_to: str | No
                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-1 outward supplies summary (B2B, B2C, Credit Notes)."""
     _report_dates(date_from, date_to)
-    from .tax_engine import gstr1_summary
-    try:
-        return gstr1_summary(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'gstr1', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 @router.get('/reports/gstr3b')
@@ -1646,11 +2340,7 @@ def report_gstr3b(entity_id: int, date_from: str | None = None, date_to: str | N
                   user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """GSTR-3B output tax vs eligible ITC summary."""
     _report_dates(date_from, date_to)
-    from .tax_engine import gstr3b_summary
-    try:
-        return gstr3b_summary(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'gstr3b', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 @router.get('/reports/tds-register')
@@ -1658,11 +2348,7 @@ def report_tds_register(entity_id: int, date_from: str | None = None, date_to: s
                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Section-wise and vendor-wise TDS Payable register."""
     _report_dates(date_from, date_to)
-    from .tax_engine import tds_payable_register
-    try:
-        return tds_payable_register(db, entity_id, date_from=date_from, date_to=date_to)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc))
+    return _run_report(db, 'tds_register', {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to}, user)
 
 
 @router.get('/reports/export.csv')
@@ -1724,6 +2410,8 @@ def bank_brs(bank_id: int, as_of: str | None = None,
             date.fromisoformat(as_of)
         except ValueError:
             raise HTTPException(422, 'The As of date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     try:
         return bank_reconciliation_statement(db, bank_id, as_of=as_of)
     except ValueError as exc:
@@ -1764,6 +2452,7 @@ class OpenAccountIn(BaseModel):
     description: str = Field(default='', max_length=300)
     is_group: bool = False
     masked_identifier: str | None = Field(default=None, max_length=40)
+    kind: str | None = Field(default=None, max_length=10)   # 'card' opens a bank-feed account that is a credit card (a liability)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -1791,7 +2480,7 @@ def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*CHART_EDIT
             payload = {
                 'entity_id': v.entity_id, 'name': v.name,
                 'masked_identifier': v.masked_identifier or '',
-                'code': v.code, 'parent_id': v.parent_id, 'description': v.description,
+                'code': v.code, 'parent_id': v.parent_id, 'description': v.description, 'kind': v.kind,
             }
             payload = {k: val for k, val in payload.items() if val is not None}
             return _manual_draft(db, user, 'finance_open_bank_account', payload,

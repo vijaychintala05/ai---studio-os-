@@ -177,8 +177,8 @@ def test_only_one_reader_reads_the_raw_project_budget_column():
 
     root = Path(__file__).resolve().parents[1] / 'studioos'
     pattern = re.compile(r'(?<!approved_)(?<!new_)(?<!previous_)\b(\w+)\.budget_paise\b(?!\s*=[^=])')
-    # Other tables that also have a budget_paise column: a Work budget breach and a recurring budget.
-    other_tables = {('budget_routes.py', 'b'), ('business_notices.py', 'breach'), ('recurring_budgets.py', 'b')}
+    # Other tables that also have a budget_paise column: a Work budget breach, a recurring budget and the monthly account budgets.
+    other_tables = {('budget_routes.py', 'b'), ('business_notices.py', 'breach'), ('recurring_budgets.py', 'b'), ('budget_tools.py', 'b')}
     found = []
     for path in sorted(root.glob('*.py')):
         if path.name == 'project_budget.py':

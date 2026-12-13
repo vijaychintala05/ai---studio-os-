@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 94
+LATEST_VERSION = 99
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -617,6 +617,35 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 94, 'Bank matching v2: several lines to several entries, with adjustments', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=94)"))
+        # v95: excluded bank lines (two new append-only tables from create_all above) and bank rules version 2 (three
+        # nullable or defaulted columns); additive only.
+        add_column('registered_banks', 'kind', "VARCHAR(10) DEFAULT 'bank'")
+        add_column('finance_bank_rules', 'criteria', 'JSON')
+        add_column('finance_bank_rules', 'match_all', 'BOOLEAN DEFAULT TRUE')
+        add_column('finance_bank_rules', 'record_as', 'VARCHAR(20)')
+        # report speed (plan 15.1): indexes only, no data change
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_gl_lines_account_id ON gl_lines(account_id)'))
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_gl_lines_project_id ON gl_lines(project_id)'))
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_gl_journals_entity_entry_date ON gl_journals(entity_id, entry_date)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
+        # v99: journal templates and automatic reversing journals (two new tables from create_all above); nothing to alter.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 99, 'Journal templates and reversing journals on a date', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=99)"))
+        # v98: fixed assets and monthly depreciation (two new append-only tables from create_all above); nothing to alter.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 98, 'Fixed assets and depreciation', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=98)"))
+        # v97: reporting tags (two new append-only tables from create_all above); nothing to alter.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 97, 'Reporting tags', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=97)"))
+        # v96: saved and scheduled reports (two new tables from create_all above); nothing to alter.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 96, 'Saved and scheduled reports', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=96)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

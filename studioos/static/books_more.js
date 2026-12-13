@@ -1,0 +1,550 @@
+'use strict';
+/* StudioOS more Books tools (plan step 25): the new reports with save and PDF, bank period reconciliation, reporting tags,
+   fixed assets and the GSTR-2B check. Shown under the Reports screen. Every change opens an approval ticket;
+   nothing here writes a number by itself. Loaded after reports.js. */
+
+state.bm = {found: null, impPrev: null, impCsv: null, inbox: null, cat: null, people: null, feed: null, setAside: null, pending: null, exp: null, expList: null, tool: null, kinds: null, result: null, saved: null, bankId: null, banks: null, dash: null, tags: null, assets: null, gstr: null};
+const BM_KINDS = [
+  ['day_book', 'Day book'], ['journal_report', 'Journal report'], ['general_ledger', 'Detailed general ledger'], ['account_type_summary', 'Account type summary'],
+  ['business_ratios', 'Business performance ratios'], ['expenses_by_category', 'Expenses by category'], ['expenses_by_employee', 'Expenses by employee'],
+  ['expenses_by_project', 'Expenses by project'], ['expenses_by_client', 'Expenses by client'], ['billable_expenses', 'Billable expenses'],
+  ['expense_details', 'Expense details'], ['bank_status', 'Bank reconciliation status'], ['unmatched_by_age', 'Unmatched bank lines by age'],
+  ['pnl_by_tag', 'Profit and loss by tag'], ['pnl', 'Profit and loss'], ['balance_sheet', 'Balance sheet'], ['trial_balance', 'Trial balance'],
+  ['cash_flow', 'Cash flow'], ['moved_entries', 'Moved entries'], ['year_end_adjustments', 'Year-end adjustments'], ['budget_vs_actual', 'Budget vs actual'],
+  ['ap_ageing', 'Payables ageing'], ['ar_ageing', 'Receivables ageing'], ['gstr1', 'GSTR-1 summary'], ['gstr3b', 'GSTR-3B summary'], ['tds_register', 'TDS register'],
+];
+const BM_PRESETS = [['this_year', 'This financial year'], ['last_year', 'Last financial year'], ['this_quarter', 'This quarter'], ['last_quarter', 'Last quarter'], ['this_month', 'This month'], ['last_month', 'Last month'], ['year_to_date', 'Year to date'], ['custom', 'Custom dates']];
+
+function bmEsc(v) { return esc(String(v ?? '')); }
+function bmEntity() { return Number(state.rp && state.rp.entityId) || 0; }
+function bmRs(p) { return typeof inr === 'function' ? inr(Number(p || 0) / 100) : String(Number(p || 0) / 100); }
+function bmLabel(k) { return String(k).replace(/_paise$/, '').replace(/_hundredths$/, ' (x100)').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()); }
+function bmCell(k, v) { return v == null ? '' : (/_paise$/.test(k) && Number.isInteger(v)) ? bmRs(v) : typeof v === 'object' ? '' : bmEsc(v); }
+
+function bmTables(data) {
+  const out = [];
+  Object.entries(data || {}).forEach(([name, value]) => {
+    if (name === 'report' || name === 'drill' || name === 'compare') return;
+    if (name === 'compare_projects') { out.push(`<h3>Compared projects</h3>` + value.map(c => `<h4>${bmEsc(c.name)}</h4>${bmTables(c.data)}`).join('')); return; }
+    if (Array.isArray(value) && value.length && value.every(r => r && typeof r === 'object' && !Array.isArray(r))) {
+      const cols = Object.keys(value[0]).filter(k => typeof value[0][k] !== 'object' || value[0][k] === null).slice(0, 8);
+      out.push(`<h3>${bmEsc(bmLabel(name))}</h3><div class="w-table-wrap"><table class="w-table"><thead><tr>${cols.map(c => `<th scope="col">${bmEsc(bmLabel(c))}</th>`).join('')}</tr></thead><tbody>` +
+        value.slice(0, 500).map(r => `<tr>${cols.map(c => `<td${/_paise$/.test(c) ? ' class="b-num"' : ''}>${bmCell(c, r[c])}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>');
+    }
+  });
+  return out.join('') || '<p class="muted">Nothing to show for this period.</p>';
+}
+
+function bmClose() { return '<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="">Close</button>'; }
+function bmPanel(title, sub, body) {
+  return `<section class="panel section-gap" id="bmPanel"><div class="panel-head"><div><div class="panel-title">${bmEsc(title)}</div><div class="panel-sub">${bmEsc(sub)}</div></div>${bmClose()}</div><div class="panel-body">${body}</div></section>`;
+}
+
+function bmReportsPanel() {
+  const b = state.bm;
+  const kinds = BM_KINDS.map(([k, l]) => `<option value="${k}">${bmEsc(l)}</option>`).join('');
+  const presets = BM_PRESETS.map(([k, l]) => `<option value="${k}">${bmEsc(l)}</option>`).join('');
+  const saved = (b.saved || []).map(s => `<li><button type="button" class="cx-link" data-action="bm-run-saved" data-id="${Number(s.id)}">${bmEsc(s.name)}</button> <button type="button" class="btn btn-secondary btn-sm" data-action="bm-remove-saved" data-id="${Number(s.id)}">Remove</button></li>`).join('');
+  const pdf = b.query ? `<a class="btn btn-secondary btn-sm" href="/api/books/reports/run.pdf?${bmEsc(b.query)}" target="_blank" rel="noopener">Download PDF</a>` : '';
+  return bmPanel('More reports', 'Every report uses the same periods and can be saved or downloaded as a PDF. Figures come from approved, posted entries only.',
+    `<form id="bmReportForm"><div class="g-form"><label class="g-field"><span>Report</span><select name="kind" class="form-input">${kinds}</select></label>` +
+    `<label class="g-field"><span>Period</span><select name="preset" class="form-input">${presets}</select></label>` +
+    '<label class="g-field"><span>From (custom)</span><input type="date" name="date_from" class="form-input"></label><label class="g-field"><span>To (custom)</span><input type="date" name="date_to" class="form-input"></label>' +
+    '<label class="g-field"><span>Tag name (for “by tag”)</span><input name="tag" class="form-input" maxlength="60"></label>' +
+    `<label class="g-field"><span>Compare projects (profit and loss, cash flow; hold Ctrl to pick 2 to 6)</span><select name="projects" class="form-input" multiple size="4">${((state.rp.opts && state.rp.opts.projects) || []).filter(p => Number(p.company_id) === bmEntity()).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
+    '<label class="g-field"><span>Earlier periods to compare</span><input type="number" name="compare" class="form-input" min="0" max="5" value="0"></label></div>' +
+    `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Run</button> ${pdf}</div></form>` +
+    (b.result ? `<div class="section-gap"><h3>${bmEsc(b.result.report.title)}</h3>${bmTables(b.result)}</div>` +
+      '<form id="bmSaveForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Save this report as</span><input name="name" class="form-input" required minlength="2" maxlength="120"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Save</button></div></form>' : '') +
+    (saved ? `<h3>Your saved reports</h3><ul class="cx-notes">${saved}</ul>` + bmScheduleForm() : ''));
+}
+
+function bmPeopleBoxes(name, checked) {
+  return (state.bm.people || []).map(p => `<label class="g-check"><input type="checkbox" name="${name}" value="${Number(p.id)}"${(checked || []).includes(p.id) ? ' checked' : ''}> ${bmEsc(p.name)} (${bmEsc(p.role)})</label>`).join('');
+}
+
+function bmScheduleForm() {
+  const opts = (state.bm.saved || []).map(s => `<option value="${Number(s.id)}">${bmEsc(s.name)}</option>`).join('');
+  return '<form id="bmScheduleForm" class="section-gap"><h3>Send a saved report on a schedule</h3><p class="muted">The person gets a notice with a sign-in link. Figures are never sent by email or notice.</p>' +
+    `<div class="g-form"><label class="g-field"><span>Report</span><select name="report" class="form-input">${opts}</select></label>` +
+    '<label class="g-field"><span>How often</span><select name="cadence" class="form-input"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label></div>' +
+    `<fieldset class="g-field"><legend>Send to</legend>${bmPeopleBoxes('person')}</fieldset><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Schedule</button></div></form>`;
+}
+
+function bmCatSection() {
+  const id = state.bm.cat;
+  if (!id) return '';
+  const line = ((state.bm.feed || {}).uncategorised || []).find(l => l.id === id);
+  if (!line) return '';
+  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
+  const kinds = [['expense', 'Expense'], ['charges', 'Bank charges'], ['interest', 'Interest'], ['drawing', 'Owner drawing'], ['contribution', 'Owner contribution'], ['refund', 'Refund'], ['loan', 'Loan'], ['transfer', 'Transfer']]
+    .map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
+  return `<form id="bmCatForm" class="section-gap"><h3>Categorise: ${bmEsc(line.statement_reference)} (${bmEsc(bmRs(line.signed_amount_paise))})</h3><div class="g-form">` +
+    `<label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +
+    `<label class="g-field"><span>Record as</span><select name="record_as" class="form-input">${kinds}</select></label>` +
+    '<label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="300"></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button> <button type="button" class="btn btn-secondary" data-action="bm-cat-cancel">Cancel</button></div></form>';
+}
+
+function bmFeedSection() {
+  const feed = state.bm.feed;
+  if (!feed) return '';
+  const rows = (feed.uncategorised || []).slice(0, 100).map(l => `<tr><td><input type="checkbox" name="line" value="${Number(l.id)}" aria-label="Select this line"></td><td>${bmEsc(l.booking_date)}</td><td>${bmEsc(l.statement_reference)}</td><td class="b-num">${bmEsc(bmRs(l.signed_amount_paise))}</td>` +
+    `<td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-categorise" data-id="${Number(l.id)}">Categorise…</button></td></tr>`).join('');
+  const back = ((state.bm.setAside || {}).lines || []).map(l => `<tr><td><input type="checkbox" name="back" value="${Number(l.exclusion_id)}" aria-label="Put this line back"></td><td>${bmEsc(l.booking_date)}</td><td>${bmEsc(l.statement_reference)}</td><td class="b-num">${bmEsc(bmRs(l.signed_amount_paise))}</td><td>${bmEsc(l.reason)}</td></tr>`).join('');
+  return '<h3>Lines still to settle</h3><form id="bmLinesForm"><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">Statement says</th><th scope="col">Amount</th><th></th></tr></thead>' +
+    `<tbody>${rows || '<tr><td colspan="5">Every line is matched or set aside.</td></tr>'}</tbody></table></div>` +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-secondary">Set the ticked lines aside</button> <button type="button" class="btn btn-secondary" data-action="bm-approve-all">Send all suggested matches for approval</button></div></form>' +
+    (back ? '<h3>Set aside</h3><form id="bmBackForm"><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">Statement says</th><th scope="col">Amount</th><th scope="col">Why</th></tr></thead>' +
+      `<tbody>${back}</tbody></table></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Put the ticked lines back</button></div></form>` : '');
+}
+
+function bmDepositSection() {
+  const r = (state.bm.pending || {}).receipts;
+  if (!r) return '';
+  return '<h3>Bank receipts together</h3>' + (r.length ? '<form id="bmDepositForm"><div class="w-table-wrap"><table class="w-table"><thead><tr><th></th><th scope="col">Date</th><th scope="col">Receipt</th><th scope="col">Amount</th></tr></thead><tbody>' +
+    r.map(x => `<tr><td><input type="checkbox" name="receipt" value="${Number(x.journal_id)}" aria-label="Include this receipt"></td><td>${bmEsc(x.date || '')}</td><td>${bmEsc(String(x.source || '').replace(/_/g, ' ').toLowerCase())}</td><td class="b-num">${bmEsc(bmRs(x.amount_paise))}</td></tr>`).join('') +
+    '</tbody></table></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Bank the ticked receipts</button></div></form>' : '<p class="muted">No receipts are waiting in Undeposited Funds.</p>');
+}
+
+function bmAccessSection() {
+  return '<h3>Who may see this bank</h3><form id="bmAccessForm"><p class="muted">Tick nobody to let every finance role see it. The owner always can.</p>' +
+    `<fieldset class="g-field"><legend>People</legend>${bmPeopleBoxes('person')}</fieldset><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>`;
+}
+
+function bmBankPanel() {
+  const b = state.bm;
+  const opts = (b.banks || []).map(x => `<option value="${Number(x.id)}"${Number(b.bankId) === Number(x.id) ? ' selected' : ''}>${bmEsc(x.display_name || x.name)}</option>`).join('');
+  const d = b.dash;
+  const card = d ? `<div class="sense-kpi-row"><div class="sense-kpi"><div class="sense-kpi-label">Lines still open</div><div class="sense-kpi-val">${Number(d.lines_open)}</div><div class="sense-kpi-sub">of ${Number(d.lines_total)}; ${Number(d.lines_set_aside)} set aside</div></div>` +
+    `<div class="sense-kpi"><div class="sense-kpi-label">Books balance</div><div class="sense-kpi-val">${bmEsc(bmRs(d.book_balance_paise))}</div></div>` +
+    `<div class="sense-kpi"><div class="sense-kpi-label">Statement balance</div><div class="sense-kpi-val">${bmEsc(bmRs(d.statement_balance_paise))}</div></div>` +
+    `<div class="sense-kpi"><div class="sense-kpi-label">Reconciled up to</div><div class="sense-kpi-val">${d.last_reconciled ? bmEsc(d.last_reconciled.date_to) : 'Not yet'}</div></div></div>` +
+    (d.last_reconciled ? `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-action="bm-undo-period" data-id="${Number(d.last_reconciled.id)}">Undo the last reconciliation</button></div>` : '') : '';
+  return bmPanel('Bank accounts', 'Reconcile a period when every statement line is matched or set aside and the difference is zero. A reconciled period is locked until you undo it.',
+    `<label class="g-field"><span>Bank account</span><select id="bmBank" class="form-input"><option value="">Choose a bank</option>${opts}</select></label>${card}` +
+    (d ? '<form id="bmPeriodForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Period starts</span><input type="date" name="date_from" class="form-input" required></label>' +
+      '<label class="g-field"><span>Period ends</span><input type="date" name="date_to" class="form-input" required></label>' +
+      '<label class="g-field"><span>Statement closing balance (₹, minus if overdrawn)</span><input name="closing" class="form-input" required inputmode="decimal"></label></div>' +
+      '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' + bmFeedSection() + bmCatSection() + bmDepositSection() + bmAccessSection() : ''));
+}
+
+function bmTagsPanel() {
+  const t = state.bm.tags || [];
+  const rows = t.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc((x.options || []).join(', '))}</td></tr>`).join('');
+  return bmPanel('Reporting tags', 'Up to 5 tags with up to 200 options each. A tag never changes the books; it gives reports another way to cut the figures.',
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Tag</th><th scope="col">Options</th></tr></thead><tbody>${rows || '<tr><td colspan="2">No tags yet.</td></tr>'}</tbody></table></div>` +
+    '<form id="bmTagForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Tag name</span><input name="name" class="form-input" required maxlength="60"></label>' +
+    '<label class="g-field"><span>Options, separated by commas</span><input name="options" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
+}
+
+function bmAssetsPanel(ch) {
+  const a = state.bm.assets;
+  const rows = ((a && a.assets) || []).map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(x.method.toUpperCase())}</td><td class="b-num">${bmEsc(bmRs(x.cost_paise))}</td><td class="b-num">${bmEsc(bmRs(x.depreciation_paise))}</td><td class="b-num">${bmEsc(bmRs(x.book_value_paise))}</td><td>${bmEsc(x.next_month)}</td></tr>`).join('');
+  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
+  const sel = (n, l) => `<label class="g-field"><span>${l}</span><select name="${n}" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>`;
+  return bmPanel('Fixed assets', 'Register an asset, then post each month’s depreciation. Straight line or written-down value; the first month is pro rata by days.',
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Asset</th><th scope="col">Method</th><th scope="col">Cost</th><th scope="col">Depreciation so far</th><th scope="col">Book value</th><th scope="col">Next month</th></tr></thead><tbody>${rows || '<tr><td colspan="6">No assets yet.</td></tr>'}</tbody></table></div>` +
+    '<form id="bmDepForm" class="section-gap"><div class="g-form"><label class="g-field"><span>Post depreciation for month</span><input type="month" name="ym" class="form-input" required></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>' +
+    '<form id="bmAssetForm" class="section-gap"><h3>Register an asset</h3><div class="g-form"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="150"></label>' +
+    '<label class="g-field"><span>Purchase date</span><input type="date" name="purchase_date" class="form-input" required></label>' +
+    '<label class="g-field"><span>Cost (₹)</span><input name="cost" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Salvage value (₹)</span><input name="salvage" class="form-input" inputmode="decimal" value="0"></label>' +
+    '<label class="g-field"><span>Method</span><select name="method" class="form-input"><option value="slm">Straight line</option><option value="wdv">Written-down value</option></select></label>' +
+    '<label class="g-field"><span>Life in months (straight line)</span><input type="number" name="life" class="form-input" min="1" max="600"></label>' +
+    '<label class="g-field"><span>Yearly rate % (written-down value)</span><input name="rate" class="form-input" inputmode="decimal"></label>' +
+    `${sel('asset_account_id', 'Asset account')}${sel('expense_account_id', 'Depreciation expense account')}${sel('accum_account_id', 'Accumulated depreciation account')}</div>` +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
+}
+
+function bmJournalPanel() {
+  const j = state.bm.journals || [], t = state.bm.templates || [];
+  const rows = j.filter(x => Number(x.entity_id) === bmEntity()).slice(0, 30).map(x => `<tr><td>${bmEsc(x.entry_date)}</td><td>${bmEsc(x.reference)}</td><td>${bmEsc(x.narration)}</td><td class="b-num">${bmEsc(bmRs(x.total_paise))}</td>` +
+    `<td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-jcopy" data-id="${Number(x.id)}">Copy</button> ` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-jrev" data-id="${Number(x.id)}">Reverse on a date</button> ` +
+    `<a class="btn btn-secondary btn-sm" href="/api/books/manual-journals/${Number(x.id)}/print.pdf" target="_blank" rel="noopener">Print</a></td></tr>`).join('');
+  const trows = t.map(x => `<tr><td>${bmEsc(x.name)}</td><td>${bmEsc(x.narration)}</td><td>${(x.lines || []).length} lines</td><td>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-juse" data-id="${Number(x.id)}">Use</button> ` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-jtdel" data-id="${Number(x.id)}">Remove</button></td></tr>`).join('');
+  return bmPanel('Journal tools', 'Copy a journal, reuse a template, import many journals from a CSV, or plan a reversing journal for a later date. Every journal is still a ticket that a person approves.',
+    `<h3>Posted journals</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Reference</th><th scope="col">Narration</th><th scope="col">Total</th><th scope="col">Actions</th></tr></thead><tbody>${rows || '<tr><td colspan="5">No journals yet.</td></tr>'}</tbody></table></div>` +
+    `<h3 class="section-gap">Templates</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Name</th><th scope="col">Narration</th><th scope="col">Lines</th><th scope="col">Actions</th></tr></thead><tbody>${trows || '<tr><td colspan="4">No templates yet.</td></tr>'}</tbody></table></div>` +
+    '<form id="bmJTemplateForm" class="section-gap"><h3>Save a template</h3><div class="g-form"><label class="g-field"><span>Name</span><input name="name" class="form-input" required maxlength="120"></label>' +
+    '<label class="g-field"><span>Narration</span><input name="narration" class="form-input" maxlength="400"></label>' +
+    '<label class="g-field"><span>Lines: one per row as account code, debit or credit, amount in ₹</span><textarea name="rows" class="form-input" rows="4" required></textarea></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Save template</button></div></form>' +
+    '<form id="bmJImportForm" class="section-gap"><h3>Import journals from a CSV</h3><p>Columns: date, reference, narration, account, debit, credit. Rows with the same date and reference make one journal. Up to 50 journals.</p>' +
+    '<label class="g-field"><span>CSV file</span><input type="file" id="bmJFile" class="form-input" accept=".csv,text/csv"></label>' +
+    (state.bm.jprev ? `<p>${state.bm.jprev.length} journal(s) ready.</p><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>');
+}
+
+function bmBudgetPanel() {
+  const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
+  const yr = new Date().getFullYear();
+  const years = [yr - 1, yr, yr + 1].map(y => `<option value="${y}"${y === yr ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('');
+  return bmPanel('Yearly budgets', 'Set a whole financial year (April to March) for one account in one go, or copy one year to the next with a rise. Each is one ticket; the Budget vs actual report shows the result.',
+    `<form id="bmBudgetYearForm"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +
+    `<label class="g-field"><span>Financial year</span><select name="year" class="form-input">${years}</select></label>` +
+    '<label class="g-field"><span>Yearly amount (₹), split evenly over 12 months</span><input name="annual" class="form-input" required inputmode="decimal"></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' +
+    `<form id="bmBudgetCopyForm" class="section-gap"><h3>Copy a year to the next</h3><div class="g-form"><label class="g-field"><span>Copy from</span><select name="from" class="form-input">${years}</select></label>` +
+    `<label class="g-field"><span>Copy to</span><select name="to" class="form-input">${[yr, yr + 1, yr + 2].map(y => `<option value="${y}"${y === yr + 1 ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('')}</select></label>` +
+    '<label class="g-field"><span>Rise (%)</span><input name="rise" class="form-input" inputmode="decimal" value="0"></label></div>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-secondary">Send for approval</button></div></form>');
+}
+
+function bmGstrPanel() {
+  const g = state.bm.gstr;
+  const t = g && g.totals;
+  const sum = t ? `<p>Matched <strong>${Number(t.matched)}</strong> · Different <strong>${Number(t.mismatch)}</strong> · Only in your books <strong>${Number(t.in_books_only)}</strong> · Only on GSTR-2B <strong>${Number(t.in_2b_only)}</strong>. Tax at risk: ${bmEsc(bmRs(t.tax_at_risk_paise))}. A difference of ₹1 or less in a tax head counts as matched.</p>` +
+    bmTables({different: (g.mismatch || []).map(m => ({gstin: m.gstin, invoice_number: m.invoice_number, igst_diff_paise: m.difference.igst_paise, cgst_diff_paise: m.difference.cgst_paise, sgst_diff_paise: m.difference.sgst_paise})),
+      only_in_books: g.in_books_only, only_on_gstr2b: g.in_2b_only}) : '';
+  return bmPanel('Check supplier bills against GSTR-2B', 'Upload the GSTR-2B file from the GST portal (JSON), or a CSV with the columns gstin, invoice_number, invoice_date, taxable, cgst, sgst, igst (in rupees). Nothing is saved.',
+    '<label class="g-field"><span>GSTR-2B file</span><input type="file" id="bmGstrFile" class="form-input" accept=".json,.csv,application/json,text/csv"></label>' + sum);
+}
+
+function bmExpOptions(list, blank) { return `<option value="">${blank}</option>` + (list || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.name)}</option>`).join(''); }
+
+function bmExpensePanel() {
+  const e = state.bm.exp;
+  if (!e) return bmPanel('Expense tools', 'Loading…', '<div class="loading">Loading…</div>');
+  const shared = `<label class="g-field"><span>Paid through</span><select name="paid" class="form-input" required>${bmExpOptions(e.paid_through, 'Choose')}</select></label>` +
+    `<label class="g-field"><span>Expense account</span><select name="account" class="form-input" required>${bmExpOptions(e.items, 'Choose')}</select></label>` +
+    `<label class="g-field"><span>Supplier</span><select name="vendor" class="form-input" required>${bmExpOptions(e.parties, 'Choose')}</select></label>`;
+  const projects = ((state.rp.opts || {}).projects || []).filter(p => !state.rp.entityId || Number(p.company_id) === Number(state.rp.entityId));
+  const shareRows = [0, 1, 2, 3].map(i => `<div class="g-form"><label class="g-field"><span>Project ${i + 1}</span><select name="sp${i}" class="form-input">${bmExpOptions(projects, 'None')}</select></label><label class="g-field"><span>Share (₹)</span><input name="sa${i}" class="form-input" inputmode="decimal"></label></div>`).join('');
+  const recent = (state.bm.expList || []).slice(0, 15).map(x => `<tr><td>${bmEsc(x.date)}</td><td>${bmEsc(x.vendor || '')}</td><td>${bmEsc(x.note || '')}</td><td class="b-num">${bmEsc(bmRs(x.amount_paise))}</td><td><button type="button" class="btn btn-secondary btn-sm" data-action="bm-copy-expense" data-id="${Number(x.id)}">Copy…</button></td></tr>`).join('');
+  return bmPanel('Expense tools', 'Share one bill between projects, copy an earlier expense, or add several at once. Each becomes an ordinary expense on one approval ticket.',
+    `<form id="bmSplitForm"><h3>Share one bill between projects</h3><div class="g-form"><label class="g-field"><span>Date</span><input type="date" name="date" class="form-input" required></label>${shared}` +
+    '<label class="g-field"><span>Bill total (₹)</span><input name="total" class="form-input" required inputmode="decimal"></label><label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400"></label></div>' +
+    `${shareRows}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>` +
+    `<form id="bmBulkForm" class="section-gap"><h3>Add several expenses</h3><div class="g-form">${shared}</div>` +
+    '<label class="g-field"><span>One expense per line: date (YYYY-MM-DD), amount in ₹, note</span><textarea name="rows" class="form-input" rows="6" required></textarea></label>' +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' +
+    '<form id="bmFindForm" class="section-gap"><h3>Find expenses</h3><div class="g-form">' +
+    `<label class="g-field"><span>Entered by</span><select name="by" class="form-input"><option value="">Anyone</option>${(state.bm.people || []).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
+    '<label class="g-field"><span>Billing</span><select name="billing" class="form-input"><option value="">Any</option><option value="unbilled">Billable, not yet invoiced</option><option value="invoiced">Invoiced to the client</option><option value="non_billable">Not billable</option></select></label>' +
+    '<label class="g-field"><span>From</span><input type="date" name="from" class="form-input"></label><label class="g-field"><span>To</span><input type="date" name="to" class="form-input"></label>' +
+    '<label class="g-field"><span>Words in the note</span><input name="q" class="form-input" maxlength="80"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Find</button></div>' +
+    (state.bm.found ? bmTables({expenses: state.bm.found.map(x => ({date: x.date, supplier: x.vendor, note: x.note, entered_by: x.submitted_by, billing: x.billing || 'not billable', amount_paise: x.amount_paise}))}) : '') + '</form>' +
+    `<form id="bmImportForm" class="section-gap"><h3>Import from a file</h3><p class="muted">A CSV with the columns date (YYYY-MM-DD), amount (₹) and note. It uses the paying account, expense account and supplier chosen above, and takes up to 50 rows.</p>` +
+    `<div class="g-form">${shared}<label class="g-field"><span>CSV file</span><input type="file" id="bmImportFile" class="form-input" accept=".csv,text/csv"></label></div>` +
+    (state.bm.impPrev ? `<p>${Number(state.bm.impPrev.rows.length)} expenses, ${bmEsc(bmRs(state.bm.impPrev.total_paise))} in all.</p>${bmTables({rows: state.bm.impPrev.rows})}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>' +
+    ((state.bm.inbox || []).length ? '<h3>Receipts waiting in the inbox</h3><p class="muted">Expenses with no receipt, and inbox items that show the same amount. Open the inbox to attach one.</p>' + bmTables({matches: state.bm.inbox.map(m => ({date: m.date, amount_paise: m.amount_paise, note: m.note, may_be: m.candidates.map(c => c.filename + ' (' + c.source + ')').join('; ')}))}) : '') +
+    `<h3>Copy an earlier expense</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Supplier</th><th scope="col">Note</th><th scope="col">Amount</th><th></th></tr></thead><tbody>${recent || '<tr><td colspan="5">No expenses yet.</td></tr>'}</tbody></table></div>`);
+}
+
+function bmToolbar() {
+  const b = (k, l) => `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="${k}" aria-pressed="${state.bm.tool === k}">${bmEsc(l)}</button>`;
+  return '<div class="money-filter-row section-gap" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' +
+    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + '</div></div>';
+}
+
+function bmToolPanel() {
+  switch (state.bm.tool) {
+    case 'reports': return bmReportsPanel();
+    case 'bank': return bmBankPanel();
+    case 'tags': return bmTagsPanel();
+    case 'assets': return bmAssetsPanel();
+    case 'journals': return bmJournalPanel();
+    case 'budgets': return bmBudgetPanel();
+    case 'gstr': return bmGstrPanel();
+    case 'expenses': return bmExpensePanel();
+    default: return '';
+  }
+}
+
+const _bmReportsView = rpReportsView;
+rpReportsView = function () {
+  const html = _bmReportsView();
+  if (!state.rp.opts || !state.rp.entityId) return html;
+  return html + bmToolbar() + bmToolPanel();
+};
+if (typeof RP_VIEWS !== 'undefined' && RP_VIEWS.reports) RP_VIEWS.reports[1] = rpReportsView;
+
+function bmTicket(r, text) {
+  notify(`Ticket #${r.ticket_id} opened. ${text}`);
+  if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Books change ready for approval');
+}
+function bmPaise(raw) {
+  const s = String(raw || '').trim().replace(/,/g, '').replace(/^₹/, '');
+  const m = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(s);
+  if (!m) return null;
+  const v = Number(m[2]) * 100 + Number((m[3] || '').padEnd(2, '0') || 0);
+  return m[1] ? -v : v;
+}
+function bmParams(f) {
+  const p = new URLSearchParams({kind: f.kind.value, entity_id: String(bmEntity()), preset: f.preset.value});
+  if (f.preset.value === 'custom') { if (f.date_from.value) p.set('date_from', f.date_from.value); if (f.date_to.value) p.set('date_to', f.date_to.value); }
+  if (f.tag.value.trim()) p.set('tag', f.tag.value.trim());
+  if (Number(f.compare.value) > 0) p.set('compare', String(Number(f.compare.value)));
+  const picked = Array.from(f.projects.selectedOptions).map(o => o.value);
+  if (picked.length) p.set('compare_projects', picked.join(','));
+  return p;
+}
+
+async function bmLoad(tool) {
+  const b = state.bm, ent = bmEntity();
+  if (tool === 'reports' || tool === 'bank') { try { b.people = (await api('/api/books/finance-people')).people; } catch (e) { b.people = []; } }
+  if (tool === 'expenses') {
+    const f = await api(`/api/finance-ledger/entry-form/${ent}`);
+    b.exp = (f.recipes || []).find(r => r.key === 'expense') || {};
+    b.expList = (await api(`/api/books/expenses?entity_id=${ent}`)).expenses;
+    b.found = null; b.impPrev = null; b.impCsv = null;
+    b.inbox = (await api(`/api/books/expenses/inbox-matches?entity_id=${ent}`)).matches;
+  }
+  if (tool === 'reports') { try { b.saved = (await api('/api/books/reports/saved')).reports; } catch (e) { b.saved = []; } }
+  if (tool === 'bank') {
+    b.banks = await api(`/api/finance-ledger/banks/${ent}`); b.dash = null; b.feed = null; b.cat = null;
+    b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
+  }
+  if (tool === 'budgets') b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
+  if (tool === 'journals') {
+    b.journals = (await api('/api/books/journals-and-transfers')).manual_journals;
+    b.templates = (await api(`/api/books/journal-templates?entity_id=${ent}`)).templates;
+    b.accounts = ((await api(`/api/finance-ledger/chart/${ent}`)).accounts || []).filter(a => !a.is_group && a.active !== false);
+    b.jprev = null; b.jcsv = null;
+  }
+  if (tool === 'tags') b.tags = (await api(`/api/books/tags?entity_id=${ent}`)).tags;
+  if (tool === 'assets') {
+    b.assets = await api(`/api/books/fixed-assets?entity_id=${ent}`);
+    const ch = await api(`/api/finance-ledger/chart/${ent}`);
+    b.accounts = (ch.accounts || []).filter(a => !a.is_group && a.active !== false);
+  }
+}
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-action^="bm-"]');
+  if (!el) return;
+  e.stopImmediatePropagation();
+  const a = el.dataset.action, b = state.bm;
+  try {
+    if (a === 'bm-tool') { b.tool = el.dataset.tool || null; b.result = null; b.query = null; b.gstr = null; render(); if (b.tool) { await bmLoad(b.tool); render(); } return; }
+    if (a === 'bm-run-saved') {
+      const s = (b.saved || []).find(x => x.id === Number(el.dataset.id));
+      if (!s) return;
+      const p = new URLSearchParams({kind: s.kind});
+      Object.entries(s.params || {}).forEach(([k, v]) => { if (v != null && v !== '') p.set(k, String(v)); });
+      if (!p.has('entity_id')) p.set('entity_id', String(bmEntity()));
+      b.query = p.toString(); b.result = await api('/api/books/reports/run?' + b.query); render(); return;
+    }
+    if (a === 'bm-remove-saved') {
+      await api(`/api/books/reports/saved/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
+      b.saved = (await api('/api/books/reports/saved')).reports; render(); return;
+    }
+    const jday = q => { const d = window.prompt(q); return d && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()) ? d.trim() : null; };
+    const jkey = () => 'j-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    if (a === 'bm-jcopy') {
+      const day = jday('Date for the new journal (YYYY-MM-DD)'); if (!day) return;
+      bmTicket(await api(`/api/books/manual-journals/${Number(el.dataset.id)}/copy`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the copy.'); return;
+    }
+    if (a === 'bm-jrev') {
+      const day = jday('Date to reverse it on (YYYY-MM-DD, after the journal)'); if (!day) return;
+      await api(`/api/books/manual-journals/${Number(el.dataset.id)}/reverse-on`, {method: 'POST', body: JSON.stringify({reverse_on: day})});
+      notify('Planned. On that day a reversing journal is drafted for approval.'); return;
+    }
+    if (a === 'bm-juse') {
+      const day = jday('Date for the journal (YYYY-MM-DD)'); if (!day) return;
+      bmTicket(await api(`/api/books/journal-templates/${Number(el.dataset.id)}/use`, {method: 'POST', body: JSON.stringify({entry_date: day, reference: '', request_key: jkey()})}), 'Approve it to post the journal.'); return;
+    }
+    if (a === 'bm-jtdel') {
+      await api(`/api/books/journal-templates/${Number(el.dataset.id)}/remove`, {method: 'POST', body: JSON.stringify({})});
+      b.templates = (await api(`/api/books/journal-templates?entity_id=${bmEntity()}`)).templates; render(); return;
+    }
+    if (a === 'bm-cat-cancel') { b.cat = null; render(); return; }
+    if (a === 'bm-approve-all') {
+      bmTicket(await api(`/api/books/bank-feed/${Number(b.bankId)}/approve-suggested`, {method: 'POST', body: JSON.stringify({})}), 'Approve it to match the suggested lines.'); return;
+    }
+    if (a === 'bm-categorise') {
+      b.cat = Number(el.dataset.id); render(); document.getElementById('bmCatForm')?.scrollIntoView({block: 'center'}); return;
+    }
+    if (a === 'bm-copy-expense') {
+      const day = window.prompt('Date for the new expense (YYYY-MM-DD)');
+      if (!day) return;
+      bmTicket(await api(`/api/books/expenses/${Number(el.dataset.id)}/clone`, {method: 'POST', body: JSON.stringify({date: day.trim(), request_key: 'copy-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)})}), 'Approve it to record the copy.'); return;
+    }
+    if (a === 'bm-undo-period') {
+      const reason = window.prompt('Why are you undoing this reconciliation? (at least 5 characters)');
+      if (!reason) return;
+      bmTicket(await api('/api/books/bank-periods/undo', {method: 'POST', body: JSON.stringify({period_rec_id: Number(el.dataset.id), reason: reason.trim()})}), 'Approve it to unlock the period.');
+      return;
+    }
+  } catch (err) { notify(err.message, true); }
+}, true);
+
+document.addEventListener('change', async e => {
+  try {
+    if (e.target.id === 'bmBank') {
+      state.bm.bankId = Number(e.target.value) || null;
+      const id = state.bm.bankId;
+      state.bm.dash = id ? await api(`/api/books/bank-dashboard/${id}`) : null;
+      state.bm.feed = id ? await api(`/api/books/bank-feed/${id}`) : null;
+      state.bm.setAside = id ? await api(`/api/books/bank-lines/set-aside?bank_id=${id}`) : null;
+      state.bm.pending = id ? await api(`/api/books/deposits/pending?bank_id=${id}`) : null;
+      render(); return;
+    }
+    if (e.target.id === 'bmImportFile') {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 1000000) { notify('The file is larger than 1 MB.', true); return; }
+      const text = await file.text(), form = document.getElementById('bmImportForm');
+      const c = {paid_through_id: Number(form.paid.value), expense_account_id: Number(form.account.value), vendor_id: Number(form.vendor.value)};
+      if (!c.paid_through_id || !c.expense_account_id || !c.vendor_id) { notify('Choose the paying account, expense account and supplier first.', true); e.target.value = ''; return; }
+      state.bm.impPrev = await api('/api/books/expenses/import', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), ...c, csv_text: text, preview: true, batch_key: 'preview-' + Date.now()})});
+      state.bm.impCsv = text; render(); return;
+    }
+    if (e.target.id === 'bmJFile') {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 1000000) { notify('The file is larger than 1 MB.', true); return; }
+      const text = await file.text();
+      state.bm.jprev = (await api('/api/books/manual-journals/import', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), csv_text: text, preview: true})})).journals;
+      state.bm.jcsv = text; render(); return;
+    }
+    if (e.target.id === 'bmGstrFile') {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 4000000) { notify('The file is larger than 4 MB.', true); return; }
+      const text = await file.text();
+      state.bm.gstr = await api('/api/books/reports/gstr2b-reconcile', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), file_text: text})}); render();
+    }
+  } catch (err) { notify(err.message, true); }
+});
+
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm, #bmJTemplateForm, #bmJImportForm, #bmBudgetYearForm, #bmBudgetCopyForm');
+  if (!f) return;
+  e.preventDefault();
+  const b = state.bm, ent = bmEntity();
+  try {
+    if (f.id === 'bmReportForm') {
+      const p = bmParams(f); b.query = p.toString(); b.result = await api('/api/books/reports/run?' + b.query); render(); return;
+    }
+    if (f.id === 'bmSaveForm') {
+      const p = Object.fromEntries(new URLSearchParams(b.query)); const kind = p.kind; delete p.kind;
+      if (p.entity_id) p.entity_id = Number(p.entity_id);
+      if (p.compare) p.compare = Number(p.compare);
+      await api('/api/books/reports/saved', {method: 'POST', body: JSON.stringify({name: f.name.value.trim(), kind, params: p})});
+      b.saved = (await api('/api/books/reports/saved')).reports; notify('Report saved.'); render(); return;
+    }
+    const ticked = n => Array.from(f.querySelectorAll(`input[name=${n}]:checked`)).map(x => Number(x.value));
+    const key = p => p + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    if (f.id === 'bmLinesForm') {
+      const ids = ticked('line');
+      if (!ids.length) { notify('Tick at least one line.', true); return; }
+      const reason = window.prompt('Why are these lines set aside? (at least 5 characters)');
+      if (!reason) return;
+      bmTicket(await api('/api/books/bank-lines/exclude', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), statement_line_ids: ids, reason: reason.trim()})}), 'Approve it to set the lines aside.'); return;
+    }
+    if (f.id === 'bmBackForm') {
+      const ids = ticked('back');
+      if (!ids.length) { notify('Tick at least one line.', true); return; }
+      const reason = window.prompt('Why are these lines being put back? (at least 5 characters)');
+      if (!reason) return;
+      bmTicket(await api('/api/books/bank-lines/restore', {method: 'POST', body: JSON.stringify({exclusion_ids: ids, reason: reason.trim()})}), 'Approve it to put the lines back.'); return;
+    }
+    if (f.id === 'bmCatForm') {
+      bmTicket(await api('/api/books/bank-lines/categorise', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), statement_line_id: Number(b.cat), account_id: Number(f.account.value), record_as: f.record_as.value, note: f.note.value.trim()})}), 'Approve it to match the line.');
+      b.cat = null; return;
+    }
+    if (f.id === 'bmDepositForm') {
+      const ids = ticked('receipt');
+      if (!ids.length) { notify('Tick at least one receipt.', true); return; }
+      bmTicket(await api('/api/books/deposits', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), receipt_journal_ids: ids})}), 'Approve it to bank the receipts.'); return;
+    }
+    if (f.id === 'bmAccessForm') {
+      bmTicket(await api('/api/books/bank-access', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), user_ids: ticked('person')})}), 'Approve it to change who sees this bank.'); return;
+    }
+    if (f.id === 'bmScheduleForm') {
+      const ids = ticked('person');
+      if (!ids.length || !f.report.value) { notify('Choose a saved report and at least one person.', true); return; }
+      await api('/api/books/reports/schedules', {method: 'POST', body: JSON.stringify({saved_report_id: Number(f.report.value), cadence: f.cadence.value, recipient_ids: ids})});
+      notify('Scheduled. They will get a notice with a sign-in link.'); return;
+    }
+    const expCommon = () => ({date: f.date ? f.date.value : undefined, paid_through_id: Number(f.paid.value), expense_account_id: Number(f.account.value), vendor_id: Number(f.vendor.value)});
+    if (f.id === 'bmFindForm') {
+      const p = new URLSearchParams({entity_id: String(ent)});
+      if (f.by.value) p.set('submitted_by', f.by.value);
+      if (f.billing.value) p.set('billing', f.billing.value);
+      if (f.from.value) p.set('date_from', f.from.value);
+      if (f.to.value) p.set('date_to', f.to.value);
+      if (f.q.value.trim()) p.set('q', f.q.value.trim());
+      b.found = (await api('/api/books/expenses?' + p.toString())).expenses; render(); return;
+    }
+    if (f.id === 'bmImportForm') {
+      if (!b.impCsv) { notify('Choose a CSV file first.', true); return; }
+      const c = expCommon();
+      bmTicket(await api('/api/books/expenses/import', {method: 'POST', body: JSON.stringify({entity_id: ent, paid_through_id: c.paid_through_id, expense_account_id: c.expense_account_id, vendor_id: c.vendor_id, csv_text: b.impCsv, batch_key: key('import')})}), 'Approve it to record the expenses.');
+      b.impPrev = null; b.impCsv = null; return;
+    }
+    if (f.id === 'bmSplitForm') {
+      const total = bmPaise(f.total.value), shares = [];
+      for (let i = 0; i < 4; i++) {
+        const pid = Number(f.elements['sp' + i].value), amt = bmPaise(f.elements['sa' + i].value);
+        if (pid && amt) shares.push({project_id: pid, amount_paise: amt});
+      }
+      if (total === null || shares.length < 2) { notify('Enter the total and at least two project shares.', true); return; }
+      const common = {...expCommon(), total_paise: total, note: f.note.value.trim()};
+      bmTicket(await api('/api/books/expenses/split', {method: 'POST', body: JSON.stringify({common, shares, batch_key: key('split')})}), 'Approve it to record the expenses.'); return;
+    }
+    if (f.id === 'bmBulkForm') {
+      const base = expCommon(); delete base.date;
+      const expenses = [];
+      for (const line of f.rows.value.split('\n').map(x => x.trim()).filter(Boolean)) {
+        const [day, amt, ...note] = line.split(',');
+        const paise = bmPaise(amt);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test((day || '').trim()) || paise === null) { notify(`Check this line: ${line}`, true); return; }
+        expenses.push({...base, date: day.trim(), amount_paise: paise, note: note.join(',').trim()});
+      }
+      bmTicket(await api('/api/books/expenses/bulk', {method: 'POST', body: JSON.stringify({expenses, batch_key: key('bulk')})}), 'Approve it to record the expenses.'); return;
+    }
+    if (f.id === 'bmBudgetYearForm') {
+      const amt = bmPaise(f.annual.value);
+      if (amt === null || amt < 12) { notify('Enter the yearly amount like 120000 or 120000.50', true); return; }
+      bmTicket(await api('/api/books/account-budgets/year', {method: 'POST', body: JSON.stringify({entity_id: ent, account_id: Number(f.account.value), start_year: Number(f.year.value), annual_paise: amt})}), 'Approve it to set the 12 monthly budgets.'); return;
+    }
+    if (f.id === 'bmBudgetCopyForm') {
+      const rise = bmPaise(f.rise.value || '0');
+      if (rise === null) { notify('Enter the rise like 10 or 7.5', true); return; }
+      bmTicket(await api('/api/books/account-budgets/copy-year', {method: 'POST', body: JSON.stringify({entity_id: ent, from_year: Number(f.from.value), to_year: Number(f.to.value), rise_bps: rise})}), 'Approve it to set the copied budgets.'); return;
+    }
+    if (f.id === 'bmJTemplateForm') {
+      const byCode = {}; (b.accounts || []).forEach(a => { byCode[String(a.code).toLowerCase()] = Number(a.id); });
+      const lines = [];
+      for (const row of f.rows.value.split('\n').map(x => x.trim()).filter(Boolean)) {
+        const [code, side, amt] = row.split(',').map(x => x.trim());
+        const paise = bmPaise(amt), aid = byCode[String(code).toLowerCase()];
+        if (!aid || !['debit', 'credit'].includes((side || '').toLowerCase()) || !paise || paise <= 0) { notify(`Check this line: ${row}`, true); return; }
+        lines.push({account_id: aid, side: side.toLowerCase(), amount_paise: paise});
+      }
+      await api('/api/books/journal-templates', {method: 'POST', body: JSON.stringify({entity_id: ent, name: f.name.value.trim(), narration: f.narration.value.trim(), lines})});
+      b.templates = (await api(`/api/books/journal-templates?entity_id=${ent}`)).templates; notify('Template saved.'); render(); return;
+    }
+    if (f.id === 'bmJImportForm') {
+      if (!b.jcsv) { notify('Choose a CSV file first.', true); return; }
+      bmTicket(await api('/api/books/manual-journals/import', {method: 'POST', body: JSON.stringify({entity_id: ent, csv_text: b.jcsv, preview: false, batch_key: key('jimport')})}), 'Approve it to post the journals.');
+      b.jprev = null; b.jcsv = null; return;
+    }
+    if (f.id === 'bmPeriodForm') {
+      const closing = bmPaise(f.closing.value);
+      if (closing === null) { notify('Enter the closing balance like 12500.50', true); return; }
+      bmTicket(await api('/api/books/bank-periods/reconcile', {method: 'POST', body: JSON.stringify({bank_id: Number(b.bankId), date_from: f.date_from.value, date_to: f.date_to.value, statement_closing_paise: closing})}), 'Approve it to lock the period.');
+      return;
+    }
+    if (f.id === 'bmTagForm') {
+      const options = f.options.value.split(',').map(x => x.trim()).filter(Boolean);
+      bmTicket(await api('/api/books/tags', {method: 'POST', body: JSON.stringify({entity_id: ent, name: f.name.value.trim(), options})}), 'Approve it to add the tag.'); return;
+    }
+    if (f.id === 'bmDepForm') {
+      bmTicket(await api('/api/books/fixed-assets/depreciate', {method: 'POST', body: JSON.stringify({entity_id: ent, year_month: f.ym.value})}), 'Approve it to post the depreciation.'); return;
+    }
+    if (f.id === 'bmAssetForm') {
+      const cost = bmPaise(f.cost.value), salvage = bmPaise(f.salvage.value || '0');
+      if (cost === null || salvage === null) { notify('Enter the cost and salvage value like 45000 or 45000.50', true); return; }
+      const body = {entity_id: ent, name: f.name.value.trim(), purchase_date: f.purchase_date.value, cost_paise: cost, salvage_paise: salvage, method: f.method.value,
+        asset_account_id: Number(f.asset_account_id.value), expense_account_id: Number(f.expense_account_id.value), accum_account_id: Number(f.accum_account_id.value)};
+      if (f.method.value === 'slm') body.life_months = Number(f.life.value);
+      else { const bp = bmPaise(f.rate.value); body.rate_bps = bp === null ? null : bp; }
+      bmTicket(await api('/api/books/fixed-assets', {method: 'POST', body: JSON.stringify(body)}), 'Approve it to register the asset.');
+    }
+  } catch (err) { notify(err.message, true); }
+});

@@ -108,6 +108,18 @@ def run_owner(db, today):
                     made += _deliver(db, f"rhythm_owner_p{h['project_id']}", a.id, today.isoformat(), text)
             except Exception:
                 continue
+    try:
+        with db.begin_nested():
+            from .report_saved import run_due
+            made += run_due(db, today)
+    except Exception:
+        pass
+    try:
+        with db.begin_nested():
+            from .journal_tools import run_due as reversals_due
+            made += reversals_due(db, today)
+    except Exception:
+        pass
     return made
 
 
