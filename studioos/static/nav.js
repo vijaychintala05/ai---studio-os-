@@ -47,7 +47,7 @@ const NAV_SECTIONS = [
     {view: 'budget', label: 'Budgets and costs', need: 'finance', words: 'expenses bills purchase orders'},
     {view: 'reports', label: 'Reports & tax', need: 'books', words: 'profit loss balance sheet cash flow budget actual'},
     {view: 'taxtools', label: 'Tax & Recurring', need: 'books', parent: 'reports', words: 'gst tds calculator recurring budgets'},
-    {view: 'ledger', label: 'Ledger & setup', need: 'finance', words: 'journal entries'},
+    {view: 'ledger', label: 'Accounting & setup', need: 'finance', words: 'ledger journal entries'},
     {view: 'chart', label: 'Chart of accounts', need: 'finance', parent: 'ledger', words: 'ledger heads'},
     {view: 'activity', label: 'Activity log', need: 'finance', parent: 'ledger', words: 'audit history'},
     {view: 'bankfeed', label: 'Banking and controls', need: 'books', parent: 'ledger', words: 'bank statement csv import match reconcile reconciliation rules', short: 'Bank feed'},

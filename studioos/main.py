@@ -1671,11 +1671,16 @@ def authorize_intent(user,intent):
     if rule and user.role not in rule[0]:
         raise HTTPException(403, rule[1])
 
+# Read-only questions are not proposals, so they have no entry in ALLOWED_FIELDS; without this list their
+# filters (which project, whose tasks, tasks with approvals) were dropped before the question was answered.
+QUERY_FIELDS={'query_tasks':{'project','assignee','with_approvals'}}
+
 def sanitize_ai_data(intent,data):
     """Whitelist by proposal type. Preserve incomplete values for preview but never commit invalid data."""
     if not isinstance(data,dict):return {}
-    allowed=ALLOWED_FIELDS.get(intent,set())
+    allowed=ALLOWED_FIELDS.get(intent) or QUERY_FIELDS.get(intent,set())
     result={k:v for k,v in data.items() if k in allowed}
+    if 'with_approvals' in result:result['with_approvals']=result['with_approvals'] is True
     for key,v in result.items():
         if isinstance(v,str):result[key]=v.strip()[:5000]
         if key in ('amount_paise','id','cost_id','progress') and (type(v) is not int or v<0):result[key]=None
@@ -1786,9 +1791,14 @@ def handle_query(intent,data,db,user=None):
             wanted = str(data['assignee']).strip().casefold()
             tasks = [t for t in tasks if wanted in (t.get('assignee') or '').casefold()]
         tasks=[t for t in tasks if t['status'] not in CLOSED_TASK_STATUSES]
+        task_lines=[f"#{t['id']}: {t['project']} — {t['title']} (assigned: {t['assignee'] or 'unassigned'})" for t in tasks[:20]]
+        if data.get('with_approvals'):
+            approvals=handle_query('query_approvals',{},db,user) if user is not None else ''
+            tasks_part='Open tasks:\n'+'\n'.join(task_lines) if task_lines else 'No open tasks.'
+            return tasks_part+'\n\n'+approvals
         if not tasks:
             return f"No open tasks found assigned to {data['assignee']}." if data.get('assignee') else 'No open tasks found.'
-        return '\n'.join(f"#{t['id']}: {t['project']} — {t['title']} (assigned: {t['assignee'] or 'unassigned'})" for t in tasks[:20])
+        return '\n'.join(task_lines)
     if intent=='query_activity':
         x=audit_rows(db)[:12]
         return 'No activity recorded yet.' if not x else '\n'.join(f"{a['created_at'][:16]}: {a['description']}" for a in x)

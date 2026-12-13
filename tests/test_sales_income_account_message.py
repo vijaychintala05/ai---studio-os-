@@ -36,6 +36,10 @@ assert.match(receivable, /Chart of accounts/);
 assert.match(receivable, /New account/);
 assert.match(receivable, /Accounts Receivable/);
 assert.doesNotMatch(receivable, /^Ask Accounts/);
+let named;
+try { salesNeedAccount(null, 'accounts receivable', {id: 4, name: 'Fictional Client'}); } catch (error) { named = error; }
+assert.match(named.message, /^Fictional Client has no client account/);
+assert.equal(named.openClientAccount.id, 4);
 let other;
 try { salesNeedAccount(null, 'output CGST'); } catch (error) { other = error.message; }
 assert.equal(other, 'Ask Accounts to set up the output CGST account for this company.');

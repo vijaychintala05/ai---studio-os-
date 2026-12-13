@@ -40,7 +40,7 @@ def report_location(message, user):
     data = CAPABILITIES[(action, fields['report'])]
     if getattr(user, 'role', None) not in data['roles']:
         return {'text': 'Ask the Admin or accounts for help with this report.', 'links': []}
-    labels = {'chart': 'Chart of accounts', 'ledger': 'Ledger & setup',
+    labels = {'chart': 'Chart of accounts', 'ledger': 'Accounting & setup',
               'projects': 'Projects', 'books': 'Books & cash', 'reports': 'Reports & tax'}
     view = data['view']
     if view == 'books' and getattr(user, 'role', None) not in BOOKS_ROLES:

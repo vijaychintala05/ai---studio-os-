@@ -4,7 +4,7 @@ from tests.gk_harness import STATIC, assert_wired, needs_node, run
 @needs_node
 def test_related_screens_share_a_tab_and_show_their_own_tab_bar():
     nav = (STATIC / 'nav.js').read_text(encoding='utf-8')
-    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Ledger & setup.
+    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Accounting & setup.
     for inside in ("view: 'moneyfiles'", "view: 'periodclose'", "view: 'findetail'"):
         line = next(x for x in nav.splitlines() if inside in x)
         assert "inside: 'bankfeed'" in line, line

@@ -45,7 +45,7 @@ def test_sales_quote_layout_with_long_synthetic_values(admin, browser, width, tm
             page.get_by_role('button', name='Expired').click()
             expect(page.get_by_text('No quotes match your search or filter.')).to_be_visible()
             page.get_by_role('button', name='All').click()
-            page.get_by_role('button', name='Draft').click()
+            page.get_by_role('button', name='Open', exact=True).click()
             expect(page.locator('.sales-quote-row')).to_have_count(1)
             page.get_by_role('button', name='All').click()
             results = page.evaluate("""() => ({width: innerWidth, docWidth: document.documentElement.scrollWidth,
@@ -74,7 +74,7 @@ def test_sales_quote_layout_with_long_synthetic_values(admin, browser, width, tm
             assert results['amount']['top'] < page.locator('.sales-quote-invoice-ref').bounding_box()['y']
             assert page.locator('.sales-quote-status-mobile .tag').bounding_box()['y'] < page.locator('.sales-quote-invoice-ref').bounding_box()['y']
             assert 'Invoiced' in results['rowText'][0] and results['amount']['text'] in results['rowText'][0]
-            assert 'Draft' in results['rowText'][1]
+            assert 'Open' in results['rowText'][1]
             assert 'FICTDRAFT2026WITHANEXTREMELYLONGUNBROKENREFERENCE000043' in results['rowText'][1]
             assert 'FictionalClientWithAnExtremelyLongUnbrokenName' in results['rowText'][0]
             page.evaluate("document.documentElement.style.fontSize='20px'")
