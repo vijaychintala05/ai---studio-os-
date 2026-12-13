@@ -15,7 +15,7 @@ const QA_ROLES = {
 
 const QA_LABELS = {
   client: 'client',
-  vendor: 'vendor',
+  vendor: 'supplier',
   project: 'project',
   account: 'account',
 };

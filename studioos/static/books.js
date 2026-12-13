@@ -201,7 +201,7 @@ function bkBillsDueHtml() {
     ? `<label class="g-field"><span>Company</span><select id="bkDueCompany" class="form-input">${companyIds.map(id => `<option value="${id}"${id === entId ? ' selected' : ''}>${esc(compName(id))}</option>`).join('')}</select></label>`
     : '';
   const vendorBanner = vendorFilter
-    ? `<div class="row-actions section-gap"><span class="muted">Showing bills for <strong>${esc(vendorFilter.name)}</strong></span> <button type="button" class="btn btn-secondary btn-sm" data-bk="due-clear-vendor">Show all vendors</button></div>`
+    ? `<div class="row-actions section-gap"><span class="muted">Showing bills for <strong>${esc(vendorFilter.name)}</strong></span> <button type="button" class="btn btn-secondary btn-sm" data-bk="due-clear-vendor">Show all suppliers</button></div>`
     : '';
   if (!shownCount) {
     return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div class="panel-title">Bills due</div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">${vendorBanner}<p class="muted">No unpaid bills match this filter.</p></div></section>`;
@@ -242,7 +242,7 @@ function bkVendorFormHtml() {
     `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
     `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
     `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
-    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send vendor for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
+    `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send supplier for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 // Projects with no company are listed but cannot be chosen, so a project made in Projects is never missing from
@@ -256,7 +256,7 @@ function bkWaitingProjects(projects) {
 
 function bkBillLineRow(opts, entityId, projectLinked = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entityId));
-  const accOpts = '<option value="">Choose an account</option>' + accs.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' · ' + a.name)}</option>`).join('');
+  const accOpts = '<option value="">Choose an account</option>' + accs.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const available = (opts.projects || []).filter(p => p.company_id && (!projectLinked || p.company_id === entityId));
   const projOpts = '<option value="">Office / no project</option>' + available.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-bill-line"><label class="g-field"><span>Account (Expense/COGS/Asset)</span><select name="line_account" class="form-input" required>${accOpts}</select></label>` +
@@ -350,7 +350,7 @@ function bkSyncBillCompany(form, options) {
   }
   for (const field of form.querySelectorAll('[name="line_account"]')) {
     const selected = field.value;
-    field.innerHTML = '<option value="">Choose an expense account</option>'+accounts.map(row=>'<option value="'+Number(row.id)+'">'+esc(row.code+' · '+row.name)+'</option>').join('');
+    field.innerHTML = '<option value="">Choose an expense account</option>'+accounts.map(row=>'<option value="'+Number(row.id)+'">'+esc(accountName(row))+'</option>').join('');
     if (accounts.some(row => String(row.id) === selected)) field.value = selected;
   }
   const poSel = form.elements?.po_id;
@@ -412,8 +412,16 @@ function bkBankBalanceLabel(entId, acc) {
   const co = (state.bk.home?.companies || []).find(c => Number(c.entity_id ?? c.id) === Number(entId));
   const accName = String(acc.name || '').trim().toLowerCase();
   const found = co?.banks?.find(b => Number(b.gl_account_id) === Number(acc.id) || String(b.name || '').trim().toLowerCase() === accName);
-  return `${acc.code} ${acc.name}${found ? ` (${bkRs(found.balance_paise)})` : ''}`;
+  return `${accountName(acc)}${found ? ` (${bkRs(found.balance_paise)})` : ''}`;
 }
+
+// Money paid or received in cash has no UTR or cheque number, so picking a cash account fills an empty reference with "Cash".
+document.addEventListener('change', e => {
+  const sel = e.target;
+  if (!sel || sel.tagName !== 'SELECT' || !['paid_through_id', 'deposit_account_id'].includes(sel.name)) return;
+  const ref = sel.form?.elements?.payment_reference || sel.form?.elements?.reference;
+  if (ref && !ref.value.trim() && /\bcash\b/i.test(sel.selectedOptions?.[0]?.textContent || '')) ref.value = 'Cash';
+});
 
 function bkTransferFormHtml() {
   const opts = state.bk.journalOpts;
@@ -439,7 +447,7 @@ function bkTransferFormHtml() {
 
 function bkJournalLineRow(opts, entId, side = 'debit', canRemove = false) {
   const accs = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId));
-  const accOpts = accs.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
+  const accOpts = accs.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const projOpts = '<option value="">No project</option>' + (opts.projects || []).filter(p => p.company_id === entId).map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
   return `<div class="g-form bk-jr-line">` +
     `<label class="g-field"><span>Account</span><select name="jr_account" class="form-input" required>${accOpts}</select></label>` +
@@ -1490,7 +1498,7 @@ document.addEventListener('change', e => {
       }
       const accounts = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
       const projects = (state.bk.journalOpts.projects || []).filter(p => Number(p.company_id) === entId);
-      const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
+      const accOpts = '<option value="">Choose an account</option>' + accounts.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
       const projOpts = '<option value="">No project</option>' + projects.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(state.bk.journalOpts.projects);
       jrForm.querySelectorAll('[name="jr_account"]').forEach(sel => { sel.innerHTML = accOpts; });
       jrForm.querySelectorAll('[name="jr_project"]').forEach(sel => { sel.innerHTML = projOpts; });

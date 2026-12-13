@@ -275,7 +275,7 @@ function rpBodyHtml() {
   }
   const accLink = x => {
     const id = Number(x.account_id ?? x.id);
-    const label = esc((x.code ? x.code + ' ' : '') + x.name);
+    const label = esc(accountName(x));
     return id ? `<button type="button" class="cx-link" data-rp-ledger="${id}">${label}</button>` : label;
   };
   if (state.rp.tab === 'pnl') {
@@ -491,7 +491,7 @@ async function rpLoadBudgetAccounts(form) {
     const chart = await api(`/api/finance-ledger/chart/${entityId}`);
     if (!isCurrent()) return;
     const accounts = chart.accounts.filter(account => account.active && account.postable);
-    const choices = accounts.map(account => `<option value="${Number(account.id)}">${esc(account.code + ' ' + account.name)}</option>`);
+    const choices = accounts.map(account => `<option value="${Number(account.id)}">${esc(accountName(account))}</option>`);
     picker.innerHTML = accounts.length
       ? '<option value="">Choose an account</option>' + choices.join('')
       : '<option value="">No active posting accounts</option>';

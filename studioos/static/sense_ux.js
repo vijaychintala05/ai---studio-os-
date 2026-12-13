@@ -144,7 +144,7 @@ function senseAccountFormHtml(opts) {
   const typeOpts = SENSE_ACCOUNT_TYPES.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
   const parents = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId));
   const parentOpts = '<option value="">None (top-level account)</option>' +
-    parents.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' · ' + a.name)}</option>`).join('');
+    parents.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   return `<form id="senseAccountForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
     `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required>${typeOpts}</select></label>` +
@@ -299,11 +299,13 @@ function senseReviewRows(items) {
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
     const shown = it.display_values || {};
-    const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '').map(([k, v]) => {
+    // An id the server could not name ("bill 1", "paid through 3") means nothing to the reader, so it is left out.
+    const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '' &&
+      !(/(?:^|_)id$/.test(k) && shown[k] === undefined)).map(([k, v]) => {
       const value = shown[k] !== undefined ? shown[k] : formatValue(k, v);
       return `<dt>${esc(words(k))}</dt><dd>${esc(value)}</dd>`;
     }).join('');
-    return `<dt><strong>Change</strong></dt><dd><strong>${esc(words(it.item_type || 'item'))}</strong></dd>${fields}`;
+    return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title || words(it.item_type || 'item'))}</strong></dd>${fields}`;
   }).join('');
 }
 
@@ -410,7 +412,7 @@ document.addEventListener('click', async e => {
     approveBtn.disabled = true;
     try {
       await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
-      notify(`Ticket #${tid} approved and posted.`);
+      notify('Approved and saved.');
       closeSenseDrawer();
       state.bk.home = null;
       state.bk.billOpts = null;
@@ -452,7 +454,7 @@ document.addEventListener('change', e => {
     const entId = Number(accForm.entity_id.value);
     const parents = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
     accForm.parent_id.innerHTML = '<option value="">None (top-level account)</option>' +
-      parents.map(a => `<option value="${Number(a.id)}">${esc(a.code + ' · ' + a.name)}</option>`).join('');
+      parents.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   }
 });
 

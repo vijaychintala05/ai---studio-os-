@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 ITEM_TITLES = {
+    'finance_setup': 'Company and bank setup',
     'person_custom_fields': 'Extra person details',
     'staff_salary_set': 'Set a salary',
     'finance_po': 'Purchase order', 'finance_payment': 'Bill payment',

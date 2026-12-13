@@ -166,7 +166,7 @@ function bfSuggestionHtml(line, s) {
 }
 
 function bfRuleFormHtml(line) {
-  const accounts = bfAccounts().map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
+  const accounts = bfAccounts().map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const direction = line.signed_amount_paise > 0 ? 'inflow' : 'outflow';
   return `<form class="g-form section-gap" data-bf="rule-form" data-line="${Number(line.id)}">` +
     `<label class="g-field"><span>When the reference contains</span><input name="match_text" class="form-input" minlength="2" maxlength="120" required value="${esc(line.statement_reference)}"></label>` +
