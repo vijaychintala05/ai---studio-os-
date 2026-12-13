@@ -245,4 +245,4 @@ def test_drawings_and_milestones_use_plain_words_dates_and_the_full_lists():
     assert out == 'Issued for construction|Waiting for approval|Sick leave|Site engineer|5 Dec 2026|—'
     assert "${esc(m.start_date || '—')}" not in src and "${esc(r.due_date || '—')}" not in src
     assert '${esc(l.from_date)} → ${esc(l.to_date)}' not in src and '(${esc(u.role)})' not in src
-    assert 'boq_units' in src and 'leave_kinds' in src
+    assert 'boq_units' in src   # leave kinds moved to People, Leave in round 5: this screen no longer has a leave form
