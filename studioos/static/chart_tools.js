@@ -13,8 +13,7 @@ function catAccountOptions(ch, withBlank, filterFn) {
   return (withBlank ? '<option value="">Choose an account</option>' : '') + rows.map(a => `<option value="${Number(a.id)}">${catEsc(a.code)} · ${catEsc(a.name)}${a.active === false ? ' (inactive)' : ''}</option>`).join('');
 }
 
-async function catOpenTicket(path, body, doneText) {
-  const r = await api(path, {method: 'POST', body: JSON.stringify(body)});
+function catTicketOpened(r, doneText) {
   notify(`Ticket #${r.ticket_id} opened. ${doneText}`);
   if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Chart of accounts change ready for approval');
   return r;
@@ -183,7 +182,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cat-import-send') {
       b.disabled = true;
-      await catOpenTicket('/api/books/accounts/import/draft', {entity_id: state.coaEntity, csv_text: state.coaImport.csv}, 'Approve it to add the new accounts.');
+      catTicketOpened(await api('/api/books/accounts/import/draft', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, csv_text: state.coaImport.csv})}), 'Approve it to add the new accounts.');
       state.coaImport = null; state.coaTool = null; state.coa = null; render(); return;
     }
   } catch (err) { b.disabled = false; notify(err.message, true); }
@@ -209,20 +208,20 @@ document.addEventListener('submit', async e => {
     if (f.id === 'catMoveForm') {
       const ids = Array.from(f.querySelectorAll('input[name=line]:checked')).map(x => Number(x.value));
       if (!ids.length) { notify('Tick at least one entry to move.', true); return; }
-      await catOpenTicket('/api/books/accounts/move-entries', {entity_id: state.coaEntity, from_account_id: Number(f.from.value), to_account_id: Number(f.to.value), line_ids: ids, date_rule: f.date_rule.value, reason: f.reason.value.trim()}, 'Approve it to move the entries.');
+      catTicketOpened(await api('/api/books/accounts/move-entries', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, from_account_id: Number(f.from.value), to_account_id: Number(f.to.value), line_ids: ids, date_rule: f.date_rule.value, reason: f.reason.value.trim()})}), 'Approve it to move the entries.');
     } else if (f.id === 'catMergeForm') {
-      await catOpenTicket('/api/books/accounts/merge', {entity_id: state.coaEntity, from_account_id: Number(f.from.value), into_account_id: Number(f.into.value), date_rule: f.date_rule.value, reason: f.reason.value.trim()}, 'Approve it to merge the accounts.');
+      catTicketOpened(await api('/api/books/accounts/merge', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, from_account_id: Number(f.from.value), into_account_id: Number(f.into.value), date_rule: f.date_rule.value, reason: f.reason.value.trim()})}), 'Approve it to merge the accounts.');
     } else if (f.id === 'catCodesForm') {
       const series = {};
       ['asset', 'liability', 'equity', 'income', 'expense'].forEach(n => {
         const start = f.elements['start_' + n].value, width = f.elements['width_' + n].value;
         if (start !== '' && width !== '') series[n] = {prefix: f.elements['prefix_' + n].value.trim(), start: Number(start), width: Number(width)};
       });
-      await catOpenTicket('/api/books/chart-settings', {entity_id: state.coaEntity, auto_codes: f.auto_codes.checked, require_code: f.require_code.checked, code_series: series, why: f.why.value.trim()}, 'Approve it to change the code rules.');
+      catTicketOpened(await api('/api/books/chart-settings', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, auto_codes: f.auto_codes.checked, require_code: f.require_code.checked, code_series: series, why: f.why.value.trim()})}), 'Approve it to change the code rules.');
     } else {
       const changed = Array.from(f.querySelectorAll('select[data-purpose]')).filter(s => Number(s.value) && Number(s.value) !== Number(s.dataset.current));
       if (!changed.length) { notify('No default account was changed.', true); return; }
-      for (const s of changed) await catOpenTicket('/api/books/default-accounts', {entity_id: state.coaEntity, purpose: s.dataset.purpose, account_id: Number(s.value), why: f.why.value.trim()}, 'Approve it to change the default account.');
+      for (const s of changed) catTicketOpened(await api('/api/books/default-accounts', {method: 'POST', body: JSON.stringify({entity_id: state.coaEntity, purpose: s.dataset.purpose, account_id: Number(s.value), why: f.why.value.trim()})}), 'Approve it to change the default account.');
     }
     state.coaTool = null; state.coa = null; render();
   } catch (err) { notify(err.message, true); }
