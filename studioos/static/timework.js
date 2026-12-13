@@ -10,7 +10,12 @@ const TW_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturd
 const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const twPerson = id => ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);
 const twStatus = s => pill(...(TW_STATUS[s] || [s, '']));
-const twTasks = () => (state.tasks || []).filter(t => t.status !== 'completed');
+const TW_CLOSED = ['done', 'closed', 'cancelled', 'completed'];   // a finished task takes no new time
+const twTasks = () => (state.tasks || []).filter(t => !TW_CLOSED.includes(String(t.status || '').toLowerCase()));
+const twTaskName = id => ((state.tasks || []).find(t => t.id === Number(id)) || {}).title || `Task ${Number(id)}`;
+const twOn = e => e.task_id ? esc(twTaskName(e.task_id)) : esc(e.activity);
+const twLeaveWord = k => (Object.fromEntries(TW_LEAVE)[k] || String(k || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
+const twHours = m => String(Math.round((Number(m) || 0) / 6) / 10);   // 90 -> '1.5', for a form that asks in hours
 
 async function twPropose(kind, data) {
   await gkDraft('/api/time/propose', {kind, data});
@@ -29,16 +34,23 @@ function twMyPanels() {
     gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"') + gkInput('Note (optional)', 'note', 'maxlength="1000"'), 'Save time entry');
   let list = gkWait(mine);
   if (Array.isArray(mine)) {
-    list = gkStackTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft').map(e => [esc(e.work_date),
-      e.task_id ? `Task ${Number(e.task_id)}` : esc(e.activity), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">Sent back: ${esc(e.decision_reason)}</small>` : ''),
-      `${gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`)} ${gkButton('edit', 'Change time', `data-id="${Number(e.id)}"`)}`]),
+    // A rejected entry is listed too: changing its time makes it a draft again, ready to submit.
+    list = gkStackTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft' || e.status === 'rejected').map(e => [esc(dayText(e.work_date)),
+      twOn(e), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">${e.status === 'rejected' ? 'Rejected' : 'Sent back'}: ${esc(e.decision_reason)}</small>` : ''),
+      `${e.status === 'draft' ? gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`) + ' ' : ''}${gkButton('edit', 'Change time', `data-id="${Number(e.id)}" data-hours="${esc(twHours(e.minutes))}"`)}`]),
     'Nothing is waiting to be submitted.');
   }
-  const leaveForm = gkForm('leave', gkInput('From', 'start_date', 'required', 'date') + gkInput('To', 'end_date', 'required', 'date') +
-    gkSelect('Kind', 'kind', TW_LEAVE, 'leave') + gkInput('Note (optional)', 'note', 'maxlength="300"'), 'Draft leave');
+  // Leave is asked for under People, Leave, so the balances, the monthly limit and a manager's approval apply to it.
+  const leaveForm = `<p class="muted">To take leave, ask for it under People, Leave. It goes to a manager or the owner, and your balance is checked.</p>` +
+    gkButton('askLeave', 'Ask for leave');
   let leave = gkWait(cal);
   if (cal && cal.leave) {
-    leave = gkStackTable(['From', 'To', 'Kind', ''], cal.leave.filter(l => l.user_id === state.user.id).map(l => [esc(l.start_date), esc(l.end_date), esc(l.kind),
+    // Leave still to come (or under way) first, soonest first; past leave after it, latest first.
+    const today = localTodayIso();
+    const ownLeave = cal.leave.filter(l => l.user_id === state.user.id);
+    const ahead = ownLeave.filter(l => String(l.end_date) >= today).sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
+    const past = ownLeave.filter(l => String(l.end_date) < today).sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
+    leave = gkStackTable(['From', 'To', 'Kind', ''], [...ahead, ...past].map(l => [esc(dayText(l.start_date)), esc(dayText(l.end_date)), esc(twLeaveWord(l.kind)),
       gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}"`)]), 'No leave recorded.');
   }
   const estimate = ['admin', 'manager', 'architect'].includes(state.user?.role) && tasks.length
@@ -53,10 +65,11 @@ function twMyPanels() {
 }
 
 /* Hours typed by a person ("1.5") to whole minutes. */
-function twMinutes(raw) {
-  const hours = Number(raw);
+function twMinutes(raw, most = 24) {
+  const hours = Number(String(raw ?? '').trim());
   const minutes = Math.round(hours * 60);
-  if (!Number.isFinite(hours) || minutes < 1 || minutes > 100000) throw new Error('Give the time in hours, for example 1.5.');
+  if (!String(raw ?? '').trim() || !Number.isFinite(hours) || minutes < 1) throw new Error('Give the time in hours, for example 1.5.');
+  if (hours > most) throw new Error(`One entry can be at most ${most} hours.`);
   return minutes;
 }
 
@@ -68,19 +81,16 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
       await twPropose('time_log', {...(v.task_id ? {task_id: Number(v.task_id)} : {activity: v.activity}), work_date: v.work_date,
         minutes: twMinutes(v.hours), note: v.note || '', source: 'manual'});
     },
-    leave: async form => {
-      const v = gkValues(form);
-      await twPropose('leave_record', {user_id: state.user.id, start_date: v.start_date, end_date: v.end_date, kind: v.kind, note: v.note || ''});
-    },
-    estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours)}); },
+    estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours, 1666)}); },
   },
   click: {
     submit: async el => twPropose('time_submit', {entry_id: Number(el.dataset.id)}),
     edit: async el => {
-      const hours = await askText('How many hours should this entry be?', '', 'Draft change');
+      const hours = await askText('How many hours should this entry be?', el.dataset.hours || '', 'Draft change');
       if (hours === null || hours === undefined) return;
       await twPropose('time_edit', {entry_id: Number(el.dataset.id), minutes: twMinutes(hours)});
     },
+    askLeave: async () => switchView('leave'),
     cancelLeave: async el => { if (await askConfirm('Draft cancelling this leave?', 'Draft cancellation')) await twPropose('leave_cancel', {leave_id: Number(el.dataset.id), source: el.dataset.source || ''}); },
   },
 };
@@ -103,13 +113,19 @@ function twSheetsView() {
   const rows = gkGet('tw:submitted', () => api('/api/time/entries?status=submitted'));
   let list = gkWait(rows);
   if (Array.isArray(rows)) {
-    list = gkStackTable(['Person', 'Date', 'On', 'Time', 'Note', ''], rows.map(e => [esc(twPerson(e.user_id)), esc(e.work_date),
-      e.task_id ? `Task ${Number(e.task_id)}` : esc(e.activity), esc(twMins(e.minutes)), esc(e.note || ''),
-      e.user_id === state.user.id ? '<span class="muted">Your own time</span>'
+    // The owner may decide on their own time (owner decision); everyone else needs a second person.
+    const ownBlocked = e => e.user_id === state.user.id && state.user.role !== 'admin';
+    const totals = {};
+    rows.forEach(e => { totals[e.user_id] = (totals[e.user_id] || 0) + (Number(e.minutes) || 0); });
+    const summary = Object.keys(totals).length > 1
+      ? `<p class="muted">${Object.entries(totals).map(([uid, m]) => `${esc(twPerson(Number(uid)))}: ${esc(twMins(m))}`).join(' · ')}</p>` : '';
+    list = summary + gkStackTable(['Person', 'Date', 'On', 'Time', 'Note', ''], rows.map(e => [esc(twPerson(e.user_id)), esc(dayText(e.work_date)),
+      twOn(e), esc(twMins(e.minutes)), esc(e.note || ''),
+      ownBlocked(e) ? '<span class="muted">Your own time</span>'
         : `${gkButton('approve', 'Approve', `data-id="${Number(e.id)}"`, true)} ${gkButton('back', 'Send back', `data-id="${Number(e.id)}"`)} ${gkButton('reject', 'Reject', `data-id="${Number(e.id)}"`)}`]),
     'No time is waiting for you.');
   }
-  return head(title, 'Submitted time waiting for a decision. Nobody approves their own.') + gkPanel('Waiting', '', list);
+  return head(title, state.user?.role === 'admin' ? 'Submitted time waiting for a decision.' : 'Submitted time waiting for a decision. Someone else decides on your own time.') + gkPanel('Waiting', '', list);
 }
 
 async function twDecide(kind, id, question) {
@@ -145,14 +161,14 @@ function twSettingsView() {
   }
   let holidays = gkWait(cal);
   if (cal && cal.holidays) {
-    holidays = gkStackTable(['Date', 'Holiday', ''], cal.holidays.map(h => [esc(h.date), esc(h.name), isAdmin() ? gkButton('unholiday', 'Remove', `data-id="${Number(h.id)}"`) : '']), 'No holidays recorded.') +
+    holidays = gkStackTable(['Date', 'Holiday', ''], cal.holidays.map(h => [esc(dayText(h.date)), esc(h.name), isAdmin() ? gkButton('unholiday', 'Remove', `data-id="${Number(h.id)}"`) : '']), 'No holidays recorded.') +
       (isAdmin() ? gkForm('holiday', gkInput('Date', 'date', 'required', 'date') + gkInput('Name', 'name', 'required maxlength="120"'), 'Draft holiday') : '');
   }
   const rates = gkGet('tw:rates', () => api('/api/time/rates'));
   const people = (state.users || []).filter(u => u.active !== false);
   let rateList = gkWait(rates);
   if (Array.isArray(rates)) {
-    rateList = gkStackTable(['Person', 'Per hour', 'From'], rates.map(r => [esc(twPerson(r.user_id)), esc(gkRs(r.rate_paise_per_hour)), esc(r.effective_from)]), 'No cost rate recorded.') +
+    rateList = gkStackTable(['Person', 'Per hour', 'From'], rates.map(r => [esc(twPerson(r.user_id)), esc(gkRs(r.rate_paise_per_hour)), esc(dayText(r.effective_from))]), 'No cost rate recorded.') +
       (people.length ? gkForm('rate', gkSelect('Person', 'user_id', people.map(u => [u.id, u.display_name]), people[0].id) +
         gkInput('Cost per hour (₹)', 'rupees', 'required inputmode="decimal"') + gkInput('Applies from', 'effective_from', 'required', 'date'), 'Draft rate') : '');
   }

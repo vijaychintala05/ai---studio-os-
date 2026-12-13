@@ -39,6 +39,12 @@ SETTINGS = {   # key: (default, low, high)
     'work_daily_capacity_minutes': (core.DEFAULT_DAILY_CAPACITY_MINUTES, 60, 1440),
     'work_monthly_hours': (core.DEFAULT_MONTHLY_HOURS, 1, 744),    # hours a person works in a month, for salary costs
 }
+SETTING_LABELS = {   # what the Working time screen calls each setting, so an error names it the same way
+    'time_daily_limit_minutes': 'The most time a day (in minutes)',
+    'time_weekly_limit_minutes': 'The most time a week (in minutes)',
+    'work_daily_capacity_minutes': 'The working time a day (in minutes)',
+    'work_monthly_hours': 'The hours worked in a month',
+}
 from .roles import RATE_ROLES       # everyone else never sees a rate or a cost
 from .roles import MANAGE_ROLES
 
@@ -334,10 +340,10 @@ def _validate_time_setting(db, item, d):
     if key in SETTINGS:
         _, low, high = SETTINGS[key]
         if type(value) is not int or not low <= value <= high:
-            raise ValueError(f'{key} must be a whole number from {low} to {high}')
+            raise ValueError(f'{SETTING_LABELS.get(key, key)} must be a whole number from {low} to {high}.')
     elif key == 'work_week_off':
         if not isinstance(value, list) or any(type(x) is not int or not 0 <= x <= 6 for x in value) or len(set(value)) != len(value) or len(value) > 3:
-            raise ValueError('work_week_off is up to three different weekday numbers, 0 (Monday) to 6 (Sunday)')
+            raise ValueError('Choose up to three different weekly days off.')
     else:
         raise ValueError('Unknown time setting')
 

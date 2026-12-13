@@ -184,7 +184,8 @@ def timer_stop(user: User = Depends(permit('admin', 'manager', 'architect', 'sit
     try:
         draft = _manual_draft(db, user, 'time_log', data)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        # The timer keeps running, so say how to get out: a timer left on overnight can never be saved as it is.
+        raise HTTPException(400, f'{str(e).rstrip(".")}. Discard the timer under My time, then add the time by hand.')
     t = _running(db, user)
     t.stopped_at = dt.datetime.now(dt.timezone.utc)
     db.commit()
