@@ -26,6 +26,7 @@
     "POST /api/books/bank-access": "The screen for this comes in plan step 25.",
     "POST /api/books/reports/schedules": "The saved-report buttons come in plan step 25.",
     "POST /api/books/reports/saved": "The saved-report buttons come in plan step 25.",
-    "POST /api/books/reports/saved/{report_id}/remove": "The saved-report buttons come in plan step 25."
+    "POST /api/books/reports/saved/{report_id}/remove": "The saved-report buttons come in plan step 25.",
+    "POST /api/books/reports/gstr2b-reconcile": "The GSTR-2B upload screen comes in plan step 25."
   }
 }

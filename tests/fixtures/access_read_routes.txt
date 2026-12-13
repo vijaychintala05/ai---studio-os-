@@ -286,3 +286,4 @@
 /api/books/reports/run
 /api/books/reports/run.pdf
 /api/books/reports/saved
+/api/books/reports/tds-receivable

@@ -4,6 +4,8 @@
   "GET /api/books/bank-dashboard/{bank_id}": "The bank dashboard screen comes in plan step 25.",
   "GET /api/books/reports/run.pdf": "The saved, scheduled and PDF buttons come in plan step 25.",
   "POST /api/books/reports/schedules": "The saved, scheduled and PDF buttons come in plan step 25.",
+  "GET /api/books/reports/tds-receivable": "The TDS receivable report screen comes in plan step 25.",
+  "POST /api/books/reports/gstr2b-reconcile": "The GSTR-2B upload screen comes in plan step 25.",
   "POST /api/books/bank-periods/reconcile": "The screen for this comes in plan step 25.",
   "POST /api/books/bank-periods/undo": "The screen for this comes in plan step 25.",
   "POST /api/books/deposits": "The screen for this comes in plan step 25.",

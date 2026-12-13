@@ -1448,6 +1448,36 @@ def report_run_pdf(entity_id: int, kind: str = 'pnl', preset: str | None = None,
     return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{kind}.pdf"'})
 
 
+class Gstr2bIn(BaseModel):
+    entity_id: int
+    file_text: str = Field(min_length=2, max_length=5_000_000)
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+@router.post('/reports/gstr2b-reconcile')
+def gstr2b_reconcile(v: Gstr2bIn, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Compare an uploaded GSTR-2B file with the recorded supplier bills. Nothing is saved."""
+    from .gst_recon import parse_2b, reconcile_2b
+    _report_dates(v.date_from, v.date_to)
+    try:
+        return reconcile_2b(db, v.entity_id, parse_2b(v.file_text), date_from=v.date_from, date_to=v.date_to)
+    except ValueError as exc:
+        raise HTTPException(404 if 'Company not found' in str(exc) else 422, str(exc))
+
+
+@router.get('/reports/tds-receivable')
+def report_tds_receivable(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+                          user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Tax your clients deducted from their payments, by client."""
+    from .gst_recon import tds_receivable
+    _report_dates(date_from, date_to)
+    try:
+        return tds_receivable(db, entity_id, date_from=date_from, date_to=date_to)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
 class SavedReportIn(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     kind: str = Field(max_length=40)

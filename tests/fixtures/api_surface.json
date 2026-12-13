@@ -249,6 +249,8 @@
   "POST /api/books/tax/settings",
   "GET /api/books/reports/run",
   "GET /api/books/reports/run.pdf",
+  "POST /api/books/reports/gstr2b-reconcile",
+  "GET /api/books/reports/tds-receivable",
   "GET /api/books/reports/saved",
   "POST /api/books/reports/saved",
   "POST /api/books/reports/saved/{report_id}/remove",
@@ -601,7 +603,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 535,
+ "route_count": 537,
  "routes": [
   {
    "dependencies": [],
@@ -1913,6 +1915,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'accounts')]"
    ],
+   "handler": "gstr2b_reconcile",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/reports/gstr2b-reconcile",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
    "handler": "report_gstr3b",
    "methods": [
     "GET"
@@ -2061,6 +2076,19 @@
     "POST"
    ],
    "path": "/api/books/reports/schedules",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts')]"
+   ],
+   "handler": "report_tds_receivable",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/reports/tds-receivable",
    "status_code": null
   },
   {
