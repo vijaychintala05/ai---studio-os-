@@ -162,7 +162,7 @@ function bfSuggestionHtml(line, s) {
     : `Differs by ${esc(bfRs(s.diff_paise))}. Only exact amounts can be matched; correct the entry first.`;
   return `<li><label class="bf-choice">` +
     `<input type="checkbox" data-bf="pick" data-line="${Number(line.id)}" data-journal="${Number(s.journal_id)}"${picked ? ' checked' : ''}${exact ? '' : ' disabled'}> ` +
-    `Book entry #${Number(s.journal_id)} · ${esc(bfDay(s.posted_date) || '')} · ${esc(s.memo || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
+    `${esc(s.memo || 'Book entry')} <span class="muted">#${Number(s.journal_id)}</span> · ${esc(bfDay(s.posted_date) || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
     `${pill(exact ? 'Exact' : 'Close', exact ? 'good' : 'warn')} <span class="muted">${why}</span></label></li>`;
 }
 
@@ -253,10 +253,10 @@ function bfMatchedHtml() {
   if (!m) return '<div class="loading">Loading…</div>';
   const undone = new Set((state.bf.feed?.reconciliations || []).filter(r => r.unreconciled).map(r => r.id));
   if (!m.matches.length) return '<p class="muted">Nothing is matched for this bank yet.</p>';
-  const rows = m.matches.map(r => `<tr><td>${esc(r.statement_reference)}</td><td class="num">${bfAmountHtml(r.signed_amount_paise)}</td>` +
-    `<td>Book entry #${Number(r.journal_id)}</td><td>${undone.has(r.id) ? pill('Un-matched', 'warn')
+  const rows = m.matches.map(r => `<tr><td>${esc(bfDay(r.booking_date || ''))}</td><td>${esc(r.statement_reference)}</td><td class="num">${bfAmountHtml(r.signed_amount_paise)}</td>` +
+    `<td>${esc(r.what || 'Book entry')} <span class="muted">#${Number(r.journal_id)}</span></td><td>${r.unmatched || undone.has(r.id) ? pill('Un-matched', 'warn')
       : `<button type="button" class="btn btn-secondary btn-sm" data-bf="unmatch" data-id="${Number(r.id)}">Un-match</button>`}</td></tr>`).join('');
-  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Statement line</th><th class="num">Amount</th><th>Matched to</th><th>Actions</th></tr></thead>` +
+  return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Statement line</th><th class="num">Amount</th><th>Matched to</th><th>Actions</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (m.has_more ? `<p class="muted">Showing the first ${m.matches.length} of ${Number(m.total)}.</p>` : '');
 }
 
@@ -265,7 +265,7 @@ function bfStatementHtml() {
   if (!s) return '<div class="loading">Loading…</div>';
   if (!s.lines.length) return '<p class="muted">No statement lines yet. Use “Import statement (CSV)”.</p>';
   const rows = s.lines.map(l => `<tr><td>${esc(bfDay(l.booking_date))}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
-    `<td>${l.matched_journal_id ? 'Book entry #' + Number(l.matched_journal_id) : pill('To match', 'warn')}</td></tr>`).join('');
+    `<td>${l.matched_journal_id ? pill('Matched', 'good') : pill('To match', 'warn')}</td></tr>`).join('');
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th class="num">Amount</th><th>Match</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (s.has_more ? `<p class="muted">Showing the first ${s.lines.length} of ${Number(s.total)}.</p>` : '');
 }
@@ -298,7 +298,7 @@ function bfBrsHtml() {
     .filter(([, list]) => Array.isArray(list) && list.length)
     .map(([label, list, sub]) => `<details class="section-gap"><summary>${esc(label)} (${list.length})</summary><p class="muted">${esc(sub)}</p>` +
       `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th class="num">Amount</th></tr></thead><tbody>` +
-      list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `Book entry #${Number(x.journal_id)}` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
+      list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `${esc(x.what || 'Book entry')} <span class="muted">#${Number(x.journal_id)}</span>` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
         `<td class="num">${money(x.amount_paise)}</td></tr>`).join('') + '</tbody></table></div></details>').join('');
   return `<div class="money-summary-bar"><label class="g-field"><span>As of</span><input type="date" id="bfBrsAsOf" class="form-input" value="${esc(state.bf.brsAsOf || '')}" aria-label="Reconcile as of this date"></label>` +
     `<span class="muted">${r.as_of ? `Showing ${esc(r.as_of)}` : 'Showing today'}</span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
@@ -339,7 +339,7 @@ async function bfDraftMatches() {
   const matches = Object.entries(state.bf.picked).map(([line, journal]) => ({statement_line_id: Number(line), journal_id: Number(journal)}));
   if (!matches.length) return;
   const r = await api(`/api/finance-ledger/banks/${Number(state.bf.bankId)}/reconciliation-draft`, {method: 'POST', body: JSON.stringify({matches})});
-  notify(`Drafted ${r.to_review} match${r.to_review === 1 ? '' : 'es'} as change request #${r.ticket_id}. Nothing is matched until it is approved.`);
+  notify(`${r.to_review} match${r.to_review === 1 ? '' : 'es'} sent for approval. Nothing is matched until it is approved. Find it in Inbox → Waiting.`);
   bfReview(r.ticket_id, 'Matches drafted');
   refresh();
   state.bf.picked = {};
@@ -355,8 +355,8 @@ async function bfDraftImport() {
   const r = await api(`/api/books/bank-feed/${Number(bank)}/import-csv`, {method: 'POST',
     body: JSON.stringify({csv_text: csv.text, columns, evidence_document_id: evidence, request_key: bfKey()})});
   try { localStorage.setItem(bfMappingKey(bank), JSON.stringify(columns)); } catch (error) { /* storage is optional */ }
-  notify(`Drafted ${r.imported_count} new line${r.imported_count === 1 ? '' : 's'} as change request #${r.ticket_id}` +
-    (r.skipped_count ? `; ${r.skipped_count} already brought in were skipped` : '') + '. Nothing is added until it is approved.');
+  notify(`${r.imported_count} new line${r.imported_count === 1 ? '' : 's'} sent for approval` +
+    (r.skipped_count ? `; ${r.skipped_count} already brought in were skipped` : '') + '. Nothing is added until it is approved. Find it in Inbox → Waiting.');
   bfReview(r.ticket_id, 'Statement drafted');
   refresh();
   Object.assign(state.bf, {importOpen: false, csv: null});
@@ -371,7 +371,7 @@ async function bfDraftRule(form) {
   if (projectId) body.suggested_project_id = projectId;
   if (body.match_text.length < 2 || !body.suggested_account_id) { notify('Give the words to look for and the account to suggest.', true); return; }
   const r = await api('/api/books/bank-rules', {method: 'POST', body: JSON.stringify(body)});
-  notify(`Rule drafted as change request #${r.ticket_id}. It starts suggesting once approved.`);
+  notify('Rule sent for approval. It starts suggesting once approved. Find it in Inbox → Waiting.');
   state.bf.ruleFor = null;
   bfReview(r.ticket_id, 'Rule drafted');
   refresh();
@@ -383,7 +383,7 @@ async function bfStopRule(id, text) {
   if (reason === null || reason === undefined) return;
   const r = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_bank_rule',
     data: {rule_id: Number(id), reason: String(reason).trim()}, evidence: 'Switch off a bank matching rule from the bank feed'})});
-  notify(`Switch-off drafted as change request #${r.ticket_id}. The rule keeps suggesting until it is approved.`);
+  notify('Switch-off sent for approval. The rule keeps suggesting until it is approved. Find it in Inbox → Waiting.');
   bfReview(r.ticket_id, 'Rule switch-off drafted');
 }
 
@@ -393,7 +393,7 @@ async function bfUnmatch(id) {
   if (String(reason).trim().length < 5) { notify('Give a reason of at least 5 characters.', true); return; }
   const r = await api('/api/books/bank-unreconcile', {method: 'POST',
     body: JSON.stringify({reconciliation_id: Number(id), reason: String(reason).trim(), request_key: bfKey()})});
-  notify(`Un-match drafted as change request #${r.ticket_id}. The match stays until it is approved.`);
+  notify('Un-match sent for approval. The match stays until it is approved. Find it in Inbox → Waiting.');
   bfReview(r.ticket_id, 'Un-match drafted');
   refresh();
 }

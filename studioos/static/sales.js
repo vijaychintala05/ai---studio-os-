@@ -447,12 +447,12 @@ function salesForm(book) {
   if (['quote', 'revise', 'invoice'].includes(type)) {
     const invoice = type === 'invoice';
     const linked = invoice && Boolean(quote);
-    const defaultDue = invoice ? (salesAddDays(today, 30) || today) : (quote?.valid_until || salesAddDays(today, 30) || today);
-    const termsSelect = invoice ? salesSelect('payment_terms_days', 'Payment terms',
-      [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']]
-        .map(([d, l]) => salesOption(d, l, 30)).join(''), false) : '';
     const chosenClientId = quote?.client_id ?? cloneQuote?.client_id ?? copy?.client_id ?? book.clientId;
     const chosenClient = options.clients.find(c => Number(c.id) === Number(chosenClientId));
+    const clientTerms = salesClientTerms(chosenClient);
+    const defaultDue = invoice ? (salesAddDays(today, clientTerms) || today) : (quote?.valid_until || salesAddDays(today, 30) || today);
+    const termsSelect = invoice ? salesSelect('payment_terms_days', 'Payment terms',
+      salesTermsChoices(clientTerms).map(([d, l]) => salesOption(d, l, clientTerms)).join(''), false) : '';
     const copyStateMatch = String(copy?.place_of_supply || '').match(/\((\d{2})\)/);
     const initialSiteState = (copyStateMatch && SALES_STATES[copyStateMatch[1]] ? copyStateMatch[1] : null)
       || (chosenClient?.state_code && SALES_STATES[chosenClient.state_code] ? chosenClient.state_code : null)
@@ -738,6 +738,30 @@ function syncSalesProject(form, book) {
   salesSyncClientHint(form, book);
 }
 
+// A client's own payment terms (from the client's record), or Net 30 when none are set.
+function salesClientTerms(client) {
+  const days = Number(client?.payment_terms_days);
+  return Number.isInteger(days) && days >= 0 && days <= 365 ? days : 30;
+}
+function salesTermsChoices(extra) {
+  const list = [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']];
+  if (!list.some(([d]) => d === extra)) list.push([extra, `Net ${extra}`]);
+  return list.sort((a, b) => a[0] - b[0]);
+}
+// Choosing a client on an invoice puts that client's payment terms in, and moves the due date to match.
+function salesApplyClientTerms(form, book) {
+  const terms = form.elements.payment_terms_days;
+  const c = (book.options?.clients || []).find(row => Number(row.id) === Number(form.elements.client_id?.value));
+  if (!terms || !c) return;
+  const days = salesClientTerms(c);
+  if (![...terms.options].some(o => Number(o.value) === days)) {
+    terms.innerHTML = salesTermsChoices(days).map(([d, l]) => salesOption(d, l, days)).join('');
+  }
+  terms.value = String(days);
+  const invDate = form.elements.date, due = form.elements.until;
+  const computed = invDate?.value ? salesAddDays(invDate.value, days) : '';
+  if (due && computed) due.value = computed;
+}
 function salesSyncClientHint(form, book, autoSetState = false) {
   const clientEl = form.elements.client_id;
   if (!clientEl) return;
@@ -1207,6 +1231,7 @@ document.addEventListener('change', async event => {
     salesPreview(form, book);
   } else if (field.name === 'client_id' && form?.dataset.salesForm === 'invoice') {
     salesSyncClientHint(form, book, true);
+    salesApplyClientTerms(form, book);
     await salesLoadBillable(form, book);
     salesPreview(form, book);
   } else if (field.name === 'client_id' && (form?.dataset.salesForm === 'quote' || form?.dataset.salesForm === 'revise')) {

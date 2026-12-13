@@ -106,7 +106,7 @@ replies['/api/finance-ledger/banks/51/reconciliation-draft'] = {ticket_id: 77, t
     got = json.loads(out)
     assert got['sent'][1] == 'POST' and got['sent'][2] == {'matches': [{'statement_line_id': 11, 'journal_id': 31}]}
     assert got['picked'] == {} and got['refreshed']        # the new request shows in Change requests at once
-    assert 'change request #77' in got['note'][1] and 'Nothing is matched until it is approved' in got['note'][1]
+    assert 'Find it in Inbox → Waiting.' in got['note'][1] and 'Nothing is matched until it is approved' in got['note'][1]
 
 
 @needs_node
@@ -160,7 +160,7 @@ replies['/api/books/bank-feed/51/import-csv'] = {ticket_id: 79, imported_count: 
     body = got['sent'][2]
     assert body['evidence_document_id'] == 6 and 'FICTIONAL-UTR-003' in body['csv_text'] and body['request_key']
     assert body['columns'] == {'date': 'date', 'reference': 'reference', 'amount': 'amount'}
-    assert 'change request #79' in got['note'][1] and '1 already brought in were skipped' in got['note'][1]
+    assert 'sent for approval' in got['note'][1] and '1 already brought in were skipped' in got['note'][1]
 
 
 @needs_node

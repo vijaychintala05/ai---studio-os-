@@ -798,15 +798,21 @@ def bank_reconciliations(bank_id:int,limit:int=Query(default=500,ge=1,le=500),of
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     bank=db.get(RegisteredBank,bank_id)
     if not bank:raise HTTPException(404,'Bank not found')
-    rows=db.execute(select(FinanceBankReconciliation,FinanceBankStatementLine)
+    from .bank_feed import entry_kind_label
+    from .db import FinanceBankUnreconcile
+    rows=db.execute(select(FinanceBankReconciliation,FinanceBankStatementLine,GLJournal.source_event)
         .join(FinanceBankStatementLine,FinanceBankStatementLine.id==FinanceBankReconciliation.statement_line_id)
+        .outerjoin(GLJournal,GLJournal.id==FinanceBankReconciliation.journal_id)
         .where(FinanceBankStatementLine.bank_id==bank_id).order_by(FinanceBankReconciliation.id).limit(limit).offset(offset)).all()
+    undone=set(db.scalars(select(FinanceBankUnreconcile.reconciliation_id)
+        .where(FinanceBankUnreconcile.reconciliation_id.in_([m.id for m,_,_ in rows]))).all()) if rows else set()
     total=db.scalar(select(func.count()).select_from(FinanceBankReconciliation)
         .join(FinanceBankStatementLine,FinanceBankStatementLine.id==FinanceBankReconciliation.statement_line_id)
         .where(FinanceBankStatementLine.bank_id==bank_id))or 0
     return {'bank_id':bank_id,'total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'matches':[{'id':m.id,'statement_line_id':r.id,'journal_id':m.journal_id,
         'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,
-        'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id} for m,r in rows],
+        'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id,'booking_date':r.booking_date,
+        'what':entry_kind_label(ev),'unmatched':m.id in undone} for m,r,ev in rows],
         'note':'Admin-approved evidence match, no GL posting and no bank-transfer action'}
 
 
