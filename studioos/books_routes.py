@@ -943,7 +943,11 @@ def party_statement_pdf(party_id: int, date_from: str | None = None, date_to: st
 
 
 class BankCsvImportIn(BaseModel):
-    csv_text: str = Field(min_length=5, max_length=200_000)
+    csv_text: str = Field(default='', max_length=5_000_000)
+    format: str = Field(default='csv', max_length=10)
+    file_b64: str | None = Field(default=None, max_length=7_000_000)
+    sheet: int = Field(default=1, ge=1, le=20)
+    preview: bool = False
     evidence_document_id: int | None = Field(default=None, gt=0)
     inspect_only: bool = False
     columns: dict[str, str] | None = Field(default=None, max_length=6)
@@ -982,19 +986,35 @@ def get_bank_feed(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db
 def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-5: Parse a bank statement CSV and create one multi-item draft ticket for approval."""
     from .bank_feed import inspect_bank_csv, parse_bank_csv
+    from . import bank_formats as bfmt
     from .db import FinanceBankStatementLine
     from .tickets import add_proposal, validate_item
     bank = db.get(RegisteredBank, bank_id)
     if not bank:
         raise HTTPException(404, 'Bank account not found.')
     try:
+        payload = bfmt.decode_upload(v.format, v.csv_text, v.file_b64)
+        csv_text = v.csv_text
+        if v.format == 'xlsx':
+            csv_text = bfmt.xlsx_to_csv(payload if isinstance(payload, bytes) else b'', v.sheet)
         if v.inspect_only:
-            return inspect_bank_csv(v.csv_text)
-        if not v.evidence_document_id:
+            if v.format in ('csv', 'xlsx'):
+                return inspect_bank_csv(csv_text)
+            return {'rows': len(bfmt.parse_other(v.format, payload)), 'headers': [], 'suggested_columns': {}}
+        if not v.preview and not v.evidence_document_id:
             raise ValueError('Choose the proof document for this bank statement.')
-        parsed = parse_bank_csv(v.csv_text, v.columns)
+        parsed = parse_bank_csv(csv_text, v.columns) if v.format in ('csv', 'xlsx') else bfmt.parse_other(v.format, payload)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+    if v.preview:
+        known = {r.statement_reference for r in db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id))}
+        seen = {(r.booking_date, r.signed_amount_paise) for r in db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank_id))}
+        out = []
+        for row in parsed:
+            status = 'already imported' if row['statement_reference'] in known else \
+                'possible duplicate' if (row['booking_date'], row['signed_amount_paise']) in seen else 'new'
+            out.append({**row, 'status': status})
+        return {'rows': out[:500], 'total': len(out), 'counts': {k: sum(1 for r in out if r['status'] == k) for k in ('new', 'already imported', 'possible duplicate')}}
     existing_refs = set(db.scalars(select(FinanceBankStatementLine.statement_reference).where(
         FinanceBankStatementLine.bank_id == bank_id)).all())
     # Lines from an earlier import that still wait for approval count as imported too. Otherwise both drafts held them
