@@ -3,7 +3,7 @@
    fixed assets and the GSTR-2B check. Shown under the Reports screen. Every change opens an approval ticket;
    nothing here writes a number by itself. Loaded after reports.js. */
 
-state.bm = {cat: null, people: null, feed: null, setAside: null, pending: null, exp: null, expList: null, tool: null, kinds: null, result: null, saved: null, bankId: null, banks: null, dash: null, tags: null, assets: null, gstr: null};
+state.bm = {found: null, impPrev: null, impCsv: null, inbox: null, cat: null, people: null, feed: null, setAside: null, pending: null, exp: null, expList: null, tool: null, kinds: null, result: null, saved: null, bankId: null, banks: null, dash: null, tags: null, assets: null, gstr: null};
 const BM_KINDS = [
   ['day_book', 'Day book'], ['journal_report', 'Journal report'], ['general_ledger', 'Detailed general ledger'], ['account_type_summary', 'Account type summary'],
   ['business_ratios', 'Business performance ratios'], ['expenses_by_category', 'Expenses by category'], ['expenses_by_employee', 'Expenses by employee'],
@@ -181,6 +181,16 @@ function bmExpensePanel() {
     `<form id="bmBulkForm" class="section-gap"><h3>Add several expenses</h3><div class="g-form">${shared}</div>` +
     '<label class="g-field"><span>One expense per line: date (YYYY-MM-DD), amount in ₹, note</span><textarea name="rows" class="form-input" rows="6" required></textarea></label>' +
     '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>' +
+    '<form id="bmFindForm" class="section-gap"><h3>Find expenses</h3><div class="g-form">' +
+    `<label class="g-field"><span>Entered by</span><select name="by" class="form-input"><option value="">Anyone</option>${(state.bm.people || []).map(p => `<option value="${Number(p.id)}">${bmEsc(p.name)}</option>`).join('')}</select></label>` +
+    '<label class="g-field"><span>Billing</span><select name="billing" class="form-input"><option value="">Any</option><option value="unbilled">Billable, not yet invoiced</option><option value="invoiced">Invoiced to the client</option><option value="non_billable">Not billable</option></select></label>' +
+    '<label class="g-field"><span>From</span><input type="date" name="from" class="form-input"></label><label class="g-field"><span>To</span><input type="date" name="to" class="form-input"></label>' +
+    '<label class="g-field"><span>Words in the note</span><input name="q" class="form-input" maxlength="80"></label></div><div class="money-form-actions"><button type="submit" class="btn btn-secondary">Find</button></div>' +
+    (state.bm.found ? bmTables({expenses: state.bm.found.map(x => ({date: x.date, supplier: x.vendor, note: x.note, entered_by: x.submitted_by, billing: x.billing || 'not billable', amount_paise: x.amount_paise}))}) : '') + '</form>' +
+    `<form id="bmImportForm" class="section-gap"><h3>Import from a file</h3><p class="muted">A CSV with the columns date (YYYY-MM-DD), amount (₹) and note. It uses the paying account, expense account and supplier chosen above, and takes up to 50 rows.</p>` +
+    `<div class="g-form">${shared}<label class="g-field"><span>CSV file</span><input type="file" id="bmImportFile" class="form-input" accept=".csv,text/csv"></label></div>` +
+    (state.bm.impPrev ? `<p>${Number(state.bm.impPrev.rows.length)} expenses, ${bmEsc(bmRs(state.bm.impPrev.total_paise))} in all.</p>${bmTables({rows: state.bm.impPrev.rows})}<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div>` : '') + '</form>' +
+    ((state.bm.inbox || []).length ? '<h3>Receipts waiting in the inbox</h3><p class="muted">Expenses with no receipt, and inbox items that show the same amount. Open the inbox to attach one.</p>' + bmTables({matches: state.bm.inbox.map(m => ({date: m.date, amount_paise: m.amount_paise, note: m.note, may_be: m.candidates.map(c => c.filename + ' (' + c.source + ')').join('; ')}))}) : '') +
     `<h3>Copy an earlier expense</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Supplier</th><th scope="col">Note</th><th scope="col">Amount</th><th></th></tr></thead><tbody>${recent || '<tr><td colspan="5">No expenses yet.</td></tr>'}</tbody></table></div>`);
 }
 
@@ -236,6 +246,8 @@ async function bmLoad(tool) {
     const f = await api(`/api/finance-ledger/entry-form/${ent}`);
     b.exp = (f.recipes || []).find(r => r.key === 'expense') || {};
     b.expList = (await api(`/api/books/expenses?entity_id=${ent}`)).expenses;
+    b.found = null; b.impPrev = null; b.impCsv = null;
+    b.inbox = (await api(`/api/books/expenses/inbox-matches?entity_id=${ent}`)).matches;
   }
   if (tool === 'reports') { try { b.saved = (await api('/api/books/reports/saved')).reports; } catch (e) { b.saved = []; } }
   if (tool === 'bank') {
@@ -301,6 +313,16 @@ document.addEventListener('change', async e => {
       state.bm.pending = id ? await api(`/api/books/deposits/pending?bank_id=${id}`) : null;
       render(); return;
     }
+    if (e.target.id === 'bmImportFile') {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 1000000) { notify('The file is larger than 1 MB.', true); return; }
+      const text = await file.text(), form = document.getElementById('bmImportForm');
+      const c = {paid_through_id: Number(form.paid.value), expense_account_id: Number(form.account.value), vendor_id: Number(form.vendor.value)};
+      if (!c.paid_through_id || !c.expense_account_id || !c.vendor_id) { notify('Choose the paying account, expense account and supplier first.', true); e.target.value = ''; return; }
+      state.bm.impPrev = await api('/api/books/expenses/import', {method: 'POST', body: JSON.stringify({entity_id: bmEntity(), ...c, csv_text: text, preview: true, batch_key: 'preview-' + Date.now()})});
+      state.bm.impCsv = text; render(); return;
+    }
     if (e.target.id === 'bmGstrFile') {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -312,7 +334,7 @@ document.addEventListener('change', async e => {
 });
 
 document.addEventListener('submit', async e => {
-  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm');
+  const f = e.target.closest('#bmReportForm, #bmSaveForm, #bmPeriodForm, #bmTagForm, #bmAssetForm, #bmDepForm, #bmLinesForm, #bmBackForm, #bmDepositForm, #bmAccessForm, #bmScheduleForm, #bmCatForm, #bmSplitForm, #bmBulkForm, #bmFindForm, #bmImportForm');
   if (!f) return;
   e.preventDefault();
   const b = state.bm, ent = bmEntity();
@@ -362,6 +384,21 @@ document.addEventListener('submit', async e => {
       notify('Scheduled. They will get a notice with a sign-in link.'); return;
     }
     const expCommon = () => ({date: f.date ? f.date.value : undefined, paid_through_id: Number(f.paid.value), expense_account_id: Number(f.account.value), vendor_id: Number(f.vendor.value)});
+    if (f.id === 'bmFindForm') {
+      const p = new URLSearchParams({entity_id: String(ent)});
+      if (f.by.value) p.set('submitted_by', f.by.value);
+      if (f.billing.value) p.set('billing', f.billing.value);
+      if (f.from.value) p.set('date_from', f.from.value);
+      if (f.to.value) p.set('date_to', f.to.value);
+      if (f.q.value.trim()) p.set('q', f.q.value.trim());
+      b.found = (await api('/api/books/expenses?' + p.toString())).expenses; render(); return;
+    }
+    if (f.id === 'bmImportForm') {
+      if (!b.impCsv) { notify('Choose a CSV file first.', true); return; }
+      const c = expCommon();
+      bmTicket(await api('/api/books/expenses/import', {method: 'POST', body: JSON.stringify({entity_id: ent, paid_through_id: c.paid_through_id, expense_account_id: c.expense_account_id, vendor_id: c.vendor_id, csv_text: b.impCsv, batch_key: key('import')})}), 'Approve it to record the expenses.');
+      b.impPrev = null; b.impCsv = null; return;
+    }
     if (f.id === 'bmSplitForm') {
       const total = bmPaise(f.total.value), shares = [];
       for (let i = 0; i < 4; i++) {

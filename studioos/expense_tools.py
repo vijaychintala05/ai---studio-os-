@@ -76,3 +76,65 @@ def bulk_payloads(expenses: list[dict], batch_key: str) -> list[dict]:
             raise ValueError(f'Row {i + 1}: leave out the request reference; it is made from the batch reference.')
         out.append({**d, 'request_key': _key(batch_key, i)})
     return out
+
+
+def parse_csv(text: str) -> list[dict]:
+    """Rows of {date, amount_paise, note} from a CSV with the columns date, amount and (optionally) note. Amounts are in rupees."""
+    import csv
+    import io
+    from datetime import date as _date
+    from decimal import Decimal, InvalidOperation
+    text = (text or '').strip()
+    if not text or len(text) > 1_000_000:
+        raise ValueError('Paste or upload a CSV of up to 1 MB.')
+    reader = csv.DictReader(io.StringIO(text))
+    heads = {(h or '').strip().lower() for h in (reader.fieldnames or [])}
+    if not {'date', 'amount'} <= heads:
+        raise ValueError('The CSV needs the columns date and amount (and optionally note).')
+    out = []
+    for n, r in enumerate(reader, start=2):
+        r = {(k or '').strip().lower(): (v or '').strip() for k, v in r.items()}
+        if not any(r.values()):
+            continue
+        try:
+            d = _date.fromisoformat(r.get('date', ''))
+            amt = Decimal(r.get('amount', '').replace(',', '').replace('₹', ''))
+        except (ValueError, InvalidOperation):
+            raise ValueError(f'Line {n}: the date must be YYYY-MM-DD and the amount a number.')
+        if amt <= 0 or amt * 100 != (amt * 100).to_integral_value():
+            raise ValueError(f'Line {n}: the amount must be above zero with at most two decimals.')
+        out.append({'date': d.isoformat(), 'amount_paise': int(amt * 100), 'note': r.get('note', '')[:400]})
+        if len(out) > MAX_BULK:
+            raise ValueError(f'Import up to {MAX_BULK} expenses at a time.')
+    if not out:
+        raise ValueError('The CSV has no expense rows.')
+    return out
+
+
+def inbox_matches(db: Session, entity_id: int, allowed_projects=None, limit: int = 40) -> list[dict]:
+    """Expenses with no receipt, each with inbox items (emailed, messaged or uploaded) whose text shows the same amount.
+    Only suggestions: nothing is attached until a person does it."""
+    from .db import IntakeItem
+    rows = list(db.scalars(select(FinanceExpense).where(FinanceExpense.entity_id == entity_id, FinanceExpense.receipt_id.is_(None))
+                           .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(200)))
+    if allowed_projects is not None:
+        rows = [e for e in rows if e.project_id in allowed_projects]
+    items = list(db.scalars(select(IntakeItem).where(IntakeItem.status.in_(('new', 'read', 'ticketed')), IntakeItem.text != '')
+                            .order_by(IntakeItem.id.desc()).limit(500)))
+
+    def forms(p):
+        whole, minor = divmod(p, 100)
+        out = {f'{whole}.{minor:02d}', f'{whole:,}.{minor:02d}'}
+        if not minor:
+            out |= {str(whole), f'{whole:,}'}
+        return out
+    out = []
+    for e in rows:
+        want = forms(e.amount_paise)
+        hits = [{'intake_id': i.id, 'filename': i.filename, 'source': i.source, 'sender': i.sender, 'received': i.created_at.date().isoformat()}
+                for i in items if any(re.search(r'(?<![\d.,])' + re.escape(w) + r'(?![\d])', i.text) for w in want)][:3]
+        if hits:
+            out.append({'expense_id': e.id, 'date': e.date, 'amount_paise': e.amount_paise, 'note': e.note, 'candidates': hits})
+        if len(out) >= limit:
+            break
+    return out

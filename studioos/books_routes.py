@@ -876,7 +876,9 @@ EXPENSES_LIST_LIMIT = 200
 
 
 @router.get('/expenses')
-def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+def expenses_list(entity_id: int | None = None, submitted_by: int | None = None, billing: str | None = None, date_from: str | None = None,
+                  date_to: str | None = None, q: str | None = Query(default=None, max_length=80),
+                  user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
     from .db import FinanceExpense, FinanceExpenseCategory
     from .expense_billing import status_of
@@ -885,8 +887,19 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
     allowed = visible_project_ids(db, user)
     query = (select(FinanceExpense).where(~_reversed(FinanceExpense.journal_id))
              .order_by(FinanceExpense.date.desc(), FinanceExpense.id.desc()).limit(EXPENSES_LIST_LIMIT + 1))
+    if billing is not None and billing not in ('unbilled', 'invoiced', 'non_billable'):
+        raise HTTPException(422, 'Billing must be unbilled, invoiced or non_billable.')
+    _report_dates(date_from, date_to)
     if entity_id is not None:
         query = query.where(FinanceExpense.entity_id == entity_id)
+    if submitted_by is not None:
+        query = query.where(FinanceExpense.submitted_by_id == submitted_by)
+    if date_from:
+        query = query.where(FinanceExpense.date >= date_from)
+    if date_to:
+        query = query.where(FinanceExpense.date <= date_to)
+    if q and q.strip():
+        query = query.where(FinanceExpense.note.ilike('%' + q.strip().replace('%', '').replace('_', '') + '%'))
     if allowed is not None:
         query = query.where(FinanceExpense.project_id.in_(allowed))
     rows = list(db.scalars(query))
@@ -900,8 +913,12 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
     project_ids = {r.project_id for r in rows if r.project_id}
     projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
     out = []
+    people = {u.id: (u.display_name or u.username) for u in db.scalars(select(User).where(User.id.in_({r.submitted_by_id for r in rows})))} if rows else {}
+    want = billing   # the filter the caller asked for; `billing` below is each expense's own status
     for r in rows:
         billing = status_of(db, r)
+        if want is not None and want != (billing or 'non_billable'):
+            continue
         blocked = ''
         if db.scalar(active_payment(r.id)) is not None:
             blocked = 'Undo the staff payback first.'
@@ -916,6 +933,7 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
                     'paid_through': paid_name, 'staff_claim': paid_kind in ('payable', 'liability'),
                     'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
                     'reference_number': r.reference_number or '', 'billing': billing,
+                    'submitted_by_id': r.submitted_by_id, 'submitted_by': people.get(r.submitted_by_id, ''),
                     'can_reverse': not blocked, 'blocked_reason': blocked})
     return {'expenses': out, 'truncated': truncated}
 
@@ -1505,6 +1523,16 @@ class ExpenseCloneIn(BaseModel):
     request_key: str = Field(min_length=12, max_length=100)
 
 
+class ExpenseImportIn(BaseModel):
+    entity_id: int
+    paid_through_id: int
+    expense_account_id: int
+    vendor_id: int
+    csv_text: str = Field(min_length=10, max_length=1_000_000)
+    preview: bool = False
+    batch_key: str = Field(min_length=8, max_length=80)
+
+
 class ExpenseBulkIn(BaseModel):
     expenses: list[dict] = Field(min_length=1, max_length=50)
     batch_key: str = Field(min_length=8, max_length=80)
@@ -1520,6 +1548,29 @@ def split_expense_draft(v: ExpenseSplitIn, user: User = Depends(permit(*FINANCE_
         raise HTTPException(422, str(exc))
     t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expense split across projects in Books')
     return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+@router.post('/expenses/import')
+def import_expenses_draft(v: ExpenseImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """A CSV of date, amount and note for up to 50 expenses with one supplier, account and paying account. preview=true drafts nothing."""
+    from .expense_tools import bulk_payloads, parse_csv
+    try:
+        rows = parse_csv(v.csv_text)
+        if v.preview:
+            return {'rows': rows, 'total_paise': sum(r['amount_paise'] for r in rows)}
+        base = {'paid_through_id': v.paid_through_id, 'expense_account_id': v.expense_account_id, 'vendor_id': v.vendor_id}
+        payloads = bulk_payloads([{**base, 'date': r['date'], 'amount_paise': r['amount_paise'], 'note': r['note']} for r in rows], v.batch_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    t = _multi_item_ticket(db, user, 'finance_expense', payloads, 'Expenses imported from a file in Books')
+    return {'ticket_id': t.id, 'expense_count': len(payloads), 'status': t.status}
+
+
+@router.get('/expenses/inbox-matches')
+def expense_inbox_matches(entity_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Expenses with no receipt, with inbox items whose text shows the same amount. Suggestions only."""
+    from .expense_tools import inbox_matches
+    return {'matches': inbox_matches(db, entity_id, visible_project_ids(db, user))}
 
 
 @router.post('/expenses/{expense_id}/clone')

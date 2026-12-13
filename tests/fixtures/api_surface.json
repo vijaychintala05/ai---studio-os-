@@ -253,6 +253,8 @@
   "GET /api/books/reports/run",
   "GET /api/books/reports/run.pdf",
   "POST /api/books/expenses/split",
+  "POST /api/books/expenses/import",
+  "GET /api/books/expenses/inbox-matches",
   "POST /api/books/expenses/{expense_id}/clone",
   "POST /api/books/expenses/bulk",
   "GET /api/books/tags",
@@ -615,7 +617,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 549,
+ "route_count": 551,
  "routes": [
   {
    "dependencies": [],
@@ -1621,6 +1623,32 @@
     "POST"
    ],
    "path": "/api/books/expenses/bulk",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "import_expenses_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/expenses/import",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "expense_inbox_matches",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/expenses/inbox-matches",
    "status_code": null
   },
   {
