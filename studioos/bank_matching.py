@@ -107,6 +107,16 @@ def _clean_adjustments(db: Session, bank: RegisteredBank, raw) -> list[dict]:
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
+    clean = _validate(db, typ, d, actor)
+    bank_id = clean.get('bank_id') if isinstance(clean, dict) else None
+    if actor is not None and type(bank_id) is int:
+        from .bank_periods import visible_bank_ids
+        if bank_id not in visible_bank_ids(db, actor):
+            raise ValueError('Choose a registered bank.')
+    return clean
+
+
+def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ in PERIOD_TYPES:
         from . import bank_periods
         return bank_periods.validate(db, typ, d, actor)

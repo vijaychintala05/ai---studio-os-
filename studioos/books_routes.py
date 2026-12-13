@@ -979,6 +979,8 @@ class BankUnreconcileIn(BaseModel):
 def get_bank_feed(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-5: Uncategorised bank statement lines, match suggestions, and suggest-only rules."""
     from .bank_feed import bank_feed_for_bank
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     try:
         return bank_feed_for_bank(db, bank_id)
     except ValueError as exc:
@@ -988,6 +990,8 @@ def get_bank_feed(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db
 @router.post('/bank-feed/{bank_id}/import-csv')
 def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-5: Parse a bank statement CSV and create one multi-item draft ticket for approval."""
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     from .bank_feed import inspect_bank_csv, parse_bank_csv
     from . import bank_formats as bfmt
     from .db import FinanceBankStatementLine
@@ -1186,6 +1190,8 @@ def categorise_bank_line_draft(v: BankCategoriseIn, user: User = Depends(permit(
 def approve_suggested_bank_lines(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """One ticket with a categorise-and-match item for every unmatched line an approved rule recognised (at most 100).
     Nothing is approved here: a person approves the ticket, and each item is checked again when they do."""
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     from .bank_feed import bank_feed_for_bank
     try:
         feed = bank_feed_for_bank(db, bank_id)
@@ -2078,6 +2084,8 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
 def bank_brs(bank_id: int, as_of: str | None = None,
              user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """Formal Bank Reconciliation Statement (Book Balance vs Statement Balance)."""
+    from .bank_periods import require_bank_visible
+    require_bank_visible(db, user, bank_id)
     from .bank_feed import bank_reconciliation_statement
     if as_of:
         # Dates are compared as text below, so a badly written one (2026-4-1) would quietly give a wrong statement.
@@ -2127,6 +2135,7 @@ class OpenAccountIn(BaseModel):
     description: str = Field(default='', max_length=300)
     is_group: bool = False
     masked_identifier: str | None = Field(default=None, max_length=40)
+    kind: str | None = Field(default=None, max_length=10)   # 'card' opens a bank-feed account that is a credit card (a liability)
     request_key: str | None = Field(default=None, max_length=120)
 
 
@@ -2154,7 +2163,7 @@ def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*CHART_EDIT
             payload = {
                 'entity_id': v.entity_id, 'name': v.name,
                 'masked_identifier': v.masked_identifier or '',
-                'code': v.code, 'parent_id': v.parent_id, 'description': v.description,
+                'code': v.code, 'parent_id': v.parent_id, 'description': v.description, 'kind': v.kind,
             }
             payload = {k: val for k, val in payload.items() if val is not None}
             return _manual_draft(db, user, 'finance_open_bank_account', payload,

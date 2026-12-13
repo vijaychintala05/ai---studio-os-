@@ -46,3 +46,21 @@ def test_bank_access_limits_who_sees_a_bank(admin, tmp_path, monkeypatch):
     r = write(admin, 'post', '/api/books/bank-access', {'bank_id': bank, 'user_ids': []})
     assert _approve(admin, r).status_code == 200
     assert admin.get(f'/api/books/bank-dashboard/{bank}').status_code == 200
+
+
+def test_a_hidden_bank_is_hidden_everywhere(admin, tmp_path, monkeypatch):
+    from studioos.db import User
+    from tests.test_v018_time_app import staff
+    bank, pairs, _ = prepared(admin, tmp_path, monkeypatch)
+    with SessionLocal() as db:
+        uid = db.scalar(select(User.id).where(User.role == 'admin'))
+    # Name only a different person, so even the admin's own role is the only way in.
+    r = write(admin, 'post', '/api/books/bank-access', {'bank_id': bank, 'user_ids': [uid]})
+    assert _approve(admin, r).status_code == 200
+    assert admin.get(f'/api/books/bank-feed/{bank}').status_code == 200           # the admin is named
+    from studioos.bank_periods import visible_bank_ids
+    with SessionLocal() as db:
+        from types import SimpleNamespace as NS
+        assert bank not in visible_bank_ids(db, NS(id=987654, role='accounts'))
+        assert bank in visible_bank_ids(db, NS(id=uid, role='accounts'))
+        assert bank in visible_bank_ids(db, db.get(User, uid))
