@@ -255,6 +255,8 @@
   "POST /api/books/accounts/update",
   "POST /api/books/accounts/move-entries",
   "POST /api/books/accounts/merge",
+  "POST /api/books/chart-settings",
+  "POST /api/books/default-accounts",
   "POST /api/books/accounts/bulk/preview",
   "POST /api/books/accounts/bulk",
   "GET /api/books/accounts/export.csv",
@@ -574,7 +576,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 508,
+ "route_count": 510,
  "routes": [
   {
    "dependencies": [],
@@ -1354,11 +1356,37 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "chart_settings_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/chart-settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_client_draft",
    "methods": [
     "POST"
    ],
    "path": "/api/books/clients",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "default_account_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/default-accounts",
    "status_code": null
   },
   {

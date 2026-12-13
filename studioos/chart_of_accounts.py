@@ -25,7 +25,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLine, GLPostingRecipe,
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
-                 ApprovalTicketItem, Party, Project, add_audit)
+                 ApprovalTicketItem, Party, Project, add_audit, FinanceChartSettings, FinanceDefaultAccount)
 from . import finance_text as T
 from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, name_key, next_profile, latest_profile, purpose_is_locked
 
@@ -40,16 +40,18 @@ KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'a
 
 ZOHO_ACCOUNT_TYPES = ACCOUNT_TYPES   # the one list lives in chart_rules.py
 
-CHART_TYPES = ('finance_move_entries', 'finance_merge_accounts', 'finance_account_alias', 'finance_install_chart', 'finance_open_account',
+CHART_TYPES = ('finance_chart_settings', 'finance_default_account', 'finance_move_entries', 'finance_merge_accounts', 'finance_account_alias', 'finance_install_chart', 'finance_open_account',
                   'finance_open_bank_account', 'finance_update_account',
                   'finance_text_entry', 'finance_reverse_text_entry', 'finance_opening_balances')
 CHART_FIELDS = {
+    'finance_chart_settings': {'entity_id', 'auto_codes', 'require_code', 'code_series', 'why'},
+    'finance_default_account': {'entity_id', 'purpose', 'account_id', 'why'},
     'finance_move_entries': {'entity_id', 'from_account_id', 'to_account_id', 'line_ids', 'date_rule', 'reason', 'idempotency_key'},
     'finance_merge_accounts': {'entity_id', 'from_account_id', 'into_account_id', 'date_rule', 'reason', 'idempotency_key'},
     'finance_account_alias': {'entity_id','account_id','alias','why'},
     'finance_install_chart': {'entity_id', 'standard'},
     'finance_opening_balances': {'entity_id','as_of','balances'},
-    'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'description', 'is_group', 'aliases', 'why'},
+    'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'display_code', 'description', 'is_group', 'aliases', 'why'},
     'finance_open_bank_account': {'entity_id', 'name', 'code', 'masked_identifier', 'parent_id', 'description'},
     'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why',
                                'name', 'display_code', 'aliases_add', 'aliases_remove'},
@@ -614,6 +616,16 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('Account code must be 2 to 30 letters, digits, hyphens or underscores')
             if any(r['code'].casefold() == code.strip().casefold() for r in rows.values()):
                 raise ValueError(f'Account code "{code.strip()}" is already used in this company')
+        from .chart_codes import code_ok, current_settings, taken_codes
+        dcode = d.get('display_code')
+        if dcode:
+            if not code_ok(dcode):
+                raise ValueError('A code is 1 to 30 letters, digits, dots, dashes or underscores')
+            if dcode.strip().casefold() in taken_codes(rows):
+                raise ValueError(f'The code "{dcode.strip()}" is already used in this company')
+        cfg = current_settings(db, d['entity_id'])
+        if cfg['require_code'] and not (dcode or code) and not (cfg['auto_codes'] and cfg['code_series'].get(str(d.get('account_type') or '').strip().lower())):
+            raise ValueError('This company asks for a code on every new account. Give one, or set up a code series for this type.')
         is_group = bool(d.get('is_group', False))
         acc_type = str(d.get('account_type') or '').strip().lower()
         if acc_type and acc_type not in ZOHO_ACCOUNT_TYPES:
@@ -767,6 +779,29 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             if blocked:
                 raise ValueError(f'"{row["name"]}" cannot be made inactive yet: {blockers_text(blocked)}.')
         return
+    if typ == 'finance_chart_settings':
+        from .chart_codes import validate_settings
+        _entity(db, d.get('entity_id'))
+        validate_settings(d)
+        return
+    if typ == 'finance_default_account':
+        from .chart_rules import DEFAULT_GL_KINDS
+        if not {'entity_id', 'purpose', 'account_id'} <= set(d):
+            raise ValueError('Name the company, the purpose and the account')
+        _entity(db, d['entity_id'])
+        purpose = d['purpose']
+        if purpose not in DEFAULT_GL_KINDS:
+            raise ValueError('That purpose is not chosen here yet. Choose from: ' + ', '.join(ACCOUNT_PURPOSES[p][0] for p in DEFAULT_GL_KINDS))
+        rows = chart_rows(db, d['entity_id'])
+        row = rows.get(d['account_id']) if type(d.get('account_id')) is int else None
+        if row is None:
+            raise ValueError('Choose an account of this company')
+        label, natures, types, _ = ACCOUNT_PURPOSES[purpose]
+        if row['is_group'] or not row['active'] or row['kind'] != DEFAULT_GL_KINDS[purpose]:
+            raise ValueError(f'"{row["name"]}" cannot be used for {label}: choose an active {DEFAULT_GL_KINDS[purpose]} account')
+        if row['nature'] not in natures:
+            raise ValueError(f'"{row["name"]}" is a {row["nature"]} account; {label} needs a {" or ".join(natures)} account')
+        return
     if typ in ('finance_move_entries', 'finance_merge_accounts'):
         merging = typ == 'finance_merge_accounts'
         need = {'entity_id', 'from_account_id', 'into_account_id' if merging else 'to_account_id', 'reason'} | (set() if merging else {'line_ids'})
@@ -912,6 +947,21 @@ def apply(db: Session, item, actor: str) -> dict:
             validate_source(db,item)
         from .finance_review import require_current_confirmation
         require_current_confirmation(db,item)
+    if typ == 'finance_chart_settings':
+        from .chart_codes import validate_settings
+        clean = validate_settings(d)
+        row = FinanceChartSettings(entity_id=d['entity_id'], ticket_id=item.ticket_id, **clean)
+        db.add(row)
+        db.flush()
+        add_audit(db, 'finance_chart_settings', 'finance_chart_settings', row.id, f'Ticket #{item.ticket_id}: account code rules changed', actor=actor)
+        return {'type': 'finance_chart_settings', 'id': row.id, 'item_id': item.id, 'journal_id': None}
+    if typ == 'finance_default_account':
+        row = FinanceDefaultAccount(entity_id=d['entity_id'], purpose=d['purpose'], account_id=d['account_id'], ticket_id=item.ticket_id)
+        db.add(row)
+        db.flush()
+        add_audit(db, 'finance_default_account', 'finance_default_account', row.id,
+                  f'Ticket #{item.ticket_id}: default account for {d["purpose"]} set to #{d["account_id"]} (future entries only)', actor=actor)
+        return {'type': 'finance_default_account', 'id': row.id, 'item_id': item.id, 'journal_id': None}
     if typ in ('finance_move_entries', 'finance_merge_accounts'):
         from .chart_moves import apply_move, apply_merge
         return apply_merge(db, item, actor) if typ == 'finance_merge_accounts' else apply_move(db, item, actor)
@@ -958,10 +1008,16 @@ def apply(db: Session, item, actor: str) -> dict:
         party = db.scalar(select(Party).where(Party.deleted_at.is_(None), func.lower(Party.name) == name.casefold(),
                                               Party.kind == ('vendor' if gl_kind == 'creditor' else 'client'))) \
             if gl_kind in ('creditor', 'debtor') else None
+        from .chart_codes import current_settings as _cfg, next_code
+        display_code = (d.get('display_code') or '').strip() or None
+        if display_code is None:
+            cfg = _cfg(db, d['entity_id'])
+            if cfg['auto_codes'] and not is_group:
+                display_code = next_code(chart_rows(db, d['entity_id']), cfg['code_series'].get(acc_type))
         db.add(GLAccountProfile(account_id=account.id, parent_id=parent['id'] if parent else None, is_group=is_group,
                                 nature=nature, account_type=acc_type, description=str(d.get('description') or '').strip()[:300],
                                 is_active=True, child_kind=child_kind, aliases=list(d.get('aliases') or []),
-                                party_id=party.id if party else None, ticket_id=item.ticket_id))
+                                party_id=party.id if party else None, display_code=display_code, ticket_id=item.ticket_id))
         db.flush()
         db.info.setdefault('finance_created', {})[item.id] = account.id
         where = f' under "{parent["name"]}"' if parent else ''
@@ -1127,6 +1183,22 @@ def _nature(std: dict, code: str) -> str:
 
 # ------------------------------------------------------------------ reading back
 
+def _settings_for_report(db: Session, entity_id: int) -> dict:
+    from .chart_codes import current_settings
+    return current_settings(db, entity_id)
+
+
+def _defaults_for_report(db: Session, entity_id: int) -> list[dict]:
+    from .chart_rules import DEFAULT_GL_KINDS, default_account
+    rows = chart_rows(db, entity_id)
+    out = []
+    for purpose in DEFAULT_GL_KINDS:
+        aid = default_account(db, entity_id, purpose)
+        out.append({'purpose': purpose, 'label': ACCOUNT_PURPOSES[purpose][0], 'account_id': aid, 'account_name': rows[aid]['name'] if aid in rows else '',
+                    'applies_to': 'entries made from now on'})
+    return out
+
+
 def chart_report(db: Session, entity_id: int) -> dict:
     """Every account in its group with posted totals rolled up, plus income, expenses
     and profit. Derived from posted GL lines only: the ledger is the one source of truth."""
@@ -1169,6 +1241,7 @@ def chart_report(db: Session, entity_id: int) -> dict:
             'accounts': sorted(out, key=lambda x: (x['code'])), 'total_debit_paise': total_d, 'total_credit_paise': total_c,
             'balanced': total_d == total_c, 'income_paise': income, 'expense_paise': expense, 'profit_paise': income - expense,
             'assets_paise': by_nature.get('asset', 0), 'liabilities_paise': -by_nature.get('liability', 0), 'equity_paise': -by_nature.get('equity', 0),
+            'settings': _settings_for_report(db, entity_id), 'defaults': _defaults_for_report(db, entity_id),
             'basis': 'Posted GL journals (reversals included, so a reversed entry nets to zero). Not statutory accounts; '
                      'opening balances, depreciation, closing stock and year-end adjustments are not covered.'}
 

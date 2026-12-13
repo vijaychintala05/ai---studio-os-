@@ -1642,6 +1642,7 @@ class OpenAccountIn(BaseModel):
     account_type: str = Field(default='', max_length=32)
     parent_id: int | None = None
     code: str | None = Field(default=None, max_length=30)
+    display_code: str | None = Field(default=None, max_length=30)
     description: str = Field(default='', max_length=300)
     is_group: bool = False
     masked_identifier: str | None = Field(default=None, max_length=40)
@@ -1679,7 +1680,7 @@ def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*CHART_EDIT
                                  evidence=f'Open bank account {v.name}', request_key=v.request_key)
         payload = {
             'entity_id': v.entity_id, 'name': v.name, 'account_type': v.account_type,
-            'parent_id': v.parent_id, 'code': v.code, 'description': v.description, 'is_group': v.is_group,
+            'parent_id': v.parent_id, 'code': v.code, 'display_code': v.display_code, 'description': v.description, 'is_group': v.is_group,
         }
         payload = {k: val for k, val in payload.items() if val is not None}
         return _manual_draft(db, user, 'finance_open_account', payload,
@@ -1781,6 +1782,41 @@ def _multi_item_ticket(db, user, kind, payloads, note):
     return ticket
 
 
+class ChartSettingsIn(BaseModel):
+    entity_id: int
+    auto_codes: bool = False
+    require_code: bool = False
+    code_series: dict[str, dict[str, int | str]] = Field(default_factory=dict)
+    why: str = Field(default='', max_length=400)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class DefaultAccountIn(BaseModel):
+    entity_id: int
+    purpose: str = Field(max_length=60)
+    account_id: int
+    why: str = Field(default='', max_length=400)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/chart-settings')
+def chart_settings_draft(v: ChartSettingsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_chart_settings', v.model_dump(exclude={'request_key'}), evidence='Account code rules', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/default-accounts')
+def default_account_draft(v: DefaultAccountIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_default_account', v.model_dump(exclude={'request_key'}), evidence='Default account', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
 @router.post('/accounts/bulk/preview')
 def bulk_accounts_preview(v: BulkAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
     from .chart_bulk import bulk_preview
@@ -1799,7 +1835,7 @@ def bulk_accounts_draft(v: BulkAccountsIn, user: User = Depends(permit(*CHART_ED
         if preview['cannot_change']:
             first = next(r for r in preview['accounts'] if not r['ok'])
             raise ValueError(f'{preview["cannot_change"]} of {len(v.account_ids)} accounts cannot be changed. For example "{first["name"]}": {first["reason"]}')
-        payloads = bulk_payloads(v.entity_id, v.account_ids, v.action, v.value)
+        payloads = bulk_payloads(v.entity_id, v.account_ids, v.action, v.value, db)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     ticket = _multi_item_ticket(db, user, 'finance_update_account', payloads, f'Bulk change of {len(payloads)} accounts: {v.action}')

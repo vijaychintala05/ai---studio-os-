@@ -22,7 +22,7 @@ from .csv_safe import spreadsheet_cell
 MAX_BULK = 200
 MAX_IMPORT_ROWS = 500
 MAX_IMPORT_BYTES = 1_000_000
-BULK_ACTIONS = ('inactive', 'active', 'parent', 'type', 'display_code')
+BULK_ACTIONS = ('inactive', 'active', 'parent', 'type', 'set_codes')
 EXPORT_VIEWS = ('all', 'current')
 EXPORT_COLUMNS = ['System code', 'Code', 'Name', 'Type', 'Nature', 'Parent code', 'Description', 'Other names', 'Active', 'Locked', 'Balance']
 IMPORT_FIELDS = {'name': 'Name', 'type': 'Type', 'parent': 'Parent', 'code': 'Code', 'description': 'Description', 'other_names': 'Other names'}
@@ -30,7 +30,15 @@ IMPORT_FIELDS = {'name': 'Name', 'type': 'Type', 'parent': 'Parent', 'code': 'Co
 
 # ------------------------------------------------------------------ bulk
 
-def bulk_payloads(entity_id: int, account_ids: list, action: str, value=None) -> list[dict]:
+def bulk_payloads(entity_id: int, account_ids: list, action: str, value=None, db: Session | None = None) -> list[dict]:
+    if action == 'set_codes':
+        from .chart_codes import set_codes_payloads
+        out = set_codes_payloads(db, entity_id, value or 'missing', account_ids or None)
+        if not out:
+            raise ValueError('No account needs a code')
+        if len(out) > MAX_BULK:
+            raise ValueError(f'That is {len(out)} accounts; set codes for at most {MAX_BULK} at a time')
+        return out
     if action not in BULK_ACTIONS:
         raise ValueError('Choose what to change: ' + ', '.join(BULK_ACTIONS))
     if not isinstance(account_ids, list) or not account_ids or len(set(account_ids)) != len(account_ids) or any(type(i) is not int for i in account_ids):
@@ -48,8 +56,6 @@ def bulk_payloads(entity_id: int, account_ids: list, action: str, value=None) ->
             p['parent_id'] = value
         elif action == 'type':
             p['account_type'] = value
-        elif action == 'display_code':
-            raise ValueError('Codes are set one account at a time, or with "Set codes" from the code settings')
         out.append(p)
     return out
 
@@ -57,7 +63,7 @@ def bulk_payloads(entity_id: int, account_ids: list, action: str, value=None) ->
 def bulk_preview(db: Session, entity_id: int, account_ids: list, action: str, value=None, actor=None) -> dict:
     rows = chart_rows(db, entity_id)
     results = []
-    for p in bulk_payloads(entity_id, account_ids, action, value):
+    for p in bulk_payloads(entity_id, account_ids, action, value, db):
         row = rows.get(p['account_id'])
         try:
             validate(db, 'finance_update_account', p, None, actor=actor)

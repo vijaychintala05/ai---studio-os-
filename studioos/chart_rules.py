@@ -139,9 +139,29 @@ def next_profile(prev: GLAccountProfile | None, *, account_id: int, ticket_id: i
     return GLAccountProfile(account_id=account_id, ticket_id=ticket_id, **base)
 
 
+# The purposes a posting path really reads today, and the ledger kind that path needs. Other purposes are not offered as a
+# default until a posting path reads them, so a default can never be set that nothing obeys.
+DEFAULT_GL_KINDS = {'accounts_payable': 'payable', 'supplier_advances': 'advance', 'inventory': 'inventory', 'grni': 'grni'}
+
+
+def _legacy_default(db: Session, entity_id: int, purpose: str) -> int | None:
+    """The account the company's approved policy already names (the first version of every default)."""
+    from .db import AccountingPolicy, FinanceAdvancePolicy, FinanceInventoryPolicy
+    if purpose == 'accounts_payable':
+        return db.scalar(select(AccountingPolicy.payable_account_id).where(AccountingPolicy.entity_id == entity_id))
+    if purpose == 'supplier_advances':
+        return db.scalar(select(FinanceAdvancePolicy.advances_gl_account_id).where(FinanceAdvancePolicy.entity_id == entity_id))
+    if purpose == 'inventory':
+        return db.scalar(select(FinanceInventoryPolicy.inventory_account_id).where(FinanceInventoryPolicy.entity_id == entity_id))
+    if purpose == 'grni':
+        return db.scalar(select(FinanceInventoryPolicy.grni_account_id).where(FinanceInventoryPolicy.entity_id == entity_id))
+    return None
+
+
 def default_account(db: Session, entity_id: int, purpose: str) -> int | None:
-    """The account a company uses for ``purpose``: the newest approved default, else the account that holds that purpose
-    as its system key. Applies to postings made from now on only (plan 5.L)."""
+    """The account a company uses for ``purpose``. The newest approved default wins; else the account the company's approved
+    policy already names; else the account that holds the purpose as its system key. A change applies to postings made
+    after it was approved only (plan 5.L): nothing already posted is touched."""
     from .db import FinanceDefaultAccount
     if purpose not in ACCOUNT_PURPOSES:
         raise ValueError(f'Unknown purpose: {purpose}')
@@ -149,6 +169,9 @@ def default_account(db: Session, entity_id: int, purpose: str) -> int | None:
                     .order_by(FinanceDefaultAccount.id.desc()).limit(1))
     if row is not None:
         return row.account_id
+    legacy = _legacy_default(db, entity_id, purpose)
+    if legacy is not None:
+        return legacy
     newest = (select(func.max(GLAccountProfile.id)).where(GLAccountProfile.account_id == GLAccount.id).correlate(GLAccount).scalar_subquery())
     return db.scalar(select(GLAccount.id).join(GLAccountProfile, GLAccountProfile.id == newest)
                      .where(GLAccount.entity_id == entity_id, GLAccountProfile.system_key == purpose).order_by(GLAccount.id).limit(1))

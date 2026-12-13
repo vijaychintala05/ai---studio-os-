@@ -1992,6 +1992,7 @@ class FinanceChartSettings(Base):
     entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
     auto_codes: Mapped[bool] = mapped_column(Boolean, default=True)
     require_code: Mapped[bool] = mapped_column(Boolean, default=False)
+    code_series: Mapped[dict] = mapped_column(JSON_TYPE, default=dict)   # account type -> {prefix, start, width}
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 

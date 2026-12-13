@@ -13,7 +13,7 @@ import hashlib
 from pathlib import Path
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session
-from .chart_rules import account_is_postable
+from .chart_rules import account_is_postable, default_account
 from .db import (AccountingEntity, GLAccount, AccountingPolicy, RegisteredBank,
     FinancePettyCashAccount, FinanceExpense, FinanceStaffReimbursement, User,
     FinancePurchaseOrder, FinanceSupplierBill, FinanceSupplierCashPayment, FinanceSupplierPayment, GLJournal,
@@ -220,7 +220,7 @@ def _policy(db,entity_id):
     policy=db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id==entity_id))
     if not entity or entity.base_currency!='INR' or not policy:raise ValueError('An approved INR accounting policy is required')
     debit=db.get(GLAccount,policy.expense_account_id)
-    payable=db.get(GLAccount,policy.payable_account_id)
+    payable=db.get(GLAccount,default_account(db,entity_id,'accounts_payable') or policy.payable_account_id)
     for account,kind in ((debit,'expense'),(payable,'payable')):
         if not account or not account_is_postable(db, account) or account.entity_id!=entity_id or account.kind!=kind:
             raise ValueError('Inactive, unmapped or wrong-type account')
@@ -319,7 +319,7 @@ def supplier_payment_warnings(db, data, *, advance=False):
 
 def _advance_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceAdvancePolicy).where(FinanceAdvancePolicy.entity_id==entity_id))
-    account=db.get(GLAccount,policy.advances_gl_account_id) if policy else None
+    account=db.get(GLAccount,default_account(db,entity_id,'supplier_advances') or policy.advances_gl_account_id) if policy else None
     if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account_is_postable(db, account):
         raise ValueError('An Admin-approved active supplier advances GL mapping is required')
     return policy,account
@@ -437,8 +437,8 @@ def _bank_reference_used(db:Session,bank_id:int,reference:str,idem:str|None):
 def _inventory_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
     if not policy:raise ValueError('Admin-approved inventory/GRNI policy is required')
-    inv=db.get(GLAccount,policy.inventory_account_id)
-    grni=db.get(GLAccount,policy.grni_account_id)
+    inv=db.get(GLAccount,default_account(db,entity_id,'inventory') or policy.inventory_account_id)
+    grni=db.get(GLAccount,default_account(db,entity_id,'grni') or policy.grni_account_id)
     for account,kind in ((inv,'inventory'),(grni,'grni')):
         if not account or account.entity_id!=entity_id or account.kind!=kind or not account_is_postable(db, account):
             raise ValueError('Inactive or invalid approved inventory/GRNI account')

@@ -19,6 +19,8 @@
   "POST /api/books/accounts/move-entries": "The Move entries and Merge screens come in plan step 11; remove this line then.",
   "POST /api/books/accounts/merge": "The Move entries and Merge screens come in plan step 11; remove this line then.",
   "POST /api/books/accounts/bulk": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then.",
-  "POST /api/books/accounts/bulk/preview": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then."
+  "POST /api/books/accounts/bulk/preview": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then.",
+  "POST /api/books/chart-settings": "The Code settings and Default accounts screens come in plan step 11; remove this line then.",
+  "POST /api/books/default-accounts": "The Code settings and Default accounts screens come in plan step 11; remove this line then."
  }
 }

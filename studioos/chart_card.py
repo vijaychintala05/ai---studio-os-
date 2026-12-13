@@ -469,6 +469,30 @@ def fill(db: Session, item: dict) -> None:
         ]
         _problems(db, item)
         return
+    if typ == 'finance_default_account':
+        rows = coa.chart_rows(db, after.get('entity_id')) if type(after.get('entity_id')) is int else {}
+        acc = rows.get(after.get('account_id'))
+        from .chart_rules import ACCOUNT_PURPOSES
+        label = ACCOUNT_PURPOSES.get(after.get('purpose'), (after.get('purpose') or '?',))[0]
+        item['title'] = 'Default account'
+        item['line'] = f'Use "{acc["name"] if acc else "?"}" for {label}'
+        item['fields'] = [
+            {'key': 'purpose', 'label': 'Used for', 'display': label, 'raw': after.get('purpose'), 'marker': 'sourced', 'locked': True},
+            {'key': 'account_id', 'label': 'Account', 'display': acc['name'] if acc else '—', 'raw': after.get('account_id'), 'marker': 'sourced', 'locked': True}]
+        item['notes'] = ['This applies to entries made from now on. Entries already posted are not changed.']
+        _problems(db, item)
+        return
+    if typ == 'finance_chart_settings':
+        item['title'] = 'Account code rules'
+        series = after.get('code_series') or {}
+        item['line'] = 'Account code rules · ' + ('code required' if after.get('require_code') else 'code optional') + \
+            (f' · numbered series for {len(series)} types' if after.get('auto_codes') else '')
+        item['fields'] = [
+            {'key': 'require_code', 'label': 'A code is required', 'display': 'Yes' if after.get('require_code') else 'No', 'raw': after.get('require_code'), 'marker': 'sourced', 'locked': True},
+            {'key': 'auto_codes', 'label': 'Number new accounts', 'display': 'Yes' if after.get('auto_codes') else 'No', 'raw': after.get('auto_codes'), 'marker': 'sourced', 'locked': True}]
+        item['notes'] = [f'{k}: starts at {v.get("prefix", "")}{str(v["start"]).zfill(v["width"])}' for k, v in series.items()][:12]
+        _problems(db, item)
+        return
     if typ in ('finance_move_entries', 'finance_merge_accounts'):
         rows = coa.chart_rows(db, after.get('entity_id')) if type(after.get('entity_id')) is int else {}
         src = rows.get(after.get('from_account_id'))
