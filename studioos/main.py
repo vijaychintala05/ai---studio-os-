@@ -2128,13 +2128,17 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     extraction path: the same person, the same session, and only while their project access is unchanged."""
     from . import agent_chat
     from .agent_loop import AgentError
-    from .providers import _metered_live_request, _post_json, friendly_ai_error, resolve_credentials
+    from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
     key, model, _ = resolve_credentials(provider)
     if not key:
         return None
 
     def post(url, headers, body):
-        return _metered_live_request(provider, model, body, lambda: _post_json(url, headers, body))
+        def call():
+            response = _post_json(url, headers, body)
+            return response, _provider_usage(provider, response)
+
+        return _metered_live_request(provider, model, body, call)
 
     history = None
     if memory_scope is not None:

@@ -144,9 +144,16 @@ def test_describe_data_gives_the_agent_tables_and_the_vocabulary(world):  # noqa
     from studioos.privacy_mask import Masker
     ws = _workspace('admin')
     try:
-        result = json.loads(agent_tools.executor(ws, Masker([]))('describe_data', {}))['untrusted_records']
-        assert {t['table'] for t in result['tables']} >= {'tasks', 'projects'}
+        run = agent_tools.executor(ws, Masker([]))
+        names = json.loads(run('describe_data', {}))['untrusted_records']
+        assert set(names['table_names']) >= {'tasks', 'projects'}
+        result = json.loads(run('describe_data', {'tables': ['tasks', 'projects']}))['untrusted_records']
+        assert {t['table'] for t in result['tables']} == {'tasks', 'projects'}
         assert result['vocabulary']['file_categories']
+        unknown = json.loads(run('describe_data', {'tables': ['tasks', 'no_such_table']}))['untrusted_records']
+        assert unknown['not_available'] == ['no_such_table']
+        too_many = json.loads(run('describe_data', {'tables': ['a', 'b', 'c', 'd', 'e']}))
+        assert 'error' in too_many
     finally:
         ws.close()
 

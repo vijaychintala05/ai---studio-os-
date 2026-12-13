@@ -421,6 +421,10 @@ The draft tools also need `STUDIOOS_CHAT_CARDS=true`; without it the agent can a
 The agent first receives only a short list of the forms that person may use (`open_form`); a form's fields are sent
 once the agent opens it for the message. Sending every form's fields with every question made an Admin's first request
 about 29,500 bytes against the default 30,000-byte limit, so a lookup round was refused; it is now about 8,000.
+In the same way `describe_data` first returns only the table names; the agent then asks for up to four tables' columns.
+Every provider reply passes its token usage to the cost meter (`providers._metered_live_request`); a reply without
+usage is refused, so the agent chat needs a provider that reports usage. `tests/test_agent_chat_metering.py` runs the
+chat through the real meter with a scripted provider.
 Besides the form drafts, the agent can draft a project note (saved as a site report), a comment on a task, or a new
 task, so a fact that fits no form is still kept for approval. Each is offered only to roles that may propose it
 (`roles.INTENT_RULES`). The agent also receives the conversation's last few turns (`context_manager`, same person,

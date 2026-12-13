@@ -73,7 +73,7 @@ def scripted(monkeypatch):
     monkeypatch.setenv('STUDIOOS_AGENT_CHAT', 'true')
     monkeypatch.setattr(providers, 'resolve_credentials', lambda provider, db=None: ('fictional-key', 'claude-haiku-5-5', ''))
     monkeypatch.setattr(providers, '_post_json', fake_post)
-    monkeypatch.setattr(providers, '_metered_live_request', lambda name, model, body, call: call())
+    monkeypatch.setattr(providers, '_metered_live_request', lambda name, model, body, call: call()[0])
     return replies, bodies
 
 
