@@ -504,7 +504,10 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
     """Options for the New supplier bill form: companies, vendors, expense/asset/inventory accounts, POs, projects, and recent files."""
     from .direct_bills import ALLOWED_BILL_LINE_KINDS, po_billed_paise
     allowed = visible_project_ids(db, user)
-    companies = [{'id': e.id, 'name': e.name} for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
+    from .expense_lines import company_state
+    # state_code lets the form pick CGST + SGST or IGST from the supplier's GSTIN, as the server checks.
+    companies = [{'id': e.id, 'name': e.name, 'state_code': company_state(db, e.id)}
+                 for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     vendors = [{'id': p.id, 'name': p.name, 'gstin': p.gstin, 'pan': p.pan,
                 'gst_treatment': p.gst_treatment, 'state_code': p.state_code,
                 'payment_terms_days': p.payment_terms_days, 'default_tds_section': p.default_tds_section}
@@ -782,7 +785,11 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
     companies = [{'id': e.id, 'name': e.name,
                   'opening_allowed': installed(db, e.id) is not None and live_opening_journal(db, e.id) is None}
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
-    accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
+    from .transfers_journals import control_account_ids
+    # Accounts Payable and Receivable are kept by bills and invoices: the journal form offers them only for opening balances.
+    controls = {cid for e in companies for cid in control_account_ids(db, e['id'])}
+    accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind,
+                 **({'control': True} if a.id in controls else {})}
                 for a in db.scalars(select(GLAccount).where(
                     postable_clause()
                 ).order_by(GLAccount.code))]

@@ -99,5 +99,7 @@ class LeaveRequest(Base):
     to_date: Mapped[str] = mapped_column(String(10))
     reason: Mapped[str] = mapped_column(Text, default='')
     status: Mapped[str] = mapped_column(String(30), default='pending')
+    leave_type: Mapped[str | None] = mapped_column(String(40), nullable=True)   # v91: the People leave policy's type
+    half_day: Mapped[str | None] = mapped_column(String(10), nullable=True)     # v92: 'first' or 'second' half of a one-day leave
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey('users.id'), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

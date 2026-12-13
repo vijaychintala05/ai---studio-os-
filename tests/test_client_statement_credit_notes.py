@@ -14,8 +14,9 @@ def _credit_note(admin, entity, cid, pid, number, taxable, tax, invoice_id=None,
             'income_account_id': _acc_by_code(entity, 'TURNKEY_REVENUE').id,
             'tax_account_id': _acc_by_code(entity, 'OUTPUT_CGST').id,
             'taxable_paise': taxable, 'tax_paise': tax, 'reason': 'Fictional goodwill credit'}
-    if invoice_id is not None:
+    if invoice_id is not None:   # against an invoice the GST comes off the accounts the invoice charged
         data['invoice_id'] = invoice_id
+        del data['tax_account_id']
     return save(admin, propose(admin, 'sales_credit_note', data))
 
 

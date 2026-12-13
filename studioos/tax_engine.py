@@ -145,6 +145,15 @@ def compute_tds(section: str, taxable_paise: int, *, tds_deductor_active: bool =
     }
 
 
+def _party_pan(party) -> str:
+    """A supplier's PAN as typed, or read from characters 3 to 12 of their GSTIN when only that was entered."""
+    if party is None:
+        return ''
+    pan = (getattr(party, 'pan', '') or '').strip().upper()
+    gstin = (getattr(party, 'gstin', '') or '').strip().upper()
+    return pan or (gstin[2:12] if len(gstin) == 15 else '')
+
+
 def preview_tax_calculation(payload: dict) -> dict:
     """Unified deterministic preview for GST + PoS + §170 rounding + ITC + RCM + TDS."""
     pos = resolve_place_of_supply(
@@ -283,6 +292,17 @@ def check_gst_account(acc, side: str, label: str):
     return acc
 
 
+# GSTR-1 table 5 (B2C Large): an inter-state invoice to an unregistered buyer worth more than ₹1 lakh is reported
+# invoice by invoice; every other B2C invoice goes into the B2C Small summary (table 7).
+B2CL_LIMIT_PAISE = 1_00_000_00
+
+
+def gstr1_section(gstin: str, supply_type: str | None, total_paise: int) -> str:
+    if gstin:
+        return 'B2B'
+    return 'B2CL' if supply_type == 'inter' and int(total_paise or 0) > B2CL_LIMIT_PAISE else 'B2CS'
+
+
 def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, date_to: str | None = None) -> dict:
     """GSTR-1 outward supplies summary: B2B, B2C, and Credit Notes from posted sales records."""
     from .db import FinanceReversal, Party, SalesCreditNote, SalesInvoice, SalesInvoiceLine
@@ -291,6 +311,7 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
     parties = {p.id: p for p in db.scalars(select(Party)).all()}
     b2b, b2c, credit_notes = [], [], []
+    notes_without_hsn = 0
     hsn: dict[tuple[str, int], dict] = {}   # GSTR-1 table 12: HSN / SAC summary of outward supplies
     tot_taxable = tot_cgst = tot_sgst = tot_igst = 0
 
@@ -305,6 +326,7 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
             'place_of_supply': inv.place_of_supply, 'supply_type': inv.supply_type,
             'taxable_paise': inv.subtotal_paise, 'cgst_paise': inv.cgst_paise,
             'sgst_paise': inv.sgst_paise, 'igst_paise': inv.igst_paise, 'total_paise': inv.total_paise,
+            'section': gstr1_section(gstin, inv.supply_type, inv.total_paise),
         }
         (b2b if gstin else b2c).append(row)
         for ln in db.scalars(select(SalesInvoiceLine).where(SalesInvoiceLine.invoice_id == inv.id)).all():
@@ -332,23 +354,42 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         for acc_id, amt in tax_parts(cn):
             acc = db.get(GLAccount, acc_id)
             parts[gst_column(heads, acc_id, acc.code if acc else '', acc.name if acc else '')] += amt
+        cn_gstin = (client.gstin or '').strip() if client else ''
         credit_notes.append({
             'credit_note_id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
             'client_name': client.name if client else f'Client #{cn.client_id}',
-            'gstin': (client.gstin or '').strip() if client else '',
+            'gstin': cn_gstin, 'section': 'CDNR' if cn_gstin else 'CDNUR',
             'taxable_paise': cn.taxable_paise, **parts, 'tax_paise': cn.tax_paise, 'total_paise': cn.total_paise,
         })
         tot_taxable -= cn.taxable_paise
         tot_cgst -= parts['cgst_paise']
         tot_sgst -= parts['sgst_paise']
         tot_igst -= parts['igst_paise']
+        # The HSN summary is filed net of credit notes. A note on an invoice with one HSN / SAC code and rate comes
+        # off that row; any other note is counted so the screen can say which to take off by hand.
+        codes = set(db.execute(select(SalesInvoiceLine.sac_hsn, SalesInvoiceLine.tax_rate_bps).where(
+            SalesInvoiceLine.invoice_id == cn.invoice_id)).all()) if cn.invoice_id else set()
+        if len(codes) == 1:
+            code, rate = next(iter(codes))
+            rec = hsn.setdefault(((code or '').strip(), rate or 0), {
+                'sac_hsn': (code or '').strip(), 'tax_rate_bps': rate or 0, 'quantity_milli': 0, 'taxable_paise': 0,
+                'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0})
+            rec['taxable_paise'] -= cn.taxable_paise
+            for key in ('cgst_paise', 'sgst_paise', 'igst_paise'):
+                rec[key] -= parts[key]
+        else:
+            notes_without_hsn += 1
 
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
         'b2b': b2b, 'b2c': b2c, 'credit_notes': credit_notes,
+        'b2cl': [r for r in b2c if r['section'] == 'B2CL'], 'b2cs': [r for r in b2c if r['section'] == 'B2CS'],
+        'cdnr': [r for r in credit_notes if r['section'] == 'CDNR'],
+        'cdnur': [r for r in credit_notes if r['section'] == 'CDNUR'],
         'hsn_summary': [{**r, 'total_tax_paise': r['cgst_paise'] + r['sgst_paise'] + r['igst_paise']}
                         for _, r in sorted(hsn.items(), key=lambda kv: (kv[0][0] == '', kv[0]))],
         'lines_without_hsn': sum(1 for (code, _) in hsn if not code),
+        'credit_notes_without_hsn': notes_without_hsn,
         'totals': {
             'taxable_paise': tot_taxable, 'cgst_paise': tot_cgst,
             'sgst_paise': tot_sgst, 'igst_paise': tot_igst,
@@ -362,9 +403,10 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     from .db import GLAccount, GLJournal, GLLine
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
+    from .db import FinanceReversal
     stmt = (
         select(GLAccount.id, GLAccount.code, GLAccount.name, GLAccount.kind, GLJournal.entry_date, GLJournal.posted_at, GLLine.side,
-               GLLine.amount_paise)
+               GLLine.amount_paise, GLJournal.id, GLJournal.source_event)
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted',
@@ -372,20 +414,37 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     )
     out_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     in_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
-    has_activity = False
     heads = gst_purpose_heads(db, entity_id)
     guessed: dict[int, str] = {}
-    for aid, code, name, kind, edate, pat, side, amt in db.execute(stmt).all():
+    rows = []
+    for aid, code, name, kind, edate, pat, side, amt, jid, event in db.execute(stmt).all():
         # Invoices and credit notes may post GST to an "Other Current Liability" account such as
         # "Output CGST" (the sales form offers those). Count it as outward tax like an output-tax account.
         if kind == 'liability':
             if not ((heads.get(aid) or ('',))[0] == 'output' or (aid not in heads and _names_gst(code, name))):
                 continue
             kind = 'output_tax'
+        rows.append((aid, code, name, kind, edate, pat, side, amt, jid, event))
+    # Paying GST, or setting Input GST off against Output GST, is entered as a manual journal that lowers Output GST
+    # (as Zoho's "Record GST payment"). That is a payment of tax already counted, not a sale or a purchase, so it stays
+    # out of 3.1 and 4; counted in, the month it was paid showed Output GST short by the tax paid, often below zero.
+    # Undoing such a journal stays out with it.
+    paid_ids = {jid for _, _, _, kind, _, _, side, _, jid, event in rows
+                if event == 'MANUAL_JOURNAL_POSTED' and kind == 'output_tax' and side == 'debit'}
+    if paid_ids:
+        paid_ids |= set(db.scalars(select(FinanceReversal.reversal_journal_id).where(
+            FinanceReversal.original_journal_id.in_(paid_ids))))
+    gst_paid = 0
+    has_activity = False
+    for aid, code, name, kind, edate, pat, side, amt, jid, event in rows:
         day = edate or (pat.date().isoformat() if pat else '')
         if not _in_range(day, date_from, date_to):
             continue
         has_activity = True
+        if jid in paid_ids:
+            if kind == 'output_tax':
+                gst_paid += amt if side == 'debit' else -amt
+            continue
         bucket = gst_column(heads, aid, code, name)
         if aid not in heads and not _names_gst(code, name):
             guessed[aid] = name   # no purpose and no GST in its name: this account is counted as IGST by default
@@ -405,6 +464,7 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
         'eligible_itc': {**in_tax, 'total_paise': in_total},
         'net_payable_paise': max(0, net_payable),
         'itc_carry_forward_paise': max(0, -net_payable),
+        'gst_paid_paise': gst_paid,
     }
 
 
@@ -433,6 +493,8 @@ def tds_payable_register(db: Session, entity_id: int, *, date_from: str | None =
             'bill_id': bill.id, 'invoice_number': bill.invoice_number, 'bill_date': bill.bill_date,
             'supplier_id': bill.supplier_id, 'supplier_name': sup.name if sup else f'Vendor #{bill.supplier_id}',
             'gstin': (sup.gstin or '').strip() if sup else '',
+            # Form 26Q is filed against each supplier's PAN; without one the TDS cannot be credited to them.
+            'pan': _party_pan(sup),
             'tds_section': sec, 'taxable_paise': bill.taxable_paise or bill.amount_paise,
             'tds_paise': bill.tds_paise,
         })
@@ -440,4 +502,5 @@ def tds_payable_register(db: Session, entity_id: int, *, date_from: str | None =
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
         'rows': rows, 'by_section_paise': by_section,
         'total_tds_paise': sum(r['tds_paise'] for r in rows),
+        'suppliers_without_pan': sorted({r['supplier_name'] for r in rows if not r['pan']}),
     }

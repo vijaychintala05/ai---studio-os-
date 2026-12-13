@@ -551,9 +551,9 @@ def report_to_csv(kind: str, data: dict) -> str:
             w.writerow([r['project_name'], rs(r['income_paise']), rs(r['cogs_paise']), rs(r['gross_profit_paise']),
                         rs(r['operating_expense_paise']), rs(r.get('staff_time_paise', 0)), rs(r['net_profit_paise'])])
     elif kind in ('tds', 'tds-register'):
-        w.writerow(['Bill Date', 'Invoice No', 'Vendor', 'GSTIN', 'TDS Section', 'Taxable (INR)', 'TDS Deducted (INR)'])
+        w.writerow(['Bill Date', 'Invoice No', 'Vendor', 'PAN', 'GSTIN', 'TDS Section', 'Taxable (INR)', 'TDS Deducted (INR)'])
         for r in data.get('rows', []):
-            w.writerow([r['bill_date'], r['invoice_number'], r['supplier_name'], r['gstin'],
+            w.writerow([r['bill_date'], r['invoice_number'], r['supplier_name'], r.get('pan', ''), r['gstin'],
                         r['tds_section'], rs(r['taxable_paise']), rs(r['tds_paise'])])
     elif kind == 'cash-flow':
         w.writerow(['Activity', 'Net (INR)'])
@@ -591,14 +591,14 @@ def report_to_csv(kind: str, data: dict) -> str:
         components = ('cgst_paise', 'sgst_paise', 'igst_paise')
         w.writerow(['Supply Type', 'Document Number', 'Document Date', 'Client', 'GSTIN',
                     'Place of Supply', 'Taxable (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'GST (INR)', 'Total (INR)'])
-        for label, group in (('B2B', 'b2b'), ('B2C', 'b2c')):
+        for group in ('b2b', 'b2c'):
             for row in data[group]:
-                w.writerow([label, row['invoice_number'], row['invoice_date'], row['client_name'], row['gstin'],
+                w.writerow([row.get('section', group.upper()), row['invoice_number'], row['invoice_date'], row['client_name'], row['gstin'],
                             row['place_of_supply'], rs(row['taxable_paise']),
                             *(rs(row[key]) for key in components), rs(sum(row[key] for key in components)),
                             rs(row['total_paise'])])
         for row in data['credit_notes']:
-            w.writerow(['Credit note', row['note_number'], row['note_date'], row['client_name'], row['gstin'],
+            w.writerow([f"Credit note ({row.get('section', '')})".replace(' ()', ''), row['note_number'], row['note_date'], row['client_name'], row['gstin'],
                         '', rs(row['taxable_paise']), *(rs(row.get(key, 0)) for key in components),
                         rs(row['tax_paise']), rs(row['total_paise'])])
         if data.get('hsn_summary'):
@@ -616,6 +616,8 @@ def report_to_csv(kind: str, data: dict) -> str:
             w.writerow([label, *(rs(row[k]) for k in ('cgst_paise', 'sgst_paise', 'igst_paise', 'total_paise'))])
         w.writerow(['Net GST Payable', '', '', '', rs(data['net_payable_paise'])])
         w.writerow(['ITC Carry Forward', '', '', '', rs(data['itc_carry_forward_paise'])])
+        if data.get('gst_paid_paise'):
+            w.writerow(['GST paid or set off by journal (not in the figures above)', '', '', '', rs(data['gst_paid_paise'])])
     elif kind == 'budget-vs-actual':
         w.writerow(['Code', 'Account', 'Budget (INR)', 'Actual (INR)', 'Variance (INR)', 'Status'])
         for row in data['rows']:

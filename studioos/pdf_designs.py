@@ -23,6 +23,12 @@ def _paid_rows(history):
     """Payment-history rows as (when and where, amount, reversed) for the 'Payments recorded' list."""
     out = []
     for r in (history or {}).get('rows') or []:
+        if r.get('kind') == 'write_off':
+            # The client's copy says only that the amount was written off: the reason and the bad-debt account are
+            # the studio's own notes.
+            where = ' / '.join(x for x in (pretty_date(r.get('date')), 'Written off') if x)
+            out.append((where + (' (Reversed)' if r.get('reversed') else ''), num(r['amount_paise']), bool(r.get('reversed'))))
+            continue
         where = ' / '.join(x for x in (pretty_date(r.get('date')), r.get('reference') or '', r.get('account') or r.get('method') or '') if x)
         out.append((where + (' (Reversed)' if r.get('reversed') else ''), num(r['amount_paise']), bool(r.get('reversed'))))
     return out
@@ -49,10 +55,18 @@ def _settled(history, total, owed):
     if history is None:
         return [('Payments and credits', '-' + num(paid))]
     live = [r for r in history.get('rows') or [] if not r.get('reversed') and r.get('counts', True)]
-    names = {'payment': 'Payments recorded', 'tds': 'TDS withheld by client', 'advance': 'Advances applied', 'credit': 'Credit notes applied'}
+    # A credit note applied later counts with the credit notes; every kind the history can hold has a row, so the
+    # rows always add up to what was paid or credited.
+    names = {'payment': ('payment',), 'tds': ('tds',), 'advance': ('advance',), 'credit': ('credit', 'credit_applied'),
+             'write_off': ('write_off',)}
+    labels = {'payment': 'Payments recorded', 'tds': 'TDS withheld by client', 'advance': 'Advances applied',
+              'credit': 'Credit notes applied', 'write_off': 'Written off'}
     out = []
-    for kind, label in names.items():
-        v = sum(r['amount_paise'] for r in live if r['kind'] == kind)
+    for kind, kinds in names.items():
+        label = labels[kind]
+        # A supplier credit applied to a bill is held as an allocation, but it is a credit, not an advance.
+        v = sum(r['amount_paise'] for r in live
+                if (('credit' if r.get('source_kind') == 'vendor_credit' else r['kind']) in kinds))
         if v:
             out.append((label, '-' + num(v)))
     return out or [('Payments and credits', '-' + num(paid))]

@@ -1,4 +1,4 @@
-"""People tab, phase 1: the directory, one person's record, and the work calendar. Reads follow the design doc:
+"""People tab: the directory, one person's record, the work calendar, and (phases 2 and 3) leave, attendance and requests. Reads follow the design doc:
 everyone but a viewer sees the directory; a person's job history, workload and leave are for managers and the person;
 what someone costs is for the roles that see rates; a salary and its history are the owner's alone. Every change is a
 draft ticket for a person to approve (POST /propose)."""
@@ -12,10 +12,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import people_core as core
+from . import people_leave as leave
 from . import people_rules as rules
 from .db import Task, User
 from .deps import get_db
-from .roles import ADMIN_ONLY, MANAGE_ROLES, PEOPLE_DIRECTORY_ROLES, PEOPLE_EDIT_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES
+from .roles import (ADMIN_ONLY, MANAGE_ROLES, PEOPLE_DIRECTORY_ROLES, PEOPLE_EDIT_ROLES, PEOPLE_INSIGHT_ROLES, RATE_ROLES,
+                    STAFF_WRITE_ROLES)
 from .security import current_user, permit
 from .time_models import StaffSalary, TimeEntry
 from .time_rules import leave_dates, salary_of, setting, studio_today
@@ -116,6 +118,8 @@ def calendar(year: int | None = None, state: str | None = None, user: User = Dep
         'firm_states': [{'code': s, 'name': core.INDIA_STATES[s]} for s in states],
         'all_states': [{'code': c, 'name': n} for c, n in sorted(core.INDIA_STATES.items(), key=lambda kv: kv[1])],
         'leave_policy': rules.leave_policy(db, year),
+        'monthly_limit': leave.monthly_limit(db, year),
+        'comp_off_expiry_days': leave.comp_off_expiry_days(db, year),
         'daily_minutes': setting(db, 'work_daily_capacity_minutes'), 'monthly_hours': setting(db, 'work_monthly_hours'),
         'can_edit_holidays': user.role in MANAGE_ROLES, 'is_owner': user.role in ADMIN_ONLY,
     }
@@ -141,6 +145,102 @@ def propose(v: Proposal, user: User = Depends(permit(*PEOPLE_EDIT_ROLES)), db: S
         return _manual_draft(db, user, v.kind, v.data)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+class LeaveAsk(BaseModel):
+    leave_type: str
+    from_date: str
+    to_date: str
+    reason: str = ''
+    user_id: int | None = None
+    half_day: str | None = None
+
+
+class AttendanceFix(BaseModel):
+    date: str
+    status: str
+    note: str = ''
+    user_id: int | None = None
+
+
+def _draft(db, user, kind, data):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, kind, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _month_of(month):
+    if month is None:
+        return studio_today().isoformat()[:7]
+    try:
+        dt.date.fromisoformat(month + '-01')
+    except (TypeError, ValueError):
+        raise HTTPException(400, 'A month is written like 2027-03') from None
+    return month
+
+
+@router.get('/leave')
+def team_leave(month: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Who is on leave in a month. Everyone in the directory sees who is away; the leave type and requests still
+    waiting are for the person and managers. A viewer sees only their own leave."""
+    month = _month_of(month)
+    rows = leave.team_calendar(db, user, month)
+    if user.role not in PEOPLE_DIRECTORY_ROLES:
+        rows = [r for r in rows if r['user_id'] == user.id]
+    return {'month': month, 'leave': rows, 'can_decide': user.role in leave.APPROVER_ROLES}
+
+
+@router.get('/requests')
+def requests(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The request inbox: leave waiting for your decision, and your own leave requests and staff expense claims."""
+    return {**leave.requests_for(db, user), 'can_decide': user.role in leave.APPROVER_ROLES}
+
+
+@router.post('/leave/ask')
+def ask_leave(v: LeaveAsk, user: User = Depends(permit(*STAFF_WRITE_ROLES)), db: Session = Depends(get_db)):
+    """Ask for leave. It is a draft until a manager or the owner approves it."""
+    data = {'user_id': v.user_id or user.id, 'leave_type': v.leave_type, 'from_date': v.from_date, 'to_date': v.to_date,
+            'reason': v.reason}
+    if v.half_day:
+        data['half_day'] = v.half_day
+    return _draft(db, user, rules.LEAVE_REQUEST_TYPE, data)
+
+
+@router.post('/attendance/fix')
+def fix_attendance(v: AttendanceFix, user: User = Depends(permit(*STAFF_WRITE_ROLES)), db: Session = Depends(get_db)):
+    """Ask to fix one day's attendance (present, present half the day, absent). A manager or the owner approves it."""
+    data = {'user_id': v.user_id or user.id, 'date': v.date, 'status': v.status, 'note': v.note}
+    return _draft(db, user, rules.ATTENDANCE_FIX_TYPE, data)
+
+
+@router.post('/leave/{leave_id}/cancel')
+def cancel_leave(leave_id: int, user: User = Depends(permit(*STAFF_WRITE_ROLES)), db: Session = Depends(get_db)):
+    """Ask to cancel approved leave. The cancel is a draft that a person approves, like the leave was."""
+    return _draft(db, user, 'leave_cancel', {'leave_id': leave_id, 'source': 'leave_requests'})
+
+
+@router.get('/{person_id}/leave')
+def person_leave(person_id: int, year: int | None = None, month: str | None = None, user: User = Depends(current_user),
+                 db: Session = Depends(get_db)):
+    """One person's leave balances for a year and their daily attendance for a month: the person and managers only."""
+    who = db.get(User, person_id)
+    if who is None or (who.id != user.id and user.role not in PEOPLE_INSIGHT_ROLES):
+        raise HTTPException(404, 'Person not found')
+    try:
+        year = rules.year_of(year)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not 2000 <= year <= 2100:
+        raise HTTPException(400, 'A year is a number like 2027')
+    month = _month_of(month)
+    policy = rules.leave_policy(db, year)
+    return {'person': {'id': who.id, 'name': _name(who)}, 'self': who.id == user.id,
+            'balances': leave.balances(db, who.id, year), 'attendance': leave.attendance(db, who, month),
+            'leave_types': [t['name'] for t in policy or []] + list(leave.BUILT_IN),
+            'is_owner': user.role in ADMIN_ONLY, 'can_decide': user.role in leave.APPROVER_ROLES,
+            'fix_statuses': leave.FIX_STATUSES}
 
 
 @router.get('/{person_id}')

@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 92
+LATEST_VERSION = 94
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -590,17 +590,33 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 90, 'Bank rules can suggest a project', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=90)"))
-        # v91: chart of accounts. Four nullable or defaulted profile columns; the three new tables (code settings, default
+        # v91: People tab phase 2, leave. people_leave_adjustments is a new table made by create_all. A leave request names
+        # the policy's leave type, and a leave policy may set the most paid leave days in a month. Additive: nullable
+        # columns, no data touched.
+        add_column('leave_requests', 'leave_type', 'VARCHAR(40)')
+        add_column('people_leave_policies', 'monthly_limit', 'INTEGER')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 91, 'People tab: leave types on requests, monthly leave limit, leave balance adjustments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=91)"))
+        # v92: People tab phase 3. people_attendance_corrections is a new table made by create_all. A one-day leave may
+        # be for half the day, and the leave policy may say after how many days comp-off lapses. Additive: nullable
+        # columns, no data touched.
+        add_column('leave_requests', 'half_day', 'VARCHAR(10)')
+        add_column('people_leave_policies', 'comp_off_expiry_days', 'INTEGER')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 92, 'People tab: half-day leave, comp-off expiry, attendance corrections', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=92)"))
+        # v93: chart of accounts. Four nullable or defaulted profile columns; the three new tables (code settings, default
         # accounts, moved entries) come from create_all above. Additive only: no row is changed or removed.
         for column, spec in ZOHO_BOOKKEEPING_COLUMNS['gl_account_profiles'].items():
             add_column('gl_account_profiles', column, spec)
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 91, 'Chart of accounts: names and codes, system accounts, default accounts, moved entries', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=91)"))
-        # v92: bank matching version 2. Three new tables (matches, parts, undos) come from create_all above; additive only.
+                          "SELECT 93, 'Chart of accounts: names and codes, system accounts, default accounts, moved entries', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=93)"))
+        # v94: bank matching version 2. Three new tables (matches, parts, undos) come from create_all above; additive only.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 92, 'Bank matching v2: several lines to several entries, with adjustments', CURRENT_TIMESTAMP "
-                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=92)"))
+                          "SELECT 94, 'Bank matching v2: several lines to several entries, with adjustments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=94)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

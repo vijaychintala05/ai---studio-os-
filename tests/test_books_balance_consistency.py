@@ -138,7 +138,7 @@ def test_a_client_credit_note_tied_to_an_invoice_cannot_be_more_than_the_invoice
     def note(number, taxable, tax):
         return write(admin, 'post', '/api/universal/proposals', {'kind': 'sales_credit_note', 'evidence': 'Fictional', 'data': {
             'entity_id': entity, 'client_id': cid, 'invoice_id': inv, 'project_id': pid, 'note_number': number,
-            'note_date': '2026-03-20', 'ar_account_id': ar.id, 'income_account_id': rev.id, 'tax_account_id': cgst.id,
+            'note_date': '2026-03-20', 'ar_account_id': ar.id, 'income_account_id': rev.id,
             'taxable_paise': taxable, 'tax_paise': tax, 'reason': 'Fictional scope change'}})
 
     too_big = note('CN-CON-1', 1_000_000, 180_100)     # ₹11,801 against an ₹11,800 invoice

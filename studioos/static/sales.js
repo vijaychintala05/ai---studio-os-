@@ -497,7 +497,7 @@ function salesForm(book) {
   } else if (type === 'apply') {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Available to apply <strong>${esc(salesMoney(advance.remaining_paise))}</strong></p>` +
-      invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date', ` required max="${esc(today || '')}"`);
+      invoicePicker(statement.invoices.filter(row => !row.reversed && row.owed_paise > 0)) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date', ` required max="${esc(today || '')}"`);
   } else if (type === 'refund-retainer' || type === 'refund-credit') {
     // Money paid back to the client out of an unused retainer or an unused credit note (Zoho's Refund).
     const fromRetainer = type === 'refund-retainer';
@@ -514,7 +514,9 @@ function salesForm(book) {
     const note = (statement.credit_notes || []).find(row => row.id === id);
     fields = `<p>Credit note <strong>${esc(note.note_number)}</strong> has <strong>${esc(salesMoney(note.remaining_paise))}</strong> unused. ` +
       'Applying it lowers what the client owes on the invoice; the client\'s total balance does not change.</p>' +
-      invoicePicker(statement.invoices.filter(row => !row.reversed)) + salesAmount('amount', 'Amount to apply (₹)') +
+      // Only unpaid invoices in the note's own receivable account: applying posts no ledger entry.
+      invoicePicker(statement.invoices.filter(row => !row.reversed && row.owed_paise > 0 &&
+        (note.ar_account_id == null || row.ar_account_id === note.ar_account_id))) + salesAmount('amount', 'Amount to apply (₹)') +
       salesInput('date', 'Apply on', today, 'date', ` required min="${esc(note.note_date || '')}" max="${esc(today || '')}"`);
   } else if (type === 'undo-refund') {
     const refund = (statement.refunds || []).find(row => row.id === id);
@@ -837,7 +839,6 @@ function salesDraft(form, book) {
   const shared = {entity_id: company.id, client_id: id('client_id'), project_id: id('project_id')};
   const receivable = client => salesNeedAccount(company.client_accounts[client] || accounts.receivable, 'accounts receivable',
     (book.options.clients || []).find(row => row.id === client) || null);
-  const payable = vendor => salesNeedAccount(company.vendor_accounts[vendor] || accounts.payable, 'accounts payable');
   const key = form.dataset.key;
   if (type === 'accept') return [`quotes/${book.form.id}/accept`, {accepted_date: date, note: value('note'), request_key: key}];
   if (type === 'quote' || type === 'revise') return ['quotes', {...shared, quote_number: value('number'),
@@ -896,7 +897,8 @@ function salesDraft(form, book) {
       sgst_account_id: tax ? id('sgst_account_id') : null,
       reason: value('reason'), request_key: key};
     return book.form.vendor ? ['vendor-credits', {...common, supplier_id: id('party_id'),
-      ap_account_id: payable(id('party_id')),
+      // Supplier bills and payments use the company's Accounts Payable, so the credit goes there too.
+      ap_account_id: salesNeedAccount(accounts.payable, 'accounts payable'),
       expense_account_id: salesNeedAccount(accounts.expense, 'expense')}] :
       ['credit-notes', {...common, client_id: id('party_id'),
         invoice_id: id('invoice_id'),

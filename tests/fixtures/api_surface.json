@@ -177,6 +177,12 @@
   "GET /api/people/calendar",
   "GET /api/people/choices",
   "POST /api/people/propose",
+  "GET /api/people/leave",
+  "GET /api/people/requests",
+  "POST /api/people/leave/ask",
+  "POST /api/people/attendance/fix",
+  "POST /api/people/leave/{leave_id}/cancel",
+  "GET /api/people/{person_id}/leave",
   "GET /api/people/{person_id}",
   "GET /api/rhythm/mine",
   "GET /api/rhythm/projects",
@@ -580,7 +586,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 514,
+ "route_count": 520,
  "routes": [
   {
    "dependencies": [],
@@ -3715,6 +3721,19 @@
   {
    "dependencies": [
     "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "fix_attendance",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/people/attendance/fix",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db"
    ],
    "handler": "calendar",
@@ -3740,6 +3759,44 @@
   {
    "dependencies": [
     "current_user",
+    "get_db"
+   ],
+   "handler": "team_leave",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/leave",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "ask_leave",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/people/leave/ask",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('accounts', 'admin', 'architect', 'manager', 'site_engineer')]"
+   ],
+   "handler": "cancel_leave",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/people/leave/{leave_id}/cancel",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager')]"
    ],
@@ -3755,11 +3812,35 @@
     "current_user",
     "get_db"
    ],
+   "handler": "requests",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/requests",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
    "handler": "person",
    "methods": [
     "GET"
    ],
    "path": "/api/people/{person_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "person_leave",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/people/{person_id}/leave",
    "status_code": null
   },
   {

@@ -203,12 +203,13 @@ def test_credit_note_without_invoice_can_split_or_not(admin):
 def test_supplier_credit_can_split_input_gst(admin):
     entity_id, vendor_id, exp_id, _, proj_id = _setup_company_and_vendor(admin)
     with SessionLocal() as db:
-        ap = GLAccount(entity_id=entity_id, code='2001', name='Payables (fictional)', kind='liability', active=True, posting_allowed=True)
+        # The company's own Accounts Payable, which the supplier's bills use (round 14).
+        ap_id = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == entity_id, GLAccount.code == '2000'))
         icg = GLAccount(entity_id=entity_id, code='1401', name='Input CGST', kind='input_tax', active=True, posting_allowed=True)
         isg = GLAccount(entity_id=entity_id, code='1402', name='Input SGST', kind='input_tax', active=True, posting_allowed=True)
-        db.add_all([ap, icg, isg])
+        db.add_all([icg, isg])
         db.commit()
-        ap_id, icg_id, isg_id = ap.id, icg.id, isg.id
+        icg_id, isg_id = icg.id, isg.id
     _approve(admin, write(admin, 'post', '/api/sales/vendor-credits', {
         'entity_id': entity_id, 'supplier_id': vendor_id, 'project_id': proj_id, 'note_number': 'SC-SPLIT-1',
         'note_date': '2026-11-20', 'ap_account_id': ap_id, 'expense_account_id': exp_id, 'tax_account_id': icg_id,
