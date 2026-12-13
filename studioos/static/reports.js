@@ -343,10 +343,13 @@ function rpBodyHtml() {
       : '<p class="muted">None in these dates.</p>');
     return `<div class="money-summary-bar"><span>Taxable <strong>${esc(bkRs(t.taxable_paise || 0))}</strong> · GST <strong>${esc(bkRs(t.total_tax_paise || 0))}</strong> <span class="muted">(CGST ${esc(bkRs(t.cgst_paise || 0))}, SGST ${esc(bkRs(t.sgst_paise || 0))}, IGST ${esc(bkRs(t.igst_paise || 0))})</span></span></div>` +
       table('To registered clients (B2B)', d.b2b, 'invoice_number', 'invoice_date') +
-      table('To unregistered clients (B2C)', d.b2c, 'invoice_number', 'invoice_date') +
-      table('Credit notes', d.credit_notes, 'note_number', 'note_date') +
+      table('To unregistered clients, other state, over ₹1 lakh (B2C Large)', d.b2cl, 'invoice_number', 'invoice_date') +
+      table('To unregistered clients, all others (B2C Small)', d.b2cs, 'invoice_number', 'invoice_date') +
+      table('Credit notes to registered clients (CDNR)', d.cdnr, 'note_number', 'note_date') +
+      table('Credit notes to unregistered clients (CDNUR)', d.cdnur, 'note_number', 'note_date') +
       `<div class="w-sub">HSN / SAC summary</div>` + ((d.hsn_summary || []).length
         ? (d.lines_without_hsn ? `<p class="muted">Some invoice lines have no HSN or SAC code. Add it on those invoices before you file.</p>` : '') +
+          (d.credit_notes_without_hsn ? `<p class="muted">${esc(String(d.credit_notes_without_hsn))} credit note(s) are not on an invoice with a single HSN or SAC code, so they are not taken off this summary. Take them off by hand before you file.</p>` : '') +
           `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>HSN / SAC</th><th class="num">Rate</th><th class="num">Quantity</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th></tr></thead><tbody>${d.hsn_summary.map(x =>
             `<tr><td>${esc(x.sac_hsn || 'Not given')}</td><td class="num">${esc(String(x.tax_rate_bps / 100))}%</td><td class="num">${esc(String(x.quantity_milli / 1000))}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.cgst_paise))}</td><td class="num">${esc(bkRs(x.sgst_paise))}</td><td class="num">${esc(bkRs(x.igst_paise))}</td></tr>`).join('')}</tbody></table></div>`
         : '<p class="muted">None in these dates.</p>');
