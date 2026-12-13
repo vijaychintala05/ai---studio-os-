@@ -25,7 +25,7 @@ Each item is marked:
 | # | Gap | Area | Fit |
 |---|---|---|---|
 | 1 | One bank line can only match **one** journal, and the reverse (database unique on both sides). A single bank payment that settles three bills, or three receipts banked together, cannot be matched. | Banking | ★★★ |
-| 2 | Every bank statement line needs its own approval ticket before matching. Zoho imports a month of lines in one step. | Banking (by design, but too heavy) | ★★★ |
+| 2 | A bank import is already one ticket (one item per line), but every match and every categorisation still needs a separate draft and approval; there is no "approve all suggested". Zoho clears a month of recognised lines in one step. *(Corrected: an earlier version said each line needed its own ticket.)* | Banking (by design, but too heavy) | ★★★ |
 | 3 | Bank statement import is **CSV only**. Zoho also reads PDF, XLS, OFX, QIF and CAMT.053, plus auto-forwarded bank emails and live bank feeds. | Banking | ★★★ |
 | 4 | No period reconciliation ("closing balance per bank = cleared amount, difference zero, Reconcile"). StudioOS has a Bank Reconciliation Statement report and line-by-line matching, but no reconciled period to close. | Banking | ★★★ |
 | 5 | No report comparisons (this period vs last, project vs project), no cash basis, no saved custom reports, no scheduled emailed reports, no PDF of financial reports. | Reports | ★★★ |
@@ -109,7 +109,8 @@ These are strong for a design firm, and in places ahead of Zoho: the chat can ta
 
 **What StudioOS has** (`bank_feed.py`, `FinanceBankStatementLine`, `FinanceBankReconciliation`, `FinanceBankRule`):
 - CSV import with column guessing;
-- statement lines approved by ticket;
+- statement lines approved by ticket: one ticket per import, one item per line, lines waiting in other pending imports skipped;
+- matches can be drafted in one batch ticket;
 - one-to-one matching with suggestions;
 - unreconcile with a reason;
 - suggest-only rules (text, direction, account, party, project) that can be stopped;
@@ -176,7 +177,7 @@ These come from StudioOS's own rules (every change is approved, history is never
 
 | Zoho does | StudioOS does | Suggested softening (keeps the rules) |
 |---|---|---|
-| Imports a month of bank lines in one click | One ticket item per statement line | One ticket for a whole import, approved once. Lines become evidence rows, not money postings. |
+| Imports a month of bank lines in one click | Already one ticket per import (one item per line), approved once | Keep. The slowness is in matching and categorising, handled by the next row. |
 | Rule auto-categorises bank lines | Rules only suggest | "Approve all suggested" in one ticket, limited to approved rules and small amounts (owner-set limit, like the manager money limit). |
 | Edit or delete a posted expense | Reverse and enter again | A one-step "Correct" that drafts both the reversal and the new entry in one ticket (`finance_correct_expense` already exists for expenses; extend the pattern). |
 | Undo a reconciliation | Unreconcile with a reason, per line | Undo a whole reconciled period, with one reason. |
@@ -188,7 +189,6 @@ These come from StudioOS's own rules (every change is approved, history is never
 
 1. **Banking that matches real life:**
    - many-to-one and one-to-many matching, with adjustment lines;
-   - one-ticket imports;
    - XLS and PDF statement import;
    - multi-criteria rules with "approve all suggested";
    - period reconciliation with a closing balance and undo.

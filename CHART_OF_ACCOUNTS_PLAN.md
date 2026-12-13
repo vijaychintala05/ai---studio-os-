@@ -1,8 +1,14 @@
-# Plan: a Zoho-grade Chart of Accounts for StudioOS
+# Plan: a Zoho-grade Chart of Accounts, Banking, Reports and Expenses for StudioOS
 
 > **Status:** plan only. No code, schema or data has been changed. Written 13 Dec 2026 against `main` at `27b5cc9`
 > (VERSION 0.32.0, schema `LATEST_VERSION = 90`). Everything marked "from the code" was found by reading, not by
 > running. Fictional data only, as always.
+>
+> **Two parts:**
+> - **Part A** (sections 1–12): the chart of accounts itself.
+> - **Part B** (sections 13–21): everything that would still fall short of Zoho Books after Part A: banking, reports, expense recording, India tax and the accountant's tools. Taken from `ZOHO_SHORTFALL_REPORT.md`.
+>
+> Part B builds on Part A (account purposes, the postable-accounts reader, `next_profile`, the `accounts` lock area), so it comes after it in the build order (section 21).
 >
 > **Who approves:** this work touches `studioos/db.py`, adds a migration and new ticket types, so under AGENTS.md it
 > waits for Vijay's yes before merging. The standing rule for routine fixes does not apply.
@@ -492,10 +498,469 @@ Done means:
 
 ---
 
-## 12. Not in this plan
+## 12. Not in this plan (Part A or Part B)
 
-- Foreign-currency accounts, revaluation and exchange gain or loss (D7).
+- Foreign-currency accounts, revaluation and exchange gain or loss (D7). Foreign-currency bank accounts too.
 - The SKR or DATEV German code sets (not relevant to an Indian firm).
 - Zoho Expense sync and the "show in Zoho Expense" flag.
 - Custom fields on accounts: possible later through the universal engine, but not needed for correctness.
 - Record locking of single invoices or credit notes (separate from area locks).
+- **Live bank feeds** (Yodlee, Token, Perfios): need a paid provider contract and sending bank logins to a third party.
+- **Online GST filing, the Invoice Management System, e-Invoicing (IRN) and e-Way bills:** need GSTN or GSP access. e-Invoicing becomes compulsory above ₹5 crore turnover; revisit then.
+- **Cash-basis reports:** recommended later (D20).
+- **Netting** of a contact who is both client and supplier, **journal credits**, **multi-level approvals**, workflow webhooks and custom functions.
+
+---
+
+# Part B: closing the rest of the gap with Zoho Books
+
+Part B follows the same rules as Part A:
+- every change is an approval ticket;
+- posted history is never edited;
+- money is integer paise;
+- the two-person rule applies;
+- each person sees only their projects;
+- one source for each fact;
+- plain English;
+- no inline scripts.
+
+Each section lists the server work, the data, the screens, the wiring and the tests. The traps are collected in section 20.
+
+## 13. Corrections to `ZOHO_SHORTFALL_REPORT.md` found while planning
+
+- **A bank import is already one ticket.** `POST /api/books/bank-feed/{bank}/import-csv` creates one multi-item ticket, one item per line. Lines waiting in another pending import are skipped as duplicates. Matches can also be proposed in one batch ticket (`POST /api/finance-ledger/banks/{bank}/reconciliation-draft`). The real gaps are the one-to-one match rule and approving many items quickly, not "one ticket per line".
+- **A reverse-charge calculator exists** (`tax_engine.compute_rcm`), but only in the tax preview. Nothing posts it.
+
+### 13.1 Decisions for Vijay (Part B)
+
+| # | Question | Recommended |
+|---|---|---|
+| D11 | PDF bank statements need a PDF text reader, a new dependency (for example `pypdf`) handling files from outside. | Phase 2. First do CSV, TSV, XLSX (read with the standard library: an XLSX file is a ZIP of XML), OFX, QIF and CAMT.053 (XML). |
+| D12 | "Approve all suggested" for bank lines that match an approved rule. | Yes, but one **person** approves the whole batch in one click, and every item is still checked. Nothing is ever approved by the system on its own. |
+| D13 | Reporting tags: how many, who manages them. | Up to 5 tags × 200 options. Admin and accounts propose; approval as for money settings. Tags are governed taxonomy lists. |
+| D14 | Depreciation method. | Both straight-line and written-down value (WDV, the usual Indian method), monthly, pro rata by days. Companies Act basis. The Income-tax block-of-assets schedule is a report only, later. |
+| D15 | GSTR-2B source. | The JSON file the accountant downloads from the GST portal. No GST network access from StudioOS. |
+| D16 | Matching tolerance for GSTR-2B (rounding by suppliers). | Up to ₹1 per tax head counts as matched; anything more is "partly matched". |
+| D17 | Scheduled report emails carry money figures. | The email carries a **link** that needs sign-in, never the figures or a PDF. Recipients come only from `AMOUNT_ROLES`. |
+| D18 | Mileage rates. | Per vehicle kind, with an effective-from date. The rate on the expense date is used, never today's. |
+| D19 | Who may see a bank account's lines when per-bank access is set. | The people named on that bank, plus Admin. Totals in company-wide reports stay visible to `AMOUNT_ROLES`. |
+| D20 | Cash-basis reports. | Later. They need a reliable "paid on" date for every accrual document. Revisit after banking v2. |
+
+---
+
+## 14. Banking
+
+### 14.1 Matching several entries at once, with adjustments (biggest gap)
+- **Today:** `finance_bank_reconciliations` has a database unique rule on `statement_line_id` **and** on `journal_id`. One bank line matches one journal, and the reverse.
+- **New tables** (additive; the old table stays and keeps working for one-to-one history):
+  - `finance_bank_matches`: id, bank_id, ticket_id, `adjustment_journal_id` (nullable), note, created_at;
+  - `finance_bank_match_parts`: match_id, `statement_line_id` (nullable), `journal_id` (nullable), `amount_paise`.
+  - Undo: `finance_bank_unmatches` (match_id, reason, ticket_id). Append-only.
+- **Ticket type `finance_bank_match`.** Fields: bank_id, statement_line_ids (1–50), journal_ids (0–50), adjustments (0–5 lines of {account_id, side, amount_paise, project_id}), note.
+- **Checks:**
+  - every line belongs to the bank and is not matched in either the old or the new table (unless that match was undone);
+  - every journal has a line on this bank's ledger account and is not already matched;
+  - signed totals: statement = journals' bank-side amounts + adjustments, to the paisa;
+  - adjustment accounts are postable (Part A B1);
+  - dates pass the `bank` lock and are not inside a reconciled period (14.4).
+- **Apply:** posts the adjustment journal (bank charges, gateway fees, TDS short-paid by a client and so on), then writes the match rows.
+- **One reader `bank_match_state(db, bank_id)`** that merges the old one-to-one table and the new one. Every reader of "is this line matched" uses it:
+  - `bank_feed.bank_reconciliation_statement`, `bank_feed_for_bank`;
+  - `month_end.py`, `business_notices.py`;
+  - the chat `bank_lines` read;
+  - `universal_routes.bank_reconciliations`.
+- The old one-to-one batch endpoint becomes a thin wrapper that drafts `finance_bank_match` items.
+- Add the new types to `MONEY_ITEM_TYPES`.
+
+### 14.2 Act from the bank line ("categorise")
+From an unmatched line, one click drafts the right document already filled in, plus the match, **in the same ticket**:
+- expense, supplier payment, client receipt;
+- transfer between banks, owner's drawing or contribution;
+- interest earned, bank charges, refund, loan received or repaid.
+
+The second item points at the journal the first item creates. Use the same "created earlier in this ticket" pattern as `db.info['finance_created']` in `chart_of_accounts.apply`.
+
+### 14.3 Import: more formats, duplicates, undo, exclude
+- **Parsers** in `bank_feed.py`, one function per format, all producing the same rows:
+  - CSV and TSV (exist);
+  - XLSX (standard-library ZIP + XML; no formulas evaluated; first sheet or chosen sheet);
+  - OFX and QIF (text);
+  - CAMT.053 (XML, with external entities refused and a size cap);
+  - PDF later (D11).
+- **Amount layouts:** two columns (debit and credit), one column plus a type column, one column with negatives.
+- **Saved mapping per bank:** a new append-only table `finance_bank_import_settings`.
+- **Duplicates:**
+  - keep the existing check on (bank, reference), including lines waiting in pending tickets;
+  - add a **fingerprint** for lines without a usable reference: date + amount + cleaned narration + running balance, when present;
+  - the preview shows "already imported" and "possible duplicate" rows; the person decides.
+- **Exclude a line** (wrong, duplicate or not ours): ticket `finance_bank_line_exclude`, with a new table holding line_id, reason and ticket_id. Excluded lines leave the feed and the reconciliation report. "Undo last import" = exclude every still-unmatched line of that import in one ticket. Nothing is deleted.
+- Every import still needs its proof document (`evidence_document_id`, as today).
+
+### 14.4 Bank rules version 2
+- New nullable columns on `finance_bank_rules`:
+  - `criteria` (JSON list of {field: payee, narration or reference; op: is, contains, starts with or is empty} plus {amount op: =, >, >=, <, <=; value in paise});
+  - `match_all` (all or any);
+  - `record_as` (expense, supplier payment, client receipt, transfer, drawing, interest, charges);
+  - `reporting_tags` (17.1).
+- Old rules read as `[{narration contains match_text}]`.
+- Rules still only **suggest**. A new rule version = a new rule + a stop of the old one (append-only, as today).
+- **"Approve all suggested"** (D12): one ticket with a categorise + match pair (14.2) for every line a rule recognised, capped at 100 pairs. The approver sees a summary grouped by rule, and every item is checked one by one.
+- **Advanced search of rules:** by bank, account, direction, record-as, active.
+
+### 14.5 Reconcile a period (Zoho's "Reconcile Account")
+- New tables:
+  - `finance_bank_period_recs`: bank_id, date_from, date_to, statement_closing_paise, cleared_paise, attachment document, ticket_id;
+  - `finance_bank_period_rec_undos`.
+- **Ticket `finance_bank_period_reconcile`:**
+  - refused unless book cleared balance = the bank's closing balance (difference zero);
+  - every line in the period is matched or excluded;
+  - the period starts the day after the last reconciled period.
+- **"Save and finish later"** is just a draft ticket.
+- **Undo:** only the latest period, with a reason (Zoho rule).
+- **Once a period is reconciled:**
+  - no match, unmatch, exclude or posting dated inside it may touch that bank's account until it is undone;
+  - the check lives in one function `check_bank_period_open(db, bank_ledger_account_id, day)`, called from `_check_dated_posting` whenever a journal line hits a bank account;
+  - the bank's opening balance is locked from the first reconciliation.
+
+### 14.6 Bank page and dashboard
+- **Per bank:**
+  - counts of new lines, lines recognised by a rule, lines with a best match, unmatched lines, possible duplicates and excluded lines;
+  - last import date, last reconciled period;
+  - book balance against the bank's balance.
+- **Bulk actions:** exclude, unmatch, categorise as suggested, restore.
+
+### 14.7 Deposits (cash and cheques banked together)
+- Add the system purpose `undeposited_funds` (Part A 5.A) and the account to the standard.
+- A client receipt may be "received into" Undeposited Funds.
+- **Ticket `finance_deposit`** moves several such receipts to a bank in one journal, so one bank line matches one deposit.
+
+### 14.8 Who may see each bank
+- New append-only table `finance_bank_access` (bank_id, user_ids JSON, ticket_id). The newest row wins; no row = every finance role.
+- **One function `visible_bank_ids(db, user)`** in `access.py`, used by the bank feed, bank ledger, rules, matching, the chat `bank_lines` read and the AI data copy (`data_workspace.py`).
+- Company-wide report totals are unchanged (D19).
+
+### 14.9 Credit card statements
+- Add `kind` ('bank' or 'card') to `registered_banks` (nullable, defaulted to 'bank').
+- Card accounts get the same import, match and reconcile flow. "Pay the card" is a transfer from a bank.
+
+---
+
+## 15. Reports
+
+### 15.1 One report engine (do this before adding reports)
+- Turn `financial_statements.py` into one runner `run_report(db, kind, params, user)`. Every report shares:
+  - **dates:** presets for this month, quarter or financial year (April–March, from a company setting), last of each, month-to-date, quarter-to-date, year-to-date, custom;
+  - **compare:** up to 6 columns, by period, project or tag value;
+  - **filters:** accounts, projects (always cut to `visible_project_ids`), tags, contact;
+  - **columns:** show or hide, and order;
+  - **drill-down:** every amount carries the filter that produced it, so a click opens the account ledger or document list with the **same** filters;
+  - **output:** one dict that the screen, CSV, PDF and chat all read (AGENTS.md "same reader").
+- Keep `_posted_lines` and `_effective_date` as the only way to fetch report lines (entry date, else posted date).
+- Show names and codes from `chart_rows` (display name and display code, Part A 5.D), not from `GLAccount.name`.
+- Add indexes in the Part B migration for report speed: `gl_lines(account_id)`, `gl_lines(project_id)`, `gl_journals(entity_id, entry_date)`.
+
+### 15.2 New reports
+- **Expenses:**
+  - by category, by employee, by project, by client;
+  - billable expense details (unbilled, invoiced, non-billable);
+  - expense details (every expense with its lines, GST and receipt link).
+- **Accountant:**
+  - Detailed General Ledger (every account, opening and closing, every line, paged);
+  - Day Book (all journals for a day or range);
+  - Journal Report;
+  - Account Type Summary;
+  - Moved entries (Part A 5.G);
+  - Movement of Equity.
+- **Receivables and payables:**
+  - customer and supplier balance summary;
+  - invoice, bill and quote details;
+  - payments received and made;
+  - time to get paid;
+  - refund history, credit note details;
+  - TDS receivable summary (16.3).
+- **Banking:** reconciliation status per bank and period; unmatched lines by age.
+- **Business:**
+  - Business Performance Ratios (current, acid test, gross and net profit, debt, debt-to-equity, receivable turnover, operating cost), each with its formula shown;
+  - horizontal (T-format) P&L and Balance Sheet as a **layout** of the same data.
+- **Cash flow forecast:**
+  - money in and out by week or month, from approved recurring templates, open invoices and bills by due date, and the person's own assumptions;
+  - assumptions are saved as the person's preference, not business records;
+  - the actual part comes from the bank ledger.
+- **Activity log and audit trail:** a screen over the existing audit chain (`chain.py`, `add_audit`), filtered by record, person and date, with a "personal details changed" filter. Read-only.
+
+### 15.3 Saved, shared and scheduled reports
+- **New table `finance_saved_reports`:** owner, name, kind, params JSON, shared_with_roles.
+  - Saving for oneself is a preference.
+  - Sharing with a role is a change to what others see, so it follows the views rule (`BROAD_SCOPE_ROLES`, as `viewspec` does).
+- **New table `finance_report_schedules`:** saved_report_id, cadence (daily, weekly or monthly), recipients (user ids, `AMOUNT_ROLES` only), active.
+  - The daily jobs (`rhythm`) send an email with a **sign-in link** (D17), never figures, and write an in-app notice.
+  - A weekly summary email is one built-in schedule.
+
+### 15.4 Report PDFs
+- One renderer in `pdf_kit.py`/`pdf_designs.py` for every report. It shows the organisation details, the period, the generated date and the filters, and reads the same dict as the screen.
+- Uses the existing PDF branding settings.
+
+### 15.5 Budgets version 2
+- Storage stays monthly (`finance_account_budgets`).
+- Quarterly, half-yearly and yearly budgets are entered and shown by **adding up or spreading** months. Spreading uses a fixed rule: equal months, remainder paise in the last month.
+- Pre-fill from last year's actuals; auto-fill by a fixed amount or a percentage per period; clone a budget. Each is one ticket with many budget items.
+- Optional Balance Sheet and Cash Flow budgets. Budget vs Actual uses the report engine, so compare and drill-down work.
+
+---
+
+## 16. Recording expenses and India tax
+
+### 16.1 Reverse charge (RCM)
+- New nullable columns: `rcm` (bool) and `rcm_kind` on `finance_expenses`, `finance_direct_bills` and supplier bills.
+- **When ticked**, the posting adds:
+  - output GST payable to new purposes `rcm_output_cgst`, `rcm_output_sgst` and `rcm_output_igst` (Part A 5.A);
+  - the matching input GST, if eligible.
+  - The supplier is paid only the taxable amount.
+- Reuse `tax_engine.compute_rcm`.
+- GSTR-3B: RCM liability in 3.1(d), RCM input tax credit in 4(A)(3).
+
+### 16.2 GST treatment from the supplier's profile
+- The expense and bill forms read the supplier's tax profile (`party_tax_profiles`: registered, composition, unregistered, overseas).
+- Composition or unregistered: no input tax credit, and RCM where the rules say so.
+
+### 16.3 GSTR-2B import and reconciliation
+- **Upload** the JSON from the GST portal (D15). It is stored as a proof document with its SHA-256, like bank statements.
+- **New table `finance_gstr2b_lines`:** return period, supplier GSTIN, invoice number and date, taxable amount, each tax head, import id. Append-only.
+- **Reconcile** against supplier bills and expenses in the same period. The keys are supplier GSTIN + invoice number (normalised: case, spaces, leading zeros), then amounts within D16.
+- **Tabs:** matched, partly matched, missing in Books, missing in 2B.
+- **Accept** = ticket `finance_itc_status` (append-only: bill or expense, status, period). It **replaces the manual `gstr2b_matched` flag** in `tax_engine.check_itc_eligibility`. GSTR-3B input tax credit uses the accepted status.
+- Quarterly (QRMP) filers: 2B exists only for the last month of the quarter. Say so on screen.
+- **TDS receivable summary:** TDS deducted by clients, from client receipts' `tds_account_id`, by section and client.
+
+### 16.4 Split one expense across projects
+- Expense lines get an optional per-line `project_id`, carried onto each GL line, so a project's figures are exact. `expense_lines.journal_lines` today takes one project for all lines.
+- **Access must follow the lines.**
+  - Today `main.py:2844`, `chat_alerts.py:72`, `project_cash.py:48`, `party_access.py:28` and `expense_entry.py:252` filter by `FinanceExpense.project_id`.
+  - Add a link table `finance_expense_projects` (expense_id, project_id), written at posting.
+  - Have every filter use "any of its projects is visible". A person who can see only some of the projects sees only those lines' amounts.
+
+### 16.5 Mileage
+- **New tables** (append-only with effective dates):
+  - `finance_vehicles` (name, kind);
+  - `finance_mileage_rates` (vehicle kind, paise per km, effective_from).
+- **Mileage expense:** distance, or odometer start and end. Amount = km × rate on the **expense date** (D18), rounded to the paisa by one rule.
+- Default account from the purpose `mileage` (Part A 5.L).
+
+### 16.6 Employee, status, clone, bulk and import
+- **Employee:** nullable `employee_user_id` on expenses (who spent it, separate from who entered it). Feeds the "Expenses by employee" report.
+- **Status view:** non-billable, unbilled, invoiced, reimbursed, derived from existing links, not stored.
+- **Clone** opens the normal form filled in. **Bulk** reuses the views engine.
+- **Import expenses:** CSV or XLSX, at most 200 rows, one ticket of `finance_expense` items, with a preview and a saved mapping. Never posts without approval.
+
+### 16.7 Documents inbox matching
+- Receipts read by the AI (`intake_*`, `ai_reader.py`) are offered as matches for unmatched bank lines (amount and date close), and the reverse.
+- A match only fills the draft (14.2). Nothing is posted until approval.
+
+---
+
+## 17. Accountant's tools
+
+### 17.1 Reporting tags
+- **Governed lists:** `finance_tags` and `finance_tag_options` (versioned, can be retired, never deleted), at most D13.
+- **Tags on lines:** table `finance_line_tags` (gl_line_id, tag_id, option_id, ticket_id). Append-only; the newest row per (line, tag) wins.
+  - Ledger lines are immutable, so tags are written **in the same transaction as the posting**. That means every posting path must accept tags (20, T35).
+  - Changing tags later is ticket `finance_retag_lines` (like Move entries), which only adds rows.
+- **Defaults:** tags can sit on a contact, a project or a bank rule and are copied onto new lines.
+- **Reports:** filter and compare by tag (15.1). The chat can ask "by tag" too.
+
+### 17.2 Fixed assets and depreciation
+- **Tables:**
+  - `finance_asset_types` (name, method SLM or WDV, rate or useful life, salvage, accounts);
+  - `finance_fixed_assets` (type, name, cost, date put to use, accounts, source bill line);
+  - `finance_asset_events` (activate, depreciate, write-off, sell, cancel; each with ticket_id and journal_id). Append-only; state = latest event.
+- **Create from a bill line** of a posted bill (asset account check).
+- **Monthly depreciation:**
+  - one draft ticket per company per month for all active assets, from the recurring jobs, never auto-posted;
+  - pro rata by days in the first and last month;
+  - the last period takes the remaining paise;
+  - book value never goes below salvage.
+- **Write-off and sale:**
+  - write-off posts the loss;
+  - sale is linked to a sales invoice and posts the gain or loss;
+  - later depreciation stops.
+- **Screens:** asset register; asset page with schedule, history and forecast; import and export.
+
+### 17.3 Reversing journals on a date
+- A manual journal may carry `reverse_on` (date).
+- On that date the recurring jobs draft the reversal ticket (`finance_reverse_manual_journal`), which a person approves.
+- Refused if the original is already reversed.
+
+### 17.4 Journal templates, import, clone, print
+- **Templates:** saved journal shapes (accounts and sides, amounts optional), new table `finance_journal_templates`.
+- **Import journals:** CSV, one ticket, at most 200 journals, each must balance.
+- **Clone** opens the form. **Print:** a journal PDF from the same reader.
+
+### 17.5 Year-end (13th month) adjustments
+- Manual journals may be marked `year_end_adjustment`, dated the last day of the financial year.
+- The Trial Balance and P&L can show the year with or without them, and the 13th-month Trial Balance alone.
+- Locks: they fall under the `accounts` area of that last month.
+
+---
+
+## 18. Screens and flows (Part B)
+
+**Banking**
+
+1. **Bank list:** a card per bank with balance, unmatched count, last import and last reconciliation.
+2. **Bank page** with these tabs:
+   - **Lines:** filters, best-match tags and rule tags. The side panel on a line shows:
+     - possible matches (tick several; running total; "difference ₹x");
+     - "+ adjustment";
+     - "Create from this line" (14.2);
+     - exclude.
+   - **Matched**
+   - **Reconcile:** start, the bank's closing balance, tick cleared items, difference shown live, attach the statement, finish or save for later, history with undo on the latest.
+   - **Rules:** list with search; rule editor with criteria rows, all or any, record-as, account, contact, project and tags.
+   - **Dashboard**
+   - **Access**
+3. **Import wizard:**
+   - upload (any supported format) and choose the proof document;
+   - choose the amount layout and map columns (remembered);
+   - preview with new, already imported, possible duplicate and error counts;
+   - send for approval.
+4. **Approve all suggested:** a summary by rule, with the total and a sample, then approve. Each item can still be opened.
+
+**Reports**
+
+- The report page gets:
+  - a date preset bar and a Compare button;
+  - Filters (projects, accounts, tags, contact) and Columns;
+  - Save, Share, Schedule, PDF and CSV.
+- Every number links to its drill-down.
+- New reports are grouped as in Zoho: Business overview, Accountant, Receivables, Payables, Expenses, Banking, Tax, Activity.
+
+**Expenses**
+
+- On the expense form:
+  - reverse charge tick (only for suppliers and kinds where it applies, with a short explanation);
+  - per-line project;
+  - employee;
+  - a Mileage tab;
+  - receipt panel side by side.
+- Expense list: status filter, clone, bulk, import.
+
+**Tax**
+
+- A GSTR-2B screen: upload, period, four tabs with counts and totals, and accept or hold per bill.
+
+**Accountant**
+
+- **Fixed assets:** register, asset page, monthly depreciation card.
+- **Journals:** templates, import, "reverse on" field, year-end flag.
+- **Tags:** settings page and pickers on every line form.
+
+**Chat cards**
+
+- One card per new ticket type, built by `chart_card.py`/`chat_card_words.py`. Plain-English summary, before and after, totals.
+
+---
+
+## 19. Wiring for Part B (do every row, or a test fails)
+
+| Where | What to add |
+|---|---|
+| `security.MONEY_ITEM_TYPES` | `finance_bank_match`, `finance_bank_unmatch`, `finance_bank_line_exclude`, `finance_bank_period_reconcile`, `finance_bank_period_rec_undo`, `finance_deposit`, `finance_itc_status`, `finance_retag_lines`, `finance_asset_*`, `finance_journal_template` (and the Part A types) |
+| `tickets.py` routing and allowed fields | One owner module per area (`bank_feed.py`, `tax_engine.py`, `fixed_assets.py`, `report_engine.py`) exporting its types and fields; `tickets.py` imports them (same fix as Part A 8.1) |
+| `roles.py`, `ROLE_MATRIX.md` | Who may import, match, reconcile, accept ITC, manage tags, assets and schedules. One list each. |
+| `access.py` | `visible_bank_ids`; expense visibility by any project (16.4) |
+| `period_rules`, `_check_dated_posting` | `check_bank_period_open`; depreciation, reversals and year-end under the `accounts` area |
+| Chat (`chat_actions_finance.py`, intent list, `chat_coverage.py`, `CHAT_READ_CATALOG.md`) | Reads: "what is unmatched in HDFC", "reconcile status", "expenses by employee last month", "compare this quarter with last", "what did 2B miss", "asset register". Drafts: match, categorise, exclude, approve-suggested, reconcile, RCM expense, mileage, retag, depreciation month. Every new endpoint: READY or NEVER with a reason. |
+| AI data copy (`data_workspace.py`) | Tables for bank lines (visible banks only), matches, tags, assets, 2B lines; `AMOUNT_ROLES` for amounts |
+| Ontology (`ONTOLOGY.md`, `ontology_context.py`) | Bank matches, reconciled periods, deposits, tags, assets, ITC status; rules that never bend (reconciled period closed; tags written at posting; nothing auto-approved). Regenerate generated blocks. |
+| Taxonomy (`test_taxonomy_ontology.py`, `test_single_source.py`) | Tag lists, rule fields and operators, report kinds and presets, RCM kinds, vehicle kinds, asset methods, bank kinds: each defined once |
+| Month end and notices | Unreconciled banks, unmatched lines older than 30 days, 2B not imported, depreciation not posted, reversals due |
+| Search and MCP | Bank lines, assets, saved reports (read-only, same roles) |
+| Backups and owner export | Every new table |
+| Front-end checks | Every endpoint called by a page or listed in `api_no_screen.json`; page-script check; phone check |
+
+---
+
+## 20. Traps (Part B)
+
+| # | Trap | Guard |
+|---|---|---|
+| T29 | Readers that still look only at the old one-to-one match table | One `bank_match_state` reader; a test that the reconciliation statement, feed, month end, notices and chat agree for a many-to-one match. |
+| T30 | Dropping the old unique rule to allow many matches | Not additive. Leave it; add the new tables. |
+| T31 | **GST columns chosen by account name** (`tax_engine._gst_bucket` falls back to IGST when the name has no CGST, SGST or IGST). Renaming an account (Part A 5.D) can move GST between columns in GSTR-3B silently. | Use account purposes (`input_cgst`, `output_sgst` and so on) instead of names; a test that renaming a tax account leaves GSTR-1 and 3B unchanged. |
+| T32 | Reports showing the old account name | Reports read names and codes from `chart_rows`, not `GLAccount.name` (`_posted_lines` selects it today). |
+| T33 | Split expenses hiding or leaking projects | Access by `finance_expense_projects`; tests with a person who sees one of two projects. |
+| T34 | Matching dates inside a reconciled period | `check_bank_period_open` inside `_check_dated_posting`; tests for match, unmatch, exclude and posting. |
+| T35 | Tags added after posting by editing lines | Lines are immutable. Tags are written with the posting, or added later as new tag rows by ticket. Every posting path takes tags: one helper `_post_lines(..., tags=)`. |
+| T36 | Untrusted statement and 2B files | Size caps; CSV formula characters ignored; XML with external entities refused; ZIP size and entry-count limits for XLSX; parse in memory; keep the proof document and its hash. |
+| T37 | Duplicate lines with no reference | Fingerprint, plus pending-ticket check (as the import already does for references). |
+| T38 | "Approve all" approving a line that changed meanwhile | Each item is checked again at approval; a failed item is reported, the rest go on; the two-person rule still applies. |
+| T39 | Scheduled emails leaking amounts | Link only (D17); recipients re-checked against roles at send time. |
+| T40 | Depreciation rounding and over-depreciation | Remainder paise in the last period; never below salvage; one test per method with fictional numbers. |
+| T41 | Rates and budgets taken from today instead of the entry date | Mileage rate by expense date; budget spread rule fixed and tested. |
+| T42 | A report total that disagrees with the trial balance | A test that every report's totals tie back to the one trial balance (Part A 5.Q) for the same fictional books. |
+| T43 | Financial year assumed to be the calendar year | Company setting, default April–March, used by presets, budgets, year-end and ratios. |
+| T44 | 2B matching by invoice number text | Normalise case, spaces, slashes and leading zeros; match within the supplier's GSTIN only. |
+| T45 | Slow reports on real volumes | Indexes in the migration; paging on detailed reports; a test with 50,000 fictional lines finishing under a set time on SQLite. |
+| T46 | New Python dependency added casually | Only with Vijay's yes; pinned in `requirements.txt` and `constraints.txt`. XLSX, OFX, QIF and CAMT need none. |
+
+---
+
+## 21. Build order for both parts (one branch per part, numbered commits)
+
+Part A (steps 0–13, section 10) comes first and is merged first. Part B then goes on its own branch, in this order.
+Each step adds its tests first and keeps the whole suite green.
+
+14. **Single source for Part B types and fields;** `report_engine.py` skeleton; `visible_bank_ids`; the Part B migration (v92: every new table and column in sections 14–17, plus the indexes) with upgrade-equals-fresh tests on SQLite and PostgreSQL.
+15. **GST by purposes instead of names** (T31). It protects GSTR-1 and 3B before anything else changes.
+16. **Bank matching v2** (14.1), categorise from a line (14.2), exclude and undo import (14.3).
+17. **Import formats and duplicates** (14.3), rules v2 and approve-all-suggested (14.4).
+18. **Period reconciliation** (14.5), bank dashboard (14.6), deposits (14.7), bank access (14.8), card statements (14.9).
+19. **Report engine** (15.1). Move existing reports onto it with no change in figures (tests compare before and after).
+20. **New reports** (15.2), saved, shared and scheduled reports (15.3), report PDFs (15.4), budgets v2 (15.5).
+21. **RCM, GST treatment, GSTR-2B and TDS receivable** (16.1–16.3).
+22. **Split expenses and access** (16.4), mileage (16.5), employee, status, clone, bulk and import (16.6), inbox matching (16.7).
+23. **Reporting tags** (17.1).
+24. **Fixed assets** (17.2), reversing on a date (17.3), templates, import and print of journals (17.4), year-end adjustments (17.5).
+25. **Screens** (18), chat, ontology, taxonomy and other wiring (19), docs (`ONTOLOGY.md`, `ROLE_MATRIX.md`, `CHAT_READ_CATALOG.md`, `RUNBOOK.md`, a release report).
+
+Done means the same as Part A: every CI check green, and the pull request says plainly what was and was not tested.
+
+### 21.1 Tests to add for Part B (fictional data)
+- **Matching:**
+  - one bank line ↔ three bills; three receipts ↔ one deposit line;
+  - adjustment for bank charges;
+  - totals must agree to the paisa;
+  - undo;
+  - the old one-to-one matches still count;
+  - inside a reconciled period refused.
+- **Import:**
+  - each format gives the same rows for the same fictional statement;
+  - amount layouts;
+  - fingerprint duplicates;
+  - XML with an external entity refused;
+  - oversized files refused;
+  - exclude and undo-last-import.
+- **Rules v2:**
+  - all and any; each operator;
+  - old rules still work;
+  - approve-all with one changed line: that item fails, others pass.
+- **Period reconciliation:** non-zero difference refused; gaps refused; undo only the latest; opening balance locked.
+- **Bank access:** a person not named sees nothing of that bank in the feed, chat or AI copy.
+- **Reports:**
+  - every existing report gives the same figures on the new engine;
+  - compare columns add up;
+  - drill-down totals equal the cell;
+  - renamed account shows the new name;
+  - all report totals tie to the trial balance;
+  - PDF and CSV equal the screen.
+- **GST:** renaming tax accounts changes nothing in GSTR-1 or 3B; RCM posts the right heads and appears in 3B 3.1(d) and 4(A)(3).
+- **2B:** matched, partly matched, missing (both ways), tolerance, QRMP message; ITC follows the accepted status.
+- **Expenses:**
+  - split across two projects with a limited person;
+  - mileage rate by date;
+  - import makes one ticket and posts nothing.
+- **Tags:** written with posting; retag adds rows; reports filter and compare by tag; retired option kept on old lines.
+- **Assets:** SLM and WDV monthly with pro rata; rounding; sale and write-off; never below salvage; monthly draft only.
+- **Journals:** reversal drafted on its date, once; year-end flag in the 13th-month trial balance.
+- **Schedules:** email has a link and no figures; recipient outside `AMOUNT_ROLES` refused.
+- **Single source:** every new list defined once; every new ticket type in `MONEY_ITEM_TYPES` where it moves money.
