@@ -27,7 +27,7 @@ from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLin
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
                  ApprovalTicketItem, Party, Project, add_audit)
 from . import finance_text as T
-from .chart_rules import ACCOUNT_TYPES, next_profile, latest_profile
+from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, next_profile, latest_profile, purpose_is_locked
 
 STANDARDS = Path(__file__).resolve().parent / 'finance_standards'
 KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'advance': 'asset', 'inventory': 'asset',
@@ -211,7 +211,9 @@ def _chart_snapshot(db: Session, entity_id: int):
                       'account_type': (p.account_type or '') if p else '',
                       'description': (p.description or '') if p else '',
                       'child_kind': p.child_kind if p else '', 'aliases': list(p.aliases or []) if p else [],
-                      'party_id': p.party_id if p else None}
+                      'party_id': p.party_id if p else None,
+                      'system_key': (p.system_key or '') if p else '', 'locked': purpose_is_locked(p.system_key) if p else False,
+                      'display_code': (p.display_code or '') if p else ''}
     for r in rows.values():
         r['account_type'] = _infer_account_type(r, rows)
     return rows, accounts
@@ -648,6 +650,14 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
         row = rows.get(d['account_id']) if type(d.get('account_id')) is int else None
         if row is None:
             raise ValueError('Account not found in this company')
+        if row['locked']:
+            label = ACCOUNT_PURPOSES[row['system_key']][0]
+            if d.get('is_active') is False:
+                raise ValueError(f'"{row["name"]}" is a system account ({label}) and cannot be made inactive.')
+            if d.get('account_type') and str(d['account_type']).strip().lower() != row['account_type']:
+                raise ValueError(f'"{row["name"]}" is a system account ({label}); its type cannot change.')
+            if 'parent_id' in d and d['parent_id'] != row['parent']:
+                raise ValueError(f'"{row["name"]}" is a system account ({label}); it stays where it is in the chart.')
         if 'parent_id' in d and d['parent_id'] is not None:
             pid = d['parent_id']
             parent = rows.get(pid) if type(pid) is int else None
@@ -961,6 +971,11 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
                                     parent_id=ids[a['parent']], is_group=False, nature=_nature(std, a['code']), child_kind='',
                                     aliases=list(a.get('aliases') or []), standard_key=std['key']))
                 counts['placed'] += 1
+            prof = latest_profile(db, have['id'])
+            if a.get('system') and prof is not None and not prof.system_key:
+                # An account the company already had becomes the system account for its purpose (a new profile row).
+                db.add(next_profile(prof, account_id=have['id'], ticket_id=ticket_id, system_key=a['system']))
+                counts['placed'] += 1
             counts['accounts_kept'] += 1
             continue
         parent_id = ids.get(a.get('parent'))
@@ -971,6 +986,7 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
         ids[a['code']] = account.id
         db.add(GLAccountProfile(account_id=account.id, parent_id=parent_id, is_group=bool(a.get('group')),
                                 nature=_nature(std, a['code']), child_kind=a.get('child_kind', '') if a.get('group') else '',
+                                account_type=a.get('type', ''), system_key=a.get('system', ''),
                                 aliases=list(a.get('aliases') or []), standard_key=std['key'], ticket_id=ticket_id))
         counts['groups_added' if a.get('group') else 'accounts_added'] += 1
     db.flush()
@@ -1034,7 +1050,7 @@ def chart_report(db: Session, entity_id: int) -> dict:
         d, c = rolled.get(r['id'], (0, 0))
         net = d - c
         at = r.get('account_type') or ''
-        out.append({**{k: r[k] for k in ('id', 'code', 'name', 'kind', 'parent', 'is_group', 'nature', 'postable', 'active', 'account_type', 'description')},
+        out.append({**{k: r[k] for k in ('id', 'code', 'name', 'kind', 'parent', 'is_group', 'nature', 'postable', 'active', 'account_type', 'description', 'system_key', 'locked', 'display_code')},
                     'account_type_label': ZOHO_ACCOUNT_TYPES[at][2] if at in ZOHO_ACCOUNT_TYPES else at.replace('_', ' ').title(),
                     'debit_paise': d, 'credit_paise': c, 'balance_paise': abs(net), 'side': 'Dr' if net > 0 else 'Cr' if net < 0 else ''})
     by_nature = {}
