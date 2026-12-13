@@ -17,11 +17,16 @@ def _approve(admin, res):
 
 def test_manual_journal_line_keeps_its_contact(admin):
     entity_id, vendor_id, exp_id, _, _ = _setup_company_and_vendor(admin)
+    # Accounts Payable itself is kept by bills (round 14), so the contact goes on another supplier-facing account.
     with SessionLocal() as db:
-        ap_id = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == entity_id, GLAccount.code == '2000'))
+        ret = GLAccount(entity_id=entity_id, code='2050', name='Fictional Retention Held', kind='liability',
+                        active=True, posting_allowed=True)
+        db.add(ret)
+        db.commit()
+        ap_id = ret.id
     _approve(admin, write(admin, 'post', '/api/books/manual-journals', {
         'entity_id': entity_id, 'entry_date': '2026-11-15', 'reference': 'MJ-WO',
-        'narration': 'Fictional write-off of a small supplier balance',
+        'narration': 'Fictional retention held back from a supplier',
         'lines': [
             {'account_id': ap_id, 'side': 'debit', 'amount_paise': 1_000, 'supplier_id': vendor_id},
             {'account_id': exp_id, 'side': 'credit', 'amount_paise': 1_000},

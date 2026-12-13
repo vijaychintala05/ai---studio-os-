@@ -33,6 +33,40 @@ TRANSFER_EVENT = 'INTERNAL_TRANSFER_POSTED'
 MANUAL_JOURNAL_EVENT = 'MANUAL_JOURNAL_POSTED'
 
 
+def control_account_ids(db: Session, entity_id: int) -> dict[int, str]:
+    """Accounts that bills and invoices keep, by id: 'payable' or 'receivable'. What a supplier is owed and what a
+    client owes are worked out from bills, invoices, credits and payments, so a manual journal posted straight to one
+    of these accounts would make the ledger disagree with the ageing reports and statements (as Zoho keeps its
+    Accounts Payable and Receivable to transactions)."""
+    from .db import AccountingPolicy, GLAccountProfile, SalesCreditNote, SalesInvoice
+    out: dict[int, str] = {}
+    ids = set(db.scalars(select(GLAccount.id).where(GLAccount.entity_id == entity_id)))
+    # The chart's own Accounts Payable / Receivable (not a party's sub-account): the newest profile row is current.
+    newest: dict[int, GLAccountProfile] = {}
+    for prof in db.scalars(select(GLAccountProfile).where(GLAccountProfile.account_id.in_(ids or {-1}))
+                           .order_by(GLAccountProfile.id)):
+        newest[prof.account_id] = prof
+    for acc_id, prof in newest.items():
+        if prof.party_id is None and not prof.is_group and prof.account_type in ('accounts_payable', 'accounts_receivable'):
+            out[acc_id] = 'payable' if prof.account_type == 'accounts_payable' else 'receivable'
+    policy = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == entity_id))
+    if policy is not None and policy.payable_account_id:
+        out[policy.payable_account_id] = 'payable'
+    for ar_id in db.scalars(select(SalesInvoice.ar_account_id).where(SalesInvoice.entity_id == entity_id).distinct()):
+        out.setdefault(ar_id, 'receivable')
+    for ar_id in db.scalars(select(SalesCreditNote.ar_account_id).where(SalesCreditNote.entity_id == entity_id).distinct()):
+        out.setdefault(ar_id, 'receivable')
+    return out
+
+
+CONTROL_ACCOUNT_HELP = {
+    'payable': ('is kept by supplier bills, supplier credits and payments, so a manual journal cannot post to it. '
+                'Record a bill to add what you owe a supplier, or a supplier credit to lower it.'),
+    'receivable': ('is kept by client invoices, payments, credit notes and write-offs, so a manual journal cannot post '
+                   'to it. Record an invoice to add what a client owes, or a credit note or write-off to lower it.'),
+}
+
+
 def submitter(db: Session, item):
     ticket = db.get(ApprovalTicket, item.ticket_id)
     actor = db.get(User, ticket.submitter_id) if ticket and ticket.submitter_id else None
@@ -130,12 +164,15 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     if not isinstance(raw_lines, list) or not (2 <= len(raw_lines) <= 50):
         raise ValueError('A manual journal needs between 2 and 50 lines.')
     cleaned, debit_total, credit_total, touches_bank = [], 0, 0, False
+    controls = control_account_ids(db, ent.id)
     for idx, ln in enumerate(raw_lines, 1):
         if not isinstance(ln, dict) or set(ln) - {'account_id', 'side', 'amount_paise', 'project_id', 'supplier_id'}:
             raise ValueError(f'Journal line {idx} is not valid.')
         acc = db.get(GLAccount, ln.get('account_id')) if type(ln.get('account_id')) is int else None
         if acc is None or acc.entity_id != ent.id or not acc.active or not acc.posting_allowed:
             raise ValueError(f'Journal line {idx}: choose an active posting account for this company.')
+        if acc.id in controls:
+            raise ValueError(f'Journal line {idx}: {acc.name} {CONTROL_ACCOUNT_HELP[controls[acc.id]]}')
         if acc.kind == 'bank':
             touches_bank = True
         side = ln.get('side')
