@@ -40,6 +40,11 @@ def test_home_shows_approved_task_done_and_changes_requested(admin):
             ticket = write(architect, 'post', '/api/tasks', {**body, 'title': f'Fictional F7 {name}'}).json()['ticket_id']
             assert write(admin, 'post', f'/api/tickets/{ticket}/approve-and-save').is_success
             ids[name] = next(t['id'] for t in architect.get('/api/tasks').json() if t['title'] == f'Fictional F7 {name}')
+            # Only work sent for review can be approved or sent back, so each task is submitted first.
+            review = write(architect, 'post', f"/api/tasks/{ids[name]}/submit-review", {
+                'links': [{'label': 'Review evidence', 'url': f'https://example.test/fictional-f7-{name}'}], 'note': 'Fictional'})
+            assert review.is_success, review.text
+            assert write(admin, 'post', f"/api/tickets/{review.json()['ticket_id']}/approve-and-save").is_success
     assert write(admin, 'post', f"/api/tasks/{ids['done']}/review-decision", {'decision': 'approve', 'note': 'Good'}).is_success
     sent_back = write(admin, 'post', f"/api/tasks/{ids['back']}/review-decision", {'decision': 'request_changes', 'note': 'Fix the scale'})
     assert sent_back.is_success

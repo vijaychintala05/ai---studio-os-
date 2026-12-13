@@ -232,7 +232,7 @@ function wmRfiBoqTab() {
 
 function wmTasksLeaveTab() {
   const tRows = (state.wm.tasks || []).map(t => `
-    <tr><td><strong>${esc(t.title)}</strong><div class="muted">${esc(t.project_name)}</div></td><td>${esc(t.assignee || 'Unassigned')}</td><td>${esc(t.due_date || '—')}</td><td><span class="badge">${esc(t.status)}</span></td></tr>`).join('');
+    <tr><td><strong>${esc(t.title)}</strong><div class="muted">${esc(t.project_name)}</div></td><td>${esc(t.assignee || 'Unassigned')}</td><td>${esc(t.due_date ? dayText(t.due_date) : '—')}</td><td><span class="badge">${esc(statusWords(t.status))}</span></td></tr>`).join('');
   const canReview = ['admin', 'manager'].includes(state.user?.role);
   const reviewCell = l => (canReview && l.status === 'pending' && (l.user_id !== state.user?.id || state.user?.role === 'admin'))
     ? `<button type="button" class="btn btn-primary btn-sm" data-wm-leave="${Number(l.id)}:approved">Approve</button> <button type="button" class="btn btn-secondary btn-sm" data-wm-leave="${Number(l.id)}:rejected">Reject</button>` : '';

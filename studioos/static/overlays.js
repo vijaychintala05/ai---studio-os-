@@ -197,10 +197,11 @@ function filterTaskRows(orig, f, me, todayIso) {
   const plus7 = plus7Date.toISOString().slice(0, 10);
   const dueMode = f.due || 'all';
   let rows = orig.filter(t => {
-    if (f.status !== 'all' && (f.status === 'done' ? t.status !== 'done' : t.status === 'done')) return false;
+    const closed = t.is_closed ?? t.status === 'done';   // done, closed and cancelled tasks are all finished
+    if (f.status !== 'all' && (f.status === 'done' ? !closed : closed)) return false;
     if (f.mine && !me.has(t.assignee)) return false;
     const d = t.due_date ? String(t.due_date).slice(0, 10) : '';
-    if (dueMode === 'overdue') return Boolean(d && d < today && t.status !== 'done');
+    if (dueMode === 'overdue') return Boolean(d && d < today && !closed);
     if (dueMode === 'next7') return Boolean(d && d >= today && d <= plus7);
     if (dueMode === 'nodate') return !d;
     return true;
@@ -356,7 +357,7 @@ document.addEventListener('click', async e => {
     } else {
       const view = {document: 'documents', task: 'tasks', site_report: 'site', snag: 'project'}[x.type];
       state.ovRecord = view ? {view, type: x.type, id: x.id} : null;
-      if (x.type === 'snag') openProject(x.project_id, 'snags');
+      if (x.type === 'snag') openProject(x.project_id, 'site');   // snags are on the project's "Site & Snags" tab
       else if (view) {
         if (view === 'tasks') state.ovFilter = {status: 'all', mine: false, sort: state.ovFilter.sort};
         switchView(view);

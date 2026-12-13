@@ -71,11 +71,11 @@ function ppSection(key, d) {
     const canPhoto = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
     const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
-      `<td>${esc(x.severity || '—')}</td><td>${esc(x.due || '—')}</td></tr>`).join('');
+      `<td>${esc(x.severity || '—')}</td><td>${esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
     return `<p class="muted">${Number(d.open)} open</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
   if (key === 'site') {
-    return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(r.date)}</strong> ${esc(r.note)}</li>`).join('')}</ul>` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
+    return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(dayText(r.date))}</strong> ${esc(r.note)}</li>`).join('')}</ul>` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
     const canDerive = ['admin', 'manager'].includes(state.user?.role);
@@ -254,7 +254,8 @@ function ppView() {
   const canEditDetails = !d.as_role && ['admin', 'manager'].includes(state.user?.role);
   const may = roles => !d.as_role && roles.includes(state.user?.role);
   const actions = (d.sections.includes('tasks') && may(['admin', 'manager', 'architect', 'site_engineer']) ? '<button type="button" class="btn btn-primary" data-pp="add-task">Add task</button>' : '') +
-    (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' : '');
+    (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +
+      '<button type="button" class="btn btn-secondary" data-pp="add-expense">Add site expense</button>' : '');
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
   const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
@@ -269,7 +270,7 @@ function ppView() {
   const curBudget = rupees(d.data?.money?.approved_budget_paise);
   const curContract = rupees(d.data?.money?.contract_value_paise);
   const detailsEditor = canEditDetails && state.pp.editDetails ? '<section class="panel section-gap"><form class="panel-body" id="ppDetailsForm"><div class="form-grid">'+
-    '<label class="g-field"><span>Location</span><input name="location" class="form-input" maxlength="200" value="'+esc(p.location || '')+'" placeholder="City or site address"></label>'+
+    '<label class="g-field"><span>Location</span><input name="location" class="form-input" maxlength="200" value="'+esc(p.location || '')+'" data-was="'+esc(p.location || '')+'" placeholder="City or site address"></label>'+
     (d.data?.money ? '<label class="g-field"><span>Approved budget (₹)</span><input name="budget" class="form-input" inputmode="decimal" value="'+esc(curBudget)+'" data-was="'+esc(curBudget)+'" placeholder="Not decided yet"></label>'+
     '<label class="g-field"><span>Client contract value (₹)</span><input name="contract_value" class="form-input" inputmode="decimal" value="'+esc(curContract)+'" data-was="'+esc(curContract)+'" placeholder="Not decided yet"></label>' : '')+
     '</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>'+
@@ -328,6 +329,7 @@ document.addEventListener('click', e => {
   if (b.dataset.pp === 'tab') { state.pp.tab = b.dataset.tab || 'overview'; render(); return; }
   if (b.dataset.pp === 'add-task') { openTaskPanel({projectId: state.pp.id}); return; }
   if (b.dataset.pp === 'add-report') { modal('site', {projectId: state.pp.id}); return; }
+  if (b.dataset.pp === 'add-expense') { modal('siteexpense', {projectId: state.pp.id}).then(() => loadSiteExpenseOptions(true)); return; }
   if (b.dataset.pp === 'jump') { e.preventDefault(); document.getElementById('pp-' + b.dataset.key)?.scrollIntoView({block: 'start'}); }
   if (b.dataset.pp === 'chat-refresh' && state.pp.id) {
     const msgs = state.pp.chat?.messages || [];
@@ -379,7 +381,10 @@ document.addEventListener('submit', async e => {
     if (button) button.disabled = true;
     const projectId = state.pp.id;
     const values = Object.fromEntries(new FormData(e.target));
-    const data = {id: projectId, location: String(values.location || '').trim()};
+    const data = {id: projectId};
+    // Only what was changed is sent, so a request never asks someone to approve a change that changes nothing.
+    const location = String(values.location || '').trim();
+    if (location !== String(e.target.elements.location?.dataset.was || '').trim()) data.location = location;
     // Budget and contract value are two different numbers; each is sent only when it was changed.
     const amounts = [['budget', 'amount_paise', 'budget'], ['contract_value', 'contract_value_paise', 'client contract value']];
     for (const [field, key, words] of amounts) {
@@ -395,6 +400,11 @@ document.addEventListener('submit', async e => {
       }
       data[key] = paise;
       if (key === 'contract_value_paise' && (paise === null || !input.dataset.was)) data.contract_status = paise === null ? 'not_decided' : 'estimated';
+    }
+    if (Object.keys(data).length === 1) {
+      if (button) button.disabled = false;
+      notify('Nothing was changed, so nothing was sent.');
+      return;
     }
     try {
       await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({

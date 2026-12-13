@@ -298,6 +298,7 @@ const ctx = {
   esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
   pill: (l, v) => `<span class="tag ${v||''}">${l}</span>`,
   statusWords: s => ({open:'Open', in_progress:'In progress', in_review:'In review', blocked:'Blocked', done:'Done'}[s] || s),
+  dayText: s => String(s ?? ''),   // app.js turns ISO dates into 10 Nov 2026; the views only need it to exist
   empty: (i, t) => `<div class="empty">${t}</div>`,
   taskActions: (t) => `<button data-id="${t.id}">Act</button>`,
   localTodayIso: () => '2026-12-05',

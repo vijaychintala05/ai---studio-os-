@@ -603,7 +603,7 @@ async function openTaskDetailDrawer(taskId) {
       <small class="muted">${esc((r.stage || '').replaceAll('_', ' '))} · ${esc(r.actor || '')} · ${esc(String(r.at || '').slice(0, 16).replace('T', ' '))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
-    const canSubmitReview = t.status !== 'done' && t.status !== 'in_review';
+    const canSubmitReview = !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review';   // nothing to review on finished or cancelled work
     // F9: the person who sent the work for review does not get the decision buttons.
     const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
     const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
@@ -613,7 +613,7 @@ async function openTaskDetailDrawer(taskId) {
     const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
     const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
 
-    const dateRange = (t.start_date && t.due_date) ? `${t.start_date} → ${t.due_date}` : (t.due_date || t.start_date || 'Not set');
+    const dateRange = (t.start_date && t.due_date) ? `${dayText(t.start_date)} → ${dayText(t.due_date)}` : (t.due_date || t.start_date ? dayText(t.due_date || t.start_date) : 'Not set');
     const createdFmt = String(t.created_at || '').slice(0, 16).replace('T', ' ');
     const completedFmt = t.completed_at ? String(t.completed_at).slice(0, 16).replace('T', ' ') : '—';
     const drawerHtml = `<div class="tp-detail">
@@ -1102,8 +1102,8 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
     <div class="tp-task-card-meta">
       ${showProject ? `<span>${t.is_personal ? pill('Personal', 'ok') : esc(t.project || '—')}</span>` : ''}
       <span>👤 ${esc(t.assignee || 'Unassigned')}${esc(collabNote)}</span>
-      ${start ? `<span>Start: ${esc(start)}</span>` : ''}
-      <span>Due: ${due ? (overdue ? pill(due, 'critical') : esc(due)) : '—'}</span>
+      ${start ? `<span>Start: ${esc(dayText(start))}</span>` : ''}
+      <span>Due: ${due ? (overdue ? pill(dayText(due), 'critical') : esc(dayText(due))) : '—'}</span>
     </div>
     <div class="tp-task-card-foot">
       <div>${moveControl}</div>

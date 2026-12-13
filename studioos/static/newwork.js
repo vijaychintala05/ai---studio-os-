@@ -24,6 +24,11 @@ setInterval(() => {
   if (el && el.dataset.started) el.textContent = nwMins(nwElapsedMinutes(el.dataset.started));
 }, 15000);
 
+// Task names for task numbers, so a person reads "Pour slab", not "task 12". A task this person cannot see keeps its number.
+function nwTaskNames(ids) {
+  return ids.map(id => (state.tasks || []).find(t => Number(t.id) === Number(id))?.title || `task ${Number(id)}`).join(', ');
+}
+
 // ------------------------------------------------------------------ Today
 async function nwLoadToday() {
   state.nw.today = await nwApi('/api/rhythm/mine');
@@ -37,10 +42,10 @@ function nwTodayView() {
   const t = state.nw.today;
   const rows = t.items.map(i => {
     const [label, tone] = NW_REASON[i.reason] || [i.reason, ''];
-    return `<tr><td>${pill(label, tone)}</td><td>${esc(i.title)}</td><td>${esc(i.project)}</td><td>${esc(i.due || '—')}</td>` +
-      `<td>${i.blocked_by.length ? `<span class="muted">Waiting on task${i.blocked_by.length === 1 ? '' : 's'} ${i.blocked_by.map(Number).join(', ')}</span>` : ''}</td></tr>`;
+    return `<tr><td>${pill(label, tone)}</td><td>${esc(i.title)}</td><td>${esc(i.project)}</td><td>${esc(i.due ? dayText(i.due) : '—')}</td>` +
+      `<td>${i.blocked_by.length ? `<span class="muted">Waiting on ${esc(nwTaskNames(i.blocked_by))}</span>` : ''}</td></tr>`;
   }).join('');
-  return head('Today', `Overdue first, then due today, then ready to start. ${esc(t.date)}`) +
+  return head('Today', `Overdue first, then due today, then ready to start. ${esc(dayText(t.date))}`) +
     nwStatusPanel() + `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Your list</div><div class="panel-sub">${t.items.length} task${t.items.length === 1 ? '' : 's'}. Closing a task still needs everything it depends on to be done.</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>When</th><th>Task</th><th>Project</th><th>Due</th><th>Blocked</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('☑', 'Nothing needs you today', 'No overdue or due-today tasks, and nothing newly ready to start.')) + '</section>';
@@ -72,7 +77,7 @@ function nwTimerPanel(tm) {
       `<button class="btn btn-primary" data-nw="stop">Stop and draft the entry</button> <button class="btn btn-secondary" data-nw="discard">Discard</button>` +
       `<p class="muted">Stopping drafts a time entry. Nothing is recorded until it is approved.</p></div>`;
   }
-  const openTasks = (state.tasks || []).filter(t => t.status !== 'done');
+  const openTasks = (state.tasks || []).filter(t => !(t.is_closed ?? t.status === 'done'));
   const taskControl = openTasks.length
     ? `<select class="form-input" name="task_id" aria-label="Task"><option value="">Choose a task (optional)</option>${openTasks.map(t => `<option value="${Number(t.id)}">#${Number(t.id)} · ${esc(t.title)}${t.project ? ' (' + esc(t.project) + ')' : ''}</option>`).join('')}</select>`
     : `<input class="form-input" name="task_id" inputmode="numeric" placeholder="Task number" aria-label="Task number">`;
@@ -99,11 +104,11 @@ function nwTimeView() {
   }
   const {timer, entries, cal, settings} = state.nw.time;
   const money = entries.some(e => 'cost_paise' in e);
-  const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(e.work_date)}</td><td data-label="On">${e.task_id ? 'Task ' + Number(e.task_id) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
+  const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(dayText(e.work_date))}</td><td data-label="On">${e.task_id ? esc(nwTaskNames([e.task_id])) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
     `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
-  const leave = (cal.leave || []).map(l => `<li>${esc(l.start_date)} to ${esc(l.end_date)}${l.kind ? ' · ' + esc(l.kind) : ''}</li>`).join('');
-  const hol = (cal.holidays || []).map(h => `<li>${esc(h.date)} · ${esc(h.name)}</li>`).join('');
+  const leave = (cal.leave || []).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(l.kind) : ''}</li>`).join('');
+  const hol = (cal.holidays || []).map(h => `<li>${esc(dayText(h.date))} · ${esc(h.name)}</li>`).join('');
   return head('My time', `Approved so far: ${esc(nwMins(approved))}. Limits: ${esc(nwMins(settings.time_daily_limit_minutes))} a day, ${esc(nwMins(settings.time_weekly_limit_minutes))} a week.`) +
     `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${nwTimerPanel(timer)}</section>` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. Nobody approves their own time.</div></div></div>` +
@@ -126,9 +131,10 @@ function nwPlanBody(p) {
   const byStage = {};
   s.tasks.forEach(t => { (byStage[t.stage_id ?? 'none'] = byStage[t.stage_id ?? 'none'] || []).push(t); });
   const order = s.stages.map(x => x.id).concat(byStage.none ? ['none'] : []);
-  const stages = order.filter(k => byStage[k]).map(k => `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">${esc(k === 'none' ? 'No stage' : stageName(k) + ' (stage ' + k + ')')}</div></div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Status</th><th>Due</th><th>Slipped</th><th>Blocked by</th></tr></thead><tbody>${byStage[k].map(t =>
-    `<tr><td>${esc(t.title)}</td><td>${esc(t.status)}</td><td>${esc(t.due_date || '—')}</td><td>${t.slipped_days ? pill(t.slipped_days + ' day' + (t.slipped_days === 1 ? '' : 's'), 'warn') : '—'}</td>` +
-    `<td>${t.blocked_by.length ? esc(t.blocked_by.join(', ')) : '—'}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
+  const titleOf = id => (s.tasks.find(x => Number(x.id) === Number(id)) || {}).title || nwTaskNames([id]);
+  const stages = order.filter(k => byStage[k]).map(k => `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">${esc(k === 'none' ? 'No stage' : stageName(k))}</div></div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Status</th><th>Due</th><th>Slipped</th><th>Blocked by</th></tr></thead><tbody>${byStage[k].map(t =>
+    `<tr><td>${esc(t.title)}</td><td>${esc(statusWords(t.status))}</td><td>${esc(t.due_date ? dayText(t.due_date) : '—')}</td><td>${t.slipped_days ? pill(t.slipped_days + ' day' + (t.slipped_days === 1 ? '' : 's'), 'warn') : '—'}</td>` +
+    `<td>${t.blocked_by.length ? esc(t.blocked_by.map(titleOf).join(', ')) : '—'}</td></tr>`).join('')}</tbody></table></div></section>`).join('');
   const b = p.budgets, m = p.money;
   const budgetRows = b ? b.budgets.map(x => `<tr><td>${esc(x.scope === 'project' ? 'Whole project' : x.scope + ' ' + (x.ref_id ?? ''))}</td><td class="num">${esc(nwRs(x.budget_paise))}</td><td class="num">${esc(nwRs(x.actual_paise))}${x.expense_basis==='posted_books'?'<div class="muted">Expenses from the books</div>':''}</td><td class="num">${esc(nwRs(x.forecast_paise))}</td><td>${pill(NW_HEALTH[x.tag][0], NW_HEALTH[x.tag][1])}</td></tr>`).join('') : '';
   const open = b ? b.breaches.filter(x => x.open).length : 0;
