@@ -126,7 +126,7 @@ def budget_cleared(db: Session, entity_id: int, account_id: int, year_month: str
     """True when the latest event for this company, account and month is a removal, not a budget."""
     last_budget = db.scalar(select(func.max(FinanceAccountBudget.id)).where(
         FinanceAccountBudget.entity_id == entity_id, FinanceAccountBudget.account_id == account_id,
-        FinanceAccountBudget.year_month == year_month))
+        FinanceAccountBudget.year_month == year_month, FinanceAccountBudget.project_id.is_(None)))
     if last_budget is None:
         return True
     budget_at = db.get(FinanceAccountBudget, last_budget).created_at

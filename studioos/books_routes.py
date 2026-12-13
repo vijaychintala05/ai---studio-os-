@@ -486,6 +486,7 @@ class DirectBillIn(BaseModel):
     amount_paise: int
     lines: list[DirectBillLineIn] = Field(min_length=1, max_length=50)
     supply_type: str = Field(default='intra', max_length=10)
+    rcm_kind: str = Field(default='', max_length=30)
     tds_section: str = Field(default='', max_length=16)
     tds_paise: int = Field(default=0, ge=0)
     tds_account_id: int | None = None
@@ -497,6 +498,16 @@ class DirectBillIn(BaseModel):
     attachment_id: int | None = None
     receipt_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
     request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.get('/suppliers/{supplier_id}/gst-treatment')
+def supplier_gst_treatment(supplier_id: int, date: str | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """How GST is treated for this supplier on a bill dated ``date``: whether it may charge GST and whether reverse charge can apply."""
+    from .gst_treatment import supplier_treatment
+    try:
+        return supplier_treatment(db, supplier_id, date)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
 
 
 @router.get('/bill-options')
@@ -1006,6 +1017,24 @@ def get_bank_feed(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db
         raise HTTPException(404, str(exc))
 
 
+def _saved_import_columns(db, bank_id, headers):
+    """The mapping last used for this bank, if every column it names is in this file."""
+    from .db import FinanceBankImportMapping
+    row = db.scalar(select(FinanceBankImportMapping).where(FinanceBankImportMapping.bank_id == bank_id))
+    cols = (row.columns or {}) if row else {}
+    return cols if cols and all(name in headers for name in cols.values()) else None
+
+
+def _remember_import_columns(db, bank_id, user_id, columns):
+    from .db import FinanceBankImportMapping
+    row = db.scalar(select(FinanceBankImportMapping).where(FinanceBankImportMapping.bank_id == bank_id))
+    clean = {str(k)[:30]: str(x)[:100] for k, x in columns.items() if x}
+    if row is None:
+        db.add(FinanceBankImportMapping(bank_id=bank_id, columns=clean, updated_by=user_id))
+    else:
+        row.columns = clean; row.updated_by = user_id; row.updated_at = datetime.now(timezone.utc)
+
+
 @router.post('/bank-feed/{bank_id}/import-csv')
 def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-5: Parse a bank statement CSV and create one multi-item draft ticket for approval."""
@@ -1025,10 +1054,14 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
             csv_text = bfmt.xlsx_to_csv(payload if isinstance(payload, bytes) else b'', v.sheet)
         if v.inspect_only:
             if v.format in ('csv', 'xlsx'):
-                return inspect_bank_csv(csv_text)
+                out = inspect_bank_csv(csv_text)
+                saved = _saved_import_columns(db, bank_id, out['headers'])
+                return {**out, 'saved_columns': saved}
             return {'rows': len(bfmt.parse_other(v.format, payload)), 'headers': [], 'suggested_columns': {}}
         if not v.preview and not v.evidence_document_id:
             raise ValueError('Choose the proof document for this bank statement.')
+        if v.format in ('csv', 'xlsx') and v.columns is None:
+            v.columns = _saved_import_columns(db, bank_id, inspect_bank_csv(csv_text)['headers'])   # None = recognise the columns by name
         parsed = parse_bank_csv(csv_text, v.columns) if v.format in ('csv', 'xlsx') else bfmt.parse_other(v.format, payload)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
@@ -1086,6 +1119,8 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, str(exc))
+    if v.format in ('csv', 'xlsx') and v.columns:
+        _remember_import_columns(db, bank_id, user.id, v.columns)
     db.commit()
     return {'ticket_id': ticket.id, 'imported_count': len(items), 'skipped_count': skipped, 'status': ticket.status}
 
@@ -1562,22 +1597,24 @@ def _run_report(db, kind, params, user=None):
 
 @router.get('/reports/run')
 def report_run(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
-               date_to: str | None = None, compare: int = 0, tag: str | None = None, compare_projects: str | None = None,
+               date_to: str | None = None, compare: int = 0, tag: str | None = None, compare_projects: str | None = None, account_id: int | None = None, party_id: int | None = None, columns: str | None = None,
                user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """One runner for every statement report: period presets, compare columns and a drill-down filter."""
     return _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from,
                                   'date_to': date_to, 'compare': compare, 'tag': tag,
-                                  'compare_projects': _int_list(compare_projects)}, user)
+                                  'compare_projects': _int_list(compare_projects), 'account_id': account_id, 'party_id': party_id, 'columns': columns}, user)
 
 
 @router.get('/reports/run.pdf')
 def report_run_pdf(entity_id: int, kind: str = 'pnl', preset: str | None = None, project_id: int | None = None, date_from: str | None = None,
-                   date_to: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+                   date_to: str | None = None, tag: str | None = None, compare: int = 0, account_id: int | None = None, party_id: int | None = None,
+                   columns: str | None = None, user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
     """The same report as the screen, as a PDF with the company, period and filters at the top."""
     from .db import AccountingEntity
     from .report_pdf import render_report_pdf
     from .chart_of_accounts import local_today
-    data = _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to}, user)
+    data = _run_report(db, kind, {'entity_id': entity_id, 'preset': preset, 'project_id': project_id, 'date_from': date_from, 'date_to': date_to,
+                                  'tag': tag, 'compare': compare, 'account_id': account_id, 'party_id': party_id, 'columns': columns}, user)
     ent = db.get(AccountingEntity, entity_id)
     pdf = render_report_pdf(db, data, getattr(ent, 'name', '') or '', local_today().isoformat())
     return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': f'inline; filename="{kind}.pdf"'})
@@ -1997,6 +2034,7 @@ class AccountBudgetIn(BaseModel):
     fiscal_year: str = Field(min_length=4, max_length=12)
     year_month: str = Field(min_length=7, max_length=7)
     budget_paise: int = Field(gt=0)
+    project_id: int | None = None
     note: str = Field(default='', max_length=250)
     request_key: str | None = Field(default=None, max_length=120)
 
@@ -2204,6 +2242,7 @@ class BudgetYearIn(BaseModel):
     start_year: int
     annual_paise: int | None = None
     monthly_paise: list[int] | None = None
+    project_id: int | None = None
     note: str = Field(default='', max_length=250)
 
 
@@ -2212,6 +2251,7 @@ class BudgetCopyIn(BaseModel):
     from_year: int
     to_year: int
     rise_bps: int = 0
+    project_id: int | None = None
 
 
 @router.post('/account-budgets/year')
@@ -2219,7 +2259,7 @@ def create_year_budget_draft(v: BudgetYearIn, user: User = Depends(permit(*FINAN
     """Draft a whole financial year of monthly budgets for one account as one ticket."""
     from .budget_tools import year_payloads
     try:
-        payloads = year_payloads(v.entity_id, v.account_id, v.start_year, annual_paise=v.annual_paise, monthly_paise=v.monthly_paise, note=v.note)
+        payloads = year_payloads(v.entity_id, v.account_id, v.start_year, annual_paise=v.annual_paise, monthly_paise=v.monthly_paise, note=v.note, project_id=v.project_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     t = _multi_item_ticket(db, user, 'finance_account_budget', payloads, f'{len(payloads)} monthly budgets for one account')
@@ -2231,7 +2271,7 @@ def copy_year_budget_draft(v: BudgetCopyIn, user: User = Depends(permit(*FINANCE
     """Draft next year's budgets from this year's, each raised by a percentage, as one ticket."""
     from .budget_tools import copy_payloads
     try:
-        payloads = copy_payloads(db, v.entity_id, v.from_year, v.to_year, rise_bps=v.rise_bps)
+        payloads = copy_payloads(db, v.entity_id, v.from_year, v.to_year, rise_bps=v.rise_bps, project_id=v.project_id)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     t = _multi_item_ticket(db, user, 'finance_account_budget', payloads, f'{len(payloads)} budgets copied to the next financial year')

@@ -26,7 +26,7 @@ DIRECT_BILL_FIELDS = {
     'finance_direct_bill': {
         'entity_id', 'supplier_id', 'invoice_number', 'bill_date', 'due_date',
         'payment_terms_days', 'amount_paise', 'lines', 'note', 'attachment_id', 'receipt_ids', 'request_key',
-        'supply_type', 'tds_section', 'tds_paise', 'tds_account_id',
+        'supply_type', 'tds_section', 'tds_paise', 'tds_account_id', 'rcm_kind',
         'cgst_account_id', 'sgst_account_id', 'igst_account_id', 'po_id',
     },
     'finance_reverse_direct_bill': {'bill_id', 'reason'},
@@ -380,11 +380,25 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     else:
         cgst_paise = sgst_paise = 0
         igst_paise = tax_total
-    if tax_total > 0 and not (supplier.gstin or '').strip():
+    if tax_total > 0 and not (supplier.gstin or '').strip() and not data.get('rcm_kind'):
         # Only a GST-registered supplier can charge GST, and its GSTIN is what GSTR-2B matches the credit to (Zoho turns
         # the tax off for an unregistered supplier). Without it the GST would sit in GSTR-3B as credit you cannot claim.
         raise ValueError(f'{supplier.name} has no GSTIN, so this bill cannot claim GST. Add their GSTIN on the supplier, '
                          'or enter the bill at 0% GST if they are not registered.')
+    from .gst_treatment import RCM_KINDS, supplier_treatment
+    treat = supplier_treatment(db, supplier.id, data.get('bill_date'))
+    if tax_total > 0 and treat['registration'] == 'composition':
+        raise ValueError(f"{supplier.name} is a composition supplier and cannot charge GST. Enter the bill without GST: no credit can be claimed.")
+    rcm_kind = str(data.get('rcm_kind') or '').strip().lower()
+    rcm = {'cgst': 0, 'sgst': 0, 'igst': 0}
+    if rcm_kind:
+        if rcm_kind not in RCM_KINDS:
+            raise ValueError('Choose a reverse charge kind from the list.')
+        if tax_total > 0:
+            raise ValueError('Under reverse charge the supplier charges no GST. Set the line GST to 0%; the app works out the tax you pay and claim back.')
+        from .tax_engine import compute_rcm
+        calc = compute_rcm(rcm_kind, taxable_total, supply_type)
+        rcm = {'cgst': calc['cgst_paise'], 'sgst': calc['sgst_paise'], 'igst': calc['igst_paise']}
     tds_paise = data.get('tds_paise') or 0
     if type(tds_paise) is not int or tds_paise < 0 or tds_paise >= taxable_total + tax_total:
         raise ValueError('TDS amount must be a non-negative integer less than the gross bill total.')
@@ -406,6 +420,10 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         tax_accs['sgst'] = _resolve_bill_account(db, ent.id, data.get('sgst_account_id'), code='INPUT_SGST', kind='input_tax', label='Input SGST')
     if igst_paise > 0:
         tax_accs['igst'] = _resolve_bill_account(db, ent.id, data.get('igst_account_id'), code='INPUT_IGST', kind='input_tax', label='Input IGST')
+    for head, amt in rcm.items():
+        if amt > 0:
+            tax_accs[f'rcm_in_{head}'] = _resolve_bill_account(db, ent.id, None, code=f'INPUT_{head.upper()}', kind='input_tax', label=f'Input {head.upper()}')
+            tax_accs[f'rcm_out_{head}'] = _resolve_bill_account(db, ent.id, None, code=f'OUTPUT_{head.upper()}', kind='output_tax', label=f'Output {head.upper()}')
     if tds_paise > 0:
         tax_accs['tds'] = _resolve_bill_account(db, ent.id, data.get('tds_account_id'), code='TDS_PAYABLE', kind='liability', label='TDS Payable')
 
@@ -438,7 +456,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     tax_meta = {
         'taxable_paise': taxable_total, 'cgst_paise': cgst_paise, 'sgst_paise': sgst_paise,
         'igst_paise': igst_paise, 'tds_section': tds_section, 'tds_paise': tds_paise,
-        'supply_type': supply_type, 'tax_accs': tax_accs, 'po_id': po_id,
+        'supply_type': supply_type, 'tax_accs': tax_accs, 'po_id': po_id, 'rcm_kind': rcm_kind, 'rcm': rcm,
     }
     return ent, policy, payable, supplier, inv, lines, note.strip(), att_id, tax_meta
 
@@ -625,6 +643,7 @@ def apply(db: Session, item, actor: str) -> dict:
         sgst_paise=tax_meta['sgst_paise'], igst_paise=tax_meta['igst_paise'],
         tds_section=tax_meta['tds_section'], tds_paise=tax_meta['tds_paise'],
         supply_type=tax_meta['supply_type'], po_id=tax_meta['po_id'],
+        rcm_kind=tax_meta['rcm_kind'], rcm_paise=sum(tax_meta['rcm'].values()),
         note=note, attachment_id=att_id, ticket_id=item.ticket_id,
     )
     db.add(bill)
@@ -651,6 +670,10 @@ def apply(db: Session, item, actor: str) -> dict:
         journal_lines.append((tax_meta['tax_accs']['igst'].id, 'debit', tax_meta['igst_paise'], None))
     if tax_meta['tds_paise'] > 0:
         journal_lines.append((tax_meta['tax_accs']['tds'].id, 'credit', tax_meta['tds_paise'], None))
+    for head, amt in tax_meta['rcm'].items():   # reverse charge: the tax is both owed and claimed, so the supplier is owed nothing more
+        if amt > 0:
+            journal_lines.append((tax_meta['tax_accs'][f'rcm_in_{head}'].id, 'debit', amt, None))
+            journal_lines.append((tax_meta['tax_accs'][f'rcm_out_{head}'].id, 'credit', amt, None))
     journal_lines.append((payable.id, 'credit', bill.amount_paise, None))
     journal = _post_lines(
         db, entity_id=ent.id, event_kind=DIRECT_BILL_EVENT, event_key=f'direct_bill:{bill.id}',

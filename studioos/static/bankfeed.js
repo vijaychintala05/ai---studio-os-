@@ -147,6 +147,7 @@ function bfColumnsReady(columns) {
 const bfMappingKey = bank => `studioos-bank-csv:${state.user?.username}:${Number(bank)}`;
 
 function bfRememberedColumns(bank, inspection) {
+  if (inspection.saved_columns && bfColumnsReady(inspection.saved_columns)) return inspection.saved_columns;   // shared, saved on the server
   try {
     const saved = JSON.parse(localStorage.getItem(bfMappingKey(bank)));
     if (saved && Object.values(saved).every(name => inspection.headers.includes(name)) && bfColumnsReady(saved)) return saved;

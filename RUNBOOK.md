@@ -457,12 +457,15 @@ Every chart change is an approval ticket; a person reviews it before anything po
 - **Moved entries report**: Books reports, `moved-entries` (CSV export supported).
 - **Database**: version 91 adds columns and four tables (additive only). It touches `db.py` and a migration, so the pull request waits for the owner's yes before merge.
 
-## Banking, reports, tags and fixed assets (v93 to v99)
+## Banking, reports, tags and fixed assets (v93 to v100)
 All of these are approval tickets; a person reviews before anything posts. Nothing here is tagged or deployed by an agent.
 - **Reconcile a bank period** (Reports, More Books tools, Bank reconciliation): needs every statement line in the period matched or set aside, and the closing balance to agree to the paisa. A reconciled period is locked: no match, un-match or posting dated inside it until the latest period is undone.
 - **Saved and scheduled reports** are preferences. A schedule sends an in-app notice with a sign-in link; figures are never sent. Scheduled notices go out with the owner's daily check.
 - **GSTR-2B check:** upload the portal JSON or a CSV; nothing is saved. A difference of ₹1 or less in a tax head counts as matched.
 - **Fixed assets:** register an asset, then post depreciation one month at a time, in order. A posted month is undone like any journal, by a reversal ticket.
-- **Yearly budgets:** Books, More tools, Yearly budgets. One account for a whole April-to-March year, or copy a year to the next with a rise. Each is one ticket. Budget vs actual in More reports covers up to 24 months.
+- **Reverse charge:** on the supplier bill pick the kind (transport, legal, import of services, unregistered rent) and set line GST to 0%. The bill posts Input and Output GST for the tax, so GSTR-3B shows both and the supplier is owed the bill value only. The note under the field says how the supplier's tax profile treats GST.
+- **Report columns and filters:** More reports can be limited to one account or one supplier or client (day book, journal report, ledger, expense reports) and the columns can be hidden and reordered; saved reports and the PDF keep the choice.
+- **Bank import mapping:** the columns used for a bank's last import are offered again, for everyone, when the next file has the same column names.
+- **Yearly budgets:** Books, More tools, Yearly budgets. One account (optionally for one project) for a whole April-to-March year, or copy a year to the next with a rise. Each is one ticket. Budget vs actual in More reports covers up to 24 months.
 - **Journal tools:** Books, More tools, Journal tools. Copy a posted journal, save and reuse a template, import up to 50 journals from a CSV (one ticket), print a journal. "Reverse on a date" only plans it: on that day the daily job drafts the reversing journal as a ticket, and a person approves it. If the date falls in a closed period the draft is skipped and the reversal must be done by hand. The Year-end adjustments report lists journals entered after their financial year ended.
 - **Rollback:** the migrations only add columns, tables and indexes. To roll back, restore the pre-migration backup the app takes before a schema change.

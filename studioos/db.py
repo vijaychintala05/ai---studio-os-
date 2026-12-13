@@ -983,6 +983,8 @@ class FinanceDirectBill(Base):
     tds_section: Mapped[str] = mapped_column(String(16), default='')
     tds_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     supply_type: Mapped[str] = mapped_column(String(10), default='intra')
+    rcm_kind: Mapped[str] = mapped_column(String(30), default='')      # v100: reverse charge kind; '' = none
+    rcm_paise: Mapped[int] = mapped_column(BigInteger, default=0)      # v100: tax the buyer pays and claims back
     po_id: Mapped[int | None] = mapped_column(ForeignKey('finance_purchase_orders.id'), nullable=True, index=True)
     note: Mapped[str] = mapped_column(String(500), default='')
     attachment_id: Mapped[int | None] = mapped_column(ForeignKey('documents.id'), nullable=True)
@@ -1448,6 +1450,17 @@ class FinanceAssetDepreciation(Base):
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (UniqueConstraint('asset_id', 'year_month', name='ux_asset_dep_month'),)
+
+
+class FinanceBankImportMapping(Base):
+    """v100: the CSV column mapping last used for a bank account, so the next statement from that bank is mapped the same way for
+    everyone. One row per bank; a preference, not money."""
+    __tablename__ = 'finance_bank_import_mappings'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), unique=True)
+    columns: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by: Mapped[int] = mapped_column(ForeignKey('users.id'))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class FinanceJournalTemplate(Base):
@@ -1969,6 +1982,7 @@ class FinanceAccountBudget(Base):
     year_month: Mapped[str] = mapped_column(String(7), index=True)
     budget_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('budget_paise > 0', name='ck_acc_budget_pos'))
     note: Mapped[str] = mapped_column(String(250), default='')
+    project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True)   # v100: a budget for one project; empty = the whole company
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 

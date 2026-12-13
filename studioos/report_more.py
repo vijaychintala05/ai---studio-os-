@@ -23,10 +23,21 @@ def _names(db, entity_id):
     return chart_rows(db, entity_id)
 
 
-def day_book(db: Session, entity_id: int, *, date_from=None, date_to=None, project_ids=None) -> dict:
-    """Every posted journal in the range, oldest first, with its lines. Paged by MAX_ROWS lines."""
+def _journals_of_party(db, entity_id, party_id):
+    return {j for j in db.scalars(select(GLLine.journal_id).where((GLLine.supplier_id == party_id) | (GLLine.party_id == party_id)))}
+
+
+def day_book(db: Session, entity_id: int, *, date_from=None, date_to=None, project_ids=None, account_id=None, party_id=None) -> dict:
+    """Every posted journal in the range, oldest first, with its lines. Paged by MAX_ROWS lines.
+    ``account_id`` keeps the journals that touch that account; ``party_id`` those with a line for that supplier or client."""
     rows = [r for r in _posted_lines(db, entity_id, date_from=date_from, date_to=date_to)
             if project_ids is None or r.project_id is None or r.project_id in project_ids]
+    if account_id is not None:
+        keep = {r.journal_id for r in rows if r.id == account_id}
+        rows = [r for r in rows if r.journal_id in keep]
+    if party_id is not None:
+        keep = _journals_of_party(db, entity_id, party_id)
+        rows = [r for r in rows if r.journal_id in keep]
     meta = _names(db, entity_id)
     by_j: dict[int, dict] = {}
     for r in rows:
@@ -143,8 +154,13 @@ def business_ratios(db: Session, entity_id: int, *, date_from=None, date_to=None
                        for k, n, f, a, b in rows]}
 
 
-def _expense_rows(db, entity_id, date_from, date_to, project_ids):
+def _expense_rows(db, entity_id, date_from, date_to, project_ids, party_id=None, account_id=None):
+    """``account_id`` is the expense account (category); ``party_id`` the supplier or client."""
     q = select(FinanceExpense).where(FinanceExpense.entity_id == entity_id)
+    if account_id is not None:
+        q = q.where(FinanceExpense.expense_account_id == account_id)
+    if party_id is not None:
+        q = q.where((FinanceExpense.vendor_id == party_id) | (FinanceExpense.customer_id == party_id))
     if date_from:
         q = q.where(FinanceExpense.date >= date_from)
     if date_to:
@@ -152,13 +168,13 @@ def _expense_rows(db, entity_id, date_from, date_to, project_ids):
     return [e for e in db.scalars(q) if project_ids is None or e.project_id is None or e.project_id in project_ids]
 
 
-def expense_summary(db: Session, entity_id: int, *, group_by: str, date_from=None, date_to=None, project_ids=None) -> dict:
+def expense_summary(db: Session, entity_id: int, *, group_by: str, date_from=None, date_to=None, project_ids=None, party_id=None, account_id=None) -> dict:
     """Expenses by category, employee (who submitted), project or client."""
     if group_by not in ('category', 'employee', 'project', 'client'):
         raise ValueError('Group expenses by category, employee, project or client.')
     meta = _names(db, entity_id)
     groups: dict = {}
-    for e in _expense_rows(db, entity_id, date_from, date_to, project_ids):
+    for e in _expense_rows(db, entity_id, date_from, date_to, project_ids, party_id, account_id):
         key = {'category': e.expense_account_id, 'employee': e.submitted_by_id, 'project': e.project_id, 'client': e.customer_id}[group_by]
         g = groups.setdefault(key, {'key': key, 'count': 0, 'amount_paise': 0, 'tax_paise': 0})
         g['count'] += 1; g['amount_paise'] += e.amount_paise; g['tax_paise'] += e.tax_paise or 0
@@ -175,13 +191,13 @@ def expense_summary(db: Session, entity_id: int, *, group_by: str, date_from=Non
     return {'group_by': group_by, 'rows': rows, 'total_paise': sum(g['amount_paise'] for g in rows)}
 
 
-def billable_expenses(db: Session, entity_id: int, *, date_from=None, date_to=None, project_ids=None) -> dict:
+def billable_expenses(db: Session, entity_id: int, *, date_from=None, date_to=None, project_ids=None, party_id=None, account_id=None) -> dict:
     """Billable expenses split into unbilled, invoiced and non-billable."""
     billed = {}
     for b in db.scalars(select(FinanceExpenseBilling)):
         billed[b.expense_id] = billed.get(b.expense_id, 0) + b.billed_paise
     out = {'unbilled': [], 'invoiced': [], 'non_billable': []}
-    for e in _expense_rows(db, entity_id, date_from, date_to, project_ids):
+    for e in _expense_rows(db, entity_id, date_from, date_to, project_ids, party_id, account_id):
         row = {'expense_id': e.id, 'date': e.date, 'amount_paise': e.amount_paise, 'customer_id': e.customer_id, 'project_id': e.project_id,
                'billed_paise': billed.get(e.id, 0)}
         out['non_billable' if not e.billable else 'invoiced' if e.id in billed else 'unbilled'].append(row)
@@ -189,10 +205,10 @@ def billable_expenses(db: Session, entity_id: int, *, date_from=None, date_to=No
     return {**out, 'totals_paise': totals}
 
 
-def expense_details(db: Session, entity_id: int, *, date_from=None, date_to=None, project_ids=None) -> dict:
+def expense_details(db: Session, entity_id: int, *, date_from=None, date_to=None, project_ids=None, party_id=None, account_id=None) -> dict:
     rows = [{'expense_id': e.id, 'date': e.date, 'amount_paise': e.amount_paise, 'tax_paise': e.tax_paise or 0, 'project_id': e.project_id,
              'vendor_id': e.vendor_id, 'receipt_id': e.receipt_id, 'note': e.note, 'journal_id': e.journal_id}
-            for e in sorted(_expense_rows(db, entity_id, date_from, date_to, project_ids), key=lambda e: (e.date, e.id))]
+            for e in sorted(_expense_rows(db, entity_id, date_from, date_to, project_ids, party_id, account_id), key=lambda e: (e.date, e.id))]
     return {'expenses': rows[:MAX_ROWS], 'truncated': len(rows) > MAX_ROWS, 'total_paise': sum(r['amount_paise'] for r in rows)}
 
 

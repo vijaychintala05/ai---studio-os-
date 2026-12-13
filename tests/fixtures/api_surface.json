@@ -216,6 +216,7 @@
   "POST /api/tax-rules/propose",
   "GET /api/books/home",
   "GET /api/books/parties/{party_id}",
+  "GET /api/books/suppliers/{supplier_id}/gst-treatment",
   "GET /api/books/bill-options",
   "POST /api/books/bills",
   "GET /api/books/bills-due",
@@ -628,7 +629,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 562,
+ "route_count": 563,
  "routes": [
   {
    "dependencies": [],
@@ -2426,6 +2427,19 @@
     "GET"
    ],
    "path": "/api/books/reports/trial-balance",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "supplier_gst_treatment",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/suppliers/{supplier_id}/gst-treatment",
    "status_code": null
   },
   {

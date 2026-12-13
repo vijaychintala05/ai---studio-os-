@@ -60,3 +60,25 @@ def test_compare_two_projects(admin):
     assert admin.get(f'/api/books/reports/run?kind=pnl&entity_id={entity}&date_from=2026-04-01&date_to=2026-06-30&compare_projects={ids[0]}').status_code == 422
     assert admin.get(f'/api/books/reports/run?kind=trial_balance&entity_id={entity}&compare_projects={ids[0]},{ids[1]}').status_code == 422
     assert admin.get(f'/api/books/reports/run?kind=pnl&entity_id={entity}&compare_projects=a,b').status_code == 422
+
+
+def test_project_budgets_are_separate_from_company_budgets(admin):
+    from studioos.db import Project, SessionLocal
+    from sqlalchemy import select
+    entity, _p, _v = _setup_with_chart(admin)
+    aid = admin.get('/api/books/journal-options').json()['accounts'][0]['id']
+    assert approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Budget Project', 'budget': '1000000'}).status_code == 200
+    with SessionLocal() as db:
+        pid = db.scalar(select(Project.id).where(Project.name == 'Fictional Budget Project'))
+        # the project must belong to the company before it can carry a budget there
+        db.get(Project, pid).company_id = entity
+        db.commit()
+    r = write(admin, 'post', '/api/books/account-budgets/year', {'entity_id': entity, 'account_id': aid, 'start_year': 2026, 'annual_paise': 2_400_000, 'project_id': pid})
+    assert r.status_code == 200, r.text
+    assert write(admin, 'post', f"/api/tickets/{r.json()['ticket_id']}/approve-and-save", {}).status_code == 200
+    base = f'/api/books/reports/run?kind=budget_vs_actual&entity_id={entity}&date_from=2026-04-01&date_to=2027-03-31'
+    proj = admin.get(base + f'&project_id={pid}').json()
+    assert [x for x in proj['rows'] if x['account_id'] == aid][0]['budget_paise'] == 2_400_000 and proj['project_id'] == pid
+    assert not [x for x in admin.get(base).json()['rows'] if x['account_id'] == aid]     # the company budget is untouched
+    c = write(admin, 'post', '/api/books/account-budgets/copy-year', {'entity_id': entity, 'from_year': 2026, 'to_year': 2027, 'rise_bps': 500, 'project_id': pid})
+    assert c.status_code == 200 and c.json()['budget_count'] == 12

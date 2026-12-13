@@ -312,6 +312,18 @@ function bkSyncBillSupplyType(form, opts) {
   form.supply_type.value = supState === company.state_code ? 'intra' : 'inter';
 }
 
+// What the supplier's tax profile says about GST on this bill (registered, composition, unregistered, overseas).
+async function bkShowGstTreatment(form) {
+  const note = document.getElementById('bkGstNote');
+  if (!note) return;
+  const id = Number(form.supplier_id?.value);
+  if (!id) { note.textContent = ''; return; }
+  try {
+    const t = await api(`/api/books/suppliers/${id}/gst-treatment?date=${encodeURIComponent(form.bill_date?.value || '')}`);
+    note.textContent = t.note || '';
+  } catch (e) { note.textContent = ''; }
+}
+
 function bkBillFormHtml() {
   const opts = state.bk.billOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading bill form…</div></div></section>';
@@ -335,6 +347,7 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Payment terms (days) *</span><input type="number" name="payment_terms_days" class="form-input" min="0" max="365" required value="30"></label>` +
     `<label class="g-field"><span>Due date *</span><input type="date" name="due_date" class="form-input" required value="${esc(due)}"></label>` +
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
+    `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
     `<label class="g-field"><span>TDS section (optional)</span><select name="tds_section" class="form-input"><option value="">None</option><option value="194C">194C (Contractor 2%)</option><option value="194J">194J (Professional 10%)</option><option value="194J_TECH">194J Technical (2%)</option><option value="194I">194I (Rent 10%)</option><option value="194H">194H (Commission 5%)</option></select></label>` +
     `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"></label>` +
     `<label class="g-field"><span>Attachment (optional)</span><select name="attachment_id" class="form-input">${docOpts}</select></label>` +
@@ -1547,6 +1560,7 @@ document.addEventListener('change', e => {
     }
     bkSyncBillCompany(form, state.bk.billOpts);
     bkSyncBillSupplyType(form, state.bk.billOpts);
+    bkShowGstTreatment(form);
     return;
   }
   if (e.target.name === 'entity_id' && state.bk.billOpts) bkSyncBillSupplyType(form, state.bk.billOpts);
@@ -1775,6 +1789,7 @@ document.addEventListener('submit', async e => {
       due_date: form.due_date.value,
       payment_terms_days: Number(form.payment_terms_days.value),
       supply_type: form.supply_type?.value || 'intra',
+      rcm_kind: form.rcm_kind?.value || '',
       tds_section: form.tds_section?.value || '',
       tds_paise,
       amount_paise,
