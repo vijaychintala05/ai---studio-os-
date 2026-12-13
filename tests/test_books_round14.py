@@ -71,3 +71,47 @@ def test_bank_charges_posted_by_journal_can_be_matched_to_the_statement(admin):
     with SessionLocal() as db:
         jid = db.scalar(select(FinanceManualJournal.journal_id).where(FinanceManualJournal.reference == 'BANK-CHG'))
         assert _bank_movement(db, bank_id, jid) == -1_180
+
+
+def _unregistered_supplier():
+    from studioos.db import Party
+    with SessionLocal() as db:
+        p = Party(kind='vendor', name='Fictional Local Carpenter')
+        db.add(p)
+        db.commit()
+        return p.id
+
+
+def test_a_bill_from_a_supplier_without_gstin_cannot_claim_gst(admin):
+    """An unregistered supplier cannot charge GST, so its 18% went into GSTR-3B as credit that can't be claimed."""
+    entity_id, _, acc1, _, proj_id = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        for code, name in (('INPUT_CGST', 'Input CGST'), ('INPUT_SGST', 'Input SGST')):
+            db.add(GLAccount(entity_id=entity_id, code=code, name=name, kind='input_tax', active=True, posting_allowed=True))
+        db.commit()
+    base = {'entity_id': entity_id, 'supplier_id': _unregistered_supplier(), 'invoice_number': 'FICT-R14-B1',
+            'bill_date': '2026-11-10', 'due_date': '2026-12-10', 'payment_terms_days': 30,
+            'lines': [{'account_id': acc1, 'project_id': proj_id, 'description': 'Fictional joinery',
+                       'amount_paise': 100_000, 'tax_rate_bps': 1800}], 'amount_paise': 118_000}
+    res = write(admin, 'post', '/api/books/bills', base)
+    assert res.status_code == 422 and 'GSTIN' in res.text, res.text
+    no_gst = {**base, 'amount_paise': 100_000,
+              'lines': [{**base['lines'][0], 'tax_rate_bps': 0}]}
+    assert write(admin, 'post', '/api/books/bills', no_gst).status_code == 200
+
+
+def test_an_expense_without_a_registered_supplier_cannot_claim_gst(admin):
+    from tests.test_finance_expense import expense_data
+    from tests.test_money_document_dates import draft
+    entity_id, _, acc1, _, proj_id = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        for code, name in (('INPUT_CGST', 'Input CGST'), ('INPUT_SGST', 'Input SGST')):
+            db.add(GLAccount(entity_id=entity_id, code=code, name=name, kind='input_tax', active=True, posting_allowed=True))
+        db.commit()
+    base = expense_data(admin, entity_id, project_id=proj_id, expense_account_id=acc1, request_key='fict-r14-gst-exp-1',
+                        vendor_id=_unregistered_supplier())
+    payload = {**base, 'tax_mode': 'exclusive', 'amount_paise': 11_800,
+               'lines': [{'expense_account_id': acc1, 'description': 'Fictional hardware', 'amount_paise': 10_000,
+                          'tax_bps': 1800}]}
+    res = draft(admin, 'finance_expense', payload)
+    assert res.status_code == 422 and 'GSTIN' in res.text, res.text

@@ -366,6 +366,11 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     else:
         cgst_paise = sgst_paise = 0
         igst_paise = tax_total
+    if tax_total > 0 and not (supplier.gstin or '').strip():
+        # Only a GST-registered supplier can charge GST, and its GSTIN is what GSTR-2B matches the credit to (Zoho turns
+        # the tax off for an unregistered supplier). Without it the GST would sit in GSTR-3B as credit you cannot claim.
+        raise ValueError(f'{supplier.name} has no GSTIN, so this bill cannot claim GST. Add their GSTIN on the supplier, '
+                         'or enter the bill at 0% GST if they are not registered.')
     tds_paise = data.get('tds_paise') or 0
     if type(tds_paise) is not int or tds_paise < 0 or tds_paise >= taxable_total + tax_total:
         raise ValueError('TDS amount must be a non-negative integer less than the gross bill total.')
