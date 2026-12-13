@@ -1,12 +1,12 @@
 """Round 10: invoices print the total in words, the Indian way. Fictional amounts only."""
-from io import BytesIO
-
 import pytest
-from pypdf import PdfReader
+from reportlab import rl_config
 
 from studioos.money_words import rupees_in_words
 from studioos.pdf_templates import sample_data
 from studioos.sales_invoices import render_sales_invoice_pdf
+
+from .test_pdf_templates import text_of
 
 
 @pytest.mark.parametrize('paise, words', [
@@ -23,9 +23,10 @@ def test_rupees_in_words(paise, words):
 
 
 @pytest.mark.parametrize('design', ['a', 'b'])
-def test_invoice_pdf_prints_total_in_words(design):
+def test_invoice_pdf_prints_total_in_words(design, monkeypatch):
+    monkeypatch.setattr(rl_config, 'pageCompression', 0)
+    monkeypatch.setattr(rl_config, 'useA85', 0)
     data = sample_data('sales_invoice')
-    pdf = render_sales_invoice_pdf(data, {'design': design})
-    text = ' '.join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages)
-    expected = rupees_in_words(data['total_paise'])
-    assert ' '.join(expected.split()) in ' '.join(text.split())
+    text = text_of(render_sales_invoice_pdf(data, {'design': design}))
+    assert 'TOTAL IN WORDS' in text
+    assert rupees_in_words(data['total_paise']) in text
