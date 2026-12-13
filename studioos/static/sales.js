@@ -773,7 +773,6 @@ function salesDraft(form, book) {
   const date = value('date');
   const shared = {entity_id: company.id, client_id: id('client_id'), project_id: id('project_id')};
   const receivable = client => salesNeedAccount(company.client_accounts[client] || accounts.receivable, 'accounts receivable');
-  const payable = vendor => salesNeedAccount(company.vendor_accounts[vendor] || accounts.payable, 'accounts payable');
   const key = form.dataset.key;
   if (type === 'accept') return [`quotes/${book.form.id}/accept`, {accepted_date: date, note: value('note'), request_key: key}];
   if (type === 'quote' || type === 'revise') return ['quotes', {...shared, quote_number: value('number'),
@@ -832,7 +831,8 @@ function salesDraft(form, book) {
       sgst_account_id: tax ? id('sgst_account_id') : null,
       reason: value('reason'), request_key: key};
     return book.form.vendor ? ['vendor-credits', {...common, supplier_id: id('party_id'),
-      ap_account_id: payable(id('party_id')),
+      // Supplier bills and payments use the company's Accounts Payable, so the credit goes there too.
+      ap_account_id: salesNeedAccount(accounts.payable, 'accounts payable'),
       expense_account_id: salesNeedAccount(accounts.expense, 'expense')}] :
       ['credit-notes', {...common, client_id: id('party_id'),
         invoice_id: id('invoice_id'),

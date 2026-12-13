@@ -185,3 +185,47 @@ def test_tds_register_shows_each_suppliers_pan(admin):
     assert reg['suppliers_without_pan'] == ['Fictional Site Contractor']
     csv = admin.get(f'/api/books/reports/export.csv?kind=tds-register&entity_id={entity_id}').text
     assert 'PAN' in csv.splitlines()[0] and 'ABCPD1234F' in csv
+
+
+def test_a_supplier_credit_goes_to_the_accounts_payable_its_bills_use(admin):
+    """A supplier credit posted to another payables account left the company's Accounts Payable ₹100 too high,
+    while "You owe" had already dropped by the credit."""
+    entity_id, vendor_id, exp_id, _, proj_id = _setup_company_and_vendor(admin)
+    with SessionLocal() as db:
+        other = GLAccount(entity_id=entity_id, code='2001', name='Fictional Other Payables', kind='liability',
+                          active=True, posting_allowed=True)
+        db.add(other)
+        db.commit()
+        other_id = other.id
+        ap_id = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == entity_id, GLAccount.code == '2000'))
+    body = {'entity_id': entity_id, 'supplier_id': vendor_id, 'project_id': proj_id, 'note_number': 'FICT-R14-VC1',
+            'note_date': '2026-11-20', 'expense_account_id': exp_id, 'taxable_paise': 10_000, 'tax_paise': 0,
+            'reason': 'Fictional damaged tiles returned'}
+    res = write(admin, 'post', '/api/sales/vendor-credits', {**body, 'ap_account_id': other_id})
+    assert res.status_code == 422 and 'Accounts Payable' in res.text, res.text
+    assert write(admin, 'post', '/api/sales/vendor-credits', {**body, 'ap_account_id': ap_id}).status_code == 200
+
+
+def test_a_client_credit_note_comes_off_the_invoices_receivable(admin):
+    """A credit note on an invoice could post to any account, even a bank, so the invoice showed less owed while
+    Accounts Receivable did not move."""
+    entity_id, _, _, _, proj_id = _setup_company_and_vendor(admin)
+    sa = _setup_sales_accounts(entity_id)
+    _approve(admin, write(admin, 'post', '/api/sales/invoices', {
+        'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id,
+        'invoice_number': 'FICT-R14-2', 'invoice_date': '2026-11-10', 'due_date': '2026-12-10',
+        'place_of_supply': 'Karnataka (29)', 'supply_type': 'intra',
+        'ar_account_id': sa['ar_id'], 'cgst_account_id': sa['cgst_id'],
+        'sgst_account_id': sa['sgst_id'], 'rounding_account_id': sa['rnd_id'],
+        'lines': [{'income_account_id': sa['rev_id'], 'description': 'Fictional design', 'sac_hsn': '998391',
+                   'quantity': 1, 'rate_paise': 10_000, 'tax_rate_bps': 0}]}))
+    inv_id = admin.get(f'/api/sales/invoices?entity_id={entity_id}').json()['invoices'][0]['id']
+    with SessionLocal() as db:
+        bank_gl = db.scalar(select(GLAccount.id).where(GLAccount.entity_id == entity_id, GLAccount.kind == 'bank'))
+    body = {'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id, 'invoice_id': inv_id,
+            'note_number': 'FICT-R14-CN1', 'note_date': '2026-11-20', 'income_account_id': sa['rev_id'],
+            'taxable_paise': 2_000, 'tax_paise': 0, 'reason': 'Fictional discount agreed'}
+    res = write(admin, 'post', '/api/sales/credit-notes', {**body, 'ar_account_id': bank_gl})
+    assert res.status_code == 422 and 'receivable account' in res.text, res.text
+    ok = write(admin, 'post', '/api/sales/credit-notes', {**body, 'ar_account_id': sa['ar_id']})
+    assert ok.status_code == 200, ok.text

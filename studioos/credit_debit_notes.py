@@ -136,7 +136,13 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             raise ValueError(f'Duplicate vendor credit number {taken} for this vendor.')
         ndate = _iso(d.get('note_date'), 'Note date')
         assert_dated_open(db, ent_id, ndate, 'purchases')
-        ap = _acc(db, ent_id, d.get('ap_account_id'), 'Accounts Payable')
+        # A supplier's bills and payments all go through the company's Accounts Payable, so its credits must too, or
+        # the ledger and "You owe" would disagree by the credit.
+        from .accounting_kernel import _policy
+        payable = _policy(db, ent_id)[3]
+        ap = payable if d.get('ap_account_id') in (None, '') else _acc(db, ent_id, d.get('ap_account_id'), 'Accounts Payable')
+        if ap.id != payable.id:
+            raise ValueError(f"Supplier credits go to {payable.name}, the account this supplier's bills and payments use.")
         exp = _acc(db, ent_id, d.get('expense_account_id'), 'Expense account')
         if exp.kind not in ('expense', 'asset', 'inventory'):   # the same accounts a bill line can use
             raise ValueError(f'{exp.name} cannot take a supplier credit. Choose the expense or asset account the bill used.')
@@ -230,7 +236,15 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         if inv_id is not None and ndate < inv.invoice_date:
             raise ValueError(f"The credit note date cannot be earlier than invoice {inv.invoice_number}'s date ({inv.invoice_date}).")
         assert_dated_open(db, ent_id, ndate, 'sales')
+        if inv_id is not None and d.get('ar_account_id') in (None, ''):
+            d = {**d, 'ar_account_id': inv.ar_account_id}
         ar = _acc(db, ent_id, d.get('ar_account_id'), 'Accounts Receivable')
+        if inv_id is not None and ar.id != inv.ar_account_id:
+            # The credit lowers what the invoice is owed, so it comes off the receivable account the invoice went to.
+            raise ValueError(f'Use {db.get(GLAccount, inv.ar_account_id).name}, the receivable account invoice '
+                             f'{inv.invoice_number} went to.')
+        if ar.kind not in ('asset', 'debtor'):
+            raise ValueError(f'{ar.name} is not a receivable account. Choose the account the client\'s invoices go to.')
         inc = _acc(db, ent_id, d.get('income_account_id'), 'Income account')
         if inc.kind not in ('income', 'revenue'):
             raise ValueError(f'{inc.name} is not an income account. Choose the income account the invoice used.')
