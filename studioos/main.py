@@ -3731,7 +3731,7 @@ def _approve_and_save(ticket_id,v,user,db):
     confirmed={c.strip().casefold() for c in v.confirmed}
     # Bank batches are one review action. Preserve every per-item decision, but
     # append their audit/chat rows together after all individual checks succeed.
-    review_decisions=[] if items and all(i.item_type in ('finance_bank_statement_line','finance_reconcile_bank')for i in items)else None
+    review_decisions=[] if items and all(i.item_type in ('finance_bank_statement_line','finance_reconcile_bank','finance_bank_match')for i in items)else None
     for item in pending:
         if not can_review(db,user.role,item.item_type,item,user_id=user.id):raise HTTPException(403,'Your role may not approve this item')
         _reviewer_may_see(db,user,item)

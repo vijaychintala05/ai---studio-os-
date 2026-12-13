@@ -325,7 +325,7 @@ function bkBillFormHtml() {
   const today = opts.today || '';
   const due = bkAddDays(today, 30);
   if (state.bk.billCopy && !state.bk.billCopy.applied) setTimeout(bkApplyBillCopy, 0);
-  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Supports GST, TDS, Asset/COGS accounts, and partial PO billing. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
+  return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier bill</div><div class="panel-sub">Enter a supplier's bill with its GST and TDS. Pick a purchase order to bill part of it. Sends a draft for approval.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkBillForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select><small class="muted" data-bk-company-source hidden>From the project</small></label>` +
     `<label class="g-field"><span>Supplier *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
@@ -1068,7 +1068,7 @@ function bkPartyView() {
   const isClient = p.kind === 'client' || Boolean(d.client_statement);
   const cs = d.client_statement;
   const clientSection = isClient && d.amounts
-    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Client receivables &amp; invoices</div><div class="panel-sub">${esc(bkRs(cs?.receivable_paise || 0))} open receivable${cs?.unallocated_advance_paise ? ` · ${esc(bkRs(cs.unallocated_advance_paise))} unallocated retainers` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">` +
+    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Client receivables &amp; invoices</div><div class="panel-sub">${esc(bkRs(cs?.receivable_paise || 0))} still to collect${cs?.unallocated_advance_paise ? ` · ${esc(bkRs(cs.unallocated_advance_paise))} paid in advance, not yet used on an invoice` : ''}</div></div><a class="btn btn-secondary btn-sm" href="/api/sales/clients/${Number(p.id)}/statement.pdf" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">` +
       `<div class="v-tiles section-gap"><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.receivable_paise || 0))}</div><div class="v-tile-label">Open receivable</div></div>${cs?.unapplied_credit_paise ? `<div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs.unapplied_credit_paise))}</div><div class="v-tile-label">Credit notes not on an invoice</div></div><div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs.balance_due_paise))}</div><div class="v-tile-label">Balance after credit notes</div></div>` : ''}<div class="v-tile"><div class="v-tile-value">${esc(bkRs(cs?.unallocated_advance_paise || 0))}</div><div class="v-tile-label">Unallocated retainers</div></div></div>` +
       (cs?.invoices?.length
         ? `<div class="w-sub">Invoices</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th>Date</th><th>Due date</th><th class="num">Total</th><th class="num">Still owed</th><th>Status</th><th>Actions</th></tr></thead><tbody>${cs.invoices.map(bkClientInvoiceRow).join('')}</tbody></table></div>`
@@ -1085,7 +1085,7 @@ function bkPartyView() {
       `</div></section>`
     : '';
   const supplierSection = !isClient && d.amounts
-    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} unallocated advances` : ''}</div></div><a class="btn btn-secondary btn-sm" href="${esc(bkPartyUrl(p.id, '/statement.pdf'))}" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
+    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} paid in advance, not yet used on a bill` : ''}</div></div><a class="btn btn-secondary btn-sm" href="${esc(bkPartyUrl(p.id, '/statement.pdf'))}" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
       bkSupplierAccount(d.account) +
       (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Due</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
       bkSupplierAdvances(d) +

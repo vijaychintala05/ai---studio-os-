@@ -5,7 +5,7 @@ line or journal matched" goes through ``matched_line_ids`` / ``matched_journal_i
 Nothing here posts by itself: an adjustment journal is posted only when the ticket item is approved."""
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import select, union_all
 from sqlalchemy.orm import Session
 
 from .chart_rules import account_is_postable
@@ -32,17 +32,21 @@ def _new_matched(db: Session):
     return select(FinanceBankMatchPart.statement_line_id, FinanceBankMatchPart.journal_id, FinanceBankMatchPart.match_id).where(~undone)
 
 
+def _matched_ids(db: Session, old_col, new_col) -> set[int]:
+    """One query over both kinds of match, so a screen that asks pays for one round trip, not two."""
+    old_undone = select(FinanceBankUnreconcile.id).where(FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id).exists()
+    new_undone = select(FinanceBankUnmatch.id).where(FinanceBankUnmatch.match_id == FinanceBankMatchPart.match_id).exists()
+    both = union_all(select(old_col).where(~old_undone), select(new_col).where(~new_undone))
+    return {i for i in db.scalars(both) if i is not None}
+
+
 def matched_line_ids(db: Session) -> set[int]:
     """Every statement line that is matched now, by the old or the new kind of match."""
-    out = {lid for lid, _ in db.execute(_old_matched(db)) if lid is not None}
-    out |= {lid for lid, _, _ in db.execute(_new_matched(db)) if lid is not None}
-    return out
+    return _matched_ids(db, FinanceBankReconciliation.statement_line_id, FinanceBankMatchPart.statement_line_id)
 
 
 def matched_journal_ids(db: Session) -> set[int]:
-    out = {jid for _, jid in db.execute(_old_matched(db)) if jid is not None}
-    out |= {jid for _, jid, _ in db.execute(_new_matched(db)) if jid is not None}
-    return out
+    return _matched_ids(db, FinanceBankReconciliation.journal_id, FinanceBankMatchPart.journal_id)
 
 
 def bank_match_state(db: Session, bank_id: int) -> dict:

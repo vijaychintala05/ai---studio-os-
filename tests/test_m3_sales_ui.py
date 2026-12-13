@@ -33,7 +33,7 @@ def test_sales_options_return_only_posting_choices_for_each_company(admin):
     assert accounts['client_id'] in {row['id'] for row in options['clients']}
     assert vendor in {row['id'] for row in options['vendors']}
     assert project in {row['id'] for row in options['projects']}
-    assert all(set(row) == {'id', 'name', 'state_code'} for row in options['clients'])
+    assert all(set(row) == {'id', 'name', 'state_code', 'payment_terms_days'} for row in options['clients'])
     with SessionLocal() as db:
         assert db.scalars(select(ApprovalTicket.id)).all() == tickets
         assert db.scalars(select(GLJournal.id)).all() == journals
