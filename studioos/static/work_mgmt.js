@@ -366,7 +366,10 @@ document.addEventListener('click', e => {
   if (qtyBtn) {
     const id = Number(qtyBtn.dataset.wmQtySave);
     const input = document.querySelector(`[data-wm-qty="${id}"]`);
-    api(`/api/work-mgmt/boq/${id}`, {method: 'PATCH', body: JSON.stringify({completed_qty: Number(input?.value || 0)})})
+    const raw = String(input?.value ?? '').trim();
+    const qty = Number(raw);
+    if (!raw || !Number.isFinite(qty) || qty < 0) { notify('Enter the quantity done so far, 0 or more.', true); input?.focus(); return; }
+    api(`/api/work-mgmt/boq/${id}`, {method: 'PATCH', body: JSON.stringify({completed_qty: qty})})
       .then(() => { notify('Progress saved.'); wmLoadAll(); })
       .catch(err => notify(err.message, true));
     return;

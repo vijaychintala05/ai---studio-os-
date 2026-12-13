@@ -98,3 +98,9 @@ def test_contract_value_tile_does_not_show_a_raw_status_key():
     pp = _js('projectpage.js')
     assert "replaceAll('_', ' '))})</small>" not in pp
     assert "({estimated: ' (estimate)', finalised: ' (final)'})[d.contract_status] || ''" in pp
+
+
+def test_boq_progress_with_an_empty_box_is_refused_not_saved_as_zero():
+    wm = _js('work_mgmt.js')
+    assert "Number(input?.value || 0)" not in wm
+    assert "notify('Enter the quantity done so far, 0 or more.', true)" in wm
