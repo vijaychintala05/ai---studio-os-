@@ -4,6 +4,7 @@ import re
 
 from sqlalchemy import select
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from .db import AccountingEntity, Party, SiteReport
 from .security import FINANCE_READ, FINANCE_WRITE
 
@@ -168,7 +169,7 @@ def rows(db, user, base, projects, limit):
         from .tickets import visible_ticket_query
 
         stmt = visible_ticket_query(user).where(_waiting_ticket_filter())
-        make_values = lambda row: {'ticket': row.id, 'status': row.status, 'submitted_date': row.created_at.date().isoformat()}
+        make_values = lambda row: {'ticket': row.id, 'status': row.status, 'submitted_date': _firm_date(row.created_at).isoformat()}
     else:
         raise ValueError('Choose a record type you can see.')
     model = stmt.column_descriptions[0]['entity']

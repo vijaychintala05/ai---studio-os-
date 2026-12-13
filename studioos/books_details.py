@@ -14,6 +14,7 @@ import datetime as dt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, FinanceReversal, GLJournal, Party, Project,
                  SalesInvoice, SalesReceipt, User)
 from .money_format import inr
@@ -170,7 +171,7 @@ def drafts_waiting(db: Session, today: dt.date) -> list[dict]:
         if ticket is None:
             continue
         who = people.get(ticket.submitter_id, 'someone')
-        since = ticket.created_at.date().isoformat() if ticket.created_at else ''
+        since = _firm_date(ticket.created_at).isoformat() if ticket.created_at else ''
         summary = ' '.join((ticket.summary or '').split())[:200]
         names = ', '.join(sorted(set(kinds)))
         out.append(_record('draft', f'Draft #{tid}', tid,

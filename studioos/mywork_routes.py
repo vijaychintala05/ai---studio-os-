@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import ai_gateway as GW
 from . import ai_wiring
 from . import mywork_core as core
@@ -753,7 +754,7 @@ def collect_work_items(
         today_iso = today.isoformat()
         has_report = any(
             (r.project_id in projects_by_id)
-            and ((r.report_date or (r.created_at.date().isoformat() if r.created_at else '')) == today_iso)
+            and ((r.report_date or (_firm_date(r.created_at).isoformat() if r.created_at else '')) == today_iso)
             for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))).all()
         )
         if not has_report:

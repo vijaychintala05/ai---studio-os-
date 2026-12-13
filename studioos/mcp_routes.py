@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from .db import (SessionLocal, User, ConnectorToken, McpCall, Project, Task, SiteReport, Document, ApprovalTicket,
                  ApprovalTicketItem, ChatSession, ChatMessage, RecordType, add_audit, now)
 from .security import current_user, permit, admin_needs_2fa, FINANCE_READ
@@ -414,7 +415,7 @@ def t_project_status(db, user, args):
     data = {'project': p.name, 'client': p.client or None, 'stage': p.stage, 'location': p.location or None,
             'tasks': {'open': len(open_), 'done': len(tasks) - len(open_), 'overdue': sum(_overdue(t) for t in open_)},
             'open_tasks': [_task(t) for t in open_[:15]],
-            'recent_site_reports': [{'date': r.created_at.date().isoformat(), 'note': r.note[:400]} for r in reports]}
+            'recent_site_reports': [{'date': _firm_date(r.created_at).isoformat(), 'note': r.note[:400]} for r in reports]}
     budget = _budget(db, p) if _finance(user) else None
     if budget is not None:
         data['budget'] = _budget_payload(budget)
@@ -505,7 +506,7 @@ def t_waiting_approvals(db, user, args):
             continue
         rows.append({'ticket': t.id, 'summary': (t.summary or '')[:200], 'waiting_items': len(pending),
                      'kinds': sorted({chat_ux.ITEM_TITLES.get(i.item_type, i.item_type) for i in pending}),
-                     'created': t.created_at.date().isoformat()})
+                     'created': _firm_date(t.created_at).isoformat()})
         if len(rows) >= 30:
             break
     lines = [f"{len(rows)} draft{'s' if len(rows) != 1 else ''} waiting for approval in StudioOS:"] + [

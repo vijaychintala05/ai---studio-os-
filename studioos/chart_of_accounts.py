@@ -90,6 +90,17 @@ def local_today() -> date:
         return datetime.now(timezone.utc).date()
 
 
+
+def local_date(when: datetime | None) -> date | None:
+    """The firm's calendar day for a stored time. A time without a zone is UTC (how the database keeps it)."""
+    if when is None:
+        return None
+    import os
+    from zoneinfo import ZoneInfo
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when.astimezone(ZoneInfo(os.getenv('STUDIOOS_TIMEZONE', 'Asia/Kolkata'))).date()
+
 from .money_format import inr   # the one rupee formatter
 
 
