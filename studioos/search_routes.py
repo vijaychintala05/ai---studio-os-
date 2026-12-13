@@ -51,13 +51,16 @@ def search(q: str = Query(min_length=2, max_length=80), project_id: int | None =
     elif allowed is not None:
         stmt = stmt.where(or_(Task.project_id.in_(allowed or {-1}), (Task.project_id.is_(None) & (Task.created_by_id == user.id))))
     found_tasks = [t for t in db.scalars(stmt.order_by(Task.id.desc()).limit(PER_GROUP * 4)) if task_visible(user, allowed, t)][:PER_GROUP]
-    groups['tasks'] = [{'type': 'task', 'id': t.id, 'title': t.title, 'detail': f"{names.get(t.project_id, 'Personal') if t.project_id else 'Personal'} · {t.status}", 'project_id': t.project_id}
+    groups['tasks'] = [{'type': 'task', 'id': t.id, 'title': t.title, 'detail': f"{names.get(t.project_id, 'Personal') if t.project_id else 'Personal'} · {str(t.status or '').replace('_', ' ')}", 'project_id': t.project_id}
                        for t in found_tasks]
-    stmt = in_scope(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.deleted_at.is_(None)), FlexibleRecord.project_id)
+    # Snags and site reports of a deleted project are not found, the same as the project itself.
+    live = select(Project.id).where(Project.deleted_at.is_(None))
+    stmt = in_scope(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.deleted_at.is_(None),
+                                                 FlexibleRecord.project_id.in_(live)), FlexibleRecord.project_id)
     snags = [r for r in db.scalars(stmt.order_by(FlexibleRecord.id.desc()).limit(200)) if q.casefold() in str((r.data or {}).get('title', '')).casefold()]
     groups['snags'] = [{'type': 'snag', 'id': r.id, 'title': (r.data or {}).get('title', 'Snag'), 'detail': names.get(r.project_id, ''), 'project_id': r.project_id}
                        for r in snags[:PER_GROUP]]
-    stmt = in_scope(select(SiteReport).where(SiteReport.deleted_at.is_(None), SiteReport.note.ilike(pat, escape='\\')), SiteReport.project_id)
+    stmt = in_scope(select(SiteReport).where(SiteReport.deleted_at.is_(None), SiteReport.project_id.in_(live), SiteReport.note.ilike(pat, escape='\\')), SiteReport.project_id)
     groups['site'] = [{'type': 'site_report', 'id': r.id, 'title': r.note[:80], 'detail': names.get(r.project_id, ''), 'project_id': r.project_id}
                       for r in db.scalars(stmt.order_by(SiteReport.id.desc()).limit(PER_GROUP))]
     stmt = in_scope(select(Document).where(or_(Document.name.ilike(pat, escape='\\'), Document.relative_path.ilike(pat, escape='\\'))), Document.project_id)

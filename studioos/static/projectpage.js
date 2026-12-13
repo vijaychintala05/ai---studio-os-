@@ -6,6 +6,12 @@
 Object.assign(state, {pp: {id: null, data: null, chat: null, accounting: null, tab: 'overview'}});
 
 const PP_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], delayed: ['Delayed', 'critical']};
+// How much of a purchase order the supplier has billed so far, in words.
+function ppPoBilling(po) {
+  const billed = Number(po.billed_paise) || 0, total = Number(po.amount_paise) || 0;
+  if (!billed) return 'Not billed yet';
+  return billed >= total ? 'Fully billed' : 'Partly billed';
+}
 const PP_TITLES = {tasks: 'Tasks', snags: 'Snags', site: 'Site', money: 'Money & Accounting', files: 'Files', people: 'People'};
 const ppRs = p => inr(Number(p || 0) / 100);
 const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
@@ -63,7 +69,7 @@ function ppSection(key, d) {
     if (typeof tpRenderTaskViews === 'function') {
       return summary + tpRenderTaskViews(list, {context: 'project', projectId: state.pp.id, canAct, canDelete});
     }
-    const rows = d.items.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.assignee || '—')}</td><td>${esc(t.due || '—')}</td><td>${t.overdue ? pill('Overdue', 'critical') : pill(t.status, 'gray')}</td></tr>`).join('');
+    const rows = d.items.map(t => `<tr><td>${esc(t.title)}</td><td>${esc(t.assignee || '—')}</td><td>${esc(t.due ? dayText(t.due) : '—')}</td><td>${t.overdue ? pill('Overdue', 'critical') : pill(statusWords(t.status), 'gray')}</td></tr>`).join('');
     return summary +
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Who</th><th>Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('☑', 'No tasks yet', 'Tasks added to this project appear here.'));
   }
@@ -72,10 +78,12 @@ function ppSection(key, d) {
     const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
       `<td>${esc(x.severity || '—')}</td><td>${esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
-    return `<p class="muted">${Number(d.open)} open</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
+    const shownNote = Number(d.shown || d.items.length) < Number(d.open) ? ` · showing the ${Number(d.shown || d.items.length)} due soonest` : '';
+    return `<p class="muted">${Number(d.open)} open${shownNote}</p>` + (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Snag</th><th>Severity</th><th>Due</th></tr></thead><tbody>${rows}</tbody></table></div><input type="file" id="ppPhotoInput" class="newtype-file-input" accept="image/jpeg,image/png" capture="environment" aria-label="Choose a photo" hidden>` : empty('◇', 'No open snags', 'Defects raised on this project appear here until they are closed.'));
   }
   if (key === 'site') {
-    return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(dayText(r.date))}</strong> ${esc(r.note)}</li>`).join('')}</ul>` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
+    const more = Number(d.total) > d.items.length ? `<p class="muted">Showing the latest ${d.items.length} of ${Number(d.total)} reports.</p>` : '';
+    return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(dayText(r.date))}</strong> ${esc(r.note)}</li>`).join('')}</ul>${more}` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
     const canDerive = ['admin', 'manager'].includes(state.user?.role);
@@ -106,9 +114,9 @@ function ppSection(key, d) {
     if (!acc) return base;
     const netTone = (acc.pnl.net_profit_paise || 0) >= 0 ? 'sense-pos' : 'sense-neg';
     const kpis = `<div class="sense-kpi-grid section-gap">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">PO Committed</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Remaining ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Supplier Bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Client Invoiced</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Ordered from suppliers (POs)</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Not yet billed ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Supplier bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div>`;
     // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
@@ -121,10 +129,10 @@ function ppSection(key, d) {
       `<div class="sense-kpi"><div class="sense-kpi-label">Petty cash spent</div><div class="sense-kpi-val">${esc(ppRs(c.petty_cash_spent_paise))}</div><div class="sense-kpi-sub">Staff claims unpaid: ${Number(c.staff_claims_unpaid)} (${esc(ppRs(c.staff_claims_unpaid_paise))})</div></div>` +
       `</div>` : '';
     const poRows = (acc.purchase_orders || []).map(po =>
-      `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>Approved</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
+      `<tr><td><span class="code-mono">${esc(po.po_number)}</span>${po.attachments?.length ? approvalFiles(po) : ''}</td><td>${esc(ppPoBilling(po))}</td><td class="num">${esc(ppRs(po.amount_paise))}</td><td class="num">${esc(ppRs(po.remaining_paise))}</td><td><a class="btn btn-secondary btn-sm" href="/api/books/purchase-orders/${Number(po.id)}/pdf" target="_blank" rel="noopener">PO PDF</a></td></tr>`
     ).join('');
     return base + kpis + cashTiles +
-      (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Status</th><th>Committed</th><th>Remaining</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
+      (poRows ? `<div class="w-sub">Purchase orders</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>PO</th><th>Billing</th><th>Ordered</th><th>Not yet billed</th><th></th></tr></thead><tbody>${poRows}</tbody></table></div>` : '');
   }
   if (key === 'files') {
     return d.items.length ? `<ul class="w-entries">${d.items.map(f => `<li>${esc(f.name)} <span class="muted">${esc(f.type)}</span></li>`).join('')}</ul>` : empty('▥', 'No files indexed', 'Files found on the NAS for this project appear here.');
@@ -255,7 +263,7 @@ function ppView() {
   const may = roles => !d.as_role && roles.includes(state.user?.role);
   const actions = (d.sections.includes('tasks') && may(['admin', 'manager', 'architect', 'site_engineer']) ? '<button type="button" class="btn btn-primary" data-pp="add-task">Add task</button>' : '') +
     (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +
-      '<button type="button" class="btn btn-secondary" data-pp="add-expense">Add site expense</button>' : '');
+      '<button type="button" class="btn btn-secondary" data-pp="add-expense">Add site expense (up to ₹5,000)</button>' : '');
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
   const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +

@@ -24,6 +24,23 @@ SECTIONS = ('tasks', 'snags', 'site', 'money', 'files', 'people')
 from .roles import MONEY_READ_ROLES as MONEY_ROLES
 LIMIT = 10
 TASK_TAB_LIMIT = 1000
+SITE_LIMIT = 30
+SNAG_SEVERITY_RANK = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3}
+
+
+def _snag_order(r):
+    data = r.data or {}
+    due = str(data.get('due_date') or '')
+    return (not due, due, SNAG_SEVERITY_RANK.get(str(data.get('severity') or '').casefold(), 4), -r.id)
+
+
+def _short(text, limit):
+    """Cut long text at a word, and say so with an ellipsis, so a cut note never looks finished."""
+    text = str(text or '')
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(' ', 1)[0] if ' ' in text[:limit] else text[:limit]
+    return cut.rstrip(' ,.;:') + '…'
 SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}      # statuses of the Work pack issue record that need no more work
 
 
@@ -77,12 +94,15 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
     from .project_budget import PROJECT_STAGES
     allowed = sections_for(user.role)
     ids = visible_project_ids(db, user)
-    query = select(Project.id).where(Project.deleted_at.is_(None))
+    from .project_budget import is_closed_stage
+    query = select(Project.id, Project.stage).where(Project.deleted_at.is_(None))
     if ids is not None:
         query = query.where(Project.id.in_(ids or {-1}))
-    ids = list(db.scalars(query))
+    found = list(db.execute(query))
+    ids = [r[0] for r in found]
     today = _today()
-    rows = {i: {'id': i} for i in ids}
+    # A finished or cancelled project is listed last and never counts as needing attention.
+    rows = {i: {'id': i, 'closed': is_closed_stage(stage)} for i, stage in found}
     if 'tasks' in allowed:
         tasks = {}
         for t in db.scalars(select(Task).where(Task.project_id.in_(ids or [-1]), Task.deleted_at.is_(None)).order_by(Task.due_date, Task.id)):
@@ -192,17 +212,20 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'all_items': [_pp_task(r) for r in (ordered_open + closed_tasks)[:TASK_TAB_LIMIT]],
         }
     if 'snags' in allowed:
-        snags = _open_snags(db, [p.id])
+        # Late and soon-due snags first, then the most severe, so the ten shown are the ones to act on.
+        snags = sorted(_open_snags(db, [p.id]), key=_snag_order)
         from .snag_photos import SnagPhoto
         shown = snags[:LIMIT]
         photos = {}
         for ph in db.scalars(select(SnagPhoto).where(SnagPhoto.record_id.in_([r.id for r in shown] or [-1])).order_by(SnagPhoto.id)):
             photos.setdefault(ph.record_id, []).append({'id': ph.id, 'slot': ph.slot, 'url': f'/api/snag-photos/{ph.id}/file'})
-        out['data']['snags'] = {'open': len(snags), 'items': [{'id': r.id, 'title': (r.data or {}).get('title', 'Snag'), 'severity': (r.data or {}).get('severity', ''),
+        out['data']['snags'] = {'open': len(snags), 'shown': len(shown), 'items': [{'id': r.id, 'title': (r.data or {}).get('title', 'Snag'), 'severity': (r.data or {}).get('severity', ''),
                                                               'due': (r.data or {}).get('due_date', ''), 'photos': photos.get(r.id, [])} for r in shown]}
     if 'site' in allowed:
-        reports = db.scalars(select(SiteReport).where(SiteReport.project_id == p.id, SiteReport.deleted_at.is_(None)).order_by(SiteReport.id.desc()).limit(5)).all()
-        out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or _firm_date(r.created_at).isoformat()} for r in reports]}
+        # Newest report date first (a report can be written for an earlier day), up to SITE_LIMIT.
+        reports = db.scalars(select(SiteReport).where(SiteReport.project_id == p.id, SiteReport.deleted_at.is_(None))).all()
+        dated = sorted(((r.report_date or _firm_date(r.created_at).isoformat(), r) for r in reports), key=lambda x: (x[0], x[1].id), reverse=True)
+        out['data']['site'] = {'total': len(dated), 'items': [{'id': r.id, 'note': _short(r.note, 300), 'date': day} for day, r in dated[:SITE_LIMIT]]}
     if 'money' in allowed:
         from .operating_totals import portfolio_totals, amounts
         from .money_rules import books_configured

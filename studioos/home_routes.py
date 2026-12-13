@@ -113,7 +113,10 @@ def _cash(db):
 
 def _snags(db, allowed, owner_names=None):
     out = []
-    for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.deleted_at.is_(None)).order_by(FlexibleRecord.id.desc())):
+    # Snags of a deleted project are gone with it, the same as on the Projects list and My work.
+    for r in db.scalars(select(FlexibleRecord).join(Project, Project.id == FlexibleRecord.project_id)
+                        .where(FlexibleRecord.record_type == 'work_issue', FlexibleRecord.deleted_at.is_(None), Project.deleted_at.is_(None))
+                        .order_by(FlexibleRecord.id.desc())):
         d = r.data or {}
         if str(d.get('issue_status', '')).casefold() in SNAG_CLOSED or (allowed is not None and r.project_id not in allowed):
             continue

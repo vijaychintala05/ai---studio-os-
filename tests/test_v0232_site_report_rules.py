@@ -13,8 +13,11 @@ def run(script):
 
 
 def test_both_work_done_and_people_on_site_are_required():
-    assert "field('Work done today','work_done','textarea'" in JS and "field('People on site (number)','people_on_site','number','e.g. 12')" in JS
-    assert "field('People on site (number)','people_on_site','number','e.g. 12',false)" not in JS
+    assert "field('Work done today','work_done','textarea'" in JS
+    # People on site is a required whole number (Projects round 2 made the box count in ones, not 0.01).
+    people = JS[JS.index('id="f-people_on_site"'):]
+    people = people[:people.index('>')]
+    assert ' required' in people and 'step="1"' in people and 'type="number"' in people
 
 
 def test_a_draft_is_kept_per_person_and_cleared_when_sent():

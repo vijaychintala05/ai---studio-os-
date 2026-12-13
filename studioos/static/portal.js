@@ -45,7 +45,15 @@
     if (e && e.status === 401 && $('main') && !$('main').hidden) { toLogin('Your session ended. Sign in again.'); return; }
     say(id, e && e.message ? e.message : 'Something went wrong.');
   }
-  function when(iso) { try { return new Date(iso).toLocaleString(); } catch (e) { return ''; } }
+  // "13 Dec 2026, 8:14 pm" for a time and "20 Dec 2026" for a day; blank, never "Invalid Date", when there is none.
+  function when(iso) {
+    var d = new Date(iso);
+    return iso && !isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+  }
+  function day(iso) {
+    var d = new Date(String(iso || '').slice(0, 10) + 'T00:00:00');
+    return isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'});
+  }
   function size(n) {
     if (!n && n !== 0) return '';
     if (n < 1024) return n + ' B';
@@ -193,7 +201,7 @@
     li.appendChild(head);
     var meta = [];
     if (a.owner) meta.push('With ' + a.owner);
-    if (a.due_date) meta.push('Due ' + a.due_date);
+    if (a.due_date) meta.push('Due ' + day(a.due_date));
     if (meta.length) li.appendChild(el('p', 'muted', meta.join(' · ')));
     if (a.note) li.appendChild(el('p', '', a.note));
     if (a.file) {
