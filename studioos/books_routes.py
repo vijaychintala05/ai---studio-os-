@@ -307,10 +307,25 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}
 
 
+def _check_period(date_from: str | None, date_to: str | None) -> None:
+    for label, day in (('From', date_from), ('To', date_to)):
+        if day:
+            try:
+                ok = len(day) == 10 and date.fromisoformat(day).isoformat() == day
+            except ValueError:
+                ok = False
+            if not ok:
+                raise HTTPException(422, f'The {label} date must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(422, 'The From date must be on or before the To date.')
+
+
 @router.get('/parties/{party_id}')
-def party_page(party_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def party_page(party_id: int, date_from: str | None = None, date_to: str | None = None,
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.role not in CONTACT_ROLES:
         raise HTTPException(404, 'Contact not found')
+    _check_period(date_from, date_to)
     party = db.get(Party, party_id)
     allowed = visible_project_ids(db, user)
     if not party or party.deleted_at:
@@ -337,6 +352,11 @@ def party_page(party_id: int, user: User = Depends(current_user), db: Session = 
             except ValueError:
                 out['client_statement'] = None
         rows = bill_rows(db, today, supplier_id=party_id, allowed_projects=allowed)
+        if rows or party.kind not in CLIENT_KINDS or party.kind == 'both':
+            from .supplier_account import supplier_account
+            # The supplier's statement of account for the period asked for (all time when no dates are given).
+            out['account'] = supplier_account(db, party_id, allowed_projects=allowed,
+                                              date_from=date_from or None, date_to=date_to or None)
         from .expense_images import for_record, for_records
 
         public_bills = []
@@ -856,14 +876,18 @@ def expenses_list(entity_id: int | None = None, user: User = Depends(permit(*AMO
 
 
 @router.get('/parties/{party_id}/statement.pdf')
-def party_statement_pdf(party_id: int, user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
-    """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only)."""
+def party_statement_pdf(party_id: int, date_from: str | None = None, date_to: str | None = None,
+                        user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """M2-4: Download a plain-English Vendor Statement PDF (owner, accounts, manager only), with the supplier's
+    account for the period when From or To is given."""
+    from urllib.parse import urlencode
     from .pdf_branding import load_brand
     from .vendor_statement import render_vendor_statement_pdf
-    data = party_page(party_id, user=user, db=db)
+    data = party_page(party_id, date_from=date_from, date_to=date_to, user=user, db=db)
     kind = data['party']['kind']
     if kind in CLIENT_KINDS and kind != 'both':
-        return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf')
+        period = urlencode({k: v for k, v in (('date_from', date_from), ('date_to', date_to)) if v})
+        return RedirectResponse(f'/api/sales/clients/{party_id}/statement.pdf' + (f'?{period}' if period else ''))
     pdf_bytes = render_vendor_statement_pdf(data, load_brand(db))
     safe_name = ''.join(ch if ch.isalnum() or ch in ('-', '_') else '_' for ch in data['party']['name'])[:40] or 'vendor'
     return Response(
