@@ -42,6 +42,14 @@ function plSpend(budget) {
   return `<div class="pl-spend"><span><strong>${inr(spent)}</strong> of ${inr(total)}</span>${bar}${over ? `<span class="pl-over">Over by ${inr(-budget.remaining)}</span>` : ''}</div>`;
 }
 
+// "Site report today", "Site report 4 days ago"; empty when the project has none or the person cannot see site reports.
+function plLastReport(day, today) {
+  const n = plDays(day, today);
+  if (n === null) return '';
+  if (n >= 0) return 'Site report today';
+  return n === -1 ? 'Site report yesterday' : `Site report ${-n} days ago`;
+}
+
 function plNext(info, today) {
   if (!info || info.status === undefined) return '';
   if (!info.next) return `<div class="pl-next"><span class="muted">${info.tasks ? 'All tasks done' : 'No tasks yet'}</span></div>`;
@@ -52,10 +60,14 @@ function plNext(info, today) {
 
 function plRow(p, info, budget, data) {
   const over = Boolean(budget && !budget.budget_undecided && Number(budget.remaining) < 0);
-  const status = info && info.tasks ? PL_STATUS[info.status] : null;
-  const attention = Boolean((status && status[2] < 2) || over);
+  const closed = Boolean(info?.closed);
+  const status = closed ? ['Closed', 'gray'] : info && info.tasks ? PL_STATUS[info.status] : null;
+  // A finished or cancelled job no longer needs attention, even with old tasks or spend left on it.
+  const attention = !closed && Boolean((status && status[2] < 2) || over);
   const counts = info && info.tasks !== undefined && (info.tasks || info.snags)
     ? [`${info.open} open`, info.overdue ? `<span class="pl-late">${info.overdue} late</span>` : '', info.snags ? `${info.snags} snag${info.snags === 1 ? '' : 's'}` : ''].filter(Boolean) : [];
+  const report = plLastReport(info?.last_report, data?.today);
+  if (report && !closed) counts.push(report);
   const code = p.project_code || budget?.project_code || '';
   const who = [p.client || 'No client', p.location, code].filter(Boolean);
   return `<li class="project-card pl-row" data-pl-stage="${esc(p.stage || '')}" data-pl-attention="${attention ? 1 : 0}" data-pl-text="${esc([p.name, p.client, p.location, code, p.manager, p.stage].filter(Boolean).join(' ').toLowerCase())}">` +
@@ -83,7 +95,7 @@ function projects() {
   const data = state.pl.data;
   const info = new Map((data?.projects || []).map(r => [r.id, r]));
   const money = new Map((state.budgets || []).map(b => [b.id, b]));
-  const rank = p => { const i = info.get(p.id); return i && i.tasks ? PL_STATUS[i.status]?.[2] ?? 2 : 2; };
+  const rank = p => { const i = info.get(p.id); return i?.closed ? 3 : i && i.tasks ? PL_STATUS[i.status]?.[2] ?? 2 : 2; };
   const sorted = [...list].sort((a, b) => rank(a) - rank(b) || (info.get(b.id)?.overdue || 0) - (info.get(a.id)?.overdue || 0) || String(a.name).localeCompare(String(b.name)));
   const rows = sorted.map(p => plRow(p, info.get(p.id), money.get(p.id), data)).join('');
   const stages = [...new Set([...(data?.stages || []), ...list.map(p => p.stage)])].filter(s => s && list.some(p => p.stage === s));

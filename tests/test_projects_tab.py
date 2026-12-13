@@ -56,7 +56,8 @@ def test_the_list_keeps_project_access_and_role_sections(admin):
         assert set(rows(one)) == {quiet}
         money_only = rows(books)
         assert set(money_only) == {late, quiet}
-        assert all(set(r) == {'id'} for r in money_only.values())          # Accounts sees no tasks, snags or site notes
+        # Accounts sees no tasks, snags or site notes; only whether the job is closed (its stage, already on the list).
+        assert all(set(r) == {'id', 'closed'} for r in money_only.values())
     finally:
         one.close()
         books.close()
