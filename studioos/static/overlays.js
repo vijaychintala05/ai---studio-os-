@@ -191,7 +191,7 @@ document.addEventListener('input', e => {
 
 // ------------------------------------------------------------------ the task filter (applies to the Tasks screen)
 function filterTaskRows(orig, f, me, todayIso) {
-  const today = todayIso || new Date().toISOString().slice(0, 10);
+  const today = todayIso || localTodayIso();   // the user's own day, not the UTC day
   const plus7Date = new Date(today + 'T00:00:00Z');
   plus7Date.setUTCDate(plus7Date.getUTCDate() + 7);
   const plus7 = plus7Date.toISOString().slice(0, 10);

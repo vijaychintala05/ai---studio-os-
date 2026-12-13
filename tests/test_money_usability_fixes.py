@@ -125,6 +125,7 @@ const rpCtx = {{
   state: {{}},
   document: {{ addEventListener: () => {{}} }},
   render: () => {{}},
+  localTodayIso: () => '2026-06-15', localMonthIso: () => '2026-06',
   esc: (s) => String(s ?? ''),
 }};
 vm.runInNewContext(rpSrc + `;

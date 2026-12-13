@@ -71,6 +71,8 @@ def test_the_payables_ageing_screen_asks_for_an_as_of_date_and_sends_it():
 let render = () => {};
 const state = {};
 const document = {addEventListener() {}};
+const localTodayIso = () => '2026-06-15';
+const localMonthIso = () => '2026-06';
 const esc = value => String(value);
 const bkRs = paise => (Number(paise || 0) / 100).toFixed(2);
 const pill = value => value;

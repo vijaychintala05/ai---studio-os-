@@ -23,6 +23,7 @@ const replies = {};
 const ctx = vm.createContext({
   assert, calls, replies, console, JSON, Promise, Number, String, Object, Array, Math, Date, Set, Map, RegExp,
   encodeURIComponent, setTimeout,
+  localTodayIso: () => '2026-06-15', localMonthIso: () => '2026-06',
   state: {user: {id: 1, role: 'admin'}, view: ''},
   esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
   inr: n => 'Rs ' + n, pill: (label, tone) => `<span class="tag ${tone || ''}">${label}</span>`,

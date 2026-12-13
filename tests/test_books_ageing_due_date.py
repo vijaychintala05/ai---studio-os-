@@ -158,6 +158,8 @@ def test_both_ageing_reports_render_a_not_due_column():
 let render = () => {};
 const state = {};
 const document = {addEventListener() {}};
+const localTodayIso = () => '2026-06-15';
+const localMonthIso = () => '2026-06';
 const esc = value => String(value);
 const bkRs = paise => (Number(paise || 0) / 100).toFixed(2);
 const pill = value => value;
