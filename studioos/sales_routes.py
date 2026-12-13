@@ -56,7 +56,8 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
                   'state_code': state_code if len(state_code) == 2 and state_code.isascii()
                   and state_code.isdecimal() else None}
         if party.kind in CLIENT_KINDS:
-            clients.append(choice)
+            # The invoice form starts on the client's own payment terms, as the bill form does for a supplier's.
+            clients.append({**choice, 'payment_terms_days': party.payment_terms_days})
         if party.kind == 'vendor':
             vendors.append(choice)
 

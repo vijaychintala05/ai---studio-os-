@@ -91,7 +91,7 @@ def test_feed_shows_lines_and_only_exact_matches_can_be_ticked():
 @needs_node
 def test_ticked_matches_are_sent_as_one_batch_with_one_entry_per_line():
     out = run(SETUP + r"""
-replies['/api/finance-ledger/banks/51/reconciliation-draft'] = {ticket_id: 77, to_review: 1, status: 'draft'};
+replies['/api/books/bank-matches/pairs'] = {ticket_id: 77, to_review: 1, status: 'draft'};
 (async () => {
   await bfInit();
   bfTogglePick(11, 31, true);
@@ -99,14 +99,14 @@ replies['/api/finance-ledger/banks/51/reconciliation-draft'] = {ticket_id: 77, t
   assert.deepEqual(state.bf.picked, {12: 31});
   bfTogglePick(11, 31, true);
   await bfDraftMatches();
-  const sent = calls.find(c => c[0].endsWith('/reconciliation-draft'));
+  const sent = calls.find(c => c[0].endsWith('/bank-matches/pairs'));
   console.log(JSON.stringify({sent, picked: state.bf.picked, refreshed: calls.some(c => c[0] === 'refresh'), note: calls.find(c => c[0] === 'notify')}));
 })();
 """)
     got = json.loads(out)
-    assert got['sent'][1] == 'POST' and got['sent'][2] == {'matches': [{'statement_line_id': 11, 'journal_id': 31}]}
+    assert got['sent'][1] == 'POST' and got['sent'][2]['matches'] == [{'statement_line_id': 11, 'journal_id': 31}] and got['sent'][2]['bank_id'] == 51
     assert got['picked'] == {} and got['refreshed']        # the new request shows in Change requests at once
-    assert 'change request #77' in got['note'][1] and 'Nothing is matched until it is approved' in got['note'][1]
+    assert 'Find it in Inbox → Waiting.' in got['note'][1] and 'Nothing is matched until it is approved' in got['note'][1]
 
 
 @needs_node
@@ -160,7 +160,7 @@ replies['/api/books/bank-feed/51/import-csv'] = {ticket_id: 79, imported_count: 
     body = got['sent'][2]
     assert body['evidence_document_id'] == 6 and 'FICTIONAL-UTR-003' in body['csv_text'] and body['request_key']
     assert body['columns'] == {'date': 'date', 'reference': 'reference', 'amount': 'amount'}
-    assert 'change request #79' in got['note'][1] and '1 already brought in were skipped' in got['note'][1]
+    assert 'sent for approval' in got['note'][1] and '1 already brought in were skipped' in got['note'][1]
 
 
 @needs_node

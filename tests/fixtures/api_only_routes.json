@@ -5,7 +5,7 @@
     "POST /api/books/accounts/bulk": "The bulk-change screen on the chart comes in a later screen step.",
     "POST /api/books/accounts/bulk/preview": "The bulk-change screen on the chart comes in a later screen step.",
     "POST /api/books/bank-matches": "The many-to-many match screen comes in plan step 25.",
-    "POST /api/books/bank-matches/undo": "The match undo button comes in plan step 25.",
+    "POST /api/finance-ledger/banks/{bank_id}/reconciliation-draft": "Older one-to-one bank matching, kept for chat and scripts. The bank screen drafts matches through /api/books/bank-matches/pairs.",
     "POST /api/books/opening-balances/csv": "The opening-balance file upload comes in a later screen step.",
     "POST /api/costs": "Retired tracker compatibility response. Record new expenses in Books.",
     "POST /api/costs/{cost_id}/approve": "Retired tracker compatibility response. Review new expenses through Books change requests.",

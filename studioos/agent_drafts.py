@@ -15,6 +15,8 @@ from __future__ import annotations
 from . import chat_structured_drafts as structured
 
 PREFIX = 'propose_'
+OPEN_FORM = 'open_form'
+MAX_OPEN_AT_ONCE = 3
 MAX_PROPOSALS = 5      # related steps of one request, approved together on one card
 _JSON_TYPES = {'int': 'integer', 'Optional[int]': 'integer', 'float': 'number', 'Optional[float]': 'number',
                'bool': 'boolean', 'Optional[bool]': 'boolean'}
@@ -48,7 +50,7 @@ def tools_for(user) -> list[dict]:
     for key in structured.OPERATIONS:
         if not _action_allowed(key, user):
             continue
-        operations = structured.schemas(key, user, _action_fields_schema)
+        operations = structured.schemas(key, user, _action_fields_schema, agent=True)
         if not operations:
             continue
         props, required_sets = {}, []
@@ -72,6 +74,51 @@ def tools_for(user) -> list[dict]:
     return out
 
 
+def open_form_tool(user, forms: dict) -> dict:
+    """One small tool that names the forms this person may use. Sending every form's fields with every question made
+    an Admin's first request almost as large as the prompt size limit (ai_usage.reserve), so a lookup round went
+    over it. The agent opens only the forms the message needs; ``open_forms`` then adds their full propose_ tools."""
+    from .chat_actions import ACTIONS
+    labels = {a['key']: a['label'] for a in ACTIONS}
+    keys = [name[len(PREFIX):] for name in forms]
+    listing = '; '.join(f'{key} ({labels.get(key, key)})' for key in keys)
+    return {
+        'name': OPEN_FORM,
+        'description': ('Open the form for a change you will propose, together with any lookups you need. Its '
+                        f'{PREFIX}<form> tool is available on your next turn. Opening a form saves nothing. '
+                        f'Forms: {listing}.'),
+        'parameters': {'type': 'object', 'required': ['forms'], 'properties': {
+            'forms': {'type': 'array', 'minItems': 1, 'maxItems': MAX_OPEN_AT_ONCE,
+                      'items': {'type': 'string', 'enum': keys}}}},
+    }
+
+
+def open_forms(args: dict, forms: dict, tools: list[dict]) -> dict:
+    """Add the named forms' propose_ tools to ``tools`` (the list the agent loop sends with each request).
+
+    Only forms in ``forms`` (this person's own, from tools_for) can be opened, so this never offers more than before."""
+    wanted = (args or {}).get('forms')
+    if isinstance(wanted, str):
+        wanted = [wanted]
+    if not isinstance(wanted, list) or not wanted:
+        return {'error': 'Name the form to open.'}
+    opened, unknown = [], []
+    for key in wanted[:MAX_OPEN_AT_ONCE]:
+        tool = forms.get(tool_name(key)) if isinstance(key, str) else None
+        if tool is None:
+            unknown.append(str(key)[:60])
+            continue
+        if all(t['name'] != tool['name'] for t in tools):
+            tools.append(tool)
+        opened.append(tool['name'])
+    if not opened:
+        return {'error': 'That form is not available to you.'}
+    result = {'status': 'Form ready. Call ' + ', '.join(opened) + ' with the details. Nothing has been saved.'}
+    if unknown:
+        result['not_available'] = unknown
+    return result
+
+
 def strip_internal(tools: list[dict]) -> list[dict]:
     """The tool definitions the model receives (without the internal operation list)."""
     return [{k: v for k, v in tool.items() if not k.startswith('_')} for tool in tools]
@@ -83,8 +130,11 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
             or not _action_allowed(key, user)):
         return {'error': 'That action is not available to you.'}
     details = {k: v for k, v in (args or {}).items() if v is not None and v != ''}
+    kind = structured.operation_kind(key, details)
+    if kind is not None and not structured.kind_allowed(kind, user):
+        return {'error': 'That action is not available to you. Tell the person who can do it instead.'}
     try:
-        kind, payload, _, _ = structured.prepare(key, details, source_id)
+        kind, payload, _, _ = structured.prepare(key, details, source_id, agent=True)
     except ValueError as error:
         return {'error': str(error)}
     if sink is not None:

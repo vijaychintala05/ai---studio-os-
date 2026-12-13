@@ -80,7 +80,7 @@ SETTINGS: tuple[Setting, ...] = (
        'You can lower the server\'s limit here, but not raise it.', kind='decimal', edit=PANEL, env='STUDIOOS_DAILY_USD_CAP',
        low=Decimal('0.10'), high=Decimal('1000'), ceiling=True, unit='US dollars a day'),
     _s('ai_max_prompt_bytes', 'ai', 'Largest question sent to the AI', 'Bigger lets the agent see more at once but costs more '
-       'per question. The agent chat needs about 30,000 for an Admin.', kind='int', edit=PANEL, env='STUDIOOS_MAX_PROMPT_BYTES',
+       'per question. The default, 30,000, leaves the agent chat room for its lookups.', kind='int', edit=PANEL, env='STUDIOOS_MAX_PROMPT_BYTES',
        default=30000, low=5000, high=200000, unit='bytes'),
     _s('ai_max_output_tokens', 'ai', 'Longest AI reply', 'The most the AI may write back in one reply.', kind='int', edit=PANEL,
        env='STUDIOOS_MAX_OUTPUT_TOKENS', default=1800, low=200, high=8000, unit='tokens'),

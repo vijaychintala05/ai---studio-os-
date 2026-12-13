@@ -834,16 +834,48 @@ def bank_reconciliations(bank_id:int,limit:int=Query(default=500,ge=1,le=500),of
     if not bank:raise HTTPException(404,'Bank not found')
     from .bank_periods import require_bank_visible
     require_bank_visible(db,user,bank_id)
-    rows=db.execute(select(FinanceBankReconciliation,FinanceBankStatementLine)
+    from .bank_feed import entry_kind_label
+    from .db import FinanceBankUnreconcile
+    rows=db.execute(select(FinanceBankReconciliation,FinanceBankStatementLine,GLJournal.source_event)
         .join(FinanceBankStatementLine,FinanceBankStatementLine.id==FinanceBankReconciliation.statement_line_id)
+        .outerjoin(GLJournal,GLJournal.id==FinanceBankReconciliation.journal_id)
         .where(FinanceBankStatementLine.bank_id==bank_id).order_by(FinanceBankReconciliation.id).limit(limit).offset(offset)).all()
-    total=db.scalar(select(func.count()).select_from(FinanceBankReconciliation)
+    undone=set(db.scalars(select(FinanceBankUnreconcile.reconciliation_id)
+        .where(FinanceBankUnreconcile.reconciliation_id.in_([m.id for m,_,_ in rows]))).all()) if rows else set()
+    old_total=db.scalar(select(func.count()).select_from(FinanceBankReconciliation)
         .join(FinanceBankStatementLine,FinanceBankStatementLine.id==FinanceBankReconciliation.statement_line_id)
         .where(FinanceBankStatementLine.bank_id==bank_id))or 0
-    return {'bank_id':bank_id,'total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'matches':[{'id':m.id,'statement_line_id':r.id,'journal_id':m.journal_id,
+    matches=[{'id':m.id,'match_id':None,'statement_line_id':r.id,'journal_id':m.journal_id,'journal_ids':[m.journal_id],
         'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,
-        'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id} for m,r in rows],
+        'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id,'booking_date':r.booking_date,
+        'what':entry_kind_label(ev),'unmatched':m.id in undone} for m,r,ev in rows]
+    # Matches made with bank matching version 2 (the bank screen's Match button) follow the old ones: one row per statement line.
+    new=_bank_matches_v2(db,bank_id,entry_kind_label)
+    start=max(0,offset-old_total)
+    matches+=new[start:start+max(0,limit-len(matches))]
+    total=old_total+len(new)
+    return {'bank_id':bank_id,'total':total,'limit':limit,'offset':offset,'has_more':offset+len(matches)<total,'matches':matches,
         'note':'Admin-approved evidence match, no GL posting and no bank-transfer action'}
+
+
+def _bank_matches_v2(db,bank_id,entry_kind_label):
+    from .db import FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch
+    undone=set(db.scalars(select(FinanceBankUnmatch.match_id)))
+    out=[]
+    for m in db.scalars(select(FinanceBankMatch).where(FinanceBankMatch.bank_id==bank_id).order_by(FinanceBankMatch.id)):
+        parts=db.scalars(select(FinanceBankMatchPart).where(FinanceBankMatchPart.match_id==m.id).order_by(FinanceBankMatchPart.id)).all()
+        journal_ids=[p.journal_id for p in parts if p.journal_id is not None]
+        events=[db.scalar(select(GLJournal.source_event).where(GLJournal.id==j)) for j in journal_ids]
+        kinds={entry_kind_label(e) for e in events}
+        what=kinds.pop() if len(kinds)==1 else f'{len(journal_ids)} entries'
+        for p in parts:
+            if p.statement_line_id is None:continue
+            r=db.get(FinanceBankStatementLine,p.statement_line_id)
+            out.append({'id':None,'match_id':m.id,'statement_line_id':r.id,'journal_id':journal_ids[0] if journal_ids else None,
+                'journal_ids':journal_ids,'signed_amount_paise':r.signed_amount_paise,'statement_reference':r.statement_reference,
+                'evidence_document_id':r.evidence_document_id,'ticket_id':m.ticket_id,'booking_date':r.booking_date,
+                'what':what,'unmatched':m.id in undone})
+    return out
 
 
 @finance.get('/bank-book/{bank_id}')
@@ -855,11 +887,9 @@ def bank_book(bank_id:int,user:User=Depends(current_user),db:Session=Depends(_db
     require_bank_visible(db,user,bank_id)
     # A match that was later un-matched no longer counts as matched.
     from .bank_feed import entry_kind_label
-    from .db import FinanceBankUnreconcile
+    from .bank_matching import matched_journal_ids
     from .financial_statements import _effective_date
-    undone = select(FinanceBankUnreconcile.reconciliation_id)
-    matched = set(db.scalars(select(FinanceBankReconciliation.journal_id)
-                             .where(FinanceBankReconciliation.id.not_in(undone))).all())
+    matched = matched_journal_ids(db)   # old one-to-one matches and the new matching alike
     lines = db.execute(
         select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
                GLJournal.source_event)

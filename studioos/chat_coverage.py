@@ -164,7 +164,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^(POST /api/books/(tags|tags/assign|fixed-assets|fixed-assets/depreciate|expenses/split|expenses/bulk|expenses/import|expenses/\{expense_id\}/clone)|GET /api/books/(tags|fixed-assets|expenses/inbox-matches))$', LINK, 'books'),
     (r'^GET /api/books/(bank-lines/set-aside|deposits/pending|finance-people)$', LINK, 'books'),
     (r'^GET /api/books/(reports/moved-entries|bank-dashboard/\{bank_id\})$', LINK, 'books'),
-    (r'^POST /api/books/(bank-matches(/undo)?|bank-lines/(exclude|restore|categorise)|bank-periods/(reconcile|undo)|deposits|bank-access|bank-feed/\{bank_id\}/approve-suggested)$', LINK, 'books'),
+    (r'^POST /api/books/(bank-matches(/undo|/pairs)?|bank-lines/(exclude|restore|categorise)|bank-periods/(reconcile|undo)|deposits|bank-access|bank-feed/\{bank_id\}/approve-suggested)$', LINK, 'books'),
     (r'^POST /api/books/(tax/settings|bank-rules|opening-balances/csv|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
     (r'^GET /api/books/accounts/export\.csv$', NEVER, 'A spreadsheet file for download from the chart screen.'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from . import notifications
 from .access import can_access_task
-from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod, FinanceBankReconciliation,
+from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod,
                  FinanceBankStatementLine, FinanceReversal, JobRun, NotificationEvent, SalesReceipt, Task, TaskComment, User, now)
 from .money_format import inr
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -156,7 +156,6 @@ def bank_lines_unmatched(db: Session, today: dt.date) -> int:
     from .bank_matching import settled_line_ids as matched_line_ids
     count = db.scalar(select(func.count(FinanceBankStatementLine.id)).where(
         FinanceBankStatementLine.booking_date <= cutoff,
-        ~select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id).exists(),
         FinanceBankStatementLine.id.notin_(matched_line_ids(db) or {-1}))) or 0
     if not count:
         return 0

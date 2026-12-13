@@ -340,7 +340,7 @@ function rpBodyHtml() {
     const t = d.totals || {};
     const table = (title, list, number, date) => `<div class="w-sub">${esc(title)}</div>` + ((list || []).length
       ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Number</th><th>Date</th><th>Client</th><th>GSTIN</th><th class="num">Taxable</th><th class="num">Total</th></tr></thead><tbody>${list.map(x =>
-        `<tr><td>${esc(x[number])}</td><td>${esc(x[date])}</td><td>${esc(x.client_name)}</td><td>${esc(x.gstin || '—')}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('')}</tbody></table></div>`
+        `<tr><td>${esc(x[number])}</td><td>${esc(rpDay(x[date]))}</td><td>${esc(x.client_name)}</td><td>${esc(x.gstin || '—')}</td><td class="num">${esc(bkRs(x.taxable_paise))}</td><td class="num">${esc(bkRs(x.total_paise))}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted">None in these dates.</p>');
     return `<div class="money-summary-bar"><span>Taxable <strong>${esc(bkRs(t.taxable_paise || 0))}</strong> · GST <strong>${esc(bkRs(t.total_tax_paise || 0))}</strong> <span class="muted">(CGST ${esc(bkRs(t.cgst_paise || 0))}, SGST ${esc(bkRs(t.sgst_paise || 0))}, IGST ${esc(bkRs(t.igst_paise || 0))})</span></span></div>` +
       table('To registered clients (B2B)', d.b2b, 'invoice_number', 'invoice_date') +

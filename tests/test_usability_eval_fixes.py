@@ -43,7 +43,7 @@ def test_f01_and_f08_sales_options_ar_fallback_and_state_code_without_gstin(admi
     comp = next(x for x in body['companies'] if x['id'] == company)
     assert comp['accounts']['receivable'] is not None
     found = next(x for x in body['clients'] if x['id'] == client_id)
-    assert set(found.keys()) == {'id', 'name', 'state_code'}
+    assert set(found.keys()) == {'id', 'name', 'state_code', 'payment_terms_days'}
     assert found['state_code'] == '36'
 
 

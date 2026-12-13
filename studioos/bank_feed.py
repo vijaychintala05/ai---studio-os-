@@ -282,7 +282,7 @@ def bank_reconciliation_statement(db: Session, bank_id: int, as_of: str | None =
         signed = amt if side == 'debit' else -amt
         book_balance += signed
         if jid not in reconciled_journal_ids and jid not in rev_ids and ev != 'JOURNAL_REVERSAL':
-            item = {'journal_id': jid, 'date': dstr, 'source_event': ev, 'amount_paise': amt}
+            item = {'journal_id': jid, 'date': dstr, 'source_event': ev, 'what': entry_kind_label(ev), 'amount_paise': amt}
             if signed > 0:
                 uncleared_deposits.append(item)
             else:

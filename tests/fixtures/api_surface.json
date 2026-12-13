@@ -246,6 +246,7 @@
   "POST /api/books/bank-access",
   "GET /api/books/bank-dashboard/{bank_id}",
   "POST /api/books/bank-matches/undo",
+  "POST /api/books/bank-matches/pairs",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
   "POST /api/books/tax/preview",
@@ -627,7 +628,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 561,
+ "route_count": 562,
  "routes": [
   {
    "dependencies": [],
@@ -1386,6 +1387,19 @@
     "POST"
    ],
    "path": "/api/books/bank-matches",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "create_bank_match_pairs_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/bank-matches/pairs",
    "status_code": null
   },
   {

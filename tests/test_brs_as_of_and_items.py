@@ -36,7 +36,7 @@ def test_reconciliation_tab_lists_the_items_and_reconciles_to_a_chosen_date():
     got = json.loads(out)
     page = got['first']
     assert 'id="bfBrsAsOf"' in page and 'type="date"' in page
-    assert 'Book entry #41' in page and '2026-11-29' in page          # the deposit not yet on the statement
+    assert 'Book entry <span class="muted">#41</span>' in page and '2026-11-29' in page          # the deposit not yet on the statement
     assert 'FICTIONAL-BANK-CHARGE' in page and '2026-11-30' in page    # the bank charge not yet in the books
     assert '/api/books/banks/51/brs?as_of=2026-11-30' in got['urls']
     assert 'value="2026-11-30"' in got['second']

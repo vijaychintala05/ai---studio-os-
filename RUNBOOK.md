@@ -413,10 +413,18 @@ Both default to `false`; the existing chat is unchanged while they are off. With
 question (one that opens like a question and contains no change word) is answered by an agent that queries a private,
 read-only copy of only the data that person may see (`ONTOLOGY.md` section 3c). It can show tables and bar charts, and
 roles that may read Books also get the app's own Books reports for money figures. It makes up to four model requests
-per message, each metered against the daily cost cap. A failed or refused answer says "No record changed".
+per message (five with drafts on), each metered against the daily cost cap. A failed or refused answer says "No record changed".
 With `STUDIOOS_AGENT_DRAFTS=true` as well, every message goes to the agent and it may propose one change per message
 through the same validations as the forms. The server creates one pending ticket and the chat shows it on the
 Approve card; nothing is saved until a person approves, and the two-person rule still applies.
+The draft tools also need `STUDIOOS_CHAT_CARDS=true`; without it the agent can answer but cannot propose changes.
+The agent first receives only a short list of the forms that person may use (`open_form`); a form's fields are sent
+once the agent opens it for the message. Sending every form's fields with every question made an Admin's first request
+about 29,500 bytes against the default 30,000-byte limit, so a lookup round was refused; it is now about 8,000.
+Besides the form drafts, the agent can draft a project note (saved as a site report), a comment on a task, or a new
+task, so a fact that fits no form is still kept for approval. Each is offered only to roles that may propose it
+(`roles.INTENT_RULES`). The agent also receives the conversation's last few turns (`context_manager`, same person,
+same conversation, only while their project access is unchanged), masked like the message.
 Both have only been exercised with scripted replies. Run a live check on a fictional environment before enabling
 them for real use. Set both to `false` to return to the existing chat.
 

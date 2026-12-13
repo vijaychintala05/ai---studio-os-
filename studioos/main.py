@@ -1779,7 +1779,7 @@ def handle_query(intent,data,db,user=None):
         return '\n'.join(f"{b['name']}: approved budget {_fmt_inr(b['budget'])}; incurred costs {_fmt_inr(b['actual'])}; open purchase commitments {_fmt_inr(b['commitments'])}; known costs {_fmt_inr(b['known_costs'])}; unallocated budget {_fmt_inr(b['remaining'])}. This is not a final completion forecast." for b in bp)
     if intent=='query_approvals':
         from .tickets import visible_ticket_query
-        stmt=visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed','reversed'))).order_by(ApprovalTicket.id.desc())
+        stmt=visible_ticket_query(user).where(_waiting_ticket_filter(('pending',))).order_by(ApprovalTicket.id.desc())
         open_tickets=db.scalars(stmt.limit(20)).all()
         if not open_tickets:
             return 'No approvals are waiting right now.'
@@ -2110,10 +2110,12 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     return item
 
 
-def _agent_reply(db, user, msg, provider, session, original_id):
+def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set, so the caller falls back.
 
-    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one."""
+    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one.
+    With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
+    extraction path: the same person, the same session, and only while their project access is unchanged."""
     from . import agent_chat
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, friendly_ai_error, resolve_credentials
@@ -2124,10 +2126,15 @@ def _agent_reply(db, user, msg, provider, session, original_id):
     def post(url, headers, body):
         return _metered_live_request(provider, model, body, lambda: _post_json(url, headers, body))
 
+    history = None
+    if memory_scope is not None:
+        history = context_for_model(db, session, user.id, memory_scope,
+                                    exclude=(original_id, *db.info.get('chat_revision', ())))
     sink = {}
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
-                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id)
+                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id,
+                                         history=history)
     except AgentError:
         return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [], None)
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
@@ -2516,7 +2523,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS):
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
-        agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+        agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
         if agent_reply is not None:
             agent_text, agent_blocks, agent_item = agent_reply
             return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
@@ -2871,7 +2878,7 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         else:
             from . import agent_chat
             if agent_chat.enabled(provider, msg) and not v.attachment_ids:
-                agent_reply = _agent_reply(db, user, msg, provider, session, original.id)
+                agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
                 if agent_reply is not None:
                     agent_text, agent_blocks, agent_item = agent_reply
                     return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
@@ -3731,7 +3738,7 @@ def _approve_and_save(ticket_id,v,user,db):
     confirmed={c.strip().casefold() for c in v.confirmed}
     # Bank batches are one review action. Preserve every per-item decision, but
     # append their audit/chat rows together after all individual checks succeed.
-    review_decisions=[] if items and all(i.item_type in ('finance_bank_statement_line','finance_reconcile_bank')for i in items)else None
+    review_decisions=[] if items and all(i.item_type in ('finance_bank_statement_line','finance_reconcile_bank','finance_bank_match')for i in items)else None
     for item in pending:
         if not can_review(db,user.role,item.item_type,item,user_id=user.id):raise HTTPException(403,'Your role may not approve this item')
         _reviewer_may_see(db,user,item)
@@ -3809,11 +3816,11 @@ def typed_record_proposal(v:TypedRecordProposal,user:User=Depends(permit('admin'
     except ValueError as ex:raise HTTPException(422,str(ex))
 
 
-def _waiting_ticket_filter():
+def _waiting_ticket_filter(item_statuses=('pending', 'approved', 'returned')):
     # New record-type designs have their own queue under Waiting for a place.
     active_item = select(ApprovalTicketItem.id).where(
         ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-        ApprovalTicketItem.status.in_(('pending', 'approved', 'returned')),
+        ApprovalTicketItem.status.in_(item_statuses),
         ApprovalTicketItem.item_type != 'propose_data_type',
     ).exists()
     return ApprovalTicket.status.not_in(('committed', 'reversed', 'rejected')) & active_item
