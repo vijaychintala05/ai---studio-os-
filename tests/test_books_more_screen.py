@@ -33,6 +33,18 @@ out.result = rpReportsView();
 state.bm.tool = 'bank'; state.bm.banks = [{id: 1, display_name: 'Fictional <Bank>'}]; state.bm.bankId = 1;
 state.bm.dash = {lines_open: 2, lines_total: 5, lines_set_aside: 1, book_balance_paise: 100, statement_balance_paise: 100, last_reconciled: {id: 9, date_to: '2026-01-31'}};
 out.bank2 = rpReportsView();
+state.bm.people = [{id: 4, name: 'Pat <x>', role: 'accounts'}];
+state.bm.feed = {uncategorised: [{id: 11, booking_date: '2026-01-02', statement_reference: 'REF <1>', signed_amount_paise: -500}]};
+state.bm.setAside = {lines: [{exclusion_id: 2, booking_date: '2026-01-03', statement_reference: 'Dup', signed_amount_paise: 100, reason: 'dup'}]};
+state.bm.pending = {receipts: [{journal_id: 8, date: '2026-01-04', source: 'RECEIPT', amount_paise: 900}]};
+state.bm.cat = 11; state.bm.accounts = [{id: 3, code: '5000', name: 'Rent'}];
+out.bank3 = rpReportsView();
+state.bm.tool = 'reports'; state.bm.saved = [{id: 3, name: 'Mine'}]; out.sched = rpReportsView();
+state.bm.tool = 'expenses'; out.expLoading = rpReportsView();
+state.bm.exp = {paid_through: [{id: 1, name: 'Cash <c>'}], items: [{id: 2, name: 'Rent'}], parties: [{id: 3, name: 'ABC'}]};
+state.bm.expList = [{id: 5, date: '2026-01-01', vendor: 'ABC', note: 'n', amount_paise: 100}];
+state.rp.opts.projects = [{id: 1, name: 'Proj <p>', company_id: 7}];
+out.exp = rpReportsView();
 state.bm.tool = 'gstr'; state.bm.gstr = {totals: {matched: 1, mismatch: 1, in_books_only: 0, in_2b_only: 0, tax_at_risk_paise: 600}, mismatch: [{gstin: 'X', invoice_number: 'A', difference: {igst_paise: -600, cgst_paise: 0, sgst_paise: 0}}], in_books_only: [], in_2b_only: []};
 out.gstr2 = rpReportsView();
 const p = __bm.bmPaise;
@@ -50,6 +62,10 @@ def test_panels_render_escape_and_read_money_exactly():
     assert 'bmAssetForm' in out['assets'] and 'bmDepForm' in out['assets'] and 'bmGstrFile' in out['gstr'] and 'bmBank' in out['bank']
     assert 'Day &lt;b&gt;book' in out['result'] and 'Day <b>book' not in out['result'] and 'Mine &lt;i&gt;' in out['result'] and 'bmSaveForm' in out['result']
     assert 'Fictional &lt;Bank&gt;' in out['bank2'] and 'bmPeriodForm' in out['bank2'] and 'Undo the last reconciliation' in out['bank2']
+    assert 'bmLinesForm' in out['bank3'] and 'REF &lt;1&gt;' in out['bank3'] and 'bmBackForm' in out['bank3'] and 'bmDepositForm' in out['bank3']
+    assert 'bmAccessForm' in out['bank3'] and 'Pat &lt;x&gt;' in out['bank3'] and 'bmCatForm' in out['bank3'] and 'data-action="bm-approve-all"' in out['bank3']
+    assert 'bmScheduleForm' in out['sched'] and 'bmSplitForm' in out['exp'] and 'bmBulkForm' in out['exp'] and 'Cash &lt;c&gt;' in out['exp'] and 'Proj &lt;p&gt;' in out['exp']
+    assert 'Loading' in out['expLoading'] and 'bm-copy-expense' in out['exp']
     assert 'Tax at risk' in out['gstr2'] and 'Different' in out['gstr2']
     assert 'onclick' not in ''.join(out.values()) and 'style=' not in ''.join(out.values())
     assert d['money'] == [1250050, 100000, -500, None, 150, 1200]

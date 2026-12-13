@@ -289,3 +289,6 @@
 /api/books/reports/tds-receivable
 /api/books/tags
 /api/books/fixed-assets
+/api/books/bank-lines/set-aside
+/api/books/deposits/pending
+/api/books/finance-people

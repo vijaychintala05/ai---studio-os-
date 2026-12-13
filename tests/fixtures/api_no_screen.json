@@ -1,18 +1,8 @@
 {
  "note": "Page-facing routes that no page script calls yet, each with a reason. Checked by tests/test_frontend_api_coverage.py. A branch that gives a route a screen must remove its line here. Print the report: python -m tests.frontend_api_coverage",
  "routes": {
-  "POST /api/books/reports/schedules": "The saved, scheduled and PDF buttons come in plan step 25.",
   "GET /api/books/reports/tds-receivable": "The TDS receivable report screen comes in plan step 25.",
   "POST /api/books/tags/assign": "The screen for this comes in plan step 25.",
-  "POST /api/books/expenses/split": "The screen for this comes in plan step 25.",
-  "POST /api/books/expenses/bulk": "The screen for this comes in plan step 25.",
-  "POST /api/books/expenses/{expense_id}/clone": "The screen for this comes in plan step 25.",
-  "POST /api/books/deposits": "The screen for this comes in plan step 25.",
-  "POST /api/books/bank-access": "The screen for this comes in plan step 25.",
-  "POST /api/books/bank-lines/exclude": "The set-aside and undo-import buttons come in plan step 25.",
-  "POST /api/books/bank-lines/restore": "The put-back button comes in plan step 25.",
-  "POST /api/books/bank-lines/categorise": "The categorise button on a bank line comes in plan step 25.",
-  "POST /api/books/bank-feed/{bank_id}/approve-suggested": "The approve-all-suggested button comes in plan step 25.",
   "POST /api/books/bank-matches": "The many-to-many match screen comes in plan step 25; remove this line then.",
   "POST /api/books/bank-matches/undo": "The match undo button comes in plan step 25; remove this line then.",
   "GET /api/ai/replay-status": "Test-only: the server answers 404 outside the test environment.",
@@ -28,8 +18,6 @@
   "POST /api/payments/{payment_id}/approve": "Retired old money tracker: payments are approved through Books change requests.",
   "POST /api/payments/{payment_id}/reject": "Retired old money tracker: payments are reviewed through Books change requests.",
   "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books.",
-  "POST /api/books/opening-balances/csv": "The opening-balance screen gets its file upload in plan step 11; remove this line then.",
-  "POST /api/books/accounts/bulk": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then.",
-  "POST /api/books/accounts/bulk/preview": "The chart screen buttons (bulk bar, Import, Export) come in plan step 11; remove this line then."
+  "POST /api/books/opening-balances/csv": "The opening-balance screen gets its file upload in plan step 11; remove this line then."
  }
 }

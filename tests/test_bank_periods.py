@@ -64,3 +64,17 @@ def test_a_hidden_bank_is_hidden_everywhere(admin, tmp_path, monkeypatch):
         assert bank not in visible_bank_ids(db, NS(id=987654, role='accounts'))
         assert bank in visible_bank_ids(db, NS(id=uid, role='accounts'))
         assert bank in visible_bank_ids(db, db.get(User, uid))
+
+
+def test_set_aside_list_pending_receipts_and_people(admin, tmp_path, monkeypatch):
+    bank, pairs, _ = prepared(admin, tmp_path, monkeypatch)
+    r = write(admin, 'post', '/api/books/bank-lines/exclude', {'bank_id': bank, 'statement_line_ids': [pairs[0]['statement_line_id']], 'reason': 'Fictional duplicate'})
+    assert _approve(admin, r).status_code == 200
+    got = admin.get(f'/api/books/bank-lines/set-aside?bank_id={bank}').json()['lines']
+    assert [x['statement_line_id'] for x in got] == [pairs[0]['statement_line_id']] and got[0]['reason'] == 'Fictional duplicate'
+    back = write(admin, 'post', '/api/books/bank-lines/restore', {'exclusion_ids': [got[0]['exclusion_id']], 'reason': 'Fictional mistake'})
+    assert _approve(admin, back).status_code == 200
+    assert admin.get(f'/api/books/bank-lines/set-aside?bank_id={bank}').json()['lines'] == []
+    assert 'receipts' in admin.get(f'/api/books/deposits/pending?bank_id={bank}').json()
+    people = admin.get('/api/books/finance-people').json()['people']
+    assert people and all(p['role'] in ('admin', 'accounts', 'manager') for p in people)

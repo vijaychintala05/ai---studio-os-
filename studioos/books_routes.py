@@ -1266,6 +1266,46 @@ def _bank_draft(db, user, kind, v, evidence):
         raise HTTPException(422, str(exc))
 
 
+@router.get('/bank-lines/set-aside')
+def set_aside_lines(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Lines set aside for a bank that have not been put back, so they can be put back."""
+    from .bank_periods import require_bank_visible
+    from .db import FinanceBankLineExclusion, FinanceBankLineRestore, FinanceBankStatementLine
+    require_bank_visible(db, user, bank_id)
+    back = select(FinanceBankLineRestore.id).where(FinanceBankLineRestore.exclusion_id == FinanceBankLineExclusion.id).exists()
+    rows = db.execute(select(FinanceBankLineExclusion, FinanceBankStatementLine)
+                      .join(FinanceBankStatementLine, FinanceBankStatementLine.id == FinanceBankLineExclusion.statement_line_id)
+                      .where(FinanceBankLineExclusion.bank_id == bank_id, ~back).order_by(FinanceBankLineExclusion.id.desc()).limit(200)).all()
+    return {'lines': [{'exclusion_id': x.id, 'statement_line_id': l.id, 'booking_date': l.booking_date, 'signed_amount_paise': l.signed_amount_paise,
+                       'statement_reference': l.statement_reference, 'reason': x.reason} for x, l in rows]}
+
+
+@router.get('/deposits/pending')
+def deposits_pending(bank_id: int, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Receipts held in Undeposited Funds that have not been banked yet."""
+    from .bank_periods import require_bank_visible, undeposited_account
+    from .db import FinanceDepositPart, GLJournal, GLLine, RegisteredBank
+    require_bank_visible(db, user, bank_id)
+    bank = db.get(RegisteredBank, bank_id)
+    undep = undeposited_account(db, bank.entity_id) if bank else None
+    if undep is None:
+        return {'receipts': []}
+    banked = set(db.scalars(select(FinanceDepositPart.receipt_journal_id)))
+    rows = db.execute(select(GLJournal.id, GLJournal.entry_date, GLJournal.source_event, GLLine.amount_paise)
+                      .join(GLLine, GLLine.journal_id == GLJournal.id)
+                      .where(GLJournal.entity_id == bank.entity_id, GLJournal.status == 'posted', GLLine.account_id == undep.id, GLLine.side == 'debit')
+                      .order_by(GLJournal.id.desc()).limit(300)).all()
+    return {'receipts': [{'journal_id': j, 'date': d, 'source': src, 'amount_paise': a} for j, d, src, a in rows if j not in banked]}
+
+
+@router.get('/finance-people')
+def finance_people(user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
+    """Active people in roles that already see amounts: who a report may be sent to, and who may be named for a bank."""
+    from .db import User as U
+    return {'people': [{'id': u.id, 'name': u.display_name or u.username, 'role': u.role}
+                       for u in db.scalars(select(U).where(U.active.is_(True), U.role.in_(AMOUNT_ROLES)).order_by(U.username))]}
+
+
 @router.post('/bank-periods/reconcile')
 def reconcile_bank_period_draft(v: BankPeriodIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     from .bank_periods import require_bank_visible

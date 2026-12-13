@@ -237,6 +237,9 @@
   "POST /api/books/bank-lines/categorise",
   "POST /api/books/bank-feed/{bank_id}/approve-suggested",
   "POST /api/books/bank-lines/restore",
+  "GET /api/books/bank-lines/set-aside",
+  "GET /api/books/deposits/pending",
+  "GET /api/books/finance-people",
   "POST /api/books/bank-periods/reconcile",
   "POST /api/books/bank-periods/undo",
   "POST /api/books/deposits",
@@ -612,7 +615,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 546,
+ "route_count": 549,
  "routes": [
   {
    "dependencies": [],
@@ -1327,6 +1330,19 @@
     "get_db",
     "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
    ],
+   "handler": "set_aside_lines",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/bank-lines/set-aside",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
    "handler": "create_bank_match_draft",
    "methods": [
     "POST"
@@ -1572,6 +1588,19 @@
    "dependencies": [
     "current_user",
     "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "deposits_pending",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/deposits/pending",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
     "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
    ],
    "handler": "expenses_list",
@@ -1618,6 +1647,19 @@
     "POST"
    ],
    "path": "/api/books/expenses/{expense_id}/clone",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'accounts', 'manager')]"
+   ],
+   "handler": "finance_people",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/finance-people",
    "status_code": null
   },
   {
