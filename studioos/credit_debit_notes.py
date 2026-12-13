@@ -73,7 +73,7 @@ def invoice_gst_accounts(db: Session, inv: SalesInvoice) -> tuple[int | None, in
     """(CGST, SGST, IGST) accounts an approved invoice charged its GST to, read from its journal. An account that
     can't be told apart is None, and the credit note then asks for the GST account."""
     from .db import SalesInvoiceLine
-    from .tax_engine import _gst_bucket
+    from .tax_engine import _gst_bucket, gst_purpose_heads, gst_column
     if not inv.journal_id:
         return None, None, None
     skip = {inv.ar_account_id} | set(db.scalars(
@@ -94,8 +94,9 @@ def invoice_gst_accounts(db: Session, inv: SalesInvoice) -> tuple[int | None, in
     if not (inv.cgst_paise and inv.sgst_paise) or len(credited) != 2:
         return None, None, None
     accounts = {a: db.get(GLAccount, a) for a in credited}
-    named = {_gst_bucket(acc.code, acc.name): a for a, acc in accounts.items()
-             if 'GST' in f'{acc.code} {acc.name}'.upper()}
+    heads = gst_purpose_heads(db, inv.entity_id)
+    named = {gst_column(heads, a, acc.code, acc.name): a for a, acc in accounts.items()
+             if a in heads or 'GST' in f'{acc.code} {acc.name}'.upper()}
     if set(named) == {'cgst_paise', 'sgst_paise'}:
         return named['cgst_paise'], named['sgst_paise'], None
     by_amount = {amt: a for a, amt in credited.items()}
