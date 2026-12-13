@@ -1,6 +1,7 @@
 'use strict';
 /* StudioOS notices: a bell with the unread count, the list of notices, the button that turns on phone alerts, and
-   (under "Email and calendar") which notices also come by email and a private calendar link for Google Calendar.
+   (under "Email, calendar and quiet hours") which notices also come by email, a private calendar link for Google Calendar,
+   and the hours when notices that are not urgent wait.
    Phone alerts on an iPhone need StudioOS added to the Home Screen first (Share, then Add to Home Screen), iOS 16.4 or newer,
    and the button below must be tapped by the person: the phone refuses to ask for permission any other way.
    No inline styles (strict CSP). */
@@ -138,6 +139,25 @@
     return box;
   }
 
+  // Quiet hours: notices that are not urgent wait until they end. The same start and end means none.
+  async function quietBox() {
+    const box = el('div', 'notify-setup'); const note = el('p', '', 'Quiet hours: notices that are not urgent wait until they end.');
+    let q = null;
+    try { q = await api('/api/notifications/quiet-hours'); } catch (e) { return null; }
+    const hour = (name, label, chosen) => {
+      const wrapLabel = el('label', 'notify-field', label); const pick = el('select'); pick.name = name;
+      for (let h = 0; h < 24; h++) { const o = el('option', '', String(h).padStart(2, '0') + ':00'); o.value = String(h); o.selected = h === chosen; pick.appendChild(o); }
+      wrapLabel.appendChild(pick); return [wrapLabel, pick];
+    };
+    const [fromLabel, from] = hour('quiet_start', 'From', q.quiet_start);
+    const [toLabel, to] = hour('quiet_end', 'Until', q.quiet_end);
+    const save = () => api('/api/notifications/quiet-hours', {method: 'PUT', body: JSON.stringify({quiet_start: Number(from.value), quiet_end: Number(to.value)})})
+      .then(() => { note.textContent = from.value === to.value ? 'Saved. No quiet hours.' : 'Quiet hours saved.'; }).catch(e => { note.textContent = e.message; });
+    from.addEventListener('change', save); to.addEventListener('change', save);
+    box.append(note, fromLabel, toLabel);
+    return box;
+  }
+
   function setBadge(n) { badge.textContent = n > 99 ? '99+' : String(n); badge.hidden = !n; btn.setAttribute('aria-label', n ? `Notices, ${n} unread` : 'Notices'); }
 
   async function refreshCount() {
@@ -150,8 +170,8 @@
     panel.replaceChildren();
     const head = el('div', 'notify-head'); head.appendChild(el('strong', '', 'Notices'));
     panel.append(head, box);
-    const more = el('details', 'notify-more'); more.appendChild(el('summary', '', 'Email and calendar'));
-    for (const extra of await Promise.all([emailBox(), calendarBox()])) if (extra) more.appendChild(extra);
+    const more = el('details', 'notify-more'); more.appendChild(el('summary', '', 'Email, calendar and quiet hours'));
+    for (const extra of await Promise.all([emailBox(), calendarBox(), quietBox()])) if (extra) more.appendChild(extra);
     panel.appendChild(more);
     if (!data || !data.items.length) { panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.')); return; }
     for (const item of data.items) {

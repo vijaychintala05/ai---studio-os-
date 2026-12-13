@@ -62,6 +62,7 @@ const NAV_SECTIONS = [
     {view: 'newtypes', group: 'Records', tab: 'types', label: 'Record types', words: 'fields kinds of record'},
     {view: 'universal', group: 'Records', label: 'Other record types', words: 'custom records'},
     {view: 'restructure', group: 'Records', label: 'Change a record type', need: 'admin', words: 'rename fields'},
+    {view: 'allsettings', group: 'System', label: 'All settings', need: 'admin', words: 'every setting limits switches spending cap chat email address numbering prefix server file history'},
     {view: 'selfcheck', group: 'System', label: 'System check', words: 'health diagnostics'},
     {view: 'approvalrules', group: 'People', label: 'Rules and working time', need: 'admin', words: 'who approves roles policy', short: 'Approval rules'},
     {view: 'worktime', label: 'Working time', need: 'admin', words: 'holidays rates working days limits', inside: 'approvalrules'},

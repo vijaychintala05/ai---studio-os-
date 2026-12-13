@@ -714,3 +714,24 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
   align-items: center;
   gap: 8px;
 }
+
+/* Settings > All settings (allsettings.js): one row per setting. What it is, what is in use now, and how to change it. */
+.as-find{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center;max-width:640px}
+.as-find .form-input{flex:1 1 260px;min-width:0}
+.as-counts{margin:var(--space-3) 0 0}
+.as-list{list-style:none;margin:0;padding:0}
+.as-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.4fr);gap:var(--space-4);align-items:start;padding:var(--space-4) 0;border-bottom:var(--line-width) solid var(--line)}
+.as-row:last-child{border-bottom:0}
+.as-what strong{color:var(--ink);font-size:14px}
+.as-what p{margin:var(--space-1) 0 0;max-width:62ch;line-height:1.5}
+.as-now-line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.as-now .muted{margin-top:var(--space-1)}
+.as-value{color:var(--ink);font-weight:700;font-size:14px;overflow-wrap:anywhere}
+.as-form{display:flex;flex-wrap:wrap;gap:var(--space-2);align-items:center}
+.as-form .form-input{flex:0 1 180px;min-width:0}
+.as-change code{font-size:12px;overflow-wrap:anywhere}
+@media (max-width:760px){
+  .as-row{grid-template-columns:minmax(0,1fr);gap:var(--space-2)}
+  .as-form .form-input{flex:1 1 100%}
+  .as-form .btn{flex:1 1 auto;min-height:40px}
+}

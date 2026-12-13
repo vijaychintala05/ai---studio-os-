@@ -127,6 +127,15 @@ def model_rates(model):
     return prices['input'], prices['output']
 
 
+def daily_cap():
+    """The daily AI spending limit in US dollars. The server's STUDIOOS_DAILY_USD_CAP must be set (no limit, no AI);
+    Settings > All settings may lower it, never raise it."""
+    cap = _positive_decimal('STUDIOOS_DAILY_USD_CAP')
+    from .settings_catalog import saved_value
+    lower = saved_value('ai_daily_cap_usd')
+    return lower if lower is not None and 0 < lower < cap else cap
+
+
 def _day():return datetime.now(timezone.utc).date().isoformat()
 
 
@@ -137,10 +146,13 @@ def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=Fals
     request is restricted to text, including responses from approved read-only tools.
     """
     rates = model_prices(provider, model)
-    max_bytes=int(os.environ.get('STUDIOOS_MAX_PROMPT_BYTES','30000'))
+    from .settings_catalog import saved_value
+    max_bytes=saved_value('ai_max_prompt_bytes')
+    if max_bytes is None:max_bytes=int(os.environ.get('STUDIOOS_MAX_PROMPT_BYTES','30000'))
     request_bytes=len(request_text.encode('utf-8'))
     if request_bytes>max_bytes:raise RuntimeError('AI request exceeds configured text-only byte limit')
-    if max_output_tokens>int(os.environ.get('STUDIOOS_MAX_OUTPUT_TOKENS','1800')):
+    from .providers import max_output_tokens as _allowed_output
+    if max_output_tokens>_allowed_output():
         raise RuntimeError('AI output limit exceeds authorized limit')
     # Every token consumes at least one byte when encoded for plain text, plus
     # protocol framing. Cache reads cannot reduce the reservation.
@@ -148,7 +160,7 @@ def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=Fals
     high_input = max(rates['input'], rates.get('cache_read', rates['input']),
                      rates.get('cache_write', rates['input']) if cache_allowed else rates['input'])
     reserve_micro=_micro((Decimal(worst_input)*high_input+Decimal(max_output_tokens)*rates['output'])/1_000_000)
-    cap_micro=_micro(_positive_decimal('STUDIOOS_DAILY_USD_CAP'))
+    cap_micro=_micro(daily_cap())
     return _with_retry(lambda:_reserve_row(provider,model,reserve_micro,cap_micro))
 
 
@@ -174,7 +186,7 @@ def _audio_cost(seconds):
 
 
 def reserve_audio(provider, model, seconds):
-    cap = _micro(_positive_decimal('STUDIOOS_DAILY_USD_CAP'))
+    cap = _micro(daily_cap())
     return _with_retry(lambda: _reserve_row(provider, model, _audio_cost(seconds), cap))
 
 

@@ -125,12 +125,13 @@ def accept(db, data: dict, ip: str):
     since = now() - timedelta(hours=1)
     per_ip = db.scalar(select(func.count()).select_from(IntakeItem).where(
         IntakeItem.source == SOURCE, IntakeItem.note == 'ip:' + who, IntakeItem.created_at >= since)) or 0
-    if per_ip >= _limit('STUDIOOS_ENQUIRY_PER_IP_HOUR', 5):
+    from .settings_catalog import saved_value
+    if per_ip >= (saved_value('enquiry_per_ip_hour', db) or _limit('STUDIOOS_ENQUIRY_PER_IP_HOUR', 5)):
         raise Refused('Too many enquiries from this address. Please try again later or call us.')
     today = now() - timedelta(days=1)
     per_day = db.scalar(select(func.count()).select_from(IntakeItem).where(
         IntakeItem.source == SOURCE, IntakeItem.created_at >= today)) or 0
-    if per_day >= _limit('STUDIOOS_ENQUIRY_PER_DAY', 200):
+    if per_day >= (saved_value('enquiry_per_day', db) or _limit('STUDIOOS_ENQUIRY_PER_DAY', 200)):
         raise Refused('We are receiving a lot of enquiries. Please try again later or call us.')
     repeat_key = 'web:' + _digest('|'.join((details['name'].casefold(), details['phone'], details['email'].casefold(),
                                             details['message'].casefold())))[:40]

@@ -280,6 +280,10 @@
   "GET /api/settings/pdf-branding",
   "PUT /api/settings/pdf-branding",
   "GET /api/settings/pdf-branding/preview.pdf",
+  "GET /api/settings/all",
+  "GET /api/settings/all/history",
+  "PUT /api/settings/all/{key}",
+  "DELETE /api/settings/all/{key}",
   "GET /api/viewspecs/primitives",
   "GET /api/viewspecs/builder",
   "POST /api/viewspecs/builder/switch",
@@ -555,7 +559,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 488,
+ "route_count": 493,
  "routes": [
   {
    "dependencies": [],
@@ -4492,6 +4496,58 @@
     "POST"
    ],
    "path": "/api/settings/ai-experience/routing",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "all_settings",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/all",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "history",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/settings/all/history",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "reset",
+   "methods": [
+    "DELETE"
+   ],
+   "path": "/api/settings/all/{key}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin',)]"
+   ],
+   "handler": "change",
+   "methods": [
+    "PUT"
+   ],
+   "path": "/api/settings/all/{key}",
    "status_code": null
   },
   {

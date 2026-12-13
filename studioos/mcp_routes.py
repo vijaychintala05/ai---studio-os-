@@ -209,7 +209,8 @@ def _prune_calls() -> None:
         return
     _PRUNED['at'] = time.monotonic()
     try:
-        days = max(7, int((os.getenv('STUDIOOS_MCP_KEEP_DAYS') or '90').strip()))
+        from .settings_catalog import saved_value
+        days = saved_value('mcp_keep_days') or max(7, int((os.getenv('STUDIOOS_MCP_KEEP_DAYS') or '90').strip()))
     except ValueError:
         days = 90
     from sqlalchemy import delete
@@ -241,7 +242,8 @@ def _authenticate(request: Request, ip: str):
         if user is None or not user.active or admin_needs_2fa(user):
             return None, _deny(403, 'The person this key belongs to cannot use StudioOS right now', ip, row.id, row.user_id)
         try:
-            limit = max(1, int((os.getenv('STUDIOOS_MCP_MAX_PER_MINUTE') or '60').strip()))
+            from .settings_catalog import saved_value
+            limit = saved_value('mcp_max_per_minute', db) or max(1, int((os.getenv('STUDIOOS_MCP_MAX_PER_MINUTE') or '60').strip()))
         except ValueError:
             limit = 60
         recent = db.scalar(select(func.count()).select_from(McpCall).where(
