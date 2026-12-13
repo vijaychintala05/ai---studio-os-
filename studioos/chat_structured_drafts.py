@@ -62,7 +62,13 @@ OPERATIONS = {
         'edit_time': (None, None, 'time_edit'),
         'submit_time': (None, None, 'time_submit'),
     },
-    'timer_and_work_propose': {'transition': (None, None, 'work_transition')},
+    'timer_and_work_propose': {
+        'transition': (None, None, 'work_transition'),
+        # What the person says about a project or a task, kept as a note, a comment or a new task.
+        'project_note': (__name__, 'ProjectNoteChatIn', 'site_update'),
+        'task_comment': (__name__, 'TaskCommentChatIn', 'task_comment'),
+        'create_task': (__name__, 'TaskCreateChatIn', 'create_task'),
+    },
     'project_and_work_manage': {
         'add_stage': (None, None, 'work_stage'),
         'add_dependency': (None, None, 'work_link'),
@@ -78,6 +84,9 @@ OPERATIONS = {
         'create_report': (None, None, 'metadata_report'),
     },
 }
+# Offered only to the agent (STUDIOOS_AGENT_DRAFTS). The older chat path has its own wording for notes and tasks, and
+# its prompt is already close to the request size limit (ai_usage.reserve), so it does not list these.
+AGENT_ONLY = {'timer_and_work_propose': frozenset({'project_note', 'task_comment', 'create_task'})}
 ADDITIONAL_ROLES = {'books_ledger_draft': FINANCE_WRITE}
 IDEMPOTENT = {'sales_advance', 'sales_allocate_advance', 'finance_transfer', 'finance_manual_journal',
               'finance_direct_bill_payment', 'finance_payment'}
@@ -107,11 +116,29 @@ def available_for(key, user):
     return required is None or (user is not None and user.role in required)
 
 
-def schemas(key, user, field_schema):
+def kind_allowed(kind, user):
+    """The same table authorize_intent uses (roles.INTENT_RULES), so a form is offered only to people who may propose it."""
+    from .roles import INTENT_RULES
+
+    rule = INTENT_RULES.get(kind)
+    return rule is None or (user is not None and user.role in rule[0])
+
+
+def operation_kind(key, fields):
+    """The ticket kind the named (or default) operation of ``key`` would draft, or None for an unknown operation."""
+    choices = OPERATIONS.get(key) or {}
+    operation = (fields or {}).get('operation', next(iter(choices), None))
+    entry = choices.get(operation) if isinstance(operation, str) else None
+    return entry[2] if entry else None
+
+
+def schemas(key, user, field_schema, *, agent=False):
     if not enabled() or key not in OPERATIONS or not available_for(key, user):
         return None
     options = {}
     for operation, (module, name, kind) in OPERATIONS[key].items():
+        if not kind_allowed(kind, user) or (not agent and operation in AGENT_ONLY.get(key, ())):
+            continue
         fields = (field_schema(_model(module, name)) if module else
                   [{'name': field, 'type': 'value', 'required': False} for field in sorted(_allowed(kind))])
         fields = [field for field in fields if field['name'] not in _hidden_fields(kind)]
@@ -135,9 +162,11 @@ def _ask_for(errors) -> str:
     return ' '.join(asks) + ' Nothing was saved.'
 
 
-def prepare(key, fields, source_id):
+def prepare(key, fields, source_id, *, agent=False):
     """Build a validated proposal payload without writes or provider calls."""
     choices = OPERATIONS[key]
+    if not agent:
+        choices = {op: entry for op, entry in choices.items() if op not in AGENT_ONLY.get(key, ())}
     supplied = dict(fields)
     operation = supplied.pop('operation', next(iter(choices)))
     if not isinstance(operation, str) or operation not in choices:
@@ -174,12 +203,45 @@ def prepare(key, fields, source_id):
         validate_workflow_definition(payload['definition'], ROLES)
     if kind == 'view_create':
         payload = _compile_view_create_payload(payload, source_id)
+    if kind in ('site_update', 'task_comment', 'create_task'):
+        payload = _work_note_payload(kind, payload)
     if kind in IDEMPOTENT:
         payload['idempotency_key'] = f'chat-draft:{source_id}'
     if kind == 'finance_expense':
         payload['request_key'] = f'chat-draft:{source_id}'
     return kind, payload, [], 'Draft ready for review. Nothing has been posted.'
 
+
+
+class ProjectNoteChatIn(BaseModel):
+    """A fact about a project that fits no other form, such as a client's preference or a decision on site."""
+    project_id: int = Field(gt=0)
+    note: str = Field(min_length=2, max_length=2000)
+    date: str | None = Field(default=None, min_length=10, max_length=10)
+
+
+class TaskCommentChatIn(BaseModel):
+    task_id: int = Field(gt=0)
+    project_id: int = Field(gt=0)
+    note: str = Field(min_length=1, max_length=1000)
+
+
+class TaskCreateChatIn(BaseModel):
+    project_id: int = Field(gt=0)
+    title: str = Field(min_length=2, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    due_date: str | None = Field(default=None, min_length=10, max_length=10)
+    assignee: str | None = Field(default=None, max_length=120)
+    priority: str | None = Field(default=None, max_length=20)
+
+
+def _work_note_payload(kind, payload):
+    """Turn the chat fields into the ticket's own field names (tickets.ALLOWED_FIELDS), dropping empty ones."""
+    clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.items() if v is not None}
+    project = clean.pop('project_id')
+    if kind == 'task_comment':
+        return {'id': clean['task_id'], 'project': project, 'note': clean['note']}
+    return {'project': project, **{k: v for k, v in clean.items() if v != ''}}
 
 
 class ProjectMemberChatIn(BaseModel):

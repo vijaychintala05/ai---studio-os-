@@ -127,7 +127,7 @@ ACTIONS = (
     {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
      'about': 'Checks team workload and capacity before assigning tasks.'},
     {'key': 'timer_and_work_propose', 'label': 'Timers and work structure', 'kind': 'draft', 'roles': ('admin', 'architect', 'manager', 'site_engineer'),
-     'about': 'Starts or stops a task timer and proposes work structure changes.'},
+     'about': 'Starts or stops a task timer, proposes work structure changes, and drafts project notes, task comments and new tasks from what the person says.'},
     {'key': 'project_and_work_manage', 'label': 'Manage project work and budgets', 'kind': 'draft', 'roles': ('admin', 'manager'),
      'about': 'Views project members, recycle bin, templates, transitions, and proposes project budgets.'},
     {'key': 'project_members_admin', 'label': 'Administer project members and jobs', 'kind': 'draft', 'roles': ADMIN_ONLY,

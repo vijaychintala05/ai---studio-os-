@@ -48,7 +48,7 @@ def tools_for(user) -> list[dict]:
     for key in structured.OPERATIONS:
         if not _action_allowed(key, user):
             continue
-        operations = structured.schemas(key, user, _action_fields_schema)
+        operations = structured.schemas(key, user, _action_fields_schema, agent=True)
         if not operations:
             continue
         props, required_sets = {}, []
@@ -83,8 +83,11 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
             or not _action_allowed(key, user)):
         return {'error': 'That action is not available to you.'}
     details = {k: v for k, v in (args or {}).items() if v is not None and v != ''}
+    kind = structured.operation_kind(key, details)
+    if kind is not None and not structured.kind_allowed(kind, user):
+        return {'error': 'That action is not available to you. Tell the person who can do it instead.'}
     try:
-        kind, payload, _, _ = structured.prepare(key, details, source_id)
+        kind, payload, _, _ = structured.prepare(key, details, source_id, agent=True)
     except ValueError as error:
         return {'error': str(error)}
     if sink is not None:
