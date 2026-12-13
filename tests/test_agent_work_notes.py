@@ -145,6 +145,8 @@ def test_a_site_engineer_is_not_offered_new_tasks_but_can_add_notes(world, model
     replies, bodies = model
     project_id, _ = _lake_house()
     site = _login('site.dw')
+    replies.append({'content': [{'type': 'tool_use', 'id': 't0', 'name': 'open_form',
+                                 'input': {'forms': ['timer_and_work_propose']}}]})
     replies.append({'content': [_tool({'operation': 'create_task', 'project_id': project_id,
                                        'title': 'Fictional task an engineer may not plan'})]})
     replies.append(_text('Only a manager or an architect can add that task.'))
@@ -152,7 +154,7 @@ def test_a_site_engineer_is_not_offered_new_tasks_but_can_add_notes(world, model
     r = write(site, 'post', '/api/chat', {'message': 'Add a task to fix the fictional gate.'})
     assert r.status_code == 200, r.text
     assert _tickets() == tickets
-    tools = {t['name']: t for t in bodies[0]['tools']}
+    tools = {t['name']: t for t in bodies[1]['tools']}       # the form's fields arrive once it is opened
     operations = tools['propose_timer_and_work_propose']['input_schema']['properties']['operation']['enum']
     assert 'create_task' not in operations and 'project_note' in operations and 'task_comment' in operations
     assert 'not available to you' in json.dumps(bodies[-1]['messages'][-1])

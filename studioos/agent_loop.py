@@ -11,6 +11,9 @@ import json
 from .agent_providers import ReplyError
 
 MAX_CALLS_PER_ROUND = 4
+MAX_ROUNDS = 4
+# With drafts on, opening a form takes one round of its own (agent_drafts.open_form_tool), so one more is allowed.
+MAX_ROUNDS_WITH_FORMS = 5
 LIMIT_REPLY = ('I reached the limit of lookups for one question. Try asking about one project, one person or one '
                'month at a time.')
 
@@ -19,9 +22,11 @@ class AgentError(RuntimeError):
     pass
 
 
-def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=4):
+def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS):
     """Return the model's final text. ``execute(name, args) -> str`` must never raise. ``post(url, headers, body)``
-    sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it)."""
+    sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it).
+
+    ``tools`` is read again for every request, so ``execute`` may add to it during the turn (a form the agent opens)."""
     url = adapter.url.format(model=model)
     headers = adapter.headers(key)
     messages = adapter.start(question)
