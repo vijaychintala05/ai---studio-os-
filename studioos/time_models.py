@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, now
@@ -57,6 +57,21 @@ class CostRate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class StaffSalary(Base):
+    """A person's monthly salary in paise from an effective date (owner decision: salary drives the hourly cost).
+    Only the owner sees it. Rows are only added; each one also adds the matching cost rate."""
+    __tablename__ = 'staff_salaries'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    monthly_salary_paise: Mapped[int] = mapped_column(BigInteger)
+    monthly_hours: Mapped[int] = mapped_column(Integer)
+    effective_from: Mapped[str] = mapped_column(String(10))
+    cost_rate_id: Mapped[int | None] = mapped_column(ForeignKey('cost_rates.id'), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)      # v89: why the pay changed (a raise, a promotion)
+    created_by: Mapped[str] = mapped_column(String(100), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class WorkHoliday(Base):
     __tablename__ = 'work_holidays'
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -65,6 +80,9 @@ class WorkHoliday(Base):
     created_by: Mapped[str] = mapped_column(String(100), default='')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # v89 work calendar: a holiday for one state only (None: every place of work), and a half day off.
+    state: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    half_day: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=False)
 
 
 class WorkLeave(Base):

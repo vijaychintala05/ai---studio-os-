@@ -20,6 +20,23 @@ test copy first. Use the scripts in `ops/`; add `--test` to work on the test cop
 Upgrades take a labelled backup first and switch back automatically if the health check fails. Database changes are
 additive only, so switching back keeps all data.
 
+## Settings > All settings (Admin)
+Every setting StudioOS has is listed on **Settings > All settings**, grouped (AI, Chat, Money and documents, Work and
+records, Notices and email, Connections, Backups, Sign-in and security, Server). Each row says the value in use now and
+where it comes from: **Saved here**, **Server file** (the env file) or **Default**.
+- About 30 settings can be changed on the screen: AI and chat limits and switches, the sign-in time limits (staff and
+  client portal sign-out times, how long a portal sign-in lasts, wrong-password pauses per person and per address, each
+  within a lowest and highest value), the invoice, quote and credit note number
+  prefixes, the staff address used in emails, the daily jobs hour, connector and website enquiry limits, how many snapshots
+  to keep, the restore window and the no-supplier expense limit. A value saved here wins over the env file. **Use server
+  value** removes it again. Each change and reset is in the history at the bottom of the screen, with who did it.
+- The daily AI spending limit can only be **lowered** on the screen. `STUDIOOS_DAILY_USD_CAP` stays required, and if the env
+  file is lower, the env file wins. `STUDIOOS_ALLOW_LIVE_AI` stays an env-only master switch.
+- Budget breach mode and approval of personal views keep their change requests: the screen drafts one.
+- Passwords, keys, Admin two-factor, passkey-only sign-in and server paths are shown only, never changed here. Passwords
+  and keys show only whether they are set. `STUDIOOS_REQUIRE_ADMIN_2FA` stays required for real data.
+- Each person's own quiet hours, email notices and calendar link are in the bell's **Email, calendar and quiet hours**.
+
 ## Settings that matter (env file)
 - `STUDIOOS_TRUSTED_PROXIES`: the addresses or ranges of any proxy in front of StudioOS (for example `10.0.0.1,192.0.2.0/24`).
   The forwarded caller address is believed only when the request came from one of these. Leave empty if nothing sits in front.
@@ -237,6 +254,50 @@ One-time setup, done by you on the server (an agent never touches the settings f
 Phone alerts are used for Needs-action and Urgent notices. Normal notices stay in the bell list. Quiet hours (9 pm to 7 am by default) hold everything except Urgent. The alert on the lock screen shows only the notice title; the details are fetched inside the app after you sign in.
 The server must be able to reach Apple's push service (`web.push.apple.com`), Google's (`fcm.googleapis.com`) and Mozilla's (`updates.push.services.mozilla.com`).
 
+## Email notices
+Email notices are the same notices as the bell and phone alerts, also sent by email. Each person chooses under the bell,
+**Email and calendar**: **No email**, **Only things that need me** (Needs-action and Urgent, the default) or **Every notice**.
+1. Email uses the mail settings that already exist for emailed summaries, in the server's settings file (the env file), never in
+   the app: `STUDIOOS_SMTP_HOST`, `STUDIOOS_SMTP_PORT` (587), `STUDIOOS_SMTP_USER`, `STUDIOOS_SMTP_PASSWORD`, `STUDIOOS_SMTP_FROM`.
+   compose.yaml already passes them to StudioOS. Any mail service that offers SMTP works, for example Google Workspace or Gmail
+   (with an app password made for StudioOS, not your normal password) or Zoho Mail. Keep the password private like any other.
+2. Set `STUDIOOS_APP_URL` to the staff address, for example `https://app.sensestudios.in`, so emails can link to StudioOS and
+   calendar links use the right address. Restart StudioOS.
+3. Each person needs an email address on their StudioOS account. Open the bell, then **Email and calendar**, then
+   **Send me a test email**.
+Each email arrives as a card in StudioOS colours: a label (Urgent, Needs your action or For your information), the notice,
+each task on its own row and an **Open in StudioOS** button. It also carries a plain-text copy for older mail apps. The card
+loads nothing from the internet (no pictures, fonts or tracking), so it looks the same everywhere.
+So that an AI assistant reading the mailbox or calendar can tell what is happening, every email also carries the same facts
+in fixed forms: a "Details" block at the end (notice number and type, urgency, and for each task its number, project, due
+date, status, priority and who it is assigned to), a "What to do" line, `X-StudioOS-Notice`, `-Type`, `-Urgency` and `-Tasks`
+mail headers, and a schema.org JSON-LD block in the card. Each calendar event's notes carry the same task facts, what to do
+and a link back. The subject reads `[StudioOS] Urgent: ...`, `[StudioOS] Needs your action: ...` and so on.
+Rules: quiet hours hold email like phone alerts (Urgent still goes at once); a notice is emailed once and never more than a
+day late; a site engineer (or anyone whose role may not see amounts) never gets an amount by email: a task with an amount is
+left out of their email and counted as "and 1 more in StudioOS", and the other tasks still show.
+Books notices go only to Admin, Accounts and Manager (the roles that see amounts); a reversal goes to Admin and Accounts.
+They are: client invoices past due, and due within 3 days (each morning); supplier bills past due (Urgent) and due within
+3 days (each morning); a client payment recorded (For your information, so only "Every notice" emails it); a Books entry
+reversed, with its reason; drafts waiting for approval (each morning, Admin and Manager); bank lines to match; a budget
+passed; last month not closed. Their emails list each invoice, bill, payment, reversal or draft with its number, client or
+supplier, project, due date and days late, the amount still owed and its status, read from Books when the email is written,
+so a bill paid in the meantime drops out. The `X-StudioOS-Records` header names them (for example `invoice:12,invoice:14`) and
+the JSON-LD block describes invoices and bills as schema.org `Invoice` (due date, amount due in INR, client or supplier).
+
+## Calendar link (tasks in Google Calendar)
+Each person can put their own open StudioOS tasks that have a due date into Google Calendar (or Apple or Outlook Calendar).
+Open the bell, then **Email and calendar**, then **Get my calendar link**, and copy the link. In Google Calendar on a computer:
+next to **Other calendars** press **+**, choose **From URL**, paste the link, then **Add calendar**. Google reads the link by
+itself, usually every few hours, so a change in StudioOS takes a while to show. It is one-way: StudioOS stays the record.
+- The link is private: anyone who has it can see that person's task names. **Make a new link** stops the old one at once;
+  **Switch off** stops it completely. An inactive person's link stops working.
+- Google's servers read the link without signing in, so the address `/cal/` must stay reachable from the internet. If you
+  later put Cloudflare Access in front of the staff address, add a bypass rule for the path `/cal/` only.
+- A full two-way Google Calendar connection (StudioOS writing events straight into Google, or reading your free time) would need
+  a Google Cloud project with the Calendar API, an OAuth consent screen and a client ID and secret kept in the settings file.
+  It is not built; the link above covers tasks with due dates without any of that.
+
 ## Passkey sign-in (staff) — step 1 and 2 of PASSKEY_PLAN.md
 Passkeys let staff sign in with a fingerprint, face or screen lock. Passwords still work next to them for now.
 1. **Pick the permanent staff address.** Use the https name staff already open (for example the Tailscale name from `tailscale serve`).
@@ -376,3 +437,15 @@ Set the switch to `false` to return to the existing chat and views paths. Previo
 Clients that implement the StudioOS card catalog can pass `"card_protocol": "a2ui-v0.9.1"` to `/api/chat` or
 `/api/chat/stream`. The final reply carries an ordered `a2ui` message array for that catalog. StudioOS validates
 the component tree before conversion. The browser uses the built-in renderer with its existing format.
+
+## Chart of accounts: moving, merging, opening balances (v91)
+
+Every chart change is an approval ticket; a person reviews it before anything posts.
+
+- **Move entries** (Chart of accounts, Chart tools, Move entries): pick the "from" account, tick the entries, give a reason of at least 10 characters. Approval posts one correcting journal per moved entry, dated like the original (or today). The original is never edited. A line can be moved once; to undo, move the correcting line back. Customer, supplier and bank accounts (control accounts) cannot be moved this way.
+- **Merge accounts**: moves every entry (up to 500) to the account that remains, makes the old account inactive and keeps its name as another name for the remaining account.
+- **Opening balances**: enter them once, before other entries. If debits and credits differ, the difference is posted to "Opening Balance Adjustments" and shown on the card; ask the accountant to clear it. To correct an opening, reverse the opening journal and enter it again.
+- **Period lock area "Accounts"**: locking a month in this area blocks manual journals, typed entries, moves and openings dated in that month.
+- **Account codes and default accounts**: changes apply to entries made from now on.
+- **Moved entries report**: Books reports, `moved-entries` (CSV export supported).
+- **Database**: version 91 adds columns and four tables (additive only). It touches `db.py` and a migration, so the pull request waits for the owner's yes before merge.

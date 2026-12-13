@@ -34,7 +34,7 @@ ORIGIN = 'https://studioos.test'
 ROLES = ('admin', 'manager', 'accounts', 'architect', 'site_engineer', 'viewer')
 REPORT_EXPORTS = {
     'pnl': 'pnl', 'bs': 'balance-sheet', 'tb': 'trial-balance', 'proj': 'project-profitability',
-    'cf': 'cash-flow', 'ar': 'ar-ageing', 'gstr1': 'gstr1', 'gstr3b': 'gstr3b',
+    'cf': 'cash-flow', 'ar': 'ar-ageing', 'ap': 'ap-ageing', 'sbc': 'sales-by-client', 'pbs': 'purchases-by-supplier', 'gstr1': 'gstr1', 'gstr3b': 'gstr3b',
     'tds': 'tds-register', 'bva': 'budget-vs-actual',
 }
 FORM_FAILURES: set[str] = set()
@@ -487,7 +487,10 @@ def test_books_sales_and_chat_open_common_forms(admin, browser, tmp_path, monkey
             ('bill', '#bkBillForm'), ('vendor', '#bkVendorForm'), ('client', '#senseClientForm'),
             ('transfer', '#bkTransferForm'), ('journal', '#bkJournalForm'),
         ):
-            page.locator(f'#mainContent [data-sense-new="{action}"]').click()
+            button = page.locator(f'#mainContent [data-sense-new="{action}"]')
+            if not button.is_visible():   # the rarer Books actions sit under More
+                page.locator('#mainContent .money-more > summary').click()
+            button.click()
             expect(page.locator(selector)).to_be_visible()
             if action == 'bill':
                 page.locator('#bkBillFiles').set_input_files({
@@ -573,7 +576,7 @@ def test_report_date_filters_keep_focus_and_hide_empty_balanced_badge(admin, bro
         page.keyboard.type('2026', delay=30)
         expect(start).to_have_value('2026-11-01')
         start.press('Enter')
-        expect(page.get_by_role('cell', name='4000 Design Fees')).to_be_visible()
+        expect(page.get_by_role('cell', name='Design Fees', exact=True)).to_be_visible()
         assert original.evaluate('(input) => input.isConnected')
         query = parse_qs(urlsplit(page.get_by_role('link', name='Export CSV').get_attribute('href')).query)
         assert query['date_from'] == ['2026-11-01']

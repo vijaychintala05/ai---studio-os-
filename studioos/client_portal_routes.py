@@ -60,7 +60,13 @@ def is_portal_host(host: str) -> bool:
     return bool(domain) and (host == domain or host.endswith('.' + domain))
 
 
-def _limit(name, default):
+def _limit(name, default, db=None):
+    """A portal limit: the All settings screen's value when the Admin set one there (read on the caller's session),
+    otherwise the server file, otherwise the default."""
+    from .settings_catalog import saved_for_env
+    saved = saved_for_env(name, db)
+    if saved is not None:
+        return max(1, int(saved))
     try:
         return max(1, int(os.getenv(name, str(default))))
     except ValueError:
@@ -137,7 +143,7 @@ def request_code(v: CodeRequestIn, request: Request):
     with SessionLocal() as db:
         portal = _portal_for_host(db, request)
         db.execute(delete(LoginAttempt).where(LoginAttempt.created_at < now() - timedelta(days=1)))
-        if _attempts(db, 'pip', ip) >= _limit('STUDIOOS_PORTAL_MAX_REQUESTS_PER_IP', 20):
+        if _attempts(db, 'pip', ip) >= _limit('STUDIOOS_PORTAL_MAX_REQUESTS_PER_IP', 20, db):
             raise HTTPException(429, f'Too many requests. Try again in {WINDOW_MINUTES} minutes.')
         _note(db, 'pip', ip)
         via, ident = normalise_identifier(v.identifier)
@@ -146,7 +152,7 @@ def request_code(v: CodeRequestIn, request: Request):
             column = ClientContact.email if via == 'email' else ClientContact.phone
             contact = db.scalar(select(ClientContact).where(
                 ClientContact.project_id == portal.project_id, ClientContact.active.is_(True), column == ident))
-        if contact and _attempts(db, 'pc', str(contact.id)) < _limit('STUDIOOS_PORTAL_MAX_CODES_PER_PERSON', 5):
+        if contact and _attempts(db, 'pc', str(contact.id)) < _limit('STUDIOOS_PORTAL_MAX_CODES_PER_PERSON', 5, db):
             _note(db, 'pc', str(contact.id))
             code = f'{secrets.randbelow(10**6):06d}'
             db.execute(update(ClientLoginCode).where(ClientLoginCode.contact_id == contact.id,
@@ -171,7 +177,7 @@ def verify_code(v: CodeVerifyIn, request: Request, response: Response):
     bad = HTTPException(401, 'That code is not valid or has expired. Ask for a new one.')
     with SessionLocal() as db:
         portal = _portal_for_host(db, request)
-        if _attempts(db, 'pvf', ip) >= _limit('STUDIOOS_PORTAL_MAX_BAD_CODES_PER_IP', 20):
+        if _attempts(db, 'pvf', ip) >= _limit('STUDIOOS_PORTAL_MAX_BAD_CODES_PER_IP', 20, db):
             raise HTTPException(429, f'Too many wrong codes. Try again in {WINDOW_MINUTES} minutes.')
         via, ident = normalise_identifier(v.identifier)
         contact = None
@@ -198,7 +204,7 @@ def verify_code(v: CodeVerifyIn, request: Request, response: Response):
             raise bad
         row.used_at = now()
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        session_hours = _limit('STUDIOOS_PORTAL_SESSION_HOURS', 8)
+        session_hours = _limit('STUDIOOS_PORTAL_SESSION_HOURS', 8, db)
         db.add(ClientSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), contact_id=contact.id,
                              project_id=portal.project_id, csrf_hash=hashlib.sha256(csrf.encode()).hexdigest(),
                              expires_at=now() + timedelta(hours=session_hours)))
@@ -231,7 +237,7 @@ def portal_context(request: Request) -> PortalContext:
         current = _naive(now())
         if not session or _naive(session.expires_at) < current:
             raise HTTPException(401, 'Session expired. Sign in again.')
-        idle = timedelta(minutes=_limit('STUDIOOS_PORTAL_IDLE_MINUTES', 120))
+        idle = timedelta(minutes=_limit('STUDIOOS_PORTAL_IDLE_MINUTES', 120, db))
         if current - _naive(session.last_seen_at or session.created_at) > idle:
             db.delete(session); db.commit()
             raise HTTPException(401, 'Signed out after a period of inactivity. Sign in again.')
@@ -312,7 +318,7 @@ def staff_portal_status(project_id: int, user=Depends(permit(*CLIENT_LINK_ROLES)
             'domain_set': bool(domain),
             'can_manage': user.role == 'admin',          # only the owner changes the portal itself; a manager can send links
             'contacts': [{'id': c.id, 'name': c.name, 'phone': c.phone, 'email': c.email, 'active': c.active,
-                          'passkeys': have.get(c.id, 0)} for c in contacts]}
+                          'passkeys': have.get(c.id, 0), 'party_id': c.party_id} for c in contacts]}
 
 
 @router.put('/api/portal/{project_id}')
@@ -336,7 +342,7 @@ def staff_set_portal(project_id: int, v: PortalIn, user=Depends(permit('admin'))
 
 @router.post('/api/portal/{project_id}/contacts')
 def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin')), db: Session = Depends(get_db)):
-    _project(db, project_id)
+    project = _project(db, project_id)
     phone_kind, phone = normalise_identifier(v.phone) if v.phone.strip() else ('', '')
     email_kind, email = normalise_identifier(v.email) if v.email.strip() else ('', '')
     if (v.phone.strip() and phone_kind != 'phone') or (v.email.strip() and email_kind != 'email'):
@@ -346,7 +352,9 @@ def staff_add_contact(project_id: int, v: ContactIn, user=Depends(permit('admin'
     for col, val in ((ClientContact.phone, phone), (ClientContact.email, email)):
         if val and db.scalar(select(ClientContact).where(ClientContact.project_id == project_id, col == val, ClientContact.active.is_(True))):
             raise HTTPException(409, 'Someone on this project already uses that phone number or email')
-    c = ClientContact(project_id=project_id, name=v.name.strip(), phone=phone, email=email, created_by=user.username)
+    # A person at the project's client: tied to that client's contact in Books (BOOKS_PROJECTS_GAPS H2).
+    c = ClientContact(project_id=project_id, party_id=project.client_id, name=v.name.strip(), phone=phone, email=email,
+                      created_by=user.username)
     db.add(c); db.flush()
     add_audit(db, 'portal_contact_added', 'client_contact', c.id, f'Client contact {c.name} added to project {project_id}', actor=user.username)
     db.commit()

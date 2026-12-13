@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import ai_gateway as GW
 from . import ai_wiring
 from . import mywork_core as core
@@ -47,6 +48,7 @@ from .tickets import RETIRED_TRACKER_KINDS, waiting_task_completions
 from .time_models import TimeEntry, TimerRun
 from .work_mgmt_models import DrawingRevision
 from .work_rules import active_links
+from .settings_catalog import saved_value
 from .work_rules_core import CLOSED_TASK_STATUSES
 
 router = APIRouter(prefix='/api/my-work', tags=['My Work'])
@@ -753,7 +755,7 @@ def collect_work_items(
         today_iso = today.isoformat()
         has_report = any(
             (r.project_id in projects_by_id)
-            and ((r.report_date or (r.created_at.date().isoformat() if r.created_at else '')) == today_iso)
+            and ((r.report_date or (_firm_date(r.created_at).isoformat() if r.created_at else '')) == today_iso)
             for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))).all()
         )
         if not has_report:
@@ -838,7 +840,7 @@ def build_brief_for_user(
         return {**auto_brief, 'headline': cached['headline'], 'text': cached['text'], 'written_by': 'ai'}
 
     day_key = (user.id, auto_brief['date'])
-    if _BRIEF_DAILY_CALLS.get(day_key, 0) >= MAX_AI_BRIEF_CALLS_PER_DAY:
+    if _BRIEF_DAILY_CALLS.get(day_key, 0) >= (saved_value('ai_brief_calls_per_day', db) or MAX_AI_BRIEF_CALLS_PER_DAY):
         return auto_brief
 
     gw = ai_wiring.gateway(db, transport=transport)

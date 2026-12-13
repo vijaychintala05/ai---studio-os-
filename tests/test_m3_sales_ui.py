@@ -46,7 +46,7 @@ def test_sales_options_permissions(admin):
         assert client.get('/api/sales/options').status_code == status
 
 
-def test_invoice_from_quote_requires_approved_acceptance_and_matching_links(admin):
+def test_invoice_from_quote_requires_matching_links(admin):
     entity, _, _, _, project = _setup_company_and_vendor(admin)
     accounts = _setup_sales_accounts(entity)
     line = {'description': 'Fictional consultation', 'rate_paise': 10_000, 'quantity': 1, 'tax_rate_bps': 0}
@@ -61,8 +61,8 @@ def test_invoice_from_quote_requires_approved_acceptance_and_matching_links(admi
     invoice = {**common, 'quote_id': quote_id, 'invoice_number': 'M3-INVOICE-UI', 'invoice_date': '2026-11-20',
                'due_date': '2026-12-01', 'ar_account_id': accounts['ar_id'],
                'lines': [{**line, 'income_account_id': accounts['rev_id']}]}
-    refused = write(admin, 'post', '/api/sales/invoices', invoice)
-    assert refused.status_code == 422 and 'Approve acceptance' in refused.text
+    # An open quote may be invoiced straight away; approving the invoice records the acceptance
+    # (tests/test_quote_accept_on_invoice.py). Here the quote is accepted on its own first.
 
     acceptance = write(admin, 'post', f'/api/sales/quotes/{quote_id}/accept', {'accepted_date': '2026-11-19'})
     assert acceptance.status_code == 200, acceptance.text
@@ -84,3 +84,10 @@ def test_unpaid_invoice_register():
     from pathlib import Path
 
     subprocess.run(['node', '--test', Path(__file__).with_name('check_unpaid_invoices.cjs')], check=True)
+
+
+def test_record_payment_from_unpaid_invoice():
+    import subprocess
+    from pathlib import Path
+
+    subprocess.run(['node', '--test', Path(__file__).with_name('check_invoice_record_payment.cjs')], check=True)

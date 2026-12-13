@@ -76,7 +76,9 @@ def financial_review(db, project_id:int, amount_paise:int, kind:str):
         findings.append({'level':'block','message':'Amount must be a positive integer number of paise.'})
     if kind not in ('expense','commitment'):
         findings.append({'level':'block','message':'Expense type is invalid.'})
-    if project and isinstance(amount_paise,int) and amount_paise>project.budget_paise and project.budget_paise>0:
+    from .project_budget import effective_budget_paise
+    budget=effective_budget_paise(project)
+    if project and isinstance(amount_paise,int) and budget and amount_paise>budget:
         findings.append({'level':'warning','message':'Proposed entry exceeds the entire approved project budget.'})
     if not findings:findings.append({'level':'info','message':'No basic anomalies found; normal approval still required.'})
     return {'agent':'financial-auditor','decision':'blocked' if any(f['level']=='block' for f in findings) else 'review', 'findings':findings}

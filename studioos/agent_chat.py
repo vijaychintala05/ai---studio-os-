@@ -41,18 +41,25 @@ SYSTEM_DRAFTS = SYSTEM.replace(
 - Never say something was saved, posted or approved.""")
 
 
+def _switch(key: str, env: str) -> bool:
+    """On when the Admin turned it on in Settings > All settings, or else when the server file says true."""
+    from .settings_catalog import saved_value
+    saved = saved_value(key)
+    return saved if saved is not None else os.getenv(env, '').strip().casefold() == 'true'
+
+
 def drafts_enabled() -> bool:
-    return os.getenv('STUDIOOS_AGENT_DRAFTS', '').strip().casefold() == 'true'
+    return _switch('chat_agent_drafts', 'STUDIOOS_AGENT_DRAFTS')
 
 
 def agent_first(provider: str) -> bool:
     """True when the agent is asked first for every message (both switches on, and a provider it supports)."""
-    return (os.getenv('STUDIOOS_AGENT_CHAT', '').strip().casefold() == 'true' and drafts_enabled()
+    return (_switch('chat_agent', 'STUDIOOS_AGENT_CHAT') and drafts_enabled()
             and provider in ADAPTERS)
 
 
 def enabled(provider: str, message: str) -> bool:
-    if os.getenv('STUDIOOS_AGENT_CHAT', '').strip().casefold() != 'true':
+    if not _switch('chat_agent', 'STUDIOOS_AGENT_CHAT'):
         return False
     if provider not in ADAPTERS:
         return False
@@ -97,7 +104,8 @@ def _client_names(db, user) -> list[str]:
     from .db import Party
     from sqlalchemy import select
     ids = visible_party_ids(db, user)
-    rows = db.scalars(select(Party).where(Party.kind.in_(('client', 'customer', 'both')))).all()
+    from .project_links import CLIENT_KINDS
+    rows = db.scalars(select(Party).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None))).all()
     return [p.name for p in rows if ids is None or p.id in ids]
 
 

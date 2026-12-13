@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 
 from . import access
+from .chart_rules import postable_clause
 from .db import (AccountingEntity, FinanceDirectBill, FinanceDirectBillPayment, FinanceExpenseCategory, FinanceReversal,
                  GLAccount, Party, Project, SalesInvoice, SalesReceipt, SiteReport, Task, User)
 from .party_access import visible_party_ids
@@ -233,7 +234,7 @@ def _rows(db, spec: TableSpec, user, allowed):
         if spec.scope == 'entities':
             return [r for r in db.scalars(query) if r.id in ids]
         if spec.scope == 'accounts':
-            return [r for r in db.scalars(query.where(GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)))
+            return [r for r in db.scalars(query.where(postable_clause()))
                     if r.entity_id in ids]
         from .expense_categories import categories
         return [SimpleNamespace(id=c['id'], entity_id=eid, name=c['name'], expense_account_id=c['expense_account_id'])

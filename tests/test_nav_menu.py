@@ -44,16 +44,16 @@ needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is no
 @pytest.mark.parametrize('role', ROLES)
 def test_at_most_five_places_in_the_left_menu(role):
     ids = run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
-    assert 1 <= len(ids) <= 6, ids
+    assert 1 <= len(ids) <= 7, ids   # People (phase 1) is the seventh place for the owner and managers
 
 
 @needs_node
 def test_places_by_role():
     def ids(role):
         return run_node(f"navSectionsFor({json.dumps(role)}, ROLE_MENU[{json.dumps(role)}]).map(s => s.id)")
-    assert ids('admin') == ['home', 'inbox', 'mywork', 'projects', 'money', 'settings'] == ids('manager')
-    assert ids('accounts') == ['home', 'inbox', 'mywork', 'projects', 'money']
-    assert ids('site_engineer') == ['home', 'inbox', 'mywork', 'projects'] == ids('architect')
+    assert ids('admin') == ['home', 'inbox', 'mywork', 'projects', 'people', 'money', 'settings'] == ids('manager')
+    assert ids('accounts') == ['home', 'inbox', 'mywork', 'projects', 'people', 'money']
+    assert ids('site_engineer') == ['home', 'inbox', 'mywork', 'projects', 'people'] == ids('architect')
     assert ids('viewer') == ['home', 'projects']
 
 
@@ -91,7 +91,7 @@ def test_money_has_five_primary_tabs_and_preserves_subtabs_and_role_gates():
     mgr_tabs = run_node("navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'manager', undefined).map(t => t.view)")
     assert mgr_tabs == ['sales', 'budget', 'ledger']
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'receipts', 'manager', undefined).map(t => t.view)") == ['sales', 'receipts']
-    # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports & tax, Banking and controls under Ledger & setup.
+    # The screens added by PR 121 sit inside the five tabs: Tax rules under Reports & tax, Banking and controls under Accounting & setup.
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'taxtools', 'accounts', ROLE_MENU.accounts).map(t => t.view)") == ['reports', 'taxtools', 'taxrules']
     assert run_node("navSubTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'chart', 'admin', undefined).map(t => t.view)") == ['ledger', 'chart', 'activity', 'bankfeed']
     # Banking and controls needs the books permission: a manager, who has the ledger but not the books, does not get it.
@@ -100,7 +100,7 @@ def test_money_has_five_primary_tabs_and_preserves_subtabs_and_role_gates():
 
 @needs_node
 def test_hub_screens_inside_a_money_tab_keep_that_tab_lit_and_show_their_own_bar():
-    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Ledger & setup.
+    # Attachments, Period close and Stock and purchases share the Banking and controls hub, which sits under Accounting & setup.
     for view in ('bankfeed', 'moneyfiles', 'periodclose', 'findetail'):
         lit = run_node(f"navPrimaryTabsFor(NAV_SECTIONS.find(s => s.id === 'money'), 'admin', undefined).filter(t => navTabIsCurrent(t, {json.dumps(view)}, '', NAV_SECTIONS.find(s => s.id === 'money'))).map(t => t.view)")
         assert lit == ['ledger'], (view, lit)

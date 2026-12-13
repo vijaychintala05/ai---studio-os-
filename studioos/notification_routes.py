@@ -91,3 +91,42 @@ def push_test(user: User = Depends(current_user), db: Session = Depends(get_db))
                        body='Phone alerts are working.', link='', created_by_id=user.id)
     db.commit()
     return {'sent': web_push.deliver_due(db)}
+
+
+# ---- Email notices. Each person chooses which of their own notices also come by email. The mail server is set up by the owner
+# in the server's settings (STUDIOOS_SMTP_*); nothing about it is typed into the app.
+
+class EmailChoice(BaseModel):
+    mode: str = Field(min_length=2, max_length=20)
+
+
+@router.get('/email')
+def email_status(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import email_notices
+    return email_notices.status_for(db, user)
+
+
+@router.put('/email')
+def email_choose(v: EmailChoice, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import email_notices
+    try:
+        out = email_notices.set_mode(db, user, v.mode)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex)) from None
+    db.commit()
+    return out
+
+
+@router.post('/email/test')
+def email_test(user: User = Depends(current_user)):
+    """Send yourself a test email at the address on your StudioOS account."""
+    from . import email_notices
+    try:
+        email_notices.send_test(user)
+    except LookupError as ex:
+        raise HTTPException(409, str(ex)) from None
+    except ValueError as ex:
+        raise HTTPException(400, str(ex)) from None
+    except Exception:
+        raise HTTPException(502, 'The mail server did not accept the email. Ask the owner to check the mail settings.') from None
+    return {'sent': True}

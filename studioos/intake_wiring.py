@@ -12,6 +12,7 @@ import os
 import uuid
 
 from sqlalchemy import select
+from .project_links import CLIENT_KINDS
 from sqlalchemy.orm import Session
 
 from . import graph_query as gq
@@ -47,7 +48,7 @@ def known_senders(db: Session) -> list[dict]:
         if phone and type(uid) is int:
             out.append({'address': phone, 'kind': 'staff', 'id': uid, 'name': ''})
     for p in db.scalars(select(Party).where(Party.deleted_at.is_(None), Party.phone != '')):
-        out.append({'address': p.phone, 'kind': 'client' if p.kind == 'client' else 'supplier', 'id': p.id, 'name': p.name})
+        out.append({'address': p.phone, 'kind': 'client' if p.kind in CLIENT_KINDS else 'supplier', 'id': p.id, 'name': p.name})
     return out
 
 

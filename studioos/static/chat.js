@@ -13,7 +13,7 @@ const CX_SAMPLES = [
   {label: 'Personal task', hint: 'Quick reminder just for you', icon: 'task', fill: 'Personal task: ', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts']},
   {label: 'Site update', hint: 'Log progress or attach site photos', icon: 'visit', fill: 'Site update for ', roles: ['admin', 'manager', 'site_engineer']},
   {label: 'Show all projects', hint: 'Browse active studio projects', icon: 'projects', send: 'Show all projects', roles: ['viewer']},
-  {label: "What's pending?", hint: 'See open tasks and approvals', icon: 'overdue', send: 'Show pending tasks'},
+  {label: "What's pending?", hint: 'See open tasks and approvals', icon: 'overdue', send: "What's pending?"},
   {label: 'Budget summary', hint: 'Totals across your projects', icon: 'books', send: 'Show the budget summary', roles: ['admin', 'manager', 'accounts']},
 ];
 const CX_MARK = '<span class="cx-five" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>';

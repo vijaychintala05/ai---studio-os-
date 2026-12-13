@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .access import can_access_project
+from .chart_rules import account_is_postable, postable_clause
 from .db import (
     AccountingEntity, ApprovalTicket, Document, FinanceDirectBill, FinanceDirectBillAllocation,
     FinanceDirectBillLine, FinanceDirectBillPayment, FinancePurchaseOrder, FinanceReversal,
@@ -19,7 +20,7 @@ from .security import FINANCE_WRITE
 DIRECT_BILL_TYPES = {
     'finance_direct_bill', 'finance_reverse_direct_bill',
     'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment',
-    'finance_allocate_direct_bill',
+    'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation',
 }
 DIRECT_BILL_FIELDS = {
     'finance_direct_bill': {
@@ -36,12 +37,15 @@ DIRECT_BILL_FIELDS = {
     'finance_allocate_direct_bill': {
         'bill_id', 'source_kind', 'source_id', 'amount_paise', 'allocation_date', 'idempotency_key',
     },
+    'finance_reverse_direct_bill_allocation': {'allocation_id', 'reason'},
 }
 DIRECT_BILL_EVENT = 'DIRECT_BILL_POSTED'
 DIRECT_BILL_PAYMENT_EVENT = 'DIRECT_BILL_PAYMENT_POSTED'
 DIRECT_BILL_ALLOCATION_EVENT = 'DIRECT_BILL_ADVANCE_ALLOCATED'
 MAX_BILL_LINES = 50
 ALLOWED_BILL_LINE_KINDS = frozenset({'expense', 'asset', 'inventory'})
+
+from .books_extras import live_direct_bill_allocation, supplier_refunded
 
 
 def _unreversed(journal_col):
@@ -71,8 +75,7 @@ def direct_bill_outstanding(db: Session, bill_id: int) -> int:
     ) or 0
     allocs = db.scalar(
         select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
-            FinanceDirectBillAllocation.bill_id == bill.id,
-            (FinanceDirectBillAllocation.journal_id.is_(None)) | _unreversed(FinanceDirectBillAllocation.journal_id),
+            FinanceDirectBillAllocation.bill_id == bill.id, live_direct_bill_allocation(),
         )
     ) or 0
     return max(0, bill.amount_paise - int(paid) - int(vc_direct) - int(allocs))
@@ -90,10 +93,10 @@ def vendor_credit_remaining(db: Session, vc_id: int) -> int:
     used = db.scalar(
         select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
             FinanceDirectBillAllocation.source_kind == 'vendor_credit',
-            FinanceDirectBillAllocation.source_id == vc.id,
+            FinanceDirectBillAllocation.source_id == vc.id, live_direct_bill_allocation(),
         )
     ) or 0
-    return max(0, vc.total_paise - int(used))
+    return max(0, vc.total_paise - int(used) - supplier_refunded(db, 'vendor_credit', vc.id))
 
 
 def po_billed_paise(db: Session, po_id: int) -> int:
@@ -146,7 +149,7 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
             raise ValueError(f'Bill line {idx} has unexpected fields.')
         acc_id = raw.get('account_id')
         acc = db.get(GLAccount, acc_id) if type(acc_id) is int else None
-        if acc is None or acc.entity_id != entity_id or acc.kind not in ALLOWED_BILL_LINE_KINDS or not acc.active or not acc.posting_allowed:
+        if acc is None or acc.entity_id != entity_id or acc.kind not in ALLOWED_BILL_LINE_KINDS or not account_is_postable(db, acc):
             raise ValueError(f'Bill line {idx}: choose an active expense, COGS, asset, or inventory account for this company.')
         qty = raw.get('quantity')
         unit_rate = raw.get('unit_rate_paise')
@@ -188,16 +191,16 @@ def _resolve_bill_account(db: Session, entity_id: int, explicit_id, *, code: str
     else:
         acc = db.scalar(select(GLAccount).where(
             GLAccount.entity_id == entity_id, GLAccount.code == code,
-            GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True),
+            postable_clause(),
         ))
-    if acc is None or acc.entity_id != entity_id or not acc.active or not acc.posting_allowed:
+    if acc is None or acc.entity_id != entity_id or not account_is_postable(db, acc):
         raise ValueError(f'Choose or install an active {label} account ({code}) for this company.')
     return acc
 
 
 def validate(db: Session, kind: str, data: dict, actor=None):
     from .accounting_kernel import (
-        _calendar_date, _check_bill_dates, _check_dated_posting, _is_reversed, _policy,
+        _calendar_date, _check_bill_dates, _check_dated_posting, _is_reversed, _policy, payment_not_before_bill,
         _supplier_payment_source, positive_minor, require_three_links, required_text,
     )
     if not isinstance(data, dict) or set(data) - DIRECT_BILL_FIELDS[kind]:
@@ -213,7 +216,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             raise ValueError('Posted supplier bill required.')
         check_bill_reversal(db, 'finance_direct_bill_payment', bill.id)
         if direct_bill_outstanding(db, bill.id) < bill.amount_paise:
-            raise ValueError('Reverse every payment before reversing the bill.')
+            raise ValueError('Reverse every payment, applied advance and supplier credit on this bill first (Reverse buttons in its details), then reverse the bill.')
         required_text(data.get('reason'), 'Reversal reason', 400)
         return bill
     if kind == 'finance_reverse_direct_bill_payment':
@@ -228,6 +231,26 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             raise ValueError('Un-match this payment in Bank feed before reversing it.')
         required_text(data.get('reason'), 'Reversal reason', 400)
         return pay
+    if kind == 'finance_reverse_direct_bill_allocation':
+        if set(data) != {'allocation_id', 'reason'}:
+            raise ValueError('Choose an applied advance and give a reason to undo it.')
+        aid = data.get('allocation_id')
+        alloc = db.get(FinanceDirectBillAllocation, aid) if type(aid) is int else None
+        if alloc is None:
+            raise ValueError('Applied advance not found.')
+        if alloc.journal_id is None:   # v87: a supplier credit applied to a bill posts no journal; undo is a new row
+            from .db import FinanceAllocationUndo
+            if db.scalar(select(FinanceAllocationUndo.id).where(FinanceAllocationUndo.allocation_kind == 'direct_bill',
+                                                                FinanceAllocationUndo.allocation_id == alloc.id)):
+                raise ValueError('This applied supplier credit has already been undone.')
+        elif _is_reversed(db, alloc.journal_id):
+            raise ValueError('This applied advance has already been undone.')
+        reason = required_text(data.get('reason'), 'Reason', 400)
+        if len(reason) < 5:
+            raise ValueError('Give a reason of at least 5 characters.')
+        _check_dated_posting(db, alloc.entity_id, 'purchases', _calendar_date(alloc.allocation_date, 'Allocation date'),
+                             'Allocation date')
+        return alloc
     if kind == 'finance_direct_bill_payment':
         required = {'bill_id', 'paid_through_id', 'amount_paise', 'payment_reference', 'payment_date', 'idempotency_key'}
         if not required <= set(data):
@@ -244,6 +267,7 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         pdate = _calendar_date(data.get('payment_date'), 'Payment date')
         source, bank = _supplier_payment_source(db, bill.entity_id, {'paid_through_id': data.get('paid_through_id')}, actor)
         _check_dated_posting(db, bill.entity_id, 'bank' if bank else 'purchases', pdate, 'Payment date')
+        payment_not_before_bill(pdate, bill)
         ref = required_text(data.get('payment_reference'), 'Payment reference', 120)
         ikey = required_text(data.get('idempotency_key'), 'Idempotency key', 120)
         if db.scalar(select(FinanceDirectBillPayment.id).where(FinanceDirectBillPayment.idempotency_key == ikey)):
@@ -274,6 +298,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         if amount > owed:
             raise ValueError(f'Allocation exceeds bill balance owed (₹{owed / 100:,.2f}).')
         adate = _calendar_date(data.get('allocation_date'), 'Allocation date')
+        if adate.isoformat() < bill.bill_date:
+            raise ValueError(f"The date applied cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}).")
         _check_dated_posting(db, bill.entity_id, 'purchases', adate, 'Allocation date')
         ikey = required_text(data.get('idempotency_key'), 'Idempotency key', 120)
         if db.scalar(select(FinanceDirectBillAllocation.id).where(FinanceDirectBillAllocation.idempotency_key == ikey)):
@@ -284,6 +310,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             vc = db.get(FinanceVendorCredit, sid)
             if vc is None or not vc.journal_id or vc.entity_id != bill.entity_id or vc.supplier_id != bill.supplier_id:
                 raise ValueError('Choose a posted supplier credit for the same company and supplier.')
+            if adate.isoformat() < vc.note_date:
+                raise ValueError(f'The date applied cannot be earlier than the supplier credit date ({vc.note_date}).')
             rem = vendor_credit_remaining(db, vc.id)
             if amount > rem:
                 raise ValueError(f'Allocation exceeds remaining vendor credit (₹{rem / 100:,.2f}).')
@@ -293,6 +321,8 @@ def validate(db: Session, kind: str, data: dict, actor=None):
             adv = db.get(model, sid)
             if adv is None or not adv.journal_id or adv.entity_id != bill.entity_id or adv.supplier_id != bill.supplier_id:
                 raise ValueError('Choose a posted supplier advance for the same company and supplier.')
+            if adv.payment_date and adate.isoformat() < adv.payment_date:
+                raise ValueError(f'The date applied cannot be earlier than the date the advance was paid ({adv.payment_date}).')
             rem = advance_remaining(db, adv.id, cash=is_cash)
             if rem is None or amount > rem:
                 raise ValueError(f'Allocation exceeds remaining supplier advance (₹{(rem or 0) / 100:,.2f}).')
@@ -318,15 +348,11 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     positive_minor(data.get('amount_paise'))
 
     # Enforce duplicate invoice number per vendor across BOTH PO bills and direct bills.
-    if (db.scalar(select(FinanceDirectBill.id).where(
-            FinanceDirectBill.entity_id == ent.id,
-            FinanceDirectBill.supplier_id == supplier.id,
-            FinanceDirectBill.invoice_number == inv))
-        or db.scalar(select(FinanceSupplierBill.id).where(
-            FinanceSupplierBill.entity_id == ent.id,
-            FinanceSupplierBill.supplier_id == supplier.id,
-            FinanceSupplierBill.invoice_number == inv))):
-        raise ValueError('Duplicate supplier invoice')
+    # Case and surrounding spaces are ignored; a reversed bill's number is free for the corrected bill.
+    from .doc_numbers import duplicate_bill_message
+    clash = duplicate_bill_message(db, ent.id, supplier.id, inv)
+    if clash:
+        raise ValueError(clash)
 
     lines = _clean_lines(db, ent.id, data.get('lines'), actor)
     taxable_total = sum(ln['amount_paise'] for ln in lines)
@@ -334,6 +360,19 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     supply_type = str(data.get('supply_type') or 'intra').strip().lower()
     if supply_type not in ('intra', 'inter'):
         raise ValueError('Supply type must be intra or inter.')
+    sup_state = (supplier.gstin or '').strip()[:2]
+    if tax_total > 0 and sup_state.isdigit():
+        # The supplier's GSTIN says which state it bills from: the same state as the company charges CGST and SGST,
+        # another state charges IGST. The wrong split puts the credit under the wrong tax in GSTR-3B (Zoho sets it the
+        # same way, from the supplier's state).
+        from .expense_lines import company_state
+        from .gst_states import place_label
+        home = company_state(db, ent.id)
+        if (sup_state == home) != (supply_type == 'intra'):
+            raise ValueError(f"{supplier.name}'s GSTIN is from {place_label(sup_state)}, "
+                             + ("the company's own state, so the bill carries CGST and SGST (supply type intra)."
+                                if sup_state == home else
+                                "another state, so the bill carries IGST (supply type inter)."))
     if supply_type == 'intra':
         cgst_paise = tax_total // 2
         sgst_paise = tax_total - cgst_paise
@@ -341,9 +380,18 @@ def validate(db: Session, kind: str, data: dict, actor=None):
     else:
         cgst_paise = sgst_paise = 0
         igst_paise = tax_total
+    if tax_total > 0 and not (supplier.gstin or '').strip():
+        # Only a GST-registered supplier can charge GST, and its GSTIN is what GSTR-2B matches the credit to (Zoho turns
+        # the tax off for an unregistered supplier). Without it the GST would sit in GSTR-3B as credit you cannot claim.
+        raise ValueError(f'{supplier.name} has no GSTIN, so this bill cannot claim GST. Add their GSTIN on the supplier, '
+                         'or enter the bill at 0% GST if they are not registered.')
     tds_paise = data.get('tds_paise') or 0
     if type(tds_paise) is not int or tds_paise < 0 or tds_paise >= taxable_total + tax_total:
         raise ValueError('TDS amount must be a non-negative integer less than the gross bill total.')
+    if tds_paise > taxable_total:
+        # TDS is worked out on the bill value before GST, so it can never be more than that value.
+        raise ValueError(f'TDS of ₹{tds_paise / 100:,.2f} is more than the ₹{taxable_total / 100:,.2f} bill value before GST. '
+                         'TDS is deducted on the value before GST; check the TDS amount.')
     tds_section = str(data.get('tds_section') or '').strip().upper()[:16]
     if tds_paise > 0 and not tds_section:
         tds_section = '194C'
@@ -403,6 +451,16 @@ def preview(db: Session, kind: str, data: dict, actor=None) -> dict:
     if kind == 'finance_reverse_direct_bill_payment':
         pay = validate(db, kind, data, actor)
         return {'type': kind, 'payment_id': pay.id, 'amount_paise': pay.amount_paise, 'reason': data['reason']}
+    if kind == 'finance_reverse_direct_bill_allocation':
+        alloc = validate(db, kind, data, actor)
+        bill = db.get(FinanceDirectBill, alloc.bill_id)
+        what = 'supplier credit' if alloc.source_kind == 'vendor_credit' else 'supplier advance'
+        return {'type': kind, 'allocation_id': alloc.id, 'bill_id': alloc.bill_id,
+                'invoice_number': bill.invoice_number if bill else None, 'amount_paise': alloc.amount_paise,
+                'summary': f'Undo ₹{alloc.amount_paise / 100:,.2f} of {what} applied to bill '
+                           f'{bill.invoice_number if bill else alloc.bill_id}; the bill is owed again and the money '
+                           f'goes back to the unused {what}.',
+                'reason': data['reason']}
     if kind == 'finance_direct_bill_payment':
         bill, _, payable, supplier, source, _, pdate, ref, _ = validate(db, kind, data, actor)
         return {'type': kind, 'bill_id': bill.id, 'invoice_number': bill.invoice_number,
@@ -463,6 +521,29 @@ def apply(db: Session, item, actor: str) -> dict:
         rev = _reverse_posted(db, pay.journal_id, data['reason'], item.ticket_id)
         add_audit(db, 'finance_reverse_direct_bill_payment', 'direct_bill_payment', pay.id,
                   f'Reversed direct bill payment {pay.payment_reference} (journal #{rev.id})', actor=actor)
+        return {'type': 'reversing_journal', 'id': rev.id, 'item_id': item.id}
+    if kind == 'finance_reverse_direct_bill_allocation':
+        alloc_ref = db.get(FinanceDirectBillAllocation, data.get('allocation_id')) if type(data.get('allocation_id')) is int else None
+        if alloc_ref is None:
+            raise ValueError('Applied advance not found.')
+        db.scalar(select(AccountingEntity).where(AccountingEntity.id == alloc_ref.entity_id).with_for_update())
+        alloc = db.scalar(select(FinanceDirectBillAllocation).where(FinanceDirectBillAllocation.id == alloc_ref.id).with_for_update())
+        db.info.pop('_period_locks', None)
+        validate(db, kind, data)
+        if alloc.journal_id is None:
+            from .db import FinanceAllocationUndo
+            undo = FinanceAllocationUndo(allocation_kind='direct_bill', allocation_id=alloc.id,
+                                         reason=data['reason'].strip()[:300], ticket_id=item.ticket_id)
+            db.add(undo)
+            db.flush()
+            add_audit(db, 'finance_reverse_direct_bill_allocation', 'direct_bill_allocation', alloc.id,
+                      f'Undid ₹{alloc.amount_paise / 100:,.2f} of supplier credit applied to bill #{alloc.bill_id}',
+                      actor=actor)
+            return {'type': 'allocation_undo', 'id': undo.id, 'item_id': item.id}
+        rev = _reverse_posted(db, alloc.journal_id, data['reason'], item.ticket_id)
+        add_audit(db, 'finance_reverse_direct_bill_allocation', 'direct_bill_allocation', alloc.id,
+                  f'Undid ₹{alloc.amount_paise / 100:,.2f} of supplier advance applied to bill #{alloc.bill_id} '
+                  f'(journal #{rev.id})', actor=actor)
         return {'type': 'reversing_journal', 'id': rev.id, 'item_id': item.id}
     if kind == 'finance_direct_bill_payment':
         bill_ref = db.get(FinanceDirectBill, data.get('bill_id')) if type(data.get('bill_id')) is int else None

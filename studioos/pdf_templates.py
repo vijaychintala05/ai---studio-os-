@@ -54,6 +54,12 @@ def pretty_date(value) -> str:
         return text or '-'
 
 
+def _firm_today() -> date:
+    """The firm's calendar day, so a PDF made just after midnight in India does not use yesterday's UTC date."""
+    from .chart_of_accounts import local_today
+    return local_today()
+
+
 def document_status(total_paise: int, owed_paise: int, due_date: str | None, *, reversed_: bool = False,
                     today: date | None = None) -> str:
     """The words on the status badge, in the order a reader cares about."""
@@ -62,7 +68,7 @@ def document_status(total_paise: int, owed_paise: int, due_date: str | None, *, 
     if owed_paise <= 0:
         return 'PAID'
     try:
-        late = bool(due_date) and date.fromisoformat(due_date) < (today or date.today())
+        late = bool(due_date) and date.fromisoformat(due_date) < (today or _firm_today())
     except ValueError:
         late = False
     if late:
@@ -161,7 +167,7 @@ def _sample_history(total: int, parts: list[int]) -> dict:
 def sample_data(doc_type: str) -> dict:
     """Fictional figures (all in paise) that agree with each other across every document."""
     r = 100
-    today = date.today()
+    today = _firm_today()
     soon, back = (today + timedelta(days=8)).isoformat(), (today - timedelta(days=6)).isoformat()
     if doc_type == 'sales_invoice':
         lines = [{'description': 'Concept design', 'sac_hsn': '998321', 'quantity': 1, 'rate_paise': 30000 * r, 'taxable_paise': 30000 * r,
@@ -196,7 +202,7 @@ def sample_data(doc_type: str) -> dict:
     if doc_type == 'vendor_statement':
         return {'as_of': '2026-04-30', 'party': {'name': 'Alder Millworks', 'kind': 'vendor', 'gstin': '29LMNOP5678Q1Z4', 'pan': 'LMNOP5678Q', 'phone': '9000000000'},
                 'owed_paise': 41800 * r, 'unallocated_advance_paise': 0,
-                'ageing': {'current': 26800 * r, 'days_31_60': 15000 * r, 'days_61_90': 0, 'over_90': 0},
+                'ageing': {'not_due': 26800 * r, 'current': 15000 * r, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 0},
                 'bills': [{'invoice_number': 'SB-042', 'bill_date': '2026-04-03', 'due_date': '2026-05-03', 'amount_paise': 46800 * r, 'paid_paise': 20000 * r, 'owed_paise': 26800 * r},
                           {'invoice_number': 'SB-019', 'bill_date': '2026-03-12', 'due_date': '2026-04-11', 'amount_paise': 15000 * r, 'paid_paise': 0, 'owed_paise': 15000 * r}],
                 'payments': [{'reference': 'TXN-1001', 'payment_date': '2026-04-10', 'kind': 'bank', 'amount_paise': 20000 * r}]}
@@ -220,7 +226,9 @@ def sample_data(doc_type: str) -> dict:
                 'unallocated_advance_paise': 5000 * r,
                 'invoices': [{'invoice_number': 'INV-024', 'invoice_date': '2026-04-08', 'due_date': '2026-04-22', 'total_paise': 53100 * r, 'owed_paise': 31100 * r},
                              {'invoice_number': 'INV-028', 'invoice_date': '2026-04-18', 'due_date': '2026-05-02', 'total_paise': 17700 * r, 'owed_paise': 17700 * r}],
-                'advances': [{'reference': 'RET-008', 'receipt_date': '2026-04-02', 'amount_paise': 10000 * r, 'remaining_paise': 5000 * r}]}
+                'advances': [{'reference': 'RET-008', 'receipt_date': '2026-04-02', 'amount_paise': 10000 * r, 'remaining_paise': 5000 * r}],
+                'credit_notes': [{'note_number': 'CN-003', 'note_date': '2026-04-25', 'total_paise': 2360 * r, 'reason': 'Discount agreed'}],
+                'unapplied_credit_paise': 2360 * r, 'balance_due_paise': 46440 * r}
     raise ValueError('Unknown document type.')
 
 

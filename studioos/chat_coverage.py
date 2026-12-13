@@ -68,11 +68,14 @@ RULES: tuple[tuple[str, str, object], ...] = (
 
     # ---- link: sensitive screens (chat opens the screen, never changes it) ---------------------------------------------
     (r'^\w+ /api/settings/pdf-branding(/preview\.pdf)?$', LINK, 'pdflook'),
+    (r'^\w+ /api/settings/all(/history|/[a-z0-9_]+)?$', LINK, 'allsettings'),
     (r'^GET /api/work-mgmt/(options|milestones|drawings|rfis|tasks)$', READY, 'work_hub'),
     (r'^\w+ /api/work-mgmt(/.*)?$', LINK, 'workmgmt'),
     (r'^GET /api/my-work(/.*)?$', LINK, 'mywork'),
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^\w+ /api/users.*$', LINK, 'team'),
+    (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
+    (r'^\w+ /api/people(/.*)?$', LINK, 'people'),
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
     (r'^GET /api/system/.*$', LINK, 'safety'),
@@ -95,6 +98,11 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/notifications/\{event_id\}/read$', NEVER, 'Marking an alert read is a tap on the Inbox screen.'),
     (r'^(GET|POST) /api/notifications/push/(status|subscribe|unsubscribe|test)$', NEVER, 'Phone alerts are turned on from the bell on the phone itself: the phone has to ask for permission.'),
     (r'^(GET|PUT) /api/notifications/quiet-hours$', NEVER, 'Quiet hours are set on the Settings screen, not in chat.'),
+    (r'^(GET|PUT) /api/notifications/email$', NEVER, 'Which notices come by email is chosen under the bell, next to phone alerts.'),
+    (r'^POST /api/notifications/email/test$', NEVER, 'A test email is a tap under the bell.'),
+    (r'^(GET|DELETE) /api/notifications/calendar$|^POST /api/notifications/calendar/link$', NEVER,
+     'The private calendar link is shown once, under the bell. It must never be written into the chat history.'),
+    (r'^GET /cal/\{token\}\.ics$', NEVER, 'Read by Google Calendar with its own private link, not by people.'),
     (r'^(GET|POST) /api/auth/passkey/(status|login/options|login/verify)$', NEVER, 'Used on the sign-in screen, before anyone is signed in.'),
     (r'^(GET|POST) /api/chat.*$', NEVER, 'This is chat itself.'),
     (r'^POST /api/views/classify$', NEVER, 'Used by the chat screen to route a message.'),
@@ -114,6 +122,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- ready: Package 2 (Sales) ----------------------------------------------------------------------------------
     (r'^GET /api/sales/(summary|options)$', READY, 'sales_summary'),
     (r'^GET /api/sales/quotes$', READY, 'sales_quotes_list'),
+    # Payments received across all clients: a list to read on the Receipts screen, so chat links to it.
+    (r'^GET /api/sales/payments-received$', LINK, 'sales'),
     (r'^GET /api/sales/unbilled-expenses$', LINK, 'sales'),
     (r'^GET /api/sales/clients/\{client_id\}/statement$', READY, 'open_client_statement'),
     (r'^POST /api/sales/quotes(/\{quote_id\}/accept)?$', READY, 'draft_sales_quote'),
@@ -125,8 +135,15 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/projects/\{project_id\}/accounting$', READY, 'books_project_accounting'),
     (r'^POST /api/books/(manual-journals|transfers|accounts(/update)?|account-budgets|recurring|bills/allocate|bank-unreconcile)$', READY, 'books_journal_or_transfer_draft'),
     (r'^GET /api/books/parties/\{party_id\}$', LINK, 'books'),
+    (r'^GET /api/books/recurring/sources$', LINK, 'books'),   # saved entries a recurring template can repeat
+    (r'^POST /api/books/parties/\{party_id\}/edit$', LINK, 'books'),   # edit a client or supplier on the Books screen
+    (r'^GET /api/books/journals-and-transfers$', LINK, 'books'),   # past journals and money moves, reversed on the Books screen
+    (r'^GET /api/books/bills-list$', LINK, 'books'),   # every supplier bill with its status, on the Books screen
+    (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen
+    (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen
     (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
-    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|text-entries)(/.*)?$', LINK, 'ledger'),
+    (r'^(GET /api/finance-ledger/account/\{entity_id\}/\{account_id\}|GET /api/finance-ledger/watchlist|PUT /api/finance-ledger/account/\{entity_id\}/\{account_id\}/watch)$', LINK, 'books'),   # the account page and Home watch list on the Books screen (chat reads: plan step 12)
+    (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|staff-payments|supplier-payments|text-entries)(/.*)?$', LINK, 'ledger'),
     (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),
     (r'^(GET /api/costs|(GET|POST) /api/payments)$', READY, 'costs_and_payments'),
     (r'^(POST /api/costs/\{cost_id\}/(approve|correct|reject)|PATCH /api/costs/\{cost_id\}/recognize|POST /api/payments/\{payment_id\}/(approve|reject|reverse))$', READY, 'cost_payment_review'),
@@ -134,14 +151,17 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/site-expenses$', READY, 'site_expense_draft'),
     # ---- ready: Package 4 (Reports & tax) --------------------------------------------------------------------------
     (r'^GET /api/books/reports/(pnl|trial-balance)$', READY, 'books_reports'),
-    (r'^GET /api/books/reports/(ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|tds-register)$', LINK, 'reports'),
+    (r'^GET /api/books/reports/(ap-ageing|ar-ageing|balance-sheet|budget-vs-actual|cash-flow|gstr1|gstr3b|project-profitability|purchases-by-supplier|sales-by-client|tds-register)$', LINK, 'reports'),
     (r'^GET /api/period/(holds|tax-profiles)$', LINK, 'reports'),
     (r'^GET /api/(period/(check|locks)|tax-rules(/resolve)?)$', READY, 'period_and_tax_read'),
     (r'^POST /api/(period|tax-rules)/propose$', READY, 'period_and_tax_draft'),
     (r'^GET /api/finance-ledger/(payables|trial-balance)/\{entity_id\}$', READY, 'ledger_reports'),
     (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|project-costs)(/.*)?$', LINK, 'ledger'),
     # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
-    (r'^POST /api/books/(tax/settings|bank-rules)$', LINK, 'books'),
+    (r'^GET /api/books/reports/moved-entries$', LINK, 'books'),
+    (r'^POST /api/books/bank-matches(/undo)?$', LINK, 'books'),
+    (r'^POST /api/books/(tax/settings|bank-rules|opening-balances/csv|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
+    (r'^GET /api/books/accounts/export\.csv$', NEVER, 'A spreadsheet file for download from the chart screen.'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------
     (r'^GET /api/(books/(bill-options|journal-options|attachments)|site-expenses/options)$', NEVER, 'Form option list or attachment list used by the screen.'),
     (r'^POST /api/books/tax/preview$', NEVER, 'Live tax preview used by the form on the screen.'),

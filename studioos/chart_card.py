@@ -379,7 +379,7 @@ def edit(db: Session, user, ticket, item, after: dict, note: str):
     if item.item_type == 'finance_open_account':
         if after.get('entity_id') != old.get('entity_id'):
             raise ValueError('The company cannot be changed')
-        new = {k: v for k, v in after.items() if k in coa.ALLOWED_FIELDS['finance_open_account']}
+        new = {k: v for k, v in after.items() if k in coa.CHART_FIELDS['finance_open_account']}
         coa.validate(db, 'finance_open_account', new, item.ticket_id)
         item.after_data = new
         if new != old:
@@ -438,9 +438,10 @@ def fill(db: Session, item: dict) -> None:
             notes=['Adds approved wording; keeps the account and all historical postings unchanged.'])
         _problems(db,item);return
     if typ == 'finance_opening_balances':
-        item.update(title='Opening trial balance',line='Opening balances as of '+str(after.get('as_of','')),fields=[],notes=['Post once before other journals. Accountant review required.'])
+        item.update(title='Opening trial balance',line='Opening balances as of '+str(after.get('as_of','')),fields=[],notes=['Opening balances stand once; to correct them, reverse this journal and enter them again. Accountant review required.'])
         try:
-            item['journal']=[{'side':'Dr' if x['side']=='debit' else 'Cr','account':x['account'],'amount':coa.inr(x['amount_paise']),'new':False}for x in coa.opening_plan(db,after)] if item.get('status')=='pending' else []
+            item['journal']=[{'side':'Dr' if x['side']=='debit' else 'Cr','account':x['account'],'amount':coa.inr(x['amount_paise']),'new':False,'adjustment':bool(x.get('adjustment'))}for x in coa.opening_plan(db,after)] if item.get('status')=='pending' else []
+            if any(x.get('adjustment') for x in item['journal']):item['notes'].append('The line marked as an adjustment is added for you so the books balance: it is the difference between what you entered on each side. Ask your accountant to clear it.')
         except ValueError as ex:item['problems']=[str(ex)];return
         _problems(db,item)
         return
@@ -467,6 +468,51 @@ def fill(db: Session, item: dict) -> None:
             {'key': 'name', 'label': 'Bank name', 'display': after.get('name') or '—', 'raw': after.get('name'), 'marker': 'sourced', 'locked': True},
             {'key': 'masked_identifier', 'label': 'Account ending', 'display': after.get('masked_identifier') or '—', 'raw': after.get('masked_identifier'), 'marker': 'sourced', 'locked': True},
         ]
+        _problems(db, item)
+        return
+    if typ == 'finance_default_account':
+        rows = coa.chart_rows(db, after.get('entity_id')) if type(after.get('entity_id')) is int else {}
+        acc = rows.get(after.get('account_id'))
+        from .chart_rules import ACCOUNT_PURPOSES
+        label = ACCOUNT_PURPOSES.get(after.get('purpose'), (after.get('purpose') or '?',))[0]
+        item['title'] = 'Default account'
+        item['line'] = f'Use "{acc["name"] if acc else "?"}" for {label}'
+        item['fields'] = [
+            {'key': 'purpose', 'label': 'Used for', 'display': label, 'raw': after.get('purpose'), 'marker': 'sourced', 'locked': True},
+            {'key': 'account_id', 'label': 'Account', 'display': acc['name'] if acc else '—', 'raw': after.get('account_id'), 'marker': 'sourced', 'locked': True}]
+        item['notes'] = ['This applies to entries made from now on. Entries already posted are not changed.']
+        _problems(db, item)
+        return
+    if typ == 'finance_chart_settings':
+        item['title'] = 'Account code rules'
+        series = after.get('code_series') or {}
+        item['line'] = 'Account code rules · ' + ('code required' if after.get('require_code') else 'code optional') + \
+            (f' · numbered series for {len(series)} types' if after.get('auto_codes') else '')
+        item['fields'] = [
+            {'key': 'require_code', 'label': 'A code is required', 'display': 'Yes' if after.get('require_code') else 'No', 'raw': after.get('require_code'), 'marker': 'sourced', 'locked': True},
+            {'key': 'auto_codes', 'label': 'Number new accounts', 'display': 'Yes' if after.get('auto_codes') else 'No', 'raw': after.get('auto_codes'), 'marker': 'sourced', 'locked': True}]
+        item['notes'] = [f'{k}: starts at {v.get("prefix", "")}{str(v["start"]).zfill(v["width"])}' for k, v in series.items()][:12]
+        _problems(db, item)
+        return
+    if typ in ('finance_move_entries', 'finance_merge_accounts'):
+        rows = coa.chart_rows(db, after.get('entity_id')) if type(after.get('entity_id')) is int else {}
+        src = rows.get(after.get('from_account_id'))
+        dst = rows.get(after.get('into_account_id') if typ == 'finance_merge_accounts' else after.get('to_account_id'))
+        n = len(after.get('line_ids') or [])
+        merge = typ == 'finance_merge_accounts'
+        item['title'] = 'Merge accounts' if merge else 'Move entries'
+        item['line'] = (f'Merge "{src["name"] if src else "?"}" into "{dst["name"] if dst else "?"}"' if merge
+                        else f'Move {n} entr{"y" if n == 1 else "ies"} from "{src["name"] if src else "?"}" to "{dst["name"] if dst else "?"}"')
+        item['fields'] = [
+            {'key': 'from_account_id', 'label': 'From', 'display': src['name'] if src else '—', 'raw': after.get('from_account_id'), 'marker': 'sourced', 'locked': True},
+            {'key': 'to_account_id', 'label': 'Into' if merge else 'To', 'display': dst['name'] if dst else '—', 'raw': dst['id'] if dst else None, 'marker': 'sourced', 'locked': True},
+            {'key': 'date_rule', 'label': 'Dated', 'display': 'Today' if after.get('date_rule') == 'today' else 'The original date of each entry',
+             'raw': after.get('date_rule', 'original'), 'marker': 'sourced', 'locked': True},
+            {'key': 'reason', 'label': 'Why', 'display': after.get('reason') or '—', 'raw': after.get('reason'), 'marker': 'sourced', 'locked': True}]
+        item['notes'] = ['Nothing posted before is changed. Each entry gets a correcting entry that takes it out of the old account and puts it in the new one.',
+                         'Totals of the two accounts change from the dates shown; reports for closed months keep their old figures only if the month is closed.']
+        if merge:
+            item['notes'].append('The old account becomes inactive and its name is kept as another name of the account that remains.')
         _problems(db, item)
         return
     if typ == 'finance_update_account':

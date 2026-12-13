@@ -300,6 +300,7 @@ const ctx = {
   statusWords: s => ({open:'Open', in_progress:'In progress', in_review:'In review', blocked:'Blocked', done:'Done'}[s] || s),
   empty: (i, t) => `<div class="empty">${t}</div>`,
   taskActions: (t) => `<button data-id="${t.id}">Act</button>`,
+  localTodayIso: () => '2026-12-05',
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);

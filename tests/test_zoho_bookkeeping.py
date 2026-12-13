@@ -295,7 +295,7 @@ def test_sales_credit_note_ar_ageing_gstr1_and_indian_bank_csv_brs(admin):
     save(admin, propose(admin, 'sales_credit_note', {
         'entity_id': entity, 'client_id': cid, 'invoice_id': inv_id, 'project_id': pid,
         'note_number': 'CN-001', 'note_date': '2026-03-20',
-        'ar_account_id': ar.id, 'income_account_id': rev.id, 'tax_account_id': cgst.id,
+        'ar_account_id': ar.id, 'income_account_id': rev.id, 'tax_account_id': cgst.id, 'sgst_account_id': sgst.id,
         'taxable_paise': 1_000_000, 'tax_paise': 180_000, 'reason': 'Scope reduction',
     }))
     with SessionLocal() as db:
@@ -307,7 +307,10 @@ def test_sales_credit_note_ar_ageing_gstr1_and_indian_bank_csv_brs(admin):
 
     g1 = admin.get(f'/api/books/reports/gstr1?entity_id={entity}').json()
     assert len(g1['b2b']) == 1 and len(g1['credit_notes']) == 1
-    assert g1['totals']['cgst_paise'] == 900_000
+    # The credit note's ₹1,800 of tax comes off CGST and SGST half and half, as the invoice charged it, so GSTR-1's
+    # totals are lower by ₹900 each, matching the ledger and GSTR-3B. (A credit note can no longer take an intra-state
+    # invoice's GST off CGST alone.)
+    assert g1['totals']['cgst_paise'] == 810_000 and g1['totals']['sgst_paise'] == 810_000
 
     # Flexible Indian bank CSV parser (preface lines + DD/MM/YYYY + DD-MMM-YYYY)
     csv_sample = (

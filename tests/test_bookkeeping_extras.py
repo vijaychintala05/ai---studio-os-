@@ -81,7 +81,8 @@ def test_search_and_chat_find_by_exact_amount_and_by_number(admin, books):
 def test_month_end_checklist_reads_only_and_follows_roles(admin, books):
     res = admin.get(f"/api/books/month-end?entity_id={books['entity']}&year_month=2026-11").json()
     by_key = {i['key']: i for i in res['items']}
-    assert set(by_key) == {'open_requests', 'bank_lines', 'overdue_invoices', 'overdue_bills', 'recurring_due', 'books_balance', 'month_locked'}
+    assert set(by_key) == {'open_requests', 'bank_lines', 'overdue_invoices', 'overdue_bills', 'recurring_due', 'books_balance', 'month_locked',
+                           'spending_without_project', 'project_loose_cash'}   # Projects and Cash checks
     assert by_key['overdue_invoices']['status'] == 'attention' and '1 overdue' in by_key['overdue_invoices']['detail']
     assert by_key['books_balance']['status'] == 'ok' and by_key['month_locked']['status'] == 'info'
     assert res['attention'] == sum(1 for i in res['items'] if i['status'] == 'attention')

@@ -3,7 +3,7 @@
    registration. Also warns on any money form when the chosen date falls in a locked month. Every change drafts a
    ticket; the server still refuses locked dates on its own. Loaded after gapkit.js. */
 
-const PC_AREAS = [['sales', 'Sales'], ['purchases', 'Purchases'], ['bank', 'Bank']];
+const PC_AREAS = [['sales', 'Sales'], ['purchases', 'Purchases'], ['bank', 'Bank'], ['accounts', 'Accounts (journals and corrections)']];
 const PC_REGISTRATION = [['', 'Not recorded'], ['regular', 'Regular GST'], ['composition', 'Composition'], ['unregistered', 'Not registered']];
 const pcOptions = () => api('/api/sales/options');
 
@@ -36,7 +36,7 @@ function pcDefaultMonth() {
     const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
   }
-  return now.toISOString().slice(0, 7);
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
 function pcReadiness(company) {

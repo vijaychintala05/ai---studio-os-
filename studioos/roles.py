@@ -16,6 +16,7 @@ AMOUNT_ROLES = ('admin', 'accounts', 'manager')          # amounts inside Books 
 PERIOD_READ_ROLES = ('admin', 'accounts', 'manager')     # month-close status
 RATE_ROLES = ('admin', 'manager', 'accounts')            # time rates and what a person costs
 PARTY_READ_ROLES = ('admin', 'manager', 'accounts')      # client and supplier details with money
+CHART_EDIT_ROLES = MONEY_WRITE_ROLES                     # who drafts chart-of-accounts changes (plan D6: narrowing it is the owner's call)
 BOOKS_ROLES = ('admin', 'accounts')                      # post to Books
 TAX_ROLES = ('admin', 'accounts')                        # tax data
 CONTACT_ROLES = ('admin', 'accounts', 'manager', 'architect')
@@ -39,6 +40,12 @@ MANAGE_ROLES = ('admin', 'manager')                      # time and calendar rul
 BROAD_SCOPE_ROLES = ('admin', 'manager')                 # a system or role view changes what other people see
 RECORD_APPROVER_ROLES = ('manager', 'accounts')          # approvers named on graph records (Admin can always approve)
 ADMIN_ONLY = ('admin',)
+
+# People tab (phase 1). Who may open the directory and org chart (a viewer sees only themselves), and who may propose a
+# change to a person's details or job. The owner approves; a salary stays owner only (ADMIN_ONLY) and an hourly cost
+# stays with RATE_ROLES. Emergency contacts and leave are seen by PEOPLE_INSIGHT_ROLES and the person themselves.
+PEOPLE_DIRECTORY_ROLES = ('admin', 'manager', 'architect', 'site_engineer', 'accounts')
+PEOPLE_EDIT_ROLES = MANAGE_ROLES
 
 # Who may propose each kind of change. Anyone allowed here still only creates a draft; a person approves it.
 PROJECT_MANAGE_ROLES = ('admin', 'manager')              # projects, clients, suppliers, form suggestions

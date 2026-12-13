@@ -36,6 +36,12 @@ from .roles import WORK_ROLES as WORK_WRITE_ROLES
 from .roles import APPROVER_ROLES
 
 
+def _firm_today() -> date:
+    """The firm's calendar day (STUDIOOS_TIMEZONE, default India), not the server's UTC day."""
+    from . import chart_of_accounts
+    return chart_of_accounts.local_today()
+
+
 def _require_project(db: Session, user: User, project_id: int) -> Project:
     proj = db.get(Project, project_id)
     if proj is None or proj.deleted_at is not None or not can_access_project(db, user, project_id):
@@ -219,7 +225,7 @@ def team_capacity(user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session =
     all_tasks = list(db.scalars(tq))
     open_tasks = [t for t in all_tasks if t.status not in CLOSED_TASK_STATUSES]
     closed_tasks = [t for t in all_tasks if t.status in CLOSED_TASK_STATUSES]
-    today_iso = date.today().isoformat()
+    today_iso = _firm_today().isoformat()
     people = list(db.scalars(select(User).where(User.active == True).order_by(User.display_name, User.username)))  # noqa: E712
     board = []
     for u in people:
@@ -519,7 +525,7 @@ def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, 
         q = q.where(Task.project_id.in_(allowed or {-1}))
     rows = list(db.scalars(q.order_by(Task.due_date, Task.id)))
     if due_within_days is not None:
-        today = date.today()
+        today = _firm_today()
         cutoff = (today + timedelta(days=due_within_days)).isoformat()
         rows = [t for t in rows if t.due_date and str(t.due_date) <= cutoff and t.status not in CLOSED_TASK_STATUSES]
     pnames = {p.id: p.name for p in db.scalars(select(Project))}
@@ -531,10 +537,8 @@ def list_filtered_tasks(due_within_days: int | None = Query(default=None, ge=0, 
     ]}
 
 
-def _csv_safe(value) -> str:
-    """A spreadsheet runs a cell that starts with = + - @ as a formula, so such text gets a leading apostrophe."""
-    text = str(value or '')
-    return "'" + text if text[:1] in ('=', '+', '-', '@', '\t', '\r') else text
+from .csv_safe import spreadsheet_cell   # noqa: E402  (one guard for every spreadsheet)
+
 
 
 @router.get('/tasks/export.csv')
@@ -545,7 +549,7 @@ def export_tasks_csv(due_within_days: int | None = Query(default=None, ge=0, le=
     w = csv.writer(buf)
     w.writerow(['ID', 'Project', 'Title', 'Assignee', 'Due Date', 'Status'])
     for t in data:
-        w.writerow([t['id']] + [_csv_safe(t[k]) for k in ('project_name', 'title', 'assignee', 'due_date', 'status')])
+        w.writerow([t['id']] + [spreadsheet_cell(t[k]) for k in ('project_name', 'title', 'assignee', 'due_date', 'status')])
     return Response(
         content=buf.getvalue(),
         media_type='text/csv; charset=utf-8',

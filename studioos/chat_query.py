@@ -55,7 +55,9 @@ SYSTEM_MODELS = {
 
 
 def enabled():
-    return os.getenv('STUDIOOS_CHAT_CARDS', 'false').strip().casefold() == 'true'
+    from .settings_catalog import saved_value
+    saved = saved_value('chat_cards')
+    return saved if saved is not None else os.getenv('STUDIOOS_CHAT_CARDS', 'false').strip().casefold() == 'true'
 
 
 def active_projects(db, allowed):
@@ -130,7 +132,8 @@ class QueryResolver(graph_query.Resolver):
         if model is Party:
             query = query.where(model.deleted_at.is_(None))
         if model is Party:
-            kinds = ('client', 'customer', 'both') if base == 'system.client' else ('vendor', 'supplier', 'both')
+            from .project_links import CLIENT_KINDS, VENDOR_KINDS
+            kinds = CLIENT_KINDS if base == 'system.client' else VENDOR_KINDS
             query = query.where(Party.kind.in_(kinds))
             parties = visible_party_ids(self.db, self.user, self.projects if self.allowed is not None else None)
             if parties is not None:

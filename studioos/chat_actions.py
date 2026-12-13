@@ -57,7 +57,7 @@ ACTIONS = (
     {'key': 'find_by_amount', 'label': 'Find by amount or number', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Finds invoices, bills, receipts and payments by an exact amount or part of a number.'},
     {'key': 'work_hub', 'label': 'Work hub questions', 'kind': 'read', 'roles': None,
-     'about': 'Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on the Work hub screen, never from chat.'},
+     'about': 'Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on screen.'},
     {'key': 'recurring_entries', 'label': 'Recurring entries', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Lists the approved recurring templates and when each is next due.'},
     {'key': 'draft_recurring_entry', 'label': 'Draft a recurring entry', 'kind': 'draft', 'roles': FINANCE_WRITE,
@@ -607,7 +607,8 @@ def _recurring_list(db, user) -> dict:
     if not _may(user, 'recurring_entries'):
         return _no('recurring entries')
     from .db import FinanceRecurringEntry
-    rows = list(db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.next_run_date)))
+    from .books_extras import recurring_entry_stopped
+    rows = list(db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True), ~recurring_entry_stopped()).order_by(FinanceRecurringEntry.next_run_date)))
     if not rows:
         return _reply('No recurring entries are set up. They are created on the Books screen and approved like any other change.')
     return _reply('Recurring entries:\n' + '\n'.join(f'- {r.title} ({r.entry_kind.replace("_", " ")}, {r.cadence}): next due {r.next_run_date}' for r in rows)
@@ -621,7 +622,8 @@ def _recurring_draft(db, user, title):
     from .db import FinanceRecurringEntry
     from .recurring_budgets import ENTRY_KIND_TO_ITEM
     title = title.strip().strip('"\'')
-    rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)))
+    from .books_extras import recurring_entry_stopped
+    rows = [r for r in db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True), ~recurring_entry_stopped()))
             if r.title.casefold() == title.casefold()]
     if len(rows) != 1:
         return _reply('Which recurring entry? Say "show recurring entries" and use its title exactly.')
@@ -1171,7 +1173,7 @@ def chat_action_reply(db, user, message: str, source_id: int):
             return _no('viewing the ledger')
         choice = 'a bank' if ambiguous[1] == 'bank_book' else 'an account'
         return _reply(f"Is that a company or {choice}? Ask 'show {capability['phrase']}' and I will ask for the details.",
-                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     report_request = parse_report_request(msg)
     if report_request:
         return run_ai_action(db, user, report_request[0], report_request[1], source_id)

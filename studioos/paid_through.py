@@ -1,6 +1,7 @@
 """Paying accounts and their assignment to staff."""
 from sqlalchemy import case, func, or_, select
 
+from .chart_rules import account_is_postable, postable_clause
 from .db import (
     AccountingEntity, FinanceDirectBill, FinanceDirectBillLine, FinanceDirectBillPayment,
     FinanceExpense, FinancePettyCashAccount, FinanceReversal,
@@ -61,7 +62,7 @@ def cash_warnings(db, account, vendor_id, day, amount, *, project_id=None):
 
 def expense_source(db, account_id, actor):
     account = db.get(GLAccount, account_id) if type(account_id) is int else None
-    if account is None or not account.active or not account.posting_allowed:
+    if account is None or not account_is_postable(db, account):
         raise ValueError('Choose an active account under Paid through.')
     assignment = db.get(FinancePettyCashAccount, account.id)
     if assignment is not None and account.kind == 'cash' and assignment.entity_id == account.entity_id:
@@ -103,7 +104,7 @@ def list_accounts(db, entity_id, user, *, for_expense=False):
                    & (RegisteredBank.entity_id == GLAccount.entity_id))
         .outerjoin(FinancePettyCashAccount, (FinancePettyCashAccount.account_id == GLAccount.id)
                    & (FinancePettyCashAccount.entity_id == GLAccount.entity_id))
-        .where(GLAccount.entity_id == entity_id, GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True))
+        .where(GLAccount.entity_id == entity_id, postable_clause())
         .order_by(GLAccount.name, GLAccount.id)
     )
     cash = (GLAccount.kind == 'cash') & (GLAccount.code == CASH_CODE)

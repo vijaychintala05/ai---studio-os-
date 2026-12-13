@@ -7,8 +7,10 @@ Run by the scheduler (every pass for the quick ones, once the morning hour has c
 Nothing here changes a record. Tasks due today or overdue are in task_notices.py.
 
 Work:   a task is given to you; you are @mentioned in a task discussion.
-Money:  invoices past due; supplier bills due in 3 days or past due; unmatched bank lines; a budget is passed;
-        last month is not closed yet.
+Money:  invoices past due or due in 3 days; supplier bills due in 3 days or past due; a client payment was received;
+        a Books entry was reversed; unmatched bank lines; a budget is passed; last month is not closed yet.
+        Money notices go only to roles that may see amounts (never site engineers or viewers); their emails list each
+        invoice, bill, payment or reversal with its facts (books_details.py).
 Approvals: drafts waiting for an approver; your submitted draft was approved.
 System: a scheduled job failed (Admin only).
 """
@@ -22,7 +24,7 @@ from sqlalchemy.orm import Session
 from . import notifications
 from .access import can_access_task
 from .db import (AccountingEntity, ApprovalTicket, ApprovalTicketItem, ClosedAccountingPeriod, FinanceBankReconciliation,
-                 FinanceBankStatementLine, JobRun, NotificationEvent, SalesInvoice, Task, TaskComment, User, now)
+                 FinanceBankStatementLine, FinanceReversal, JobRun, NotificationEvent, SalesReceipt, Task, TaskComment, User, now)
 from .money_format import inr
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .roles import AMOUNT_ROLES, APPROVER_ROLES, BOOKS_ROLES
@@ -106,41 +108,44 @@ def approvals(db: Session, today: dt.date) -> int:
 
 # ---------------------------------------------------------------- money (daily)
 
+def _plural(n: int, word: str) -> str:
+    return f'{n} {word}{"s" if n != 1 else ""}'
+
+
+def _total(rows: list[dict]) -> str:
+    return inr(sum(r['amount_paise'] for r in rows))
+
+
 def invoices_overdue(db: Session, today: dt.date) -> int:
-    from .sales_receipts import invoice_outstanding
-    late = []
-    for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.journal_id.is_not(None), SalesInvoice.due_date != '')):
-        if inv.due_date < today.isoformat():
-            owed = invoice_outstanding(db, inv.id)
-            if owed > 0:
-                late.append(owed)
+    from .books_details import invoices
+    late = invoices(db, today, today, late=True)
     if not late:
         return 0
-    body = f'{len(late)} invoice{"s" if len(late) != 1 else ""} past the due date, {inr(sum(late))} still to collect.'
+    body = f'{_plural(len(late), "invoice")} past the due date, {_total(late)} still to collect.'
     return sum(_once(db, u, f'inv_late:{today.isoformat()}', 'needs_action', 'Invoices are past due', body, '/')
                for u in _people(db, AMOUNT_ROLES))
 
 
+def invoices_due_soon(db: Session, today: dt.date) -> int:
+    from .books_details import DUE_SOON_DAYS, invoices
+    soon = invoices(db, today, today, late=False)
+    if not soon:
+        return 0
+    body = f'{_plural(len(soon), "invoice")} due within {DUE_SOON_DAYS} days, {_total(soon)} to collect.'
+    return sum(_once(db, u, f'inv_soon:{today.isoformat()}', 'needs_action', 'Invoices are due soon', body, '/')
+               for u in _people(db, AMOUNT_ROLES))
+
+
 def bills_due(db: Session, today: dt.date) -> int:
-    from .books_routes import bill_rows
-    soon, late = [], []
-    horizon = (today + dt.timedelta(days=BILL_WARNING_DAYS)).isoformat()
-    for entity in db.scalars(select(AccountingEntity)):
-        for row in bill_rows(db, today, entity_id=entity.id):
-            due = row.get('due_date') or ''
-            if row['owed_paise'] <= 0 or not due:
-                continue
-            if due < today.isoformat():
-                late.append(row['owed_paise'])
-            elif due <= horizon:
-                soon.append(row['owed_paise'])
+    from .books_details import bills
+    late, soon = bills(db, today, today, late=True), bills(db, today, today, late=False)
     sent = 0
     if late:
-        body = f'{len(late)} supplier bill{"s" if len(late) != 1 else ""} past due, {inr(sum(late))} owed.'
+        body = f'{_plural(len(late), "supplier bill")} past due, {_total(late)} owed.'
         sent += sum(_once(db, u, f'bill_late:{today.isoformat()}', 'urgent', 'Supplier bills are past due', body)
                     for u in _people(db, AMOUNT_ROLES))
     if soon:
-        body = f'{len(soon)} supplier bill{"s" if len(soon) != 1 else ""} due within {BILL_WARNING_DAYS} days, {inr(sum(soon))}.'
+        body = f'{_plural(len(soon), "supplier bill")} due within {BILL_WARNING_DAYS} days, {_total(soon)}.'
         sent += sum(_once(db, u, f'bill_soon:{today.isoformat()}', 'needs_action', 'Supplier bills are due soon', body)
                     for u in _people(db, AMOUNT_ROLES))
     return sent
@@ -148,9 +153,11 @@ def bills_due(db: Session, today: dt.date) -> int:
 
 def bank_lines_unmatched(db: Session, today: dt.date) -> int:
     cutoff = (today - dt.timedelta(days=BANK_LINE_AGE_DAYS)).isoformat()
+    from .bank_matching import matched_line_ids
     count = db.scalar(select(func.count(FinanceBankStatementLine.id)).where(
         FinanceBankStatementLine.booking_date <= cutoff,
-        ~select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id).exists())) or 0
+        ~select(FinanceBankReconciliation.id).where(FinanceBankReconciliation.statement_line_id == FinanceBankStatementLine.id).exists(),
+        FinanceBankStatementLine.id.notin_(matched_line_ids(db) or {-1}))) or 0
     if not count:
         return 0
     body = f'{count} bank line{"s" if count != 1 else ""} older than {BANK_LINE_AGE_DAYS} days still not matched to a record.'
@@ -183,6 +190,30 @@ def month_not_closed(db: Session, today: dt.date) -> int:
     return sent
 
 
+# ---------------------------------------------------------------- money (as it happens)
+
+def payments_received(db: Session, today: dt.date) -> int:
+    """A client payment was recorded against an invoice (posted to Books)."""
+    since = now() - RECENT
+    sent = 0
+    for rec in db.scalars(select(SalesReceipt).where(SalesReceipt.journal_id.is_not(None), SalesReceipt.created_at >= since)):
+        body = f'{inr(rec.amount_paise)} received.'
+        for u in _people(db, AMOUNT_ROLES):
+            sent += _once(db, u, f'receipt:{rec.id}', 'normal', 'A client payment was received', body)
+    return sent
+
+
+def books_reversals(db: Session, today: dt.date) -> int:
+    """A posted Books entry was reversed. Books users are told, with the reason, so a wrong reversal is caught early."""
+    since = now() - RECENT
+    sent = 0
+    for rev in db.scalars(select(FinanceReversal).where(FinanceReversal.created_at >= since)):
+        body = f'Entry #{rev.original_journal_id} was reversed.'
+        for u in _people(db, BOOKS_ROLES):
+            sent += _once(db, u, f'reversal:{rev.id}', 'needs_action', 'A Books entry was reversed', body)
+    return sent
+
+
 # ---------------------------------------------------------------- system
 
 def job_failures(db: Session, today: dt.date) -> int:
@@ -194,8 +225,8 @@ def job_failures(db: Session, today: dt.date) -> int:
     return sent
 
 
-QUICK = (task_assigned, mentions, approvals, job_failures)
-DAILY = (invoices_overdue, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed)
+QUICK = (task_assigned, mentions, approvals, payments_received, books_reversals, job_failures)
+DAILY = (invoices_overdue, invoices_due_soon, bills_due, bank_lines_unmatched, budgets_passed, month_not_closed)
 
 
 def send_all(db: Session, today: dt.date, local_hour: int) -> int:

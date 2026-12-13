@@ -98,7 +98,7 @@ function chartView() {
   const ledger = state.coaLedger ? `<section class="panel section-gap" id="coaLedger"><div class="panel-head"><div><div class="panel-title">${esc(state.coaLedger.account_name)}</div><div class="panel-sub">Balance ${coaMoney(Math.abs(state.coaLedger.closing_signed_debit_paise))} ${state.coaLedger.closing_signed_debit_paise > 0 ? 'Dr' : state.coaLedger.closing_signed_debit_paise < 0 ? 'Cr' : ''} · Showing ${filteredLedgerEntries.length} of ${(state.coaLedger.entries || []).length} entries</div></div><button class="btn btn-secondary btn-sm" data-action="coa-ledger-close">Close</button></div>
       <div class="panel-body"><div class="row-actions section-gap"><label class="g-field"><span>From</span><input type="date" id="coaLedgerFrom" class="form-input" value="${esc(state.coaLedgerFrom || '')}"></label><label class="g-field"><span>To</span><input type="date" id="coaLedgerTo" class="form-input" value="${esc(state.coaLedgerTo || '')}"></label>${(state.coaLedgerFrom || state.coaLedgerTo) ? '<button type="button" class="btn btn-secondary btn-sm" data-action="coa-ledger-clear-dates">Clear dates</button>' : ''}</div></div>
       <div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead><tbody>${filteredLedgerEntries.map(r => `<tr><td>${esc(r.posted_date_utc)}</td><td>${esc(r.narration || r.source_event.replace(/_/g, ' ').toLowerCase())} <button class="cx-link" data-action="open-ticket" data-id="${Number(r.ticket_id)}">#${Number(r.ticket_id)}</button></td><td class="b-num">${r.side === 'debit' ? coaMoney(r.amount_paise) : ''}</td><td class="b-num">${r.side === 'credit' ? coaMoney(r.amount_paise) : ''}</td><td class="b-num">${coaMoney(Math.abs(r.running_balance_paise))} ${r.running_balance_paise > 0 ? 'Dr' : r.running_balance_paise < 0 ? 'Cr' : ''}</td></tr>`).join('') || '<tr><td colspan="5">No entries in this date range.</td></tr>'}</tbody></table></div></section>` : '';
-  const entries = c.entries.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Entries typed in the chat</div><div class="panel-sub">Newest first. A wrong entry is reversed, never deleted.</div></div></div><div class="panel-body w-list">${c.entries.slice(0, 30).map(e => `<article class="w-card"><div class="w-head"><strong>${esc(e.narration)}</strong> ${e.reversed ? pill('Reversed', 'critical') : ''} <small class="muted">${esc(e.date)} · ticket #${Number(e.ticket_id)}</small></div><table class="cx-journal"><tbody>${e.lines.map(l => `<tr><td class="cx-j-side">${esc(l.side)}</td><td>${esc(l.account)}</td><td class="cx-j-amt">${coaMoney(l.amount_paise)}</td></tr>`).join('')}</tbody></table></article>`).join('')}</div></section>` : '';
+  const entries = coaEntriesHtml(c.entries);
   const ideas = c.ideas.length ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Could be better</div><div class="panel-sub">Found by checking the books. Suggestions only; nothing changes by itself.</div></div></div><div class="panel-body"><ul class="cx-notes">${c.ideas.map(i => `<li>${esc(i.text)}</li>`).join('')}</ul></div></section>` : '';
   const naturePills = [['all', 'All'], ['asset', 'Assets'], ['liability', 'Liabilities'], ['equity', 'Equity'], ['income', 'Income'], ['expense', 'Expense']]
     .map(([k, l]) => `<button type="button" class="sense-filter-pill${(state.coaNature || 'all') === k ? ' active' : ''}" data-action="coa-nature" data-nature="${k}" aria-pressed="${(state.coaNature || 'all') === k}">${esc(l)}</button>`).join('');
@@ -175,6 +175,18 @@ document.addEventListener('submit', async e => {
   } catch (err) { notify(err.message, true); }
 });
 
+/* Entries typed in the chat, newest first. A wrong one is reversed through an approval, never deleted. */
+function coaEntriesHtml(entries) {
+  if (!entries.length) return '';
+  const canReverse = hasFinance();
+  const card = e => {
+    const action = e.reversed ? pill('Reversed', 'critical')
+      : canReverse ? `<button type="button" class="btn btn-secondary btn-sm" data-action="coa-reverse-entry" data-id="${Number(e.id)}" data-ref="${esc(e.narration)}">Reverse</button>` : '';
+    return `<article class="w-card"><div class="w-head"><strong>${esc(e.narration)}</strong> ${action} <small class="muted">${esc(e.date)} · ticket #${Number(e.ticket_id)}</small></div><table class="cx-journal"><tbody>${(e.lines || []).map(l => `<tr><td class="cx-j-side">${esc(l.side)}</td><td>${esc(l.account)}</td><td class="cx-j-amt">${coaMoney(l.amount_paise)}</td></tr>`).join('')}</tbody></table></article>`;
+  };
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Entries typed in the chat</div><div class="panel-sub">Newest first. A wrong entry is reversed, never deleted.</div></div></div><div class="panel-body w-list">${entries.slice(0, 30).map(card).join('')}</div></section>`;
+}
+
 document.addEventListener('click', async e => {
   if (e.target.closest('[data-view="chart"]')) { state.coa = null; state.coaLedger = null; state.coaError = null; return; }   // fresh figures each visit
   const b = e.target.closest('[data-action^="coa-"]:not([data-action="coa-new-entry"])');
@@ -193,6 +205,8 @@ document.addEventListener('click', async e => {
         data: {entity_id: state.coaEntity, standard: b.dataset.key}, evidence: 'Install the chart of accounts standard ' + b.dataset.key})});
       notify(`Ticket #${r.ticket_id} opened. Approve it to install the chart.`);
       state.coa = null; render();
+      // The Admin who proposed it can approve it right here instead of opening the change requests list.
+      if (typeof senseOfferImmediateReview === 'function') senseOfferImmediateReview(r.ticket_id, 'Chart of accounts ready for approval');
       return;
     }
     if (a === 'coa-ledger') {
@@ -202,5 +216,14 @@ document.addEventListener('click', async e => {
       state.coaLedger = r; render(); $('coaLedger')?.scrollIntoView({block: 'start'}); return;
     }
     if (a === 'coa-ledger-close') { state.coaLedger = null; render(); return; }
+    if (a === 'coa-reverse-entry') {
+      const reason = await askText(`Why reverse "${b.dataset.ref || 'this entry'}"? A reversing entry is drafted for approval; the entry and its reversal stay in the ledger history.`, '', 'Draft reversal');
+      if (!reason || !String(reason).trim()) return;
+      b.disabled = true;
+      const r = await api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_reverse_text_entry',
+        data: {entry_id: Number(b.dataset.id), reason: String(reason).trim()}, evidence: 'Reverse an entry from the chart of accounts page'})});
+      notify(`Ticket #${r.ticket_id} opened. Approve it to reverse the entry.`);
+      return;
+    }
   } catch (err) { b.disabled = false; notify(err.message, true); }
 }, true);

@@ -43,9 +43,8 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
                   'detail': f'{pending} waiting.' if pending else 'None waiting.', 'view': 'tickets'})
 
     banks = list(db.scalars(select(RegisteredBank).where(RegisteredBank.entity_id == entity_id)))
-    matched = set(db.scalars(select(FinanceBankReconciliation.statement_line_id)))
-    matched -= set(db.scalars(select(FinanceBankReconciliation.statement_line_id).join(
-        FinanceBankUnreconcile, FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id)))
+    from .bank_matching import matched_line_ids
+    matched = matched_line_ids(db)
     unmatched = 0
     for bank in banks:
         for line in db.scalars(select(FinanceBankStatementLine).where(FinanceBankStatementLine.bank_id == bank.id,
@@ -76,10 +75,34 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
     items.append({'key': 'overdue_bills', 'label': 'Supplier bills past their due date', 'status': 'attention' if late_bills else 'ok',
                   'detail': f'{late_bills} overdue, {_rs(bills_total)} to pay.' if late_bills else 'None overdue.', 'view': 'books'})
 
-    due_templates = db.scalar(select(func.count()).select_from(FinanceRecurringEntry).where(
-        FinanceRecurringEntry.entity_id == entity_id, FinanceRecurringEntry.active.is_(True), FinanceRecurringEntry.next_run_date <= end)) or 0
+    from .books_routes import due_period
+    from .books_extras import recurring_entry_stopped
+    templates = db.scalars(select(FinanceRecurringEntry).where(FinanceRecurringEntry.entity_id == entity_id,
+                                                              FinanceRecurringEntry.active.is_(True),
+                                                              ~recurring_entry_stopped())).all()
+    due_templates = sum(1 for t in templates if due_period(db, t) <= end)   # a period already drafted is not due again
     items.append({'key': 'recurring_due', 'label': 'Recurring entries due this month', 'status': 'attention' if due_templates else 'ok',
                   'detail': f'{due_templates} template(s) due; each makes a draft for approval.' if due_templates else 'None due.', 'view': 'books'})
+
+    # Projects and Cash (BOOKS_PROJECTS_GAPS): spending with no project, and loose cash left on a project.
+    from .db import Project
+    from .project_cash import loose_cash, project_cash, spending_without_project
+
+    untagged = spending_without_project(db, entity_id, date_to=end)
+    items.append({'key': 'spending_without_project', 'label': 'Bank and cash spending with no project',
+                  'status': 'attention' if untagged['count'] else 'ok',
+                  'detail': (f"{untagged['count']} payment line(s), {_rs(untagged['total_paise'])}. Office costs can stay without a "
+                             'project; check the rest.') if untagged['count'] else 'Every bank and cash expense names a project.',
+                  'view': 'ledger'})
+    loose = []
+    for project in db.scalars(select(Project).where(Project.company_id == entity_id, Project.deleted_at.is_(None))
+                              .order_by(Project.name)):
+        lines = loose_cash(project_cash(db, project))
+        if lines:
+            loose.append(f"{project.name}: {'; '.join(lines)}")
+    items.append({'key': 'project_loose_cash', 'label': 'Loose cash on projects', 'status': 'attention' if loose else 'ok',
+                  'detail': ' | '.join(loose[:5]) + (f' | and {len(loose) - 5} more' if len(loose) > 5 else '') if loose
+                  else 'No unsettled advances or unpaid staff claims on any project.', 'view': 'projects'})
 
     tb = trial_balance(db, entity_id)
     balanced = tb['total_debit_paise'] == tb['total_credit_paise']

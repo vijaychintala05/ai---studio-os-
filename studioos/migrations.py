@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 85
+LATEST_VERSION = 94
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -67,6 +67,10 @@ ZOHO_BOOKKEEPING_COLUMNS = {
         'account_type': "VARCHAR(32) NOT NULL DEFAULT ''",
         'description': "VARCHAR(300) NOT NULL DEFAULT ''",
         'is_active': 'BOOLEAN NOT NULL DEFAULT TRUE',
+        'name': 'VARCHAR(180)',
+        'display_code': 'VARCHAR(30)',
+        'system_key': "VARCHAR(60) NOT NULL DEFAULT ''",
+        'gl_kind': 'VARCHAR(24)',
     },
     'finance_direct_bills': {
         'taxable_paise': 'BIGINT',
@@ -177,6 +181,7 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
     needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     needed_columns.setdefault('finance_po_lines', set()).add('boq_item_id')
+    needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
     # Version marker advances independently from any direct CREATE TABLE.
@@ -548,6 +553,70 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 85, 'Purchase order lines can name the BOQ item they buy for', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=85)"))
+        # v86: email notices and calendar links: notification_email_choices, notification_emails and calendar_feeds are new
+        # tables made by create_all. Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 86, 'Email notices and private calendar links', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=86)"))
+        # v87: Books extras: switching off bank rules and recurring templates, client and supplier refunds, applying a
+        # client credit note to an invoice later, and undoing a supplier credit applied to a bill. Six new tables made
+        # by create_all (finance_bank_rule_stops, finance_recurring_entry_stops, sales_client_refunds,
+        # finance_supplier_refunds, sales_credit_note_allocations, finance_allocation_undos). Additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 87, 'Books: stop rules and templates, refunds, apply credit notes, undo applied supplier credits', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=87)"))
+        # v88: decimal quantities on quotes and invoices (quantity_milli, thousandths), CGST/SGST split on credit notes
+        # (sgst_account_id), and two new tables made by create_all: sales_invoice_write_offs (bad debts) and
+        # finance_account_budget_clears (removing a monthly budget). Additive only: nullable columns, no data touched.
+        add_column('sales_quote_lines', 'quantity_milli', 'BIGINT CONSTRAINT ck_quote_line_qty_milli CHECK (quantity_milli > 0)')
+        add_column('sales_invoice_lines', 'quantity_milli', 'BIGINT CONSTRAINT ck_inv_line_qty_milli CHECK (quantity_milli > 0)')
+        add_column('sales_credit_notes', 'sgst_account_id', 'INTEGER REFERENCES gl_accounts(id)')
+        add_column('finance_vendor_credits', 'sgst_account_id', 'INTEGER REFERENCES gl_accounts(id)')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 88, 'Books: decimal quantities, CGST and SGST on credit notes, bad debt write-offs, removing a budget', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=88)"))
+        # v89: People tab phase 1. people_profiles, people_jobs and people_leave_policies are new tables made by create_all.
+        # A holiday may be for one state or a half day, and a pay change may say why. Additive: nullable columns, no data
+        # touched.
+        add_column('work_holidays', 'state', 'VARCHAR(2)')
+        add_column('work_holidays', 'half_day', 'BOOLEAN DEFAULT false')
+        add_column('staff_salaries', 'reason', 'TEXT')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 89, 'People tab: person details, dated jobs, state holidays, half days and leave policy', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=89)"))
+        # v90: a bank rule may suggest the project a matching bank line belongs to. Additive: one nullable column, no data touched.
+        add_column('finance_bank_rules', 'suggested_project_id', 'INTEGER REFERENCES projects(id)')
+        conn.execute(text('CREATE INDEX IF NOT EXISTS ix_finance_bank_rules_suggested_project_id ON finance_bank_rules(suggested_project_id)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 90, 'Bank rules can suggest a project', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=90)"))
+        # v91: People tab phase 2, leave. people_leave_adjustments is a new table made by create_all. A leave request names
+        # the policy's leave type, and a leave policy may set the most paid leave days in a month. Additive: nullable
+        # columns, no data touched.
+        add_column('leave_requests', 'leave_type', 'VARCHAR(40)')
+        add_column('people_leave_policies', 'monthly_limit', 'INTEGER')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 91, 'People tab: leave types on requests, monthly leave limit, leave balance adjustments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=91)"))
+        # v92: People tab phase 3. people_attendance_corrections is a new table made by create_all. A one-day leave may
+        # be for half the day, and the leave policy may say after how many days comp-off lapses. Additive: nullable
+        # columns, no data touched.
+        add_column('leave_requests', 'half_day', 'VARCHAR(10)')
+        add_column('people_leave_policies', 'comp_off_expiry_days', 'INTEGER')
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 92, 'People tab: half-day leave, comp-off expiry, attendance corrections', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=92)"))
+        # v93: chart of accounts. Four nullable or defaulted profile columns; the three new tables (code settings, default
+        # accounts, moved entries) come from create_all above. Additive only: no row is changed or removed.
+        for column, spec in ZOHO_BOOKKEEPING_COLUMNS['gl_account_profiles'].items():
+            add_column('gl_account_profiles', column, spec)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 93, 'Chart of accounts: names and codes, system accounts, default accounts, moved entries', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=93)"))
+        # v94: bank matching version 2. Three new tables (matches, parts, undos) come from create_all above; additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 94, 'Bank matching v2: several lines to several entries, with adjustments', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=94)"))
     if engine.dialect.name == 'sqlite':
         _sqlite_make_tasks_project_nullable(engine)
 

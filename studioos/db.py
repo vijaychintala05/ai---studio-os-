@@ -1420,6 +1420,32 @@ class NotificationPush(Base):
     pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     reached: Mapped[bool] = mapped_column(Boolean, default=False)
 
+class NotificationEmailChoice(Base):
+    """One person's choice of which notices also come by email: off, important (Needs-action and Urgent) or all.
+    No row means the default (important)."""
+    __tablename__ = 'notification_email_choices'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(20), default='important')
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class NotificationEmail(Base):
+    """Append-only: what happened when a notice was looked at for email (sent, not wanted, or could not be sent),
+    so a notice is never emailed twice. Holds no address and no message text."""
+    __tablename__ = 'notification_emails'
+    event_id: Mapped[int] = mapped_column(ForeignKey('notification_events.id'), primary_key=True)
+    handled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    outcome: Mapped[str] = mapped_column(String(40), default='')
+
+class CalendarFeed(Base):
+    """One person's private calendar link. Only a fingerprint (SHA-256) of the secret part of the link is kept,
+    so the link cannot be read back from the database; making a new link replaces the old one."""
+    __tablename__ = 'calendar_feeds'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
 class FinanceReversal(Base):
     """Append-only link between original and balanced corrective GL journals."""
     __tablename__ = 'finance_reversals'
@@ -1557,6 +1583,7 @@ class FinanceBankRule(Base):
     direction: Mapped[str] = mapped_column(String(10), CheckConstraint("direction IN ('outflow','inflow','any')", name='ck_bank_rule_direction'))
     suggested_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     suggested_party_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True)
+    suggested_project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True, index=True)
     note: Mapped[str] = mapped_column(String(300), default='')
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
@@ -1630,6 +1657,9 @@ class SalesQuoteLine(Base):
     description: Mapped[str] = mapped_column(String(250))
     sac_hsn: Mapped[str] = mapped_column(String(20), default='')
     quantity: Mapped[int] = mapped_column(Integer, CheckConstraint('quantity > 0', name='ck_quote_line_qty'))
+    # v88: the quantity in thousandths, so 2.5 sqft is 2500. Empty on lines made before v88, which are whole numbers;
+    # quantity above stays filled (the whole part, at least 1) so older readers still see a number.
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_quote_line_qty_milli'), nullable=True)
     rate_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('rate_paise > 0', name='ck_quote_line_rate'))
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=1800)
     line_total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('line_total_paise > 0', name='ck_quote_line_tot'))
@@ -1682,6 +1712,8 @@ class SalesInvoiceLine(Base):
     description: Mapped[str] = mapped_column(String(250))
     sac_hsn: Mapped[str] = mapped_column(String(20), default='')
     quantity: Mapped[int] = mapped_column(Integer, CheckConstraint('quantity > 0', name='ck_inv_line_qty'))
+    # v88: the quantity in thousandths (2.5 sqft is 2500). Empty on lines made before v88, which are whole numbers.
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_inv_line_qty_milli'), nullable=True)
     rate_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('rate_paise > 0', name='ck_inv_line_rate'))
     taxable_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('taxable_paise > 0', name='ck_inv_line_taxable'))
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=1800)
@@ -1753,6 +1785,8 @@ class FinanceVendorCredit(Base):
     ap_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     expense_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     tax_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
+    # v88: when set, the tax is split in half: CGST to tax_account_id and SGST (the other half) to this account.
+    sgst_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
     taxable_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('taxable_paise > 0', name='ck_vc_taxable'))
     tax_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('total_paise > 0', name='ck_vc_total'))
@@ -1776,6 +1810,8 @@ class SalesCreditNote(Base):
     ar_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     income_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
     tax_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
+    # v88: when set, the tax is split in half: CGST to tax_account_id and SGST (the other half) to this account.
+    sgst_account_id: Mapped[int | None] = mapped_column(ForeignKey('gl_accounts.id'), nullable=True)
     taxable_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('taxable_paise > 0', name='ck_scn_taxable'))
     tax_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('total_paise > 0', name='ck_scn_total'))
@@ -1827,6 +1863,207 @@ class FinanceAccountBudget(Base):
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+
+# v87: five Books features that need their own rows. Every one is written only by an approved ticket, and nothing
+# is edited or deleted: switching something off or undoing it is a new row.
+class FinanceBankRuleStop(Base):
+    """v87: An approved bank matching rule that was switched off. Append-only: the rule row stays as it was."""
+    __tablename__ = 'finance_bank_rule_stops'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_rules.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceRecurringEntryStop(Base):
+    """v87: A recurring template that was stopped. Drafts it already made stay as they are; it makes no more."""
+    __tablename__ = 'finance_recurring_entry_stops'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recurring_entry_id: Mapped[int] = mapped_column(ForeignKey('finance_recurring_entries.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SalesClientRefund(Base):
+    """v87: Money paid back to a client out of an unused retainer or a credit note not tied to an invoice."""
+    __tablename__ = 'sales_client_refunds'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey('parties.id'), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True)
+    source_kind: Mapped[str] = mapped_column(String(20), CheckConstraint("source_kind IN ('advance','credit_note')", name='ck_client_refund_source'))
+    source_id: Mapped[int] = mapped_column(Integer, index=True)
+    paid_from_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    amount_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('amount_paise > 0', name='ck_client_refund_amt'))
+    refund_date: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str] = mapped_column(String(120))
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceSupplierRefund(Base):
+    """v87: Money a supplier paid back out of an unused advance or a supplier credit not tied to a bill."""
+    __tablename__ = 'finance_supplier_refunds'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey('parties.id'), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True)
+    source_kind: Mapped[str] = mapped_column(String(20), CheckConstraint("source_kind IN ('advance','cash_advance','vendor_credit')", name='ck_supplier_refund_source'))
+    source_id: Mapped[int] = mapped_column(Integer, index=True)
+    received_into_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    amount_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('amount_paise > 0', name='ck_supplier_refund_amt'))
+    refund_date: Mapped[str] = mapped_column(String(10))
+    reference: Mapped[str] = mapped_column(String(120))
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class SalesCreditNoteAllocation(Base):
+    """v87: Part of a client credit note not tied to an invoice, applied to one of that client's invoices later.
+    Like a supplier credit applied to a bill, it posts no journal: the credit note already lowered the receivable,
+    and applying it only moves that credit onto one invoice. It is undone by a FinanceAllocationUndo row."""
+    __tablename__ = 'sales_credit_note_allocations'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    credit_note_id: Mapped[int] = mapped_column(ForeignKey('sales_credit_notes.id'), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey('sales_invoices.id'), index=True)
+    amount_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('amount_paise > 0', name='ck_cn_alloc_amt'))
+    allocation_date: Mapped[str] = mapped_column(String(10))
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAllocationUndo(Base):
+    """v87: Undoes a credit applied without a journal: a supplier credit applied to a bill (allocation_kind
+    'direct_bill') or a client credit note applied to an invoice ('credit_note'). Append-only."""
+    __tablename__ = 'finance_allocation_undos'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    allocation_kind: Mapped[str] = mapped_column(String(20), CheckConstraint("allocation_kind IN ('direct_bill','credit_note')", name='ck_alloc_undo_kind'))
+    allocation_id: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('allocation_kind', 'allocation_id', name='ux_alloc_undo'),)
+
+
+# v88: writing off a bad debt and removing a monthly budget. Both are written only by an approved ticket and are
+# never edited or deleted: a write-off is undone by a reversing journal, and a removed budget can be set again.
+class SalesInvoiceWriteOff(Base):
+    """v88: Part or all of what a client still owes on an invoice, written off as a bad debt
+    (Dr bad debt expense, Cr Accounts Receivable)."""
+    __tablename__ = 'sales_invoice_write_offs'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey('sales_invoices.id'), index=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey('parties.id'), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey('projects.id'), nullable=True)
+    expense_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    amount_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('amount_paise > 0', name='ck_write_off_amt'))
+    write_off_date: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(String(300))
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceAccountBudgetClear(Base):
+    """v88: A monthly account budget that was removed. Append-only: the budget rows stay as they were; the latest
+    event for the company, account and month (a budget or a removal) decides what Budget vs actual shows."""
+    __tablename__ = 'finance_account_budget_clears'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), index=True)
+    year_month: Mapped[str] = mapped_column(String(7), index=True)
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class FinanceChartSettings(Base):
+    """v91: how account codes are made for a company. Append-only: the newest row is the current rule."""
+    __tablename__ = 'finance_chart_settings'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    auto_codes: Mapped[bool] = mapped_column(Boolean, default=True)
+    require_code: Mapped[bool] = mapped_column(Boolean, default=False)
+    code_series: Mapped[dict] = mapped_column(JSON_TYPE, default=dict)   # account type -> {prefix, start, width}
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class FinanceAccountWatch(Base):
+    """v91: an account a person keeps an eye on from Home. A personal preference, not a business record, so a person may
+    add and remove their own rows without a ticket (at most 10 each)."""
+    __tablename__ = 'finance_account_watches'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'))
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (UniqueConstraint('user_id', 'account_id', name='ux_account_watch_user_account'),)
+
+class FinanceDefaultAccount(Base):
+    """v91: the account a company uses for a purpose (see chart_rules.ACCOUNT_PURPOSES). Append-only; the newest row
+    for (company, purpose) wins and only applies to postings made after it was approved."""
+    __tablename__ = 'finance_default_accounts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    purpose: Mapped[str] = mapped_column(String(60), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class FinanceEntryMove(Base):
+    """v91: one posted line that was moved to another account by a correcting journal. Append-only and unique on the
+    original line, so a line can be moved only once; the history of both journals stays untouched."""
+    __tablename__ = 'finance_entry_moves'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity_id: Mapped[int] = mapped_column(ForeignKey('accounting_entities.id'), index=True)
+    original_line_id: Mapped[int] = mapped_column(ForeignKey('gl_lines.id'), unique=True)
+    from_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), index=True)
+    to_account_id: Mapped[int] = mapped_column(ForeignKey('gl_accounts.id'), index=True)
+    correcting_journal_id: Mapped[int] = mapped_column(ForeignKey('gl_journals.id'), index=True)
+    reason: Mapped[str] = mapped_column(String(300), default='')
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+class FinanceBankMatch(Base):
+    """v92: one approved match of several bank statement lines to several books entries (and up to five adjustments).
+    Append-only; the old one-to-one table keeps its history. A match stands until a FinanceBankUnmatch row names it."""
+    __tablename__ = 'finance_bank_matches'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(ForeignKey('registered_banks.id'), index=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    adjustment_journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True)
+    note: Mapped[str] = mapped_column(String(300), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class FinanceBankMatchPart(Base):
+    """v92: one statement line or one journal inside a match, with the amount it contributes (signed, bank side)."""
+    __tablename__ = 'finance_bank_match_parts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_matches.id'), index=True)
+    statement_line_id: Mapped[int | None] = mapped_column(ForeignKey('finance_bank_statement_lines.id'), nullable=True, index=True)
+    journal_id: Mapped[int | None] = mapped_column(ForeignKey('gl_journals.id'), nullable=True, index=True)
+    amount_paise: Mapped[int] = mapped_column(BigInteger)
+
+
+class FinanceBankUnmatch(Base):
+    """v92: undo of one match, with the reason. Append-only; one per match."""
+    __tablename__ = 'finance_bank_unmatches'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey('finance_bank_matches.id'), unique=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 # v0.9.14: chart of accounts in groups, approved posting recipes and text entries.
 # Engine tables, created once: a new account, group or recipe is an approved ROW.
 class GLAccountProfile(Base):
@@ -1845,6 +2082,12 @@ class GLAccountProfile(Base):
     aliases: Mapped[list] = mapped_column(JSON_TYPE, default=list)
     party_id: Mapped[int | None] = mapped_column(ForeignKey('parties.id'), nullable=True)
     standard_key: Mapped[str] = mapped_column(String(60), default='')
+    # v91: a name and display code that replace the account's own for people (the account row is never edited),
+    # the purpose that makes it a system account, and the kind new postings use if its type was set by ticket.
+    name: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    display_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    system_key: Mapped[str] = mapped_column(String(60), default='')
+    gl_kind: Mapped[str | None] = mapped_column(String(24), nullable=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -1919,7 +2162,7 @@ def _protect_posted_journals(session, _context, _instances):
             obj in session.deleted or session.is_modified(obj, include_collections=False)
         ):
             raise PermissionError('Work history is immutable')
-        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount)):
+        if isinstance(obj,(GLJournal,GLLine,FinanceReversal,UniversalWorkflowNotice,FinanceAdvancePolicy,FinanceInventoryPolicy,FinanceBankStatementLine,FinanceBankReconciliation,GLAccountProfile,FinanceStandardInstall,GLPostingRecipe,FinancePettyCashAccount,FinanceChartSettings,FinanceDefaultAccount,FinanceEntryMove,FinanceBankMatch,FinanceBankMatchPart,FinanceBankUnmatch)):
             raise PermissionError('Posted journal history is immutable; use an approved reversing journal')
         if isinstance(obj, (FinanceExpense, FinanceExpenseCategory, FinanceStaffAccount, FinanceStaffReimbursement, FinanceProjectCompany, FinanceDirectBillLine, FinanceDirectBillAllocation)):
             raise PermissionError('Posted expense history is immutable; use an approved reversing journal')
@@ -1949,7 +2192,7 @@ _TRACKED = frozenset({
     'intake_imports', 'legal_holds', 'name_aliases', 'parties', 'party_tax_profiles', 'payment_reversals',
     'payments', 'period_area_locks', 'portal_activity', 'portal_activity_reads', 'project_baselines', 'project_budget_revisions', 'project_chat_messages', 'project_members', 'project_parties', 'project_portals',
     'project_stages', 'projects', 'record_types', 'registered_banks', 'schema_designs', 'schema_suggestions',
-    'site_reports', 'snag_photos', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
+    'site_reports', 'snag_photos', 'staff_salaries', 'task_comments', 'task_estimates', 'task_links', 'task_structure', 'task_templates', 'tasks', 'tax_rules',
     'ticket_record_events', 'ticket_record_links', 'time_entries', 'time_entry_log', 'universal_calculations',
     'universal_document_definition_revisions', 'universal_document_issues', 'universal_document_templates',
     'universal_edges', 'universal_metadata_versions', 'universal_pack_installs', 'universal_record_revisions',
@@ -1957,6 +2200,7 @@ _TRACKED = frozenset({
     'universal_view_definitions', 'universal_workflow_notices', 'universal_workflows', 'view_spec_versions',
     'view_specs', 'work_budgets', 'work_deletions', 'work_holidays', 'work_leave', 'work_templates',
     'work_transition_log', 'work_workflows',
+    'people_profiles', 'people_jobs', 'people_leave_policies', 'people_leave_adjustments', 'people_attendance_corrections',
     'finance_direct_bills',
     'finance_direct_bill_lines',
     'finance_direct_bill_payments',
@@ -1978,6 +2222,10 @@ _TRACKED = frozenset({
     'finance_tax_settings',
     'finance_recurring_entries',
     'finance_account_budgets',
+    'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_client_refunds', 'finance_supplier_refunds',
+    'sales_credit_note_allocations', 'finance_allocation_undos',
+    'sales_invoice_write_offs', 'finance_account_budget_clears',
+    'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches',
     'field_rules',
     'custom_field_values',
     'record_attachments',
@@ -2207,3 +2455,4 @@ from . import snag_photos as _snag_photos  # noqa: E402,F401  (snag photos, sche
 from . import client_portal_models as _client_portal_models  # noqa: E402,F401  (client portal, schema v51)
 from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
 from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)
+from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89, v91 and v92)

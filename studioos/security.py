@@ -19,22 +19,25 @@ MIN_PASSWORD_LENGTH = 12
 MONEY_ITEM_TYPES = ('record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
                     'finance_setup','finance_po','finance_bill','finance_payment',
                     'finance_reverse_payment','finance_reverse_bill','finance_close_period',
+                    'finance_reverse_advance_allocation','finance_reverse_advance',
                     'finance_enable_advances','finance_advance','finance_allocate_advance',
                     'finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
-                    'finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',
+                    'finance_move_entries','finance_merge_accounts','finance_chart_settings','finance_default_account','finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',
                     'finance_open_petty_cash','finance_enable_cash','finance_project_company','finance_expense','finance_reverse_expense','finance_correct_expense',
                     'finance_reimburse_staff','finance_reverse_staff_payment',
                     'finance_migrate_expenses','finance_reverse_expense_migration',
                     'finance_pay_legacy_balance','finance_reverse_legacy_balance_payment',
                     'finance_petty_cash_topup','finance_reverse_petty_cash_topup','finance_expense_category','finance_expense_category_retire',
                     'finance_direct_bill','finance_reverse_direct_bill',
-                    'finance_direct_bill_payment','finance_reverse_direct_bill_payment','finance_allocate_direct_bill',
+                    'finance_direct_bill_payment','finance_reverse_direct_bill_payment','finance_allocate_direct_bill','finance_reverse_direct_bill_allocation',
                     'finance_transfer','finance_reverse_transfer','finance_manual_journal','finance_reverse_manual_journal',
-                    'finance_bank_rule','finance_unreconcile_bank','finance_attach_document',
+                    'finance_bank_rule','finance_unreconcile_bank','finance_bank_match','finance_bank_unmatch','finance_attach_document',
                     'sales_quote','sales_accept_quote','sales_invoice','sales_reverse_invoice',
-                    'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance',
+                    'sales_receipt','sales_reverse_receipt','sales_advance','sales_allocate_advance','sales_reverse_advance_allocation','sales_reverse_advance',
                     'finance_vendor_credit','finance_reverse_vendor_credit','sales_credit_note','sales_reverse_credit_note',
-                    'finance_tax_setting','finance_recurring_entry','finance_account_budget')
+                    'finance_tax_setting','finance_recurring_entry','finance_account_budget',
+                    'finance_stop_bank_rule','finance_stop_recurring_entry','sales_client_refund','sales_reverse_client_refund','finance_supplier_refund','finance_reverse_supplier_refund','sales_apply_credit_note','sales_reverse_credit_note_allocation',
+                    'sales_write_off','sales_reverse_write_off','finance_clear_account_budget')
 
 def admin_2fa_required() -> bool:
     """STUDIOOS_REQUIRE_ADMIN_2FA=true makes two-factor login mandatory for Admin."""
@@ -61,11 +64,15 @@ def admin_needs_2fa(user) -> bool:
 # While setup is pending, the Admin may only reach these paths.
 TWO_FACTOR_SETUP_PATHS = ('/api/auth/me','/api/auth/logout','/api/auth/change-password','/api/auth/2fa')
 
-def idle_minutes() -> int:
-    """Sign out after this many minutes without a request (default 30)."""
-    try:value=int(os.getenv('STUDIOOS_IDLE_MINUTES','30'))
-    except ValueError:value=30
-    return min(max(value,5),720)
+def idle_minutes(db=None) -> int:
+    """Sign out after this many minutes without a request (default 30). The All settings screen can change it
+    (given the request's own database session); otherwise the server file decides."""
+    from .settings_catalog import saved_for_env
+    value=saved_for_env('STUDIOOS_IDLE_MINUTES',db)
+    if value is None:
+        try:value=int(os.getenv('STUDIOOS_IDLE_MINUTES','30'))
+        except ValueError:value=30
+    return min(max(int(value),5),720)
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
@@ -172,11 +179,12 @@ def session_from_request(request: Request, db: Session) -> tuple[User,LoginSessi
     if not session or _naive(session.expires_at)<current:
         raise HTTPException(status_code=401,detail='Session expired. Sign in again.')
     last=_naive(session.last_seen_at or session.created_at)
-    if last is not None and current-last>timedelta(minutes=idle_minutes()):
+    idle=idle_minutes(db)
+    if last is not None and current-last>timedelta(minutes=idle):
         # Idle timeout: remove the session on the current connection (never open a nested SessionLocal).
         db.execute(delete(LoginSession).where(LoginSession.token_hash==token_hash))
         db.commit()
-        raise HTTPException(status_code=401,detail=f'Signed out after {idle_minutes()} minutes of inactivity. Sign in again.')
+        raise HTTPException(status_code=401,detail=f'Signed out after {idle} minutes of inactivity. Sign in again.')
     user=db.get(User,session.user_id)
     if not user or not user.active: raise HTTPException(status_code=401,detail='Account disabled')
     if admin_needs_2fa(user) and not request.url.path.startswith(TWO_FACTOR_SETUP_PATHS):

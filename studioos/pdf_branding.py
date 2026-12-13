@@ -211,8 +211,38 @@ def invoice_payment_history(db: Session, invoice_id: int) -> dict:
         rows.append({'kind': 'credit', 'id': n.id, 'date': n.note_date, 'reference': n.note_number,
                      'method': 'Credit note', 'amount_paise': int(n.total_paise), 'counts': True,
                      'reversed': n.journal_id in gone})
+    # A loose credit note applied to this invoice later (v87). It has no journal of its own; an undo row ends it.
+    from .books_extras import credit_allocation_undone
+    from .db import SalesCreditNoteAllocation
+    for c in db.scalars(select(SalesCreditNoteAllocation).where(SalesCreditNoteAllocation.invoice_id == inv.id)
+                        .order_by(SalesCreditNoteAllocation.id)).all():
+        note = db.get(SalesCreditNote, c.credit_note_id)
+        rows.append({'kind': 'credit_applied', 'id': c.id, 'date': c.allocation_date,
+                     'reference': note.note_number if note else f'Credit note #{c.credit_note_id}',
+                     'method': 'Credit note applied', 'amount_paise': int(c.amount_paise), 'counts': True,
+                     'reversed': credit_allocation_undone(db, 'credit_note', c.id)})
+    # v88: a bad debt written off. Undoing it is a reversing journal, so a reversed one stays on the list, marked.
+    from .db import SalesInvoiceWriteOff
+    offs = db.scalars(select(SalesInvoiceWriteOff).where(SalesInvoiceWriteOff.invoice_id == inv.id,
+                                                       SalesInvoiceWriteOff.journal_id.is_not(None))
+                      .order_by(SalesInvoiceWriteOff.id)).all()
+    off_gone = _reversed_journals(db, [w.journal_id for w in offs])
+    for w in offs:
+        rows.append({'kind': 'write_off', 'id': w.id, 'date': w.write_off_date, 'reference': w.reason,
+                     'method': 'Bad debt written off', 'account': accounts.get(w.expense_account_id, ''),
+                     'amount_paise': int(w.amount_paise), 'counts': True, 'reversed': w.journal_id in off_gone})
     rows.sort(key=lambda r: (r['date'] or '', r['kind'] != 'payment', r['id']))
     return _summary(rows, int(inv.total_paise), invoice_outstanding(db, inv.id))
+
+
+def _source_ref(db: Session, a) -> str:
+    """What a reader calls the advance or credit a bill allocation came from, never the internal kind name."""
+    if a.source_kind == 'vendor_credit':
+        note = db.get(FinanceVendorCredit, a.source_id)
+        if note is not None and note.note_number:
+            return note.note_number
+        return f'Supplier credit #{a.source_id}'
+    return f"{'Cash advance' if a.source_kind == 'cash_advance' else 'Advance'} #{a.source_id}"
 
 
 def bill_payment_history(db: Session, bill_id: int) -> dict:
@@ -229,6 +259,7 @@ def bill_payment_history(db: Session, bill_id: int) -> dict:
                                                           FinanceVendorCredit.journal_id.is_not(None))
                          .order_by(FinanceVendorCredit.id)).all()
     gone = _reversed_journals(db, [x.journal_id for x in (*pays, *allocs, *credits)])
+    from .books_extras import credit_allocation_undone
     accounts = {a.id: a.name for a in db.scalars(select(GLAccount).where(GLAccount.entity_id == bill.entity_id)).all()}
     rows: list[dict] = []
     for p in pays:
@@ -236,11 +267,12 @@ def bill_payment_history(db: Session, bill_id: int) -> dict:
                      'method': accounts.get(p.paid_through_id, 'Payment'), 'amount_paise': int(p.amount_paise),
                      'counts': True, 'reversed': p.journal_id in gone})
     for a in allocs:
-        # An allocation with no journal is still live (see direct_bill_outstanding).
+        # An allocation with no journal (a supplier credit) stays live until an undo row ends it (v87).
         label = {'vendor_credit': 'Supplier credit applied'}.get(a.source_kind, 'Advance applied')
-        rows.append({'kind': 'advance', 'id': a.id, 'date': a.allocation_date, 'reference': f'{a.source_kind} #{a.source_id}',
-                     'method': label, 'amount_paise': int(a.amount_paise), 'counts': True,
-                     'reversed': a.journal_id is not None and a.journal_id in gone})
+        undone = (a.journal_id in gone) if a.journal_id is not None else credit_allocation_undone(db, 'direct_bill', a.id)
+        rows.append({'kind': 'advance', 'id': a.id, 'date': a.allocation_date, 'reference': _source_ref(db, a),
+                     'method': label, 'amount_paise': int(a.amount_paise), 'counts': True, 'source_kind': a.source_kind,
+                     'reversed': undone})
     for c in credits:
         rows.append({'kind': 'credit', 'id': c.id, 'date': c.note_date, 'reference': c.note_number,
                      'method': 'Supplier credit note', 'amount_paise': int(c.total_paise), 'counts': True,

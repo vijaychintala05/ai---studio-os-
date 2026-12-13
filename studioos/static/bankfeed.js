@@ -1,4 +1,5 @@
 'use strict';
+const bfDay = typeof dayText === 'function' ? dayText : day => String(day ?? '');   // dates as people read them (app.js)
 /* StudioOS Bank feed (Money -> Bank feed): bring in a bank statement, match its lines to what is in the books,
    and keep matching rules. Built on the M2-5 endpoints in books_routes.py and universal_routes.py.
    Nothing here writes to the books: every action drafts a ticket for the Admin to approve.
@@ -8,7 +9,7 @@ Object.assign(state, {
   bf: {
     home: null, opts: null, docs: null, entityId: null, bankId: null,
     tab: 'feed', feed: null, statement: null, matched: null, book: null,
-    picked: {}, ruleFor: null, importOpen: false, csv: null, evidenceId: null, loading: false, gen: 0,
+    picked: {}, ruleFor: null, importOpen: false, csv: null, evidenceId: null, loading: false, gen: 0, brsAsOf: '',
   },
 });
 
@@ -74,7 +75,7 @@ async function bfLoadTab() {
     matched: `/api/finance-ledger/bank-reconciliations/${Number(bankId)}`,
     statement: `/api/finance-ledger/bank-statement-lines/${Number(bankId)}`,
     book: `/api/finance-ledger/bank-book/${Number(bankId)}`,
-    brs: `/api/books/banks/${Number(bankId)}/brs`,
+    brs: `/api/books/banks/${Number(bankId)}/brs` + (state.bf.brsAsOf ? `?as_of=${encodeURIComponent(state.bf.brsAsOf)}` : ''),
   }[tab];
   const result = await api(url);
   if (gen !== state.bf.gen) return;
@@ -161,25 +162,60 @@ function bfSuggestionHtml(line, s) {
     : `Differs by ${esc(bfRs(s.diff_paise))}. Only exact amounts can be matched; correct the entry first.`;
   return `<li><label class="bf-choice">` +
     `<input type="checkbox" data-bf="pick" data-line="${Number(line.id)}" data-journal="${Number(s.journal_id)}"${picked ? ' checked' : ''}${exact ? '' : ' disabled'}> ` +
-    `Book entry #${Number(s.journal_id)} · ${esc(s.posted_date || '')} · ${esc(s.memo || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
+    `Book entry #${Number(s.journal_id)} · ${esc(bfDay(s.posted_date) || '')} · ${esc(s.memo || '')} · ${bfAmountHtml(s.signed_amount_paise)} ` +
     `${pill(exact ? 'Exact' : 'Close', exact ? 'good' : 'warn')} <span class="muted">${why}</span></label></li>`;
 }
 
+function bfProjects() {
+  // Projects of this bank's company, so a rule never points at another company's project.
+  return (state.projects || []).filter(p => Number(p.company_id) === Number(state.bf.entityId));
+}
+
+function bfRuleProjectText(rule) {
+  if (!rule || !rule.suggested_project_id) return '';
+  return ` on project ${esc(rule.suggested_project_name)}` + (rule.suggested_project_stage ? ` (${esc(rule.suggested_project_stage)})` : '');
+}
+
 function bfRuleFormHtml(line) {
-  const accounts = bfAccounts().map(a => `<option value="${Number(a.id)}">${esc(a.code + ' ' + a.name)}</option>`).join('');
+  const accounts = bfAccounts().map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const direction = line.signed_amount_paise > 0 ? 'inflow' : 'outflow';
+  const projects = '<option value="">No project (office cost)</option>' + bfProjects()
+    .map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('');
   return `<form class="g-form section-gap" data-bf="rule-form" data-line="${Number(line.id)}">` +
     `<label class="g-field"><span>When the reference contains</span><input name="match_text" class="form-input" minlength="2" maxlength="120" required value="${esc(line.statement_reference)}"></label>` +
     `<label class="g-field"><span>For</span><select name="direction" class="form-input">` +
     `<option value="any">Money in or out</option><option value="inflow"${direction === 'inflow' ? ' selected' : ''}>Money in</option><option value="outflow"${direction === 'outflow' ? ' selected' : ''}>Money out</option></select></label>` +
     `<label class="g-field"><span>Suggest this account</span><select name="suggested_account_id" class="form-input" required>${accounts}</select></label>` +
+    `<label class="g-field"><span>Suggest this project (optional)</span><select name="suggested_project_id" class="form-input">${projects}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="300"></label>` +
     `<p class="muted">A rule only suggests. It never adds or matches anything by itself.</p>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary btn-sm">Draft rule for approval</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-bf="rule-cancel">Cancel</button></div></form>`;
 }
 
+/* The approved matching rules for this bank. Before, a rule could be drafted but never seen again unless a line
+   happened to hit it, so people drafted the same rule twice or forgot what a rule suggested. */
+function bfRulesHtml(f) {
+  const rules = (f && f.rules) || [];
+  if (!rules.length) return '';
+  const dir = {inflow: 'Money in', outflow: 'Money out', any: 'Money in or out'};
+  const rows = rules.map(r => {
+    const account = bfAccounts().find(a => a.id === r.suggested_account_id);
+    return `<tr><td>${esc(r.match_text)}</td><td>${esc(dir[r.direction] || r.direction)}</td>` +
+      `<td>${esc(account ? account.code + ' ' + account.name : 'Account #' + r.suggested_account_id)}</td>` +
+      `<td>${r.bank_id ? 'This bank' : 'Every bank of this company'}</td><td>${esc(r.note || '')}</td>` +
+      `<td><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-stop" data-id="${Number(r.id)}" data-text="${esc(r.match_text)}">Switch off</button></td></tr>`;
+  }).join('');
+  return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Matching rules (${rules.length})</div>` +
+    `<div class="panel-sub">When a statement line's reference contains these words, the suggested account is shown. Rules never add or match anything by themselves.</div></div></div>` +
+    `<div class="panel-body"><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference contains</th><th>For</th><th>Suggests</th><th>Applies to</th><th>Note</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table></div></div></section>`;
+}
+
 function bfFeedHtml() {
+  return bfFeedLinesHtml() + bfRulesHtml(state.bf.feed);
+}
+
+function bfFeedLinesHtml() {
   const f = state.bf.feed;
   if (!f) return '<div class="loading">Loading…</div>';
   const lines = f.uncategorised || [];
@@ -195,14 +231,15 @@ function bfFeedHtml() {
     const rule = line.rule_suggestion;
     const account = rule && bfAccounts().find(a => a.id === rule.suggested_account_id);
     return `<li class="panel section-gap"><div class="panel-body">` +
-      `<div class="bf-line-head"><div class="bf-line-meta"><span class="code-mono">${esc(line.booking_date)}</span><span class="bf-line-ref">${esc(line.statement_reference)}</span></div>${bfAmountHtml(line.signed_amount_paise)}</div>` +
-      (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}.</p>` : '') +
+      `<div class="bf-line-head"><div class="bf-line-meta"><span class="code-mono">${esc(bfDay(line.booking_date))}</span><span class="bf-line-ref">${esc(line.statement_reference)}</span></div>${bfAmountHtml(line.signed_amount_paise)}</div>` +
+      (rule ? `<p class="muted">Rule “${esc(rule.match_text)}” suggests ${esc(account ? account.code + ' ' + account.name : 'account #' + rule.suggested_account_id)}${bfRuleProjectText(rule)}.</p>` : '') +
       (suggestions.length
         ? `<ul class="bf-list">${suggestions.map(s => bfSuggestionHtml(line, s)).join('')}</ul>`
         : '<p class="muted">No book entry has this amount yet. Record the payment or receipt first, then match it here.</p>') +
       (state.bf.ruleFor === line.id ? bfRuleFormHtml(line)
         : `<div class="money-form-actions"><button type="button" class="btn btn-secondary btn-sm" data-bf="rule-open" data-line="${Number(line.id)}">Make a rule from this line</button>` +
-          (Number(line.signed_amount_paise) < 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>` : '') +
+          (Number(line.signed_amount_paise) < 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-expense" data-line="${Number(line.id)}">+ Record expense</button>`
+            : `<button type="button" class="btn btn-secondary btn-sm" data-bf="record-receipt" data-line="${Number(line.id)}">+ Record client payment</button>`) +
           `</div>`) +
       `</div></li>`;
   }).join('');
@@ -227,7 +264,7 @@ function bfStatementHtml() {
   const s = state.bf.statement;
   if (!s) return '<div class="loading">Loading…</div>';
   if (!s.lines.length) return '<p class="muted">No statement lines yet. Use “Import statement (CSV)”.</p>';
-  const rows = s.lines.map(l => `<tr><td>${esc(l.booking_date)}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
+  const rows = s.lines.map(l => `<tr><td>${esc(bfDay(l.booking_date))}</td><td>${esc(l.statement_reference)}</td><td class="num">${bfAmountHtml(l.signed_amount_paise)}</td>` +
     `<td>${l.matched_journal_id ? 'Book entry #' + Number(l.matched_journal_id) : pill('To match', 'warn')}</td></tr>`).join('');
   return `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Reference</th><th class="num">Amount</th><th>Match</th></tr></thead>` +
     `<tbody>${rows}</tbody></table></div>` + (s.has_more ? `<p class="muted">Showing the first ${s.lines.length} of ${Number(s.total)}.</p>` : '');
@@ -237,10 +274,10 @@ function bfBookHtml() {
   const b = state.bf.book;
   if (!b) return '<div class="loading">Loading…</div>';
   const net = Number(b.book_net_paise || 0);
-  const rows = b.movements.map(m => `<tr><td>Book entry #${Number(m.journal_id)}</td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
+  const rows = b.movements.map(m => `<tr><td>${esc(bfDay(m.date || ''))}</td><td>${esc(m.what || 'Book entry')} <span class="muted">#${Number(m.journal_id)}</span></td><td>${m.side === 'debit' ? 'In' : 'Out'}</td>` +
     `<td class="num">${esc(bfRs(m.amount_paise))}</td><td>${m.bank_reconciled ? pill('Matched', 'good') : pill('Not matched', 'warn')}</td></tr>`).join('');
   return `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Balance in the books</div><div class="sense-kpi-val">${net < 0 ? '−' : ''}${esc(bfRs(net))}</div></div></div>` +
-    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Entry</th><th>Direction</th><th class="num">Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th>Direction</th><th class="num">Amount</th><th>Statement</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : '<p class="muted">No book entries on this bank account yet.</p>');
 }
 
@@ -253,9 +290,21 @@ function bfBrsHtml() {
     ['Deposits not yet cleared', r.uncleared_deposits_paise], ['Payments not yet cleared', r.uncleared_payments_paise],
     ['Bank credits not in the books', r.unrecorded_bank_credits_paise], ['Bank debits not in the books', r.unrecorded_bank_debits_paise],
     ['Adjusted book balance', r.adjusted_book_balance_paise, true], ['Adjusted bank balance', r.adjusted_bank_balance_paise, true]];
-  return `<div class="money-summary-bar"><span>As of <strong>${esc(r.as_of || 'today')}</strong></span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
+  // The entries behind each total, so the person can see what makes the difference (as Zoho's reconciliation does).
+  const items = [['Deposits not yet cleared', r.uncleared_deposits, 'In the books, not yet on the statement'],
+    ['Payments not yet cleared', r.uncleared_payments, 'In the books, not yet on the statement'],
+    ['Bank credits not in the books', r.unrecorded_bank_credits, 'On the statement, not yet in the books'],
+    ['Bank debits not in the books', r.unrecorded_bank_debits, 'On the statement, not yet in the books']]
+    .filter(([, list]) => Array.isArray(list) && list.length)
+    .map(([label, list, sub]) => `<details class="section-gap"><summary>${esc(label)} (${list.length})</summary><p class="muted">${esc(sub)}</p>` +
+      `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Entry</th><th class="num">Amount</th></tr></thead><tbody>` +
+      list.map(x => `<tr><td>${esc(bfDay(x.date) || '')}</td><td>${x.journal_id ? `Book entry #${Number(x.journal_id)}` : esc(x.reference || `Statement line #${Number(x.statement_line_id)}`)}</td>` +
+        `<td class="num">${money(x.amount_paise)}</td></tr>`).join('') + '</tbody></table></div></details>').join('');
+  return `<div class="money-summary-bar"><label class="g-field"><span>As of</span><input type="date" id="bfBrsAsOf" class="form-input" value="${esc(state.bf.brsAsOf || '')}" aria-label="Reconcile as of this date"></label>` +
+    `<span class="muted">${r.as_of ? `Showing ${esc(r.as_of)}` : 'Showing today'}</span>${r.reconciled ? pill('Reconciled', 'good') : pill('Not reconciled', 'warn')}</div>` +
     `<div class="sense-kpi-grid">${kpi('Difference', r.difference_paise)}</div>` +
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Amount</th></tr></thead><tbody>${lines.map(([label, value, emph]) => `<tr${emph ? ' class="money-row-emphasis"' : ''}><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>`;
+    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Item</th><th class="num">Amount</th></tr></thead><tbody>${lines.map(([label, value, emph]) => `<tr${emph ? ' class="money-row-emphasis"' : ''}><td>${esc(label)}</td><td class="num">${money(value)}</td></tr>`).join('')}</tbody></table></div>` +
+    items;
 }
 
 function bfView() {
@@ -318,12 +367,24 @@ async function bfDraftRule(form) {
   const body = {entity_id: state.bf.entityId, bank_id: state.bf.bankId, match_text: String(data.get('match_text') || '').trim(),
     direction: String(data.get('direction') || 'any'), suggested_account_id: Number(data.get('suggested_account_id') || 0),
     note: String(data.get('note') || '').trim(), request_key: bfKey()};
+  const projectId = Number(data.get('suggested_project_id') || 0);
+  if (projectId) body.suggested_project_id = projectId;
   if (body.match_text.length < 2 || !body.suggested_account_id) { notify('Give the words to look for and the account to suggest.', true); return; }
   const r = await api('/api/books/bank-rules', {method: 'POST', body: JSON.stringify(body)});
   notify(`Rule drafted as change request #${r.ticket_id}. It starts suggesting once approved.`);
   state.bf.ruleFor = null;
   bfReview(r.ticket_id, 'Rule drafted');
   refresh();
+}
+
+// Zoho's "Mark as inactive" on a bank rule: once approved, the rule stops suggesting. It stays in the history.
+async function bfStopRule(id, text) {
+  const reason = await askText(`Switch off the rule for "${text || ''}"? Once approved it stops suggesting an account; lines it already helped with are not changed. Reason (optional):`, '', 'Draft switch off');
+  if (reason === null || reason === undefined) return;
+  const r = await api('/api/universal/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_stop_bank_rule',
+    data: {rule_id: Number(id), reason: String(reason).trim()}, evidence: 'Switch off a bank matching rule from the bank feed'})});
+  notify(`Switch-off drafted as change request #${r.ticket_id}. The rule keeps suggesting until it is approved.`);
+  bfReview(r.ticket_id, 'Rule switch-off drafted');
 }
 
 async function bfUnmatch(id) {
@@ -344,12 +405,29 @@ document.addEventListener('click', e => {
   if (action === 'record-expense') {
     const line = (state.bf.feed?.uncategorised || []).find(l => Number(l.id) === Number(t.dataset.line));
     if (line && typeof openMoneyEntry === 'function') {
-      openMoneyEntry(null, {
+      const projectId = Number(line.rule_suggestion?.suggested_project_id || 0) || null;
+      openMoneyEntry(projectId, {
+        ...(projectId ? {project_id: String(projectId)} : {}),
         date: line.booking_date || '',
         amount: (Math.abs(Number(line.signed_amount_paise || 0)) / 100).toFixed(2),
         reference: String(line.statement_reference || '').slice(0, 80),
         note: String(line.statement_reference || '').slice(0, 300),
         expense_account_id: line.rule_suggestion?.suggested_account_id ? String(line.rule_suggestion.suggested_account_id) : '',
+      });
+    }
+    return;
+  }
+  if (action === 'record-receipt') {
+    // Money in: record it as a client payment on Receipts, with this deposit's details and this bank filled in.
+    const line = (state.bf.feed?.uncategorised || []).find(l => Number(l.id) === Number(t.dataset.line));
+    const bank = bfBanks().find(b => Number(b.id) === Number(state.bf.bankId));
+    if (line && typeof salesStartReceiptFromBank === 'function') {
+      salesStartReceiptFromBank({
+        companyId: state.bf.entityId,
+        depositAccountId: bank?.gl_account_id ?? null,
+        date: line.booking_date || '',
+        amount: (Math.abs(Number(line.signed_amount_paise || 0)) / 100).toFixed(2),
+        reference: String(line.statement_reference || '').slice(0, 120),
       });
     }
     return;
@@ -366,7 +444,8 @@ document.addEventListener('click', e => {
   if (action === 'match') { bfSwitch(bfDraftMatches); return; }
   if (action === 'rule-open') { state.bf.ruleFor = Number(t.dataset.line); render(); return; }
   if (action === 'rule-cancel') { state.bf.ruleFor = null; render(); return; }
-  if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id)); }
+  if (action === 'unmatch') { bfSwitch(() => bfUnmatch(t.dataset.id)); return; }
+  if (action === 'rule-stop') { bfSwitch(() => bfStopRule(t.dataset.id, t.dataset.text)); }
 });
 
 document.addEventListener('change', e => {
@@ -379,6 +458,7 @@ document.addEventListener('change', e => {
     bfSwitch(bfLoadTab);
     return;
   }
+  if (t.id === 'bfBrsAsOf') { state.bf.brsAsOf = String(t.value || ''); state.bf.brs = null; bfSwitch(bfLoadTab); return; }
   if (t.id === 'bfEvidence') { state.bf.evidenceId = Number(t.value) || null; return; }
   if (t.id === 'bfBank') { state.bf.bankId = Number(t.value); bfReset(); bfSwitch(bfLoadTab); return; }
   if (t.dataset && t.dataset.bf === 'pick') {

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import rhythm
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .access import task_visible, visible_project_ids
@@ -149,7 +150,7 @@ def build(db, user, today):
     out['snags_urgent'] = lambda: metric('snags_urgent', 'Urgent snags', len(urgent), '; '.join(str(d.get('title', 'Snag')) for _, d in urgent[:2]), 'critical' if urgent else 'good', 'projects')
     mine = [(r, d) for r, d in snags if d.get('owner') == user.id]
     out['snags_mine'] = lambda: listing('snags_mine', 'Snags to fix', [{'label': str(d.get('title', 'Snag')), 'project_id': r.project_id, 'tone': 'critical' if str(d.get('severity', '')).casefold() in ('critical', 'high') else ''} for r, d in mine], 'No snags assigned to you.')
-    reports = [r for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))) if (allowed is None or r.project_id in allowed) and (r.report_date or (r.created_at.date().isoformat())) == today.isoformat()] if {'site_today','site_report_today'}.intersection(widgets) else []
+    reports = [r for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))) if (allowed is None or r.project_id in allowed) and (r.report_date or (_firm_date(r.created_at).isoformat())) == today.isoformat()] if {'site_today','site_report_today'}.intersection(widgets) else []
     out['site_today'] = lambda: metric('site_today', 'Site reports today', len(reports), '', 'good' if reports else '', 'site')
     if 'site_report_today' in widgets:
         from .time_rules import STUDIO_UTC_OFFSET_MINUTES

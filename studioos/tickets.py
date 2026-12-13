@@ -16,8 +16,10 @@ from .sales_quotes import SALES_QUOTE_FIELDS, SALES_QUOTE_TYPES
 from .sales_invoices import SALES_INVOICE_FIELDS, SALES_INVOICE_TYPES
 from .sales_receipts import SALES_RECEIPT_FIELDS, SALES_RECEIPT_TYPES
 from .credit_debit_notes import NOTE_FIELDS, NOTE_TYPES
+from .chart_of_accounts import CHART_TYPES, CHART_FIELDS
 from .tax_engine import TAX_SETTING_FIELDS, TAX_SETTING_TYPES
 from .recurring_budgets import RECURRING_BUDGET_FIELDS, RECURRING_BUDGET_TYPES
+from .books_extras import BOOKS_EXTRA_FIELDS, BOOKS_EXTRA_TYPES
 from .expense_entry import CORRECTION_FIELDS, EXPENSE_FIELDS, display_values as expense_display
 from .expense_categories import CATEGORY_FIELDS, CATEGORY_TYPE, RETIRE_FIELDS as CATEGORY_RETIRE_FIELDS, RETIRE_TYPE as CATEGORY_RETIRE_TYPE
 from .document_categories import DOC_CATEGORY_FIELDS, DOC_CATEGORY_TYPE
@@ -38,6 +40,7 @@ from . import task_controls
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .work_rules import WORK_TYPES,WORK_FIELDS   # v0.17: work rules travel on the same approval path
 from .time_rules import TIME_TYPES,TIME_FIELDS   # v0.18: time, calendar, rates and estimates on the same path
+from .people_rules import PEOPLE_TYPES,PEOPLE_FIELDS   # v0.88: People tab phase 1, a person's record and the work calendar
 from .period_rules import PERIOD_TYPES,PERIOD_FIELDS   # v0.20: area locks, legal holds, party registration type
 from .budget_rules import BUDGET_TYPES,BUDGET_FIELDS   # v0.21: budgets and breach acknowledgements
 from .taxdata import TAX_TYPES,TAX_FIELDS   # v0.22 foundation: dated tax rule storage (empty)
@@ -51,12 +54,11 @@ RETIRED_TRACKER_FINANCE_KINDS = frozenset({
 RETIRED_TRACKER_KINDS = frozenset({'record_cost', 'update_cost', 'record_payment', 'legacy_money_action'}) | RETIRED_TRACKER_FINANCE_KINDS
 
 UNIVERSAL_TYPES={'metadata_summary','metadata_import','intake_file_accept','metadata_type_change','metadata_type_change_undo','metadata_pack_upgrade','metadata_dashboard','metadata_layout','metadata_alias','metadata_type_options','metadata_edge_remove','metadata_report','metadata_pack_install','metadata_type_adopt','metadata_type','metadata_type_extend','metadata_relation','metadata_record','metadata_record_update','metadata_record_delete','metadata_edge','metadata_view','metadata_workflow','metadata_calculation','metadata_document','metadata_document_revision','metadata_document_issue','metadata_document_withdraw'}
-FINANCE_TYPES={'finance_account_alias','finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
-             'finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances',
+FINANCE_TYPES={'finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
+             *CHART_TYPES,
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
-             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES
-CHART_TYPES=('finance_account_alias','finance_install_chart','finance_open_account','finance_open_bank_account','finance_update_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')
-ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
+ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
@@ -128,6 +130,7 @@ ALLOWED_FIELDS={
  **NOTE_FIELDS,
  **TAX_SETTING_FIELDS,
  **RECURRING_BUDGET_FIELDS,
+ **BOOKS_EXTRA_FIELDS,
  'finance_expense':EXPENSE_FIELDS,
  'finance_reverse_expense':{'expense_id','reason'},
  'finance_correct_expense':CORRECTION_FIELDS,
@@ -138,6 +141,8 @@ ALLOWED_FIELDS={
  'finance_payment':{'bill_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key','receipt_ids',*PAYMENT_DATE_FIELDS},
  'finance_reverse_payment':{'payment_id','cash_payment_id','reason'},
  'finance_reverse_bill':{'bill_id','reason'},
+ 'finance_reverse_advance_allocation':{'allocation_id','cash_allocation_id','reason'},
+ 'finance_reverse_advance':{'advance_id','cash_advance_id','reason'},
  'finance_close_period':{'entity_id','year_month','reason'},
  'finance_enable_advances':{'entity_id','advance_code'},
  'finance_advance':{'entity_id','supplier_id','project_id','bank_id','paid_through_id','amount_paise','payment_reference','idempotency_key',*PAYMENT_DATE_FIELDS},
@@ -147,17 +152,11 @@ ALLOWED_FIELDS={
  'finance_inventory_bill':{'po_id','invoice_number','amount_paise',*BILL_DATE_FIELDS},
  'finance_material_issue':{'po_id','quantity','issue_reference','idempotency_key'},
  'finance_bank_statement_line':{'bank_id','booking_date','statement_reference','signed_amount_paise','evidence_document_id'},
- 'finance_reconcile_bank':{'statement_line_id','journal_id'},
- 'finance_install_chart':{'entity_id','standard'},
- 'finance_opening_balances':{'entity_id','as_of','balances'},
- 'finance_account_alias':{'entity_id','account_id','alias','why'},
- 'finance_open_account':{'entity_id','name','parent_id','account_type','code','description','is_group','aliases','why'},
- 'finance_open_bank_account':{'entity_id','name','code','masked_identifier','parent_id','description'},
- 'finance_update_account':{'entity_id','account_id','parent_id','account_type','description','is_active','why'},
- 'finance_text_entry':{'entity_id','recipe','slots','accounts','project_id','idempotency_key'},
- 'finance_reverse_text_entry':{'entry_id','reason'}}
+ 'finance_reconcile_bank':{'statement_line_id','journal_id'}}
+ALLOWED_FIELDS.update(CHART_FIELDS)   # chart item fields: owned by chart_of_accounts.py
 ALLOWED_FIELDS.update(WORK_FIELDS)
 ALLOWED_FIELDS.update(TIME_FIELDS)
+ALLOWED_FIELDS.update(PEOPLE_FIELDS)
 ALLOWED_FIELDS.update(PERIOD_FIELDS)
 ALLOWED_FIELDS.update(BUDGET_FIELDS)
 ALLOWED_FIELDS.update(TAX_FIELDS)
@@ -264,7 +263,7 @@ def visible_ticket_query(user):
         return query.where(ApprovalTicket.submitter_id == user.id)
     private = select(ApprovalTicketItem.id).where(
         ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-        ApprovalTicketItem.item_type == form_fields.PERSON_VALUES_TYPE,
+        ApprovalTicketItem.item_type.in_(form_fields.PRIVATE_TYPES),
     ).exists()
     return query.where(~private)
 
@@ -337,6 +336,9 @@ def can_review(db:Session,role:str,item_type:str,item=None,user_id=None):
                 non_status = set(data.keys()) - {'id', 'project', 'title', 'status', 'progress'}
                 if not non_status and data.get('status') in ('open', 'in_progress', 'blocked'):
                     return True
+    if item_type in ('people_leave_request','people_attendance_fix') and item is not None and user_id is not None:   # v0.91/v0.92: a manager decides someone else's leave or attendance fix
+        from .people_leave import may_approve
+        if may_approve(db,role,item,user_id):return True
     if role in policy(db).get(item_type,[]):return True
     if role=='manager' and item_type in LIMITED_MONEY_TYPES and item is not None:   # v0.25: owner-granted limit; off unless the owner sets one
         data=item.get('after') if isinstance(item,dict) else getattr(item,'after_data',None)
@@ -454,6 +456,19 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
         refresh(db,item)
     return ticket,item
 
+def _client_for_typed_name(db, item, name, phone=''):
+    """The contact for a client name typed on a project: the one with exactly that name, or a new client contact
+    that the same ticket creates (and can undo)."""
+    matches = matching_clients(db, name)
+    if matches:
+        return matches[0]
+    party = Party(kind='client', name=name.strip(), phone=phone or '')
+    db.add(party); db.flush()
+    db.add(TicketRecordLink(ticket_id=item.ticket_id, item_id=item.id, entity_type='party', entity_id=party.id))
+    db.add(TicketRecordEvent(ticket_id=item.ticket_id, item_id=item.id, entity_type='party', entity_id=party.id, operation='create'))
+    return party
+
+
 def _find_project(db,reference):
     if isinstance(reference,int):
         from .finance_helpers import resolve_project
@@ -550,6 +565,10 @@ def validate_item(db:Session,item):
         from .recurring_budgets import validate as validate_rb
         validate_rb(db, item.item_type, item.after_data or {})
         return
+    if item.item_type in BOOKS_EXTRA_TYPES:
+        from .books_extras import validate as validate_bx
+        validate_bx(db, item.item_type, item.after_data or {})
+        return
     if item.item_type in DIRECT_BILL_TYPES:
         from .direct_bills import submitter as bill_submitter, validate as validate_direct_bill
         validate_direct_bill(db, item.item_type, item.after_data or {}, bill_submitter(db, item))
@@ -565,6 +584,9 @@ def validate_item(db:Session,item):
     if item.item_type in TIME_TYPES:
         from .time_rules import validate as validate_time
         return validate_time(db,item)
+    if item.item_type in PEOPLE_TYPES:
+        from .people_rules import validate as validate_people
+        return validate_people(db,item)
     if item.item_type in PERIOD_TYPES:
         from .period_rules import validate as validate_period
         return validate_period(db,item)
@@ -694,6 +716,22 @@ def validate_item(db:Session,item):
         sc = str(d.get('state_code') or '').strip()
         if sc and (len(sc) != 2 or not sc.isdigit()):
             raise ValueError('State code must be a 2-digit GST state code (for example 29)')
+        before = (item.before_data or {}) if kind.startswith('update_') else {}
+        if any(k in d and str(d.get(k) or '').strip().upper() != str(before.get(k) or '').strip().upper()
+               for k in ('gstin', 'pan', 'state_code')):
+            # A GSTIN holds the state code (its first 2 characters) and the PAN (characters 3 to 12). GST and TDS
+            # use the state code and PAN, so they must agree with it. An edit is checked with what it leaves in place.
+            merged = {**before, **d}
+            m_gstin = str(merged.get('gstin') or '').strip().upper()
+            if len(m_gstin) == 15:
+                m_sc = str(merged.get('state_code') or '').strip()
+                if m_sc and m_sc != m_gstin[:2]:
+                    raise ValueError(f'The GSTIN starts with {m_gstin[:2]}, so the state code must be {m_gstin[:2]}, not {m_sc}. '
+                                     'Correct whichever one is wrong.')
+                m_pan = str(merged.get('pan') or '').strip().upper()
+                if m_pan and m_pan != m_gstin[2:12]:
+                    raise ValueError(f'The PAN must be {m_gstin[2:12]}, the same as characters 3 to 12 of the GSTIN. '
+                                     'Correct whichever one is wrong.')
         if 'payment_terms_days' in d and d['payment_terms_days'] is not None:
             if type(d['payment_terms_days']) is not int or not (0 <= d['payment_terms_days'] <= 365):
                 raise ValueError('Payment terms must be between 0 and 365 days')
@@ -806,6 +844,9 @@ def apply_item(db:Session,item,actor):
     if item.item_type in TIME_TYPES:
         from .time_rules import apply as apply_time
         return apply_time(db,item,actor)
+    if item.item_type in PEOPLE_TYPES:
+        from .people_rules import apply as apply_people
+        return apply_people(db,item,actor)
     if item.item_type in PERIOD_TYPES:
         from .period_rules import apply as apply_period
         return apply_period(db,item,actor)
@@ -877,27 +918,40 @@ def apply_item(db:Session,item,actor):
         db.add(obj)
         # New named client becomes a separately linked, reversible party record.
         if 'client_id' not in d and d.get('client'):
-            matches = matching_clients(db, d['client'])
-            party = matches[0] if matches else None
-            if not party:
-                party=Party(kind='client',name=d['client'],phone=d.get('client_phone',''));db.add(party);db.flush()
-                db.add(TicketRecordLink(ticket_id=item.ticket_id,item_id=item.id,entity_type='party',entity_id=party.id))
-                db.add(TicketRecordEvent(ticket_id=item.ticket_id,item_id=item.id,entity_type='party',entity_id=party.id,operation='create'))
-            obj.client_id = party.id
+            obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone', '')).id
+        project_budget.sync_work_budget(db, obj, actor)   # the Work project budget is the approved budget (G1)
     elif typ=='update_project':
         obj=db.get(Project,d['id'])
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
+        before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
-            if k=='id':continue
-            setattr(obj,'budget_paise' if k=='amount_paise' else k,v)
+            if k in ('id','amount_paise'):continue
+            setattr(obj,k,v)
+        if 'amount_paise' in d:
+            # One budget: the approved figure, the legacy column and the Work project budget move together
+            # (BOOKS_PROJECTS_GAPS B1, B3, G1).
+            amount=d['amount_paise']
+            project_budget.set_approved_budget(db,obj,amount,actor,before=before_budget,
+                status=None if amount is None else d.get('budget_status'))
         if 'client_id' in d:
-            obj.client = client_record(db, d['client_id']).name if d['client_id'] is not None else d.get('client', '')
+            linked = client_record(db, d['client_id']) if d['client_id'] is not None else None
+            obj.client = linked.name if linked else d.get('client', '')
+            if linked and linked.phone and 'client_phone' not in d:
+                obj.client_phone = linked.phone
+        elif d.get('client') and obj.client_id is None:
+            # A typed client name is linked to a contact, exactly as when a project is created (BOOKS_PROJECTS_GAPS A4).
+            obj.client_id = _client_for_typed_name(db, item, d['client'], d.get('client_phone') or obj.client_phone).id
+        if obj.client_id is not None:
+            from .project_links import link_portal_contacts
+            link_portal_contacts(db, obj)
     elif typ in ('create_client','create_vendor'):
         gstin = (d.get('gstin') or '').strip().upper()
         sc = (d.get('state_code') or '').strip() or (gstin[:2] if len(gstin) == 15 else '')
         obj=Party(
             kind=typ.split('_')[1], name=d['name'].strip(), phone=d.get('phone','') or '',
-            email=(d.get('email') or '').strip(), gstin=gstin, pan=(d.get('pan') or '').strip().upper(),
+            email=(d.get('email') or '').strip(), gstin=gstin,
+            # A GSTIN holds the PAN, so a registered party has its PAN for TDS and Form 26Q without typing it twice.
+            pan=(d.get('pan') or '').strip().upper() or (gstin[2:12] if len(gstin) == 15 else ''),
             gst_treatment=(d.get('gst_treatment') or ('registered_regular' if gstin else 'unregistered')).strip().lower(),
             state_code=sc, billing_address=(d.get('billing_address') or '').strip()[:300],
             shipping_address=(d.get('shipping_address') or '').strip()[:300],
@@ -913,7 +967,15 @@ def apply_item(db:Session,item,actor):
         obj=db.get(Party,d['id'])
         if not obj or obj.deleted_at or obj.kind!=typ.split('_')[1]:raise ValueError('Party no longer exists')
         for k,v in d.items():
+            if k in ('gstin','pan','bank_ifsc') and isinstance(v,str):v=v.strip().upper()
             if k!='id':setattr(obj,k,v)
+        if 'gstin' in d and len(obj.gstin or '')==15 and not (obj.pan or '').strip():
+            obj.pan=obj.gstin[2:12]
+        if typ=='update_client' and ('name' in d or 'phone' in d):
+            # The project keeps a copy of its client's name and phone for older screens; keep it equal (A3, H1).
+            for project in db.scalars(select(Project).where(Project.client_id==obj.id)):
+                project.client=obj.name
+                if 'phone' in d:project.client_phone=obj.phone or ''
     elif typ=='create_task':
         personal = task_panel.is_personal_task_data(d)
         project = None if personal else _find_project(db, d.get('project'))
@@ -1124,13 +1186,56 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
                 if rem and rem not in out_flags:
                     out_flags.append(rem)
             return out_flags
+        if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='sales_invoice':
+            from .sales_invoices import quote_acceptance_note
+            note = quote_acceptance_note(db, item.after_data or {})
+            if note:
+                return [*(item.flags or []), note]
         if ticket.status not in ('committed','reversed') and item.status!='rejected' and item.item_type=='finance_text_entry':
             from .finance_review import merged
             try:return merged(db,item)
             except ValueError:pass  # invalid drafts remain visible; approval still validates them
         return item.flags or []
-    def display_values(item):
+    def id_names(item):
+        """The names behind the ids a change refers to, so its review reads "SP-101 paid from Current Account", not "bill 1 paid through 3"."""
+        from .db import FinanceDirectBill, FinanceSupplierBill, SalesInvoice, SalesQuote
         data = item.after_data or {}
+        names = {}
+        for key, ident in data.items():
+            if type(ident) is not int:
+                continue
+            if key == 'paid_through_id' or key.endswith('account_id'):
+                row = db.get(GLAccount, ident)
+                name = row.name if row else None
+            elif key == 'invoice_id':
+                row = db.get(SalesInvoice, ident)
+                name = row.invoice_number if row else None
+            elif key == 'quote_id':
+                row = db.get(SalesQuote, ident)
+                name = row.quote_number if row else None
+            elif key == 'bill_id':
+                row = db.get(FinanceDirectBill if item.item_type in DIRECT_BILL_TYPES else FinanceSupplierBill, ident)
+                name = row.invoice_number if row else None
+            elif key == 'project':
+                row = db.get(Project, ident)
+                name = row.name if row else None
+            else:
+                continue
+            if name:
+                names[key] = name
+        return names
+    def display_values(item):
+        out = item_display_values(item)
+        names = id_names(item)
+        if names:
+            out = {**out, 'display_values': {**names, **(out.get('display_values') or {})}}
+        return out
+    def item_display_values(item):
+        data = item.after_data or {}
+        if item.item_type == form_fields.SALARY_TYPE:
+            ident = data.get('user_id')
+            person = db.get(User, ident) if type(ident) is int else None
+            return {'display_values': {'user_id': person.display_name if person else None}}
         if item.item_type == form_fields.PERSON_VALUES_TYPE:
             ident = data.get('user_id')
             person = db.get(User, ident) if type(ident) is int else None

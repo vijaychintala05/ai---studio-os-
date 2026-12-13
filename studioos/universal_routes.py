@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select,func
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 from .db import (SessionLocal, User, ChatSession, ChatMessage, ApprovalTicket, ApprovalTicketItem, RecordType,
     FlexibleRecord, UniversalRelationshipType, UniversalEdge, UniversalRecordRevision,
@@ -142,7 +143,9 @@ def _proposal(db,user,body):
         try:
             if body.kind in CHART_TYPES:chart_of_accounts.validate(db,body.kind,body.data,None,actor=user)
             else:f.validate_finance_item(db,body.kind,body.data,actor=user)
-        except ValueError as ex:raise HTTPException(422,str(ex))
+        except (ValueError,TypeError,OverflowError,DataError) as ex:
+            # PostgreSQL refuses an id past its integer range (DataError) and then needs a rollback; SQLite says OverflowError.
+            db.rollback();raise HTTPException(422,_plain_error(ex))
     # A fresh, immutable source message and ticket; AI/pasted text is evidence ONLY.
     session=ChatSession(id=str(uuid.uuid4()),user_id=user.id,pending=None)
     db.add(session);db.flush()
@@ -151,8 +154,8 @@ def _proposal(db,user,body):
     try:
         ticket,item=add_proposal(db,session,body.kind,body.data,message.id,provider='rules')
         validate_item(db,item)
-    except ValueError as ex:
-        db.rollback();raise HTTPException(422,str(ex))
+    except (ValueError,TypeError,OverflowError,DataError) as ex:
+        db.rollback();raise HTTPException(422,_plain_error(ex))
     item.flags=list(dict.fromkeys((item.flags or [])+['Backend verification at final commit; proposal only; Admin must approve']))
     add_audit(db,'propose_universal_action','approval_ticket',ticket.id,
               f'Created {body.kind} proposal; untrusted text retained as source evidence',actor=user.username)
@@ -162,6 +165,18 @@ def _proposal(db,user,body):
     if body.kind in FINANCE_TYPES and not body.kind.startswith(('finance_account_alias','finance_install_chart','finance_open_account','finance_text_entry','finance_reverse_text_entry','finance_opening_balances')):
         result['accounting_preview']=f.preview(db,body.kind,body.data,user)
     return result
+
+WRONG_TYPE_MESSAGE=('One of the values in this entry has the wrong type, such as text or a list where a '
+                    'number or a chosen record should be. Check the amounts and the chosen records and try again.')
+_PYTHON_CONVERSION=('invalid literal for int()','invalid literal for float()','could not convert ','int() argument','float() argument')
+
+
+def _plain_error(ex):
+    """A validator's own message, or plain words when Python failed to convert a value (round 11)."""
+    if isinstance(ex,(TypeError,OverflowError,DataError)):return WRONG_TYPE_MESSAGE
+    text=str(ex)
+    return WRONG_TYPE_MESSAGE if text.startswith(_PYTHON_CONVERSION) else text
+
 
 @router.post('/proposals')
 def propose(body:Proposal,user:User=Depends(current_user),db:Session=Depends(_db)):
@@ -459,15 +474,7 @@ def saved_view_export(key:str,user:User=Depends(current_user),db:Session=Depends
     readable={field['name'] for field in u.readable_fields(rt,user)}
     columns=[name for name in view.definition['columns'] if name in readable]
     writer.writerow(['id','project_id',*columns])
-    def safe(value):
-        if isinstance(value,dict):
-            import json
-            value=json.dumps(value,sort_keys=True,ensure_ascii=False)
-        if value is None:return ''
-        result=str(value)
-        if result and result.lstrip().startswith(('=','+','-','@')) or result.startswith(('\t','\r','\n')):
-            return "'"+result
-        return result
+    from .csv_safe import spreadsheet_cell as safe   # formula guard that keeps negative numbers as numbers
     for row in rows:
         writer.writerow([row['id'],row['project_id'],*[safe(row['values'].get(k)) for k in columns]])
     return Response(out.getvalue(),media_type='text/csv; charset=utf-8',headers={
@@ -552,6 +559,16 @@ def staff_claims(entity_id: int, user: User = Depends(current_user), db: Session
         raise HTTPException(403, 'Only the money team can see staff claims.')
     return open_claims(db, entity_id=entity_id)
 
+@finance.get('/staff-payments/{entity_id}')
+def staff_payments(entity_id: int, user: User = Depends(current_user), db: Session = Depends(_db)):
+    from .staff_reimbursements import paid_claims
+
+    if user.role not in FINANCE_READ:
+        raise HTTPException(403, 'Only the money team can see staff paybacks.')
+    if db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Company not found')
+    return paid_claims(db, entity_id)
+
 @finance.post('/legacy-expenses/{entity_id}/preview')
 def legacy_expenses_preview(entity_id: int, user: User = Depends(current_user)):
     if user.role not in ('admin', 'accounts'):
@@ -564,6 +581,32 @@ def general_ledger_report(entity_id:int,account_id:int,start_date:str|None=None,
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     from .finance_assurance import general_ledger
     try:return general_ledger(db,entity_id,account_id,start_date,end_date)
+    except ValueError as ex:raise HTTPException(422,str(ex))
+
+@finance.get('/account/{entity_id}/{account_id}')
+def account_details_report(entity_id:int,account_id:int,start_date:str|None=None,end_date:str|None=None,offset:int=0,limit:int=100,
+                           user:User=Depends(current_user),db:Session=Depends(_db)):
+    """The account page: profile, where used, history and files; balances and entries only for people who may see amounts."""
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import account_details
+    from .roles import AMOUNT_ROLES
+    try:return account_details(db,entity_id,account_id,start_date,end_date,offset,limit,user=user,amounts=user.role in AMOUNT_ROLES)
+    except ValueError as ex:raise HTTPException(422,str(ex))
+
+@finance.get('/watchlist')
+def account_watchlist(user:User=Depends(current_user),db:Session=Depends(_db)):
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import watchlist
+    from .roles import AMOUNT_ROLES
+    return {'accounts':watchlist(db,user,amounts=user.role in AMOUNT_ROLES)}
+
+@finance.put('/account/{entity_id}/{account_id}/watch')
+def watch_account(entity_id:int,account_id:int,on:bool=True,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """A personal choice, not a business record: no ticket. Removing is the same call with on=false."""
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import watch
+    try:
+        out=watch(db,user,entity_id,account_id,on);db.commit();return out
     except ValueError as ex:raise HTTPException(422,str(ex))
 
 @finance.get('/integrity/{entity_id}')
@@ -611,15 +654,23 @@ def supplier_advances(entity_id:int,user:User=Depends(current_user),db:Session=D
     if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
     allowed=visible_project_ids(db,user)
     result=[]
+    from .db import FinanceCashAdvanceAllocation
+    def applied(allocation, advance_id):
+        return [{'id': x.id, 'bill_id': x.bill_id, 'amount_paise': x.amount_paise, 'reversed': f._is_reversed(db, x.journal_id)}
+                for x in db.scalars(select(allocation).where(allocation.advance_id == advance_id).order_by(allocation.id))]
     for model, cash in ((FinanceSupplierAdvance, False), (FinanceSupplierCashAdvance, True)):
         query = select(model).where(model.entity_id == entity_id, model.journal_id.is_not(None))
         if allowed is not None:
             query = query.where(model.project_id.in_(allowed))
         for a in db.scalars(query.order_by(model.journal_id.desc()).limit(500)):
-            result.append({'id':a.id,'supplier_id':a.supplier_id,'project_id':a.project_id,
+            supplier=db.get(Party,a.supplier_id)
+            result.append({'id':a.id,'supplier_id':a.supplier_id,'supplier_name':supplier.name if supplier else '',
+                'payment_reference':a.payment_reference,'project_id':a.project_id,
                 'bank_id':None if cash else a.bank_id,'paid_through_id':a.paid_through_id if cash else None,
                 'kind':'cash' if cash else 'bank','amount_paise':a.amount_paise,'payment_date':a.payment_date,
                 'unallocated_paise':f.advance_remaining(db,a.id,cash=cash),'journal_id':a.journal_id,
+                'reversed':f._is_reversed(db,a.journal_id),
+                'applied_to_bills':applied(FinanceCashAdvanceAllocation if cash else FinanceAdvanceAllocation, a.id),
                 'bank_reconciled':None if cash else f._reconciled(db,a.journal_id)})
     result.sort(key=lambda a: a['journal_id'], reverse=True)
     return {'entity_id':entity_id,'currency':'INR','advances':result[:500],
@@ -646,6 +697,35 @@ def payable_register(entity_id:int,user:User=Depends(current_user),db:Session=De
     return {'entity_id': entity_id, 'currency': 'INR', 'bills': bills[:500], 'direct_bills': direct[:500],
             'outstanding_total_paise': sum(row['owed_paise'] for row in rows),
             'basis': 'Unpaid amounts on posted supplier bills in your projects'}
+
+
+@finance.get('/supplier-payments/{entity_id}')
+def supplier_payment_register(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """Payments on purchase-order bills that can still be reversed, newest first, so a reversal is picked, not typed."""
+    from .db import FinanceSupplierCashPayment
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
+    allowed=visible_project_ids(db,user)
+    rows=[]
+    for model,cash in ((FinanceSupplierPayment,False),(FinanceSupplierCashPayment,True)):
+        query=(select(model,FinanceSupplierBill,FinancePurchaseOrder)
+               .join(FinanceSupplierBill,FinanceSupplierBill.id==model.bill_id)
+               .join(FinancePurchaseOrder,FinancePurchaseOrder.id==FinanceSupplierBill.po_id)
+               .where(FinanceSupplierBill.entity_id==entity_id,model.journal_id.is_not(None)))
+        if allowed is not None:
+            query=query.where(FinancePurchaseOrder.project_id.in_(allowed or [-1]))
+        for payment,bill,po in db.execute(query.order_by(model.id.desc()).limit(200)):
+            if f._is_reversed(db,payment.journal_id):
+                continue
+            supplier=db.get(Party,bill.supplier_id)
+            rows.append({'id':payment.id,'kind':'cash' if cash else 'bank','bill_id':bill.id,
+                'invoice_number':bill.invoice_number,'po_number':po.po_number,
+                'supplier_name':supplier.name if supplier else '','amount_paise':payment.amount_paise,
+                'payment_date':payment.payment_date,'payment_reference':payment.payment_reference,
+                'bank_reconciled':False if cash else bool(payment.bank_reconciled or f._reconciled(db,payment.journal_id)),
+                'journal_id':payment.journal_id})
+    rows.sort(key=lambda r:r['journal_id'],reverse=True)
+    return {'entity_id':entity_id,'currency':'INR','payments':rows[:200]}
 
 
 @finance.get('/project-costs/{project_id}')
@@ -677,19 +757,31 @@ def project_posted_costs(project_id:int,user:User=Depends(current_user),db:Sessi
 @finance.get('/reversals/{entity_id}')
 def reversal_register(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
+    # Newest first, so the latest corrections are never hidden behind the 100-row cap.
     rows=db.execute(select(FinanceReversal,GLJournal)
          .join(GLJournal,FinanceReversal.original_journal_id==GLJournal.id)
-         .where(GLJournal.entity_id==entity_id).order_by(FinanceReversal.id).limit(100)).all()
-    return [{'original_journal_id':r.original_journal_id,'reversing_journal_id':r.reversal_journal_id,
-             'reason':r.reason,'ticket_id':r.ticket_id} for r,j in rows]
+         .where(GLJournal.entity_id==entity_id).order_by(FinanceReversal.id.desc()).limit(100)).all()
+    result=[]
+    for r,original in rows:
+        reversing=db.get(GLJournal,r.reversal_journal_id)
+        result.append({'id':r.id,'original_journal_id':r.original_journal_id,'reversing_journal_id':r.reversal_journal_id,
+             'kind':original.source_event,'entry_date':(reversing.entry_date if reversing else None) or
+                 (reversing.posted_at.date().isoformat() if reversing and reversing.posted_at else None),
+             'reversed_at':r.created_at.isoformat() if r.created_at else None,
+             'reason':r.reason,'ticket_id':r.ticket_id})
+    return result
 
 
 @finance.get('/closed-periods/{entity_id}')
 def closed_periods(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     if not db.get(AccountingEntity,entity_id):raise HTTPException(404,'Legal entity not found')
-    return [{'period':p.year_month,'ticket_id':p.ticket_id} for p in db.scalars(
-         select(ClosedAccountingPeriod).where(ClosedAccountingPeriod.entity_id==entity_id).order_by(ClosedAccountingPeriod.year_month))]
+    rows=db.execute(select(ClosedAccountingPeriod,ApprovalTicket)
+         .join(ApprovalTicket,ApprovalTicket.id==ClosedAccountingPeriod.ticket_id,isouter=True)
+         .where(ClosedAccountingPeriod.entity_id==entity_id).order_by(ClosedAccountingPeriod.year_month)).all()
+    return [{'period':p.year_month,'ticket_id':p.ticket_id,
+             'closed_at':(t.committed_at or t.created_at).isoformat() if t else None} for p,t in rows]
 
 
 @finance.get('/inventory/po/{po_id}')
@@ -720,10 +812,12 @@ def statement_lines(bank_id:int,limit:int=Query(default=500,ge=1,le=500),offset:
     ids=[r.id for r in rows]
     matches=dict(db.execute(select(FinanceBankReconciliation.statement_line_id,FinanceBankReconciliation.journal_id)
         .where(FinanceBankReconciliation.statement_line_id.in_(ids))).all())if ids else {}
+    from .bank_matching import bank_match_state
+    state=bank_match_state(db,bank_id)['lines']
     return {'bank_id':bank_id,'currency':'INR','total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'lines':[{
         'id':r.id,'statement_reference':r.statement_reference,'booking_date':r.booking_date,
         'signed_amount_paise':r.signed_amount_paise,'evidence_document_id':r.evidence_document_id,
-        'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id)} for r in rows],
+        'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id),'matched':r.id in state,'match_id':(state.get(r.id)or{}).get('match_id')} for r in rows],
         'note':'Bank statement records are distinct from internal book entries; matching is not automatic'}
 
 
@@ -749,15 +843,25 @@ def bank_book(bank_id:int,user:User=Depends(current_user),db:Session=Depends(_db
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     bank=db.get(RegisteredBank,bank_id)
     if not bank:raise HTTPException(404,'Bank not found')
+    # A match that was later un-matched no longer counts as matched.
+    from .bank_feed import entry_kind_label
+    from .db import FinanceBankUnreconcile
+    from .financial_statements import _effective_date
+    undone = select(FinanceBankUnreconcile.reconciliation_id)
+    matched = set(db.scalars(select(FinanceBankReconciliation.journal_id)
+                             .where(FinanceBankReconciliation.id.not_in(undone))).all())
     lines = db.execute(
-        select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, FinanceBankReconciliation.id.label('match_id'))
-        .outerjoin(FinanceBankReconciliation, FinanceBankReconciliation.journal_id == GLLine.journal_id)
+        select(GLLine.journal_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at,
+               GLJournal.source_event)
+        .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLLine.account_id == bank.gl_account_id)
         .order_by(GLLine.journal_id, GLLine.id)
     ).all()
     return {'bank':bank.display_name,'currency':'INR',
             'movements':[{'journal_id':line.journal_id,'side':line.side,'amount_paise':line.amount_paise,
-                          'bank_reconciled':line.match_id is not None} for line in lines],
+                          'date':_effective_date(line.entry_date, line.posted_at) or None,
+                          'what':entry_kind_label(line.source_event),
+                          'bank_reconciled':line.journal_id in matched} for line in lines],
             'book_net_paise':sum(line.amount_paise if line.side=='debit' else -line.amount_paise for line in lines),
             'note':'Bank reconciliation requires an independent statement line and a separately approved exact bank-GL match; book entry alone is not bank evidence'}
 

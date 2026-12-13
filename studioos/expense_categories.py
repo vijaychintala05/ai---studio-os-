@@ -1,6 +1,7 @@
 """Approved expense defaults shared by Books and the site expense form."""
 from sqlalchemy import func, select
 
+from .chart_rules import account_is_postable, postable_clause
 from .db import AccountingEntity, FinanceExpenseCategory, GLAccount, add_audit
 
 CATEGORY_TYPE = 'finance_expense_category'
@@ -16,7 +17,7 @@ def _current(db, entity_id, key):
 
 
 def _active_expense(account, entity_id):
-    return account and account.entity_id == entity_id and account.kind == 'expense' and account.active and account.posting_allowed
+    return account and account.entity_id == entity_id and account.kind == 'expense' and account_is_postable(None, account)
 
 
 def validate(db, data):
@@ -93,7 +94,7 @@ def categories(db, entity_id, *, site=False):
     latest = select(func.max(model.id)).where(model.entity_id == entity_id).group_by(model.category_key)
     rows = db.scalars(select(model).join(GLAccount, GLAccount.id == model.expense_account_id).where(
         model.id.in_(latest), model.retired.is_(False), GLAccount.entity_id == entity_id, GLAccount.kind == 'expense',
-        GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True),
+        postable_clause(),
     ).order_by(model.name, model.id))
     return [{'id': row.id, 'name': row.name, **({} if site else {'expense_account_id': row.expense_account_id})}
             for row in rows]

@@ -4,6 +4,7 @@ from datetime import date
 from sqlalchemy import func, select
 
 from .access import can_access_project
+from .chart_rules import account_is_postable
 from .db import (
     AccountingEntity, ApprovalTicket, Config, Document, FinanceExpense, FinanceExpenseCategory, FinanceReversal,
     GLAccount, Party, Project, User, add_audit,
@@ -89,7 +90,7 @@ def _accounts(db, data, actor):
     if personal:
         if data.get('paid_through_id') is not None:
             raise ValueError('A personal expense cannot also use a company paying account.')
-        if debit is None or debit.kind != 'expense' or not debit.active or not debit.posting_allowed:
+        if debit is None or debit.kind != 'expense' or not account_is_postable(db, debit):
             raise ValueError('Choose an active expense account for this claim.')
         return None, debit, debit.entity_id
     source = expense_source(db, data.get('paid_through_id'), actor)
@@ -178,6 +179,17 @@ def validate(db, data, actor):
             raise ValueError('Reopen the form and try again: the first line is the expense account.')
         if source is not None and source.id in {ln['account_id'] for ln in figures['lines']}:
             raise ValueError('The Paid Through account cannot also be an expense account on this entry.')
+        if figures['tax_paise'] > 0 and (vendor is None or not (vendor.gstin or '').strip()):
+            # GST can be claimed only on a registered supplier's tax invoice, matched in GSTR-2B by their GSTIN.
+            who = f'{vendor.name} has no GSTIN' if vendor is not None else 'No supplier is chosen'
+            raise ValueError(f'{who}, so this expense cannot claim GST. Choose the supplier and add their GSTIN, '
+                             'or record the expense without GST.')
+        sup_state = (vendor.gstin or '').strip()[:2] if figures['tax_paise'] > 0 else ''
+        if sup_state.isdigit() and figures['place_of_supply'] != sup_state:
+            # The supplier's GSTIN says the state it bills from, which decides CGST + SGST or IGST.
+            from .gst_states import place_label
+            raise ValueError(f"{vendor.name}'s GSTIN is from {place_label(sup_state)}. Choose that as the place of supply, "
+                             'so the GST is split the way their invoice charges it.')
         for ln in figures['lines'][1:]:
             if source is not None:
                 require_three_links('finance_expense', entity_id=entity_id, party=vendor, source=source,
@@ -189,9 +201,17 @@ def validate(db, data, actor):
         raise ValueError('Say whether this expense is billable to a client.')
     customer_id = data.get('customer_id')
     if customer_id is not None:
-        customer = db.get(Party, customer_id) if type(customer_id) is int else None
-        if customer is None or customer.kind != 'client' or customer.deleted_at is not None:
+        # The same client rule as invoices and quotes (BOOKS_PROJECTS_GAPS I1, I2).
+        from .project_links import client_record, project_client
+        if type(customer_id) is not int:
             raise ValueError('Choose an active client.')
+        try:
+            client_record(db, customer_id)
+        except ValueError:
+            raise ValueError('Choose an active client.') from None
+        project = db.get(Project, data['project_id']) if type(data.get('project_id')) is int else None
+        if project is not None:
+            project_client(db, project, customer_id)
     if billable and customer_id is None:
         raise ValueError('Choose the client to bill this expense to.')
     markup = data.get('markup_bps', 0)
@@ -313,6 +333,9 @@ def apply(db, item, approved_by, *, replacement=None):
                         source_id=item.id, ticket_id=item.ticket_id, debit_account=debit.id, credit_account=source.id,
                         amount=data['amount_paise'], project_id=data.get('project_id'),
                         supplier_id=vendor_id, policy_version=1, entry_date=data['date'])
+    if data.get('billable') and data.get('customer_id') is not None:
+        from .project_links import adopt_client
+        adopt_client(db, data.get('project_id'), data['customer_id'], getattr(approved_by, 'username', approved_by))
     row = FinanceExpense(
         id=item.id, entity_id=source.entity_id, journal_id=journal.id, date=data['date'],
         paid_through_id=source.id, expense_account_id=debit.id, vendor_id=vendor_id,

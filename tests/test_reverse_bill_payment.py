@@ -83,15 +83,28 @@ assert.match(bkPaymentActions(direct, 'accounts'), /Voucher PDF/);
 assert.doesNotMatch(bkPaymentActions({...direct, direct: false}, 'accounts'), /reverse-payment/);
 assert.doesNotMatch(bkPaymentActions(direct, 'site_engineer'), /reverse-payment/);
 assert.doesNotMatch(bkPaymentActions(direct, 'architect'), /reverse-payment/);
+// Payments on purchase-order bills are reversed too, and every link and button says which kind of payment it is.
+const po = {id: 5, direct: false, pdf_kind: 'po', reference: 'FICT-UTR-2'};
+const cash = {id: 5, direct: false, pdf_kind: 'po_cash', reference: 'FICT-CASH-1'};
+assert.match(bkPaymentActions(po, 'accounts'), /data-pay-kind="po"/);
+assert.match(bkPaymentActions(po, 'accounts'), /payments\/5\/pdf\?kind=po"/);
+assert.match(bkPaymentActions(cash, 'accounts'), /remittance\.pdf\?kind=po_cash"/);
+assert.match(bkPaymentActions(direct, 'accounts'), /payments\/5\/pdf\?kind=direct"/);
+assert.doesNotMatch(bkPaymentActions(po, 'architect'), /reverse-payment/);
 globalThis.done = bkProposePaymentReversal('5', 'Posted by mistake').then(res => {
   assert.equal(res.ticket_id, 9);
-});
+  return bkProposePaymentReversal('6', 'Wrong bank', 'po');
+}).then(() => bkProposePaymentReversal('7', 'Wrong cash box', 'po_cash'));
 `, ctx);
 ctx.done.then(() => {
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 3);
   assert.equal(sent[0][0], '/api/universal/proposals');
   assert.equal(sent[0][1].kind, 'finance_reverse_direct_bill_payment');
   assert.deepEqual(sent[0][1].data, {payment_id: 5, reason: 'Posted by mistake'});
+  assert.equal(sent[1][1].kind, 'finance_reverse_payment');
+  assert.deepEqual(sent[1][1].data, {payment_id: 6, reason: 'Wrong bank'});
+  assert.equal(sent[2][1].kind, 'finance_reverse_payment');
+  assert.deepEqual(sent[2][1].data, {cash_payment_id: 7, reason: 'Wrong cash box'});
 });
 """
     result = subprocess.run(['node', '-', str(static)], input=program, text=True, encoding='utf-8', capture_output=True)

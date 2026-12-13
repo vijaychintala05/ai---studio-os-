@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session
+from .chart_rules import account_is_postable, default_account
 from .db import (AccountingEntity, GLAccount, AccountingPolicy, RegisteredBank,
     FinancePettyCashAccount, FinanceExpense, FinanceStaffReimbursement, User,
     FinancePurchaseOrder, FinanceSupplierBill, FinanceSupplierCashPayment, FinanceSupplierPayment, GLJournal,
@@ -22,6 +23,7 @@ from .db import (AccountingEntity, GLAccount, AccountingPolicy, RegisteredBank,
 from .paid_through import CASH_CODE, CASH_NAME, expense_source, petty_cash_custodian
 from .expense_entry import EXPENSE_EVENT
 from .staff_reimbursements import PAYMENT_EVENT as STAFF_PAYMENT_EVENT
+from .books_extras import BOOKS_EXTRA_TYPES
 
 _BANK_REVIEW_TYPES={'finance_bank_statement_line','finance_reconcile_bank'}
 BILL_DATE_FIELDS = ('bill_date', 'due_date', 'payment_terms_days')
@@ -61,15 +63,16 @@ def require_three_links(kind, *, entity_id, party, source, account, no_vendor=Fa
         if kind not in ('finance_expense', 'finance_staff_claim', 'typed_expense') or not no_vendor:
             raise ValueError('Choose the supplier for this entry.')
     else:
+        from .project_links import CLIENT_KINDS, VENDOR_KINDS
         expected = 'client' if kind in ('typed_client_invoice', 'typed_client_receipt') else 'vendor'
-        if party.kind != expected:
+        if party.kind not in (CLIENT_KINDS if expected == 'client' else VENDOR_KINDS):
             raise ValueError(f'Choose an active {expected} for this entry.')
     for linked, allowed, message in (
         (source, source_kinds, 'Choose an active paying account or approved balance for this company.'),
         (account, account_kinds, 'Choose an active ledger account for this company.'),
     ):
         if (linked is None or linked.kind not in allowed or linked.entity_id != entity_id
-                or not linked.active or not linked.posting_allowed):
+                or not account_is_postable(None, linked)):
             raise ValueError(message)
 
 
@@ -130,10 +133,11 @@ def _bank_entity_lock(db,entity_id):
     return db.scalar(select(AccountingEntity).where(AccountingEntity.id==entity_id).with_for_update())
 
 
-MAX_AMOUNT=10**14
+from .number_input import LIMIT as MAX_AMOUNT
 
-def positive_minor(n):
-    if type(n) is not int or not 0<n<MAX_AMOUNT:raise ValueError('Positive exact amount_paise integer required')
+def positive_minor(n, label='The amount (paise)'):
+    """An exact positive whole number below the limit; the message names what was wrong in plain words."""
+    if type(n) is not int or not 0<n<MAX_AMOUNT:raise ValueError(f'{label} must be a positive whole number.')
     return n
 
 def required_text(x,label,maxlen=120):
@@ -191,6 +195,14 @@ def _check_dated_posting(db, entity_id, area, day, label):
     _check_open(db, entity_id, iso)
 
 
+def payment_not_before_bill(day, bill):
+    """A supplier payment can't be dated before its bill (a client receipt can't be dated before its invoice).
+    Money paid before the bill is a supplier advance, applied to the bill once it comes."""
+    if bill.bill_date and day.isoformat() < str(bill.bill_date):
+        raise ValueError(f"The payment date cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}). "
+                         'If the supplier was paid before the bill, record it as a supplier advance and apply it to the bill.')
+
+
 def _check_bill_dates(db, entity_id, data):
     bill_date = _calendar_date(data.get('bill_date'), 'Bill date')
     due_date = _calendar_date(data.get('due_date'), 'Due date')
@@ -208,9 +220,9 @@ def _policy(db,entity_id):
     policy=db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id==entity_id))
     if not entity or entity.base_currency!='INR' or not policy:raise ValueError('An approved INR accounting policy is required')
     debit=db.get(GLAccount,policy.expense_account_id)
-    payable=db.get(GLAccount,policy.payable_account_id)
+    payable=db.get(GLAccount,default_account(db,entity_id,'accounts_payable') or policy.payable_account_id)
     for account,kind in ((debit,'expense'),(payable,'payable')):
-        if not account or not account.active or not account.posting_allowed or account.entity_id!=entity_id or account.kind!=kind:
+        if not account or not account_is_postable(db, account) or account.entity_id!=entity_id or account.kind!=kind:
             raise ValueError('Inactive, unmapped or wrong-type account')
     _check_open(db,entity_id)
     return entity,policy,debit,payable
@@ -236,7 +248,7 @@ def outstanding(db,bill_id):
     if _is_reversed(db,bill.journal_id):return 0
     paid=sum(p.amount_paise for p in supplier_payments(db,bill_id) if not _is_reversed(db,p.journal_id))
     allocations = sum(db.scalar(select(func.coalesce(func.sum(model.amount_paise), 0))
-                      .where(model.bill_id == bill_id)) for model in ADVANCE_ALLOCATIONS)
+                      .where(model.bill_id == bill_id, ~_reversal_exists(model.journal_id))) for model in ADVANCE_ALLOCATIONS)
     return bill.amount_paise-paid-int(allocations)
 
 
@@ -307,10 +319,14 @@ def supplier_payment_warnings(db, data, *, advance=False):
 
 def _advance_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceAdvancePolicy).where(FinanceAdvancePolicy.entity_id==entity_id))
-    account=db.get(GLAccount,policy.advances_gl_account_id) if policy else None
-    if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account.active or not account.posting_allowed:
+    account=db.get(GLAccount,default_account(db,entity_id,'supplier_advances') or policy.advances_gl_account_id) if policy else None
+    if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account_is_postable(db, account):
         raise ValueError('An Admin-approved active supplier advances GL mapping is required')
     return policy,account
+
+
+def _reversal_exists(journal_col):
+    return select(FinanceReversal.id).where(FinanceReversal.original_journal_id==journal_col).exists()
 
 
 def advance_remaining(db:Session,advance_id:int,*,cash=False):
@@ -319,12 +335,18 @@ def advance_remaining(db:Session,advance_id:int,*,cash=False):
     allocation = FinanceCashAdvanceAllocation if cash else FinanceAdvanceAllocation
     advance=db.get(model,advance_id)
     if not advance:return None
+    if _is_reversed(db, advance.journal_id):
+        return 0
+    # An allocation whose journal was reversed no longer uses the advance; the money is free to apply again.
     used=db.scalar(select(func.coalesce(func.sum(allocation.amount_paise),0))
-        .where(allocation.advance_id==advance_id)) or 0
+        .where(allocation.advance_id==advance_id,~_reversal_exists(allocation.journal_id))) or 0
     direct_used=db.scalar(select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise),0))
         .where(FinanceDirectBillAllocation.source_kind==('cash_advance' if cash else 'advance'),
-               FinanceDirectBillAllocation.source_id==advance_id)) or 0
-    return advance.amount_paise-int(used)-int(direct_used)
+               FinanceDirectBillAllocation.source_id==advance_id,
+               ~_reversal_exists(FinanceDirectBillAllocation.journal_id))) or 0
+    from .books_extras import supplier_refunded
+    refunded=supplier_refunded(db,'cash_advance' if cash else 'advance',advance_id)
+    return advance.amount_paise-int(used)-int(direct_used)-refunded
 
 
 def _advance_for_allocation(db, data):
@@ -340,8 +362,47 @@ def _advance_for_allocation(db, data):
 
 
 def _has_advance_allocations(db, bill_id):
-    return any(db.scalar(select(model.id).where(model.bill_id == bill_id).limit(1))
+    return any(db.scalar(select(model.id).where(model.bill_id == bill_id, ~_reversal_exists(model.journal_id)).limit(1))
                for model in ADVANCE_ALLOCATIONS)
+
+
+def _undo_reason(data):
+    reason = required_text(data.get('reason'), 'Reason', 400)
+    if len(reason) < 5:
+        raise ValueError('Give a reason of at least 5 characters.')
+    return reason
+
+
+def _allocation_to_undo(db, data):
+    """The advance applied to a purchase-order bill that a finance_reverse_advance_allocation request undoes."""
+    if set(data) == {'cash_allocation_id', 'reason'}:
+        model, key, cash = FinanceCashAdvanceAllocation, 'cash_allocation_id', True
+    elif set(data) == {'allocation_id', 'reason'}:
+        model, key, cash = FinanceAdvanceAllocation, 'allocation_id', False
+    else:
+        raise ValueError('Choose one applied advance and give a reason to undo it.')
+    alloc = db.get(model, data[key]) if type(data[key]) is int else None
+    if not alloc or not alloc.journal_id:
+        raise ValueError('Applied advance not found.')
+    if _is_reversed(db, alloc.journal_id):
+        raise ValueError('This applied advance has already been undone.')
+    return alloc, cash
+
+
+def _advance_to_undo(db, data):
+    """The supplier advance that a finance_reverse_advance request undoes."""
+    if set(data) == {'cash_advance_id', 'reason'}:
+        model, key, cash = FinanceSupplierCashAdvance, 'cash_advance_id', True
+    elif set(data) == {'advance_id', 'reason'}:
+        model, key, cash = FinanceSupplierAdvance, 'advance_id', False
+    else:
+        raise ValueError('Choose one supplier advance and give a reason to undo it.')
+    advance = db.get(model, data[key]) if type(data[key]) is int else None
+    if not advance or not advance.journal_id:
+        raise ValueError('Supplier advance not found.')
+    if _is_reversed(db, advance.journal_id):
+        raise ValueError('This advance has already been undone.')
+    return advance, cash
 
 
 def _cash_reference_used(db, account_id, reference):
@@ -376,10 +437,10 @@ def _bank_reference_used(db:Session,bank_id:int,reference:str,idem:str|None):
 def _inventory_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
     if not policy:raise ValueError('Admin-approved inventory/GRNI policy is required')
-    inv=db.get(GLAccount,policy.inventory_account_id)
-    grni=db.get(GLAccount,policy.grni_account_id)
+    inv=db.get(GLAccount,default_account(db,entity_id,'inventory') or policy.inventory_account_id)
+    grni=db.get(GLAccount,default_account(db,entity_id,'grni') or policy.grni_account_id)
     for account,kind in ((inv,'inventory'),(grni,'grni')):
-        if not account or account.entity_id!=entity_id or account.kind!=kind or not account.active or not account.posting_allowed:
+        if not account or account.entity_id!=entity_id or account.kind!=kind or not account_is_postable(db, account):
             raise ValueError('Inactive or invalid approved inventory/GRNI account')
     return policy,inv,grni
 
@@ -403,12 +464,17 @@ def _stock(db:Session,po_id:int):
             'available_value_paise':units*(rate or 0)}
 
 
+def _bank_feed_types():
+    from .bank_feed import BANK_FEED_TYPES
+    return BANK_FEED_TYPES
+
+
 def _bank_movement(db:Session,bank_id:int,journal_id:int):
     bank=db.get(RegisteredBank,bank_id)
     journal=db.get(GLJournal,journal_id)
     if not bank or not journal or journal.entity_id!=bank.entity_id or journal.status!='posted':
         raise ValueError('Posted same-company bank journal required')
-    if journal.source_event not in ('SUPPLIER_PAYMENT_POSTED','SUPPLIER_ADVANCE_PAID','TEXT_ENTRY_POSTED','OPENING_BALANCES',EXPENSE_EVENT,STAFF_PAYMENT_EVENT,LEGACY_BALANCE_PAYMENT_EVENT,'DIRECT_BILL_PAYMENT_POSTED','INTERNAL_TRANSFER_POSTED','SALES_RECEIPT_POSTED','SALES_ADVANCE_POSTED'):
+    if journal.source_event not in ('SUPPLIER_PAYMENT_POSTED','SUPPLIER_ADVANCE_PAID','TEXT_ENTRY_POSTED','OPENING_BALANCES',EXPENSE_EVENT,STAFF_PAYMENT_EVENT,LEGACY_BALANCE_PAYMENT_EVENT,'DIRECT_BILL_PAYMENT_POSTED','INTERNAL_TRANSFER_POSTED','SALES_RECEIPT_POSTED','SALES_ADVANCE_POSTED','SALES_CLIENT_REFUND_POSTED','SUPPLIER_REFUND_POSTED','MANUAL_JOURNAL_POSTED'):
         raise ValueError('Choose a posted bank movement such as supplier payments, advances, direct expenses or reimbursements.')
     if _is_reversed(db,journal.id):raise ValueError('A reversed journal cannot be reconciled')
     lines=db.scalars(select(GLLine).where(GLLine.journal_id==journal_id, GLLine.account_id==bank.gl_account_id)).all()
@@ -422,10 +488,11 @@ def _reconciled(db:Session,journal_id:int):
     unmatched = select(FinanceBankUnreconcile.id).where(
         FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
     ).exists()
+    from .bank_matching import matched_journal_ids
     return bool(db.scalar(select(FinanceBankReconciliation.id).where(
         FinanceBankReconciliation.journal_id == journal_id,
         ~unmatched,
-    )))
+    ))) or journal_id in matched_journal_ids(db)
 
 
 def _statement_evidence_hash(doc:Document):
@@ -485,8 +552,8 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
-        qty=positive_minor(d.get('quantity'))
-        rate=positive_minor(d.get('unit_cost_paise'))
+        qty=positive_minor(d.get('quantity'),'Quantity')
+        rate=positive_minor(d.get('unit_cost_paise'),'Unit cost (paise)')
         if qty*rate>=MAX_AMOUNT:raise ValueError('Goods receipt value exceeds financial limit')
         ref=required_text(d['receipt_reference'],'Goods receipt reference')
         idem=required_text(d['idempotency_key'],'Goods receipt idempotency key')
@@ -497,7 +564,8 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Mixed unit costs require a dedicated valuation policy; cannot guess')
         if sum(r.total_paise for r in receipts)+qty*rate>po.amount_paise:
             raise ValueError('Goods receipts exceed purchase order commitment')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
+        from .direct_bills import po_billed_paise
+        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)) or po_billed_paise(db,po.id):
             raise ValueError('Cannot add receipt after supplier invoice was posted')
         return
     if typ=='finance_inventory_bill':
@@ -517,11 +585,12 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         positive_minor(d.get('amount_paise'))
         if d['amount_paise']!=po.amount_paise or _stock(db,po.id)['received_value_paise']!=d['amount_paise']:
             raise ValueError('Only fully matched GRNI invoices supported; partial bills and discrepancies are blocked')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
+        from .direct_bills import po_billed_paise
+        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)) or po_billed_paise(db,po.id):
             raise ValueError('PO already invoiced')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.entity_id==po.entity_id,
-                      FinanceSupplierBill.supplier_id==po.supplier_id, FinanceSupplierBill.invoice_number==d['invoice_number'])):
-            raise ValueError('Duplicate supplier invoice')
+        from .doc_numbers import duplicate_bill_message
+        clash=duplicate_bill_message(db,po.entity_id,po.supplier_id,d['invoice_number'])
+        if clash:raise ValueError(clash)
         return
     if typ=='finance_material_issue':
         if set(d)!={'po_id','quantity','issue_reference','idempotency_key'}:
@@ -531,7 +600,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
         _policy(db,po.entity_id);_inventory_policy(db,po.entity_id)
-        qty=positive_minor(d.get('quantity'))
+        qty=positive_minor(d.get('quantity'),'Quantity')
         ref=required_text(d['issue_reference'],'Stock issue reference')
         idem=required_text(d['idempotency_key'],'Stock issue idempotency key')
         if db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.idempotency_key==idem)) or db.scalar(select(FinanceMaterialIssue.id).where(FinanceMaterialIssue.po_id==po.id,FinanceMaterialIssue.issue_reference==ref)):
@@ -549,7 +618,7 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
             raise ValueError('Exact signed paise amount required (outflow negative)')
         try:
             if not isinstance(d.get('booking_date'),str) or date.fromisoformat(d['booking_date']).isoformat()!=d['booking_date']:
-                raise ValueError('Invalid bank booking date')
+                raise ValueError('The bank booking date must be a real date written as YYYY-MM-DD.')
         except (TypeError,ValueError):raise ValueError('Bank booking date must be YYYY-MM-DD')
         ref=required_text(d['statement_reference'],'Unique bank statement transaction reference')
         doc=db.get(Document,d.get('evidence_document_id')) if type(d.get('evidence_document_id')) is int else None
@@ -571,6 +640,9 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         if amount!=stmt.signed_amount_paise:raise ValueError('Statement amount/direction does not match bank GL; no partial matches')
         if db.scalar(select(FinanceBankReconciliation.id).where((FinanceBankReconciliation.statement_line_id==stmt.id)|(FinanceBankReconciliation.journal_id==d['journal_id']))):
             raise ValueError('Statement line or journal already reconciled')
+        from .bank_matching import matched_journal_ids, matched_line_ids
+        if stmt.id in matched_line_ids(db) or d['journal_id'] in matched_journal_ids(db):
+            raise ValueError('Statement line or journal already matched')
         journal=db.get(GLJournal,d['journal_id'])
         if actor and journal.source_event=='SUPPLIER_PAYMENT_POSTED':
             payment=db.get(FinanceSupplierPayment,journal.source_id)
@@ -632,7 +704,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import validate
         return validate(db, typ, d, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import validate as bf_validate
         return bf_validate(db, typ, d, actor)
     if typ == 'finance_attach_document':
@@ -644,7 +716,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
         from .sales_invoices import validate as si_validate
         return si_validate(db, typ, d, actor)
-    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'):
+    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance', 'sales_reverse_advance_allocation', 'sales_reverse_advance'):
         from .sales_receipts import validate as sr_validate
         return sr_validate(db, typ, d, actor)
     if typ in ('finance_vendor_credit', 'finance_reverse_vendor_credit', 'sales_credit_note', 'sales_reverse_credit_note'):
@@ -656,7 +728,10 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import validate as rb_validate
         return rb_validate(db, typ, d, actor)
-    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill'):
+    if typ in BOOKS_EXTRA_TYPES:
+        from .books_extras import validate as bx_validate
+        return bx_validate(db, typ, d, actor)
+    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import validate
         return validate(db, typ, d, actor)
     if typ == 'finance_expense_category':
@@ -755,11 +830,14 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if _received(db,po.id):raise ValueError('Inventory receipt exists; use the GRNI-matched inventory invoice type')
         if d['amount_paise']!=po.amount_paise:
             raise ValueError('Partial invoices, mismatches, taxes or inventory require the future matching engine; cannot post')
+        from .direct_bills import po_billed_paise
         if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.po_id==po.id)):
             raise ValueError('This PO is already fully invoiced; partial bills not enabled')
-        if db.scalar(select(FinanceSupplierBill.id).where(FinanceSupplierBill.entity_id==po.entity_id,
-                      FinanceSupplierBill.supplier_id==po.supplier_id,FinanceSupplierBill.invoice_number==d['invoice_number'])):
-            raise ValueError('Duplicate supplier invoice')
+        if po_billed_paise(db,po.id):
+            raise ValueError('Part of this PO is already billed. Enter the rest as a supplier bill against the PO.')
+        from .doc_numbers import duplicate_bill_message
+        clash=duplicate_bill_message(db,po.entity_id,po.supplier_id,d['invoice_number'])
+        if clash:raise ValueError(clash)
         _, _, expense, payable = _policy(db, po.entity_id)
         require_three_links(typ, entity_id=po.entity_id, party=db.get(Party, po.supplier_id),
                             source=payable, account=expense)
@@ -776,6 +854,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         payment_date = _calendar_date(d.get('payment_date'), 'Payment date')
         gl, bank = _supplier_payment_source(db, bill.entity_id, d, actor)
         _check_dated_posting(db, bill.entity_id, 'bank' if bank else 'purchases', payment_date, 'Payment date')
+        payment_not_before_bill(payment_date, bill)
         _, _, _, payable = _policy(db, bill.entity_id)
         require_three_links(typ, entity_id=bill.entity_id, party=db.get(Party, bill.supplier_id),
                             source=gl, account=payable)
@@ -865,10 +944,31 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
         if actor:
             from .access import require_project_access
             require_project_access(db,actor,po.project_id)
-        if _has_advance_allocations(db, bill.id):
-            raise ValueError('Allocated supplier advance blocks bill reversal until controlled allocation reversal is implemented')
         required_text(d['reason'],'Documented correction reason',400)
         _policy(db,bill.entity_id)
+        return
+    if typ=='finance_reverse_advance_allocation':
+        alloc, _ = _allocation_to_undo(db, d)
+        bill=db.get(FinanceSupplierBill,alloc.bill_id)
+        po=db.get(FinancePurchaseOrder,bill.po_id)
+        if actor:
+            from .access import require_project_access
+            require_project_access(db,actor,po.project_id)
+        _undo_reason(d)
+        _policy(db,bill.entity_id)
+        return
+    if typ=='finance_reverse_advance':
+        advance, cash = _advance_to_undo(db, d)
+        if actor:
+            from .access import require_project_access
+            require_project_access(db,actor,advance.project_id)
+        if not cash and _reconciled(db, advance.journal_id):
+            raise ValueError('Un-match this advance in Bank feed before undoing it.')
+        if advance_remaining(db, advance.id, cash=cash) != advance.amount_paise:
+            raise ValueError('Undo where this advance was applied or refunded first (the applied advance on each bill, '
+                             'or the refund), then undo the advance.')
+        _undo_reason(d)
+        _policy(db,advance.entity_id)
         return
     if typ=='finance_reverse_bill':
         from .bill_payment_drafts import check_bill_reversal
@@ -885,7 +985,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
             if not _is_reversed(db,payment.journal_id):
                 raise ValueError('Reverse every payment before reversing the bill')
         if _has_advance_allocations(db, bill.id):
-            raise ValueError('Allocated supplier advance blocks bill reversal until controlled allocation reversal is implemented')
+            raise ValueError('Undo the advance applied to this bill first, then reverse the bill.')
         required_text(d['reason'],'Documented correction reason',400)
         _policy(db,bill.entity_id)
         return
@@ -919,7 +1019,7 @@ def _post(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
     assert_posted_journal_balances(db,entity_id)
     _check_open(db,entity_id)
     accounts=[db.get(GLAccount,a) for a in (debit_account,credit_account)]
-    if any(not a or a.entity_id!=entity_id or not a.active or not a.posting_allowed for a in accounts):
+    if any(not a or a.entity_id!=entity_id or not account_is_postable(db, a) for a in accounts):
         raise ValueError('Journal account inactive, nonpostable or cross-entity')
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
@@ -941,7 +1041,8 @@ def _post(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
 
 def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
                 lines:list,ticket_id:int,policy_version:int,supplier_id:int | None=None,
-                entry_date:str | None=None,party_id:int | None=None):
+                entry_date:str | None=None,party_id:int | None=None,
+                line_parties:dict[int,int] | None=None):
     """v0.9.14: the same checks as _post for an entry with more than two lines (a purchase
     with CGST and SGST, an invoice with output GST). lines = [(account_id, side, paise, project_id)].
     Lines come from an approved posting recipe, never from model output; on PostgreSQL the
@@ -960,7 +1061,7 @@ def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_i
     _check_open(db,entity_id)
     for account_id,_,_,_ in lines:
         a=db.get(GLAccount,account_id)
-        if not a or a.entity_id!=entity_id or not a.active or not a.posting_allowed:
+        if not a or a.entity_id!=entity_id or not account_is_postable(db, a):
             raise ValueError('Journal account inactive, nonpostable or cross-entity')
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
@@ -968,7 +1069,10 @@ def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_i
                 policy_version=policy_version,ticket_id=ticket_id,entry_date=entry_date,status='posted')
     db.add(j);db.flush()
     eff_party = party_id if party_id is not None else supplier_id
-    db.add_all([GLLine(journal_id=j.id,account_id=a,side=s,amount_paise=n,project_id=p,supplier_id=supplier_id,party_id=eff_party) for a,s,n,p in lines])
+    # line_parties: a contact on one line only (a manual journal against a supplier's balance), by account.
+    per_line=line_parties or {}
+    db.add_all([GLLine(journal_id=j.id,account_id=a,side=s,amount_paise=n,project_id=p,
+                       supplier_id=per_line.get(a,supplier_id),party_id=per_line.get(a,eff_party)) for a,s,n,p in lines])
     db.flush()
     return j
 
@@ -987,7 +1091,7 @@ def _reverse_posted(db:Session,original_id:int,reason:str,ticket_id:int):
         raise ValueError('Original journal does not meet balancing invariant')
     for line in lines:
         account=db.get(GLAccount,line.account_id)
-        if not account or account.entity_id!=original.entity_id or not account.active or not account.posting_allowed:
+        if not account or account.entity_id!=original.entity_id or not account_is_postable(db, account):
             raise ValueError('Reversal account is inactive or invalid; manual controlled correction required')
     reversal=GLJournal(entity_id=original.entity_id,source_event='JOURNAL_REVERSAL',
          event_key=f'reversal:{original.id}',source_id=original.id,
@@ -1011,7 +1115,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import preview as tj_preview
         return tj_preview(db, typ, d, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import preview as bf_preview
         return bf_preview(db, typ, d, actor)
     if typ == 'finance_attach_document':
@@ -1023,7 +1127,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
         from .sales_invoices import preview as si_preview
         return si_preview(db, typ, d, actor)
-    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'):
+    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance', 'sales_reverse_advance_allocation', 'sales_reverse_advance'):
         from .sales_receipts import preview as sr_preview
         return sr_preview(db, typ, d, actor)
     if typ in ('finance_vendor_credit', 'finance_reverse_vendor_credit', 'sales_credit_note', 'sales_reverse_credit_note'):
@@ -1035,7 +1139,10 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import preview as rb_preview
         return rb_preview(db, typ, d, actor)
-    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill'):
+    if typ in BOOKS_EXTRA_TYPES:
+        from .books_extras import preview as bx_preview
+        return bx_preview(db, typ, d, actor)
+    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import preview as direct_bill_preview
         return direct_bill_preview(db, typ, d, actor)
     if typ == 'finance_expense_category':
@@ -1118,6 +1225,18 @@ def preview(db:Session,typ:str,d:dict,actor=None):
             'balanced':True,'bank_reconciled':False if event=='SUPPLIER_ADVANCE_PAID' else None,
             **({'warnings': supplier_payment_warnings(db, d, advance=True)} if event == SUPPLIER_CASH_ADVANCE_EVENT else {}),
             'note':'Supplier advance is an asset until allocated to an approved supplier bill'}
+    if typ in ('finance_reverse_advance_allocation','finance_reverse_advance'):
+        obj = _allocation_to_undo(db, d)[0] if typ=='finance_reverse_advance_allocation' else _advance_to_undo(db, d)[0]
+        entries=db.scalars(select(GLLine).where(GLLine.journal_id==obj.journal_id)).all()
+        note = ('The bill is owed again and the money goes back to the supplier\'s unused advance, ready to apply again.'
+                if typ=='finance_reverse_advance_allocation' else
+                'The advance is taken off the books and the money goes back to the account it was paid from. '
+                'The original entry stays on record.')
+        return {'event':'JOURNAL_REVERSAL','original_journal_id':obj.journal_id,'currency':'INR',
+                'journal_lines':[{'side':'credit' if x.side=='debit' else 'debit',
+                                  'account_code':db.get(GLAccount,x.account_id).code,'amount_paise':x.amount_paise}
+                                 for x in entries],
+                'amount_paise':obj.amount_paise,'requires_ticket_approval':True,'reason':d['reason'],'note':note}
     if typ in ('finance_reverse_payment','finance_reverse_bill'):
         obj=_payment_to_reverse(db,d) if typ=='finance_reverse_payment' else db.get(FinanceSupplierBill,d['bill_id'])
         journal=db.get(GLJournal,obj.journal_id)
@@ -1151,7 +1270,7 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import apply
         return apply(db, item, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import apply as bf_apply
         return bf_apply(db, item, actor)
     if typ == 'finance_attach_document':
@@ -1163,7 +1282,7 @@ def apply_item(db:Session,item,actor):
     if typ in ('sales_invoice', 'sales_reverse_invoice'):
         from .sales_invoices import apply as si_apply
         return si_apply(db, item, actor)
-    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance'):
+    if typ in ('sales_receipt', 'sales_reverse_receipt', 'sales_advance', 'sales_allocate_advance', 'sales_reverse_advance_allocation', 'sales_reverse_advance'):
         from .sales_receipts import apply as sr_apply
         return sr_apply(db, item, actor)
     if typ in ('finance_vendor_credit', 'finance_reverse_vendor_credit', 'sales_credit_note', 'sales_reverse_credit_note'):
@@ -1175,7 +1294,10 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_recurring_entry', 'finance_account_budget'):
         from .recurring_budgets import apply as rb_apply
         return rb_apply(db, item, actor)
-    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill'):
+    if typ in BOOKS_EXTRA_TYPES:
+        from .books_extras import apply as bx_apply
+        return bx_apply(db, item, actor)
+    if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import apply
         return apply(db, item, actor)
     if typ == 'finance_expense_category':
@@ -1346,6 +1468,16 @@ def apply_item(db:Session,item,actor):
             raise ValueError('Unbalanced ledger prevents period closure')
         obj=ClosedAccountingPeriod(entity_id=d['entity_id'],year_month=d['year_month'],ticket_id=item.ticket_id)
         db.add(obj);db.flush();rid=obj.id;kind='closed_accounting_period'
+    elif typ in ('finance_reverse_advance_allocation','finance_reverse_advance'):
+        row = _allocation_to_undo(db, d)[0] if typ=='finance_reverse_advance_allocation' else _advance_to_undo(db, d)[0]
+        model = type(row)
+        entity_id = row.entity_id if typ=='finance_reverse_advance' else db.get(FinanceSupplierBill,row.bill_id).entity_id
+        db.scalar(select(AccountingEntity).where(AccountingEntity.id==entity_id).with_for_update())
+        original_obj=db.scalar(select(model).where(model.id==row.id).with_for_update())
+        db.info.pop('_period_locks', None)
+        validate_finance_item(db,typ,d)
+        obj=_reverse_posted(db,original_obj.journal_id,d['reason'],item.ticket_id)
+        rid=obj.id;kind='reversing_journal'
     elif typ in ('finance_reverse_payment','finance_reverse_bill'):
         is_payment=typ=='finance_reverse_payment'
         if is_payment:
@@ -1460,23 +1592,22 @@ def apply_item(db:Session,item,actor):
     else:raise ValueError('Unsupported financial event')
     add_audit(db,'finance_'+typ,kind,rid,f'Approved ticket #{item.ticket_id}; {typ}; journal via deterministic engine',actor=actor)
     return {'type':kind,'id':rid,'item_id':item.id,
-            'journal_id':obj.id if typ in ('finance_reverse_payment','finance_reverse_bill') else obj.journal_id if typ in ('finance_bill','finance_inventory_bill','finance_payment','finance_advance','finance_allocate_advance','finance_goods_receipt','finance_material_issue') else None}
+            'journal_id':obj.id if typ in ('finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance') else obj.journal_id if typ in ('finance_bill','finance_inventory_bill','finance_payment','finance_advance','finance_allocate_advance','finance_goods_receipt','finance_material_issue') else None}
 
 
 def trial_balance(db:Session,entity_id:int):
     if not db.get(AccountingEntity,entity_id):raise ValueError('Entity not found')
+    # One trial balance: this is the report engine's closing columns, plus the accounts that have no lines yet.
+    from .financial_statements import trial_balance_report
+    report=trial_balance_report(db,entity_id)
+    closing={r['account_id']:r for r in report['rows']}
     accounts=db.scalars(select(GLAccount).where(GLAccount.entity_id==entity_id).order_by(GLAccount.code)).all()
-    rows=db.execute(select(GLLine.account_id,GLLine.side,func.sum(GLLine.amount_paise))
-         .join(GLJournal,GLJournal.id==GLLine.journal_id)
-         .where(GLJournal.entity_id==entity_id,GLJournal.status=='posted')
-         .group_by(GLLine.account_id,GLLine.side))
-    balances={(aid,side):int(amount) for aid,side,amount in rows}
     result=[]
     for a in accounts:
-        net=balances.get((a.id,'debit'),0)-balances.get((a.id,'credit'),0)
+        r=closing.get(a.id)
         result.append({'code':a.code,'name':a.name,'kind':a.kind,
-                       'debit_paise':max(0,net),'credit_paise':max(0,-net)})
-    return {'entity_id':entity_id,'currency':'INR','accounts':result,
+                       'debit_paise':r['closing_debit_paise'] if r else 0,'credit_paise':r['closing_credit_paise'] if r else 0})
+    return {'entity_id':entity_id,'currency':'INR','accounts':result,'balanced':report['balanced'],
             'total_debit_paise':sum(x['debit_paise'] for x in result),
             'total_credit_paise':sum(x['credit_paise'] for x in result),
             'basis':'posted GL only; no legacy costs or payments included'}

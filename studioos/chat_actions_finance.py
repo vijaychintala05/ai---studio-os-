@@ -102,8 +102,8 @@ def handle_bills_due(db, user, *, week_only: bool = False, calendar_week: bool =
         return _no('viewing bills due')
     ent = _first_entity(db)
     if ent is None:
-        return _reply('No company is set up for accounting yet. Open Ledger & setup to set one up.',
-                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        return _reply('No company is set up for accounting yet. Open Accounting & setup to set one up.',
+                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     from .books_routes import bills_due
     data = bills_due(user=user, db=db)
     overdue = data.get('overdue') or []
@@ -176,8 +176,8 @@ def handle_books_report(db, user, report_kind: str = 'pnl', company=None) -> dic
     from .universal_routes import companies
     entities = companies(user=user, db=db)
     if not entities:
-        return _reply('No company is set up for accounting yet. Open Ledger & setup to set one up.',
-                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        return _reply('No company is set up for accounting yet. Open Accounting & setup to set one up.',
+                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     matches = [row for row in entities if company is None or str(row['id']) == str(company) or row['name'].casefold() == str(company).strip().casefold()]
     if len(matches) != 1:
         message = ('Which company? ' + ', '.join(row['name'] for row in entities[:20]) if company is None
@@ -229,7 +229,7 @@ def handle_period_and_tax_read(db, user, *, include_periods=True, include_tax=Tr
     companies = universal_routes.companies(user=user, db=db)
     if not companies:
         return _reply('No company is set up for accounting yet.',
-                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     lines = ['Period locks by company:']
     for company in companies[:20]:
         rows = period_routes.locks(entity_id=company['id'], user=user, db=db)
@@ -262,8 +262,8 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         report = 'chart'
     capability = CAPABILITIES.get((action_key, report))
     if capability is None or capability['status'] != 'chat':
-        result = _reply('I cannot read that ledger report in chat yet. Open Ledger & setup.',
-                        [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        result = _reply('I cannot read that ledger report in chat yet. Open Accounting & setup.',
+                        [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
         result['gap'] = {'reason': 'unknown_report', 'action': action_key, 'report': report}
         return result
     if report == 'parties':
@@ -327,10 +327,19 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if len(entries) > 20 or data.get('truncated'):
             lines.append('The entry list is shortened.')
         return _reply('\n'.join(lines), link)
+    if report == 'watchlist':
+        rows = routes.account_watchlist(user=user, db=db).get('accounts') or []
+        if not rows:
+            return _reply('You are not watching any accounts. Open an account page in Chart of accounts and choose Watch this account.', link)
+        lines = [f'Accounts you watch ({len(rows)}):']
+        for r in rows[:20]:
+            tail = f" — {_rs(int(r['balance_paise']))} {r.get('side') or ''}".rstrip() if r.get('balance_paise') is not None else ''
+            lines.append(f"- {r['code']}: {r['name']}{' (inactive)' if r.get('active') is False else ''}{tail}")
+        return _reply('\n'.join(lines), link)
     companies = routes.companies(user=user, db=db)
     if not companies:
-        return _reply('No company is set up for accounting yet. Open Ledger & setup to set one up.',
-                      [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        return _reply('No company is set up for accounting yet. Open Accounting & setup to set one up.',
+                      [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     company = fields.get('company') or fields.get('entity_id')
     if company is not None:
         matches = [c for c in companies if str(c['id']) == str(company) or c['name'].casefold() == str(company).casefold()]
@@ -359,10 +368,34 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if len(rows) > 50:
             lines.append('Open Chart of accounts to see the full chart.')
         return _reply('\n'.join(lines), link)
+    if report == 'account_page':
+        from fastapi import HTTPException
+        accounts = routes.chart_of_accounts_report(entity_id=entity['id'], user=user, db=db).get('accounts') or []
+        account = fields.get('account') or fields.get('account_id')
+        found = [row for row in accounts if account is not None and str(account).strip().casefold() in
+                 (str(row['id']).casefold(), str(row['code']).casefold(), str(row['name']).casefold())]
+        if len(found) != 1:
+            text = 'Which account? ' if account is None else 'I could not find a unique account. Which account? '
+            return _reply(text + ', '.join(f"{row['code']} {row['name']}" for row in accounts[:20]), link, ['account'])
+        try:
+            data = routes.account_details_report(entity_id=entity['id'], account_id=found[0]['id'], limit=5, user=user, db=db)
+        except HTTPException as error:
+            return _reply(f'The account page could not be read: {error.detail}', link)
+        acc = data['account']
+        lines = [f"{acc.get('display_code') or acc['code']} {acc['name']} — {' › '.join(c['name'] for c in data['breadcrumb'])}"]
+        if data.get('purposes'):
+            lines.append('Used as: ' + ', '.join(data['purposes']) + '.')
+        lines.append('Where it is used: ' + ('; '.join(u['text'] for u in data['where_used']) + '.' if data['where_used'] else 'nothing depends on it, so it can be made inactive.'))
+        if data.get('sub_accounts'):
+            lines.append(f"It has {len(data['sub_accounts'])} sub-accounts.")
+        last = (data.get('history') or [None])[0]
+        if last:
+            lines.append(f"Last changed {(last.get('when') or '')[:10]} by {last.get('by') or 'someone'} (ticket #{last['ticket_id']}).")
+        return _reply('\n'.join(lines), link)
     if report == 'general_ledger':
         from fastapi import HTTPException
         accounts = routes.chart_of_accounts_report(entity_id=entity['id'], user=user, db=db).get('accounts') or []
-        ledger_link = [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}]
+        ledger_link = [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}]
         if not accounts:
             return _reply('No chart of accounts is set up for this company yet.', ledger_link)
         account = fields.get('account') or fields.get('account_id')
@@ -388,7 +421,7 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         lines.append(f"Opening (debit positive): {_rs(int(data['opening_signed_debit_paise']))}; debits {_rs(int(data['debit_paise']))}; credits {_rs(int(data['credit_paise']))}; closing (debit positive): {_rs(int(data['closing_signed_debit_paise']))}.")
         lines.append(f"Basis: {data['basis']}")
         if len(entries) > 50:
-            lines.append('The list is shortened; open Ledger & setup for more.')
+            lines.append('The list is shortened; open Accounting & setup for more.')
         return _reply('\n'.join(lines), ledger_link)
     if report == 'payables':
         data = routes.payable_register(entity_id=entity['id'], user=user, db=db)
@@ -399,8 +432,8 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if data.get('basis'):
             lines.append(f"Basis: {data['basis']}.")
         if len(rows) > 50:
-            lines.append('The list is shortened; open Ledger & setup for the full list.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+            lines.append('The list is shortened; open Accounting & setup for the full list.')
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'banks':
         from .chat_query_records import masked_bank_identifier
         rows = routes.banks(entity_id=entity['id'], user=user, db=db)
@@ -410,10 +443,10 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
             lines.append('No banks are set up yet.')
         if len(rows) > 50:
             lines.append('The list is shortened.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'bank_book':
         banks = routes.banks(entity_id=entity['id'], user=user, db=db)
-        ledger_link = [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}]
+        ledger_link = [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}]
         if not banks:
             return _reply('No banks are set up for this company yet.', ledger_link)
         bank = fields.get('bank') or fields.get('bank_id')
@@ -436,7 +469,7 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if data.get('note'):
             lines.append(data['note'])
         if len(rows) > 50:
-            lines.append('The list is shortened; open Ledger & setup for more.')
+            lines.append('The list is shortened; open Accounting & setup for more.')
         return _reply('\n'.join(lines), ledger_link)
     if report == 'closed_periods':
         rows = routes.closed_periods(entity_id=entity['id'], user=user, db=db)
@@ -446,7 +479,7 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
             lines.append('No accounting periods are closed yet.')
         if len(rows) > 50:
             lines.append('The list is shortened.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'staff_claims':
         rows = routes.staff_claims(entity_id=entity['id'], user=user, db=db)
         lines = [f"Open staff claims for {entity['name']} ({min(len(rows), 50)} shown):"]
@@ -454,8 +487,8 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if not rows:
             lines.append('No open staff claims found.')
         if len(rows) > 50:
-            lines.append('The list is shortened; open Ledger & setup for more.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+            lines.append('The list is shortened; open Accounting & setup for more.')
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'reversals':
         rows = routes.reversal_register(entity_id=entity['id'], user=user, db=db)
         lines = [f"Reversals for {entity['name']} ({min(len(rows), 50)} shown):"]
@@ -463,8 +496,8 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if not rows:
             lines.append('No reversals found.')
         if len(rows) > 50:
-            lines.append('The list is shortened; open Ledger & setup for more.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+            lines.append('The list is shortened; open Accounting & setup for more.')
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'journals':
         rows = routes.journal_register(entity_id=entity['id'], user=user, db=db, limit=51, offset=0)
         lines = [f"Journals for {entity['name']} ({min(len(rows), 50)} shown):"]
@@ -472,8 +505,8 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if not rows:
             lines.append('No journals found.')
         if len(rows) > 50:
-            lines.append('The list is shortened; open Ledger & setup for more.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+            lines.append('The list is shortened; open Accounting & setup for more.')
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'advances':
         data = routes.supplier_advances(entity_id=entity['id'], user=user, db=db)
         rows = data.get('advances') or []
@@ -482,15 +515,15 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if not rows:
             lines.append('No supplier advances found.')
         if len(rows) > 50:
-            lines.append('The list is shortened; open Ledger & setup for more.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+            lines.append('The list is shortened; open Accounting & setup for more.')
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report == 'integrity':
         from fastapi import HTTPException
         try:
             data = routes.financial_integrity_report(entity_id=entity['id'], user=user, db=db)
         except HTTPException:
-            return _reply('The ledger integrity check could not be completed. Open Ledger & setup for details.',
-                          [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+            return _reply('The ledger integrity check could not be completed. Open Accounting & setup for details.',
+                          [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
         findings = data.get('findings') or []
         if data.get('passed') is True and not data.get('truncated'):
             lines = [f"The ledger integrity check for {entity['name']} found no issues in its checks."]
@@ -498,11 +531,11 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
             lines = [f"The ledger integrity check for {entity['name']} needs review ({len(findings)} findings)."]
             lines.extend(f"- {row.get('message', 'Review this finding')}" for row in findings[:20])
             if len(findings) > 20 or data.get('truncated'):
-                lines.append('The findings shown are incomplete; open Ledger & setup for details.')
-        return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+                lines.append('The findings shown are incomplete; open Accounting & setup for details.')
+        return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
     if report != 'trial_balance':
-        result = _reply('The chat cannot show this report yet. Open Ledger & setup to continue.',
-                        [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+        result = _reply('The chat cannot show this report yet. Open Accounting & setup to continue.',
+                        [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
         result['gap'] = {'reason': 'unsupported', 'action': action_key, 'report': report}
         return result
     data = routes.trial_balance(entity_id=entity['id'], user=user, db=db)
@@ -516,7 +549,7 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         lines.append(f"Basis: {data['basis']}.")
     if len(rows) > 50:
         lines.append('The list is shortened; open the ledger to see the full report.')
-    return _reply('\n'.join(lines), [{'label': 'Open Ledger & setup', 'view': 'ledger', 'kind': 'screen'}])
+    return _reply('\n'.join(lines), [{'label': 'Open Accounting & setup', 'view': 'ledger', 'kind': 'screen'}])
 
 
 def dispatch_finance_action(db, user, action_key: str, fields: dict, source_id: int):

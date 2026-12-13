@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import rhythm_core as core
 from .access import can_access_project, visible_project_ids
 from .db import Document, FlexibleRecord, Project, ProjectMember, SiteReport, Task, User
@@ -41,6 +42,26 @@ def _open_snags(db, project_ids):
 def _stages():
     from .project_budget import PROJECT_STAGES
     return list(PROJECT_STAGES)
+
+
+def books_people(db, project, already_listed):
+    """The linked client, and suppliers with a purchase order, bill or expense on this project that are not already
+    listed as project contacts. Names only; amounts stay in Money."""
+    from sqlalchemy import union
+    from .db import FinanceDirectBill, FinanceDirectBillLine, FinanceExpense, FinancePurchaseOrder, GLLine, Party
+
+    client = db.get(Party, project.client_id) if project.client_id else None
+    ids = union(
+        select(FinancePurchaseOrder.supplier_id).where(FinancePurchaseOrder.project_id == project.id),
+        select(FinanceDirectBill.supplier_id).join(FinanceDirectBillLine, FinanceDirectBillLine.bill_id == FinanceDirectBill.id)
+        .where(FinanceDirectBillLine.project_id == project.id),
+        select(FinanceExpense.vendor_id).where(FinanceExpense.project_id == project.id, FinanceExpense.vendor_id.is_not(None)),
+        select(GLLine.supplier_id).where(GLLine.project_id == project.id, GLLine.supplier_id.is_not(None)),
+    ).subquery()
+    suppliers = db.scalars(select(Party).where(Party.id.in_(select(ids.c[0])), Party.deleted_at.is_(None),
+                                               Party.id.not_in(already_listed or {-1})).order_by(Party.name)).all()
+    return {'client': {'id': client.id, 'name': client.name} if client and not client.deleted_at else None,
+            'books_suppliers': [{'id': s.id, 'name': s.name} for s in suppliers]}
 
 
 def _today():
@@ -84,7 +105,7 @@ def project_register(user: User = Depends(current_user), db: Session = Depends(g
         for i in ids:
             rows[i]['last_report'] = ''
         for r in db.scalars(select(SiteReport).where(SiteReport.project_id.in_(ids or [-1]), SiteReport.deleted_at.is_(None))):
-            day = r.report_date or r.created_at.date().isoformat()
+            day = r.report_date or _firm_date(r.created_at).isoformat()
             rows[r.project_id]['last_report'] = max(day, rows[r.project_id]['last_report'])
     return {'today': today.isoformat(), 'stages': list(PROJECT_STAGES), 'projects': list(rows.values())}
 
@@ -176,16 +197,16 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                                                               'due': (r.data or {}).get('due_date', ''), 'photos': photos.get(r.id, [])} for r in shown]}
     if 'site' in allowed:
         reports = db.scalars(select(SiteReport).where(SiteReport.project_id == p.id, SiteReport.deleted_at.is_(None)).order_by(SiteReport.id.desc()).limit(5)).all()
-        out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or r.created_at.date().isoformat()} for r in reports]}
+        out['data']['site'] = {'items': [{'id': r.id, 'note': r.note[:300], 'date': r.report_date or _firm_date(r.created_at).isoformat()} for r in reports]}
     if 'money' in allowed:
-        from .operating_totals import portfolio_totals, amounts, project_expense
+        from .operating_totals import portfolio_totals, amounts
         from .money_rules import books_configured
-        actual, basis = project_expense(db, p.id)
         by_p, _ = portfolio_totals(db, p.id)
         totals = by_p.get(p.id, amounts(0, 0))
-        committed = int(totals.get('commitments_paise', 0))
-        known = int(totals.get('known_costs_paise', actual + committed))
-        util_pct = round((known * 100.0) / approved_budget, 1) if (approved_budget and approved_budget > 0) else None
+        actual, basis = totals['actual_paise'], totals['basis']     # posted Books costs plus approved staff time (E3)
+        committed = int(totals['commitments_paise'])
+        known = int(totals['known_costs_paise'])
+        util_pct = project_budget.budget_position(p, known)['utilisation_pct']
         exp_profit = (p.contract_value_paise - known) if p.contract_value_paise is not None else None
         out['data']['money'] = {
             'budget_paise': approved_budget if approved_budget is not None else 0,
@@ -197,6 +218,8 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
             'contract_value_paise': p.contract_value_paise,
             'contract_status': p.contract_status or 'not_decided',
             'cost_to_date_paise': actual,
+            'posted_cost_paise': totals['posted_paise'],
+            'staff_time_cost_paise': totals['staff_time_paise'],
             'committed_paise': committed,
             'known_costs_paise': known,
             'utilisation_pct': util_pct,
@@ -219,6 +242,10 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
                                  'open_tasks_by_person': [{'name': n, 'open': c} for n, c in sorted(by_name.items())],
                                  'contacts': [{'id': link.id, 'party_id': party.id, 'name': party.name, 'role': link.role}
                                               for link, party in active_contacts(db, [p.id])]}
+        from .roles import CONTACT_ROLES
+        if role in CONTACT_ROLES:
+            # The project's client and the suppliers Books has on it, so People matches Books (BOOKS_PROJECTS_GAPS A6, E2).
+            out['data']['people'].update(books_people(db, p, {party.id for _, party in active_contacts(db, [p.id])}))
         if not as_role and role in ('admin', 'manager'):
             out['data']['people']['contact_options'] = contact_options(db)
     return out

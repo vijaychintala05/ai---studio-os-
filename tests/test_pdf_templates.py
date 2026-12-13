@@ -4,6 +4,7 @@ Fictional names and amounts only. PDF text is read straight from the file, so th
 compression for the length of each test.
 """
 import base64
+from datetime import timedelta
 import io
 
 import pytest
@@ -288,7 +289,8 @@ def test_invoice_history_counts_receipts_and_tds(admin):
         tds_id, bank_id = tds.id, bank.id
     r = write(admin, 'post', '/api/sales/invoices', {
         'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id, 'invoice_number': 'INV-HIST-1',
-        'invoice_date': '2026-11-10', 'due_date': '2026-12-10', 'supply_type': 'intra', 'ar_account_id': sa['ar_id'],
+        # Due 30 days from today, so the PDF keeps saying PART PAID instead of turning OVERDUE as the calendar moves.
+        'invoice_date': '2026-11-10', 'due_date': (_today() + timedelta(days=30)).isoformat(), 'supply_type': 'intra', 'ar_account_id': sa['ar_id'],
         'cgst_account_id': sa['cgst_id'], 'sgst_account_id': sa['sgst_id'],
         'lines': [{'income_account_id': sa['rev_id'], 'description': 'Design milestone', 'sac_hsn': '998391',
                    'quantity': 1, 'rate_paise': 100_000, 'tax_rate_bps': 1800}]})

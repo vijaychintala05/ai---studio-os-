@@ -98,7 +98,7 @@ def workload(assignee: str, due_date: str, start_date: str = '', estimate_minute
     try:
         result = core.workload_check(
             tasks=tasks, new_task={'id': task_id or None, 'minutes': estimate_minutes, 'start': start_date, 'due': due_date},
-            capacity=setting(db, 'work_daily_capacity_minutes'), off_weekdays=week_off(db), holidays=holiday_dates(db),
+            capacity=setting(db, 'work_daily_capacity_minutes'), off_weekdays=week_off(db), holidays=holiday_dates(db, person.id if person else None),
             leave_days=leave_dates(db, person.id) if can_see_leave else set(), today=studio_today())
     except ValueError as e:
         raise HTTPException(400, str(e))

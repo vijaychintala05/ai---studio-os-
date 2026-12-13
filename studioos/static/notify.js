@@ -1,5 +1,7 @@
 'use strict';
-/* StudioOS notices: a bell with the unread count, the list of notices, and the button that turns on phone alerts.
+/* StudioOS notices: a bell with the unread count, the list of notices, the button that turns on phone alerts, and
+   (under "Email, calendar and quiet hours") which notices also come by email, a private calendar link for Google Calendar,
+   and the hours when notices that are not urgent wait.
    Phone alerts on an iPhone need StudioOS added to the Home Screen first (Share, then Add to Home Screen), iOS 16.4 or newer,
    and the button below must be tapped by the person: the phone refuses to ask for permission any other way.
    No inline styles (strict CSP). */
@@ -90,6 +92,72 @@
     return box;
   }
 
+  // Email me: which of my own notices also come by email. Shown only when the owner has set up the mail server.
+  async function emailBox() {
+    const box = el('div', 'notify-setup'); const note = el('p');
+    let status = null;
+    try { status = await api('/api/notifications/email'); } catch (e) { return null; }
+    if (!status.configured) { note.textContent = 'Email notices are not switched on for this StudioOS yet. Ask the owner to finish the mail setup.'; box.appendChild(note); return box; }
+    if (!status.has_email) { note.textContent = 'Add your email address to your StudioOS profile to get notices by email.'; box.appendChild(note); return box; }
+    const label = el('label', 'notify-field', 'Email me');
+    const pick = el('select');
+    for (const m of status.modes) { const o = el('option', '', m.label); o.value = m.id; o.selected = m.id === status.mode; pick.appendChild(o); }
+    pick.addEventListener('change', () => api('/api/notifications/email', {method: 'PUT', body: JSON.stringify({mode: pick.value})})
+      .then(() => { note.textContent = 'Saved.'; }).catch(e => { note.textContent = e.message; }));
+    label.appendChild(pick);
+    const test = el('button', 'btn btn-secondary btn-sm', 'Send me a test email'); test.type = 'button';
+    test.addEventListener('click', () => api('/api/notifications/email/test', {method: 'POST'})
+      .then(() => { note.textContent = 'Test email sent. Check your inbox (and spam folder).'; }).catch(e => { note.textContent = e.message; }));
+    box.append(label, note, test);
+    return box;
+  }
+
+  // My tasks in Google Calendar: a private link that Google Calendar reads by itself. Shown once, when it is made.
+  async function calendarBox() {
+    const box = el('div', 'notify-setup'); const note = el('p');
+    let status = null;
+    try { status = await api('/api/notifications/calendar'); } catch (e) { return null; }
+    const show = (url) => {
+      box.replaceChildren();
+      const how = el('p', '', 'In Google Calendar on a computer: next to "Other calendars" press +, choose "From URL", paste this link and press "Add calendar". Keep the link private: anyone who has it can see your task names.');
+      const field = el('input', 'notify-link'); field.type = 'text'; field.readOnly = true; field.value = url; field.setAttribute('aria-label', 'Your calendar link');
+      const copy = el('button', 'btn btn-secondary btn-sm', 'Copy link'); copy.type = 'button';
+      copy.addEventListener('click', () => { field.select(); (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => { copy.textContent = 'Copied'; }).catch(() => { copy.textContent = 'Select and copy the link'; }); });
+      box.append(how, field, copy);
+    };
+    const make = (text) => { const b = el('button', 'btn btn-secondary btn-sm', text); b.type = 'button';
+      b.addEventListener('click', () => api('/api/notifications/calendar/link', {method: 'POST'}).then(d => show(d.url)).catch(e => { note.textContent = e.message; })); return b; };
+    if (status.on) {
+      note.textContent = 'Your tasks are on your calendar link. Lost the link, or shared it by mistake? Make a new one: the old one stops working.';
+      const off = el('button', 'btn btn-secondary btn-sm', 'Switch off'); off.type = 'button';
+      off.addEventListener('click', () => api('/api/notifications/calendar', {method: 'DELETE'}).then(() => { note.textContent = 'Calendar link switched off.'; off.remove(); }).catch(e => { note.textContent = e.message; }));
+      box.append(note, make('Make a new link'), off);
+    } else {
+      note.textContent = 'See your StudioOS tasks with due dates in Google Calendar.';
+      box.append(note, make('Get my calendar link'));
+    }
+    return box;
+  }
+
+  // Quiet hours: notices that are not urgent wait until they end. The same start and end means none.
+  async function quietBox() {
+    const box = el('div', 'notify-setup'); const note = el('p', '', 'Quiet hours: notices that are not urgent wait until they end.');
+    let q = null;
+    try { q = await api('/api/notifications/quiet-hours'); } catch (e) { return null; }
+    const hour = (name, label, chosen) => {
+      const wrapLabel = el('label', 'notify-field', label); const pick = el('select'); pick.name = name;
+      for (let h = 0; h < 24; h++) { const o = el('option', '', String(h).padStart(2, '0') + ':00'); o.value = String(h); o.selected = h === chosen; pick.appendChild(o); }
+      wrapLabel.appendChild(pick); return [wrapLabel, pick];
+    };
+    const [fromLabel, from] = hour('quiet_start', 'From', q.quiet_start);
+    const [toLabel, to] = hour('quiet_end', 'Until', q.quiet_end);
+    const save = () => api('/api/notifications/quiet-hours', {method: 'PUT', body: JSON.stringify({quiet_start: Number(from.value), quiet_end: Number(to.value)})})
+      .then(() => { note.textContent = from.value === to.value ? 'Saved. No quiet hours.' : 'Quiet hours saved.'; }).catch(e => { note.textContent = e.message; });
+    from.addEventListener('change', save); to.addEventListener('change', save);
+    box.append(note, fromLabel, toLabel);
+    return box;
+  }
+
   function setBadge(n) { badge.textContent = n > 99 ? '99+' : String(n); badge.hidden = !n; btn.setAttribute('aria-label', n ? `Notices, ${n} unread` : 'Notices'); }
 
   async function refreshCount() {
@@ -102,6 +170,9 @@
     panel.replaceChildren();
     const head = el('div', 'notify-head'); head.appendChild(el('strong', '', 'Notices'));
     panel.append(head, box);
+    const more = el('details', 'notify-more'); more.appendChild(el('summary', '', 'Email, calendar and quiet hours'));
+    for (const extra of await Promise.all([emailBox(), calendarBox(), quietBox()])) if (extra) more.appendChild(extra);
+    panel.appendChild(more);
     if (!data || !data.items.length) { panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.')); return; }
     for (const item of data.items) {
       const row = el('button', 'notify-item' + (item.read ? '' : ' is-unread') + (item.urgency === 'urgent' ? ' is-urgent' : ''));

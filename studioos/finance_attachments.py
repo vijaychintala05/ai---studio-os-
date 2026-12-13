@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .db import (AccountingEntity, Document, FinanceAttachment, FinanceDirectBill,
+from .db import (AccountingEntity, Document, GLAccount, FinanceAttachment, FinanceDirectBill,
                  FinanceDirectBillPayment, FinanceExpense, FinanceManualJournal,
                  FinanceSupplierBill, FinanceSupplierPayment, FinanceTransfer)
 
@@ -27,6 +27,7 @@ TARGET_MODELS = {
     'transfer': FinanceTransfer,
     'manual_journal': FinanceManualJournal,
     'expense': FinanceExpense,
+    'gl_account': GLAccount,   # a file on a chart-of-accounts account (plan 5.O)
 }
 
 
@@ -62,6 +63,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     target = db.get(model, target_id)
     if not target:
         raise ValueError(f'{kind.replace("_", " ").title()} #{target_id} not found.')
+    if getattr(target, 'entity_id', ent_id) != ent_id:
+        raise ValueError('That record belongs to another company.')
     doc_id = int(d.get('document_id') or 0)
     doc = db.get(Document, doc_id)
     if not doc:
