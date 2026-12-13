@@ -362,7 +362,7 @@ function rpBodyHtml() {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Activity</th><th class="num">Net</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No bank or cash activity.</p>');
   }
   const rows = (d.rows || []).map(x => `<tr><td>${esc(x.code + ' ' + x.name)}</td><td class="num">${esc(bkRs(x.budget_paise))}</td><td class="num">${esc(bkRs(x.actual_paise))}</td>` +
-    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${x.over_budget ? pill('Over budget', 'critical') : pill('On track', 'good')}</td></tr>`).join('');
+    `<td class="num">${esc(bkRs(x.variance_paise))}</td><td>${pill(x.status || (x.over_budget ? 'Over budget' : 'On track'), x.over_budget ? 'critical' : x.status === 'Below target' ? 'warn' : 'good')}</td></tr>`).join('');
   return rows
     ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Account</th><th class="num">Budget</th><th class="num">Actual</th><th class="num">Variance</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
     : '<p class="muted">No monthly account budgets set for this month.</p>';
@@ -426,7 +426,7 @@ function rpTaxToolsView() {
     : '';
 
   const recRows = (state.rp.recurring || []).map(r => `<tr><td><strong>${esc(r.title)}</strong></td><td>${esc(rpEventLabel(r.entry_kind))}</td><td>${esc(r.cadence)}</td><td>${esc(r.next_run_date)}</td>` +
-    `<td><button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button></td></tr>`).join('');
+    `<td>${r.due === false ? `<span class="muted">Due on ${esc(r.next_run_date)}</span>` : `<button type="button" class="btn btn-secondary btn-sm" data-rp="gen-rec" data-id="${Number(r.id)}">Generate Draft</button>`}</td></tr>`).join('');
 
   return head('Tax & Recurring', 'GST & TDS preview calculator, company tax settings, draft-only recurring entries, and monthly account budgets.') +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Live GST & TDS Calculator (Sole Proprietorship rules)</div></div><div class="panel-body">` +
@@ -599,6 +599,8 @@ document.addEventListener('click', async e => {
     try {
       const res = await api(`/api/books/recurring/${Number(genRec.dataset.id)}/generate-draft`, {method: 'POST', body: '{}'});
       notify(`Draft change request #${res.ticket_id} generated and sent to Inbox for approval.`);
+      const rec = await api('/api/books/recurring').catch(() => null);   // the template moves on to its next period
+      if (rec) { state.rp.recurring = rec.entries || []; render(); }
     } catch (err) {
       notify(err.message, true);
     } finally {

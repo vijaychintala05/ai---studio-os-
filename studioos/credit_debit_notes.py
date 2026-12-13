@@ -42,6 +42,16 @@ def _acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GLAccount:
     return a
 
 
+def _tax_left(db: Session, model, link_col, link_id: int, doc_tax: int) -> int:
+    """GST on a document not yet taken back by its unreversed credit notes. A credit note against an invoice or
+    bill can take back at most this much tax, so GST returns never reduce more tax than the document charged."""
+    from sqlalchemy import func
+    credited = db.scalar(select(func.coalesce(func.sum(model.tax_paise), 0)).where(
+        link_col == link_id, model.journal_id.is_not(None),
+        ~select(FinanceReversal.id).where(FinanceReversal.original_journal_id == model.journal_id).exists()))
+    return max(0, int(doc_tax or 0) - int(credited or 0))
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'finance_vendor_credit':
         ent_id = int(d.get('entity_id') or 0)
@@ -84,6 +94,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if taxable + tax > owed:
                 raise ValueError(f'This credit is more than is still owed on bill {bill.invoice_number} '
                                  f'(₹{owed / 100:,.2f}). Record it without a bill, or lower the amount.')
+            left = _tax_left(db, FinanceVendorCredit, FinanceVendorCredit.bill_id, bill.id,
+                             bill.cgst_paise + bill.sgst_paise + bill.igst_paise)
+            if tax > left:
+                raise ValueError(f'The GST on this credit (₹{tax / 100:,.2f}) is more than the GST left on bill '
+                                 f'{bill.invoice_number} (₹{left / 100:,.2f}).')
             bill_id = bill.id
         return {
             'entity_id': ent_id, 'supplier_id': sup.id, 'bill_id': bill_id, 'project_id': proj_id,
@@ -157,6 +172,11 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             if taxable + tax > owed:
                 raise ValueError(f'This credit note is more than is still owed on invoice {inv.invoice_number} '
                                  f'(₹{owed / 100:,.2f}). Record it without an invoice, or lower the amount.')
+            left = _tax_left(db, SalesCreditNote, SalesCreditNote.invoice_id, inv_id,
+                             inv.cgst_paise + inv.sgst_paise + inv.igst_paise)
+            if tax > left:
+                raise ValueError(f'The GST on this credit note (₹{tax / 100:,.2f}) is more than the GST left on invoice '
+                                 f'{inv.invoice_number} (₹{left / 100:,.2f}).')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 3:
             raise ValueError('Reason is required.')

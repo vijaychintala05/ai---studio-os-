@@ -214,7 +214,7 @@ function bkBillsDueHtml() {
     `<strong id="bkDueSummary" aria-live="polite">0 bills selected · Total ₹0.00</strong></div>` +
     bkDueGroupHtml('Overdue', overdue) + bkDueGroupHtml('Due this week', week) + bkDueGroupHtml('Due later', later) +
     `<div class="g-form money-form-divider"><label class="g-field"><span>Pay from</span><select name="paid_through_id" class="form-input" required>${accOpts}</select></label>` +
-    `<label class="g-field"><span>Payment date</span><input type="date" name="payment_date" class="form-input" required value="${esc(d.today || '')}"></label>` +
+    `<label class="g-field"><span>Payment date</span><input type="date" name="payment_date" class="form-input" required value="${esc(d.today || '')}" max="${esc(d.today || '')}"></label>` +
     `<label class="g-field"><span>Reference (UTR or cheque no.)</span><input name="payment_reference" class="form-input" maxlength="120" required placeholder="UTR / cheque ref"></label></div>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
@@ -318,7 +318,7 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Supplier *</span><select name="supplier_id" class="form-input" required>${vendOpts}</select></label>` +
     `<label class="g-field"><span>Purchase order (optional)</span><select name="po_id" class="form-input">${poOpts}</select></label>` +
     `<label class="g-field"><span>Invoice number *</span><input name="invoice_number" class="form-input" maxlength="120" required placeholder="INV-2026-001"></label>` +
-    `<label class="g-field"><span>Bill date *</span><input type="date" name="bill_date" class="form-input" required value="${esc(today)}"></label>` +
+    `<label class="g-field"><span>Bill date *</span><input type="date" name="bill_date" class="form-input" required value="${esc(today)}" max="${esc(today)}"></label>` +
     `<label class="g-field"><span>Payment terms (days) *</span><input type="number" name="payment_terms_days" class="form-input" min="0" max="365" required value="30"></label>` +
     `<label class="g-field"><span>Due date *</span><input type="date" name="due_date" class="form-input" required value="${esc(due)}"></label>` +
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
@@ -431,7 +431,7 @@ function bkTransferFormHtml() {
     `<label class="g-field"><span>From account</span><select name="from_account_id" class="form-input" required>${fromOpts}</select></label>` +
     `<label class="g-field"><span>To account</span><select name="to_account_id" class="form-input" required>${toOpts}</select></label>` +
     `<label class="g-field"><span>Amount (₹)</span><input name="amount" class="form-input" inputmode="decimal" required placeholder="0.00"></label>` +
-    `<label class="g-field"><span>Date</span><input type="date" name="transfer_date" class="form-input" required value="${esc(opts.today || '')}"></label>` +
+    `<label class="g-field"><span>Date</span><input type="date" name="transfer_date" class="form-input" required value="${esc(opts.today || '')}" max="${esc(opts.today || '')}"></label>` +
     `<label class="g-field"><span>Reference</span><input name="reference" class="form-input" maxlength="120" placeholder="UTR / slip no."></label>` +
     `<label class="g-field"><span>Note</span><input name="note" class="form-input" maxlength="400" placeholder="Optional note"></label>` +
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary"${sameBlocked ? ' disabled' : ''}>Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
@@ -678,7 +678,7 @@ function bkManualJournalFormHtml() {
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Manual journal</div><div class="panel-sub">Owner / accountant adjustment. Debits and credits must match.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkJournalForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Company</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
-    `<label class="g-field"><span>Date</span><input type="date" name="entry_date" class="form-input" required value="${esc(opts.today || '')}"></label>` +
+    `<label class="g-field"><span>Date</span><input type="date" name="entry_date" class="form-input" required value="${esc(opts.today || '')}" max="${esc(opts.today || '')}"></label>` +
     `<label class="g-field"><span>Reference</span><input name="reference" class="form-input" maxlength="120" placeholder="JV-001"></label>` +
     `<label class="g-field"><span>Narration</span><input name="narration" class="form-input" maxlength="400" required placeholder="Reason for entry"></label>` +
     `</div>` + (opts.companies.some(c => c.opening_allowed)
@@ -737,7 +737,7 @@ function bkApplyPanel(d) {
     `<form id="bkApplySourceForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
     `<label class="g-field"><span>Bill</span><select name="bill_id" class="form-input" required>${options}</select></label>` +
     `<label class="g-field"><span>Amount (₹)</span><input name="amount" class="form-input" inputmode="decimal" required value="${(amount / 100).toFixed(2)}"></label>` +
-    `<label class="g-field"><span>Date applied</span><input type="date" name="allocation_date" class="form-input" required value="${esc(day)}" min="${esc(floor)}"></label>` +
+    `<label class="g-field"><span>Date applied</span><input type="date" name="allocation_date" class="form-input" required value="${esc(day)}" min="${esc(floor)}" max="${esc(d.today || '')}"></label>` +
     `</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>` +
     `<button type="button" class="btn btn-secondary" data-bk="apply-cancel">Cancel</button></div></form></div></section>`;
 }

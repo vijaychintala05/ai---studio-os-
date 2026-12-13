@@ -458,7 +458,7 @@ function salesForm(book) {
       ${salesButton('add-line', 'Add item')}`;
   } else if (type === 'accept') {
     fields = `<p>Accept quote <strong>${esc(quote.quote_number)}</strong>, version ${Number(quote.version)}. Approved acceptance locks this quote.</p>` +
-      salesInput('date', 'Accepted on', today, 'date', ` required min="${esc(quote.quote_date || '')}"`) + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
+      salesInput('date', 'Accepted on', today, 'date', ` required min="${esc(quote.quote_date || '')}" max="${esc(today || '')}"`) + salesInput('note', 'Note (optional)', '', 'text', ' maxlength="300"');
   } else if (type === 'receipt') {
     const unpaidRows = (statement?.invoices || []).filter(row => row.owed_paise > 0);
     // Opened from an invoice's Record payment button: that invoice is chosen and its balance filled in, as in Zoho.
@@ -467,15 +467,15 @@ function salesForm(book) {
     const pre = book.form.prefill || {};
     fields = client() + `<div data-sales-invoice-picker>${book.clientId ? (unpaidRows.length ? invoicePicker(unpaidRows, chosen?.id ?? null) : '<p>No unpaid invoices for this client.</p>') : '<p class="muted">Choose a client to see unpaid invoices.</p>'}</div>` +
       salesAmount('amount', 'Received from client (₹)', chosen ? (Number(chosen.owed_paise) / 100).toFixed(2) : (pre.amount || '')) + salesAmount('tds', 'TDS deducted by client (₹)', '', false) +
-      deposit(pre.depositAccountId ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date') +
+      deposit(pre.depositAccountId ?? null) + salesInput('date', 'Payment date', pre.date || today, 'date', ` required max="${esc(today || '')}"`) +
       salesInput('reference', 'Payment reference', pre.reference || '', 'text', ' required maxlength="120"');
   } else if (type === 'advance') {
     fields = client() + project() + deposit() + salesAmount('amount', 'Amount received (₹)') +
-      salesInput('date', 'Payment date', today, 'date') + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
+      salesInput('date', 'Payment date', today, 'date', ` required max="${esc(today || '')}"`) + salesInput('reference', 'Payment reference', '', 'text', ' required maxlength="120"');
   } else if (type === 'apply') {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Available to apply <strong>${esc(salesMoney(advance.remaining_paise))}</strong></p>` +
-      invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date');
+      invoicePicker(statement.invoices) + salesAmount('amount', 'Amount to apply (₹)') + salesInput('date', 'Apply on', today, 'date', ` required max="${esc(today || '')}"`);
   } else if (type === 'undo-retainer') {
     const advance = statement.advances.find(row => row.id === id);
     fields = `<p>Undo retainer <strong>${esc(advance.reference)}</strong> of ${esc(salesMoney(advance.amount_paise))} received on ${esc(advance.receipt_date)}. ` +

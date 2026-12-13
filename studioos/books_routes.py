@@ -519,6 +519,21 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
             'projects': projects, 'documents': docs, 'purchase_orders': pos, 'today': _today().isoformat()}
 
 
+def pending_bill_number(db: Session, entity_id: int, supplier_id: int, number: str) -> str | None:
+    """The number of a draft bill from this supplier still waiting for approval, read the way doc_numbers compares
+    numbers, or None. Zoho warns about a repeated bill number as soon as it is typed, not when it is approved."""
+    from .db import ApprovalTicketItem
+    wanted = str(number or '').strip().lower()
+    if not wanted:
+        return None
+    for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == 'finance_direct_bill')):
+        if (isinstance(d, dict) and d.get('entity_id') == entity_id and d.get('supplier_id') == supplier_id
+                and str(d.get('invoice_number') or '').strip().lower() == wanted):
+            return str(d['invoice_number']).strip()
+    return None
+
+
 @router.post('/bills')
 def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """Submit a multi-line supplier bill as an approval ticket draft (never posts directly)."""
@@ -527,6 +542,12 @@ def create_bill_draft(v: DirectBillIn, user: User = Depends(permit(*FINANCE_WRIT
     if not payload['receipt_ids']:
         payload.pop('receipt_ids')
     request_key = payload.pop('request_key', None)
+    from .main import _first_ticket_for, _form_session_id
+    if not (request_key and _first_ticket_for(db, _form_session_id(user, 'finance_direct_bill', request_key))):
+        waiting = pending_bill_number(db, payload['entity_id'], payload['supplier_id'], payload['invoice_number'])
+        if waiting:
+            raise HTTPException(422, f'Bill {waiting} from this supplier is already waiting for approval in the Inbox. '
+                                     'Approve or reject that draft first.')
     try:
         return _manual_draft(db, user, 'finance_direct_bill', payload,
                              evidence='Supplier bill drafted in Books', request_key=request_key)
@@ -956,6 +977,13 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
         raise HTTPException(422, str(exc))
     existing_refs = set(db.scalars(select(FinanceBankStatementLine.statement_reference).where(
         FinanceBankStatementLine.bank_id == bank_id)).all())
+    # Lines from an earlier import that still wait for approval count as imported too. Otherwise both drafts held them
+    # and the second failed at approval on the duplicate statement reference.
+    from .db import ApprovalTicketItem
+    for d in db.scalars(select(ApprovalTicketItem.after_data).where(
+            ApprovalTicketItem.status == 'pending', ApprovalTicketItem.item_type == 'finance_bank_statement_line')):
+        if isinstance(d, dict) and d.get('bank_id') == bank_id and d.get('statement_reference'):
+            existing_refs.add(d['statement_reference'])
     items, skipped = [], 0
     for row in parsed:
         if row['statement_reference'] in existing_refs:
@@ -975,7 +1003,8 @@ def import_bank_csv(bank_id: int, v: BankCsvImportIn, user: User = Depends(permi
             'confidence': 1.0,
         })
     if not items:
-        raise HTTPException(422, 'All CSV rows are already imported for this bank account.')
+        raise HTTPException(422, 'All CSV rows are already imported for this bank account, or are waiting '
+                                 'for approval in the Inbox.')
     sess = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
     db.add(sess)
     db.flush()
@@ -1184,13 +1213,16 @@ class AccountBudgetIn(BaseModel):
 def list_recurring_entries(entity_id: int | None = None, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M3-6: List approved recurring entry templates."""
     from .db import FinanceRecurringEntry
+    from .chart_of_accounts import local_today
+    today = local_today().isoformat()
     stmt = select(FinanceRecurringEntry).where(FinanceRecurringEntry.active.is_(True)).order_by(FinanceRecurringEntry.id.desc())
     if entity_id is not None:
         stmt = stmt.where(FinanceRecurringEntry.entity_id == entity_id)
     return {'entries': [
         {'id': e.id, 'entity_id': e.entity_id, 'entry_kind': e.entry_kind, 'title': e.title,
-         'cadence': e.cadence, 'next_run_date': due_period(db, e), 'starts_on': e.next_run_date, 'payload_json': e.payload_json}
-        for e in db.scalars(stmt).all()
+         'cadence': e.cadence, 'next_run_date': period, 'due': period <= today,
+         'starts_on': e.next_run_date, 'payload_json': e.payload_json}
+        for e in db.scalars(stmt).all() for period in [due_period(db, e)]
     ]}
 
 
@@ -1343,6 +1375,11 @@ def generate_recurring_draft(entry_id: int, user: User = Depends(permit(*FINANCE
     item_type = ENTRY_KIND_TO_ITEM[entry.entry_kind]
     drafts = recurring_drafts(db, entry)
     period = due_period(db, entry, drafts)
+    from .chart_of_accounts import local_today
+    if period > local_today().isoformat():
+        # Like Zoho's recurring bills: the next copy is made on its own day. A copy dated ahead could not be approved,
+        # because bills and journals cannot be posted with a future date.
+        raise HTTPException(422, f'The next copy of this template is due on {period}. It can be drafted on or after that day.')
     tries = sum(1 for p, status in drafts if p == period and status == 'rejected')
     payload = recurring_payload(entry, period)
     if item_type == 'finance_manual_journal' and 'idempotency_key' not in payload:

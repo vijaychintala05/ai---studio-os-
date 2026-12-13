@@ -158,11 +158,16 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
         acc = db.get(GLAccount, aid)
         act = actuals.get(aid, 0)
         var = b.budget_paise - act
+        # Income above its budget is good news, like Zoho's Budget vs Actuals; only spending can be over budget.
+        income = (acc.kind if acc else '').lower() in ('income', 'revenue')
+        over = not income and act > b.budget_paise
+        status = (('Above target' if act >= b.budget_paise else 'Below target') if income
+                  else ('Over budget' if over else 'On track'))
         items.append({
             'account_id': aid, 'code': acc.code if acc else '', 'name': acc.name if acc else '',
             'kind': acc.kind if acc else '',
             'budget_paise': b.budget_paise, 'actual_paise': act,
-            'variance_paise': var, 'over_budget': act > b.budget_paise,
+            'variance_paise': var, 'over_budget': over, 'status': status,
         })
     items.sort(key=lambda x: x['code'])
     return {
