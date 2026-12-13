@@ -13,6 +13,7 @@ import hashlib
 from pathlib import Path
 from sqlalchemy import select,func
 from sqlalchemy.orm import Session
+from .chart_rules import account_is_postable, default_account
 from .db import (AccountingEntity, GLAccount, AccountingPolicy, RegisteredBank,
     FinancePettyCashAccount, FinanceExpense, FinanceStaffReimbursement, User,
     FinancePurchaseOrder, FinanceSupplierBill, FinanceSupplierCashPayment, FinanceSupplierPayment, GLJournal,
@@ -71,7 +72,7 @@ def require_three_links(kind, *, entity_id, party, source, account, no_vendor=Fa
         (account, account_kinds, 'Choose an active ledger account for this company.'),
     ):
         if (linked is None or linked.kind not in allowed or linked.entity_id != entity_id
-                or not linked.active or not linked.posting_allowed):
+                or not account_is_postable(None, linked)):
             raise ValueError(message)
 
 
@@ -219,9 +220,9 @@ def _policy(db,entity_id):
     policy=db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id==entity_id))
     if not entity or entity.base_currency!='INR' or not policy:raise ValueError('An approved INR accounting policy is required')
     debit=db.get(GLAccount,policy.expense_account_id)
-    payable=db.get(GLAccount,policy.payable_account_id)
+    payable=db.get(GLAccount,default_account(db,entity_id,'accounts_payable') or policy.payable_account_id)
     for account,kind in ((debit,'expense'),(payable,'payable')):
-        if not account or not account.active or not account.posting_allowed or account.entity_id!=entity_id or account.kind!=kind:
+        if not account or not account_is_postable(db, account) or account.entity_id!=entity_id or account.kind!=kind:
             raise ValueError('Inactive, unmapped or wrong-type account')
     _check_open(db,entity_id)
     return entity,policy,debit,payable
@@ -318,8 +319,8 @@ def supplier_payment_warnings(db, data, *, advance=False):
 
 def _advance_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceAdvancePolicy).where(FinanceAdvancePolicy.entity_id==entity_id))
-    account=db.get(GLAccount,policy.advances_gl_account_id) if policy else None
-    if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account.active or not account.posting_allowed:
+    account=db.get(GLAccount,default_account(db,entity_id,'supplier_advances') or policy.advances_gl_account_id) if policy else None
+    if not policy or not account or account.entity_id!=entity_id or account.kind!='advance' or not account_is_postable(db, account):
         raise ValueError('An Admin-approved active supplier advances GL mapping is required')
     return policy,account
 
@@ -436,10 +437,10 @@ def _bank_reference_used(db:Session,bank_id:int,reference:str,idem:str|None):
 def _inventory_policy(db:Session,entity_id:int):
     policy=db.scalar(select(FinanceInventoryPolicy).where(FinanceInventoryPolicy.entity_id==entity_id))
     if not policy:raise ValueError('Admin-approved inventory/GRNI policy is required')
-    inv=db.get(GLAccount,policy.inventory_account_id)
-    grni=db.get(GLAccount,policy.grni_account_id)
+    inv=db.get(GLAccount,default_account(db,entity_id,'inventory') or policy.inventory_account_id)
+    grni=db.get(GLAccount,default_account(db,entity_id,'grni') or policy.grni_account_id)
     for account,kind in ((inv,'inventory'),(grni,'grni')):
-        if not account or account.entity_id!=entity_id or account.kind!=kind or not account.active or not account.posting_allowed:
+        if not account or account.entity_id!=entity_id or account.kind!=kind or not account_is_postable(db, account):
             raise ValueError('Inactive or invalid approved inventory/GRNI account')
     return policy,inv,grni
 
@@ -463,6 +464,11 @@ def _stock(db:Session,po_id:int):
             'available_value_paise':units*(rate or 0)}
 
 
+def _bank_feed_types():
+    from .bank_feed import BANK_FEED_TYPES
+    return BANK_FEED_TYPES
+
+
 def _bank_movement(db:Session,bank_id:int,journal_id:int):
     bank=db.get(RegisteredBank,bank_id)
     journal=db.get(GLJournal,journal_id)
@@ -482,10 +488,11 @@ def _reconciled(db:Session,journal_id:int):
     unmatched = select(FinanceBankUnreconcile.id).where(
         FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
     ).exists()
+    from .bank_matching import matched_journal_ids
     return bool(db.scalar(select(FinanceBankReconciliation.id).where(
         FinanceBankReconciliation.journal_id == journal_id,
         ~unmatched,
-    )))
+    ))) or journal_id in matched_journal_ids(db)
 
 
 def _statement_evidence_hash(doc:Document):
@@ -633,6 +640,9 @@ def _validate_reconciliation_items(db:Session,typ:str,d:dict,actor=None):
         if amount!=stmt.signed_amount_paise:raise ValueError('Statement amount/direction does not match bank GL; no partial matches')
         if db.scalar(select(FinanceBankReconciliation.id).where((FinanceBankReconciliation.statement_line_id==stmt.id)|(FinanceBankReconciliation.journal_id==d['journal_id']))):
             raise ValueError('Statement line or journal already reconciled')
+        from .bank_matching import matched_journal_ids, matched_line_ids
+        if stmt.id in matched_line_ids(db) or d['journal_id'] in matched_journal_ids(db):
+            raise ValueError('Statement line or journal already matched')
         journal=db.get(GLJournal,d['journal_id'])
         if actor and journal.source_event=='SUPPLIER_PAYMENT_POSTED':
             payment=db.get(FinanceSupplierPayment,journal.source_id)
@@ -694,7 +704,7 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import validate
         return validate(db, typ, d, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import validate as bf_validate
         return bf_validate(db, typ, d, actor)
     if typ == 'finance_attach_document':
@@ -1009,7 +1019,7 @@ def _post(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_id:int,
     assert_posted_journal_balances(db,entity_id)
     _check_open(db,entity_id)
     accounts=[db.get(GLAccount,a) for a in (debit_account,credit_account)]
-    if any(not a or a.entity_id!=entity_id or not a.active or not a.posting_allowed for a in accounts):
+    if any(not a or a.entity_id!=entity_id or not account_is_postable(db, a) for a in accounts):
         raise ValueError('Journal account inactive, nonpostable or cross-entity')
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
@@ -1051,7 +1061,7 @@ def _post_lines(db:Session,*,entity_id:int,event_kind:str,event_key:str,source_i
     _check_open(db,entity_id)
     for account_id,_,_,_ in lines:
         a=db.get(GLAccount,account_id)
-        if not a or a.entity_id!=entity_id or not a.active or not a.posting_allowed:
+        if not a or a.entity_id!=entity_id or not account_is_postable(db, a):
             raise ValueError('Journal account inactive, nonpostable or cross-entity')
     if db.scalar(select(GLJournal.id).where(GLJournal.event_key==event_key)):
         raise ValueError('Business event already posted; cannot post twice')
@@ -1081,7 +1091,7 @@ def _reverse_posted(db:Session,original_id:int,reason:str,ticket_id:int):
         raise ValueError('Original journal does not meet balancing invariant')
     for line in lines:
         account=db.get(GLAccount,line.account_id)
-        if not account or account.entity_id!=original.entity_id or not account.active or not account.posting_allowed:
+        if not account or account.entity_id!=original.entity_id or not account_is_postable(db, account):
             raise ValueError('Reversal account is inactive or invalid; manual controlled correction required')
     reversal=GLJournal(entity_id=original.entity_id,source_event='JOURNAL_REVERSAL',
          event_key=f'reversal:{original.id}',source_id=original.id,
@@ -1105,7 +1115,7 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import preview as tj_preview
         return tj_preview(db, typ, d, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import preview as bf_preview
         return bf_preview(db, typ, d, actor)
     if typ == 'finance_attach_document':
@@ -1260,7 +1270,7 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_transfer', 'finance_reverse_transfer', 'finance_manual_journal', 'finance_reverse_manual_journal'):
         from .transfers_journals import apply
         return apply(db, item, actor)
-    if typ in ('finance_bank_rule', 'finance_unreconcile_bank'):
+    if typ in _bank_feed_types():
         from .bank_feed import apply as bf_apply
         return bf_apply(db, item, actor)
     if typ == 'finance_attach_document':
@@ -1587,18 +1597,17 @@ def apply_item(db:Session,item,actor):
 
 def trial_balance(db:Session,entity_id:int):
     if not db.get(AccountingEntity,entity_id):raise ValueError('Entity not found')
+    # One trial balance: this is the report engine's closing columns, plus the accounts that have no lines yet.
+    from .financial_statements import trial_balance_report
+    report=trial_balance_report(db,entity_id)
+    closing={r['account_id']:r for r in report['rows']}
     accounts=db.scalars(select(GLAccount).where(GLAccount.entity_id==entity_id).order_by(GLAccount.code)).all()
-    rows=db.execute(select(GLLine.account_id,GLLine.side,func.sum(GLLine.amount_paise))
-         .join(GLJournal,GLJournal.id==GLLine.journal_id)
-         .where(GLJournal.entity_id==entity_id,GLJournal.status=='posted')
-         .group_by(GLLine.account_id,GLLine.side))
-    balances={(aid,side):int(amount) for aid,side,amount in rows}
     result=[]
     for a in accounts:
-        net=balances.get((a.id,'debit'),0)-balances.get((a.id,'credit'),0)
+        r=closing.get(a.id)
         result.append({'code':a.code,'name':a.name,'kind':a.kind,
-                       'debit_paise':max(0,net),'credit_paise':max(0,-net)})
-    return {'entity_id':entity_id,'currency':'INR','accounts':result,
+                       'debit_paise':r['closing_debit_paise'] if r else 0,'credit_paise':r['closing_credit_paise'] if r else 0})
+    return {'entity_id':entity_id,'currency':'INR','accounts':result,'balanced':report['balanced'],
             'total_debit_paise':sum(x['debit_paise'] for x in result),
             'total_credit_paise':sum(x['credit_paise'] for x in result),
             'basis':'posted GL only; no legacy costs or payments included'}

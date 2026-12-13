@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, aliased
 
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
+from .chart_rules import postable_clause
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
@@ -29,6 +30,7 @@ from .operating_totals import company_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
 from .project_parties import contact_projects
+from .roles import CHART_EDIT_ROLES, MONEY_READ_ROLES
 from .security import FINANCE_WRITE, current_user, permit
 
 router = APIRouter(prefix='/api/books', tags=['Books'])
@@ -68,10 +70,14 @@ def _matched(journal_id=FinanceSupplierPayment.journal_id):
     unmatched = select(FinanceBankUnreconcile.id).where(
         FinanceBankUnreconcile.reconciliation_id == FinanceBankReconciliation.id
     ).exists()
-    return select(FinanceBankReconciliation.id).where(
+    from .db import FinanceBankMatchPart, FinanceBankUnmatch
+    undone = select(FinanceBankUnmatch.id).where(FinanceBankUnmatch.match_id == FinanceBankMatchPart.match_id).exists()
+    old = select(FinanceBankReconciliation.id).where(
         FinanceBankReconciliation.journal_id == journal_id,
         ~unmatched,
     ).exists()
+    new = select(FinanceBankMatchPart.id).where(FinanceBankMatchPart.journal_id == journal_id, ~undone).exists()
+    return old | new
 
 
 def unmatched_payment_totals(db, entity_id=None):
@@ -508,7 +514,7 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
                for p in db.scalars(select(Party).where(Party.kind == 'vendor', Party.deleted_at.is_(None)).order_by(Party.name))]
     accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind}
                 for a in db.scalars(select(GLAccount).where(
-                    GLAccount.kind.in_(ALLOWED_BILL_LINE_KINDS), GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)
+                    GLAccount.kind.in_(ALLOWED_BILL_LINE_KINDS), postable_clause()
                 ).order_by(GLAccount.code))]
     proj_stmt = select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)
     if allowed is not None:
@@ -774,11 +780,10 @@ class ManualJournalIn(BaseModel):
 @router.get('/journal-options')
 def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """M2-3: Active posting accounts and bank/cash accounts for transfers and manual journals."""
-    from .chart_of_accounts import installed
-    # Opening balances go in once, before the company's first entry, and only after its chart is installed.
+    from .chart_of_accounts import installed, live_opening_journal
+    # Opening balances stand once (a correction reverses them first), and only after the chart is installed.
     companies = [{'id': e.id, 'name': e.name,
-                  'opening_allowed': installed(db, e.id) is not None
-                  and db.scalar(select(GLJournal.id).where(GLJournal.entity_id == e.id).limit(1)) is None}
+                  'opening_allowed': installed(db, e.id) is not None and live_opening_journal(db, e.id) is None}
                  for e in db.scalars(select(AccountingEntity).order_by(AccountingEntity.id))]
     from .transfers_journals import control_account_ids
     # Accounts Payable and Receivable are kept by bills and invoices: the journal form offers them only for opening balances.
@@ -786,7 +791,7 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
     accounts = [{'id': a.id, 'entity_id': a.entity_id, 'code': a.code, 'name': a.name, 'kind': a.kind,
                  **({'control': True} if a.id in controls else {})}
                 for a in db.scalars(select(GLAccount).where(
-                    GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True)
+                    postable_clause()
                 ).order_by(GLAccount.code))]
     projects = [{'id': row.id, 'name': row.name, 'company_id': row.company_id}
                 for row in db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name))]
@@ -1059,6 +1064,42 @@ def create_bank_unreconcile_draft(v: BankUnreconcileIn, user: User = Depends(per
     try:
         return _manual_draft(db, user, 'finance_unreconcile_bank', payload,
                              evidence='Bank match un-matched in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BankMatchIn(BaseModel):
+    bank_id: int
+    statement_line_ids: list[int] = Field(min_length=1, max_length=50)
+    journal_ids: list[int] = Field(default_factory=list, max_length=50)
+    adjustments: list[dict] = Field(default_factory=list, max_length=5)
+    note: str = Field(default='', max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class BankUnmatchIn(BaseModel):
+    match_id: int
+    reason: str = Field(min_length=5, max_length=300)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/bank-matches')
+def create_bank_match_draft(v: BankMatchIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """Draft a match of several statement lines to several entries, with up to five adjustments (bank charges and so on)."""
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_bank_match', v.model_dump(exclude={'request_key'}),
+                             evidence='Bank lines matched to entries in Books', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/bank-matches/undo')
+def create_bank_unmatch_draft(v: BankUnmatchIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_bank_unmatch', v.model_dump(exclude={'request_key'}),
+                             evidence='Bank match undone in Books', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 
@@ -1453,6 +1494,18 @@ def report_trial_balance(entity_id: int, date_from: str | None = None, date_to: 
         raise HTTPException(404, str(exc))
 
 
+@router.get('/reports/moved-entries')
+def report_moved_entries(entity_id: int, date_from: str | None = None, date_to: str | None = None,
+                         user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
+    """Entries that an approved correction moved from one account to another."""
+    _report_dates(date_from, date_to)
+    from .financial_statements import moved_entries_report
+    try:
+        return moved_entries_report(db, entity_id, date_from=date_from, date_to=date_to)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+
+
 @router.get('/reports/project-profitability')
 def report_project_profitability(entity_id: int, date_from: str | None = None, date_to: str | None = None,
                                  user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(get_db)):
@@ -1560,7 +1613,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
     """Export financial or tax reports as CSV for the accountant/CA."""
     _report_dates(date_from, date_to, as_of)
     from .financial_statements import (balance_sheet, cash_flow_statement, profit_and_loss, project_profitability,
-                                       report_to_csv, trial_balance_report)
+                                       report_to_csv, trial_balance_report, moved_entries_report)
     from .recurring_budgets import budget_vs_actual
     from .sales_receipts import ar_ageing
     from .party_reports import purchases_by_supplier, sales_by_client
@@ -1568,7 +1621,7 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
 
     by_date_range = {
         'sales-by-client': sales_by_client, 'purchases-by-supplier': purchases_by_supplier,
-        'trial-balance': trial_balance_report, 'project-profitability': project_profitability,
+        'trial-balance': trial_balance_report, 'moved-entries': moved_entries_report, 'project-profitability': project_profitability,
         'cash-flow': cash_flow_statement, 'gstr1': gstr1_summary, 'gstr3b': gstr3b_summary,
         'tds': tds_payable_register, 'tds-register': tds_payable_register,
     }
@@ -1647,6 +1700,7 @@ class OpenAccountIn(BaseModel):
     account_type: str = Field(default='', max_length=32)
     parent_id: int | None = None
     code: str | None = Field(default=None, max_length=30)
+    display_code: str | None = Field(default=None, max_length=30)
     description: str = Field(default='', max_length=300)
     is_group: bool = False
     masked_identifier: str | None = Field(default=None, max_length=40)
@@ -1660,12 +1714,16 @@ class UpdateAccountIn(BaseModel):
     account_type: str | None = Field(default=None, max_length=32)
     description: str | None = Field(default=None, max_length=300)
     is_active: bool | None = None
+    name: str | None = Field(default=None, max_length=180)
+    display_code: str | None = Field(default=None, max_length=30)
+    aliases_add: list[str] | None = None
+    aliases_remove: list[str] | None = None
     why: str = Field(default='', max_length=400)
     request_key: str | None = Field(default=None, max_length=120)
 
 
 @router.post('/accounts')
-def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
     """Draft a new Zoho-style account, sub-account, group, bank account, or credit card."""
     from .main import _manual_draft
     try:
@@ -1680,7 +1738,7 @@ def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*FINANCE_WR
                                  evidence=f'Open bank account {v.name}', request_key=v.request_key)
         payload = {
             'entity_id': v.entity_id, 'name': v.name, 'account_type': v.account_type,
-            'parent_id': v.parent_id, 'code': v.code, 'description': v.description, 'is_group': v.is_group,
+            'parent_id': v.parent_id, 'code': v.code, 'display_code': v.display_code, 'description': v.description, 'is_group': v.is_group,
         }
         payload = {k: val for k, val in payload.items() if val is not None}
         return _manual_draft(db, user, 'finance_open_account', payload,
@@ -1690,7 +1748,7 @@ def open_account_draft(v: OpenAccountIn, user: User = Depends(permit(*FINANCE_WR
 
 
 @router.post('/accounts/update')
-def update_account_draft(v: UpdateAccountIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+def update_account_draft(v: UpdateAccountIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
     """Draft an account update (reparent, change account type, edit description, or archive)."""
     from .main import _manual_draft
     payload = v.model_dump(exclude={'request_key'}, exclude_unset=True)
@@ -1699,6 +1757,195 @@ def update_account_draft(v: UpdateAccountIn, user: User = Depends(permit(*FINANC
                              evidence=f'Update account #{v.account_id}', request_key=v.request_key)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
+
+
+class MoveEntriesIn(BaseModel):
+    entity_id: int
+    from_account_id: int
+    to_account_id: int
+    line_ids: list[int] = Field(min_length=1, max_length=500)
+    date_rule: str = Field(default='original', max_length=10)
+    reason: str = Field(min_length=10, max_length=400)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class MergeAccountsIn(BaseModel):
+    entity_id: int
+    from_account_id: int
+    into_account_id: int
+    date_rule: str = Field(default='original', max_length=10)
+    reason: str = Field(min_length=10, max_length=400)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/accounts/move-entries')
+def move_entries_draft(v: MoveEntriesIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """Draft a move of chosen entries from one account to another. Posts only after approval, by a second person."""
+    from .main import _manual_draft
+    payload = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    try:
+        from .chart_of_accounts import validate as _coa_validate
+        _coa_validate(db, 'finance_move_entries', payload, None, actor=user)   # project access needs the person drafting
+        return _manual_draft(db, user, 'finance_move_entries', payload, evidence=f'Move {len(v.line_ids)} entries', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/accounts/merge')
+def merge_accounts_draft(v: MergeAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    payload = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    try:
+        from .chart_of_accounts import validate as _coa_validate
+        _coa_validate(db, 'finance_merge_accounts', payload, None, actor=user)
+        return _manual_draft(db, user, 'finance_merge_accounts', payload, evidence='Merge accounts', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+class BulkAccountsIn(BaseModel):
+    entity_id: int
+    account_ids: list[int] = Field(min_length=1, max_length=200)
+    action: str = Field(max_length=20)
+    value: int | str | None = None
+
+
+class ImportAccountsIn(BaseModel):
+    entity_id: int
+    csv_text: str = Field(max_length=1_100_000)
+    columns: dict[str, str] | None = None
+    evidence_document_id: int | None = None
+
+
+def _multi_item_ticket(db, user, kind, payloads, note):
+    """One ticket holding one item for each payload; the first refused item cancels the whole draft."""
+    from .tickets import add_proposal, validate_item
+    sess = ChatSession(id=str(uuid.uuid4()), user_id=user.id, pending=None)
+    db.add(sess)
+    db.flush()
+    msg = ChatMessage(session_id=sess.id, user_id=user.id, speaker='user', content=note)
+    db.add(msg)
+    db.flush()
+    ticket = None
+    try:
+        for p in payloads:
+            ticket, item = add_proposal(db, sess, kind, p, msg.id, provider='form')
+            validate_item(db, item)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc))
+    db.commit()
+    return ticket
+
+
+class ChartSettingsIn(BaseModel):
+    entity_id: int
+    auto_codes: bool = False
+    require_code: bool = False
+    code_series: dict[str, dict[str, int | str]] = Field(default_factory=dict)
+    why: str = Field(default='', max_length=400)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+class DefaultAccountIn(BaseModel):
+    entity_id: int
+    purpose: str = Field(max_length=60)
+    account_id: int
+    why: str = Field(default='', max_length=400)
+    request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.post('/chart-settings')
+def chart_settings_draft(v: ChartSettingsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_chart_settings', v.model_dump(exclude={'request_key'}), evidence='Account code rules', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/default-accounts')
+def default_account_draft(v: DefaultAccountIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .main import _manual_draft
+    try:
+        return _manual_draft(db, user, 'finance_default_account', v.model_dump(exclude={'request_key'}), evidence='Default account', request_key=v.request_key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/opening-balances/csv')
+def opening_balances_from_csv(v: ImportAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """Fill the opening-balance grid from a file. Nothing is drafted here; the person reviews the grid and sends it for approval."""
+    from .chart_bulk import opening_csv
+    try:
+        return opening_csv(db, v.entity_id, v.csv_text)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/accounts/bulk/preview')
+def bulk_accounts_preview(v: BulkAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .chart_bulk import bulk_preview
+    try:
+        return bulk_preview(db, v.entity_id, v.account_ids, v.action, v.value, actor=user)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post('/accounts/bulk')
+def bulk_accounts_draft(v: BulkAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """One ticket with one item per account. If any account is refused, nothing is drafted."""
+    from .chart_bulk import bulk_preview, bulk_payloads
+    try:
+        preview = bulk_preview(db, v.entity_id, v.account_ids, v.action, v.value, actor=user)
+        if preview['cannot_change']:
+            first = next(r for r in preview['accounts'] if not r['ok'])
+            raise ValueError(f'{preview["cannot_change"]} of {len(v.account_ids)} accounts cannot be changed. For example "{first["name"]}": {first["reason"]}')
+        payloads = bulk_payloads(v.entity_id, v.account_ids, v.action, v.value, db)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    ticket = _multi_item_ticket(db, user, 'finance_update_account', payloads, f'Bulk change of {len(payloads)} accounts: {v.action}')
+    return {'ticket_id': ticket.id, 'changed_count': len(payloads), 'status': ticket.status}
+
+
+@router.get('/accounts/export.csv')
+def export_accounts_csv(entity_id: int, view: str = 'all', user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
+    from fastapi.responses import Response
+    from .chart_bulk import export_csv
+    try:
+        text = export_csv(db, entity_id, view, amounts=user.role in AMOUNT_ROLES)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    return Response(text, media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="chart-of-accounts.csv"'})
+
+
+@router.post('/accounts/import/preview')
+def import_accounts_preview(v: ImportAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    from .chart_bulk import import_preview
+    try:
+        out = import_preview(db, v.entity_id, v.csv_text, v.columns, actor=user)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    out.pop('payloads')
+    return out
+
+
+@router.post('/accounts/import/draft')
+def import_accounts_draft(v: ImportAccountsIn, user: User = Depends(permit(*CHART_EDIT_ROLES)), db: Session = Depends(get_db)):
+    """One ticket for every new account in the file. Import never creates a balance or a journal."""
+    from .chart_bulk import import_preview
+    try:
+        out = import_preview(db, v.entity_id, v.csv_text, v.columns, actor=user)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    if out['counts']['error']:
+        raise HTTPException(422, f'{out["counts"]["error"]} rows have a problem. Fix them or remove them from the file first.')
+    if not out['payloads']:
+        raise HTTPException(422, 'There is nothing new in this file')
+    ticket = _multi_item_ticket(db, user, 'finance_open_account', out['payloads'], f'Import of {len(out["payloads"])} accounts')
+    return {'ticket_id': ticket.id, 'new_count': len(out['payloads']), 'skipped_count': out['counts']['same name'], 'status': ticket.status}
 
 
 class ZohoPartyIn(BaseModel):

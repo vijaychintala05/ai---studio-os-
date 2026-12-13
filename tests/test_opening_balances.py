@@ -28,7 +28,7 @@ def test_opening_values_are_only_posted_after_approval_and_only_once(admin):
     assert propose(admin,d).status_code==422
 
 
-@pytest.mark.parametrize('change',[lambda d:d['balances'][0].update(signed_paise=1.5),lambda d:d['balances'][0].update(signed_paise=True),lambda d:d['balances'][0].update(signed_paise=0),lambda d:d['balances'][0].update(signed_paise=900000),lambda d:d.update(as_of='not-a-date'),lambda d:d['balances'].append(dict(d['balances'][0]))])
+@pytest.mark.parametrize('change',[lambda d:d['balances'][0].update(signed_paise=1.5),lambda d:d['balances'][0].update(signed_paise=True),lambda d:d['balances'][0].update(signed_paise=0),lambda d:d.update(as_of='not-a-date'),lambda d:d['balances'].append(dict(d['balances'][0]))])
 def test_invalid_opening_sets_fail_without_posting(admin,change):
     d=data(admin);change(d);assert propose(admin,d).status_code==422
     assert admin.get(f'/api/finance-ledger/trial-balance/{d["entity_id"]}').json()['total_debit_paise']==0

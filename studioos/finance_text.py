@@ -467,8 +467,13 @@ def check_standard(std: dict) -> dict:
         raise StandardError('A standard lists between 1 and 500 accounts')
     codes, groups, natures = {}, set(), {}
     for a in accounts:
-        if not isinstance(a, dict) or set(a) - {'code', 'name', 'parent', 'group', 'nature', 'kind', 'child_kind', 'aliases'}:
+        if not isinstance(a, dict) or set(a) - {'code', 'name', 'parent', 'group', 'nature', 'kind', 'child_kind', 'aliases', 'type', 'system'}:
             raise StandardError(f'Account {a!r} has unknown parts')
+        from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES
+        if a.get('type') and a['type'] not in ACCOUNT_TYPES:
+            raise StandardError(f'Account {a["code"]!r} has an unknown type')
+        if a.get('system') and (a['system'] not in ACCOUNT_PURPOSES or a['system'] in {x.get('system') for x in accounts if x is not a}):
+            raise StandardError(f'Account {a["code"]!r} has an unknown or repeated purpose')
         code = a.get('code')
         if not isinstance(code, str) or not CODE.fullmatch(code) or code in codes:
             raise StandardError(f'Account code "{code}" is missing, badly formed or repeated')

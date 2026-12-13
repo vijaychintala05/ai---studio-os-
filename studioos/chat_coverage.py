@@ -142,6 +142,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/books/payments-made$', LINK, 'books'),   # every payment to a supplier, on the Books screen
     (r'^GET /api/books/expenses$', LINK, 'books'),   # the expenses list: reverse or correct on the Books screen
     (r'^GET /api/finance-ledger/chart/\{entity_id\}$', READY, 'books_ledger_query'),
+    (r'^(GET /api/finance-ledger/account/\{entity_id\}/\{account_id\}|GET /api/finance-ledger/watchlist|PUT /api/finance-ledger/account/\{entity_id\}/\{account_id\}/watch)$', LINK, 'books'),   # the account page and Home watch list on the Books screen (chat reads: plan step 12)
     (r'^GET /api/finance-ledger/(advances|bank-book|bank-reconciliations|bank-statement-lines|banks|bills|entities|inventory/po|paid-through|reversals|staff-claims|staff-payments|supplier-payments|text-entries)(/.*)?$', LINK, 'ledger'),
     (r'^POST /api/finance-ledger/(banks/\{bank_id\}/reconciliation-draft|proposals)$', READY, 'books_ledger_draft'),
     (r'^(GET /api/costs|(GET|POST) /api/payments)$', READY, 'costs_and_payments'),
@@ -157,7 +158,10 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^GET /api/finance-ledger/(payables|trial-balance)/\{entity_id\}$', READY, 'ledger_reports'),
     (r'^GET /api/finance-ledger/(closed-periods|general-ledger|integrity|journals|project-costs)(/.*)?$', LINK, 'ledger'),
     # ---- link: sensitive finance settings (Owner Decision #2: tax IDs & bank details stay link-only) ---------------
-    (r'^POST /api/books/(tax/settings|bank-rules)$', LINK, 'books'),
+    (r'^GET /api/books/reports/moved-entries$', LINK, 'books'),
+    (r'^POST /api/books/bank-matches(/undo)?$', LINK, 'books'),
+    (r'^POST /api/books/(tax/settings|bank-rules|opening-balances/csv|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
+    (r'^GET /api/books/accounts/export\.csv$', NEVER, 'A spreadsheet file for download from the chart screen.'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------
     (r'^GET /api/(books/(bill-options|journal-options|attachments)|site-expenses/options)$', NEVER, 'Form option list or attachment list used by the screen.'),
     (r'^POST /api/books/tax/preview$', NEVER, 'Live tax preview used by the form on the screen.'),

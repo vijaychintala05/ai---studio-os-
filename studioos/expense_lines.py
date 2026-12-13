@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from .chart_rules import account_is_postable, postable_clause
 from .db import FinanceTaxSetting, GLAccount
 
 TAX_MODES = ('none', 'exclusive', 'inclusive')
@@ -45,8 +46,7 @@ def tax_accounts(db, entity_id: int) -> dict:
         select(GLAccount).where(
             GLAccount.entity_id == entity_id,
             GLAccount.kind == 'input_tax',
-            GLAccount.active.is_(True),
-            GLAccount.posting_allowed.is_(True),
+            postable_clause(),
         )
     ).all()
     out = {}
@@ -71,7 +71,7 @@ def compute(db, entity_id: int, data: dict) -> dict:
         if not isinstance(ln, dict) or set(ln) - {'expense_account_id', 'description', 'amount_paise', 'tax_bps'}:
             raise ValueError(f'Check line {n}.')
         account = db.get(GLAccount, ln.get('expense_account_id')) if type(ln.get('expense_account_id')) is int else None
-        if account is None or account.entity_id != entity_id or account.kind != 'expense' or not account.active or not account.posting_allowed:
+        if account is None or account.entity_id != entity_id or account.kind != 'expense' or not account_is_postable(db, account):
             raise ValueError(f'Line {n}: choose an active expense account for this company.')
         amount = ln.get('amount_paise')
         if type(amount) is not int or not 0 < amount < 10 ** 13:

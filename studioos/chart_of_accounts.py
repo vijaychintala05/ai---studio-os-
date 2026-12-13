@@ -25,47 +25,36 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLine, GLPostingRecipe,
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
-                 ApprovalTicketItem, Party, Project, add_audit)
+                 ApprovalTicketItem, Party, Project, add_audit, FinanceChartSettings, FinanceDefaultAccount)
 from . import finance_text as T
+from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, name_key, next_profile, latest_profile, purpose_is_locked
 
+NO_CHILD_TYPES = ('bank', 'credit_card')   # accounts that stay leaves (plan 5.F)
+PENDING_ITEM_STATES = ('pending', 'confirmed', 'draft')
+DISPLAY_CODE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,29}')
 STANDARDS = Path(__file__).resolve().parent / 'finance_standards'
 KIND_NATURE = {'expense': 'expense', 'payable': 'liability', 'bank': 'asset', 'advance': 'asset', 'inventory': 'asset',
                'grni': 'liability', 'cash': 'asset', 'input_tax': 'asset', 'output_tax': 'liability', 'asset': 'asset',
                'liability': 'liability', 'equity': 'equity', 'income': 'income', 'creditor': 'liability', 'debtor': 'asset',
                'credit_card': 'liability'}
 
-# Zoho Books account types: key -> (nature, default_gl_kind, human_label, default_group_code)
-ZOHO_ACCOUNT_TYPES = {
-    'cash': ('asset', 'cash', 'Cash', 'CURRENT_ASSETS'),
-    'bank': ('asset', 'bank', 'Bank', 'BANK_ACCOUNTS'),
-    'accounts_receivable': ('asset', 'debtor', 'Accounts Receivable', 'SUNDRY_DEBTORS'),
-    'other_current_asset': ('asset', 'asset', 'Other Current Asset', 'CURRENT_ASSETS'),
-    'stock': ('asset', 'inventory', 'Stock / Inventory', 'CURRENT_ASSETS'),
-    'fixed_asset': ('asset', 'asset', 'Fixed Asset', 'FIXED_ASSETS'),
-    'input_tax': ('asset', 'input_tax', 'Input Tax (GST)', 'INPUT_TAX'),
-    'accounts_payable': ('liability', 'creditor', 'Accounts Payable', 'SUNDRY_CREDITORS'),
-    'credit_card': ('liability', 'credit_card', 'Credit Card', 'CURRENT_LIABILITIES'),
-    'other_current_liability': ('liability', 'liability', 'Other Current Liability', 'CURRENT_LIABILITIES'),
-    'long_term_liability': ('liability', 'liability', 'Long Term Liability', 'LIABILITIES'),
-    'output_tax': ('liability', 'output_tax', 'Output Tax (GST)', 'DUTIES_TAXES'),
-    'equity': ('equity', 'equity', 'Equity', 'EQUITY'),
-    'income': ('income', 'income', 'Income', 'DIRECT_INCOME'),
-    'other_income': ('income', 'income', 'Other Income', 'INCOME'),
-    'cost_of_goods_sold': ('expense', 'expense', 'Cost of Goods Sold', 'DIRECT_COSTS'),
-    'expense': ('expense', 'expense', 'Expense', 'INDIRECT_EXPENSES'),
-    'other_expense': ('expense', 'expense', 'Other Expense', 'INDIRECT_EXPENSES'),
-}
+ZOHO_ACCOUNT_TYPES = ACCOUNT_TYPES   # the one list lives in chart_rules.py
 
-NEW_ITEM_TYPES = ('finance_account_alias', 'finance_install_chart', 'finance_open_account',
+CHART_TYPES = ('finance_chart_settings', 'finance_default_account', 'finance_move_entries', 'finance_merge_accounts', 'finance_account_alias', 'finance_install_chart', 'finance_open_account',
                   'finance_open_bank_account', 'finance_update_account',
                   'finance_text_entry', 'finance_reverse_text_entry', 'finance_opening_balances')
-ALLOWED_FIELDS = {
+CHART_FIELDS = {
+    'finance_chart_settings': {'entity_id', 'auto_codes', 'require_code', 'code_series', 'why'},
+    'finance_default_account': {'entity_id', 'purpose', 'account_id', 'why'},
+    'finance_move_entries': {'entity_id', 'from_account_id', 'to_account_id', 'line_ids', 'date_rule', 'reason', 'idempotency_key'},
+    'finance_merge_accounts': {'entity_id', 'from_account_id', 'into_account_id', 'date_rule', 'reason', 'idempotency_key'},
     'finance_account_alias': {'entity_id','account_id','alias','why'},
     'finance_install_chart': {'entity_id', 'standard'},
     'finance_opening_balances': {'entity_id','as_of','balances'},
-    'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'description', 'is_group', 'aliases', 'why'},
+    'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'display_code', 'description', 'is_group', 'aliases', 'why'},
     'finance_open_bank_account': {'entity_id', 'name', 'code', 'masked_identifier', 'parent_id', 'description'},
-    'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why'},
+    'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why',
+                               'name', 'display_code', 'aliases_add', 'aliases_remove'},
     'finance_text_entry': {'entity_id', 'recipe', 'slots', 'accounts', 'project_id', 'idempotency_key'},
     'finance_reverse_text_entry': {'entry_id', 'reason'},
 }
@@ -223,14 +212,16 @@ def _chart_snapshot(db: Session, entity_id: int):
         accounts[a.id] = a
         prof_active = True if p is None or p.is_active is None else bool(p.is_active)
         is_active = bool(a.active and prof_active)
-        rows[a.id] = {'id': a.id, 'code': a.code, 'name': a.name, 'kind': a.kind, 'active': is_active,
+        rows[a.id] = {'id': a.id, 'code': a.code, 'name': (p.name if p and p.name else a.name), 'kind': a.kind, 'active': is_active,
                       'postable': bool(a.posting_allowed and is_active and not (p and p.is_group)),
                       'parent': p.parent_id if p else None, 'is_group': bool(p and p.is_group),
                       'nature': p.nature if p else KIND_NATURE.get(a.kind, 'asset'),
                       'account_type': (p.account_type or '') if p else '',
                       'description': (p.description or '') if p else '',
                       'child_kind': p.child_kind if p else '', 'aliases': list(p.aliases or []) if p else [],
-                      'party_id': p.party_id if p else None}
+                      'party_id': p.party_id if p else None,
+                      'system_key': (p.system_key or '') if p else '', 'locked': purpose_is_locked(p.system_key) if p else False,
+                      'display_code': (p.display_code or '') if p else '', 'own_name': a.name}
     for r in rows.values():
         r['account_type'] = _infer_account_type(r, rows)
     return rows, accounts
@@ -442,8 +433,39 @@ def _month_closed(db: Session, entity_id: int, day: str) -> bool:
 
 
 def _same_name(rows: dict, name: str, exclude=None) -> dict | None:
-    want = re.sub(r'\s+', ' ', name).strip().casefold()
-    return next((r for r in rows.values() if r['name'].casefold() == want and r['id'] != exclude), None)
+    """An account whose name OR one of its other names is the same as ``name`` (case, spaces and dashes ignored)."""
+    want = name_key(name)
+    return next((r for r in rows.values() if r['id'] != exclude
+                 and (name_key(r['name']) == want or any(name_key(x) == want for x in r['aliases']))), None)
+
+
+def _pending_name_clash(db: Session, entity_id: int, name: str, ticket_id: int | None, account_id=None) -> bool:
+    """True when another waiting ticket already wants this name for a different account (trap T20)."""
+    want = name_key(name)
+    for it in db.scalars(select(ApprovalTicketItem).where(
+            ApprovalTicketItem.item_type.in_(('finance_open_account', 'finance_open_bank_account', 'finance_update_account')),
+            ApprovalTicketItem.status.in_(PENDING_ITEM_STATES))):
+        if it.ticket_id == ticket_id:
+            continue
+        data = it.after_data or {}
+        if data.get('entity_id') != entity_id or (account_id is not None and data.get('account_id') == account_id):
+            continue
+        if name_key(str(data.get('name') or '')) == want:
+            return True
+    return False
+
+
+def _sub_account_rules(db: Session, rows: dict, parent: dict, child_id: int | None = None) -> None:
+    """What may sit under ``parent`` (plan 5.F). Raises a plain-English refusal."""
+    if not parent['active']:
+        raise ValueError('Cannot add a sub-account under an inactive account')
+    if parent['locked']:
+        raise ValueError(f'"{parent["name"]}" is a system account and cannot have sub-accounts')
+    if not parent['is_group'] and parent['account_type'] in NO_CHILD_TYPES:
+        raise ValueError(f'A {ZOHO_ACCOUNT_TYPES[parent["account_type"]][2]} account cannot have sub-accounts')
+    if not parent['is_group'] and _posted_line_count(db, parent['id']) and parent['id'] != child_id:
+        raise ValueError(f'"{parent["name"]}" already has entries, so it cannot become a parent. Open a new parent account '
+                         'and move this one under it.')
 
 
 def typed_party(db, entity_id, plan, slots, recipe, ticket_id=None, rows=None):
@@ -506,6 +528,18 @@ def _check_typed_links(entity_id, plan, recipe, party, ledger_accounts):
                         no_vendor=party is None and recipe.key == 'expense')
 
 
+MAX_OPENING_LINES = 500
+
+
+def live_opening_journal(db: Session, entity_id: int):
+    """The company's opening journal that has not been reversed, or None. Only one may stand at a time."""
+    from .db import FinanceReversal
+    for j in db.scalars(select(GLJournal).where(GLJournal.entity_id == entity_id, GLJournal.source_event == 'OPENING_BALANCES').order_by(GLJournal.id)):
+        if not db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == j.id)):
+            return j
+    return None
+
+
 def opening_plan(db: Session, d: dict) -> list[dict]:
     if set(d) != {'entity_id','as_of','balances'}:
         raise ValueError('Opening balances need company, cutover date and signed integer-paise balances')
@@ -516,11 +550,14 @@ def opening_plan(db: Session, d: dict) -> list[dict]:
     except (ValueError,TypeError):raise ValueError('Opening date must be YYYY-MM-DD and not in the future')
     if installed(db,d['entity_id']) is None:raise ValueError('Install the approved chart first')
     if _month_closed(db,d['entity_id'],d['as_of']):raise ValueError('Opening period is closed')
-    if db.scalar(select(GLJournal.id).where(GLJournal.entity_id==d['entity_id']).limit(1)):
-        raise ValueError('Opening balances are allowed only once, before any journal is posted')
+    if live_opening_journal(db,d['entity_id']) is not None:
+        raise ValueError('Opening balances are already posted. To correct them, reverse the opening journal first, then enter them again.')
+    from .period_rules import check_document_date
+    check_document_date(db,d['entity_id'],'accounts',d['as_of'])
     balances=d['balances']
-    if not isinstance(balances,list) or not 2<=len(balances)<=20:raise ValueError('Use 2 to 20 opening account balances')
+    if not isinstance(balances,list) or not 1<=len(balances)<=MAX_OPENING_LINES:raise ValueError(f'Use 1 to {MAX_OPENING_LINES} opening account balances')
     rows=chart_rows(db,d['entity_id']);seen=set();plan=[]
+    adjust=next((r for r in rows.values() if r['system_key']=='opening_balance_adjustments'),None)
     for value in balances:
         if not isinstance(value,dict) or set(value)!={'account_id','signed_paise'}:raise ValueError('Each balance needs account_id and signed_paise')
         aid=value['account_id'];amount=value['signed_paise']
@@ -532,14 +569,18 @@ def opening_plan(db: Session, d: dict) -> list[dict]:
             raise ValueError('Opening account is inactive, nonpostable or belongs to another company')
         # The bill subledger cannot be invented by an opening GL entry. Text-path
         # supplier balances use their reviewed individual creditor accounts.
-        if account['kind']=='payable':raise ValueError('Accounts Payable cannot take an opening balance, because each unpaid supplier bill must be on record. Enter unpaid supplier bills as bills after the opening date.')
+        if account['kind']=='payable':raise ValueError('Accounts Payable cannot take an opening balance, because each unpaid supplier bill must be on record. Enter unpaid supplier bills as bills dated before the opening date.')
+        if adjust is not None and aid==adjust['id']:raise ValueError('Leave "Opening Balance Adjustments" out: it is added for you to balance the rest.')
         plan.append({'account_id':aid,'account':account['name'],'side':'debit' if amount>0 else 'credit','amount_paise':abs(amount)})
-    if sum(v['signed_paise']for v in balances)!=0:raise ValueError('Opening debits and credits do not balance')
+    gap=sum(v['signed_paise']for v in balances)
+    if gap!=0:
+        if adjust is None:raise ValueError('Opening debits and credits do not balance. Update the chart of accounts to add "Opening Balance Adjustments", or fix the amounts.')
+        plan.append({'account_id':adjust['id'],'account':adjust['name'],'side':'credit' if gap>0 else 'debit','amount_paise':abs(gap),'adjustment':True})
     return plan
 
 
 def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor=None) -> None:
-    if not isinstance(d, dict) or set(d) - ALLOWED_FIELDS[typ]:
+    if not isinstance(d, dict) or set(d) - CHART_FIELDS[typ]:
         raise ValueError('Unrecognised details for this entry')
     if typ == 'finance_account_alias':
         if set(d)!={'entity_id','account_id','alias','why'}:raise ValueError('Account wording needs a company, account, wording and reason')
@@ -586,12 +627,24 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             raise ValueError('Give the account a name (2 to 180 characters)')
         if _same_name(rows, name):
             raise ValueError(f'An account named "{name.strip()}" already exists; use it instead')
+        if _pending_name_clash(db, d['entity_id'], name, ticket_id):
+            raise ValueError(f'Another waiting request already opens an account named "{name.strip()}"')
         code = d.get('code')
         if code is not None and code != '':
             if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9_-]{2,30}', code.strip()):
                 raise ValueError('Account code must be 2 to 30 letters, digits, hyphens or underscores')
             if any(r['code'].casefold() == code.strip().casefold() for r in rows.values()):
                 raise ValueError(f'Account code "{code.strip()}" is already used in this company')
+        from .chart_codes import code_ok, current_settings, taken_codes
+        dcode = d.get('display_code')
+        if dcode:
+            if not code_ok(dcode):
+                raise ValueError('A code is 1 to 30 letters, digits, dots, dashes or underscores')
+            if dcode.strip().casefold() in taken_codes(rows):
+                raise ValueError(f'The code "{dcode.strip()}" is already used in this company')
+        cfg = current_settings(db, d['entity_id'])
+        if cfg['require_code'] and not (dcode or code) and not (cfg['auto_codes'] and cfg['code_series'].get(str(d.get('account_type') or '').strip().lower())):
+            raise ValueError('This company asks for a code on every new account. Give one, or set up a code series for this type.')
         is_group = bool(d.get('is_group', False))
         acc_type = str(d.get('account_type') or '').strip().lower()
         if acc_type and acc_type not in ZOHO_ACCOUNT_TYPES:
@@ -605,8 +658,7 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
         if parent is None and not acc_type:
             raise ValueError('Choose a parent account/group or an account type')
         if parent is not None:
-            if not parent['active']:
-                raise ValueError('Cannot add a sub-account under an inactive account')
+            _sub_account_rules(db, rows, parent)
             if parent['is_group'] and parent['child_kind'] in ('bank', 'payable', 'group') and not acc_type and not is_group:
                 raise ValueError(f'New accounts cannot be opened directly inside "{parent["name"]}"')
             if acc_type and ZOHO_ACCOUNT_TYPES[acc_type][0] != parent['nature']:
@@ -667,6 +719,14 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
         row = rows.get(d['account_id']) if type(d.get('account_id')) is int else None
         if row is None:
             raise ValueError('Account not found in this company')
+        if row['locked']:
+            label = ACCOUNT_PURPOSES[row['system_key']][0]
+            if d.get('is_active') is False:
+                raise ValueError(f'"{row["name"]}" is a system account ({label}) and cannot be made inactive.')
+            if d.get('account_type') and str(d['account_type']).strip().lower() != row['account_type']:
+                raise ValueError(f'"{row["name"]}" is a system account ({label}); its type cannot change.')
+            if 'parent_id' in d and d['parent_id'] != row['parent']:
+                raise ValueError(f'"{row["name"]}" is a system account ({label}); it stays where it is in the chart.')
         if 'parent_id' in d and d['parent_id'] is not None:
             pid = d['parent_id']
             parent = rows.get(pid) if type(pid) is int else None
@@ -676,6 +736,8 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('An account cannot be its own parent')
             if parent['nature'] != row['nature']:
                 raise ValueError(f'Parent account must have the same nature ({row["nature"]})')
+            if pid != row['parent']:
+                _sub_account_rules(db, rows, parent, row['id'])
             # Cycle check
             cur, seen = parent['parent'], {pid}
             while cur is not None and cur not in seen:
@@ -689,9 +751,38 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('Choose a supported account type')
             if ZOHO_ACCOUNT_TYPES[at][0] != row['nature']:
                 raise ValueError(f'Account type "{ZOHO_ACCOUNT_TYPES[at][2]}" does not match account nature ({row["nature"]})')
+            if at != row['account_type'] and not row['is_group'] and ZOHO_ACCOUNT_TYPES[at][1] != row['kind']:
+                raise ValueError(f'This account is kept as "{row["kind"]}" in the ledger, so it cannot become a '
+                                 f'{ZOHO_ACCOUNT_TYPES[at][2]}. Open a new account of that type instead.')
+            if at != row['account_type'] and _posted_line_count(db, row['id']):
+                raise ValueError('This account already has entries, so its type cannot change: past reports would change too. '
+                                 'Open a new account of the right type and move the entries instead.')
         if 'description' in d and d['description'] is not None:
             if not isinstance(d['description'], str) or len(d['description']) > 300:
                 raise ValueError('Description must be 300 characters or fewer')
+        if d.get('name') is not None:
+            nm = d['name']
+            if not isinstance(nm, str) or not 2 <= len(nm.strip()) <= 180:
+                raise ValueError('Give the account a name (2 to 180 characters)')
+            if _same_name(rows, nm, exclude=row['id']):
+                raise ValueError(f'An account named "{nm.strip()}" already exists; use it instead')
+            if _pending_name_clash(db, d['entity_id'], nm, ticket_id, account_id=row['id']):
+                raise ValueError(f'Another waiting request already uses the name "{nm.strip()}"')
+        if d.get('display_code') is not None:
+            dc = d['display_code']
+            if dc != '' and (not isinstance(dc, str) or not DISPLAY_CODE.fullmatch(dc.strip())):
+                raise ValueError('A code is 1 to 30 letters, digits, dots, dashes or underscores')
+            if dc != '' and any(r['id'] != row['id'] and dc.strip().casefold() in (r['code'].casefold(), (r['display_code'] or '').casefold())
+                                for r in rows.values()):
+                raise ValueError(f'The code "{dc.strip()}" is already used in this company')
+        for key in ('aliases_add', 'aliases_remove'):
+            vals = d.get(key)
+            if vals is not None and (not isinstance(vals, list) or len(vals) > 30 or any(not isinstance(x, str) or not 1 <= len(x.strip()) <= 60 for x in vals)):
+                raise ValueError('Other names must be up to 30 short words')
+        for extra in d.get('aliases_add') or []:
+            clash = _same_name(rows, extra, exclude=row['id'])
+            if clash:
+                raise ValueError(f'"{extra.strip()}" is already a name of the account "{clash["name"]}"')
         if 'is_active' in d and d['is_active'] is False:
             from .db import AccountingPolicy
             pol = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == d['entity_id']))
@@ -699,6 +790,44 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
                 raise ValueError('Cannot archive a company control account')
             if any(c['parent'] == row['id'] and c['active'] for c in rows.values()):
                 raise ValueError('Archive or move active sub-accounts first before archiving this parent account')
+            balance = _posted_balance(db, row['id'])
+            if balance:
+                raise ValueError(f'This account still holds {inr(abs(balance))}. Move it to another account first, then make this one inactive.')
+            from .chart_usage import where_used, blockers_text
+            blocked = [r for r in where_used(db, d['entity_id'], row['id'], rows) if r['key'] not in ('balance', 'sub_accounts', 'pending_ticket')]
+            if blocked:
+                raise ValueError(f'"{row["name"]}" cannot be made inactive yet: {blockers_text(blocked)}.')
+        return
+    if typ == 'finance_chart_settings':
+        from .chart_codes import validate_settings
+        _entity(db, d.get('entity_id'))
+        validate_settings(d)
+        return
+    if typ == 'finance_default_account':
+        from .chart_rules import DEFAULT_GL_KINDS
+        if not {'entity_id', 'purpose', 'account_id'} <= set(d):
+            raise ValueError('Name the company, the purpose and the account')
+        _entity(db, d['entity_id'])
+        purpose = d['purpose']
+        if purpose not in DEFAULT_GL_KINDS:
+            raise ValueError('That purpose is not chosen here yet. Choose from: ' + ', '.join(ACCOUNT_PURPOSES[p][0] for p in DEFAULT_GL_KINDS))
+        rows = chart_rows(db, d['entity_id'])
+        row = rows.get(d['account_id']) if type(d.get('account_id')) is int else None
+        if row is None:
+            raise ValueError('Choose an account of this company')
+        label, natures, types, _ = ACCOUNT_PURPOSES[purpose]
+        if row['is_group'] or not row['active'] or row['kind'] != DEFAULT_GL_KINDS[purpose]:
+            raise ValueError(f'"{row["name"]}" cannot be used for {label}: choose an active {DEFAULT_GL_KINDS[purpose]} account')
+        if row['nature'] not in natures:
+            raise ValueError(f'"{row["name"]}" is a {row["nature"]} account; {label} needs a {" or ".join(natures)} account')
+        return
+    if typ in ('finance_move_entries', 'finance_merge_accounts'):
+        merging = typ == 'finance_merge_accounts'
+        need = {'entity_id', 'from_account_id', 'into_account_id' if merging else 'to_account_id', 'reason'} | (set() if merging else {'line_ids'})
+        if not need <= set(d):
+            raise ValueError('Name the company, the two accounts, the reason' + ('' if merging else ' and the entries'))
+        from .chart_moves import validate_move
+        validate_move(db, d, actor, merging)
         return
     if typ == 'finance_text_entry':
         if not {'entity_id', 'recipe', 'slots', 'accounts', 'idempotency_key'} <= set(d):
@@ -760,6 +889,30 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
     raise ValueError('Unsupported entry')
 
 
+def _check_open_day(db: Session, entity_id: int, day, label: str) -> None:
+    """A posting dated ``day`` must fall in an open month. The final close and the books' area locks both apply."""
+    from .accounting_kernel import _check_open
+    from .period_rules import check_document_date
+    check_document_date(db, entity_id, 'accounts', day.isoformat())
+    _check_open(db, entity_id, day.isoformat())
+
+
+def next_profile_for_update(db: Session, account_id: int, ticket_id: int, **changes):
+    """A new profile row for an account: everything from its newest row, then ``changes`` (an approved ticket's doing)."""
+    return next_profile(latest_profile(db, account_id), account_id=account_id, ticket_id=ticket_id, **changes)
+
+
+def _posted_line_count(db: Session, account_id: int) -> int:
+    return db.scalar(select(func.count()).select_from(GLLine).where(GLLine.account_id == account_id)) or 0
+
+
+def _posted_balance(db: Session, account_id: int) -> int:
+    """Debits minus credits in paise over every posted line, reversals included."""
+    debit = db.scalar(select(func.coalesce(func.sum(GLLine.amount_paise), 0)).where(GLLine.account_id == account_id, GLLine.side == 'debit')) or 0
+    credit = db.scalar(select(func.coalesce(func.sum(GLLine.amount_paise), 0)).where(GLLine.account_id == account_id, GLLine.side == 'credit')) or 0
+    return int(debit) - int(credit)
+
+
 def _account_used(plan: dict, slot: str) -> bool:
     return any(l.get('slot') == slot for l in plan['lines'])
 
@@ -815,17 +968,35 @@ def apply(db: Session, item, actor: str) -> dict:
             validate_source(db,item)
         from .finance_review import require_current_confirmation
         require_current_confirmation(db,item)
+    if typ == 'finance_chart_settings':
+        from .chart_codes import validate_settings
+        clean = validate_settings(d)
+        row = FinanceChartSettings(entity_id=d['entity_id'], ticket_id=item.ticket_id, **clean)
+        db.add(row)
+        db.flush()
+        add_audit(db, 'finance_chart_settings', 'finance_chart_settings', row.id, f'Ticket #{item.ticket_id}: account code rules changed', actor=actor)
+        return {'type': 'finance_chart_settings', 'id': row.id, 'item_id': item.id, 'journal_id': None}
+    if typ == 'finance_default_account':
+        row = FinanceDefaultAccount(entity_id=d['entity_id'], purpose=d['purpose'], account_id=d['account_id'], ticket_id=item.ticket_id)
+        db.add(row)
+        db.flush()
+        add_audit(db, 'finance_default_account', 'finance_default_account', row.id,
+                  f'Ticket #{item.ticket_id}: default account for {d["purpose"]} set to #{d["account_id"]} (future entries only)', actor=actor)
+        return {'type': 'finance_default_account', 'id': row.id, 'item_id': item.id, 'journal_id': None}
+    if typ in ('finance_move_entries', 'finance_merge_accounts'):
+        from .chart_moves import apply_move, apply_merge
+        return apply_merge(db, item, actor) if typ == 'finance_merge_accounts' else apply_move(db, item, actor)
     if typ == 'finance_account_alias':
         previous=db.scalar(select(GLAccountProfile).where(GLAccountProfile.account_id==d['account_id']).order_by(GLAccountProfile.id.desc()))
-        row=GLAccountProfile(account_id=previous.account_id,parent_id=previous.parent_id,is_group=previous.is_group,nature=previous.nature,
-            child_kind=previous.child_kind,aliases=list(previous.aliases or [])+[' '.join(d['alias'].split())],party_id=previous.party_id,
-            standard_key=previous.standard_key,ticket_id=item.ticket_id)
+        row=next_profile(previous,account_id=previous.account_id,ticket_id=item.ticket_id,
+            aliases=list(previous.aliases or [])+[' '.join(d['alias'].split())])
         db.add(row);db.flush()
         add_audit(db,'finance_account_alias','gl_account_profile',row.id,f'Ticket #{item.ticket_id}: account #{row.account_id} wording approved: {d["why"]}',actor=actor)
         return {'type':'gl_account_profile','id':row.id,'item_id':item.id,'journal_id':None}
     if typ == 'finance_opening_balances':
         plan=opening_plan(db,d)
-        journal=_post_lines(db,entity_id=entity_id,event_kind='OPENING_BALANCES',event_key=f'opening:{entity_id}',source_id=entity_id,ticket_id=item.ticket_id,policy_version=1,entry_date=d['as_of'],lines=[(x['account_id'],x['side'],x['amount_paise'],None) for x in plan])
+        earlier=db.scalar(select(func.count()).select_from(GLJournal).where(GLJournal.entity_id==entity_id,GLJournal.source_event=='OPENING_BALANCES')) or 0
+        journal=_post_lines(db,entity_id=entity_id,event_kind='OPENING_BALANCES',event_key=f'opening:{entity_id}' if not earlier else f'opening:{entity_id}:{earlier+1}',source_id=entity_id,ticket_id=item.ticket_id,policy_version=1,entry_date=d['as_of'],lines=[(x['account_id'],x['side'],x['amount_paise'],None) for x in plan])
         add_audit(db,'finance_opening_balances','gl_journal',journal.id,f'Ticket #{item.ticket_id}: opening trial balance as of {d["as_of"]}',actor=actor)
         return {'type':'opening_balances','id':journal.id,'item_id':item.id,'journal_id':journal.id}
     if typ == 'finance_install_chart':
@@ -859,10 +1030,16 @@ def apply(db: Session, item, actor: str) -> dict:
         party = db.scalar(select(Party).where(Party.deleted_at.is_(None), func.lower(Party.name) == name.casefold(),
                                               Party.kind == ('vendor' if gl_kind == 'creditor' else 'client'))) \
             if gl_kind in ('creditor', 'debtor') else None
+        from .chart_codes import current_settings as _cfg, next_code
+        display_code = (d.get('display_code') or '').strip() or None
+        if display_code is None:
+            cfg = _cfg(db, d['entity_id'])
+            if cfg['auto_codes'] and not is_group:
+                display_code = next_code(chart_rows(db, d['entity_id']), cfg['code_series'].get(acc_type))
         db.add(GLAccountProfile(account_id=account.id, parent_id=parent['id'] if parent else None, is_group=is_group,
                                 nature=nature, account_type=acc_type, description=str(d.get('description') or '').strip()[:300],
                                 is_active=True, child_kind=child_kind, aliases=list(d.get('aliases') or []),
-                                party_id=party.id if party else None, ticket_id=item.ticket_id))
+                                party_id=party.id if party else None, display_code=display_code, ticket_id=item.ticket_id))
         db.flush()
         db.info.setdefault('finance_created', {})[item.id] = account.id
         where = f' under "{parent["name"]}"' if parent else ''
@@ -895,12 +1072,20 @@ def apply(db: Session, item, actor: str) -> dict:
         new_type = str(d['account_type']).strip().lower() if d.get('account_type') else cur['account_type']
         new_desc = str(d['description']).strip()[:300] if 'description' in d and d['description'] is not None else cur['description']
         new_active = bool(d['is_active']) if 'is_active' in d else cur['active']
-        prof = GLAccountProfile(
-            account_id=cur['id'], parent_id=new_parent, is_group=cur['is_group'], nature=cur['nature'],
-            account_type=new_type, description=new_desc, is_active=new_active,
-            child_kind=cur['child_kind'], aliases=list(cur['aliases']), party_id=cur['party_id'],
-            standard_key=prev.standard_key if prev else '', ticket_id=item.ticket_id,
-        )
+        aliases = list(cur['aliases'])
+        for gone in d.get('aliases_remove') or []:
+            aliases = [x for x in aliases if name_key(x) != name_key(gone)]
+        for new in d.get('aliases_add') or []:
+            if name_key(new) not in {name_key(x) for x in aliases}:
+                aliases.append(' '.join(new.split()))
+        changes = {}
+        if d.get('name') is not None:
+            changes['name'] = ' '.join(d['name'].split())
+        if d.get('display_code') is not None:
+            changes['display_code'] = d['display_code'].strip() or None
+        prof = next_profile(prev, account_id=cur['id'], ticket_id=item.ticket_id, parent_id=new_parent, is_group=cur['is_group'],
+                            nature=cur['nature'], account_type=new_type, description=new_desc, is_active=new_active,
+                            child_kind=cur['child_kind'], aliases=aliases, party_id=cur['party_id'], **changes)
         db.add(prof)
         db.flush()
         add_audit(db, 'finance_update_account', 'gl_account_profile', prof.id,
@@ -920,6 +1105,8 @@ def apply(db: Session, item, actor: str) -> dict:
             add_audit(db, 'finance_typed_contact_added', 'party', party.id,
                       f'Contact named on approved accounting ticket #{item.ticket_id}.', actor=actor)
         total = sum(l['amount'] for l in plan['lines'] if l['side'] == 'debit')
+        from .period_rules import check_document_date
+        check_document_date(db, d['entity_id'], 'accounts', slots.get('date') or local_today().isoformat())
         entry = FinanceTextEntry(entity_id=d['entity_id'], recipe_id=rec.id, slots=slots, accounts=fixed,
                                  narration=plan['narration'][:300] or rec.definition['title'], total_paise=total,
                                  project_id=d.get('project_id'), party_id=party.id if party else None,
@@ -963,9 +1150,14 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
         if have is not None:
             ids[a['code']] = have['id']
             if a['code'] == CASH_CODE and have['kind'] == 'cash' and have['parent'] is None:
-                db.add(GLAccountProfile(account_id=have['id'], parent_id=ids[a['parent']], is_group=False,
-                                        nature=_nature(std, a['code']), child_kind='', aliases=list(a.get('aliases') or []),
-                                        standard_key=std['key'], ticket_id=ticket_id))
+                db.add(next_profile(latest_profile(db, have['id']), account_id=have['id'], ticket_id=ticket_id,
+                                    parent_id=ids[a['parent']], is_group=False, nature=_nature(std, a['code']), child_kind='',
+                                    aliases=list(a.get('aliases') or []), standard_key=std['key']))
+                counts['placed'] += 1
+            prof = latest_profile(db, have['id'])
+            if a.get('system') and prof is not None and not prof.system_key:
+                # An account the company already had becomes the system account for its purpose (a new profile row).
+                db.add(next_profile(prof, account_id=have['id'], ticket_id=ticket_id, system_key=a['system']))
                 counts['placed'] += 1
             counts['accounts_kept'] += 1
             continue
@@ -977,6 +1169,7 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
         ids[a['code']] = account.id
         db.add(GLAccountProfile(account_id=account.id, parent_id=parent_id, is_group=bool(a.get('group')),
                                 nature=_nature(std, a['code']), child_kind=a.get('child_kind', '') if a.get('group') else '',
+                                account_type=a.get('type', ''), system_key=a.get('system', ''),
                                 aliases=list(a.get('aliases') or []), standard_key=std['key'], ticket_id=ticket_id))
         counts['groups_added' if a.get('group') else 'accounts_added'] += 1
     db.flush()
@@ -984,8 +1177,8 @@ def install(db: Session, entity_id: int, key: str, ticket_id: int, actor: str) -
     for r in rows.values():
         group = std['existing'].get(r['kind'])
         if group and r['id'] not in placed and r['code'] not in {a['code'] for a in std['accounts']}:
-            db.add(GLAccountProfile(account_id=r['id'], parent_id=ids[group], is_group=False, nature=_nature(std, group),
-                                    child_kind='', aliases=[], standard_key=std['key'], ticket_id=ticket_id))
+            db.add(next_profile(latest_profile(db, r['id']), account_id=r['id'], ticket_id=ticket_id, parent_id=ids[group],
+                                is_group=False, nature=_nature(std, group), child_kind='', aliases=[], standard_key=std['key']))
             counts['placed'] += 1
     for r in std['recipes']:
         current = recipe(db, entity_id, r['key'])
@@ -1014,6 +1207,22 @@ def _nature(std: dict, code: str) -> str:
 
 # ------------------------------------------------------------------ reading back
 
+def _settings_for_report(db: Session, entity_id: int) -> dict:
+    from .chart_codes import current_settings
+    return current_settings(db, entity_id)
+
+
+def _defaults_for_report(db: Session, entity_id: int) -> list[dict]:
+    from .chart_rules import DEFAULT_GL_KINDS, default_account
+    rows = chart_rows(db, entity_id)
+    out = []
+    for purpose in DEFAULT_GL_KINDS:
+        aid = default_account(db, entity_id, purpose)
+        out.append({'purpose': purpose, 'label': ACCOUNT_PURPOSES[purpose][0], 'account_id': aid, 'account_name': rows[aid]['name'] if aid in rows else '',
+                    'applies_to': 'entries made from now on'})
+    return out
+
+
 def chart_report(db: Session, entity_id: int) -> dict:
     """Every account in its group with posted totals rolled up, plus income, expenses
     and profit. Derived from posted GL lines only: the ledger is the one source of truth."""
@@ -1040,7 +1249,7 @@ def chart_report(db: Session, entity_id: int) -> dict:
         d, c = rolled.get(r['id'], (0, 0))
         net = d - c
         at = r.get('account_type') or ''
-        out.append({**{k: r[k] for k in ('id', 'code', 'name', 'kind', 'parent', 'is_group', 'nature', 'postable', 'active', 'account_type', 'description')},
+        out.append({**{k: r[k] for k in ('id', 'code', 'name', 'kind', 'parent', 'is_group', 'nature', 'postable', 'active', 'account_type', 'description', 'system_key', 'locked', 'display_code')},
                     'account_type_label': ZOHO_ACCOUNT_TYPES[at][2] if at in ZOHO_ACCOUNT_TYPES else at.replace('_', ' ').title(),
                     'debit_paise': d, 'credit_paise': c, 'balance_paise': abs(net), 'side': 'Dr' if net > 0 else 'Cr' if net < 0 else ''})
     by_nature = {}
@@ -1056,6 +1265,7 @@ def chart_report(db: Session, entity_id: int) -> dict:
             'accounts': sorted(out, key=lambda x: (x['code'])), 'total_debit_paise': total_d, 'total_credit_paise': total_c,
             'balanced': total_d == total_c, 'income_paise': income, 'expense_paise': expense, 'profit_paise': income - expense,
             'assets_paise': by_nature.get('asset', 0), 'liabilities_paise': -by_nature.get('liability', 0), 'equity_paise': -by_nature.get('equity', 0),
+            'settings': _settings_for_report(db, entity_id), 'defaults': _defaults_for_report(db, entity_id),
             'basis': 'Posted GL journals (reversals included, so a reversed entry nets to zero). Not statutory accounts; '
                      'opening balances, depreciation, closing stock and year-end adjustments are not covered.'}
 

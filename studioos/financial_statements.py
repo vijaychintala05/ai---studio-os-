@@ -249,7 +249,7 @@ def cash_flow_statement(db: Session, entity_id: int, *, project_id: int | None =
 
 
 def trial_balance_report(db: Session, entity_id: int, *, date_from: str | None = None,
-                         date_to: str | None = None) -> dict:
+                         date_to: str | None = None, include_empty: bool = False) -> dict:
     """Trial Balance with Opening Dr/Cr, Period Dr/Cr, and Closing Dr/Cr."""
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
@@ -261,7 +261,8 @@ def trial_balance_report(db: Session, entity_id: int, *, date_from: str | None =
         m = meta.get(r.id, {})
         rec = acc_map.setdefault(r.id, {
             'account_id': r.id, 'code': r.code, 'name': r.name, 'kind': r.kind,
-            'account_type': m.get('account_type', ''),
+            'account_type': m.get('account_type', ''), 'display_code': m.get('display_code', ''),
+            'parent_id': m.get('parent_id'), 'active': bool(m.get('active', True)), 'is_group': bool(m.get('is_group')),
             'opening_debit_paise': 0, 'opening_credit_paise': 0,
             'period_debit_paise': 0, 'period_credit_paise': 0,
         })
@@ -277,6 +278,14 @@ def trial_balance_report(db: Session, entity_id: int, *, date_from: str | None =
             else:
                 rec['period_credit_paise'] += r.amount_paise
 
+    if include_empty:
+        for aid, m in meta.items():
+            if aid not in acc_map and not m.get('is_group') and m.get('active', True):
+                acc_map[aid] = {'account_id': aid, 'code': m['code'], 'name': m['name'], 'kind': m.get('kind', ''),
+                                'account_type': m.get('account_type', ''), 'display_code': m.get('display_code', ''),
+                                'parent_id': m.get('parent_id'), 'active': True, 'is_group': False,
+                                'opening_debit_paise': 0, 'opening_credit_paise': 0,
+                                'period_debit_paise': 0, 'period_credit_paise': 0}
     rows = []
     tot_open_dr = tot_open_cr = tot_per_dr = tot_per_cr = tot_close_dr = tot_close_cr = 0
     for rec in sorted(acc_map.values(), key=lambda x: x['code']):
@@ -294,14 +303,30 @@ def trial_balance_report(db: Session, entity_id: int, *, date_from: str | None =
         tot_close_cr += ccr
         rows.append({
             'account_id': rec['account_id'], 'code': rec['code'], 'name': rec['name'],
-            'account_type': rec['account_type'],
+            'account_type': rec['account_type'], 'display_code': rec['display_code'], 'parent_id': rec['parent_id'],
+            'active': rec['active'], 'is_group': rec['is_group'],
             'opening_debit_paise': odr, 'opening_credit_paise': ocr,
             'period_debit_paise': rec['period_debit_paise'], 'period_credit_paise': rec['period_credit_paise'],
             'closing_debit_paise': cdr, 'closing_credit_paise': ccr,
         })
+    by_id = {r['account_id']: r for r in rows}
+    for r in rows:
+        r['rolled_net_paise'] = r['closing_debit_paise'] - r['closing_credit_paise']
+    # Parent accounts show the total of everything under them, so a report can fold a branch to one line.
+    parents = {}
+    for r in rows:
+        seen, pid = set(), r['parent_id']
+        while pid is not None and pid not in seen:
+            seen.add(pid)
+            p = parents.setdefault(pid, {'net': 0, 'meta': meta.get(pid) or {}})
+            p['net'] += r['closing_debit_paise'] - r['closing_credit_paise']
+            pid = (meta.get(pid) or {}).get('parent_id')
+    groups = [{'account_id': pid, 'code': (v['meta'] or {}).get('code', ''), 'name': (v['meta'] or {}).get('name', ''),
+               'parent_id': (v['meta'] or {}).get('parent_id'), 'rolled_net_paise': v['net']}
+              for pid, v in sorted(parents.items(), key=lambda kv: (kv[1]['meta'] or {}).get('code', ''))]
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
-        'rows': rows,
+        'rows': rows, 'groups': groups,
         'totals': {
             'opening_debit_paise': tot_open_dr, 'opening_credit_paise': tot_open_cr,
             'period_debit_paise': tot_per_dr, 'period_credit_paise': tot_per_cr,
@@ -515,6 +540,11 @@ def report_to_csv(kind: str, data: dict) -> str:
             w.writerow([r['code'], r['name'], r['account_type'], *(rs(r[key]) for key in amount_keys)])
         if data.get('rows') and data.get('totals'):
             w.writerow(['', 'Totals', '', *(rs(data['totals'][key]) for key in amount_keys)])
+    elif kind == 'moved-entries':
+        w.writerow(['Date', 'Original journal', 'Correcting journal', 'From account', 'To account', 'Side', 'Amount (INR)', 'Reason'])
+        for r in data.get('rows', []):
+            w.writerow([r['date'], r['original_journal_id'], r['correcting_journal_id'], r['from_account'], r['to_account'],
+                        r['side'], rs(r['amount_paise']), r['reason']])
     elif kind == 'project-profitability':
         w.writerow(['Project', 'Income', 'COGS', 'Gross Profit', 'Operating Expenses', 'Staff Time', 'Net Profit'])
         for r in data.get('rows', []):
@@ -596,3 +626,27 @@ def report_to_csv(kind: str, data: dict) -> str:
     else:
         raise ValueError(f'Unsupported CSV export report: {kind}')
     return buf.getvalue()
+
+
+def moved_entries_report(db: Session, entity_id: int, *, date_from: str | None = None, date_to: str | None = None) -> dict:
+    """Every posted line that was moved to another account by an approved correction, so a reader can see why an
+    account's history changed. Amounts are exact paise."""
+    from .db import FinanceEntryMove
+    if not db.get(AccountingEntity, entity_id):
+        raise ValueError('Company not found.')
+    meta = chart_rows(db, entity_id)
+    out = []
+    for mv in db.scalars(select(FinanceEntryMove).where(FinanceEntryMove.entity_id == entity_id).order_by(FinanceEntryMove.id)):
+        line = db.get(GLLine, mv.original_line_id)
+        journal = db.get(GLJournal, line.journal_id) if line else None
+        day = _effective_date(journal.entry_date, journal.posted_at) if journal else ''
+        if (date_from and day and day < date_from) or (date_to and day and day > date_to):
+            continue
+        out.append({'move_id': mv.id, 'date': day, 'original_journal_id': journal.id if journal else None,
+                    'correcting_journal_id': mv.correcting_journal_id,
+                    'from_account': (meta.get(mv.from_account_id) or {}).get('name', ''),
+                    'to_account': (meta.get(mv.to_account_id) or {}).get('name', ''),
+                    'side': line.side if line else '', 'amount_paise': line.amount_paise if line else 0,
+                    'reason': mv.reason, 'ticket_id': mv.ticket_id})
+    return {'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to, 'rows': out,
+            'total_paise': sum(r['amount_paise'] for r in out)}

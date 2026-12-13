@@ -57,7 +57,7 @@ ACTIONS = (
     {'key': 'find_by_amount', 'label': 'Find by amount or number', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Finds invoices, bills, receipts and payments by an exact amount or part of a number.'},
     {'key': 'work_hub', 'label': 'Work hub questions', 'kind': 'read', 'roles': None,
-     'about': 'Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on the Work hub screen, never from chat.'},
+     'about': 'Answers about drawings waiting for revision, tasks due this week, open RFIs and submittals, and leave waiting for review, with a link to the Work hub. Changes are made on screen.'},
     {'key': 'recurring_entries', 'label': 'Recurring entries', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Lists the approved recurring templates and when each is next due.'},
     {'key': 'draft_recurring_entry', 'label': 'Draft a recurring entry', 'kind': 'draft', 'roles': FINANCE_WRITE,

@@ -1,7 +1,7 @@
 {
  "key": "india_interiors",
  "title": "Indian interiors and turnkey projects",
- "version": 1,
+ "version": 2,
  "description": "A chart of accounts in Tally/Zoho style groups for an interior design and turnkey firm in India, with GST input and output accounts, and the sentences it understands: purchases, vendor payments, expenses, client invoices and client receipts. Review it with your accountant before relying on it.",
  "accounts": [
   {
@@ -26,7 +26,8 @@
    "aliases": [
     "cash",
     "petty cash"
-   ]
+   ],
+   "system": "cash_in_hand"
   },
   {
    "code": "BANK_ACCOUNTS",
@@ -53,25 +54,29 @@
    "code": "INPUT_CGST",
    "name": "Input CGST",
    "parent": "INPUT_TAX",
-   "kind": "input_tax"
+   "kind": "input_tax",
+   "system": "input_cgst"
   },
   {
    "code": "INPUT_SGST",
    "name": "Input SGST",
    "parent": "INPUT_TAX",
-   "kind": "input_tax"
+   "kind": "input_tax",
+   "system": "input_sgst"
   },
   {
    "code": "INPUT_IGST",
    "name": "Input IGST",
    "parent": "INPUT_TAX",
-   "kind": "input_tax"
+   "kind": "input_tax",
+   "system": "input_igst"
   },
   {
    "code": "TDS_RECEIVABLE",
    "name": "TDS Receivable",
    "parent": "CURRENT_ASSETS",
-   "kind": "asset"
+   "kind": "asset",
+   "system": "tds_receivable"
   },
   {
    "code": "FIXED_ASSETS",
@@ -141,25 +146,29 @@
    "code": "OUTPUT_CGST",
    "name": "Output CGST",
    "parent": "DUTIES_TAXES",
-   "kind": "output_tax"
+   "kind": "output_tax",
+   "system": "output_cgst"
   },
   {
    "code": "OUTPUT_SGST",
    "name": "Output SGST",
    "parent": "DUTIES_TAXES",
-   "kind": "output_tax"
+   "kind": "output_tax",
+   "system": "output_sgst"
   },
   {
    "code": "OUTPUT_IGST",
    "name": "Output IGST",
    "parent": "DUTIES_TAXES",
-   "kind": "output_tax"
+   "kind": "output_tax",
+   "system": "output_igst"
   },
   {
    "code": "TDS_PAYABLE",
    "name": "TDS Payable",
    "parent": "DUTIES_TAXES",
-   "kind": "liability"
+   "kind": "liability",
+   "system": "tds_payable"
   },
   {
    "code": "CLIENT_ADVANCES",
@@ -169,7 +178,8 @@
    "aliases": [
     "advance from client",
     "client advance"
-   ]
+   ],
+   "system": "customer_advances"
   },
   {
    "code": "LOANS",
@@ -706,6 +716,85 @@
    "aliases": [
     "other expense",
     "other expenses"
+   ]
+  },
+  {
+   "code": "OPENING_BALANCE_ADJ",
+   "name": "Opening Balance Adjustments",
+   "parent": "EQUITY",
+   "kind": "equity",
+   "type": "equity",
+   "system": "opening_balance_adjustments",
+   "aliases": [
+    "opening balance"
+   ]
+  },
+  {
+   "code": "RETAINED_EARNINGS",
+   "name": "Retained Earnings",
+   "parent": "EQUITY",
+   "kind": "equity",
+   "type": "equity",
+   "system": "retained_earnings",
+   "aliases": [
+    "reserves"
+   ]
+  },
+  {
+   "code": "UNDEPOSITED_FUNDS",
+   "name": "Undeposited Funds",
+   "parent": "CURRENT_ASSETS",
+   "kind": "asset",
+   "type": "other_current_asset",
+   "system": "undeposited_funds",
+   "aliases": [
+    "cheques in hand"
+   ]
+  },
+  {
+   "code": "SUPPLIER_ADVANCES",
+   "name": "Advances to Suppliers",
+   "parent": "CURRENT_ASSETS",
+   "kind": "asset",
+   "type": "other_current_asset",
+   "system": "supplier_advances",
+   "aliases": [
+    "advance to supplier"
+   ]
+  },
+  {
+   "code": "DISCOUNT_ALLOWED",
+   "name": "Discount Allowed",
+   "parent": "INDIRECT_EXPENSES",
+   "kind": "expense",
+   "type": "expense",
+   "system": "discount",
+   "aliases": [
+    "discount given"
+   ]
+  },
+  {
+   "code": "BAD_DEBTS",
+   "name": "Bad Debts",
+   "parent": "INDIRECT_EXPENSES",
+   "kind": "expense",
+   "type": "expense",
+   "system": "bad_debt",
+   "aliases": [
+    "bad debt",
+    "write off"
+   ]
+  },
+  {
+   "code": "MILEAGE_EXPENSE",
+   "name": "Mileage Expense",
+   "parent": "INDIRECT_EXPENSES",
+   "kind": "expense",
+   "type": "expense",
+   "system": "mileage",
+   "aliases": [
+    "mileage",
+    "km claim"
    ]
   },
   {

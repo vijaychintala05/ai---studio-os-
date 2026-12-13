@@ -172,6 +172,66 @@ def general_ledger(db: Session, entity_id: int, account_id: int,
         'basis':'Posted GL lines only, dated by the entry date (else the UTC posting date), exact integer paise; positive balance means debit. Not a bank statement.'}
 
 
+def general_ledger_page(db: Session, entity_id: int, account_id: int, start_date: str | None = None, end_date: str | None = None,
+                        offset: int = 0, limit: int = 100) -> dict:
+    """The same ledger as ``general_ledger`` but in pages, so a busy account never hits the size limit.
+
+    The opening balance and the running balance stay exact on every page: only small number tuples are held for the whole
+    account, and full rows are read for the page asked for. ``limit`` is at most 500."""
+    _entity(db, entity_id)
+    account = db.get(GLAccount, account_id)
+    if not account or account.entity_id != entity_id:
+        raise ValueError('GL account not found in this legal entity')
+    limit = max(0, min(int(limit), 500))
+    offset = max(0, int(offset))
+    first, last = _date_window(start_date, end_date)
+    stmt = (select(GLLine.id, GLLine.journal_id, GLLine.side, GLLine.amount_paise, GLJournal.entry_date, GLJournal.posted_at)
+            .join(GLJournal, GLLine.journal_id == GLJournal.id)
+            .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted', GLLine.account_id == account_id))
+    light = []
+    for line_id, journal_id, side, amount, entry_date, posted_at in db.execute(stmt).yield_per(5000):
+        if type(amount) is not int or amount <= 0 or side not in ('debit', 'credit'):
+            raise ValueError(f'Corrupt amount/side in posted journal {journal_id}; report blocked')
+        day = _entry_day(type('J', (), {'entry_date': entry_date, 'posted_at': posted_at}))
+        light.append((day, journal_id, line_id, amount if side == 'debit' else -amount, side, amount))
+    light.sort(key=lambda r: (r[0], r[1], r[2]))
+    opening = period_debit = period_credit = 0
+    window = []
+    for day, journal_id, line_id, impact, side, amount in light:
+        if first and day < first:
+            opening += impact
+            continue
+        if last and day > last:
+            continue
+        if side == 'debit':
+            period_debit += amount
+        else:
+            period_credit += amount
+        window.append((day, journal_id, line_id, impact, side, amount))
+    running = opening
+    running_at = []
+    for row in window:
+        running += row[3]
+        running_at.append(running)
+    page = window[offset:offset + limit]
+    ids = [r[2] for r in page]
+    full = {l.id: (l, j) for l, j in db.execute(select(GLLine, GLJournal).join(GLJournal, GLLine.journal_id == GLJournal.id)
+                                                .where(GLLine.id.in_(ids)))} if ids else {}
+    entries = []
+    for pos, (day, journal_id, line_id, impact, side, amount) in enumerate(page, start=offset):
+        line, journal = full[line_id]
+        entries.append({'journal_id': journal_id, 'line_id': line_id, 'posted_date_utc': day.isoformat(), 'event_key': journal.event_key,
+                        'source_event': journal.source_event, 'source_id': journal.source_id, 'ticket_id': journal.ticket_id,
+                        'policy_version': journal.policy_version, 'project_id': line.project_id, 'supplier_id': line.supplier_id,
+                        'party_id': line.party_id, 'side': side, 'amount_paise': amount, 'running_balance_paise': running_at[pos]})
+    return {'entity_id': entity_id, 'account_id': account.id, 'account_code': account.code, 'account_name': account.name,
+            'account_kind': account.kind, 'currency': 'INR', 'start_date': start_date, 'end_date': end_date,
+            'opening_signed_debit_paise': opening, 'debit_paise': period_debit, 'credit_paise': period_credit,
+            'closing_signed_debit_paise': opening + period_debit - period_credit, 'entries': entries,
+            'total_entries': len(window), 'offset': offset, 'limit': limit, 'has_more': offset + len(page) < len(window), 'truncated': False,
+            'basis': 'Posted GL lines only, dated by the entry date (else the UTC posting date), exact integer paise; positive balance means debit.'}
+
+
 def ledger_integrity(db: Session, entity_id: int) -> dict:
     """Fail-closed journal/subledger diagnostic, with exact affected IDs.
 

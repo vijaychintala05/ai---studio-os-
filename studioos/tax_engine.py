@@ -4,6 +4,8 @@ Pure integer paise arithmetic; no LLM touches tax math.
 """
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -249,6 +251,27 @@ def _gst_bucket(code: str | None, name: str | None) -> str:
     return 'igst_paise'
 
 
+_GST_PURPOSE = re.compile(r'^(input|output)_(cgst|sgst|igst)$')
+
+
+def gst_purpose_heads(db: Session, entity_id: int) -> dict[int, tuple[str, str]]:
+    """account id -> (direction, column) for every account whose PURPOSE says it holds GST ('input_cgst', 'output_sgst'...).
+    The purpose is the account's system key, which a rename never changes. Names are only the fallback for older charts."""
+    from .chart_of_accounts import chart_rows
+    out = {}
+    for aid, row in chart_rows(db, entity_id).items():
+        m = _GST_PURPOSE.match(row.get('system_key') or '')
+        if m:
+            out[aid] = (m.group(1), f'{m.group(2)}_paise')
+    return out
+
+
+def gst_column(heads: dict, account_id, code, name) -> str:
+    """The GST column an account feeds: its purpose first, its code or name only when it has no purpose."""
+    head = heads.get(account_id)
+    return head[1] if head else _gst_bucket(code, name)
+
+
 def _names_gst(code: str | None, name: str | None) -> bool:
     """True when an account's code or name says it holds CGST, SGST, UTGST or IGST."""
     text = f'{code or ""} {name or ""}'.upper()
@@ -319,6 +342,7 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         tot_sgst += inv.sgst_paise
         tot_igst += inv.igst_paise
 
+    heads = gst_purpose_heads(db, entity_id)
     for cn in db.scalars(select(SalesCreditNote).where(SalesCreditNote.entity_id == entity_id, SalesCreditNote.journal_id.is_not(None)).order_by(SalesCreditNote.note_date, SalesCreditNote.id)).all():
         if cn.journal_id in rev_ids or not _in_range(cn.note_date, date_from, date_to):
             continue
@@ -329,7 +353,7 @@ def gstr1_summary(db: Session, entity_id: int, *, date_from: str | None = None, 
         parts = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
         for acc_id, amt in tax_parts(cn):
             acc = db.get(GLAccount, acc_id)
-            parts[_gst_bucket(acc.code if acc else '', acc.name if acc else '')] += amt
+            parts[gst_column(heads, acc_id, acc.code if acc else '', acc.name if acc else '')] += amt
         cn_gstin = (client.gstin or '').strip() if client else ''
         credit_notes.append({
             'credit_note_id': cn.id, 'note_number': cn.note_number, 'note_date': cn.note_date,
@@ -381,7 +405,7 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
         raise ValueError('Company not found.')
     from .db import FinanceReversal
     stmt = (
-        select(GLAccount.code, GLAccount.name, GLAccount.kind, GLJournal.entry_date, GLJournal.posted_at, GLLine.side,
+        select(GLAccount.id, GLAccount.code, GLAccount.name, GLAccount.kind, GLJournal.entry_date, GLJournal.posted_at, GLLine.side,
                GLLine.amount_paise, GLJournal.id, GLJournal.source_event)
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
@@ -390,27 +414,29 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     )
     out_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
     in_tax = {'cgst_paise': 0, 'sgst_paise': 0, 'igst_paise': 0}
+    heads = gst_purpose_heads(db, entity_id)
+    guessed: dict[int, str] = {}
     rows = []
-    for code, name, kind, edate, pat, side, amt, jid, event in db.execute(stmt).all():
+    for aid, code, name, kind, edate, pat, side, amt, jid, event in db.execute(stmt).all():
         # Invoices and credit notes may post GST to an "Other Current Liability" account such as
         # "Output CGST" (the sales form offers those). Count it as outward tax like an output-tax account.
         if kind == 'liability':
-            if not _names_gst(code, name):
+            if not ((heads.get(aid) or ('',))[0] == 'output' or (aid not in heads and _names_gst(code, name))):
                 continue
             kind = 'output_tax'
-        rows.append((code, name, kind, edate, pat, side, amt, jid, event))
+        rows.append((aid, code, name, kind, edate, pat, side, amt, jid, event))
     # Paying GST, or setting Input GST off against Output GST, is entered as a manual journal that lowers Output GST
     # (as Zoho's "Record GST payment"). That is a payment of tax already counted, not a sale or a purchase, so it stays
     # out of 3.1 and 4; counted in, the month it was paid showed Output GST short by the tax paid, often below zero.
     # Undoing such a journal stays out with it.
-    paid_ids = {jid for _, _, kind, _, _, side, _, jid, event in rows
+    paid_ids = {jid for _, _, _, kind, _, _, side, _, jid, event in rows
                 if event == 'MANUAL_JOURNAL_POSTED' and kind == 'output_tax' and side == 'debit'}
     if paid_ids:
         paid_ids |= set(db.scalars(select(FinanceReversal.reversal_journal_id).where(
             FinanceReversal.original_journal_id.in_(paid_ids))))
     gst_paid = 0
     has_activity = False
-    for code, name, kind, edate, pat, side, amt, jid, event in rows:
+    for aid, code, name, kind, edate, pat, side, amt, jid, event in rows:
         day = edate or (pat.date().isoformat() if pat else '')
         if not _in_range(day, date_from, date_to):
             continue
@@ -419,7 +445,9 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
             if kind == 'output_tax':
                 gst_paid += amt if side == 'debit' else -amt
             continue
-        bucket = _gst_bucket(code, name)
+        bucket = gst_column(heads, aid, code, name)
+        if aid not in heads and not _names_gst(code, name):
+            guessed[aid] = name   # no purpose and no GST in its name: this account is counted as IGST by default
         if kind == 'output_tax':
             out_tax[bucket] += amt if side == 'credit' else -amt
         else:
@@ -431,6 +459,7 @@ def gstr3b_summary(db: Session, entity_id: int, *, date_from: str | None = None,
     return {
         'entity_id': entity_id, 'date_from': date_from, 'date_to': date_to,
         'has_activity': has_activity,
+        'tax_accounts_to_check': [{'account_id': a, 'name': n} for a, n in sorted(guessed.items())],
         'outward_tax': {**out_tax, 'total_paise': out_total},
         'eligible_itc': {**in_tax, 'total_paise': in_total},
         'net_payable_paise': max(0, net_payable),

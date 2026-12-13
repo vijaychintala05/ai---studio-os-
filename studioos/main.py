@@ -1779,7 +1779,7 @@ def handle_query(intent,data,db,user=None):
         return '\n'.join(f"{b['name']}: approved budget {_fmt_inr(b['budget'])}; incurred costs {_fmt_inr(b['actual'])}; open purchase commitments {_fmt_inr(b['commitments'])}; known costs {_fmt_inr(b['known_costs'])}; unallocated budget {_fmt_inr(b['remaining'])}. This is not a final completion forecast." for b in bp)
     if intent=='query_approvals':
         from .tickets import visible_ticket_query
-        stmt=visible_ticket_query(user).where(ApprovalTicket.status.notin_(('committed','reversed'))).order_by(ApprovalTicket.id.desc())
+        stmt=visible_ticket_query(user).where(_waiting_ticket_filter(('pending',))).order_by(ApprovalTicket.id.desc())
         open_tickets=db.scalars(stmt.limit(20)).all()
         if not open_tickets:
             return 'No approvals are waiting right now.'
@@ -3396,7 +3396,7 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
     for item in card['items']:
-        if item['item_type'] in coa.NEW_ITEM_TYPES:
+        if item['item_type'] in coa.CHART_TYPES:
             item['ticket_id']=ticket.id
             from . import chart_card
             chart_card.fill(db,item)   # v0.9.14: drawn from the approved recipe and chart
@@ -3809,11 +3809,11 @@ def typed_record_proposal(v:TypedRecordProposal,user:User=Depends(permit('admin'
     except ValueError as ex:raise HTTPException(422,str(ex))
 
 
-def _waiting_ticket_filter():
+def _waiting_ticket_filter(item_statuses=('pending', 'approved', 'returned')):
     # New record-type designs have their own queue under Waiting for a place.
     active_item = select(ApprovalTicketItem.id).where(
         ApprovalTicketItem.ticket_id == ApprovalTicket.id,
-        ApprovalTicketItem.status.in_(('pending', 'approved', 'returned')),
+        ApprovalTicketItem.status.in_(item_statuses),
         ApprovalTicketItem.item_type != 'propose_data_type',
     ).exists()
     return ApprovalTicket.status.not_in(('committed', 'reversed', 'rejected')) & active_item
@@ -4203,7 +4203,7 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
                 N.check_actor(db,user,v.after.get('type_key'),v.after.get('project_id'))
                 W.validate_import(db,v.after)
             except ValueError as ex:raise HTTPException(422,str(ex))
-    if item.item_type in coa.NEW_ITEM_TYPES:
+    if item.item_type in coa.CHART_TYPES:
         from . import chart_card
         try:chart_card.edit(db,user,ticket,item,v.after,v.note)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))

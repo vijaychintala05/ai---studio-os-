@@ -583,6 +583,32 @@ def general_ledger_report(entity_id:int,account_id:int,start_date:str|None=None,
     try:return general_ledger(db,entity_id,account_id,start_date,end_date)
     except ValueError as ex:raise HTTPException(422,str(ex))
 
+@finance.get('/account/{entity_id}/{account_id}')
+def account_details_report(entity_id:int,account_id:int,start_date:str|None=None,end_date:str|None=None,offset:int=0,limit:int=100,
+                           user:User=Depends(current_user),db:Session=Depends(_db)):
+    """The account page: profile, where used, history and files; balances and entries only for people who may see amounts."""
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import account_details
+    from .roles import AMOUNT_ROLES
+    try:return account_details(db,entity_id,account_id,start_date,end_date,offset,limit,user=user,amounts=user.role in AMOUNT_ROLES)
+    except ValueError as ex:raise HTTPException(422,str(ex))
+
+@finance.get('/watchlist')
+def account_watchlist(user:User=Depends(current_user),db:Session=Depends(_db)):
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import watchlist
+    from .roles import AMOUNT_ROLES
+    return {'accounts':watchlist(db,user,amounts=user.role in AMOUNT_ROLES)}
+
+@finance.put('/account/{entity_id}/{account_id}/watch')
+def watch_account(entity_id:int,account_id:int,on:bool=True,user:User=Depends(current_user),db:Session=Depends(_db)):
+    """A personal choice, not a business record: no ticket. Removing is the same call with on=false."""
+    if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
+    from .chart_details import watch
+    try:
+        out=watch(db,user,entity_id,account_id,on);db.commit();return out
+    except ValueError as ex:raise HTTPException(422,str(ex))
+
 @finance.get('/integrity/{entity_id}')
 def financial_integrity_report(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db)):
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
@@ -786,10 +812,12 @@ def statement_lines(bank_id:int,limit:int=Query(default=500,ge=1,le=500),offset:
     ids=[r.id for r in rows]
     matches=dict(db.execute(select(FinanceBankReconciliation.statement_line_id,FinanceBankReconciliation.journal_id)
         .where(FinanceBankReconciliation.statement_line_id.in_(ids))).all())if ids else {}
+    from .bank_matching import bank_match_state
+    state=bank_match_state(db,bank_id)['lines']
     return {'bank_id':bank_id,'currency':'INR','total':total,'limit':limit,'offset':offset,'has_more':offset+len(rows)<total,'lines':[{
         'id':r.id,'statement_reference':r.statement_reference,'booking_date':r.booking_date,
         'signed_amount_paise':r.signed_amount_paise,'evidence_document_id':r.evidence_document_id,
-        'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id)} for r in rows],
+        'ticket_id':r.ticket_id,'matched_journal_id':matches.get(r.id),'matched':r.id in state,'match_id':(state.get(r.id)or{}).get('match_id')} for r in rows],
         'note':'Bank statement records are distinct from internal book entries; matching is not automatic'}
 
 

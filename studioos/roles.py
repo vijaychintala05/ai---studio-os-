@@ -16,6 +16,7 @@ AMOUNT_ROLES = ('admin', 'accounts', 'manager')          # amounts inside Books 
 PERIOD_READ_ROLES = ('admin', 'accounts', 'manager')     # month-close status
 RATE_ROLES = ('admin', 'manager', 'accounts')            # time rates and what a person costs
 PARTY_READ_ROLES = ('admin', 'manager', 'accounts')      # client and supplier details with money
+CHART_EDIT_ROLES = MONEY_WRITE_ROLES                     # who drafts chart-of-accounts changes (plan D6: narrowing it is the owner's call)
 BOOKS_ROLES = ('admin', 'accounts')                      # post to Books
 TAX_ROLES = ('admin', 'accounts')                        # tax data
 CONTACT_ROLES = ('admin', 'accounts', 'manager', 'architect')

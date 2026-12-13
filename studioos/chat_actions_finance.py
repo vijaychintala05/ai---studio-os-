@@ -327,6 +327,15 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         if len(entries) > 20 or data.get('truncated'):
             lines.append('The entry list is shortened.')
         return _reply('\n'.join(lines), link)
+    if report == 'watchlist':
+        rows = routes.account_watchlist(user=user, db=db).get('accounts') or []
+        if not rows:
+            return _reply('You are not watching any accounts. Open an account page in Chart of accounts and choose Watch this account.', link)
+        lines = [f'Accounts you watch ({len(rows)}):']
+        for r in rows[:20]:
+            tail = f" — {_rs(int(r['balance_paise']))} {r.get('side') or ''}".rstrip() if r.get('balance_paise') is not None else ''
+            lines.append(f"- {r['code']}: {r['name']}{' (inactive)' if r.get('active') is False else ''}{tail}")
+        return _reply('\n'.join(lines), link)
     companies = routes.companies(user=user, db=db)
     if not companies:
         return _reply('No company is set up for accounting yet. Open Accounting & setup to set one up.',
@@ -358,6 +367,30 @@ def handle_ledger_read(db, user, action_key: str, fields: dict):
         lines.extend(f"- {r['code']}: {r['name']}" for r in rows[:50])
         if len(rows) > 50:
             lines.append('Open Chart of accounts to see the full chart.')
+        return _reply('\n'.join(lines), link)
+    if report == 'account_page':
+        from fastapi import HTTPException
+        accounts = routes.chart_of_accounts_report(entity_id=entity['id'], user=user, db=db).get('accounts') or []
+        account = fields.get('account') or fields.get('account_id')
+        found = [row for row in accounts if account is not None and str(account).strip().casefold() in
+                 (str(row['id']).casefold(), str(row['code']).casefold(), str(row['name']).casefold())]
+        if len(found) != 1:
+            text = 'Which account? ' if account is None else 'I could not find a unique account. Which account? '
+            return _reply(text + ', '.join(f"{row['code']} {row['name']}" for row in accounts[:20]), link, ['account'])
+        try:
+            data = routes.account_details_report(entity_id=entity['id'], account_id=found[0]['id'], limit=5, user=user, db=db)
+        except HTTPException as error:
+            return _reply(f'The account page could not be read: {error.detail}', link)
+        acc = data['account']
+        lines = [f"{acc.get('display_code') or acc['code']} {acc['name']} — {' › '.join(c['name'] for c in data['breadcrumb'])}"]
+        if data.get('purposes'):
+            lines.append('Used as: ' + ', '.join(data['purposes']) + '.')
+        lines.append('Where it is used: ' + ('; '.join(u['text'] for u in data['where_used']) + '.' if data['where_used'] else 'nothing depends on it, so it can be made inactive.'))
+        if data.get('sub_accounts'):
+            lines.append(f"It has {len(data['sub_accounts'])} sub-accounts.")
+        last = (data.get('history') or [None])[0]
+        if last:
+            lines.append(f"Last changed {(last.get('when') or '')[:10]} by {last.get('by') or 'someone'} (ticket #{last['ticket_id']}).")
         return _reply('\n'.join(lines), link)
     if report == 'general_ledger':
         from fastapi import HTTPException
