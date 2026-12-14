@@ -60,19 +60,37 @@ def validate(db, typ, data):
     if unit not in UNITS:
         raise ValueError(f'Choose a unit from the list: {", ".join(UNITS)}.')
     key = item_key(name)
-    existing = current(db, key)
+    existing = live_named(db, key)
     if fields == ITEM_FIELDS:
         if existing is not None and not existing.retired:
             raise ValueError(f'"{existing.name}" is already on the item list. Use it, or change it instead of adding a second one.')
-        return {'name': name, 'unit': unit, 'key': key}
+        held = current(db, key)  # a retired item comes back under its key; one renamed away still holds it
+        return {'name': name, 'unit': unit, 'key': key if held is None or held.retired else _free_key(db, key)}
     old = resolve(db, data['item_id'])
-    if key != old.item_key and existing is not None and not existing.retired:
+    # A rename keeps the item: it stays under its own key, so its bill lines and costs follow it to the new name.
+    if existing is not None and existing.item_key != old.item_key:
         raise ValueError(f'"{existing.name}" is already on the item list.')
-    if key != old.item_key:
-        raise ValueError('A rename must keep the same item. To add a different item, add it as new.')
     if name == old.name and unit == old.unit:
         raise ValueError('Nothing changed on this item.')
-    return {'name': name, 'unit': unit, 'key': key}
+    return {'name': name, 'unit': unit, 'key': old.item_key}
+
+
+def live_named(db, key: str):
+    """The live item whose current name matches this key (case, spaces and hyphens ignored), or None.
+    A renamed item keeps the key of its first name, so its current name is what is compared."""
+    latest = select(func.max(FinanceItem.id)).group_by(FinanceItem.item_key)
+    for row in db.scalars(select(FinanceItem).where(FinanceItem.id.in_(latest), FinanceItem.retired.is_(False))):
+        if item_key(row.name) == key:
+            return row
+    return None
+
+
+def _free_key(db, key: str) -> str:
+    """A key no other item uses, for a new item whose name another item was renamed away from."""
+    n = 2
+    while current(db, f'{key[:110]}#{n}') is not None:
+        n += 1
+    return f'{key[:110]}#{n}'
 
 
 def preview(db, typ, data):

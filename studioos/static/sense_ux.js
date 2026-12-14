@@ -214,7 +214,7 @@ async function senseOpenAction(actionId) {
     return;
   }
   if (actionId === 'expenses') {
-    openSenseDrawer('Expenses', 'Recorded expenses, newest first. Reverse a wrong one or correct its amount; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
+    openSenseDrawer('Expenses', 'Recorded expenses, newest first. Change or reverse a wrong one; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
     try {
       const d = await api('/api/books/expenses');
       if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
@@ -433,6 +433,8 @@ document.addEventListener('submit', async e => {
   const cForm = e.target.closest('#senseClientForm');
   if (cForm) {
     e.preventDefault();
+    const gstError = typeof partyGstinMissing === 'function' ? partyGstinMissing(partyFormValues(cForm, 'client')) : '';
+    if (gstError) { notify(gstError, true); return; }
     const btn = cForm.querySelector('button[type="submit"]');
     if (btn) btn.disabled = true;
     try {
