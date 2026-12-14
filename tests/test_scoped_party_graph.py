@@ -18,7 +18,7 @@ def scoped_contacts(admin):
         p=write(admin,'post','/api/tickets/proposals',{'kind':'create_vendor','data':{'name':name},'evidence':'Fictional reviewed contact'})
         assert p.status_code==200,p.text
         vendors.append(save(admin,p.json())['id'])
-    entity=save(admin,propose(admin,'finance_setup',{'entity_name':'Fictional Scope Checks Firm','expense_code':'5000','ap_code':'2100','bank_code':'1000','bank_name':'Fictional Scope Bank','bank_masked':'****0000'}))['id']
+    entity=save(admin,propose(admin,'finance_setup',{'state_code': '29', 'entity_name':'Fictional Scope Checks Firm','expense_code':'5000','ap_code':'2100','bank_code':'1000','bank_name':'Fictional Scope Bank','bank_masked':'****0000'}))['id']
     save(admin,propose(admin,'finance_install_chart',{'entity_id':entity,'standard':'india_interiors'}))
     assert write(admin,'put',f'/api/finance-ledger/purchase-path/{entity}',{'path':'text'}).status_code==200
     chart={a['code']:a for a in admin.get(f'/api/finance-ledger/chart/{entity}').json()['accounts']}

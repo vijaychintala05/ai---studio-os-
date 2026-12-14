@@ -5,14 +5,24 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function accountName(a){return String(a?.name||a?.code||'').trim();}   // an account as people know it: its name, not its code
 function text(s){return esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');}
 function inr(n){return '₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});}
-function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});}
+function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:studioZone()});}
 function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('studioos_csrf='))?.split('=')[1]||'');}
 function hasFinance(){return ['admin','manager','accounts'].includes(state.user?.role);}
 function isApprover(){return ['admin','manager'].includes(state.user?.role);}
 function isAdmin(){return state.user?.role==='admin';}
-function localTodayIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+function studioZone(){return (state&&state.facts&&state.facts.time_zone)||'Asia/Kolkata';}   // the Studio time zone setting, served by /api/studio-facts
+function localTodayIso(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:studioZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}}   // the studio's day, the same day the server's books use, wherever the browser is
 function dayText(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso??'').trim());if(!m)return String(iso??'');return new Date(Date.UTC(+m[1],+m[2]-1,+m[3])).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});}   // 2026-11-10 -> 10 Nov 2026, for reading; forms and files keep the ISO date
-function localMonthIso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;}
+function localMonthIso(){return localTodayIso().slice(0,7);}
+function gstRatesBps(){return (state.facts&&state.facts.gst_rates_bps)||[0,500,1200,1800,2800];}   // the server's one GST list (tax_engine.GST_RATES_BPS); the fallback is only for the first moment before it loads
+function gstRateOptions(selected){const list=gstRatesBps().slice();const cur=Number(selected);if(Number.isInteger(cur)&&!list.includes(cur))list.push(cur);return list.sort((a,b)=>a-b).map(b=>`<option value="${b}"${b===cur?' selected':''}>${b/100}%</option>`).join('');}
+function defaultGstRateBps(){const b=Number(state.facts&&state.facts.default_gst_rate_bps);return Number.isInteger(b)?b:1800;}   // the server's DEFAULT_GST_RATE_BPS
+function tdsSections(){return (state.facts&&state.facts.tds_sections)||[];}   // the server's one TDS list (tax_engine.TDS_SECTIONS)
+function tdsSectionOptions(selected,withRates){return '<option value="">None</option>'+tdsSections().map(s=>`<option value="${esc(s.code)}"${s.code===selected?' selected':''}>${esc(s.code.replace('_TECH',' Technical'))} (${esc(s.label)}${withRates?', '+esc(s.rate):''})</option>`).join('');}
+function defaultTermsDays(){const d=Number(state.facts&&state.facts.default_payment_terms_days);return Number.isInteger(d)?d:30;}   // the server's DEFAULT_PAYMENT_TERMS_DAYS
+function closedTaskStatuses(){return (state.facts&&state.facts.closed_task_statuses)||['done','closed','cancelled'];}   // the server's CLOSED_TASK_STATUSES
+function taskIsClosed(t){return t&&(t.is_closed??closedTaskStatuses().includes(String(t.status||'').toLowerCase()));}
+function studioFyStart(){const [y,m]=localTodayIso().split('-').map(Number);return m>=4?y:y-1;}   // the financial year (April to March) the studio's today falls in
 async function api(path,opts={}){
  const session=state.session;
  const method=(opts.method||'GET').toUpperCase();
@@ -36,7 +46,7 @@ async function api(path,opts={}){
 }
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
 function ticketPageKey(){const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=100&offset=${state.ticketPageOffset||0}${q}`;}
-function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','projects',...(['admin','manager'].includes(state.user?.role)?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
+function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','studio-facts','projects',...(['admin','manager'].includes(state.user?.role)?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
 let _refreshSeq=0;
 async function refresh(){
  if(!state.user)return;
@@ -46,7 +56,7 @@ async function refresh(){
  const results=await Promise.allSettled(keys.map(k=>api('/api/'+k)));
  if(gen!==state.session||seq!==_refreshSeq)return;
  state.refreshFailed=failedKeys(results,keys);
- const aliases={'documents':'docs','projects/form-options':'projectFormOptions','site-reports':'site','schema-suggestions':'suggestions','new-types/inbox':'newTypes','work-queue':'workQueue','auth/2fa':'twoFactor','system/data-safety':'safety','documents/categories':'docCategories'};
+ const aliases={'documents':'docs','projects/form-options':'projectFormOptions','site-reports':'site','schema-suggestions':'suggestions','new-types/inbox':'newTypes','work-queue':'workQueue','auth/2fa':'twoFactor','system/data-safety':'safety','documents/categories':'docCategories','studio-facts':'facts'};
  results.forEach((result,index)=>{
   const key=keys[index], resource=key.split('?')[0];
   if(resource==='tickets'&&key!==ticketPageKey())return;
@@ -122,7 +132,7 @@ function plainStructuredValue(val){if(val===null||val===undefined||val==='')retu
 function exportTasksCsv(){const rows=[['Task','Type','Project','Assigned to','Start date','Due date','Priority','Status','Tags']];const f=state.ovFilter||{status:'all',mine:false,due:'all',sort:'due'};const me=new Set([state.user?.display_name,state.user?.username].filter(Boolean));const list=(typeof filterTaskRows==='function')?filterTaskRows(state.tasks||[],f,me):(state.tasks||[]);list.forEach(t=>rows.push([t.title||'',t.task_type_label||t.task_type||'General',t.is_personal?'Personal':(t.project||''),t.assignee||'Unassigned',t.start_date||'',t.due_date||'',t.priority||'Medium',statusWords(t.status),(t.tags||[]).join(' ')]));const cell=c=>{let s=String(c??'');const t=s.replace(/^ +/,'');if(/^[\t\r\n]/.test(s)||(/^[=+\-@]/.test(t)&&!/^-?\d+(\.\d+)?$/.test(t)))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};const csv=rows.map(r=>r.map(cell).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`studioos-tasks-${localTodayIso()}.csv`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}
 function taskActions(task, canDelete) {
  const detail=`<button type="button" class="tp-act-btn" data-action="open-task-detail" data-id="${task.id}">Details</button>`;
- const complete=task.status!=='done'?`<button type="button" class="tp-act-btn tp-act-done" data-action="complete" data-id="${task.id}" title="Mark task complete">✓ Complete</button>`:'';
+ const complete=!taskIsClosed(task)?`<button type="button" class="tp-act-btn tp-act-done" data-action="complete" data-id="${task.id}" title="Mark task complete">✓ Complete</button>`:'';
  const remove=canDelete?`<button type="button" class="tp-act-btn tp-act-del" data-nw="delete-task" data-id="${task.id}" title="Delete task">Delete</button>`:'';
  const inner=complete+detail+remove;
  return inner?`<div class="tp-row-actions">${inner}</div>`:'—';

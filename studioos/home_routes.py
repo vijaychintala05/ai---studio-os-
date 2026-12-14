@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .access import assigned_to   # the one "whose task is it" rule
 from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import rhythm
 from . import rhythm_core
@@ -25,7 +26,7 @@ from .tickets import RETIRED_TRACKER_KINDS, ticket_outcome
 
 router = APIRouter(prefix='/api/home', tags=['Home'])
 
-SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}
+from .work_rules_core import SNAG_CLOSED_STATUSES as SNAG_CLOSED   # the one list
 WIDGETS = {
     'admin': ('client_activity', 'approvals', 'project_health', 'snags_urgent', 'money_waiting', 'cash_bank', 'meetings_today'),
     'manager': ('client_activity', 'approvals', 'my_requests', 'projects_at_risk', 'tasks_overdue', 'site_today'),
@@ -85,7 +86,7 @@ def _review_decisions(db, user, cutoff):
     if not names:
         return []
     found = []
-    for task in db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.review_history.is_not(None))):
+    for task in db.scalars(select(Task).where(assigned_to(user), Task.deleted_at.is_(None), Task.review_history.is_not(None))):
         history = task.review_history or []
         last = history[-1] if history else None
         if not last or last.get('action') not in ('approve', 'request_changes'):
@@ -146,7 +147,7 @@ def build(db, user, today):
                    if task_visible(user, allowed, t)]
     out['tasks_overdue'] = lambda: listing('tasks_overdue', 'Overdue tasks', [{'label': f"{t.title} ({pnames.get(t.project_id, 'Personal') if t.project_id else 'Personal'}) was due {rhythm_core.day_text(t.due_date)}" + (f", {t.assignee}" if t.assignee else ''), 'tone': 'critical'} for t in overdue], 'Nothing overdue.', 'tasks')
     out['my_tasks'] = lambda: listing('my_tasks', 'My tasks today', [{'label': f"{'Snag: ' if i['reason'] == 'snag' else ''}{i['title']}: {rhythm_core.REASONS[i['reason']]}", 'tone': 'critical' if i['reason'] == 'overdue' else ''} for i in todos], 'Nothing is due today.', 'today')
-    week_query = select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES), Task.due_date >= today.isoformat(), Task.due_date <= tomorrow_week).order_by(Task.due_date)
+    week_query = select(Task).where(assigned_to(user), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES), Task.due_date >= today.isoformat(), Task.due_date <= tomorrow_week).order_by(Task.due_date)
     week = [t for t in db.scalars(week_query).all() if task_visible(user, allowed, t)] if names and 'tasks_week' in widgets else []
     out['tasks_week'] = lambda: listing('tasks_week', 'My tasks this week', [{'label': f"{t.title} due {rhythm_core.day_text(t.due_date)}"} for t in week], 'Nothing due this week.', 'tasks')
     snags = _snags(db, allowed) if {'snags_urgent','snags_mine'}.intersection(widgets) else []

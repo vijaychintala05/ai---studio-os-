@@ -16,7 +16,8 @@ const IM_JOBS = {
 };
 
 function imLocalDate(d) {
-  const dt = d || new Date();
+  if (!d) return localTodayIso();   // today is the studio's day
+  const dt = d;
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 

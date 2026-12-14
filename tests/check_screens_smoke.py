@@ -46,7 +46,7 @@ def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypat
     monkeypatch.delenv('STUDIOOS_CHAT_CARDS', raising=False)
     _, entity_id = books(admin)
     save(admin, propose(admin, 'finance_setup', {
-        'entity_name': 'Fictional Other Studio', 'expense_code': '5000', 'ap_code': '2100',
+        'state_code': '29', 'entity_name': 'Fictional Other Studio', 'expense_code': '5000', 'ap_code': '2100',
         'bank_code': '1000', 'bank_name': 'Fictional Other Bank', 'bank_masked': '****1234',
     }))
     companies = admin.get('/api/finance-ledger/entities').json()

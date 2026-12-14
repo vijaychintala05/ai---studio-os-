@@ -13,7 +13,7 @@ from .db import (ApprovalTicketItem, FinanceAccountBudget, FinanceAccountBudgetC
                  FinanceDefaultAccount, FinanceExpenseCategory, FinanceRecurringEntry, FinanceRecurringEntryStop, GLAccount, GLLine,
                  GLPostingRecipe, RegisteredBank)
 
-PENDING_STATES = ('pending', 'confirmed', 'draft')
+from .chart_of_accounts import PENDING_ITEM_STATES as PENDING_STATES   # the one list of undecided item states
 
 
 def _walk(value, found: set):

@@ -136,19 +136,30 @@ def daily_cap():
     return lower if lower is not None and 0 < lower < cap else cap
 
 
-def _day():return datetime.now(timezone.utc).date().isoformat()
+def _day():
+    """The day the AI daily cap counts in: the studio's day (Studio time zone), the same day the screens show."""
+    from .chart_of_accounts import local_today
+    return local_today().isoformat()
 
 
-def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=False):
+def max_prompt_bytes():
+    """The one size limit for a model request: the saved setting, else STUDIOOS_MAX_PROMPT_BYTES, else 30000."""
+    from .settings_catalog import saved_value
+    max_bytes=saved_value('ai_max_prompt_bytes')
+    return int(os.environ.get('STUDIOOS_MAX_PROMPT_BYTES','30000')) if max_bytes is None else int(max_bytes)
+
+
+def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=False, image_tokens=0):
     """Reserve a deliberately pessimistic model-call cost BEFORE sending any request.
 
     Byte count is a conservative surrogate for text tokens plus a protocol buffer;
     request is restricted to text, including responses from approved read-only tools.
+    A request that carries photos (a bill photo read in the chat) passes its text without the picture data and
+    image_tokens, a fixed upper bound per photo (bill_photo.IMAGE_TOKENS), which is reserved on top of the text.
     """
+    if type(image_tokens) is not int or image_tokens<0:raise RuntimeError('Photo token allowance is malformed')
     rates = model_prices(provider, model)
-    from .settings_catalog import saved_value
-    max_bytes=saved_value('ai_max_prompt_bytes')
-    if max_bytes is None:max_bytes=int(os.environ.get('STUDIOOS_MAX_PROMPT_BYTES','30000'))
+    max_bytes=max_prompt_bytes()
     request_bytes=len(request_text.encode('utf-8'))
     if request_bytes>max_bytes:raise RuntimeError('AI request exceeds configured text-only byte limit')
     from .providers import max_output_tokens as _allowed_output
@@ -156,7 +167,7 @@ def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=Fals
         raise RuntimeError('AI output limit exceeds authorized limit')
     # Every token consumes at least one byte when encoded for plain text, plus
     # protocol framing. Cache reads cannot reduce the reservation.
-    worst_input=request_bytes+1024
+    worst_input=request_bytes+1024+image_tokens
     high_input = max(rates['input'], rates.get('cache_read', rates['input']),
                      rates.get('cache_write', rates['input']) if cache_allowed else rates['input'])
     reserve_micro=_micro((Decimal(worst_input)*high_input+Decimal(max_output_tokens)*rates['output'])/1_000_000)

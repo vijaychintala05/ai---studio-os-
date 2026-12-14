@@ -199,7 +199,7 @@ function bmJournalPanel() {
 
 function bmBudgetPanel() {
   const accts = (state.bm.accounts || []).map(x => `<option value="${Number(x.id)}">${bmEsc(x.code)} · ${bmEsc(x.name)}</option>`).join('');
-  const yr = new Date().getFullYear();
+  const yr = studioFyStart();   // the current financial year, not the calendar year (in Feb 2027 that is still 2026-27)
   const years = [yr - 1, yr, yr + 1].map(y => `<option value="${y}"${y === yr ? ' selected' : ''}>${y}-${String(y + 1).slice(2)}</option>`).join('');
   return bmPanel('Yearly budgets', 'Set a whole financial year (April to March) for one account in one go, or copy one year to the next with a rise. Each is one ticket; the Budget vs actual report shows the result.',
     `<form id="bmBudgetYearForm"><h3>Set a year</h3><div class="g-form"><label class="g-field"><span>Account</span><select name="account" class="form-input" required><option value="">Choose an account</option>${accts}</select></label>` +

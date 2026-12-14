@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .access import visible_project_ids
+from .tax_engine import DEFAULT_GST_RATE_BPS
 from .chart_of_accounts import chart_rows
 from .quantity import line_milli, qty_number
 from .chart_rules import postable_clause
@@ -112,7 +113,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'expense': policy.expense_account_id if policy and policy.expense_account_id in ids else None,
         }
         ts = tax_settings.get(entity.id)
-        companies.append({**_choice(entity), 'state_code': ts.state_code if ts and ts.state_code else '29',
+        companies.append({**_choice(entity), 'state_code': ts.state_code if ts and ts.state_code else '',   # '' = not set yet; never assumed
                           'gstin': (ts.gstin or '').strip() if ts else '',
                           'tds_deductor_active': bool(ts.tds_deductor_active) if ts else False,
                           'accounts': defaults,
@@ -152,7 +153,8 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
         raise HTTPException(404, 'Company not found.')
     today = _today()
     month = today.isoformat()[:7] + '-%'
-    fy_start = today.year if today.month >= 4 else today.year - 1
+    from .chart_of_accounts import fy_start as _fy_start
+    fy_start = _fy_start(today).year
     fy = f'{fy_start % 100:02d}-{(fy_start + 1) % 100:02d}'
 
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())
@@ -253,7 +255,7 @@ class QuoteLineIn(BaseModel):
     sac_hsn: str = Field(default='', max_length=20)
     quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
-    tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
+    tax_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)
 
 
 class QuoteIn(BaseModel):
@@ -350,7 +352,7 @@ class InvoiceLineIn(BaseModel):
     sac_hsn: str = Field(default='', max_length=20)
     quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
-    tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
+    tax_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)
 
 
 class InvoiceIn(BaseModel):

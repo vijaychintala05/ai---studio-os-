@@ -1002,5 +1002,8 @@ def text_entry_form_options(entity_id:int,user:User=Depends(current_user),db:Ses
                            'customers': customers,
                            'paid_through': list_accounts(db, entity_id, user, for_expense=True), 'receipts': receipts,
                            'categories': categories(db, entity_id)})
-        return {'entity_id':entity_id,'company_name':company.name,'today':C.local_today().isoformat(),'recipes':recipes}
+        from .expense_lines import company_state
+        # The company's GST state ('' until it is set): the expense form splits CGST + SGST or IGST from it.
+        return {'entity_id':entity_id,'company_name':company.name,'today':C.local_today().isoformat(),'recipes':recipes,
+                'company_state':company_state(db,entity_id)}
     except ValueError as ex:raise HTTPException(422,str(ex))

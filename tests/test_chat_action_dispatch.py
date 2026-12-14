@@ -2,6 +2,8 @@
 role enforcement on stub AI responses, and prompt-injection safety. Fictional data only."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from sqlalchemy import select
 
@@ -320,7 +322,8 @@ def test_structured_draft_catalog_only_advertises_authorized_operations(monkeypa
     assert 'match_bank_line' in admin_actions['books_ledger_draft']['operations']
     assert 'operations' not in viewer_actions['books_ledger_draft']
     prompt = ontology_prompt({'chat_actions': list(admin_actions.values())}, lambda value: value)
-    assert '"log_time"' in prompt and '"quote_number*"' in prompt
+    # Field lists are one comma-separated string per operation, so a required field sits between quotes or commas.
+    assert '"log_time"' in prompt and re.search(r'[",]quote_number\*[,"]', prompt)
 
 
 def test_ai_selected_approval_lookup_opens_review_without_approving(admin, monkeypatch):

@@ -10,6 +10,7 @@ import re
 
 from sqlalchemy import select
 
+from .access import assigned_to   # the one "whose task is it" rule
 from . import sorting_core as sc
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .access import visible_project_ids
@@ -24,8 +25,7 @@ def _words(text):
 
 def match_task(db, user, piece):
     """The person's single open task a piece is about, or None (zero or several matches are not guessed)."""
-    names = {n for n in (user.display_name, user.username) if n}
-    rows = db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))).all()
+    rows = db.scalars(select(Task).where(assigned_to(user), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))).all()
     pw = _words(piece)
     scored = []
     for t in rows:

@@ -18,7 +18,9 @@ from sqlalchemy.orm import Session, aliased
 
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
+from .books_details import DEFAULT_PAYMENT_TERMS_DAYS   # Net 30 for a new client or supplier
 from .chart_rules import postable_clause
+from .tax_engine import DEFAULT_GST_RATE_BPS   # the rate a new line starts at
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
@@ -26,6 +28,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
                  GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
+from .money_format import inr
 from .operating_totals import company_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
@@ -180,12 +183,21 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
             or_(FinanceDirectBillLine.project_id.is_(None), FinanceDirectBillLine.project_id.not_in(allowed_projects)),
         ).exists()
         dstmt = dstmt.where(~hidden_line)
-    for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
+    drows = db.execute(dstmt).all()
+    # A direct bill whose lines are all for one project carries that project, as a bill against a purchase order
+    # does, so the due lists, notices and chat can name it. A bill split across projects (or with office lines) has none.
+    line_projects = defaultdict(set)
+    for bill_id, pid in db.execute(select(FinanceDirectBillLine.bill_id, FinanceDirectBillLine.project_id).where(
+            FinanceDirectBillLine.bill_id.in_([r[0].id for r in drows] or [-1]))):
+        line_projects[bill_id].add(pid)
+    for b, posted_at, paid_paise, settled_paise, reversed_bill in drows:
+        projects = line_projects.get(b.id, set())
+        one_project = next(iter(projects)) if len(projects) == 1 else None
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
         age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
-                    'po_id': None, 'invoice_number': b.invoice_number,
+                    'po_id': None, 'invoice_number': b.invoice_number, 'project_id': one_project,
                     'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
                     **{field: getattr(b, field) for field in BILL_DATE_FIELDS},
                     'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
@@ -472,8 +484,9 @@ class DirectBillLineIn(BaseModel):
     description: str = Field(default='', max_length=250)
     amount_paise: int
     tax_rate_bps: int = Field(default=0, ge=0, le=2800)
-    quantity: int | None = None
+    quantity: int | float | str | None = None      # v101: up to three decimals, like 2.5 sqft
     unit_rate_paise: int | None = None
+    item_id: int | None = None                    # v101: an item from the item and material list
 
 
 class DirectBillIn(BaseModel):
@@ -542,8 +555,27 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
         if rem > 0:
             pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id,
                         'po_number': po.po_number, 'amount_paise': po.amount_paise, 'remaining_paise': rem})
+    from .item_list import UNITS, items as item_list
     return {'companies': companies, 'vendors': vendors, 'accounts': accounts,
-            'projects': projects, 'documents': docs, 'purchase_orders': pos, 'today': _today().isoformat()}
+            'projects': projects, 'documents': docs, 'purchase_orders': pos, 'items': item_list(db), 'units': list(UNITS),
+            'today': _today().isoformat()}
+
+
+@router.get('/items')
+def list_items(user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
+    """The firm's item and material list: one name and one unit per item, so every bill names it the same way."""
+    from .item_list import UNITS, items as item_list
+    return {'items': item_list(db), 'units': list(UNITS)}
+
+
+@router.get('/items/{item_id}/costs')
+def item_costs(item_id: int, user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
+    """What one item cost on each project the reader can see, from posted supplier bills: quantity, amount, average rate."""
+    from .item_list import costs_by_project
+    try:
+        return costs_by_project(db, item_id, visible_project_ids(db, user))
+    except ValueError as e:
+        raise HTTPException(404, str(e))
 
 
 def pending_bill_number(db: Session, entity_id: int, supplier_id: int, number: str) -> str | None:
@@ -1511,12 +1543,12 @@ def create_finance_attachment_draft(v: FinanceAttachmentIn, user: User = Depends
 
 
 class TaxPreviewIn(BaseModel):
-    firm_state_code: str = Field(default='29', min_length=2, max_length=2)
-    counterparty_state_code: str = Field(default='29', min_length=2, max_length=2)
+    firm_state_code: str = Field(min_length=2, max_length=2)   # chosen on the form, never assumed
+    counterparty_state_code: str | None = Field(default=None, min_length=2, max_length=2)   # none = same as the firm
     site_state_code: str | None = Field(default=None, min_length=2, max_length=2)
     sac_hsn: str = Field(default='', max_length=20)
     taxable_paise: int = Field(ge=0)
-    gst_rate_bps: int = Field(default=1800, ge=0, le=2800)
+    gst_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)   # checked against the one rate list
     itc_category: str | None = None
     gstr2b_matched: bool = True
     days_unpaid: int = 0
@@ -1536,6 +1568,46 @@ class TaxSettingIn(BaseModel):
     tds_deductor_active: bool = False
     composition_scheme: bool = False
     request_key: str | None = Field(default=None, max_length=120)
+
+
+@router.get('/tds-suggest')
+def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: int = Query(ge=0), bill_date: str = '',
+                user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """The TDS the bill form fills in, worked out by the same rules as the tax calculator (tax_engine.compute_tds):
+    the payee type from the supplier's PAN, 20% when there is no PAN, and the threshold counted over the financial
+    year's earlier bills from this supplier under this section. Before this the form used a flat rate of its own."""
+    from .db import FinanceDirectBill, FinanceDirectBillLine, FinanceReversal, FinanceTaxSetting, GLJournal, Party
+    from .tax_engine import TDS_SECTION_CODES, compute_tds, payee_type_from_pan
+    from .chart_of_accounts import local_today
+    sec = str(section or '').strip().upper()
+    if sec not in TDS_SECTION_CODES:
+        raise HTTPException(422, f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
+    supplier = db.get(Party, supplier_id)
+    if supplier is None or db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Supplier or company not found.')
+    try:
+        day = date.fromisoformat(bill_date) if bill_date else local_today()
+    except ValueError:
+        raise HTTPException(422, 'Bill date must be a real day written as YYYY-MM-DD.') from None
+    from .chart_of_accounts import fy_start as _fy_start
+    fy_start = _fy_start(day)
+    setting = db.scalar(select(FinanceTaxSetting).where(FinanceTaxSetting.entity_id == entity_id)
+                        .order_by(FinanceTaxSetting.id.desc()).limit(1))
+    gone = select(FinanceReversal.original_journal_id)
+    earlier = db.scalar(select(func.sum(FinanceDirectBillLine.amount_paise))
+                        .join(FinanceDirectBill, FinanceDirectBill.id == FinanceDirectBillLine.bill_id)
+                        .join(GLJournal, GLJournal.id == FinanceDirectBill.journal_id)
+                        .where(FinanceDirectBill.entity_id == entity_id, FinanceDirectBill.supplier_id == supplier_id,
+                               FinanceDirectBill.tds_section == sec, GLJournal.status == 'posted',
+                               GLJournal.id.not_in(gone), FinanceDirectBill.bill_date >= fy_start.isoformat(),
+                               FinanceDirectBill.bill_date < day.isoformat())) or 0
+    gstin = (supplier.gstin or '').strip().upper()
+    pan = (supplier.pan or '').strip().upper() or (gstin[2:12] if len(gstin) == 15 else '')   # a GSTIN holds the PAN
+    result = compute_tds(sec, taxable_paise, tds_deductor_active=bool(setting.tds_deductor_active) if setting else True,
+                         payee_entity_type=payee_type_from_pan(pan), vendor_has_pan=bool(pan),
+                         fy_cumulative_paise=int(earlier))
+    result.update(fy_earlier_paise=int(earlier), deductor_setting_saved=setting is not None)
+    return result
 
 
 @router.post('/tax/preview')
@@ -2111,7 +2183,7 @@ def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(perm
         if _source_hidden(db, r.journal_id, allowed):
             continue
         number = getattr(r, number_key) or f'#{r.id}'
-        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · Rs {getattr(r, amount_key) / 100:,.2f}'})
+        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · {inr(getattr(r, amount_key), always_decimals=True)}'})
     return {'sources': out[:50]}
 
 
@@ -2747,7 +2819,7 @@ class ZohoPartyIn(BaseModel):
     state_code: str = Field(default='', max_length=2)
     billing_address: str = Field(default='', max_length=300)
     shipping_address: str = Field(default='', max_length=300)
-    payment_terms_days: int = Field(default=30, ge=0, le=365)
+    payment_terms_days: int = Field(default=DEFAULT_PAYMENT_TERMS_DAYS, ge=0, le=365)
     default_tds_section: str = Field(default='', max_length=16)
     bank_account_name: str = Field(default='', max_length=120)
     bank_ifsc: str = Field(default='', max_length=11)
@@ -2893,7 +2965,8 @@ def supplier_bill_copy_template(bill_id: int, user: User = Depends(permit(*FINAN
             'payment_terms_days': bill.payment_terms_days,
             'lines': [{'account_id': ln.account_id, 'project_id': ln.project_id, 'description': ln.description or '',
                        'amount_paise': ln.amount_paise, 'tax_rate_bps': ln.tax_rate_bps or 0,
-                       'quantity': ln.quantity, 'unit_rate_paise': ln.unit_rate_paise} for ln in lines]}
+                       'quantity': (ln.quantity_milli / 1000 if ln.quantity_milli else ln.quantity),
+                       'unit_rate_paise': ln.unit_rate_paise, 'item_id': ln.item_id} for ln in lines]}
 
 
 @router.get('/bills/{bill_id}/payment-history')

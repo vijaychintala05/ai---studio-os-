@@ -33,6 +33,7 @@ READ_QUERY = {
     '/api/universal/documents/due': {'project_id': '{project_id}'},
     '/api/site-expenses/options': {'project_id': '{project_id}'},
     '/api/sales/unbilled-expenses': {'entity_id': '{entity_id}', 'client_id': '{client_id}'},
+    '/api/books/tds-suggest': {'entity_id': '{entity_id}', 'supplier_id': '{client_id}', 'section': '194C', 'taxable_paise': '5000000'},
 }
 # Missing records are intentional for resources not created by this fixture. Happy
 # paths for those resource types remain covered by their dedicated feature tests.

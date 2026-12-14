@@ -17,6 +17,9 @@
 /api/books/bank-feed/{bank_id}
 /api/books/banks/{bank_id}/brs
 /api/books/bill-options
+/api/books/items
+/api/books/items/{item_id}/costs
+/api/books/tds-suggest
 /api/books/bills-due
 /api/books/bills-list
 /api/books/payments-made
@@ -158,6 +161,7 @@
 /api/restructure/pack-upgrade/{pack}
 /api/rhythm/mine
 /api/rhythm/projects
+/api/studio-facts
 /api/sales/clients/{client_id}/statement
 /api/sales/clients/{client_id}/statement.pdf
 /api/sales/credit-notes/{note_id}/pdf

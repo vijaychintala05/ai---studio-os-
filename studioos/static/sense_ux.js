@@ -131,7 +131,7 @@ function senseClientFormHtml() {
     `<label class="g-field"><span>State code (2-digit)</span><input name="state_code" class="form-input" maxlength="2" placeholder="29"></label>` +
     `<label class="g-field"><span>Phone (10 digits)</span><input name="phone" class="form-input" maxlength="10" placeholder="9876543210"></label>` +
     `<label class="g-field"><span>Email</span><input name="email" type="email" class="form-input" maxlength="120" placeholder="client@example.com"></label>` +
-    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="15"></label>` +
+    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="${defaultTermsDays()}"></label>` +
     `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send client for approval</button></div></form>`;
 }
@@ -475,7 +475,7 @@ document.addEventListener('submit', async e => {
           state_code: cForm.state_code.value.trim(),
           phone: cForm.phone.value.trim(),
           email: cForm.email.value.trim(),
-          payment_terms_days: Number(cForm.payment_terms_days.value || 15),
+          payment_terms_days: Number(cForm.payment_terms_days.value || defaultTermsDays()),
           billing_address: cForm.billing_address.value.trim(),
           request_key: cForm.dataset.requestKey || formRequestKey(),
         }),

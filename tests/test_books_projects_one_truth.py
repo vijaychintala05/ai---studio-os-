@@ -310,11 +310,18 @@ def test_books_pickers_list_projects_waiting_for_a_company():
         pytest.skip('node is not installed')
     books = Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'books.js'
     script = ("const state = {user: {role: 'admin'}}; const document = {addEventListener() {}};"
-              "const esc = v => String(v ?? ''); let render = () => {}; let switchView = () => {};\n"
+              "const esc = v => String(v ?? ''); let render = () => {}; let switchView = () => {};"
+              # The shared GST and TDS option lists live in app.js, which this test does not load.
+              "const gstRateOptions = () => ''; const tdsSectionOptions = () => '';\n"
               + books.read_text(encoding='utf-8') +
               "\nprocess.stdout.write(JSON.stringify(bkBillLineRow({accounts: [], projects: ["
               "{id: 1, name: 'Fictional With Company', company_id: 7}, {id: 2, name: 'Fictional No Company', company_id: null}]}, 7)));")
-    html = json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
+    # Run from a file: books.js is now larger than one command-line argument may be (128 KB on Linux).
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'pickers.js'
+        path.write_text(script, encoding='utf-8')
+        html = json.loads(subprocess.run(['node', str(path)], capture_output=True, text=True, check=True).stdout)
     assert '<option value="1">Fictional With Company</option>' in html
     assert 'Fictional No Company (no company yet)' in html and 'disabled' in html
 

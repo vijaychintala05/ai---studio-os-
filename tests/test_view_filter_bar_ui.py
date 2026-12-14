@@ -107,7 +107,9 @@ const names = ['title', 'due_date', 'status'];
 console.log(JSON.stringify({overdue: FB_CHIPS.overdue('due_date', names), plain: FB_CHIPS.overdue('due_date', ['title', 'due_date']),
   week: FB_CHIPS.week('due_date', names), next7: FB_CHIPS.next7('due_date', names), chips: fbChips(state.nw.ran),
   none: fbChips({fields: [{name: 'title', kind: 'text'}]})}));""")
-    assert out['overdue'] == [{'field': 'due_date', 'op': 'before', 'value': 'today'}, {'field': 'status', 'op': 'neq', 'value': 'done'}]
+    # Overdue leaves out every finished status (done, closed, cancelled), not only done (one source of truth, round 4).
+    assert out['overdue'] == [{'field': 'due_date', 'op': 'before', 'value': 'today'}] + [
+        {'field': 'status', 'op': 'neq', 'value': s} for s in ('done', 'closed', 'cancelled')]
     assert out['plain'] == [{'field': 'due_date', 'op': 'before', 'value': 'today'}]                           # no status shown: nothing to leave out
     assert out['week'] == [{'field': 'due_date', 'op': 'after', 'value': 'week_start-1'}, {'field': 'due_date', 'op': 'before', 'value': 'week_start+7'}]
     assert out['next7'] == [{'field': 'due_date', 'op': 'after', 'value': 'today-1'}, {'field': 'due_date', 'op': 'before', 'value': 'today+8'}]

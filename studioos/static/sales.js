@@ -368,7 +368,7 @@ function salesView(view) {
 }
 
 function salesGstSelect(bps) {   // the GST slabs as a drop-down (like Zoho's tax picker); an older odd rate stays selectable
-  const slabs = [0, 5, 12, 18, 28], current = Number(bps) / 100;
+  const slabs = gstRatesBps().map(b => b / 100), current = Number(bps) / 100;   // the server's one GST list
   const rates = slabs.includes(current) ? slabs : [...slabs, current].sort((x, y) => x - y);
   return `<label class="field"><span>GST (%)</span><select class="form-input" name="gst" required>${rates.map(r => `<option value="${r}"${r === current ? ' selected' : ''}>${r}%</option>`).join('')}</select></label>`;
 }
@@ -396,7 +396,7 @@ function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
     ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="0.001" step="0.001"')}
     ${salesAmount('rate', 'Rate (₹)', line.rate_paise ? (line.rate_paise / 100).toFixed(2) : '')}
     ${salesInput('discount_pct', 'Discount (%)', line.discount_pct || '', 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
-    ${salesGstSelect(line.tax_rate_bps ?? 1800)}
+    ${salesGstSelect(line.tax_rate_bps ?? (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800))}
     </div><div class="row-actions">${salesButton('remove-line', 'Remove item')} <span class="muted" data-sales-line-total></span></div></fieldset>`;
 }
 
@@ -470,6 +470,7 @@ function salesForm(book) {
       const stateOptions = Object.entries(SALES_STATES).sort((a, b) => a[1].localeCompare(b[1]))
         .map(([code, name]) => salesOption(code, `${name} (${code})`, initialSiteState)).join('');
       fields += salesSelect('site_state', 'Site state', stateOptions);
+      if (!company.state_code) fields += '<p class="muted" data-sales-state-missing>Set the company\u2019s GST state in Tax &amp; Recurring first. StudioOS needs it to charge CGST + SGST or IGST, and no longer assumes one.</p>';
     }
     fields += `<label class="field"><span>Notes &amp; Terms (optional)</span><textarea class="form-input" name="note" rows="2" maxlength="400">${esc(book.form.kept?.note ?? quote?.note ?? cloneQuote?.note ?? copy?.note ?? '')}</textarea></label>`;
     const clientHintText = chosenClient
@@ -738,10 +739,10 @@ function syncSalesProject(form, book) {
   salesSyncClientHint(form, book);
 }
 
-// A client's own payment terms (from the client's record), or Net 30 when none are set.
+// A client's own payment terms (from the client's record), or the firm's default (Net 30) when none are set.
 function salesClientTerms(client) {
   const days = Number(client?.payment_terms_days);
-  return Number.isInteger(days) && days >= 0 && days <= 365 ? days : 30;
+  return Number.isInteger(days) && days >= 0 && days <= 365 ? days : (typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30);   // app.js's defaultTermsDays (the server's default)
 }
 function salesTermsChoices(extra) {
   const list = [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']];
@@ -814,7 +815,7 @@ function salesKeepForm(form) {
     const rate = rupeesToPaise(value('rate'));
     return {description: value('description'), sac_hsn: value('sac_hsn'), quantity: Number(value('quantity')) || 1,
       rate_paise: Number.isSafeInteger(rate) && rate > 0 ? rate : 0, discount_pct: value('discount_pct'),
-      tax_rate_bps: Math.round(Number(value('gst') || 18) * 100),
+      tax_rate_bps: Math.round(Number(value('gst') || (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800) / 100) * 100),
       income_account_id: Number(value('line_income_account_id')) || null};
   });
   const site = top('site_state');
@@ -986,7 +987,7 @@ function salesToggleBillable(form, book, checkbox) {
   const blank = [...box.children].filter(row => !row.dataset.expenseId && !row.querySelector('[name="description"]').value.trim() && !row.querySelector('[name="rate"]').value.trim());
   blank.forEach(row => row.remove());          // the empty starter line makes way for the first expense
   box.insertAdjacentHTML('beforeend', salesLine({description: `${expense.description}${expense.vendor ? ' (' + expense.vendor + ')' : ''}`.slice(0, 250),
-    quantity: 1, rate_paise: expense.billable_paise, tax_rate_bps: 1800}, box.children.length, salesFormCompany(book, form), form.dataset.salesForm === 'invoice'));
+    quantity: 1, rate_paise: expense.billable_paise, tax_rate_bps: (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800)}, box.children.length, salesFormCompany(book, form), form.dataset.salesForm === 'invoice'));
   box.lastElementChild.dataset.expenseId = id;
   salesRenumberLines(form);
 }

@@ -15,9 +15,10 @@ from .chart_rules import account_is_postable, postable_clause
 from .db import FinanceTaxSetting, GLAccount
 
 TAX_MODES = ('none', 'exclusive', 'inclusive')
-GST_BPS = (0, 500, 1200, 1800, 2800)
+from .tax_engine import GST_RATES_BPS as GST_BPS   # the one GST rate list
 MAX_LINES = 10
-DEFAULT_STATE = '29'
+STATE_NOT_SET = ('Set this company\'s GST state first (Books > Tax & Recurring > Company tax settings), '
+                 'so StudioOS knows whether to charge CGST and SGST or IGST. It no longer guesses Karnataka.')
 
 
 def split_tax(amount: int, bps: int, mode: str) -> tuple[int, int]:
@@ -37,7 +38,16 @@ def company_state(db, entity_id: int) -> str:
         .order_by(FinanceTaxSetting.id.desc())
         .limit(1)
     )
-    return code if isinstance(code, str) and len(code) == 2 else DEFAULT_STATE
+    # '' when the company has no saved state: callers ask for it rather than guess one (round 5).
+    return code if isinstance(code, str) and len(code) == 2 and code.isdecimal() else ''
+
+
+def require_company_state(db, entity_id: int) -> str:
+    """The company's GST state code, or a clear request to set it."""
+    code = company_state(db, entity_id)
+    if not code:
+        raise ValueError(STATE_NOT_SET)
+    return code
 
 
 def tax_accounts(db, entity_id: int) -> dict:
@@ -114,6 +124,8 @@ def compute(db, entity_id: int, data: dict) -> dict:
     if tax_total:
         company = company_state(db, entity_id)
         place = data.get('place_of_supply') or company
+        if not company:
+            raise ValueError(STATE_NOT_SET)
         if not isinstance(place, str) or len(place) != 2 or not place.isdecimal():
             raise ValueError('Choose the place of supply (the supplier’s state).')
         out['place_of_supply'] = place

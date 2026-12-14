@@ -1,6 +1,7 @@
 """v0.31 notification core (R1): pure rules for when an alert is shown, which channel it uses and what a lock-screen title may say.
 
-No database here. Times are IST (fixed UTC+05:30; India has no daylight saving). Everything is stored in UTC.
+No database here. Quiet hours are read in the studio's time zone (the Studio time zone setting, default India),
+the same zone the books and screens use. Everything is stored in UTC.
 Fictional data only in tests. Rules in this file come from the reminders plan (4 Dec 2026).
 """
 from __future__ import annotations
@@ -26,7 +27,8 @@ _MONEY_PATTERN = re.compile(r'₹|\bRs\b\.?|\bINR\b|\d{1,3}(?:,\d{2,3})+|\d{4,}'
 def _ist(value: dt.datetime) -> dt.datetime:
     if value.tzinfo is None:
         raise ValueError('Times must include a timezone')
-    return value.astimezone(IST)
+    from .time_rules import studio_zone
+    return value.astimezone(studio_zone())
 
 
 def check_quiet_hours(start, end) -> None:
@@ -39,7 +41,7 @@ def check_quiet_hours(start, end) -> None:
 
 
 def is_quiet(when: dt.datetime, start: int, end: int) -> bool:
-    """True when the IST hour of `when` is inside the quiet window. A window may cross midnight (21 to 7)."""
+    """True when the studio-time hour of `when` is inside the quiet window. A window may cross midnight (21 to 7)."""
     hour = _ist(when).hour
     if start == end:
         return False

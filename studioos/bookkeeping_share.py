@@ -11,8 +11,8 @@ from .db import Party
 
 
 def _rs(paise: int) -> str:
-    v = abs(int(paise or 0))
-    return f'Rs. {v // 100:,}.{v % 100:02d}'
+    from .money_format import inr   # Indian grouping (Rs. 1,25,000.00), the same figure the invoice PDF prints
+    return 'Rs. ' + inr(abs(int(paise or 0)), always_decimals=True).lstrip('₹')
 
 
 def compose_message(kind: str, *, party: str, company: str, number: str, total: int, owed: int, due_date: str,

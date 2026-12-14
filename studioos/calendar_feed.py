@@ -23,6 +23,7 @@ import secrets
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .access import assigned_to   # the one "whose task is it" rule
 from . import notification_core as core
 from .access import visible_project_ids
 from .db import CalendarFeed, Project, Task, User, now
@@ -90,10 +91,9 @@ def _due(text: str | None) -> dt.date | None:
 
 def person_tasks(db: Session, user: User, today: dt.date) -> list[dict]:
     """The person's own open tasks that have a due date, on projects they may see. Same assignment rule as the morning list."""
-    names = {n for n in (user.display_name, user.username) if n}
     allowed = visible_project_ids(db, user)
     query = (select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id)
-             .where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES),
+             .where(assigned_to(user), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES),
                     or_(Task.project_id.is_(None), Project.deleted_at.is_(None)))
              .order_by(Task.id))
     out = []
@@ -154,8 +154,10 @@ def describe_event(item: dict, overdue: bool, base_url: str = '') -> str:
 
 def feed_text(db: Session, user: User, today: dt.date, at: dt.datetime | None = None, base_url: str = '') -> str:
     stamp = (at or now()).astimezone(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    from .time_rules import studio_zone   # the Studio time zone setting, not a fixed India zone
+    zone = getattr(studio_zone(), 'key', 'Asia/Kolkata')
     lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//StudioOS//Tasks//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-             'X-WR-CALNAME:StudioOS tasks', 'X-WR-TIMEZONE:Asia/Kolkata', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
+             'X-WR-CALNAME:StudioOS tasks', f'X-WR-TIMEZONE:{zone}', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
              'X-PUBLISHED-TTL:PT1H']
     for item in person_tasks(db, user, today):
         overdue = item['due'] < today

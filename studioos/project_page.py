@@ -41,7 +41,7 @@ def _short(text, limit):
         return text
     cut = text[:limit].rsplit(' ', 1)[0] if ' ' in text[:limit] else text[:limit]
     return cut.rstrip(' ,.;:') + '…'
-SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}      # statuses of the Work pack issue record that need no more work
+from .work_rules_core import SNAG_CLOSED_STATUSES as SNAG_CLOSED   # statuses of the Work pack issue record that need no more work
 
 
 def sections_for(role):

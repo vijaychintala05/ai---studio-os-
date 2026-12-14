@@ -5,7 +5,9 @@ function moneyOptions(options,value) {return options.map(o=>`<option value="${Nu
 /* The expense page, laid out the way Zoho Books lays out its New Expense page: a full page, labels on the left (the
    mandatory ones in red), one narrow column of fields, a receipt box on the right and a bar of buttons at the bottom.
    Zoho's help describes the fields and the Billable / mark-up behaviour; the exact look here follows its familiar layout. */
-const ZX_NO_RATES = [0, 500, 1200, 1800, 2800];
+function ZX_NO_RATES() { return gstRatesBps(); }
+// The company's saved GST state, '' until it is set in Tax & Recurring (StudioOS no longer assumes Karnataka).
+function zxCompanyState() { return String(state.moneyEntry?.options?.company_state || ''); }   // the server's one GST list (app.js), read when the form is drawn
 function zxSplit(amount, bps, mode) {            // [cost before GST, GST] for one typed amount, as the server works it out
   if (mode === 'none' || !bps) return [amount, 0];
   const a = BigInt(amount), b = BigInt(bps);
@@ -52,7 +54,7 @@ function zxLinesPayload(values) {                 // null for a plain expense; o
   const itemised = values.itemize === '1';
   if (!itemised && !(rows[0] && rows[0].bps > 0)) return null;
   if (!rows.length) throw new Error('Add at least one line.');
-  const f = zxFigures(values, (state.moneyEntry.options.recipes.find(x => x.key === 'expense') || {}).gst || {company_state: '29'});
+  const f = zxFigures(values, (state.moneyEntry.options.recipes.find(x => x.key === 'expense') || {}).gst || {company_state: zxCompanyState()});
   if (!f) throw new Error('Enter an amount greater than zero on each line.');
   const lines = rows.map((r, n) => {
     const paise = rupeesToPaise(r.amount);
@@ -83,10 +85,10 @@ function zohoExpenseView(m, v, r) {
       [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${opts(list, value, '')}</optgroup>`).join('');
   };
   const billable = Boolean(v.billable) && Boolean(v.customer_id);
-  const gst = r.gst || {rates_bps: ZX_NO_RATES, company_state: '29', intra_ready: true, inter_ready: true};
+  const gst = r.gst || {rates_bps: ZX_NO_RATES(), company_state: zxCompanyState(), intra_ready: true, inter_ready: true};
   const itemised = v.itemize === '1';
   const accountRows = r.items.map(x => [x.id, (x.code ? x.code + ' · ' : '') + x.name]);
-  const rateRows = (gst.rates_bps || ZX_NO_RATES).map(b => [String(b), b === 0 ? 'Non-taxable' : `GST ${b / 100}%`]);
+  const rateRows = (gst.rates_bps || ZX_NO_RATES()).map(b => [String(b), b === 0 ? 'Non-taxable' : `GST ${b / 100}%`]);
   const items = itemised ? (m.items || (m.items = [{account: '', desc: '', amount: '', tax: '0'}])) : [];
   const figures = zxFigures(v, gst);
   const anyTax = Boolean(figures && figures.any) || (!itemised && Number(v.tax_bps || 0) > 0);
@@ -116,7 +118,7 @@ function zohoExpenseView(m, v, r) {
       `<label class="zx-inline"><input type="radio" name="tax_mode" value="inclusive"${v.tax_mode === 'inclusive' ? ' checked' : ''}> <span>Tax Inclusive</span></label></div>`,
       {hint: 'Exclusive: GST is added on top of what you type. Inclusive: what you type already contains GST.'}) : '',
     anyTax ? row('place_of_supply', 'Place of Supply', select('place_of_supply', states.map(([code, name]) => [code, `${name} (${code})`]), v.place_of_supply || gst.company_state, false, ''),
-      {hint: `<span data-zx-pos-hint>${figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
+      {hint: `<span data-zx-pos-hint>${!gst.company_state ? 'Set the company\u2019s GST state in Tax &amp; Recurring first, so StudioOS knows CGST + SGST or IGST.' : figures && !figures.intra ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
         : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.')}</span>`}) : '',
     (itemised || anyTax) ? `<div class="zx-row"><span class="zx-label"></span><div class="zx-control"><div class="zx-totals" data-zx-totals aria-live="polite">${zxTotalsHtml(figures)}</div></div></div>` : '',
     row('paid_through_id', 'Paid Through',
@@ -167,7 +169,7 @@ function moneyEntryView() {
     ${r.parties.length?`<div class="field"><label>${r.key==='purchase'||r.key==='vendor_payment'?'Supplier / contractor':'Client'}<select class="form-input" name="party_id" required><option value="">Choose…</option>${moneyOptions(r.parties,v.party_id)}</select></label></div>`:input('party','Payee (optional)')}
     ${sel('settlement','Payment',settlements,v.settlement)}
     <div class="field"><label>Bank account<select class="form-input" name="bank_id">${moneyOptions(r.banks,v.bank_id)}</select></label></div>
-    ${tax?sel('gst_rate','GST rate',[['0','No GST'],['5','5%'],['12','12%'],['18','18%'],['28','28%']],v.gst_rate)+sel('gst_mode','GST included or added',[['none','No GST'],['extra','Add GST to amount'],['included','Amount includes GST']],v.gst_mode)+sel('gst_type','GST location',[['intra','Within state (CGST + SGST)'],['inter','Other state (IGST)']],v.gst_type):''}`}
+    ${tax?sel('gst_rate','GST rate',ZX_NO_RATES().map(b=>[String(b/100),b===0?'No GST':`${b/100}%`]),v.gst_rate)+sel('gst_mode','GST included or added',[['none','No GST'],['extra','Add GST to amount'],['included','Amount includes GST']],v.gst_mode)+sel('gst_type','GST location',[['intra','Within state (CGST + SGST)'],['inter','Other state (IGST)']],v.gst_type):''}`}
     </div><div class="g-actions"><button class="btn btn-primary" type="submit">Propose entry</button><button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form></section>`;
 }
 const _moneyRender=render;
@@ -334,7 +336,7 @@ document.addEventListener('input',e=>{
 
 
 /* Zoho Books "Itemize": split one expense across several expense accounts, each with its own amount and GST rate. */
-function zxGst() { return (state.moneyEntry.options.recipes.find(x => x.key === 'expense') || {}).gst || {company_state: '29'}; }
+function zxGst() { return (state.moneyEntry.options.recipes.find(x => x.key === 'expense') || {}).gst || {company_state: zxCompanyState()}; }
 function zxRefreshTotals(form) {
   const gst = zxGst();
   const f = zxFigures(Object.fromEntries(new FormData(form)), gst);
@@ -342,7 +344,8 @@ function zxRefreshTotals(form) {
   if (box) box.innerHTML = zxTotalsHtml(f);
   const posHint = form.querySelector('[data-zx-pos-hint]');
   if (posHint && f) {
-    posHint.textContent = !f.intra
+    posHint.textContent = !gst.company_state ? 'Set the company\u2019s GST state in Tax & Recurring first, so StudioOS knows CGST + SGST or IGST.'
+      : !f.intra
       ? (gst.inter_ready ? 'Another state: IGST is claimed.' : 'Ask Accounts to set up the Input IGST account first.')
       : (gst.intra_ready ? 'Your own state: CGST and SGST are claimed.' : 'Ask Accounts to set up the Input CGST and Input SGST accounts first.');
   }

@@ -23,6 +23,7 @@ from .books_extras import BOOKS_EXTRA_FIELDS, BOOKS_EXTRA_TYPES
 from .expense_entry import CORRECTION_FIELDS, EXPENSE_FIELDS, display_values as expense_display
 from .expense_categories import CATEGORY_FIELDS, CATEGORY_TYPE, RETIRE_FIELDS as CATEGORY_RETIRE_FIELDS, RETIRE_TYPE as CATEGORY_RETIRE_TYPE
 from .document_categories import DOC_CATEGORY_FIELDS, DOC_CATEGORY_TYPE
+from .item_list import ITEM_TYPE as FIN_ITEM_TYPE, RENAME_FIELDS as FIN_ITEM_FIELDS, RETIRE_TYPE as FIN_ITEM_RETIRE_TYPE, RETIRE_FIELDS as FIN_ITEM_RETIRE_FIELDS
 from .staff_reimbursements import PAYMENT_FIELDS
 from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
@@ -57,7 +58,7 @@ UNIVERSAL_TYPES={'metadata_summary','metadata_import','intake_file_accept','meta
 FINANCE_TYPES={'finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
              *CHART_TYPES,
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
-             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
+             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE,FIN_ITEM_TYPE,FIN_ITEM_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
@@ -112,11 +113,13 @@ ALLOWED_FIELDS={
  'metadata_document_revision':{'template_key','expected_version','definition'},
  'metadata_document_issue':{'template_key','project_id','expected_revision','source_digest'},
  'metadata_document_withdraw':{'template_key','project_id','expected_revision','reason'},
- 'finance_setup':{'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked','project_ids_to_assign'},
+ 'finance_setup':{'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked','project_ids_to_assign','state_code'},
  'finance_open_petty_cash':{'entity_id','user_id'},
  'finance_enable_cash':{'entity_id'},
  CATEGORY_TYPE:CATEGORY_FIELDS,
  CATEGORY_RETIRE_TYPE:CATEGORY_RETIRE_FIELDS,
+ FIN_ITEM_TYPE:FIN_ITEM_FIELDS,
+ FIN_ITEM_RETIRE_TYPE:FIN_ITEM_RETIRE_FIELDS,
  DOC_CATEGORY_TYPE:DOC_CATEGORY_FIELDS,
  TOPUP:TOPUP_FIELDS,
  REVERSE_TOPUP:REVERSE_FIELDS,
@@ -163,6 +166,12 @@ ALLOWED_FIELDS.update(TAX_FIELDS)
 ALLOWED_FIELDS.update(VIEW_FIELDS)
 ALLOWED_FIELDS.update(CONVERSATION_FIELDS)
 ALLOWED_FIELDS.update(project_parties.FIELDS)
+
+
+def _default_terms_days():
+    from .books_details import DEFAULT_PAYMENT_TERMS_DAYS
+    return DEFAULT_PAYMENT_TERMS_DAYS
+
 
 def policy(db:Session):
     x=db.get(Config,'ticket_approvers');stored={}
@@ -229,10 +238,10 @@ def effective_limits(db:Session,user_id,role:str):
     return own if own is not None else (manager_limit_paise(db),manager_monthly_paise(db))
 
 def approved_this_month_paise(db:Session,user_id:int, *, at=None, exclude_item_id=None)->int:
-    """Count approvals in the India calendar month, including approved drafts."""
+    """Count approvals in the studio's calendar month (the Studio time zone setting), including approved drafts."""
     from datetime import timezone
-    from zoneinfo import ZoneInfo
-    start=(at or now()).astimezone(ZoneInfo('Asia/Kolkata')).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+    from .time_rules import studio_zone
+    start=(at or now()).astimezone(studio_zone()).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
     start=start.astimezone(timezone.utc)
     total=0
     approved=select(ApprovalTicketItem).join(ApprovalTicket).where(
@@ -376,6 +385,11 @@ def snapshot_for_edit(db,kind,data):
         out['amount_paise']=cost_net(db,obj)
     out['id']=id_
     return out
+
+# A valid Indian GSTIN: state code, PAN, entity number, Z, check character. The one pattern for saved suppliers and
+# clients and for a GSTIN read from a bill photo (bill_photo.py).
+GSTIN_PATTERN = r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]'
+
 
 def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo'):
     if intent in RETIRED_TRACKER_KINDS:
@@ -752,7 +766,7 @@ def validate_item(db:Session,item):
         gstin = str(d.get('gstin') or '').strip().upper()
         if gst_t in ('registered_regular','registered_composition') and not gstin:
             raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
-        if gstin and not _re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]', gstin):
+        if gstin and not _re.fullmatch(GSTIN_PATTERN, gstin):
             raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1Z5)')
         pan = str(d.get('pan') or '').strip().upper()
         if pan and not _re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan):
@@ -780,8 +794,9 @@ def validate_item(db:Session,item):
             if type(d['payment_terms_days']) is not int or not (0 <= d['payment_terms_days'] <= 365):
                 raise ValueError('Payment terms must be between 0 and 365 days')
         tds_s = str(d.get('default_tds_section') or '').strip().upper()
-        if tds_s and tds_s not in ('194C','194J','194J_TECH','194I','194H'):
-            raise ValueError('Choose a valid TDS section (194C, 194J, 194J_TECH, 194I, 194H)')
+        from .tax_engine import TDS_SECTION_CODES
+        if tds_s and tds_s not in TDS_SECTION_CODES:
+            raise ValueError(f'Choose a valid TDS section ({", ".join(TDS_SECTION_CODES)})')
         ifsc = str(d.get('bank_ifsc') or '').strip().upper()
         if ifsc and not _re.fullmatch(r'[A-Z]{4}0[A-Z0-9]{6}', ifsc):
             raise ValueError('Enter a valid 11-character IFSC code (for example HDFC0001234)')
@@ -1001,7 +1016,7 @@ def apply_item(db:Session,item,actor):
             gst_treatment=(d.get('gst_treatment') or ('registered_regular' if gstin else 'unregistered')).strip().lower(),
             state_code=sc, billing_address=(d.get('billing_address') or '').strip()[:300],
             shipping_address=(d.get('shipping_address') or '').strip()[:300],
-            payment_terms_days=int(d['payment_terms_days']) if d.get('payment_terms_days') is not None else 30,
+            payment_terms_days=int(d['payment_terms_days']) if d.get('payment_terms_days') is not None else _default_terms_days(),
             default_tds_section=(d.get('default_tds_section') or '').strip().upper(),
             bank_account_name=(d.get('bank_account_name') or '').strip()[:120],
             bank_ifsc=(d.get('bank_ifsc') or '').strip().upper(),

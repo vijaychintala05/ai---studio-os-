@@ -42,6 +42,41 @@ def resolve_place_of_supply(firm_state_code: str, counterparty_state_code: str,
     return {'place_of_supply_state': pos, 'supply_type': supply_type, 'rule': rule}
 
 
+# The one list of GST rates StudioOS offers and accepts on new supplier bills and expenses, in basis points.
+# Every form reads it from the server (GET /api/studio-facts), so no screen keeps its own copy.
+GST_RATES_BPS = (0, 500, 1200, 1800, 2800)
+# The rate a new quote, invoice or calculator line starts at (the usual rate for interior design work).
+DEFAULT_GST_RATE_BPS = 1800
+
+
+def check_gst_rate(bps, label: str = 'GST rate') -> int:
+    """One of GST_RATES_BPS, or a plain message naming the real rates (quotes, invoices, bills, the calculator)."""
+    if type(bps) is not int or bps not in GST_RATES_BPS:
+        raise ValueError(f'{label} must be one of ' + ', '.join(f'{b // 100}%' for b in GST_RATES_BPS) + '.')
+    return bps
+
+# The one list of TDS sections: code, label and the rate shown beside it. compute_tds below works out every one of
+# them, so a section a form offers is always one the books can calculate.
+TDS_SECTIONS = (
+    ('194C', 'Contractor', '1% individual or HUF, 2% others'),
+    ('194J', 'Professional', '10%'),
+    ('194J_TECH', 'Technical services', '2%'),
+    ('194I', 'Rent', '10%'),
+    ('194H', 'Commission', '2%'),
+)
+TDS_SECTION_CODES = tuple(code for code, _label, _rate in TDS_SECTIONS)
+
+
+def payee_type_from_pan(pan: str) -> str:
+    """The payee type the 4th letter of a PAN gives: P individual, H HUF, anything else (company, firm, trust) other."""
+    pan = str(pan or '').strip().upper()
+    if len(pan) == 10 and pan[3] == 'P':
+        return 'individual'
+    if len(pan) == 10 and pan[3] == 'H':
+        return 'huf'
+    return 'company' if len(pan) == 10 else 'individual'
+
+
 def compute_gst_line(taxable_paise: int, gst_rate_bps: int, supply_type: str) -> dict:
     """Compute exact integer-paise CGST/SGST or IGST on a taxable base."""
     if taxable_paise < 0 or not (0 <= gst_rate_bps <= 2800):
@@ -124,6 +159,10 @@ def compute_tds(section: str, taxable_paise: int, *, tds_deductor_active: bool =
         # FY 2025-26+ monthly threshold Rs 50,000 (5,000,000 paise)
         crossed = taxable_paise > 5_000_000
         rate_bps = 1000
+    elif sec == '194H':
+        # Commission: 2% from 1 Oct 2024; FY aggregate threshold Rs 20,000 (2,000,000 paise) from FY 2025-26
+        crossed = (fy_cumulative_paise + taxable_paise) > 2_000_000
+        rate_bps = 200
     else:
         raise ValueError(f'Unsupported TDS section: {sec!r}.')
 
@@ -156,14 +195,18 @@ def _party_pan(party) -> str:
 
 def preview_tax_calculation(payload: dict) -> dict:
     """Unified deterministic preview for GST + PoS + §170 rounding + ITC + RCM + TDS."""
+    # The firm's state is chosen, never assumed (it used to fall back to Karnataka, 29).
+    firm = str(payload.get('firm_state_code') or '').strip()
+    if len(firm) != 2 or not firm.isdecimal():
+        raise ValueError("Choose the firm's GST state.")
     pos = resolve_place_of_supply(
-        payload.get('firm_state_code', '29'),
-        payload.get('counterparty_state_code', '29'),
+        firm,
+        payload.get('counterparty_state_code') or firm,
         payload.get('site_state_code'),
         payload.get('sac_hsn', ''),
     )
     taxable = int(payload.get('taxable_paise') or 0)
-    gst_bps = int(payload.get('gst_rate_bps') or 0)
+    gst_bps = check_gst_rate(int(payload.get('gst_rate_bps') or 0))
     gst = compute_gst_line(taxable, gst_bps, pos['supply_type'])
     raw_total = taxable + gst['total_tax_paise']
     rounded_total, rounding_paise = round_nearest_rupee_paise(raw_total)

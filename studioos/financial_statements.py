@@ -146,8 +146,9 @@ def balance_sheet(db: Session, entity_id: int, *, as_of: str | None = None) -> d
     # Indian financial year (1 April to 31 March) that as_of falls in: profit before it is retained earnings.
     from .chart_of_accounts import local_today
     asof_day = as_of or local_today().isoformat()
-    fy_year = int(asof_day[:4]) if asof_day[5:7] >= '04' else int(asof_day[:4]) - 1
-    fy_start = f'{fy_year}-04-01'
+    from datetime import date as _date
+    from .chart_of_accounts import fy_start as _fy_start
+    fy_start = _fy_start(_date.fromisoformat(asof_day[:10])).isoformat()
     prior_profit = 0
     for r in rows:
         day = _effective_date(r.entry_date, r.posted_at)

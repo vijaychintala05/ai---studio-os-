@@ -69,7 +69,7 @@ function ppRenderProjectPanel() {
   const d = ppFormState.draft;
   const o = ppFormState.options || {};
   if (!d) return '';
-  const stages = o.stages || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
+  const stages = o.stages || (state.facts && state.facts.project_stages) || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
   const services = o.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey', 'Design only', 'PMC', 'Landscape', 'Renovation'];
   const ptypes = o.project_types || ['Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other'];
   const clients = o.clients || [];
@@ -359,7 +359,7 @@ function projectControlsPanelHtml() {
     default_project_stage: 'Enquiry',
     project_code_prefix: 'PRJ',
   };
-  const stages = ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
+  const stages = (state.facts && state.facts.project_stages) || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];   // the server's PROJECT_STAGES
   return `<section class="panel section-gap">
     <div class="panel-head"><div><div class="panel-title">Project &amp; invoice budget controls</div><div class="panel-sub">Owner policy for progressive projects, invoice-derived budgets, and invoice-only payments. Changes go through approval.</div></div></div>
     <form id="ppControlsForm" class="panel-body pp-controls-grid">

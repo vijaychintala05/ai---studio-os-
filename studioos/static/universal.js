@@ -755,6 +755,7 @@ document.addEventListener('click',async e=>{
     <h3>Set up company &amp; bank</h3>
     <p class="muted">Creates a draft company and starter chart of accounts for approval.</p>
     <label class="field"><span>Company name</span><input class="form-input" name="entity_name" required maxlength="160" placeholder="e.g. Studio Design Pvt Ltd"></label>
+    <label class="field"><span>GST state</span><select class="form-input" name="state_code" required><option value="">Choose the company's state</option>${Object.entries(typeof SALES_STATES!=='undefined'?SALES_STATES:{}).map(([c,n])=>`<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select></label>
     <label class="field"><span>Bank account name</span><input class="form-input" name="bank_name" required maxlength="120" placeholder="e.g. HDFC Current"></label>
     <label class="field"><span>Bank account last 4 digits</span><input class="form-input" name="bank_masked" required maxlength="40" value="****1234" placeholder="****1234"></label>
     <label class="field"><span>Bank account code</span><input class="form-input" name="bank_code" required maxlength="20" value="1000"></label>
@@ -822,6 +823,7 @@ document.addEventListener('submit',async e=>{
   if(btn?.disabled)return;
   const v=Object.fromEntries(new FormData(form).entries());
   const data={entity_name:String(v.entity_name||'').trim(),expense_code:String(v.expense_code||'5000').trim(),ap_code:String(v.ap_code||'2100').trim(),bank_code:String(v.bank_code||'1000').trim(),bank_name:String(v.bank_name||'').trim(),bank_masked:String(v.bank_masked||'').trim()};
+  if(v.state_code)data.state_code=String(v.state_code);
   if(btn)btn.disabled=true;
   try{
    const r=await api('/api/universal/proposals',{method:'POST',body:JSON.stringify({kind:'finance_setup',data,evidence:'Owner requests an approved deterministic INR finance setup'})});

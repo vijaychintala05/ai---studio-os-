@@ -21,6 +21,7 @@ from .money_format import inr
 from .roles import AMOUNT_ROLES
 
 DUE_SOON_DAYS = 3
+DEFAULT_PAYMENT_TERMS_DAYS = 30   # a new client or supplier with no terms given: Net 30, on every form and in chat
 
 
 def _date(text) -> dt.date | None:

@@ -41,7 +41,8 @@ def test_field_options_describe_the_same_project_and_task_fields(admin, client):
     forms = response.json()['forms']
     task = {field['name']: field for field in forms['task']['fields']}
     project = {field['name']: field for field in forms['project']['fields']}
-    assert task['priority']['options'] == ['Low', 'Medium', 'High', 'Urgent']
+    # One priority list everywhere (one source of truth, round 4): Critical, as the task panel and My Work rank it.
+    assert task['priority']['options'] == ['Low', 'Medium', 'High', 'Critical']
     assert project['start_date']['type'] == 'date'
     assert project['name']['required'] is True
     admin.cookies.clear()

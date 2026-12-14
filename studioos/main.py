@@ -2297,7 +2297,7 @@ class ChatAttachmentIn(BaseModel):
 @app.post('/api/chat/attachment')
 def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Turn one uploaded photo or bill into an ordinary review ticket."""
-    from . import finance_intake, intake_wiring
+    from . import bill_photo, finance_intake, intake_wiring
     from .db import IntakeItem
     from .intake_documents import verified_source
 
@@ -2321,7 +2321,16 @@ def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user),
     kind = 'intake_file_accept'
     data = {'intake_id': source.id, 'name': source.filename, 'project_id': project.id}
     evidence = None
-    if project.company_id and user.role in FINANCE_WRITE:
+    photo = None
+    if project.company_id and user.role in FINANCE_WRITE and source.media_type in bill_photo.READABLE_TYPES:
+        # A supplier bill photo is read by the AI and drafted as a supplier bill. Any failure (AI off, over the cap,
+        # not a bill, an unreadable reply) leaves the older path below to take the file.
+        try:
+            photo = bill_photo.draft(db, user, project, bill_photo.read_bill(db, source), source)
+            kind, data = 'finance_direct_bill', photo[0]
+        except bill_photo.NotRead:
+            photo = None
+    if photo is None and project.company_id and user.role in FINANCE_WRITE:
         try:
             result = finance_intake.preview(db, user, source, 'file', project.company_id)
             row = next(iter(result['items']), None)
@@ -2353,6 +2362,15 @@ def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user),
         ticket, item = add_proposal(db, session, kind, data, original.id, provider='rules')
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
+    if photo is not None:
+        _, photo_evidence, questions, notes = photo
+        item.field_evidence = {**(item.field_evidence or {}), **photo_evidence}
+        # The photo stays with the bill: it is the bill's attachment (receipt_ids), shown on the draft and kept with the
+        # bill once approved, and it no longer waits in the Inbox as a loose file.
+        source.status, source.ticket_id = bill_photo.RECEIPT_STATUS, ticket.id
+        questions = questions + bill_photo.books_check(db, user, data, questions)
+        text = bill_photo.summary(data, questions, notes, bill_photo.supplier_name(db, data))
+        return enrich_chat_reply(db, user, _preview_reply(db, session, text, item=item, questions=questions))
     if evidence:
         item.field_evidence = {**(item.field_evidence or {}), 'finance_source': evidence}
     source.status, source.ticket_id = 'drafted', ticket.id
@@ -3414,6 +3432,11 @@ def ticket_view(db, user, ticket, *, items=None, include_conversation=False):
     result.update(can_approve=can_approve, can_commit=can_commit, state=state, reason=reason)
     return result
 
+def _needs_confirmation(item):
+    """The ticks a person gives before approving: no duplicate entered, the amount checked."""
+    return [c for c,word in (('duplicate','possible_duplicate'),('duplicate','near_match_existing'),('amount','unusually_high_amount'))
+            if any(word in str(f).casefold() for f in item.get('flags') or [])]
+
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
     for item in card['items']:
@@ -3430,6 +3453,11 @@ def chat_card(db,user,ticket):
                 continue
         item['title']=chat_ux.ITEM_TITLES.get(item['item_type'],'Draft')
         item['line']=chat_ux.item_line(item)
+        from . import bill_photo
+        if bill_photo.is_photo_bill(item['item_type'], item.get('field_evidence')):
+            item['fields'], item['notes'] = bill_photo.card(db, item)   # a bill read from a photo: checked against the photo
+            item['needs_confirmation']=_needs_confirmation(item)
+            continue
         after=item.get('after') or {}
         display = item.get('display_values') or {}
         item['fields']=[{'key':k,'label':chat_ux.FIELD_LABELS.get(k,k.replace('_',' ').capitalize()),
@@ -3460,8 +3488,7 @@ def chat_card(db,user,ticket):
             item['title']=rt.title[:1].upper()+rt.title[1:]
             item['line']=rtypes.record_line(rt,item.get('after') or {})
             item['fields']=rtypes.card_fields(db,rt,item)
-        item['needs_confirmation']=[c for c,word in (('duplicate','possible_duplicate'),('duplicate','near_match_existing'),('amount','unusually_high_amount'))
-                                    if any(word in str(f).casefold() for f in item.get('flags') or [])]
+        item['needs_confirmation']=_needs_confirmation(item)
     return card
 
 def _naturalize(db,user,reply):
@@ -4187,6 +4214,10 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
         raise HTTPException(422,'Keep the original saved ticket and fingerprint')
     if item.item_type in BOOKS_BILL_PAYMENT_KINDS:
         _validate_edited_bill_payment(db, ticket, item, v.after)
+    from . import bill_photo
+    if bill_photo.is_photo_bill(item.item_type, item.field_evidence):
+        try:v.after=bill_photo.after_edit(db, item.after_data or {}, v.after)
+        except ValueError as ex:raise HTTPException(422,str(ex)) from None
     if item.item_type == 'finance_expense':
         from .books_chat import is_ask_expense, set_expense_account
         from .expense_entry import submitter, validate
@@ -4415,3 +4446,5 @@ from .passkey_enrol_routes import router as passkey_enrol_router
 app.include_router(passkey_enrol_router)
 from .client_passkey_routes import router as client_passkey_router
 app.include_router(client_passkey_router)
+from .studio_facts import router as studio_facts_router   # one place for the shared values screens use
+app.include_router(studio_facts_router)

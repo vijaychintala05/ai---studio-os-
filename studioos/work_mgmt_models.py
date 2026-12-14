@@ -19,7 +19,9 @@ MILESTONE_PHASES = ('Concept', 'Design', 'GFC', 'Execution', 'Handover', 'Other'
 DRAWING_STATUSES = ('draft', 'in_review', 'revision_requested', 'approved', 'issued_gfc')
 RFI_KINDS = ('rfi', 'submittal')
 RFI_STATUSES = ('open', 'answered', 'approved', 'closed')
-BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot')
+# The one list of units: BOQ items and the Books item and material list both use it, so a bill and a BOQ line
+# measure the same thing the same way.
+BOQ_UNITS = ('sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot', 'sheets', 'litres', 'sets', 'm')
 from .time_rules_core import LEAVE_KINDS  # noqa: E402  the one list: leave, sick, holiday, other
 LEAVE_STATUSES = ('pending', 'approved', 'rejected', 'cancelled')
 

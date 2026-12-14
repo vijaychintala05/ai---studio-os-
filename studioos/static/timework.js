@@ -10,8 +10,7 @@ const TW_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturd
 const twMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
 const twPerson = id => ((state.users || []).find(u => u.id === id) || {}).display_name || (id === state.user?.id ? 'You' : `Person #${Number(id)}`);
 const twStatus = s => pill(...(TW_STATUS[s] || [s, '']));
-const TW_CLOSED = ['done', 'closed', 'cancelled', 'completed'];   // a finished task takes no new time
-const twTasks = () => (state.tasks || []).filter(t => !TW_CLOSED.includes(String(t.status || '').toLowerCase()));
+const twTasks = () => (state.tasks || []).filter(t => !(typeof taskIsClosed === 'function' ? taskIsClosed(t) : (t.is_closed ?? ['done', 'closed', 'cancelled'].includes(t.status))));   // a finished task takes no new time (the server's one list)
 const twTaskName = id => ((state.tasks || []).find(t => t.id === Number(id)) || {}).title || `Task ${Number(id)}`;
 const twOn = e => e.task_id ? esc(twTaskName(e.task_id)) : esc(e.activity);
 const twLeaveWord = k => (Object.fromEntries(TW_LEAVE)[k] || String(k || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
