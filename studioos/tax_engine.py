@@ -209,6 +209,11 @@ def validate_setting(db: Session, typ: str, d: dict, actor=None) -> dict:
     gstin = str(d.get('gstin') or '').strip().upper()
     if gstin and len(gstin) != 15:
         raise ValueError('GSTIN must be 15 characters when provided.')
+    if gstin and gstin[:2] != state_code:
+        # The GSTIN starts with the state it is registered in. The state code decides CGST+SGST or IGST on every bill
+        # and invoice, so the two must name the same state, as they must for a client or supplier.
+        raise ValueError(f'This GSTIN is registered in state {gstin[:2]}, but the state code is {state_code}. '
+                         'Use the state the GSTIN starts with.')
     return {
         'entity_id': ent_id,
         'gstin': gstin,

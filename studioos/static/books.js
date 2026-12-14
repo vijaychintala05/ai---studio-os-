@@ -266,6 +266,8 @@ function bkBillLineRow(opts, entityId, projectLinked = false) {
   return `<div class="g-form bk-bill-line"><label class="g-field"><span>Account (Expense/COGS/Asset)</span><select name="line_account" class="form-input" required>${accOpts}</select></label>` +
     `<label class="g-field"><span>Project (optional)</span><select name="line_project" class="form-input">${projOpts}</select></label>` +
     `<label class="g-field"><span>Description</span><input name="line_desc" class="form-input" maxlength="250" placeholder="What was supplied"></label>` +
+    `<label class="g-field"><span>Quantity (optional)</span><input name="line_qty" class="form-input" inputmode="numeric" placeholder="e.g. 10"></label>` +
+    `<label class="g-field"><span>Rate per unit (₹)</span><input name="line_rate" class="form-input" inputmode="decimal" placeholder="0.00"></label>` +
     `<label class="g-field"><span>Taxable (₹)</span><input name="line_amount" class="form-input" inputmode="decimal" required placeholder="0.00"></label>` +
     `<label class="g-field"><span>GST %</span><select name="line_gst" class="form-input"><option value="0">0%</option><option value="500">5%</option><option value="1200">12%</option><option value="1800">18%</option><option value="2800">28%</option></select></label>` +
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="rm-line">Remove</button></div></div>`;
@@ -291,6 +293,10 @@ function bkApplyBillCopy() {
     rows[i].querySelector('[name="line_project"]').value = ln.project_id ? String(ln.project_id) : '';
     rows[i].querySelector('[name="line_desc"]').value = ln.description;
     rows[i].querySelector('[name="line_amount"]').value = (ln.amount_paise / 100).toFixed(2);
+    if (ln.quantity && ln.unit_rate_paise) {
+      rows[i].querySelector('[name="line_qty"]').value = String(ln.quantity);
+      rows[i].querySelector('[name="line_rate"]').value = (ln.unit_rate_paise / 100).toFixed(2);
+    }
     rows[i].querySelector('[name="line_gst"]').value = String(ln.tax_rate_bps);
   });
   bkSyncBillCompany(form, state.bk.billOpts);
@@ -418,6 +424,27 @@ function bkParsePaise(raw) {
   if (!/^\d+(\.\d{1,2})?$/.test(clean)) return 0;
   const [rs, ps = ''] = clean.split('.');
   return Number(rs) * 100 + Number((ps + '00').slice(0, 2));
+}
+
+/* Quantity and rate on a bill line: whole units (Books keeps bill quantities as whole numbers) times rupees per unit.
+   Returns {quantity, unit_rate_paise} when both are filled, null when both are empty, and throws when only one is. */
+function bkLineQtyRate(row) {
+  const qtyRaw = String(row.querySelector('[name="line_qty"]')?.value || '').trim();
+  const rateRaw = String(row.querySelector('[name="line_rate"]')?.value || '').trim();
+  if (!qtyRaw && !rateRaw) return null;
+  if (!qtyRaw || !rateRaw) throw new Error('Enter both the quantity and the rate on a bill line, or leave both empty.');
+  if (!/^\d+$/.test(qtyRaw) || Number(qtyRaw) <= 0) throw new Error('Bill line quantity must be a whole number above zero, like 10.');
+  if (!bkAmountOk(rateRaw) || bkParsePaise(rateRaw) <= 0) throw new Error('Check the rate. Enter rupees like 450 or 1,250.50, with at most two decimals.');
+  return {quantity: Number(qtyRaw), unit_rate_paise: bkParsePaise(rateRaw)};
+}
+
+/* When quantity and rate are both typed, the taxable amount is their product, so the three can't disagree. */
+function bkFillLineAmount(row) {
+  let qr = null;
+  try { qr = bkLineQtyRate(row); } catch (_) { return; }
+  if (!qr) return;
+  const box = row.querySelector('[name="line_amount"]');
+  if (box) box.value = ((qr.quantity * qr.unit_rate_paise) / 100).toFixed(2);
 }
 
 function bkUpdateBillTotal(form) {
@@ -1478,6 +1505,12 @@ document.addEventListener('input', e => {
   if (e.target.matches?.('[data-bk-exp-search]')) { bkFilterExpenses(e.target.closest('[data-bk-exp-list]')); return; }
   const form = e.target.closest('#bkBillForm');
   if (!form) return;
+  if (e.target.name === 'line_qty' || e.target.name === 'line_rate') {
+    const row = e.target.closest('.bk-bill-line');
+    if (row) bkFillLineAmount(row);
+    bkAutoCalcTds(form);
+    bkUpdateBillTotal(form);
+  }
   if (e.target.name === 'line_amount' || e.target.name === 'tds_amount') bkUpdateBillTotal(form);
   if (e.target.name === 'bill_date' || e.target.name === 'payment_terms_days') {
     const computed = bkAddDays(form.bill_date.value, form.payment_terms_days.value);
@@ -1760,13 +1793,15 @@ document.addEventListener('submit', async e => {
   const submitBtn = form.querySelector('button[type="submit"]');
   if (submitBtn) submitBtn.disabled = true;
   try {
+    form.querySelectorAll('.bk-bill-line').forEach(bkFillLineAmount);
     const amountBoxes = Array.from(form.querySelectorAll('[name="line_amount"], [name="tds_amount"]'));
     if (amountBoxes.some(box => !bkAmountOk(box.value))) {
       throw new Error('Check the amounts. Enter rupees like 1250 or 1,250.50, with at most two decimals.');
     }
     let taxable = 0, gstTotal = 0;
     const lines = Array.from(form.querySelectorAll('.bk-bill-line')).map(row => {
-      const amount_paise = bkParsePaise(row.querySelector('[name="line_amount"]').value);
+      const qr = bkLineQtyRate(row);
+      const amount_paise = qr ? qr.quantity * qr.unit_rate_paise : bkParsePaise(row.querySelector('[name="line_amount"]').value);
       const tax_rate_bps = Number(row.querySelector('[name="line_gst"]')?.value || 0);
       taxable += amount_paise;
       gstTotal += Math.floor((amount_paise * tax_rate_bps + 5000) / 10000);
@@ -1776,6 +1811,7 @@ document.addEventListener('submit', async e => {
         description: row.querySelector('[name="line_desc"]').value.trim(),
         amount_paise,
         tax_rate_bps,
+        ...(qr || {}),
       };
     });
     const tds_paise = bkParsePaise(form.tds_amount?.value);

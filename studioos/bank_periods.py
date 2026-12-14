@@ -107,7 +107,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         return {'bank_id': bank.id, 'user_ids': sorted(ids), 'why': str(d.get('why') or '').strip()[:300]}
     if typ == 'finance_bank_period_reconcile':
         start, end = _iso(d.get('date_from'), 'Start'), _iso(d.get('date_to'), 'End')
-        if end < start or end > date.today():
+        from .chart_of_accounts import local_today
+        if end < start or end > local_today():
             raise ValueError('The period must end on or after it starts, and not in the future.')
         closing = d.get('statement_closing_paise')
         if type(closing) is not int:
@@ -207,7 +208,8 @@ def apply(db: Session, item, actor) -> dict:
     from .accounting_kernel import _post_lines
     bank = db.get(RegisteredBank, c['bank_id'])
     undep = undeposited_account(db, bank.entity_id)
-    day = date.today().isoformat()
+    from .chart_of_accounts import local_today
+    day = local_today().isoformat()
     journal = _post_lines(db, entity_id=bank.entity_id, event_kind='BANK_DEPOSIT', event_key=f'bank-deposit:{item.id}', source_id=item.id,
                           lines=[(bank.gl_account_id, 'debit', c['total_paise'], None), (undep.id, 'credit', c['total_paise'], None)],
                           ticket_id=item.ticket_id, policy_version=1, entry_date=day)

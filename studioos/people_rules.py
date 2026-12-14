@@ -162,7 +162,10 @@ def productive_figures(db, user, year=None):
     leave_days = sum(t['yearly_days'] for t in policy) if policy else 0
     daily = daily_minutes_of(db, job)
     minutes = core.productive_month_minutes(working_days=cal['working_days'], leave_days=leave_days, daily_minutes=daily)
-    return {'year': year, 'monthly_hours': setting(db, 'work_monthly_hours'), 'hourly_cost_paise': salary['hourly_cost_paise'],
+    # The hours shown are the ones the hourly cost was worked out from (kept on the salary row when it was set), so
+    # the screen never shows 208 beside a cost divided by another figure after the firm setting changed.
+    return {'year': year, 'monthly_hours': salary['monthly_hours'] or setting(db, 'work_monthly_hours'),
+            'hourly_cost_paise': salary['hourly_cost_paise'],
             'working_days': cal['working_days'], 'paid_leave_days': leave_days, 'leave_policy_set': policy is not None,
             'state_set': job['work_state'] is not None, 'daily_minutes': daily,
             'productive_hours_a_month': round(minutes / 60, 1),

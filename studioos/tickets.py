@@ -1040,7 +1040,7 @@ def apply_item(db:Session,item,actor):
             priority=clean['priority'] or details.get('priority') or 'Medium',
             description=details.get('description') if 'description' in details else (str(d['description']).strip() if d.get('description') else None),
             status=status_val,
-            progress=d.get('progress') or (100 if status_val in CLOSED_TASK_STATUSES else 0),
+            progress=100 if status_val == 'done' else (d.get('progress') or (100 if status_val in CLOSED_TASK_STATUSES else 0)),
             task_type=clean['task_type'],
             visibility=clean['visibility'],
             created_by_id=ticket.submitter_id if ticket else None,
@@ -1091,6 +1091,8 @@ def apply_item(db:Session,item,actor):
         obj.updated_at = now()
         if obj.status in CLOSED_TASK_STATUSES and obj.completed_at is None:
             obj.completed_at = now()
+        if obj.status == 'done':
+            obj.progress = 100   # one truth: a done task is 100% on every screen, whichever screen marked it done
         add_mins = d.get('add_time_minutes')
         if isinstance(add_mins, int) and not isinstance(add_mins, bool) and add_mins > 0:
             from .time_models import TimeEntry

@@ -84,7 +84,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         raise ValueError('Choose a company.')
     if typ == 'finance_asset_depreciate':
         month = _ym(d.get('year_month'))
-        if month > date.today().replace(day=1):
+        from .chart_of_accounts import local_today
+        if month > local_today().replace(day=1):
             raise ValueError('Depreciation cannot be posted for a future month.')
         due = []
         for a in db.scalars(select(FinanceFixedAsset).where(FinanceFixedAsset.entity_id == ent).order_by(FinanceFixedAsset.id)):

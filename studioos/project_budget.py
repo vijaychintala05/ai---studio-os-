@@ -170,6 +170,8 @@ def set_approved_budget(db: Session, project: Project, amount: int | None, actor
     from .money_format import inr
 
     before = effective_budget_paise(project) if before is ... else before
+    if amount != before:
+        project.budget_source_invoice_id = None   # a budget typed by hand no longer comes from an invoice
     project.approved_budget_paise = amount
     project.budget_paise = amount or 0
     project.budget_status = status or ('not_decided' if amount is None else ('revised' if before is not None else 'approved'))
@@ -356,7 +358,8 @@ def apply_budget_from_invoice(db: Session, item, actor: str) -> dict:
     proj.budget_status = 'revised' if prev is not None else 'approved'
     proj.budget_source_invoice_id = inv.id
     if proj.contract_value_paise is None or proj.contract_status != 'finalised':
-        proj.contract_value_paise = int(inv.total_paise or clean['pretax_paise'])
+        # Contract value is before GST, the same basis as every cost and the Books profit; GST is owed to the government.
+        proj.contract_value_paise = clean['pretax_paise']
         proj.contract_status = 'finalised'
     db.flush()
     sync_work_budget(db, proj, actor)

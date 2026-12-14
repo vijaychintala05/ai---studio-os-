@@ -2892,7 +2892,8 @@ def supplier_bill_copy_template(bill_id: int, user: User = Depends(permit(*FINAN
             'supply_type': bill.supply_type or 'intra', 'tds_section': bill.tds_section or '', 'tds_paise': bill.tds_paise or 0,
             'payment_terms_days': bill.payment_terms_days,
             'lines': [{'account_id': ln.account_id, 'project_id': ln.project_id, 'description': ln.description or '',
-                       'amount_paise': ln.amount_paise, 'tax_rate_bps': ln.tax_rate_bps or 0} for ln in lines]}
+                       'amount_paise': ln.amount_paise, 'tax_rate_bps': ln.tax_rate_bps or 0,
+                       'quantity': ln.quantity, 'unit_rate_paise': ln.unit_rate_paise} for ln in lines]}
 
 
 @router.get('/bills/{bill_id}/payment-history')

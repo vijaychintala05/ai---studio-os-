@@ -447,14 +447,31 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         inv_total += inv.total_paise
         inv_owed += invoice_outstanding(db, inv.id)
 
-    # Direct bills touching this project
+    # Supplier bills for this project, both kinds the Books bills list shows. A direct bill split across projects counts
+    # here only for this project's share of its lines, so two projects never each claim the whole bill.
     bill_ids = list(db.scalars(select(FinanceDirectBillLine.bill_id).where(FinanceDirectBillLine.project_id == proj.id).distinct()).all())
     bill_total = bill_owed = 0
     for bid in bill_ids:
         b = db.get(FinanceDirectBill, bid)
         if b and b.journal_id and b.journal_id not in rev_ids:
+            lines = db.execute(select(FinanceDirectBillLine.project_id, FinanceDirectBillLine.amount_paise)
+                               .where(FinanceDirectBillLine.bill_id == b.id)).all()
+            whole = sum(int(a or 0) for _p, a in lines)
+            mine = sum(int(a or 0) for p, a in lines if p == proj.id)
+            owed = direct_bill_outstanding(db, b.id)
+            if whole and mine != whole:
+                bill_total += b.amount_paise * mine // whole
+                bill_owed += owed * mine // whole
+            else:
+                bill_total += b.amount_paise
+                bill_owed += owed
+    from .accounting_kernel import outstanding as po_bill_outstanding
+    from .db import FinanceSupplierBill
+    for b in db.scalars(select(FinanceSupplierBill).join(FinancePurchaseOrder, FinancePurchaseOrder.id == FinanceSupplierBill.po_id)
+                        .where(FinancePurchaseOrder.project_id == proj.id, FinanceSupplierBill.journal_id.is_not(None))):
+        if b.journal_id not in rev_ids:   # an older bill against a whole purchase order
             bill_total += b.amount_paise
-            bill_owed += direct_bill_outstanding(db, b.id)
+            bill_owed += po_bill_outstanding(db, b.id) or 0
 
     from .operating_totals import amounts, portfolio_totals
     from .project_budget import budget_position, effective_budget_paise

@@ -51,7 +51,8 @@ def calendar_ics(token: str, db: Session = Depends(get_db)):
     if user is None:
         return PlainTextResponse('Not found', status_code=404, headers={'Cache-Control': 'no-store'})
     # the link back uses only the checked STUDIOOS_APP_URL, never this request's own address
-    text = calendar_feed.feed_text(db, user, now().astimezone(IST).date(), base_url=email_notices.app_url())
+    from .time_rules import studio_zone
+    text = calendar_feed.feed_text(db, user, now().astimezone(studio_zone()).date(), base_url=email_notices.app_url())
     db.commit()   # remembers when the link was last read
     return Response(content=text, media_type='text/calendar; charset=utf-8',
                     headers={'Cache-Control': 'no-store', 'Content-Disposition': 'inline; filename="studioos-tasks.ics"'})

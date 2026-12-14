@@ -72,6 +72,16 @@ def month_checklist(db: Session, entity_id: int, year_month: str, today: str) ->
         if owed > 0:
             late_bills += 1
             bills_total += owed
+    # Older bills against a whole purchase order are on the Books bills list too (books_routes), so they count here.
+    from .accounting_kernel import outstanding as po_bill_outstanding
+    from .db import FinanceSupplierBill
+    for bill in db.scalars(select(FinanceSupplierBill).where(FinanceSupplierBill.entity_id == entity_id,
+                                                             FinanceSupplierBill.due_date < today,
+                                                             FinanceSupplierBill.journal_id.is_not(None))):
+        owed = po_bill_outstanding(db, bill.id) or 0
+        if owed > 0:
+            late_bills += 1
+            bills_total += owed
     items.append({'key': 'overdue_bills', 'label': 'Supplier bills past their due date', 'status': 'attention' if late_bills else 'ok',
                   'detail': f'{late_bills} overdue, {_rs(bills_total)} to pay.' if late_bills else 'None overdue.', 'view': 'books'})
 
