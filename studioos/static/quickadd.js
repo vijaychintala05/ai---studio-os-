@@ -96,12 +96,12 @@ async function qaBuildBodyHtml(kind, select) {
     const services = opts.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey'];
     const compOpts = companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
     return `<div class="g-form">` +
-      `<label class="g-field"><span>${esc(fieldLabel('project', 'name'))} *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sharma Residence"></label>` +
+      fieldRow('project', 'name', {id: 'qa-p-name', maxlength: 200, placeholder: 'e.g. Sharma Residence'}) +
       (compOpts ? `<label class="g-field"><span>Company</span><select name="company_id" class="form-input">${compOpts}</select></label>` : '') +
-      `<label class="g-field"><span>${esc(fieldLabel('project', 'project_type'))}</span><select name="project_type" class="form-input">${ptypes.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></label>` +
+      fieldRow('project', 'project_type', {id: 'qa-p-type', kind: 'select', options: ptypes, blank: false}) +
       `<label class="g-field"><span>Service type</span><select name="service_type" class="form-input">${services.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label>` +
       `<label class="g-field"><span>Stage</span><select name="stage" class="form-input">${stages.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label>` +
-      `<label class="g-field"><span>${esc(fieldLabel('project', 'location'))}</span><input name="location" class="form-input" maxlength="200" placeholder="City / address"></label>` +
+      fieldRow('project', 'location', {id: 'qa-p-location', maxlength: 200, placeholder: 'City / address'}) +
       `</div>`;
   }
   return `<div class="field"><label for="qa-name">Name *</label><input class="form-input" id="qa-name" name="name" required maxlength="180"></div>`;

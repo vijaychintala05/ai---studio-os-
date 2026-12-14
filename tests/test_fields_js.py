@@ -69,7 +69,7 @@ def test_the_page_loads_fields_js_and_the_screens_use_it():
     index = (STATIC / 'index.html').read_text(encoding='utf-8')
     assert index.index('/static/forms.js') < index.index('/static/fields.js') < index.index('/static/taskpanel.js')
     for name, expected in (('app.js', "fieldRow('task','title'"), ('projectpanel.js', "fieldRow('project', 'start_date'"),
-                           ('taskpanel.js', "fieldRow('task', 'due_date'"), ('quickadd.js', "fieldLabel('project', 'name')")):
+                           ('taskpanel.js', "fieldRow('task', 'due_date'"), ('quickadd.js', "fieldRow('project', 'name'")):
         assert expected in (STATIC / name).read_text(encoding='utf-8'), name
 
 

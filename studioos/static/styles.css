@@ -450,8 +450,9 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .g-picker{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
 .g-picker select{max-width:100%}
 .g-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px 16px}
-.g-field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.g-field>span{font-size:13px;color:var(--muted)}
+/* .g-field is the older wrapped-label form of .field: same spacing and label look, so both read alike. New forms use fieldRow() (fields.js). */
+.g-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.g-field>span{font-size:13px;font-weight:750;color:var(--muted)}
 .g-qty{display:flex;gap:6px}
 .g-actions{grid-column:1/-1}
 .g-pack p{margin:6px 0}

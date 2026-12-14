@@ -1,6 +1,6 @@
 # StudioOS consolidation audit and refactoring plan
 
-Status: **phase 0 (baseline tests) done; no production code changed.** Counts below come from `grep` over the checked-in code; no tests were run for this audit.
+Status: **phases 0-7 done on branch `claude/adoring-fermi-kh935m` (one commit per phase). Not merged; needs Vijay's yes (see section 8).** Counts in sections 2-3 are from the original audit.
 Rules that shape the plan (AGENTS.md): one task per branch, every PR green on SQLite and PostgreSQL, no weakened tests, no inline scripts or styles, approval tickets stay the only write path, and PRs touching `db.py`, `access.py`, `chain.py`, `data_workspace.py`, `AGENTS.md`, `CLAUDE.md` or `.github/` wait for Vijay's yes.
 
 ## 1. What is already good (keep and extend)
@@ -89,3 +89,15 @@ Each PR states what was and was not tested, as AGENTS.md requires. Phases 1, 2, 
 - No test, benchmark or browser run was done; line counts and file lists are from `grep` and may overstate or miss some uses.
 - I did not read every one of the 98 static files or the books/sales/money-entry forms in depth; phase 6 will need a second pass there.
 - Whether other callers depend on the exact error messages of the lenient date helpers is unknown until the phase-0 tests are written.
+
+
+## 8. Outcome and what was not done (written after phase 7)
+Done: shared validators (dates, phone, email), one amount reader, shared page helpers (`format.js`: money text, role checks, date add), the field registry (`form_field_defs.py`) served at sign-in, registry-driven rows (`fields.js`) for project, task and person forms (create, edit, view, chat missing-field editor, ticket item editor), one people list for every assignee picker, and one look for `.field` and `.g-field`. Ratchet tests in `tests/test_consolidation_guards.py` stop the old copies from coming back.
+
+Not done or not verified:
+- **The full test suite and the PostgreSQL job were not run.** Each phase ran the test files that touch it (about 1,000 to 2,100 tests each time), plus the node checks and a browser look at the changed forms (desktop and phone widths).
+- `tests/project_accounting.test.cjs`: 3 tests fail the same way on the untouched code; not changed.
+- The books, sales and money-entry forms keep their own `.g-field` markup and hand-typed `*`; they are not project, task or person fields. The `.g-field` count per file can only go down (guard test). Moving them onto `fieldRow` is a separate task.
+- Static `roles:` registrations in some page scripts and two role literals in `home.js` remain.
+- `data_workspace.py` (a guarded file) labels were left untouched.
+- Merge needs approval: sign-in, login and passkey responses now include a `roles` key, and many test helpers changed.

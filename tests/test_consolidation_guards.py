@@ -168,3 +168,36 @@ def test_sign_in_and_studio_facts_serve_the_shared_lists(admin):
     from studioos.form_fields import PROJECT_TYPES
 
     assert facts['project_types'] == list(PROJECT_TYPES) and len(facts['project_types']) == 7
+
+
+# ---------------------------------------------------------------- phase 7: one field look
+
+def test_the_older_g_field_wrapper_looks_like_the_shared_field_row():
+    css = (STATIC / 'styles.css').read_text(encoding='utf-8')
+    assert '.g-field{display:flex;flex-direction:column;gap:7px' in css      # same spacing as .field
+    assert '.g-field>span{font-size:13px;font-weight:750' in css             # same label weight as .field label
+
+
+def test_registry_fields_are_not_drawn_by_hand_with_g_field():
+    """A project, task or person field in the quick-add form is a fieldRow, so its label and required star come from the registry."""
+    quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
+    for key in ('name', 'project_type', 'location'):
+        assert f"fieldRow('project', '{key}'" in quick, key
+    assert "fieldLabel('project', 'name'))} *" not in quick       # no hand-typed star
+
+
+ALLOWED_G_FIELD = {'app.js': 7, 'attachments.js': 1, 'bankfeed.js': 11, 'books.js': 71, 'books_more.js': 60, 'chart.js': 9, 'chart_tools.js': 11, 'chat.js': 1, 'custom_views_dashboards.js': 4, 'docpreview.js': 9, 'gapkit.js': 2, 'graph.js': 4, 'moretools.js': 1, 'pdflook.js': 4, 'people.js': 2, 'period.js': 1, 'projectpage.js': 6, 'quickadd.js': 3, 'reports.js': 28, 'sales.js': 2, 'sense_ux.js': 16, 'taxrules.js': 1, 'tryout.js': 1, 'universal.js': 1, 'workflow_builder.js': 2}
+
+
+def test_g_field_does_not_spread():
+    """The wrapped-label form is kept where it is; new screens use fieldRow. A file may only use it less, never more."""
+    counts = {p.name: p.read_text(encoding='utf-8').count('g-field') for p in STATIC.glob('*.js')}
+    counts = {k: v for k, v in counts.items() if v}
+    allowed = ALLOWED_G_FIELD
+    over = {k: v for k, v in counts.items() if v > allowed.get(k, 0)}
+    assert over == {}, over
+
+
+def test_quick_add_project_type_still_starts_on_a_real_type():
+    quick = (STATIC / 'quickadd.js').read_text(encoding='utf-8')
+    assert "options: ptypes, blank: false" in quick     # no empty first choice: the first server type is the default
