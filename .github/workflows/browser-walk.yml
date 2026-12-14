@@ -13,6 +13,8 @@ jobs:
     permissions:
       contents: write
     timeout-minutes: 90
+    env:
+      WALK_MODE: records
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

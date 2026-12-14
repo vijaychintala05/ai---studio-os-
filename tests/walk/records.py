@@ -16,7 +16,7 @@ from playwright.sync_api import sync_playwright
 
 from explore import NEVER, OWNER_PASSWORD
 
-BUDGET_SECONDS = 15 * 60
+BUDGET_SECONDS = 30 * 60
 
 FIELDS_JS = r'''(scope) => {
   const roots = [...document.querySelectorAll(scope)];
@@ -276,7 +276,9 @@ def _first(rows, rid, key='id'):
 
 
 def _quick(rec, item):
-    """The + New menu in the top bar, then one of its items."""
+    """The + New menu in the top bar, then one of its items. Home shows the chat's own New button instead, so open
+    Money first."""
+    rec.view('books')
     rec.click('#senseQuickNewBtn')
     return rec.click(f'#senseQuickNewMenu [data-sense-new="{item}"]')
 
@@ -428,6 +430,7 @@ def type_specs():
              create=lambda r: (r.view('team'), r.click('#mainContent [data-action="user"]'), 'view team (switchView), click "Add person"')[2],
              create_scope='#entryDialog #modalFields', edit=_people_view_edit,
              edit_scope='form[data-gk-submit="job"], form[data-gk-submit="details"]', saved=_person_saved,
+             all_scope='form[data-gk-submit="job"]',
              change=('form[data-gk-submit="job"] [name="work_location"]', 'Fictional walk studio, Hall 2'),
              fills=[('form[data-gk-submit="job"] [name="effective_from"]', _today)],
              submit='form[data-gk-submit="job"] button[type=submit]', check_key='work_location'),
@@ -443,6 +446,123 @@ def type_specs():
              create_scope='form[data-gk-submit="ask"]', edit=None,
              no_edit='A leave request has no edit form: My requests offers only Cancel once approved.'),
     ]
+
+
+CHANGE_ALL_JS = r"""(scope) => {
+  const form = document.querySelector(scope); const out = [];
+  if (!form) return out;
+  for (const d of form.querySelectorAll('details')) d.open = true;
+  const skip = /gstin|^pan$|ifsc|password|username|^why$|reason|effective_from|csrf|masked|account_number|^code$|number$/i;
+  const vis = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const set = (el, v) => { const proto = el.tagName === 'SELECT' ? HTMLSelectElement : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, v);
+    el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); };
+  for (const el of form.querySelectorAll('input, select, textarea')) {
+    const name = el.name || el.getAttribute('data-tp-field') || el.id;
+    if (!name || el.disabled || el.readOnly || !vis(el) || ['hidden', 'submit', 'button', 'file', 'radio'].includes(el.type) || skip.test(name)) continue;
+    const old = el.type === 'checkbox' ? String(el.checked) : el.value;
+    let nv = null;
+    if (el.tagName === 'SELECT') {
+      if (el.multiple) continue;
+      const opt = [...el.options].find(o => o.value && o.value !== el.value && !o.disabled && !/^\s*\+|add new|new client|new project/i.test(o.text));
+      if (!opt) continue; nv = opt.value; set(el, nv);
+    } else if (el.type === 'checkbox') { el.click(); nv = String(el.checked); }
+    else if (el.type === 'date') {
+      const d = new Date(); d.setDate(d.getDate() - 2); nv = iso(d);
+      if (el.max && nv > el.max) nv = el.max; if (el.min && nv < el.min) nv = el.min;
+      if (nv === old) { d.setDate(d.getDate() - 1); nv = iso(d); if (el.min && nv < el.min) continue; }
+      set(el, nv);
+    } else if (el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal') {
+      if (/phone|mobile/i.test(name)) { nv = old === '9876543210' ? '9876543211' : '9876543210'; set(el, nv); }
+      else { let n = (parseFloat(String(old).replace(/[^0-9.]/g, '')) || 0) + 1; if (el.max !== '' && n > Number(el.max)) n = Number(el.max) - 1;
+        nv = String(n); if (nv === old) continue; set(el, nv); }
+    } else if (el.type === 'email') { nv = old === 'walk.check@example.com' ? 'walk.check2@example.com' : 'walk.check@example.com'; set(el, nv); }
+    else if (el.type === 'tel' || /phone|mobile/i.test(name)) { nv = old === '9876543210' ? '9876543211' : '9876543210'; set(el, nv); }
+    else if (el.type === 'text' || el.type === 'search' || el.tagName === 'TEXTAREA' || !el.type) {
+      if (el.pattern || el.getAttribute('list')) continue;
+      const ml = el.maxLength > 0 ? el.maxLength : 200;
+      nv = (old ? (old.length + 2 <= ml ? old + ' W' : old.slice(0, ml - 2) + ' W') : ('Walk ' + name.replace(/[^a-z]/gi, ' ')).slice(0, ml));
+      set(el, nv);
+    } else continue;
+    const lab = el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+    out.push({name, old, new: nv, label: ((lab || el.closest('label') || {}).textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80)});
+  }
+  return out;
+}"""
+
+VALUES_JS = r"""(scope) => { const form = document.querySelector(scope); const out = {};
+  if (!form) return out;
+  for (const el of form.querySelectorAll('input, select, textarea')) { const name = el.name || el.getAttribute('data-tp-field') || el.id;
+    if (!name || name in out) continue; out[name] = el.type === 'checkbox' ? String(el.checked) : el.value; }
+  return out; }"""
+
+
+def walk_all_fields(rec, spec, rid, cshot):
+    """Change every editable field of the Edit form at once, send, approve through the API, open Edit again, and say
+    which fields did not keep their new value."""
+    t = spec['type']
+    scope = spec['edit_scope_fn'](rid) if 'edit_scope_fn' in spec else spec.get('all_scope', spec['edit_scope'])
+    submit = spec['submit_fn'](rid) if 'submit_fn' in spec else spec['submit']
+    info = {'scope': scope}
+    rec.detail[-1]['all_fields'] = info
+    try:
+        rec.home()
+        spec['edit'](rec, rid)
+        rec.wait(scope, 20000)
+        rec.take_network(); rec.take_events()
+        changed = rec.page.evaluate(CHANGE_ALL_JS, scope)
+        rec.settle(0.3)
+        for selector, fill in spec.get('fills', []):
+            box = rec.page.locator(selector).first
+            box.fill(fill(rec) if callable(fill) else fill)
+            box.dispatch_event('change')
+        info['changed'] = changed
+        info['shot_before'] = rec.shot(f'{t} all fields changed')
+        rec.click(submit, allow=True)
+        rec.settle(1.5)
+        info['messages'] = rec.alerts()
+        info['shot_after'] = rec.shot(f'{t} all fields sent')
+    except Exception as error:
+        info['error'] = str(error)[:400]
+        rec.find(t, 'every-field edit: could not send', str(error)[:300], cshot)
+        return
+    writes, errors = rec.take_network()
+    info.update(writes=writes, http_errors=errors, events=rec.take_events())
+    for e in info['events']:
+        rec.find(t, 'every-field edit: JS error', e, cshot, info['shot_after'])
+    for w in writes:
+        if w.get('status', 200) >= 400:
+            rec.find(t, 'every-field edit refused', f"HTTP {w['status']} {w['path']}: {str(w.get('detail'))[:250]}", info['shot_before'], info['shot_after'])
+    if not writes:
+        rec.find(t, 'every-field edit sent nothing', f'messages {info.get("messages")}', info['shot_before'], info['shot_after'])
+        return
+    tickets = [w['ticket_id'] for w in writes if w.get('ticket_id') and not w.get('direct_saved') and w.get('state') != 'committed']
+    try:
+        for ticket in tickets:
+            info.setdefault('approved', []).append(rec.approve(ticket).get('status'))
+    except Exception as error:
+        info['approve_error'] = str(error)[:400]
+        rec.find(t, 'every-field edit: approval refused', str(error)[:300], info['shot_before'], info['shot_after'])
+        return
+    try:
+        new_id = spec['after_id'](rec, rid) if 'after_id' in spec else rid
+        rec.home()
+        spec['edit'](rec, new_id)
+        scope2 = spec['edit_scope_fn'](new_id) if 'edit_scope_fn' in spec else scope
+        rec.wait(scope2, 20000)
+        shown = rec.page.evaluate(VALUES_JS, scope2)
+        info['reopen_shot'] = rec.shot(f'{t} all fields reopened')
+        info['shown'] = shown
+        lost = [c for c in changed if c['name'] in shown and shown[c['name']] != c['new']]
+        info['lost'] = lost
+        for c in lost:
+            rec.find(t, 'every-field edit: change not kept',
+                     f"{c['label'] or c['name']} [{c['name']}]: was {c['old'][:60]!r}, set {c['new'][:60]!r}, Edit shows {shown[c['name']][:60]!r}",
+                     info['shot_before'], info['reopen_shot'])
+    except Exception as error:
+        info['reopen_error'] = str(error)[:400]
+        rec.find(t, 'every-field edit: could not re-check', str(error)[:300], cshot)
 
 
 def walk_type(rec, spec):
@@ -573,6 +693,7 @@ def walk_type(rec, spec):
         rec.find(t, 'could not approve or re-check the edit', str(error)[:300], cshot, eshot)
     for e in rec.take_events():
         rec.find(t, 'JS error after approval', e, cshot, eshot)
+    walk_all_fields(rec, spec, rid, cshot)
 
 
 def run(url, out):
@@ -598,7 +719,7 @@ def run(url, out):
         rec.settle()
         for spec in type_specs():
             if time.monotonic() - started > BUDGET_SECONDS:
-                rec.find(spec['type'], 'not walked', 'the records walk ran out of its 15 minutes')
+                rec.find(spec['type'], 'not walked', 'the records walk ran out of its 30 minutes')
                 continue
             try:
                 walk_type(rec, spec)
