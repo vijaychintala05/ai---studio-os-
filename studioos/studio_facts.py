@@ -14,11 +14,13 @@ router = APIRouter(prefix='/api/studio-facts', tags=['Studio facts'])
 
 def studio_facts() -> dict:
     from .books_details import DEFAULT_PAYMENT_TERMS_DAYS, DUE_SOON_DAYS
-    from .form_fields import PROJECT_TYPES
+    from .form_field_defs import REGISTRY
+    from .form_fields import PRIORITIES, PROJECT_TYPES
     from .work_rules_core import CLOSED_TASK_STATUSES, TASK_PRIORITIES
     from .project_budget import PROJECT_STAGES
     from .tax_engine import DEFAULT_GST_RATE_BPS, GST_RATES_BPS, TDS_SECTIONS
     from .time_rules import studio_today, studio_zone
+    lists = {'project_types': list(PROJECT_TYPES), 'priorities': list(PRIORITIES)}
     return {
         'time_zone': getattr(studio_zone(), 'key', 'Asia/Kolkata'),
         'today': studio_today().isoformat(),
@@ -31,6 +33,11 @@ def studio_facts() -> dict:
         'closed_task_statuses': list(CLOSED_TASK_STATUSES),
         'task_priorities': list(TASK_PRIORITIES),
         'project_types': list(PROJECT_TYPES),
+        # Every create-form field the screens draw, from the one registry: {form: {key: {label, kind, max, required, options}}}.
+        'form_fields': {form: {row['key']: {'label': row['label'], 'kind': row['kind'], 'max': row['max'],
+                                            'required': row['required'], 'options': lists.get(row['options'])}
+                               for row in rows}
+                        for form, rows in REGISTRY.items()},
     }
 
 

@@ -268,14 +268,8 @@ function tpRenderPanel() {
         <span class="tp-section-badge tp-badge-essential">1 · Essential details</span>
         <span class="muted">Quick 10–15s task setup</span>
       </div>
-      <div class="field">
-        <label for="f-title">Task title <span class="req-star">*</span></label>
-        <input class="form-input" id="f-title" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
-      </div>
-      <div class="field">
-        <label for="tpDesc">Description</label>
-        <textarea class="form-input" id="tpDesc" name="description" rows="2" maxlength="2000" placeholder="Optional brief or notes" data-tp-field="description">${esc(d.description)}</textarea>
-      </div>
+      ${fieldRow('task', 'title', {maxlength: 400, placeholder: d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings', value: d.title, attrs: 'data-tp-field="title"'})}
+      ${fieldRow('task', 'description', {id: 'tpDesc', rows: 2, placeholder: 'Optional brief or notes', value: d.description, attrs: 'data-tp-field="description"'})}
 
       <div class="tp-grid-2">
         <div class="field">
@@ -299,12 +293,7 @@ function tpRenderPanel() {
       ${tpRenderDynamicTypeFields(d)}
 
       <div class="tp-grid-2">
-        <div class="field">
-          <label for="tpAssignee">Assignee <span class="req-star">*</span></label>
-          <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
-          <datalist id="tpPeopleList">${ownerOptions.join('')}</datalist>
-          ${ownerConflicts.join('')}
-        </div>
+        ${fieldRow('task', 'assignee', {id: 'tpAssignee', kind: 'text', required: true, placeholder: 'Select or type assignee', value: d.assignee, attrs: 'list="tpPeopleList" data-tp-field="assignee"', after: `<datalist id="tpPeopleList">${ownerOptions.join('')}</datalist>${ownerConflicts.join('')}`})}
         <div class="field">
           <label for="tpCollabPick">Collaborators</label>
           <div class="tp-chips">${d.collaborators.map((c, i) => `<span class="tp-chip">${esc(c)}<button type="button" class="tp-chip-x" data-tp-action="rm-collab" data-i="${i}" aria-label="Remove collaborator">×</button></span>`).join('')}</div>
@@ -331,14 +320,8 @@ function tpRenderPanel() {
           </select>
           ${d.suggested_due_date ? `<div class="tp-hint">Suggested due: ${esc(dayText(d.suggested_due_date))} <button type="button" class="link-btn" data-tp-action="use-suggested-due">Apply</button></div>` : ''}
         </div>` : ''}
-        <div class="field">
-          <label for="tpStartDate">Start date</label>
-          <input class="form-input" id="tpStartDate" name="start_date" type="date" value="${esc(d.start_date)}" data-tp-field="start_date">
-        </div>
-        <div class="field">
-          <label for="tpDueDate">Due date</label>
-          <input class="form-input" id="tpDueDate" name="due_date" type="date" value="${esc(d.due_date)}" data-tp-field="due_date">
-        </div>
+        ${fieldRow('task', 'start_date', {id: 'tpStartDate', value: d.start_date, attrs: 'data-tp-field="start_date"'})}
+        ${fieldRow('task', 'due_date', {id: 'tpDueDate', value: d.due_date, attrs: 'data-tp-field="due_date"'})}
       </div>
 
       <div class="tp-grid-3">

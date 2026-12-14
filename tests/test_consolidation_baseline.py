@@ -109,3 +109,18 @@ def test_form_email_rule_is_pinned():
     for bad in ('asha', 'asha@', 'asha@example', 'a b@example.com'):
         with pytest.raises(ValueError):
             _detail('email', bad)
+
+
+# ---------------------------------------------------------------- phase 5: one phone rule on every path
+
+def test_ticket_phone_check_is_the_shared_rule():
+    from studioos import validators
+    from studioos.ticket_intelligence import clean_phone
+
+    for raw in ('+91 98765 43210', '98765-43210', '(98765) 43210', '919876543210', ' 9876543210 '):
+        assert clean_phone(raw) == validators.phone_digits(raw) == '9876543210'
+    for raw in ('12345', '5876543210', '+44 9876543210', '98765x43210'):
+        assert validators.phone_digits(raw) is None
+        with pytest.raises(ValueError):
+            clean_phone(raw)
+    assert clean_phone('') == '' and clean_phone(None) == ''

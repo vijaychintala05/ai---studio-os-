@@ -12,7 +12,7 @@ import datetime as dt
 import re
 
 _DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
-_PHONE_TEXT = re.compile(r'(?:\+?91[ -]?)?[6-9][\d -]{9,12}')   # shape only; the digits are counted below
+_PHONE_CHARS = re.compile(r'[^\d\s\-()+]')   # anything but digits, spaces, dashes, brackets and +
 _EMAIL = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
 
 DAY_FORMAT_HELP = 'YYYY-MM-DD'
@@ -62,18 +62,20 @@ def day_order(first: dt.date | None, last: dt.date | None, first_label: str, las
 
 
 def phone_digits(value) -> str | None:
-    """The 10-digit Indian mobile number inside the text, or None when it is not one."""
+    """The 10-digit Indian mobile number inside the text, or None when it is not one.
+
+    Spaces, dashes and brackets are ignored; a leading +91 (or 91 before ten digits) is dropped."""
     if not isinstance(value, str):
         return None
     text = value.strip()
-    if not _PHONE_TEXT.fullmatch(text):
+    if not text or _PHONE_CHARS.search(text):
         return None
-    digits = re.sub(r'\D', '', text)
-    if text.lstrip().startswith('+') or (len(digits) == 12 and digits.startswith('91')):
-        if not digits.startswith('91'):
-            return None
-        digits = digits[2:]
-    return digits if re.fullmatch(r'[6-9]\d{9}', digits) else None
+    compact = re.sub(r'[\s\-()]', '', text)
+    if compact.startswith('+91'):
+        compact = compact[3:]
+    elif compact.startswith('91') and len(compact) == 12:
+        compact = compact[2:]
+    return compact if re.fullmatch(r'[6-9]\d{9}', compact) else None
 
 
 def phone(value, label: str = 'Phone') -> str:

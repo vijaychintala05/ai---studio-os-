@@ -971,7 +971,7 @@ def apply_item(db:Session,item,actor):
         c_status = d.get('contract_status') or ('estimated' if c_val is not None else 'not_decided')
         obj=Project(name=d['name'].strip(),client=client.name if client else d.get('client',''),
           client_id=client.id if client else None,company_id=d.get('company_id'),
-          client_phone=d.get('client_phone',''),location=d.get('location',''),
+          client_phone=clean_phone(d.get('client_phone','')),location=d.get('location',''),   # stored as the 10 digits
           budget_paise=approved_amt or 0, approved_budget_paise=approved_amt, budget_status=b_status,
           contract_value_paise=c_val, contract_status=c_status,
           service_type=(d.get('service_type') or '').strip()[:60] or None,
@@ -988,7 +988,7 @@ def apply_item(db:Session,item,actor):
         before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
             if k in ('id','amount_paise'):continue
-            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else v)
+            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else clean_phone(v) if k=='client_phone' else v)
         if 'amount_paise' in d:
             # One budget: the approved figure, the legacy column and the Work project budget move together
             # (BOOKS_PROJECTS_GAPS B1, B3, G1).
