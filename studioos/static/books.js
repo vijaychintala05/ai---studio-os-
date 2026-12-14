@@ -8,7 +8,7 @@ const bkDay = typeof dayText === 'function' ? dayText : day => String(day ?? '')
 
 Object.assign(state, {bk: {home: null, party: null, partyId: null, activePanel: null, billOpts: null, billPrefillVendor: null, dueData: null, dueCompanyId: null, dueFilterVendor: null, journalOpts: null}});
 
-const bkRs = p => inr(Number(p || 0) / 100);
+const bkRs = paiseText;
 const BK_AGE = {not_due: 'Not due yet', current: '1 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
 
 // Where an unpaid bill stands against its due date, in words.
@@ -79,7 +79,7 @@ function bkCompanyProjects(projects, label = 'Projects') {
     '<thead><tr><th scope="col">Project</th><th scope="col" class="num">Budget</th><th scope="col" class="num">Cost to date</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function bkHomeView() {
-  if (!['admin', 'accounts'].includes(state.user?.role)) return head('Books', 'Books are for the owner and accounts.');
+  if (!roleIn('BOOKS_ROLES')) return head('Books', 'Books are for the owner and accounts.');
   if (!state.bk.home) {
     bkLoad('books');
     return head('Books', 'What is owed, what is in the bank.') + '<div class="loading">Loading…</div>';
@@ -223,12 +223,7 @@ function bkBillsDueHtml() {
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
-function bkAddDays(iso, days) {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
-  const d = new Date(iso + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + Math.max(0, Number(days) || 0));
-  return d.toISOString().slice(0, 10);
-}
+const bkAddDays = addDaysIso;
 
 function bkVendorFormHtml() {
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
@@ -1199,7 +1194,7 @@ function bkSupplierAccount(acc) {
 }
 
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
-function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
+function bkMayEditParty() { return roleIn('MONEY_READ_ROLES'); }
 
 function bkPartyEditForm(p) {
   const client = p.kind !== 'vendor';

@@ -41,13 +41,14 @@ const ctx = vm.createContext({
   },
 });
 ctx.listeners = listeners;
+require(FORMAT_LOADER)(ctx);
 vm.runInContext(fs.readFileSync(SCRIPT_PATH, 'utf8'), ctx);
 vm.runInContext(TEST_BODY, ctx);
 """
 
 
 def run(body):
-    program = (HARNESS.replace('SCRIPT_PATH', json.dumps(str(STATIC / 'bankfeed.js')))
+    program = (HARNESS.replace('FORMAT_LOADER', json.dumps(str(STATIC.parents[1] / 'tests' / 'format_loader.cjs'))).replace('SCRIPT_PATH', json.dumps(str(STATIC / 'bankfeed.js')))
                .replace('TEST_BODY', json.dumps(body)))
     out = subprocess.run(['node', '-'], input=program, capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert out.returncode == 0, out.stderr

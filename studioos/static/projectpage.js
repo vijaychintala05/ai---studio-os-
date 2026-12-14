@@ -13,7 +13,7 @@ function ppPoBilling(po) {
   return billed >= total ? 'Fully billed' : 'Partly billed';
 }
 const PP_TITLES = {tasks: 'Tasks', snags: 'Snags', site: 'Site', money: 'Money & Accounting', files: 'Files', people: 'People'};
-const ppRs = p => inr(Number(p || 0) / 100);
+const ppRs = paiseText;
 const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
 function ppSelect(id) {
@@ -33,7 +33,7 @@ async function ppLoad(id, opening = false) {
     state.pp.data = data;
     state.pp.accounting = null;
     const role = state.user?.role;
-    if (['admin', 'accounts', 'manager'].includes(role)) {
+    if (roleIn('MONEY_READ_ROLES', role)) {
       let accounting = null;
       try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
       if (!current()) return false;
@@ -68,8 +68,8 @@ function ppSeverity(value) {
 
 function ppSection(key, d) {
   if (key === 'tasks') {
-    const canDelete = ['admin', 'manager'].includes(state.user?.role);
-    const canAct = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const canDelete = roleIn('PROJECT_MANAGE_ROLES');
+    const canAct = roleIn('WORK_ROLES');
     const list = d.all_items || d.items || [];
     const summary = `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>`;
     if (typeof tpRenderTaskViews === 'function') {
@@ -80,7 +80,7 @@ function ppSection(key, d) {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Who</th><th>Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('☑', 'No tasks yet', 'Tasks added to this project appear here.'));
   }
   if (key === 'snags') {
-    const canPhoto = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const canPhoto = roleIn('WORK_ROLES');
     const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
       `<td>${esc(ppSeverity(x.severity))}</td><td>${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="muted">Overdue</span>' : esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
@@ -92,7 +92,7 @@ function ppSection(key, d) {
     return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(dayText(r.date))}</strong> ${esc(r.note)}</li>`).join('')}</ul>${more}` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
-    const canDerive = ['admin', 'manager'].includes(state.user?.role);
+    const canDerive = roleIn('PROJECT_MANAGE_ROLES');
     const undecided = Boolean(d.budget_undecided);
     const contractLabel = d.contract_value_paise != null ? ppRs(d.contract_value_paise) : 'Not decided';
     const budgetLabel = !undecided ? ppRs(d.approved_budget_paise ?? d.budget_paise) : 'Not decided';
@@ -161,7 +161,7 @@ function ppContacts(data) {
   const options = data.contact_options;
   const edit = state.pp.contactEdit;
   const contacts = data.contacts || [];
-  const mayOpen = ['admin', 'manager', 'architect'].includes(state.pp.data?.as_role || state.user?.role);
+  const mayOpen = roleIn('PORTAL_STAFF_ROLES', state.pp.data?.as_role || state.user?.role);
   const rows = contacts.map(contact => {
     const name = mayOpen
       ? `<button type="button" class="cx-link" data-bk="party" data-id="${Number(contact.party_id)}">${esc(contact.name)}</button>`
@@ -187,7 +187,7 @@ function ppContacts(data) {
 
 // What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.
 function ppAttention(d) {
-  const today = d.today, rows = [], canManage = ['admin', 'manager'].includes(state.user?.role);
+  const today = d.today, rows = [], canManage = roleIn('PROJECT_MANAGE_ROLES');
   const row = (title, meta, action, late) => `<li><div class="pp-attn-main"><strong>${esc(title)}</strong><span${late ? ' class="pl-late"' : ''}>${esc(meta)}</span></div>${action}</li>`;
   const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
   (d.data?.tasks?.items || []).filter(t => t.overdue || (plDays(t.due, today) ?? 99) <= 7).forEach(t =>
@@ -265,11 +265,11 @@ function ppView() {
     bodyPanel = chat;
   }
 
-  const client = p.client_name ? (p.client_id && ['admin', 'accounts', 'manager', 'architect'].includes(d.as_role || state.user?.role)
+  const client = p.client_name ? (p.client_id && roleIn('CONTACT_ROLES', d.as_role || state.user?.role)
     ? '<button type="button" class="cx-link" data-bk="party" data-id="'+Number(p.client_id)+'">'+esc(p.client_name)+'</button>'
     : esc(p.client_name)) : '';
-  const canEdit = !d.as_role && ['admin', 'manager'].includes(state.user?.role) && state.projectFormOptions?.companies.length;
-  const canEditDetails = !d.as_role && ['admin', 'manager'].includes(state.user?.role);
+  const canEdit = !d.as_role && roleIn('PROJECT_MANAGE_ROLES') && state.projectFormOptions?.companies.length;
+  const canEditDetails = !d.as_role && roleIn('PROJECT_MANAGE_ROLES');
   const may = roles => !d.as_role && roles.includes(state.user?.role);
   const actions = (d.sections.includes('tasks') && may(['admin', 'manager', 'architect', 'site_engineer']) ? '<button type="button" class="btn btn-primary" data-pp="add-task">Add task</button>' : '') +
     (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +

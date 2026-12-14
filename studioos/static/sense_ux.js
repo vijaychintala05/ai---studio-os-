@@ -20,7 +20,7 @@ const SENSE_ACCOUNT_TYPES = [
 
 function senseQuickItemsForRole(role) {
   const groups = [];
-  if (['admin', 'accounts'].includes(role)) {
+  if (roleIn('BOOKS_ROLES', role)) {
     groups.push({
       label: 'Books & Purchases',
       items: [
@@ -36,7 +36,7 @@ function senseQuickItemsForRole(role) {
       ],
     });
   }
-  if (['admin', 'manager', 'accounts'].includes(role)) {
+  if (roleIn('MONEY_READ_ROLES', role)) {
     groups.push({
       label: 'Sales & Projects',
       items: [
@@ -45,7 +45,7 @@ function senseQuickItemsForRole(role) {
       ],
     });
   }
-  if (['admin', 'manager', 'site_engineer'].includes(role)) {
+  if (roleIn('SITE_EXPENSE_ROLES', role)) {
     groups.push({
       label: 'Studio & Site',
       items: [

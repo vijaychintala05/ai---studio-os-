@@ -104,3 +104,67 @@ def test_no_new_hand_rolled_amount_parsers():
                                   path.read_text(encoding='utf-8'), re.M)]
     assert sorted(names) == sorted(['def _parse_rupees_to_paise', 'def _paise', 'def _paise']), (
         'Read an amount with amount_text.paise_from_digits, not a new parser: ' + repr(names))
+
+
+# ---------------------------------------------------------------- phase 3: the browser reads shared lists
+
+STATIC = SOURCE / 'static'
+ROLE_NAME = r"'(?:admin|manager|accounts|architect|site_engineer|viewer)'"
+
+
+def js_counts(pattern):
+    found = {}
+    for path in sorted(STATIC.glob('*.js')):
+        n = len(re.findall(pattern, path.read_text(encoding='utf-8')))
+        if n:
+            found[path.name] = n
+    return found
+
+
+def test_no_new_role_list_checks_in_the_browser():
+    """A permission check in a page script is `roleIn('APPROVER_ROLES')`, a name from roles.py, not a retyped array."""
+    found = js_counts(r"\[(?:\s*%s\s*,?)+\]\.includes\(" % ROLE_NAME)
+    assert_ratchet(found, {'home.js': 2}, 'Use roleIn(NAME) with a list from studioos/roles.py')   # home.js: which people get the brief
+
+
+def test_every_role_list_the_browser_asks_for_exists_on_the_server():
+    from studioos.roles import role_lists
+
+    served = role_lists()
+    asked = {name for path in STATIC.glob('*.js')
+             for name in re.findall(r"roleIn\('([A-Z_]+)'", path.read_text(encoding='utf-8'))}
+    assert asked and asked <= set(served), f'unknown role lists asked for: {sorted(asked - set(served))}'
+
+
+def test_served_role_lists_are_the_roles_module_lists():
+    from studioos import roles
+
+    served = roles.role_lists()
+    assert served['APPROVER_ROLES'] == list(roles.APPROVER_ROLES)
+    assert served['WORK_ROLES'] == list(roles.WORK_ROLES)
+    assert 'INTENT_RULES' not in served and 'CARD_ACTION_ROLES' not in served
+
+
+def test_no_new_rupee_or_date_formatting_in_page_scripts():
+    """Rupees come from paiseText() and days from dayText(); Intl en-IN is called in format.js and the few date-time spots below."""
+    found = js_counts(r"toLocaleString\('en-IN'|toLocaleDateString\('en-IN'|Intl\.NumberFormat\('en-IN'")
+    allowed = {'app.js': 5, 'format.js': 1, 'home.js': 1, 'mywork.js': 2, 'portal.js': 2, 'portal_admin.js': 1,
+               'projectlist.js': 1, 'views.js': 1}
+    assert_ratchet(found, allowed, 'Use paiseText() / dayText() from format.js and app.js')
+
+
+def test_page_has_one_money_alias_per_screen_and_all_point_at_the_shared_formatter():
+    for name, text in (('books.js', 'const bkRs = paiseText'), ('chart.js', 'const coaMoney = paiseText'),
+                       ('sales.js', 'const salesMoney = paise => paiseText')):
+        assert text in (STATIC / name).read_text(encoding='utf-8')
+    index = (STATIC / 'index.html').read_text(encoding='utf-8')
+    assert index.index('/static/format.js') < index.index('/static/app.js')
+
+
+def test_sign_in_and_studio_facts_serve_the_shared_lists(admin):
+    me = admin.get('/api/auth/me').json()
+    assert me['roles']['APPROVER_ROLES'] == ['admin', 'manager']
+    facts = admin.get('/api/studio-facts').json()
+    from studioos.form_fields import PROJECT_TYPES
+
+    assert facts['project_types'] == list(PROJECT_TYPES) and len(facts['project_types']) == 7

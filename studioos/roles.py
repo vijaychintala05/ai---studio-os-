@@ -71,3 +71,13 @@ CARD_ACTION_ROLES = {
     'due_date': TASK_CREATE_ROLES,
     'reassign': TASK_CREATE_ROLES,
 }
+
+
+def role_lists() -> dict:
+    """Every named role list above, for the browser: {'APPROVER_ROLES': ['admin', 'manager'], ...}.
+
+    The page reads these at sign-in instead of retyping role arrays. They only decide which buttons and screens to show;
+    the server re-checks every request."""
+    known = set(ALL_ROLES)
+    return {name: list(value) for name, value in sorted(globals().items())
+            if name.isupper() and isinstance(value, tuple) and value and set(value) <= known}

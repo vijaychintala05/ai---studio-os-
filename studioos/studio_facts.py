@@ -14,6 +14,7 @@ router = APIRouter(prefix='/api/studio-facts', tags=['Studio facts'])
 
 def studio_facts() -> dict:
     from .books_details import DEFAULT_PAYMENT_TERMS_DAYS, DUE_SOON_DAYS
+    from .form_fields import PROJECT_TYPES
     from .work_rules_core import CLOSED_TASK_STATUSES, TASK_PRIORITIES
     from .project_budget import PROJECT_STAGES
     from .tax_engine import DEFAULT_GST_RATE_BPS, GST_RATES_BPS, TDS_SECTIONS
@@ -29,6 +30,7 @@ def studio_facts() -> dict:
         'default_payment_terms_days': DEFAULT_PAYMENT_TERMS_DAYS,
         'closed_task_statuses': list(CLOSED_TASK_STATUSES),
         'task_priorities': list(TASK_PRIORITIES),
+        'project_types': list(PROJECT_TYPES),
     }
 
 

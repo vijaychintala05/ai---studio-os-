@@ -6,7 +6,7 @@
 Object.assign(state, {gk: {data: {}, ui: {}}});
 
 const GK_SCREENS = {};
-const gkRs = p => inr(Number(p || 0) / 100);
+const gkRs = paiseText;
 const gkKey = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : 'gk-' + Date.now() + '-' + Math.random().toString(36).slice(2));
 
 /* Rupees typed by a person to whole paise, without floating point. Returns null when it is not an amount. */

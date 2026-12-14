@@ -302,8 +302,10 @@ const ctx = {
   empty: (i, t) => `<div class="empty">${t}</div>`,
   taskActions: (t) => `<button data-id="${t.id}">Act</button>`,
   localTodayIso: () => '2026-12-05',
+  taskPriorities: () => ['Low', 'Medium', 'High', 'Critical'],   // app.js serves the server's TASK_PRIORITIES
 };
 vm.createContext(ctx);
+require(require('path').join(process.argv[1], '..', '..', '..', 'tests', 'format_loader.cjs'))(ctx);
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
 const sample = [
   { id: 1, project_id: 1, project: 'Fictional Terrace Studio', is_personal: false, title: 'Draft terrace pergola', status: 'open', priority: 'High', start_date: '2026-12-03', due_date: '2026-12-08', tags: ['exterior'] },

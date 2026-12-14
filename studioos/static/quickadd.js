@@ -92,7 +92,7 @@ async function qaBuildBodyHtml(kind, select) {
       await api('/api/projects/progressive-options').catch(() => ({}));
     const companies = opts.companies || [];
     const stages = opts.stages || ['Enquiry', 'Proposal', 'Design and planning', 'Execution'];
-    const ptypes = opts.project_types || ['Residential', 'Commercial', 'Interior', 'Other'];
+    const ptypes = opts.project_types || studioProjectTypes();
     const services = opts.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey'];
     const compOpts = companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
     return `<div class="g-form">` +

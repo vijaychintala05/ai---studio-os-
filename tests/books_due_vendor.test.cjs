@@ -13,7 +13,7 @@ function setup() {
     render() {}, switchView() {}, esc: String, inr: String,
     approvalFiles: () => '', formRequestKey: () => 'fictional',
   };
-  vm.runInNewContext(source, ctx);
+  vm.createContext(ctx); require('./format_loader.cjs')(ctx); vm.runInContext(source, ctx);
   const name = 'Fictional Tiles';
   const bill = (id, supplier, amount) => ({
     bill_id: id, supplier_id: supplier, supplier_name: name, kind: 'direct',

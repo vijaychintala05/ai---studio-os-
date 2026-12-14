@@ -23,6 +23,7 @@ const ctx = vm.createContext({
   FormData: class { constructor(form) { return Object.entries(form.values); } },
   async api(url) { assert.equal(url, '/api/finance-ledger/entry-form/2'); return ctx.otherOptions; }
 });
+require(path.join(root, '..', '..', 'tests', 'format_loader.cjs'))(ctx);
 const app = load('app.js');
 vm.runInContext(app.slice(app.indexOf('function projectOwnerFields'), app.indexOf('function formMarkup')), ctx);
 for (const file of ['books.js', 'sales.js', 'money_form.js']) vm.runInContext(load(file), ctx);

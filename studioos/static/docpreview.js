@@ -9,7 +9,7 @@ const DP_KINDS = {
   invoice: {name: 'Invoice', root: '/api/sales/invoices'},
 };
 const dpBase = (kind, id) => DP_KINDS[kind].root + '/' + Number(id);
-const dpRs = paise => inr(Number(paise || 0) / 100);
+const dpRs = paiseText;
 
 /* Where each kind of history row has its own document: a bill payment has a voucher; a client receipt or credit note has a PDF. */
 function dpRowLink(kind, r) {

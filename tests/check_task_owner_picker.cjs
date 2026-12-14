@@ -8,9 +8,11 @@ const people = [
   {display_name: 'Mica Fern', username: 'mica', role: 'manager'},
 ];
 const ctx = vm.createContext({
+  taskPriorities: () => ['Low', 'Medium', 'High', 'Critical'],   // app.js serves the server's TASK_PRIORITIES
   people, assert, esc: String, $: () => null, document: {addEventListener() {}},
   state: {projects: [{id: 7, name: 'Fictional Atrium'}], user: {role: 'admin'}},
 });
+require('./format_loader.cjs')(ctx);
 vm.runInContext(fs.readFileSync(require.resolve('../studioos/static/taskpanel.js'), 'utf8'), ctx);
 vm.runInContext(`
   tpState.options = {people, project_context: {members: people}};

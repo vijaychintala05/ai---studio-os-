@@ -71,7 +71,7 @@ function ppRenderProjectPanel() {
   if (!d) return '';
   const stages = o.stages || (state.facts && state.facts.project_stages) || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
   const services = o.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey', 'Design only', 'PMC', 'Landscape', 'Renovation'];
-  const ptypes = o.project_types || ['Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other'];
+  const ptypes = o.project_types || studioProjectTypes();
   const clients = o.clients || [];
   const managers = o.managers || [];
   const companies = o.companies || [];

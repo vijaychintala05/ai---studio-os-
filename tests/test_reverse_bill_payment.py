@@ -74,6 +74,7 @@ const ctx = vm.createContext({
   document: {addEventListener() {}, querySelector() { return null; }},
   async api(url, options) { sent.push([url, JSON.parse(options.body)]); return {ticket_id: 9}; },
 });
+require(path.join(root, '..', '..', 'tests', 'format_loader.cjs'))(ctx);
 vm.runInContext(fs.readFileSync(path.join(root, 'books.js'), 'utf8'), ctx);
 vm.runInContext(String.raw`
 const direct = {id: 5, direct: true, reference: 'FICT-UTR-1'};

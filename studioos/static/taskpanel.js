@@ -19,7 +19,7 @@ const tpState = {
 function tpResetDraft(opts = {}) {
   const pre = opts.prefill || {};
   const me = state.user?.display_name || state.user?.username || '';
-  const canProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  const canProject = roleIn('TASK_CREATE_ROLES');
   const hasProjects = Array.isArray(state.projects) && state.projects.length > 0;
   const startPersonal = Boolean(opts.personal) || pre.task_type === 'personal' || !canProject || (!hasProjects && !opts.projectId && !pre.project_id);
   const defaultProject = startPersonal ? '' : String(opts.projectId || pre.project_id || (state.projects[0]?.id || ''));
@@ -349,7 +349,7 @@ function tpRenderPanel() {
         <div class="field">
           <label>Priority</label>
           <div class="tp-priority-group" role="group" aria-label="Priority">
-            ${['Low', 'Medium', 'High', 'Critical'].map(p => `<button type="button" class="tp-prio-btn${d.priority === p ? ' active' : ''}" data-tp-action="prio" data-prio="${p}">${p}</button>`).join('')}
+            ${taskPriorities().map(p => `<button type="button" class="tp-prio-btn${d.priority === p ? ' active' : ''}" data-tp-action="prio" data-prio="${p}">${p}</button>`).join('')}
           </div>
         </div>
         <div class="field">
@@ -640,9 +640,9 @@ async function openTaskDetailDrawer(taskId) {
     const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
       ? Number(lastSubmission.actor_id) === Number(state.user?.id)
       : lastSubmission.actor === (state.user?.display_name || state.user?.username));
-    const canDecideReview = t.status === 'in_review' && !submittedByMe && ['admin', 'manager', 'architect'].includes(state.user?.role);
-    const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
-    const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
+    const canDecideReview = t.status === 'in_review' && !submittedByMe && roleIn('TASK_CREATE_ROLES');
+    const canEdit = t.is_personal || roleIn('WORK_ROLES');
+    const canDeleteTask = roleIn('APPROVER_ROLES') || (t.is_personal && t.created_by_id === state.user?.id);
 
     const dateRange = (t.start_date && t.due_date) ? `${dayText(t.start_date)} → ${dayText(t.due_date)}` : (t.due_date || t.start_date ? dayText(t.due_date || t.start_date) : 'Not set');
     const createdFmt = time(t.created_at);                    // local time, not the stored UTC clock
@@ -1157,7 +1157,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
 }
 
 function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
-  const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  const canCreateProject = roleIn('TASK_CREATE_ROLES');
   const f = filter || tpViewPrefs.filters[context] || {q: '', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
   const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), Boolean(f.assignee && f.assignee !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
   const assigneeNames = [...new Set([
@@ -1215,7 +1215,7 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
           </select>
           <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
             <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
-            ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
+            ${[...taskPriorities()].reverse().map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
           </select>
           <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
             <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>

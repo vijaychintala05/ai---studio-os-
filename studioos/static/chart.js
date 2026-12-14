@@ -6,7 +6,7 @@
 
 Object.assign(state, {coa: null, coaEntity: null, coaLedger: null, coaLedgerFrom: '', coaLedgerTo: '', coaNature: 'all', coaShowAll: true, coaShowUnused: true, coaFormOpen: false, coaFilter: '', coaSearch: '', coaError: null, coaLoading: false});
 
-function coaMoney(p) { return inr(Number(p || 0) / 100); }
+const coaMoney = paiseText;
 
 async function coaLoad() {
   state.coaLoading = true;

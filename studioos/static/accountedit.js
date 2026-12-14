@@ -9,7 +9,7 @@ function aeRows(nodes, out = []) {
 
 function aePanel() {
   const c = state.coa;
-  if (!c?.entity || !['admin', 'manager', 'accounts'].includes(state.user?.role)) return '';
+  if (!c?.entity || !roleIn('MONEY_READ_ROLES')) return '';
   const list = aeRows(c.chart?.tree || c.chart?.accounts || []).filter(a => a.id);
   if (!list.length) return '';
   return gkPanel('Change an account', 'The change waits for approval; past entries are not rewritten.',

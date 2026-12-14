@@ -24,7 +24,7 @@ const ctx = vm.createContext({
   assert, calls, replies, console, JSON, Promise, Number, String, Object, Array, Math, Date, Set, Map, RegExp,
   encodeURIComponent, setTimeout,
   localTodayIso: () => '2026-06-15', localMonthIso: () => '2026-06', dayText: s => String(s ?? ''),
-  state: {user: {id: 1, role: 'admin'}, view: ''},
+  state: {user: {id: 1, role: 'admin'}, view: '', roles: ROLE_LISTS},
   esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
   inr: n => 'Rs ' + n, pill: (label, tone) => `<span class="tag ${tone || ''}">${label}</span>`,
   head: (title, sub) => `<h1>${title}</h1><p>${sub || ''}</p>`,
@@ -62,8 +62,9 @@ async function settle(view) {
 
 
 def run(scripts, body):
-    files = [str(STATIC / 'gapkit.js'), *[str(STATIC / s) for s in scripts]]
-    program = (_HARNESS.replace('SCRIPT_FILES', json.dumps(files))
+    files = [str(STATIC / 'format.js'), str(STATIC / 'gapkit.js'), *[str(STATIC / s) for s in scripts]]   # format.js loads before app.js on the page
+    from studioos.roles import role_lists
+    program = (_HARNESS.replace('SCRIPT_FILES', json.dumps(files)).replace('ROLE_LISTS', json.dumps(role_lists()))
                .replace('TEST_BODY', json.dumps(SETTLE + body)))
     out = subprocess.run(['node', '-'], input=program, capture_output=True, text=True, encoding='utf-8', timeout=30)
     assert out.returncode == 0, out.stderr

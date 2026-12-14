@@ -5,6 +5,7 @@ Before this, a reversed invoice showed "Still owed ₹0.00" with no mark, so it 
 payments, PDF or details for an invoice. The server already sends each invoice's reversed flag and the payments."""
 from __future__ import annotations
 
+from tests.format_js import FORMAT_JS
 import json
 import shutil
 import subprocess
@@ -25,7 +26,7 @@ const head = () => '';
 const empty = () => '';
 const pill = (text, tone) => `[${text}|${tone}]`;
 const inr = value => `Rs ${value}`;
-""" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
 state.bk.partyId = 9;
 state.bk.party = {party: {id: 9, name: 'Fictional Client', kind: 'client'}, amounts: true, projects: [],
   client_statement: {receivable_paise: 50000, unallocated_advance_paise: 0, advances: [],

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from tests.format_js import FORMAT_JS
+
 from studioos.db import FinancePurchaseOrder, Party, Project, SessionLocal, TicketRecordLink
 
 from .conftest import write
@@ -313,7 +315,7 @@ def test_books_pickers_list_projects_waiting_for_a_company():
               "const esc = v => String(v ?? ''); let render = () => {}; let switchView = () => {};"
               # The shared GST and TDS option lists live in app.js, which this test does not load.
               "const gstRateOptions = () => ''; const tdsSectionOptions = () => '';\n"
-              + books.read_text(encoding='utf-8') +
+              + FORMAT_JS + books.read_text(encoding='utf-8') +
               "\nprocess.stdout.write(JSON.stringify(bkBillLineRow({accounts: [], projects: ["
               "{id: 1, name: 'Fictional With Company', company_id: 7}, {id: 2, name: 'Fictional No Company', company_id: null}]}, 7)));")
     # Run from a file: books.js is now larger than one command-line argument may be (128 KB on Linux).

@@ -5,6 +5,8 @@ A bill or invoice that is not due yet, or is due today, sits in its own "not due
 and the receivables ageing report all bucket the same way, and the Books home also shows what clients owe."""
 from __future__ import annotations
 
+from tests.format_js import FORMAT_JS
+
 from datetime import timedelta
 
 from studioos.chart_of_accounts import local_today
@@ -122,7 +124,7 @@ const head = title => `<h1>${title}</h1>`;
 const empty = () => '';
 const inr = value => `Rs ${value}`;
 const pill = text => `<span>${text}</span>`;
-""" + books.read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + books.read_text(encoding='utf-8') + """
 const ageing = {not_due: 500, current: 300, days_31_60: 0, days_61_90: 0, over_90: 0};
 state.bk.home = {companies: [{name: 'Fictional Company', open_bills: 2, posted_expense_paise: 0, payable_paise: 800,
   receivable_paise: 2360, open_invoices: 2, ageing, banks: [], closed_months: [], unmatched_payments: {count: 0, paise: 0},
@@ -163,7 +165,7 @@ const localMonthIso = () => '2026-06';
 const esc = value => String(value);
 const bkRs = paise => (Number(paise || 0) / 100).toFixed(2);
 const pill = value => value;
-""" + reports.read_text(encoding='utf-8') + f"""
+""" + FORMAT_JS + "\n" + reports.read_text(encoding='utf-8') + f"""
 const out = [];
 state.rp.tab = 'ar'; state.rp.data = {json.dumps(ar)}; out.push(rpBodyHtml());
 state.rp.tab = 'ap'; state.rp.data = {json.dumps(ap)}; out.push(rpBodyHtml());
