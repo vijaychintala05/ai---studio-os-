@@ -1,6 +1,6 @@
 # Part B release report (steps 14 to 25)
 
-Branch `claude/bank-formats-179715999213022`. Schema v94 to v99, all additive. Nothing has been tagged or deployed.
+Branch `claude/bank-formats-179715999213022`. Schema v94 to v100, all additive. Nothing has been tagged or deployed.
 
 ## Built and tested (SQLite test suite, 6 shards)
 - Bank matching v2, set-aside and put-back lines, undo an import, categorise a line, rules v2, approve all suggested.
@@ -19,12 +19,12 @@ Branch `claude/bank-formats-179715999213022`. Schema v94 to v99, all additive. N
 - Yearly budgets: set a whole April-to-March year for one account in one ticket, or copy a year to the next with a rise (integer basis points, rounded half up). A multi-month Budget vs actual report. Comparing up to 6 projects side by side on profit and loss and cash flow (comparing by tag was already there: profit and loss by tag has a column for each option).
 - Ageing (payables and receivables), GSTR-1, GSTR-3B and the TDS register now run through the one report runner, so they get presets and PDF; the old routes give the same figures plus the runner's `report` and `drill` keys.
 
+- Round 3 (schema v100): reverse charge on supplier bills (kind chosen on the bill; the app posts equal Input and Output GST so the supplier is owed nothing more), GST treatment read from the supplier's tax profile by bill date (composition suppliers cannot charge GST; unregistered and overseas suppliers point to reverse charge), a bank's CSV column mapping saved on the server and offered for the next file, filters by account and by contact in the runner, choosing and ordering report columns (screen, PDF and saved reports), budgets for one project, and `register_kind` so a new data source joins the runner with one call.
+
 ## Not built
-- Budgets by project or by quarter; the old single-month Budget vs actual route is unchanged (the new multi-month report is on the runner).
-- Column show/hide and ordering; a filter by account or contact in the runner.
-- Reverse-charge fields on bills and taking GST treatment from the supplier profile (RCM calculation already existed).
-- A saved per-bank import column mapping; the `report_engine` skeleton for new data sources.
 - Mileage, by the owner's decision.
+- Budgets by quarter or with a project split inside one account row; removing a project budget (set it again instead).
+- Filtering the statement reports (profit and loss, balance sheet and similar) by account or contact: they refuse the filter with a plain message.
 
 ## Not verified
 - PostgreSQL and CI on this branch; a real browser or phone (screens are checked in node with stand-ins); the live-model chat; the 37-case benchmark.

@@ -17,7 +17,7 @@ from .db import (AccountingEntity, FinanceAccountBudget, FinanceRecurringEntry,
 RECURRING_BUDGET_TYPES = frozenset({'finance_recurring_entry', 'finance_account_budget'})
 RECURRING_BUDGET_FIELDS = {
     'finance_recurring_entry': {'entity_id', 'entry_kind', 'title', 'cadence', 'next_run_date', 'payload_json'},
-    'finance_account_budget': {'entity_id', 'account_id', 'fiscal_year', 'year_month', 'budget_paise', 'note'},
+    'finance_account_budget': {'entity_id', 'account_id', 'fiscal_year', 'year_month', 'budget_paise', 'note', 'project_id'},
 }
 
 ENTRY_KIND_TO_ITEM = {
@@ -85,9 +85,12 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         budget = whole_number(d.get('budget_paise'), 'Budget amount (paise)')
         if budget <= 0:
             raise ValueError('Budget amount must be positive.')
+        project_id = None
+        if d.get('project_id') is not None:
+            project_id = project_for_company(db, d.get('project_id'), ent_id, actor).id
         return {
             'entity_id': ent_id, 'account_id': acc.id, 'fiscal_year': fy,
-            'year_month': ym, 'budget_paise': budget,
+            'year_month': ym, 'budget_paise': budget, 'project_id': project_id,
             'note': str(d.get('note') or '').strip()[:250],
         }
 
@@ -121,7 +124,8 @@ def apply(db: Session, item, actor) -> dict:
     raise ValueError(f'Unknown recurring/budget item type: {typ}')
 
 
-def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
+def budget_vs_actual(db: Session, entity_id: int, year_month: str, project_id: int | None = None) -> dict:
+    """With ``project_id``, the budgets set for that project against the spending on it; without, the company budgets against all spending."""
     from .financial_statements import _effective_date
     if not db.get(AccountingEntity, entity_id):
         raise ValueError('Company not found.')
@@ -129,13 +133,15 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
     budgets = db.scalars(select(FinanceAccountBudget).where(
         FinanceAccountBudget.entity_id == entity_id,
         FinanceAccountBudget.year_month == year_month,
+        FinanceAccountBudget.project_id.is_(None) if project_id is None else FinanceAccountBudget.project_id == project_id,
     ).order_by(FinanceAccountBudget.id)).all()
     latest = {}
     for b in budgets:
         latest[b.account_id] = b
     # v88: a budget removed after it was set no longer shows. Setting one again later brings it back.
     from .books_extras import budget_cleared
-    latest = {aid: b for aid, b in latest.items() if not budget_cleared(db, entity_id, aid, year_month)}
+    if project_id is None:   # a removal applies to the company budget; a project budget is changed by setting it again
+        latest = {aid: b for aid, b in latest.items() if not budget_cleared(db, entity_id, aid, year_month)}
 
     # Posted GL actuals for budgeted accounts in this month
     rows = db.execute(
@@ -144,7 +150,8 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
         .join(GLLine, GLLine.account_id == GLAccount.id)
         .join(GLJournal, GLJournal.id == GLLine.journal_id)
         .where(GLJournal.entity_id == entity_id, GLJournal.status == 'posted',
-               GLAccount.id.in_(list(latest) or [-1]))
+               GLAccount.id.in_(list(latest) or [-1]),
+               *([GLLine.project_id == project_id] if project_id is not None else []))
     ).all()
     actuals = {aid: 0 for aid in latest}
     for r in rows:
@@ -175,7 +182,7 @@ def budget_vs_actual(db: Session, entity_id: int, year_month: str) -> dict:
         })
     items.sort(key=lambda x: x['code'])
     return {
-        'entity_id': entity_id, 'year_month': year_month,
+        'entity_id': entity_id, 'year_month': year_month, 'project_id': project_id,
         'rows': items,
         'total_budget_paise': sum(x['budget_paise'] for x in items),
         'total_actual_paise': sum(x['actual_paise'] for x in items),

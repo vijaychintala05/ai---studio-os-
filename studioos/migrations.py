@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 99
+LATEST_VERSION = 100
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -80,6 +80,8 @@ ZOHO_BOOKKEEPING_COLUMNS = {
         'tds_section': "VARCHAR(16) NOT NULL DEFAULT ''",
         'tds_paise': 'BIGINT NOT NULL DEFAULT 0',
         'supply_type': "VARCHAR(10) NOT NULL DEFAULT 'intra'",
+        'rcm_kind': "VARCHAR(30) NOT NULL DEFAULT ''",
+        'rcm_paise': 'BIGINT NOT NULL DEFAULT 0',
         'po_id': 'INTEGER REFERENCES finance_purchase_orders(id)',
     },
     'finance_direct_bill_lines': {
@@ -88,6 +90,7 @@ ZOHO_BOOKKEEPING_COLUMNS = {
         'quantity': 'INTEGER',
         'unit_rate_paise': 'BIGINT',
     },
+    'finance_account_budgets': {'project_id': 'INTEGER REFERENCES projects(id)'},
     'finance_vendor_credits': {'bill_id': 'INTEGER REFERENCES finance_direct_bills(id)'},
     'parties': {
         'email': "VARCHAR(120) NOT NULL DEFAULT ''",
@@ -630,6 +633,11 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
+        # v100: reverse charge on supplier bills (two defaulted columns, added by the column list above) and a saved import mapping
+        # for each bank (one new table from create_all); additive only.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 100, 'Reverse charge on bills; saved bank import mapping; budgets by project', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=100)"))
         # v99: journal templates and automatic reversing journals (two new tables from create_all above); nothing to alter.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 99, 'Journal templates and reversing journals on a date', CURRENT_TIMESTAMP "

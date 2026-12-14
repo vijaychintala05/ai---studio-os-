@@ -27,7 +27,8 @@ def _year(start_year) -> int:
     return start_year
 
 
-def year_payloads(entity_id: int, account_id: int, start_year: int, *, annual_paise: int | None = None, monthly_paise: list | None = None, note: str = '') -> list[dict]:
+def year_payloads(entity_id: int, account_id: int, start_year: int, *, annual_paise: int | None = None, monthly_paise: list | None = None, note: str = '',
+                  project_id: int | None = None) -> list[dict]:
     """Twelve monthly budget items. From one yearly amount (split evenly, the leftover paise in March) or twelve amounts (0 skips a month)."""
     start_year = _year(start_year)
     if (annual_paise is None) == (monthly_paise is None):
@@ -41,23 +42,27 @@ def year_payloads(entity_id: int, account_id: int, start_year: int, *, annual_pa
         if not isinstance(monthly_paise, list) or len(monthly_paise) != 12 or any(type(x) is not int or x < 0 for x in monthly_paise):
             raise ValueError('Give twelve monthly amounts (April to March), each zero or more, in paise.')
         amounts = monthly_paise
-    out = [{'entity_id': entity_id, 'account_id': account_id, 'fiscal_year': fy_label(start_year), 'year_month': ym, 'budget_paise': amt, 'note': (note or '')[:250]}
+    out = [{'entity_id': entity_id, 'account_id': account_id, 'fiscal_year': fy_label(start_year), 'year_month': ym, 'budget_paise': amt, 'note': (note or '')[:250],
+            **({'project_id': project_id} if project_id is not None else {})}
            for ym, amt in zip(fy_months(start_year), amounts) if amt > 0]
     if not out:
         raise ValueError('Every month is zero. Give at least one amount above zero.')
     return out
 
 
-def _live(db: Session, entity_id: int, months: list[str]) -> dict[tuple[int, str], FinanceAccountBudget]:
+def _live(db: Session, entity_id: int, months: list[str], project_id: int | None = None) -> dict[tuple[int, str], FinanceAccountBudget]:
     from .books_extras import budget_cleared
     latest: dict[tuple[int, str], FinanceAccountBudget] = {}
-    for b in db.scalars(select(FinanceAccountBudget).where(FinanceAccountBudget.entity_id == entity_id, FinanceAccountBudget.year_month.in_(months))
+    for b in db.scalars(select(FinanceAccountBudget).where(FinanceAccountBudget.entity_id == entity_id, FinanceAccountBudget.year_month.in_(months),
+                                                                   FinanceAccountBudget.project_id.is_(None) if project_id is None else FinanceAccountBudget.project_id == project_id)
                         .order_by(FinanceAccountBudget.id)):
         latest[(b.account_id, b.year_month)] = b
+    if project_id is not None:
+        return latest
     return {k: b for k, b in latest.items() if not budget_cleared(db, entity_id, k[0], k[1])}
 
 
-def copy_payloads(db: Session, entity_id: int, from_year: int, to_year: int, *, rise_bps: int = 0) -> list[dict]:
+def copy_payloads(db: Session, entity_id: int, from_year: int, to_year: int, *, rise_bps: int = 0, project_id: int | None = None) -> list[dict]:
     """The live budgets of one financial year copied to the next, each raised by ``rise_bps`` basis points (100 = 1%), rounded half up."""
     from_year, to_year = _year(from_year), _year(to_year)
     if to_year <= from_year:
@@ -66,11 +71,12 @@ def copy_payloads(db: Session, entity_id: int, from_year: int, to_year: int, *, 
         raise ValueError('The rise must be between -50% and 500%.')
     src, dst = fy_months(from_year), fy_months(to_year)
     out = []
-    for (aid, ym), b in sorted(_live(db, entity_id, src).items()):
+    for (aid, ym), b in sorted(_live(db, entity_id, src, project_id).items()):
         amt = (b.budget_paise * (10000 + rise_bps) * 2 + 10000) // 20000
         if amt > 0:
             out.append({'entity_id': entity_id, 'account_id': aid, 'fiscal_year': fy_label(to_year), 'year_month': dst[src.index(ym)],
-                        'budget_paise': amt, 'note': f'Copied from {fy_label(from_year)}'})
+                        'budget_paise': amt, 'note': f'Copied from {fy_label(from_year)}',
+                        **({'project_id': project_id} if project_id is not None else {})})
     if not out:
         raise ValueError(f'There are no budgets in {fy_label(from_year)} to copy.')
     return out
@@ -87,7 +93,7 @@ def months_between(a: str, b: str) -> list[str]:
     return out
 
 
-def budget_report(db: Session, entity_id: int, date_from: str | None, date_to: str | None) -> dict:
+def budget_report(db: Session, entity_id: int, date_from: str | None, date_to: str | None, project_id: int | None = None) -> dict:
     """Budget vs actual for each account over the months of the period, with a row for each month and a total for each account."""
     from .recurring_budgets import budget_vs_actual
     if not (date_from and date_to):
@@ -96,7 +102,7 @@ def budget_report(db: Session, entity_id: int, date_from: str | None, date_to: s
     by_account: dict[int, dict] = {}
     monthly = []
     for ym in months:
-        one = budget_vs_actual(db, entity_id, ym)
+        one = budget_vs_actual(db, entity_id, ym, project_id)
         for r in one['rows']:
             t = by_account.setdefault(r['account_id'], {'account_id': r['account_id'], 'code': r['code'], 'name': r['name'], 'kind': r['kind'],
                                                         'budget_paise': 0, 'actual_paise': 0})
@@ -109,5 +115,5 @@ def budget_report(db: Session, entity_id: int, date_from: str | None, date_to: s
         var = t['budget_paise'] - t['actual_paise']
         rows.append({**t, 'variance_paise': var, 'status': ('Above target' if t['actual_paise'] >= t['budget_paise'] else 'Below target') if income
                      else ('Over budget' if t['actual_paise'] > t['budget_paise'] else 'On track')})
-    return {'entity_id': entity_id, 'months': months, 'rows': rows, 'by_month': monthly,
+    return {'entity_id': entity_id, 'project_id': project_id, 'months': months, 'rows': rows, 'by_month': monthly,
             'total_budget_paise': sum(r['budget_paise'] for r in rows), 'total_actual_paise': sum(r['actual_paise'] for r in rows)}
