@@ -55,7 +55,7 @@ def _names(html):
 
 
 def _party_script():
-    return (_block('books.js', 'const PARTY_GST_TREATMENTS', '\n};\n') + _fn('books.js', 'partyFields')
+    return (_block('books.js', 'const PARTY_GST_TREATMENTS', '\n};\n') + _fn('books.js', 'partyFields') + _fn('books.js', 'partyControlHtml')
             + _fn('books.js', 'partyFieldsHtml') + _fn('books.js', 'bkVendorFormHtml') + _fn('books.js', 'bkPartyEditForm')
             + _fn('sense_ux.js', 'senseClientFormHtml'))
 

@@ -249,7 +249,7 @@ function partyFields(kind) {
     {name: 'gstin', label: supplier ? 'GSTIN (mandatory if registered)' : 'GSTIN (if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
     {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
     {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
-    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="20" inputmode="tel"', placeholder: '9876543210'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric"', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
     ...(supplier ? [{name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: 'Tiles, Carpentry, Electrical'}] : []),
     {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
@@ -260,28 +260,52 @@ function partyFields(kind) {
   ];
 }
 
+// One supplier or client field's control. ``editing`` is true when ``saved`` is a saved record's value: a GST
+// treatment that was never set then stays "Not set" until someone picks one, instead of quietly becoming Unregistered.
+function partyControlHtml(kind, f, saved, editing = false, id = '') {
+  const idAttr = id ? ` id="${esc(id)}"` : '';
+  if (f.type === 'gst') {
+    const options = PARTY_GST_TREATMENTS[kind === 'vendor' ? 'vendor' : 'client'].slice();
+    if (saved && !options.some(([key]) => key === saved)) options.push([saved, String(saved).replace(/_/g, ' ')]);
+    const unset = editing && !saved;
+    const chosen = saved || (unset ? '' : 'unregistered');
+    return `<select name="gst_treatment" class="form-input"${idAttr}${unset ? '' : ' required'}>${unset ? '<option value="" selected>Not set</option>' : ''}${options.map(([key, label]) =>
+      `<option value="${esc(key)}"${key === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+  }
+  if (f.type === 'tds') {
+    const opts = typeof tdsSectionOptions === 'function' ? tdsSectionOptions(String(saved), false) : '<option value="">None</option>';
+    const known = typeof tdsSectionOptions !== 'function' || !saved || opts.includes(`value="${esc(saved)}"`);
+    return `<select name="default_tds_section" class="form-input"${idAttr}>${opts}${known ? '' : `<option value="${esc(saved)}" selected>${esc(saved)}</option>`}</select>`;
+  }
+  return `<input name="${f.name}" class="form-input"${idAttr}${f.attrs || ''} value="${esc(saved)}"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''}>`;
+}
+
 // The fields of a supplier (kind 'vendor') or client form. ``values`` is the saved record when editing; a new record
 // gets the default payment terms.
 function partyFieldsHtml(kind, values = null) {
   const v = values || {payment_terms_days: typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30};
-  return partyFields(kind).map(f => {
-    const saved = v[f.name] ?? '';
-    let control;
-    if (f.type === 'gst') {
-      const options = PARTY_GST_TREATMENTS[kind === 'vendor' ? 'vendor' : 'client'].slice();
-      if (saved && !options.some(([key]) => key === saved)) options.push([saved, String(saved).replace(/_/g, ' ')]);
-      const chosen = saved || 'unregistered';
-      control = `<select name="gst_treatment" class="form-input" required>${options.map(([key, label]) =>
-        `<option value="${esc(key)}"${key === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
-    } else if (f.type === 'tds') {
-      const opts = typeof tdsSectionOptions === 'function' ? tdsSectionOptions(String(saved), false) : '<option value="">None</option>';
-      const known = typeof tdsSectionOptions !== 'function' || !saved || opts.includes(`value="${esc(saved)}"`);
-      control = `<select name="default_tds_section" class="form-input">${opts}${known ? '' : `<option value="${esc(saved)}" selected>${esc(saved)}</option>`}</select>`;
-    } else {
-      control = `<input name="${f.name}" class="form-input"${f.attrs || ''} value="${esc(saved)}"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''}>`;
-    }
-    return `<label class="g-field"><span>${esc(f.label)}</span>${control}</label>`;
-  }).join('');
+  return partyFields(kind).map(f =>
+    `<label class="g-field"><span>${esc(f.label)}</span>${partyControlHtml(kind, f, v[f.name] ?? '', Boolean(values))}</label>`).join('');
+}
+
+// The Inbox draft editor: a new or changed client or supplier draft is edited with the same labels, choices and limits
+// as the client and supplier forms (partyFields), not raw key names and free text.
+const PARTY_DRAFT_KINDS = {create_client: 'client', update_client: 'client', create_vendor: 'vendor', update_vendor: 'vendor'};
+function withContactFields(item, plan) {
+  const kind = PARTY_DRAFT_KINDS[item?.item_type];
+  if (!kind) return plan;
+  const fields = partyFields(kind);
+  return plan.map(entry => {
+    const field = fields.find(f => f.name === entry.key);
+    return field && entry.kind !== 'readonly' ? {...entry, contactField: {...field, kind}} : entry;
+  });
+}
+function contactFieldLabel(field) {
+  return field.label;
+}
+function contactControlHtml(field, values, id) {
+  const saved = values[field.name] ?? '';
+  return partyControlHtml(field.kind, field, saved, true, id);
 }
 
 // What a filled supplier or client form says, in the shape the server takes.
@@ -1188,19 +1212,8 @@ function bkPartyView() {
       `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Supplier credit</button>` +
       (hasOpenBills ? `<button type="button" class="btn btn-accent btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills (${openBillCount})</button>` : '') + `</div>` : '') +
     `</div>`;
-  const metaItems = [
-    ['Type', p.kind],
-    p.trade ? ['Trade', p.trade] : null,
-    p.phone ? ['Phone', p.phone] : null,
-    p.email ? ['Email', p.email] : null,
-    p.gst_treatment ? ['GST treatment', String(p.gst_treatment).replace(/_/g, ' ')] : null,
-    p.gstin ? ['GSTIN', p.gstin] : null,
-    p.pan ? ['PAN', p.pan] : null,
-    p.payment_terms_days != null ? ['Payment terms', `${Number(p.payment_terms_days)} days`] : null,
-    p.default_tds_section ? ['Default TDS', p.default_tds_section] : null,
-    p.billing_address ? ['Address', p.billing_address] : null,
-    (p.bank_ifsc || p.bank_masked_number) ? ['Bank', [p.bank_ifsc, p.bank_masked_number].filter(Boolean).join(' · ')] : null,
-  ].filter(Boolean).map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const metaItems = [['Type', {vendor: 'Supplier', client: 'Client'}[p.kind] || p.kind], ...bkPartyDetails(p)]
+    .map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   const isClient = p.kind === 'client' || Boolean(d.client_statement);
   const cs = d.client_statement;
   const clientSection = isClient && d.amounts
@@ -1260,6 +1273,30 @@ function bkSupplierAccount(acc) {
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
 function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
 
+// What the contact page lists: every field the New and Edit forms collect, with the same labels, shown as read.
+function bkPartyDetails(p) {
+  const kind = p.kind === 'vendor' ? 'vendor' : 'client';
+  const gst = Object.fromEntries(PARTY_GST_TREATMENTS[kind]);
+  return partyFields(kind).filter(f => f.name !== 'name').map(f => {
+    const raw = p[f.name];
+    if ((raw == null || raw === '') && f.name === 'gst_treatment') return [f.label.replace(/\s*\*$/, ''), 'Not set'];
+    if (raw == null || raw === '') return null;
+    const shown = f.name === 'gst_treatment' ? (gst[raw] || String(raw).replace(/_/g, ' '))
+      : f.name === 'payment_terms_days' ? `${Number(raw)} days` : String(raw);
+    return [f.label.replace(/\s*\*$/, ''), shown];
+  }).filter(Boolean);
+}
+
+// Only what the Edit details form changed. A field left as it was is not sent, so "Not set" stays not set; cleared
+// payment terms are sent as null, which the server reads as "the usual terms".
+function bkPartyEditChanges(values, saved) {
+  const out = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== (saved[name] ?? (name === 'payment_terms_days' ? null : ''))) out[name] = value;
+  }
+  return out;
+}
+
 function bkPartyEditForm(p) {
   const kind = p.kind === 'vendor' ? 'vendor' : 'client';
   return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="g-form">` + partyFieldsHtml(kind, p) +
@@ -1283,9 +1320,7 @@ document.addEventListener('submit', async e => {
   if (!p) return;
   const body = {request_key: form.dataset.requestKey || formRequestKey()};
   form.dataset.requestKey = body.request_key;
-  for (const [name, value] of Object.entries(partyFormValues(form, p.kind === 'vendor' ? 'vendor' : 'client'))) {
-    if (value !== (p[name] ?? (name === 'payment_terms_days' ? null : ''))) body[name] = value;
-  }
+  Object.assign(body, bkPartyEditChanges(partyFormValues(form, p.kind === 'vendor' ? 'vendor' : 'client'), p));
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   try {
