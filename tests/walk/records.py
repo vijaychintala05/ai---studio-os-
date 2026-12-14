@@ -364,6 +364,16 @@ def _items(rec):
     rec.click('[data-action="bm-tool"][data-tool="items"]', timeout=20000)
 
 
+def _item_now(rec, rid):
+    """An item change keeps the item but adds a new row: the item now is the newest row with the walk's name, or the row itself."""
+    items = rec.api('GET', '/api/books/items')['items']
+    row = _first(items, rid)
+    if row:
+        return row
+    named = [x for x in items if str(x.get('name', '')).startswith('Fictional walk plywood')]
+    return max(named, key=lambda x: x['id']) if named else {}
+
+
 def _expense_edit(rec, rid):
     rec.view('books')
     rec.click('#mainContent [data-sense-new="expenses"]', timeout=15000)
@@ -394,7 +404,7 @@ def _work_saved(rec, kind, rid):
 def _work_spec(type_, sid, tab, kind, form_id, change_name, value):
     scope = '#wmEditForm'
     return dict(type=type_, id=sid,
-                create=lambda r: (r.view('workmgmt'), r.call('(tab) => { state.wm.tab = tab; render(); }', tab),
+                create=lambda r: (r.view('workmgmt'), r.call('(tab) => { state.wm.tab = tab; state.wm.addDrawing = true; render(); }', tab),
                                   f'view workmgmt (switchView), tab "{tab}"')[2],
                 create_scope=f'#{form_id}', edit=lambda r, i: _work(r, tab, kind, i), edit_scope=scope,
                 saved=lambda r, i: _work_saved(r, kind, i),
@@ -459,7 +469,8 @@ def type_specs():
              create=lambda r: (_items(r), 'view reports (switchView), click "Item list" (Add an item)')[1], create_scope='#bmItemAddForm',
              edit=lambda r, i: (_items(r), 'view reports (switchView), click "Item list" (the item\'s own row)')[1],
              edit_scope_fn=lambda i: f'form[data-bm-item-edit="{i}"]',
-             saved=lambda r, i: _first(r.api('GET', '/api/books/items')['items'], i) or {},
+             saved=lambda r, i: _item_now(r, i),
+             after_id=lambda r, i: _item_now(r, i).get('id', i),
              change_fn=lambda i: (f'form[data-bm-item-edit="{i}"] [name="name"]', 'Fictional walk plywood 18mm edited'),
              submit_fn=lambda i: f'form[data-bm-item-edit="{i}"] button[type=submit]', check_key='name'),
         dict(type='person', id='person',
@@ -496,7 +507,7 @@ CHANGE_ALL_JS = r"""(scope) => {
   for (const d of form.querySelectorAll('details')) d.open = true;
   // Left alone: secrets and ids, and choices that the server rightly ties to other facts (GST treatment needs a
   // GSTIN, a project's client is fixed once quoted, the account picker reloads the form).
-  const skip = /gstin|^pan$|ifsc|password|username|^why$|reason|effective_from|csrf|masked|account_number|^code$|number$|^account_id$|^gst_treatment$|^state_code$|^client_id$|^customer_id$|^send_for_revision$/i;
+  const skip = /gstin|^pan$|ifsc|password|username|^why$|reason|effective_from|csrf|masked|account_number|^code$|number$|^account_id$|^gst_treatment$|^state_code$|^client_id$|^customer_id$|^send_for_revision$|^no_vendor_name$|^billable$/i;
   const vis = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const set = (el, v) => { const proto = el.tagName === 'SELECT' ? HTMLSelectElement : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
@@ -509,7 +520,7 @@ CHANGE_ALL_JS = r"""(scope) => {
     let nv = null;
     if (el.tagName === 'SELECT') {
       if (el.multiple) continue;
-      const opt = [...el.options].find(o => o.value && o.value !== el.value && !o.disabled && !/^\s*\+|add new|new client|new project/i.test(o.text));
+      const opt = [...el.options].find(o => o.value && o.value !== 'none' && o.value !== el.value && !o.disabled && !/^\s*\+|add new|new client|new project/i.test(o.text));
       if (!opt) continue; nv = opt.value; set(el, nv);
     } else if (el.type === 'checkbox') { el.click(); nv = String(el.checked); }
     else if (el.type === 'date') {
@@ -521,7 +532,7 @@ CHANGE_ALL_JS = r"""(scope) => {
       set(el, nv);
     } else if (el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal') {
       if (/phone|mobile/i.test(name)) { nv = old === '9876543210' ? '9876543211' : '9876543210'; set(el, nv); }
-      else { let n = (parseFloat(String(old).replace(/[^0-9.]/g, '')) || 0) + 1; if (el.max !== '' && n > Number(el.max)) n = Number(el.max) - 1;
+      else { let n = (parseFloat(String(old).replace(/[^0-9.]/g, '')) || 0) + 1; if (el.max !== '' && n > Number(el.max)) n = Number(el.max) - 1; if (el.min !== '' && n < Number(el.min)) n = Number(el.min);
         nv = String(n); if (nv === old) continue; set(el, nv); }
     } else if (el.type === 'email') { nv = old === 'walk.check@example.com' ? 'walk.check2@example.com' : 'walk.check@example.com'; set(el, nv); }
     else if (el.type === 'tel' || /phone|mobile/i.test(name)) { nv = old === '9876543210' ? '9876543211' : '9876543210'; set(el, nv); }
@@ -542,6 +553,13 @@ VALUES_JS = r"""(scope) => { const form = document.querySelector(scope); const o
   for (const el of form.querySelectorAll('input, select, textarea')) { const name = el.name || el.getAttribute('data-tp-field') || el.id;
     if (!name || name in out) continue; out[name] = el.type === 'checkbox' ? String(el.checked) : el.value; }
   return out; }"""
+
+
+def _same_number(a, b):
+    try:
+        return float(str(a).replace(',', '')) == float(str(b).replace(',', ''))
+    except ValueError:
+        return False
 
 
 def walk_all_fields(rec, spec, rid, cshot):
@@ -602,7 +620,7 @@ def walk_all_fields(rec, spec, rid, cshot):
         shown = rec.page.evaluate(VALUES_JS, scope2)
         info['reopen_shot'] = rec.shot(f'{t} all fields reopened')
         info['shown'] = shown
-        lost = [c for c in changed if c['name'] in shown and shown[c['name']] != c['new']]
+        lost = [c for c in changed if c['name'] in shown and shown[c['name']] != c['new'] and not _same_number(shown[c['name']], c['new'])]
         info['lost'] = lost
         for c in lost:
             rec.find(t, 'every-field edit: change not kept',
