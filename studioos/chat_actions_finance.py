@@ -188,7 +188,8 @@ def handle_books_report(db, user, report_kind: str = 'pnl', company=None) -> dic
     from types import SimpleNamespace
     ent = SimpleNamespace(**matches[0])
     today = local_today().isoformat()
-    fy_start = f'{local_today().year}-04-01' if local_today().month >= 4 else f'{local_today().year - 1}-04-01'
+    from .chart_of_accounts import fy_start as _fy_start
+    fy_start = _fy_start().isoformat()
     if report == 'trial_balance':
         from .accounting_kernel import trial_balance
         tb = trial_balance(db, ent.id)

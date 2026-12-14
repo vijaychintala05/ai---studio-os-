@@ -167,6 +167,12 @@ ALLOWED_FIELDS.update(VIEW_FIELDS)
 ALLOWED_FIELDS.update(CONVERSATION_FIELDS)
 ALLOWED_FIELDS.update(project_parties.FIELDS)
 
+
+def _default_terms_days():
+    from .books_details import DEFAULT_PAYMENT_TERMS_DAYS
+    return DEFAULT_PAYMENT_TERMS_DAYS
+
+
 def policy(db:Session):
     x=db.get(Config,'ticket_approvers');stored={}
     if x:
@@ -1005,7 +1011,7 @@ def apply_item(db:Session,item,actor):
             gst_treatment=(d.get('gst_treatment') or ('registered_regular' if gstin else 'unregistered')).strip().lower(),
             state_code=sc, billing_address=(d.get('billing_address') or '').strip()[:300],
             shipping_address=(d.get('shipping_address') or '').strip()[:300],
-            payment_terms_days=int(d['payment_terms_days']) if d.get('payment_terms_days') is not None else 30,
+            payment_terms_days=int(d['payment_terms_days']) if d.get('payment_terms_days') is not None else _default_terms_days(),
             default_tds_section=(d.get('default_tds_section') or '').strip().upper(),
             bank_account_name=(d.get('bank_account_name') or '').strip()[:120],
             bank_ifsc=(d.get('bank_ifsc') or '').strip().upper(),

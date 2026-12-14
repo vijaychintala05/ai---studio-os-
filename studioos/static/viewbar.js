@@ -18,7 +18,7 @@ const FB_LOOKS = {table: 'Table', board: 'Board', calendar: 'Calendar'};
 const FB_DATES = [['', 'Pick a day…'], ['today', 'Today'], ['today-1', 'Yesterday'], ['today+1', 'Tomorrow'], ['today-7', '7 days ago'], ['today+7', 'In 7 days'],
   ['week_start', 'Start of this week'], ['week_start+6', 'End of this week'], ['month_start', 'Start of this month']];
 const FB_PROPOSERS = ['admin', 'manager', 'architect', 'site_engineer', 'accounts'];
-const FB_CLOSED = ['done', 'closed', 'cancelled'];
+const FB_CLOSED = () => (typeof closedTaskStatuses === 'function' ? closedTaskStatuses() : ['done', 'closed', 'cancelled']);   // the server's one list of finished task statuses (app.js)
 const fbLabel = name => String(name).replace(/[_.]+/g, ' ').replace(/^./, c => c.toUpperCase());
 const fbEmpty = () => ({field: '', op: 'eq', value: ''});
 
@@ -122,8 +122,9 @@ function fbChips(r) {
 }
 
 const FB_CHIPS = {
-  // "Overdue" leaves out finished work when the view shows a status
-  overdue: (f, fields) => [{field: f, op: 'before', value: 'today'}, ...(fields.includes('status') ? [{field: 'status', op: 'neq', value: 'done'}] : [])],
+  // "Overdue" leaves out finished work (done, closed and cancelled) when the view shows a status: one 'is not' per
+  // finished status, as the saved view templates do, because the view runner has no 'is none of'.
+  overdue: (f, fields) => [{field: f, op: 'before', value: 'today'}, ...(fields.includes('status') ? FB_CLOSED().map(s => ({field: 'status', op: 'neq', value: s})) : [])],
   week: f => [{field: f, op: 'after', value: 'week_start-1'}, {field: f, op: 'before', value: 'week_start+7'}],
   next7: f => [{field: f, op: 'after', value: 'today-1'}, {field: f, op: 'before', value: 'today+8'}],
 };
@@ -152,7 +153,7 @@ function fbBoard(s, r) {
   const tasks = r.record_type === 'system.task';
   return `<div class="v-board">${(s.lanes || []).map(l => `<section class="v-lane"><div class="v-lane-head">${esc(l.name)} <span class="muted">${Number(l.count)}</span></div>${l.cards.map(c => {
     const waiting = state.nw.fb.moved[c.id];
-    const act = tasks && !FB_CLOSED.includes(String(l.name).toLowerCase())
+    const act = tasks && !FB_CLOSED().includes(String(l.name).toLowerCase())
       ? (waiting ? `<div>${pill('Waiting for approval', 'warn')}</div>` : `<button type="button" class="btn btn-secondary btn-sm" data-fb="mark-done" data-id="${Number(c.id)}">Mark done</button>`) : '';
     return `<div class="fb-card"><button class="v-card cx-link" data-v="open" data-id="${Number(c.id)}">${esc(c.label)}</button>${act}</div>`;
   }).join('')}</section>`).join('')}</div>`;

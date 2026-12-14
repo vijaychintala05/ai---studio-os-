@@ -147,7 +147,7 @@ def test_the_reviewer_list_and_task_preview_read_as_words():
 
 def test_quick_time_log_is_not_offered_on_finished_tasks_and_says_where_the_time_went():
     drawer = _fn(TP, 'async function openTaskDetailDrawer', '\n}\n')
-    assert "!(t.is_closed ?? ['done', 'closed', 'cancelled'].includes(t.status))" in drawer
+    assert "!taskIsClosed(t)" in drawer   # app.js's one rule: the server's is_closed, else its finished-status list
     assert 'to My time for today as a draft. Submit it there for approval.' in TP
 
 

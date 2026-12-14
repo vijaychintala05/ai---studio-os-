@@ -9,8 +9,7 @@ from .db import CustomFieldValue, FieldRule, User, add_audit
 
 from .form_field_defs import PERSON_FIELDS, PROJECT_FIELDS, TASK_FIELDS   # the one definition of the form columns
 
-PRIORITIES = ('Low', 'Medium', 'High', 'Urgent')
-_ACCEPTED_PRIORITIES = PRIORITIES + ('Critical',)
+from .work_rules_core import ACCEPTED_PRIORITIES as _ACCEPTED_PRIORITIES, TASK_PRIORITIES as PRIORITIES   # the one list
 PROJECT_TYPES = ('Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other')
 RULE_TYPE = 'field_rule_change'
 RULE_FIELDS = {'form', 'field', 'label', 'required', 'add'}

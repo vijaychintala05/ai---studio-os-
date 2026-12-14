@@ -75,7 +75,7 @@ def _task_statuses():
 
 
 def _task_priorities():
-    from .task_panel import ACCEPTED_PRIORITIES      # form_fields and task_panel disagree; accept both until one is chosen
+    from .work_rules_core import ACCEPTED_PRIORITIES   # the one list, plus the old word 'Urgent' that older tasks hold
     return tuple((p, p) for p in ACCEPTED_PRIORITIES)
 
 

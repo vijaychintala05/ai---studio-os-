@@ -198,9 +198,8 @@ def print_data(db: Session, mj: FinanceManualJournal) -> dict:
 
 
 def fiscal_year_end(day: str) -> str:
-    d = date.fromisoformat(day)
-    y = d.year if d.month <= 3 else d.year + 1
-    return f'{y}-03-31'
+    from .chart_of_accounts import fy_end
+    return fy_end(date.fromisoformat(day)).isoformat()
 
 
 def year_end_adjustments(db: Session, entity_id: int) -> dict:

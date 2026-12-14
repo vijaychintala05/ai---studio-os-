@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, aliased
 
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
+from .books_details import DEFAULT_PAYMENT_TERMS_DAYS   # Net 30 for a new client or supplier
 from .chart_rules import postable_clause
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
@@ -1587,7 +1588,8 @@ def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: i
         day = date.fromisoformat(bill_date) if bill_date else local_today()
     except ValueError:
         raise HTTPException(422, 'Bill date must be a real day written as YYYY-MM-DD.') from None
-    fy_start = date(day.year if day.month >= 4 else day.year - 1, 4, 1)
+    from .chart_of_accounts import fy_start as _fy_start
+    fy_start = _fy_start(day)
     setting = db.scalar(select(FinanceTaxSetting).where(FinanceTaxSetting.entity_id == entity_id)
                         .order_by(FinanceTaxSetting.id.desc()).limit(1))
     gone = select(FinanceReversal.original_journal_id)
@@ -2816,7 +2818,7 @@ class ZohoPartyIn(BaseModel):
     state_code: str = Field(default='', max_length=2)
     billing_address: str = Field(default='', max_length=300)
     shipping_address: str = Field(default='', max_length=300)
-    payment_terms_days: int = Field(default=30, ge=0, le=365)
+    payment_terms_days: int = Field(default=DEFAULT_PAYMENT_TERMS_DAYS, ge=0, le=365)
     default_tds_section: str = Field(default='', max_length=16)
     bank_account_name: str = Field(default='', max_length=120)
     bank_ifsc: str = Field(default='', max_length=11)

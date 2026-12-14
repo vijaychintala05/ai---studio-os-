@@ -152,7 +152,8 @@ def sales_summary(entity_id: int, include_details: bool = False, user: User = De
         raise HTTPException(404, 'Company not found.')
     today = _today()
     month = today.isoformat()[:7] + '-%'
-    fy_start = today.year if today.month >= 4 else today.year - 1
+    from .chart_of_accounts import fy_start as _fy_start
+    fy_start = _fy_start(today).year
     fy = f'{fy_start % 100:02d}-{(fy_start + 1) % 100:02d}'
 
     rev_ids = set(db.scalars(select(FinanceReversal.original_journal_id)).all())

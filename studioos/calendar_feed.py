@@ -23,6 +23,7 @@ import secrets
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from .access import assigned_to   # the one "whose task is it" rule
 from . import notification_core as core
 from .access import visible_project_ids
 from .db import CalendarFeed, Project, Task, User, now
@@ -90,10 +91,9 @@ def _due(text: str | None) -> dt.date | None:
 
 def person_tasks(db: Session, user: User, today: dt.date) -> list[dict]:
     """The person's own open tasks that have a due date, on projects they may see. Same assignment rule as the morning list."""
-    names = {n for n in (user.display_name, user.username) if n}
     allowed = visible_project_ids(db, user)
     query = (select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id)
-             .where(Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES),
+             .where(assigned_to(user), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES),
                     or_(Task.project_id.is_(None), Project.deleted_at.is_(None)))
              .order_by(Task.id))
     out = []

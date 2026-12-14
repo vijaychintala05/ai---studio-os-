@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -78,6 +78,20 @@ def local_today() -> date:
         if os.getenv('STUDIOOS_SIMULATION_CLOCK'):raise
         return datetime.now(timezone.utc).date()
 
+
+FY_START_MONTH = 4   # the Indian financial year runs 1 April to 31 March; every year rule reads this
+
+
+def fy_start(day: date | None = None) -> date:
+    """1 April of the financial year that the day (the firm's today when left out) falls in."""
+    day = day or local_today()
+    return date(day.year if day.month >= FY_START_MONTH else day.year - 1, FY_START_MONTH, 1)
+
+
+def fy_end(day: date | None = None) -> date:
+    """31 March that ends the financial year the day falls in."""
+    start = fy_start(day)
+    return date(start.year + 1, FY_START_MONTH, 1) - timedelta(days=1)
 
 
 def local_date(when: datetime | None) -> date | None:

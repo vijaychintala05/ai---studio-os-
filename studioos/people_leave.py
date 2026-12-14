@@ -175,6 +175,13 @@ def _span_days(db, user_id, spans, year):
     return out
 
 
+def days_taken(db, user_id, year):
+    """Approved leave days in the year, counted as the leave balance counts them: working days only (no weekly off or
+    holiday), a half holiday or half-day leave as half a day. The People page shows this, so both say the same."""
+    spans = [(r.from_date, r.to_date, r.leave_type, 'approved', r.half_day) for r in _approved(db, user_id, year)]
+    return days(sum(w for _iso, w, _kind, _how in _span_days(db, user_id, spans, year)))
+
+
 def _weighted(db, user_id, spans, year):
     """{(type, how): half days in the year}, and {(YYYY-MM, type): half days} per month."""
     by_type, by_month_type = {}, {}

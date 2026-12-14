@@ -17,6 +17,11 @@ LINK_KINDS = ('hard', 'soft', 'related', 'duplicate')
 PRECEDENCE_KINDS = ('hard', 'soft')            # these have a direction, so a loop through them is refused
 MAX_LINKS_PER_TASK = 25
 CLOSED_TASK_STATUSES = ('done', 'closed', 'cancelled')
+# The one task priority list. 'Urgent' is the word the old create form used; it means Critical and is still accepted.
+TASK_PRIORITIES = ('Low', 'Medium', 'High', 'Critical')
+ACCEPTED_PRIORITIES = TASK_PRIORITIES + ('Urgent',)
+# Statuses of a Work pack issue (snag) record that need no more work, for Home, the daily rhythm and the project page.
+SNAG_CLOSED_STATUSES = frozenset({'resolved', 'closed', 'verified', 'fixed'})
 EVIDENCE_KINDS = ('photo', 'measurement', 'comment', 'signoff', 'different_person')
 MAX_WORKFLOW_STATUSES = 30
 MAX_TEMPLATE_TASKS = 300

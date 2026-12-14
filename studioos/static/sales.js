@@ -738,10 +738,10 @@ function syncSalesProject(form, book) {
   salesSyncClientHint(form, book);
 }
 
-// A client's own payment terms (from the client's record), or Net 30 when none are set.
+// A client's own payment terms (from the client's record), or the firm's default (Net 30) when none are set.
 function salesClientTerms(client) {
   const days = Number(client?.payment_terms_days);
-  return Number.isInteger(days) && days >= 0 && days <= 365 ? days : 30;
+  return Number.isInteger(days) && days >= 0 && days <= 365 ? days : (typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30);   // app.js's defaultTermsDays (the server's default)
 }
 function salesTermsChoices(extra) {
   const list = [[0, 'Due on receipt'], [7, 'Net 7'], [15, 'Net 15'], [30, 'Net 30'], [45, 'Net 45'], [60, 'Net 60']];

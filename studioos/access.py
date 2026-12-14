@@ -67,5 +67,19 @@ def task_visible(user, allowed: set[int] | None, task) -> bool:
     return any(str(c or '').strip().casefold() in names for c in collabs)
 
 
+def person_keys(user) -> set[str]:
+    """The names a task's assignee may hold for this person: display name and username, without case or outer spaces.
+    The one rule for "whose task is it", used by access, My Day, the team board, People, the calendar feed and notices."""
+    return {str(n).strip().lower() for n in (getattr(user, 'display_name', None), getattr(user, 'username', None))
+            if n and str(n).strip()}
+
+
+def assigned_to(user):
+    """SQL condition: the task's assignee is this person (person_keys, compared the same way)."""
+    from sqlalchemy import func
+    from .db import Task
+    return func.lower(func.trim(Task.assignee)).in_(person_keys(user) or {''})
+
+
 def can_access_task(db: Session, user, task) -> bool:
     return task_visible(user, visible_project_ids(db, user), task)

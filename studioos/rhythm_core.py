@@ -109,7 +109,7 @@ def project_health(tasks, links, today):
 LABELS = {'on_track': 'On track', 'at_risk': 'At risk', 'delayed': 'Delayed'}
 REASONS = {'overdue': 'overdue', 'due_today': 'due today', 'ready': 'ready to start', 'snag': 'open snag'}
 SNAG_TYPE = 'work_issue'                                   # the Work pack's issue record (its alias is "snag")
-SNAG_CLOSED = {'resolved', 'closed', 'verified', 'fixed'}   # any status that means no more work is waiting on the owner
+from .work_rules_core import SNAG_CLOSED_STATUSES as SNAG_CLOSED   # any status that means no more work is waiting on the owner (one list)
 
 
 def snag_items(records, user_id, today):
