@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,8 +21,10 @@ jobs:
           cache: pip
       - run: pip install -r sim/requirements.txt -c constraints.txt
       - run: python -m playwright install --with-deps chromium
-      - name: Walk every screen
-        run: python tests/walk/run_walk.py --out walk-output --mode "${WALK_MODE:-explore}"
+      # Both modes in one job against one seeded server: every screen (walk-output/explore), then New form against
+      # Edit form for each record type (walk-output/records). WALK_MODE can name just one.
+      - name: Walk every screen, then compare New and Edit forms
+        run: python tests/walk/run_walk.py --out walk-output --mode "${WALK_MODE:-explore,records}"
       # Results go to their own throwaway branch (made-up data only), so they can be read back with git.
       - name: Save results to a walk-results branch
         if: always()

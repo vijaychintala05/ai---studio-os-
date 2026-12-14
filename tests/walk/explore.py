@@ -174,6 +174,9 @@ def explore_view(w, v, budget):
 
 
 def run(url, out, mode):
+    if mode == 'records':   # New form against Edit form for each record type (records.py)
+        import records
+        return records.run(url, out)
     out = Path(out)
     (out / 'shots').mkdir(parents=True, exist_ok=True)
     all_records = []

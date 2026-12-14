@@ -5,7 +5,10 @@ and sim/bootstrap.py, then drives Chromium through every screen. Nothing here
 touches real data: the server refuses to run unless it is marked test, and the
 seed uses only generated names and amounts.
 
-Usage: python tests/walk/run_walk.py --out walk-output [--mode explore|records] [--no-browser]
+Usage: python tests/walk/run_walk.py --out walk-output [--mode explore|records|explore,records] [--no-browser]
+
+With more than one mode, each writes into its own subfolder of --out (walk-output/explore, walk-output/records), in
+the order given, against the same seeded server.
 """
 import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
@@ -67,13 +70,21 @@ def main():
         shutil.rmtree(out)
     work.mkdir(parents=True)
     proc = start_server(work)
+    failed = []
     try:
         extra = seed(work)
         Path(out, 'seed.json').write_text(json.dumps(extra, indent=2))
         if not args.no_browser:
             sys.path.insert(0, str(Path(__file__).parent))
             import explore
-            explore.run(f'http://127.0.0.1:{PORT}', out, args.mode)
+            modes = [m.strip() for m in args.mode.split(',') if m.strip()]
+            for mode in modes:
+                try:
+                    explore.run(f'http://127.0.0.1:{PORT}', out / mode if len(modes) > 1 else out, mode)
+                except Exception as error:   # one mode failing still lets the next one run
+                    print(f'walk mode {mode} failed: {error}')
+                    Path(out, f'{mode}-error.txt').write_text(str(error))
+                    failed.append(mode)
     finally:
         proc.terminate()
         proc.wait(timeout=20)
@@ -83,6 +94,8 @@ def main():
             shutil.rmtree(target, ignore_errors=True)
         elif target.exists():
             target.unlink()
+    if failed:
+        raise SystemExit(f'walk modes failed: {", ".join(failed)}')
 
 
 if __name__ == '__main__':
