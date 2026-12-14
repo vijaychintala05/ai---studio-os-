@@ -27,9 +27,10 @@ LEAVE_ADJUST_TYPE = 'people_leave_adjust'
 ATTENDANCE_FIX_TYPE = 'people_attendance_fix'     # phase 3
 PROFILE_KEYS = ('employee_code', 'employment_type', 'status', 'last_working_day', 'emergency_contact_name',
                 'emergency_contact_phone')
+USER_KEYS = ('display_name', 'email', 'phone', 'joining_date')   # kept on the login record, edited with the details
 JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes')
 PEOPLE_FIELDS = {
-    PROFILE_TYPE: {'user_id', *PROFILE_KEYS},
+    PROFILE_TYPE: {'user_id', *PROFILE_KEYS, *USER_KEYS},
     JOB_TYPE: {'user_id', 'effective_from', 'reason', *JOB_KEYS},
     STATES_TYPE: {'states'},
     LEAVE_POLICY_TYPE: {'year', 'types', 'monthly_limit', 'comp_off_expiry_days'},
@@ -201,8 +202,24 @@ def validate(db, item):
     return _VALIDATORS[kind](db, item, d)
 
 
-def _clean_profile(db, d, user):
+def _clean_user_details(d, user):
+    """The name, email, phone and joining date the New person form asked for, as changed from the Details form.
+    The username (how they sign in) is never changed here."""
+    from .form_fields import PERSON_FIELDS, details
     out = {}
+    if 'display_name' in d:
+        out['display_name'] = core.check_text(d['display_name'] or '', 'A display name', 0, 150)
+    asked = {k: PERSON_FIELDS[k] for k in ('email', 'phone', 'joining_date') if k in d}
+    if asked:
+        clean = details({k: d[k] for k in asked}, asked)
+        out.update({k: clean.get(k) for k in asked})   # an empty box clears the value
+    return out
+
+
+def _clean_profile(db, d, user, actor=None):
+    out = _clean_user_details(d, user)
+    if out and user.role == 'admin' and actor is not None and actor.role != 'admin':
+        raise ValueError("Only the owner may change the owner's name, email, phone or joining date")
     if 'employee_code' in d:
         code = d['employee_code']
         code = core.check_text(code, 'An employee code', 1, 30) if code not in (None, '') else None
@@ -230,15 +247,16 @@ def _clean_profile(db, d, user):
         out['emergency_contact_phone'] = phone
     if not out:
         raise ValueError('Nothing to change')
-    merged = {**profile_of(db, user.id), **out}
+    merged = {**profile_of(db, user.id), **{k: v for k, v in out.items() if k in PROFILE_KEYS}}
     if merged['status'] in ('on_notice', 'exited') and not merged['last_working_day']:
         raise ValueError('Give the last working day for someone on notice or leaving')
     return out
 
 
 def _validate_person_profile_set(db, item, d):
-    _need(_actor(db, item), PEOPLE_EDIT_ROLES)
-    _clean_profile(db, d, _person(db, d))
+    actor = _actor(db, item)
+    _need(actor, PEOPLE_EDIT_ROLES)
+    _clean_profile(db, d, _person(db, d), actor)
 
 
 def _merged_job(db, user, d):
@@ -365,14 +383,19 @@ def _apply_profile(db, item, d, actor):
     user = _person(db, d)
     changes = _clean_profile(db, d, user)
     row = db.get(PersonProfile, user.id)
-    before = profile_of(db, user.id)
+    before = {**profile_of(db, user.id), **{k: getattr(user, k) for k in USER_KEYS}}
     op = 'update' if row else 'create'
-    if row is None:
-        row = PersonProfile(user_id=user.id)
-        db.add(row)
-    for k, v in changes.items():
-        setattr(row, k, v)
-    row.updated_by, row.updated_at = actor, now()
+    for k in USER_KEYS:
+        if k in changes:
+            setattr(user, k, changes[k] if k == 'display_name' else changes[k] or None)
+    if any(k in PROFILE_KEYS for k in changes):
+        if row is None:
+            row = PersonProfile(user_id=user.id)
+            db.add(row)
+        for k, v in changes.items():
+            if k in PROFILE_KEYS:
+                setattr(row, k, v)
+        row.updated_by, row.updated_at = actor, now()
     said = '; '.join(f'{k}: {before.get(k)!r} to {v!r}' for k, v in changes.items() if before.get(k) != v)
     return 'person_profile', user.id, op, f'{user.display_name or user.username} details changed ({said or "no change"})'
 

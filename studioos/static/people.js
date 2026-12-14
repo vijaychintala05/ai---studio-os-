@@ -107,6 +107,12 @@ function peJobForm(p, d, choices) {
 function peDetailsForm(p, d, choices) {
   const ec = d.emergency_contact || {};
   return gkForm('details',
+    // The name, email, phone and joining date the New person form asks for, filled with what was saved.
+    // The username they sign in with is not changed here.
+    gkInput('Display name', 'display_name', 'maxlength="150"', 'text', p.display_name || '') +
+    gkInput('Email', 'email', 'maxlength="200"', 'email', p.email || '') +
+    gkInput('Phone', 'phone', 'maxlength="20" inputmode="tel"', 'tel', p.phone || '') +
+    gkInput('Joining date', 'joining_date', '', 'date', p.joining_date || '') +
     gkInput('Employee code', 'employee_code', 'maxlength="30"', 'text', p.employee_code) +
     gkSelect('Employment type', 'employment_type', [['', 'Not set'], ...(choices.employment_types || []).map(t => [t.code, t.name])], p.employment_type) +
     gkSelect('Status', 'status', (choices.statuses || []).map(s => [s.code, s.name]), p.status) +
@@ -209,7 +215,8 @@ gkScreen('person', {
     details: async form => {
       const v = gkValues(form);
       await pePropose('person_profile_set', {
-        user_id: Number(form.dataset.id), employee_code: v.employee_code || null, employment_type: v.employment_type || null,
+        user_id: Number(form.dataset.id), display_name: v.display_name || '', email: v.email || '', phone: v.phone || '',
+        joining_date: v.joining_date || '', employee_code: v.employee_code || null, employment_type: v.employment_type || null,
         status: v.status, last_working_day: v.last_working_day || null,
         emergency_contact_name: v.emergency_contact_name || '', emergency_contact_phone: v.emergency_contact_phone || ''});
     },
