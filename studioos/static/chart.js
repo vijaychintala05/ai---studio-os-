@@ -150,6 +150,8 @@ document.addEventListener('submit', async e => {
   if (!f) return;
   e.preventDefault();
   try {
+    const codeProblem = accountCodeProblem(f.code.value, 'new');
+    if (codeProblem) throw new Error(codeProblem);
     const body = {
       entity_id: state.coaEntity,
       name: f.name.value.trim(),

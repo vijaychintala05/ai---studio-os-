@@ -979,6 +979,8 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
                     'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
                     'reference_number': r.reference_number or '', 'billing': billing,
                     'vendor_id': r.vendor_id, 'expense_account_id': r.expense_account_id, 'project_id': r.project_id,
+                    'no_vendor_name': r.no_vendor_name or '', 'paid_through_id': r.paid_through_id,
+                    'customer_id': r.customer_id, 'billable_flag': bool(r.billable),
                     'submitted_by_id': r.submitted_by_id, 'submitted_by': people.get(r.submitted_by_id, ''),
                     'can_reverse': not blocked, 'blocked_reason': blocked})
     return {'expenses': out, 'truncated': truncated}

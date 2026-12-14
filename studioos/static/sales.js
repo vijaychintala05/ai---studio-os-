@@ -658,7 +658,9 @@ function salesPreview(form, book) {
       if (Number.isSafeInteger(qty) && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
         const sub = salesLineBase(qty, rate);
         const tax = (sub * BigInt(gst) + 5000n) / 10000n;
-        out.textContent = `Line total: ${salesMoney(Number(sub + tax))}`;
+        // A discount is taken off the rate: the quote keeps the rate after discount, which is what reopening shows.
+        const off = rate !== rawRate ? `Rate after discount ${salesMoney(rate)} (saved as the rate) · ` : '';
+        out.textContent = `${off}Line total: ${salesMoney(Number(sub + tax))}`;
       } else {
         out.textContent = '';
       }

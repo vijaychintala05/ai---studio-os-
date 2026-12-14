@@ -262,7 +262,7 @@ function bmItemsPanel() {
   const units = list.units || [];
   const rows = (list.items || []).map(it => `<form class="g-form section-gap" data-bm-item-edit="${Number(it.id)}">` +
     bkItemFieldsHtml(units, it) +
-    `<div class="money-form-actions"><button type="submit" class="btn btn-secondary btn-sm">Draft change</button>` +
+    `<div class="money-form-actions"><button type="submit" class="btn btn-secondary btn-sm">Send change for approval</button>` +
     `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-item-retire" data-id="${Number(it.id)}" data-name="${bmEsc(it.name)}">Retire</button></div></form>`).join('');
   return bmPanel('Item list', 'One name and one unit per item, so every supplier bill names it the same way. A change keeps the same item (spelling, spaces or unit); a retired item stays on past bills.',
     (rows || '<p class="muted">No items yet.</p>') +
