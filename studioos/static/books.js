@@ -246,7 +246,7 @@ function partyFields(kind) {
     {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
      placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
     {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
-    {name: 'gstin', label: supplier ? 'GSTIN (mandatory if registered)' : 'GSTIN (if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
     {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
     {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
     {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric"', placeholder: '9876543210'},
@@ -318,6 +318,12 @@ function partyFormValues(form, kind) {
     else out[f.name] = f.type === 'gst' || f.type === 'tds' ? el.value : String(el.value).trim();
   }
   return out;
+}
+
+// The server's rule, said before sending: a GST-registered supplier or client needs its GSTIN.
+function partyGstinMissing(values) {
+  return String(values.gst_treatment || '').startsWith('registered') && !String(values.gstin || '').trim()
+    ? 'GSTIN is mandatory for a GST-registered supplier or client. Enter it, or choose another GST treatment.' : '';
 }
 
 function bkVendorFormHtml() {
@@ -720,6 +726,7 @@ function bkProposeEntryReversal(kind, id, reason) {
 
 /* Recorded expenses, like Zoho's Expenses list: reverse a wrong one or correct its amount; both drafts go for approval. */
 function bkExpensesHtml(d) {
+  if (state.bk) state.bk.expenses = d;
   const rows = d?.expenses || [];
   if (!rows.length) return '<p class="muted">No expenses recorded yet.</p>';
   const canWrite = BK_WRITE_ROLES.includes(state.user?.role);
@@ -728,7 +735,7 @@ function bkExpensesHtml(d) {
   const body = rows.map(x => {
     const ref = `${x.vendor || x.note || 'expense'} on ${x.date}`;
     const btn = (act, label) => `<button type="button" class="btn btn-secondary btn-sm" data-bk-expense-action="${act}" data-id="${Number(x.id)}" data-paise="${Number(x.amount_paise)}" data-ref="${esc(ref)}">${label}</button>`;
-    const actions = !canWrite ? '' : x.can_reverse ? `<div class="money-row-actions">${btn('amount', 'Change amount')}${btn('reverse', 'Reverse')}</div>`
+    const actions = !canWrite ? '' : x.can_reverse ? `<div class="money-row-actions">${btn('edit', 'Change')}${btn('reverse', 'Reverse')}</div>`
       : `<span class="muted">${esc(x.blocked_reason)}</span>`;
     const sub = [x.note, x.project, x.category, x.reference_number ? `Ref ${x.reference_number}` : '', manyCompanies ? x.company : '']
       .filter(Boolean).map(esc).join(' · ');
@@ -741,7 +748,8 @@ function bkExpensesHtml(d) {
   const total = rows.reduce((sum, x) => sum + Number(x.amount_paise || 0), 0);
   // The list holds the latest 200; say so rather than let an older expense look missing.
   const more = d.truncated ? `<p class="muted">Showing the latest ${rows.length} expenses. Older ones are in the reports.</p>` : '';
-  return `<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
+  const editing = canWrite ? rows.find(x => x.id === Number(state.bk?.expenseEditId) && x.can_reverse) : null;
+  return `${editing ? bkExpenseEditHtml(editing) : ''}<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
     `<input type="search" id="bkExpSearch" class="form-input" data-bk-exp-search autocomplete="off">` +
     `<p class="muted" data-bk-exp-summary aria-live="polite">${rows.length} expense${rows.length === 1 ? '' : 's'} · Total ${esc(bkRs(total))}</p>` +
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
@@ -853,6 +861,88 @@ function bkFilterPaymentsMade(root) {
   });
   const none = root.querySelector('#bkPaidNone');
   if (none) none.hidden = shown > 0;
+}
+
+/* Changing a recorded expense: the fields of New expense (same labels), filled with what was posted. The old entry is
+   reversed and a corrected one posted once approved, so only what changed is sent, with the reason. */
+function bkExpenseEditHtml(x) {
+  const o = state.bk.billOpts;
+  const head = `<section class="panel money-inline-panel section-gap" data-bk-exp-edit><div class="panel-head"><div><div class="panel-title">Change this expense</div>` +
+    `<div class="muted">${esc(x.vendor || x.note || 'Expense')} on ${esc(bkDay(x.date))}. Once approved, the old entry is reversed and the corrected one posted.</div></div>` +
+    '<button type="button" class="btn btn-secondary btn-sm" data-bk-exp-edit-cancel>Close</button></div><div class="panel-body">';
+  if (!o) return head + '<div class="loading">Loading the form…</div></div></section>';
+  const opt = (value, label, chosen) => `<option value="${esc(value)}"${String(value) === String(chosen ?? '') ? ' selected' : ''}>${esc(label)}</option>`;
+  const vendors = (o.vendors || []).map(v => opt(v.id, v.name, x.vendor_id));
+  const noVendor = x.vendor_id ? '' : opt('', x.vendor ? `No supplier (${x.vendor})` : 'No supplier', '');
+  const accounts = (o.accounts || []).filter(a => Number(a.entity_id) === Number(x.entity_id));
+  const knownAccount = accounts.some(a => Number(a.id) === Number(x.expense_account_id));
+  const projects = (o.projects || []).filter(pr => Number(pr.company_id) === Number(x.entity_id));
+  const knownProject = !x.project_id || projects.some(pr => Number(pr.id) === Number(x.project_id));
+  const field = (label, control) => `<label class="g-field"><span>${label}</span>${control}</label>`;
+  return head + `<form id="bkExpenseEditForm" data-id="${Number(x.id)}"><div class="g-form">` +
+    field('Date *', `<input type="date" name="date" class="form-input" required value="${esc(x.date)}">`) +
+    field('Supplier *', `<select name="vendor_id" class="form-input">${noVendor}${vendors.join('')}</select>`) +
+    field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${knownAccount ? '' : opt(x.expense_account_id, 'The account it was posted to', x.expense_account_id)}${accounts.map(a => opt(a.id, `${a.code} ${a.name}`, x.expense_account_id)).join('')}</select>`) +
+    field('Amount *', `<input name="amount" class="form-input" required inputmode="decimal" value="${(Number(x.amount_paise) / 100).toFixed(2)}">`) +
+    field('Project', `<select name="project_id" class="form-input"><option value="">No project</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
+    field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
+    field('Notes', `<input name="note" class="form-input" maxlength="1000" value="${esc(x.note || '')}">`) +
+    field('Why *', '<input name="reason" class="form-input" required maxlength="400">') +
+    '</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send change for approval</button>' +
+    '<button type="button" class="btn btn-secondary" data-bk-exp-edit-cancel>Cancel</button></div></form></div></section>';
+}
+
+// Only what the Change form changed, as the correction draft's fields. Throws when nothing changed.
+function bkExpenseEditChanges(x, v) {
+  const amount = bkParsePaise(v.amount);
+  if (!amount) throw new Error('Enter an amount in rupees, like 1250.50.');
+  const reason = String(v.reason || '').trim();
+  if (!reason) throw new Error('Say why the expense is changing.');
+  const data = {expense_id: Number(x.id), before_amount_paise: Number(x.amount_paise), amount_paise: amount, reason};
+  const id = raw => (raw === '' || raw === undefined ? null : Number(raw));
+  if (v.date && v.date !== x.date) data.date = v.date;
+  if (id(v.vendor_id) !== (x.vendor_id ?? null)) data.vendor_id = id(v.vendor_id);
+  if (id(v.expense_account_id) !== (x.expense_account_id ?? null)) data.expense_account_id = id(v.expense_account_id);
+  if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
+  const ref = String(v.reference_number || '').trim();
+  if (ref !== String(x.reference_number || '')) data.reference_number = ref;
+  const note = String(v.note || '').trim();
+  if (note !== String(x.note || '')) data.note = note;
+  if (Object.keys(data).length === 4 && amount === Number(x.amount_paise)) throw new Error('Nothing is changed yet. Change a field first.');
+  return data;
+}
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest?.('#bkExpenseEditForm');
+  if (!form) return;
+  e.preventDefault();
+  const x = (state.bk.expenses?.expenses || []).find(r => r.id === Number(form.dataset.id));
+  if (!x) return;
+  const v = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.value]));
+  const button = form.querySelector('button[type="submit"]');
+  try {
+    const data = bkExpenseEditChanges(x, v);
+    if (button) button.disabled = true;
+    const res = await bkProposeExpenseChange('finance_correct_expense', data);
+    state.bk.expenseEditId = null;
+    notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+    bkRedrawExpenses();
+  } catch (err) {
+    notify(err.message, true);
+    if (button) button.disabled = false;
+  }
+});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('[data-bk-exp-edit-cancel]')) return;
+  state.bk.expenseEditId = null;
+  bkRedrawExpenses();
+});
+
+// The expenses list lives in a drawer that render() does not draw, so it is drawn again in place.
+function bkRedrawExpenses() {
+  const box = document.querySelector('[data-bk-exp-list]')?.parentElement;
+  if (box && state.bk.expenses) box.innerHTML = bkExpensesHtml(state.bk.expenses);
 }
 
 function bkProposeExpenseChange(kind, data) {
@@ -1320,7 +1410,10 @@ document.addEventListener('submit', async e => {
   if (!p) return;
   const body = {request_key: form.dataset.requestKey || formRequestKey()};
   form.dataset.requestKey = body.request_key;
-  Object.assign(body, bkPartyEditChanges(partyFormValues(form, p.kind === 'vendor' ? 'vendor' : 'client'), p));
+  const values = partyFormValues(form, p.kind === 'vendor' ? 'vendor' : 'client');
+  const gstError = partyGstinMissing(values);
+  if (gstError) { notify(gstError, true); return; }
+  Object.assign(body, bkPartyEditChanges(values, p));
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   try {
@@ -1438,29 +1531,23 @@ document.addEventListener('click', e => {
   }
   const expenseAction = e.target.closest('[data-bk-expense-action]');
   if (expenseAction && !expenseAction.disabled) {
-    const id = Number(expenseAction.dataset.id), before = Number(expenseAction.dataset.paise);
+    const id = Number(expenseAction.dataset.id);
     const ref = expenseAction.dataset.ref || 'this expense';
     (async () => {
-      let data, kind;
-      if (expenseAction.dataset.bkExpenseAction === 'amount') {
-        const raw = await askText(`What should the amount for ${ref} be, in rupees? The old entry is reversed and a corrected one is drafted for approval.`, (before / 100).toFixed(2), 'Next');
-        if (typeof raw !== 'string') return;
-        const amount = bkParsePaise(raw);
-        if (!amount) { notify('Enter an amount in rupees, like 1250.50.', true); return; }
-        if (amount === before) { notify('That is the same amount.', true); return; }
-        const reason = await askText(`Why change ${ref}?`, '', 'Draft correction');
-        if (!reason || !String(reason).trim()) return;
-        kind = 'finance_correct_expense';
-        data = {expense_id: id, before_amount_paise: before, amount_paise: amount, reason: String(reason).trim()};
-      } else {
-        const reason = await askText(`Why reverse ${ref}? A reversing entry is drafted for approval; the expense and its reversal stay in the ledger history.`, '', 'Draft reversal');
-        if (!reason || !String(reason).trim()) return;
-        kind = 'finance_reverse_expense';
-        data = {expense_id: id, reason: String(reason).trim()};
+      if (expenseAction.dataset.bkExpenseAction === 'edit') {
+        state.bk.expenseEditId = id;
+        if (!state.bk.billOpts) {
+          api('/api/books/bill-options').then(r => { state.bk.billOpts = r; bkRedrawExpenses(); }).catch(err => notify(err.message, true));
+        }
+        bkRedrawExpenses();
+        document.querySelector('[data-bk-exp-edit]')?.scrollIntoView?.({block: 'start'});
+        return;
       }
+      const reason = await askText(`Why reverse ${ref}? A reversing entry is drafted for approval; the expense and its reversal stay in the ledger history.`, '', 'Draft reversal');
+      if (!reason || !String(reason).trim()) return;
       expenseAction.disabled = true;
       try {
-        const res = await bkProposeExpenseChange(kind, data);
+        const res = await bkProposeExpenseChange('finance_reverse_expense', {expense_id: id, reason: String(reason).trim()});
         notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
       } catch (err) {
         notify(err.message, true);
@@ -1912,6 +1999,8 @@ document.addEventListener('submit', async e => {
   const vForm = e.target.closest('#bkVendorForm');
   if (vForm) {
     e.preventDefault();
+    const gstError = typeof partyGstinMissing === 'function' ? partyGstinMissing(partyFormValues(vForm, 'vendor')) : '';
+    if (gstError) { notify(gstError, true); return; }
     const btn = vForm.querySelector('button[type="submit"]');
     if (btn) btn.disabled = true;
     try {

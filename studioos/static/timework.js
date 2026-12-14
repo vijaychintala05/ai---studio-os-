@@ -28,8 +28,7 @@ function twMyPanels() {
   const mine = gkGet('tw:mine', async () => (await api('/api/time/entries')).filter(e => e.user_id === state.user.id));
   const cal = gkGet('tw:cal', () => api('/api/time/calendar'));
   const tasks = twTasks();
-  const add = gkForm('add', gkSelect('Task', 'task_id', [['', 'A general activity instead'], ...tasks.map(t => [t.id, t.title])], '') +
-    gkInput('General activity (if no task)', 'activity', 'maxlength="80"') + gkInput('Date', 'work_date', 'required', 'date') +
+  const add = gkForm('add', twTargetFields() + gkInput('Date', 'work_date', 'required', 'date') +
     gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"') + gkInput('Note (optional)', 'note', 'maxlength="1000"'), 'Save time entry');
   let list = gkWait(mine);
   if (Array.isArray(mine)) {
@@ -65,13 +64,21 @@ function twMyPanels() {
   ]);
 }
 
-/* Changing an entry: the date, hours and note it was logged with, filled in, with the same labels and limits as Add time.
-   What it was logged against (a task or an activity) stays; the server keeps it. Only what changed is sent. */
+/* The task and general activity boxes of Add time; a change fills them with the entry's own (its task is offered even
+   when it has since finished, so the form opens as it was saved). */
+function twTargetFields(e = {}) {
+  const tasks = twTasks();
+  const own = e.task_id && !tasks.some(t => t.id === Number(e.task_id)) ? [[Number(e.task_id), twTaskName(e.task_id)]] : [];
+  return gkSelect('Task', 'task_id', [['', 'A general activity instead'], ...own, ...tasks.map(t => [t.id, t.title])], e.task_id ? String(e.task_id) : '') +
+    gkInput('General activity (if no task)', 'activity', 'maxlength="80"', 'text', e.task_id ? '' : (e.activity || ''));
+}
+
+/* Changing an entry: every box of Add time, filled in, with the same labels and limits. Only what changed is sent. */
 function twEditForm(e) {
   return gkPanel('Change this entry', `On ${twOn(e)}. Only what you change is sent, and the entry waits to be submitted again.`,
-    gkForm('editTime', gkInput('Date', 'work_date', 'required', 'date', e.work_date || '') +
+    gkForm('editTime', twTargetFields(e) + gkInput('Date', 'work_date', 'required', 'date', e.work_date || '') +
       gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"', 'text', twHours(e.minutes)) +
-      gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', e.note || ''), 'Draft change', `data-id="${Number(e.id)}"`) +
+      gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', e.note || ''), 'Save change', `data-id="${Number(e.id)}"`) +
     gkButton('cancelEdit', 'Cancel'));
 }
 
@@ -99,10 +106,17 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
       const e = (Array.isArray(mine) ? mine : []).find(x => x.id === id) || {};
       const v = gkValues(form);
       const data = {entry_id: id};
+      if (v.task_id !== undefined || v.activity !== undefined) {
+        const taskId = v.task_id ? Number(v.task_id) : null, activity = taskId ? '' : String(v.activity || '').trim();
+        if (!taskId === !activity) throw new Error('Choose one: a task, or a general activity.');
+        if (taskId !== (e.task_id ? Number(e.task_id) : null) || activity !== (e.task_id ? '' : (e.activity || ''))) {
+          if (taskId) data.task_id = taskId; else data.activity = activity;
+        }
+      }
       if (v.work_date !== undefined && v.work_date !== (e.work_date || '')) data.work_date = v.work_date;
       if (v.hours !== undefined) { const minutes = twMinutes(v.hours); if (minutes !== Number(e.minutes)) data.minutes = minutes; }
       if (v.note !== undefined && v.note !== (e.note || '')) data.note = v.note;
-      if (Object.keys(data).length === 1) throw new Error('Nothing is changed yet. Change the date, hours or note first.');
+      if (Object.keys(data).length === 1) throw new Error('Nothing is changed yet. Change the task, date, hours or note first.');
       await twPropose('time_edit', data);
       state.gk.ui.twEditId = null;
     },
