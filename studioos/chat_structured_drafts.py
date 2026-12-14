@@ -1,5 +1,6 @@
 """Allowlisted chat drafts using the same input models as the manual forms."""
 from importlib import import_module
+from typing import Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -68,6 +69,7 @@ OPERATIONS = {
         'project_note': (__name__, 'ProjectNoteChatIn', 'site_update'),
         'task_comment': (__name__, 'TaskCommentChatIn', 'task_comment'),
         'create_task': (__name__, 'TaskCreateChatIn', 'create_task'),
+        'update_task': (__name__, 'TaskUpdateChatIn', 'update_task'),
     },
     'project_and_work_manage': {
         'add_stage': (None, None, 'work_stage'),
@@ -76,6 +78,13 @@ OPERATIONS = {
         'set_budget': (None, None, 'budget_set'),
         'publish_workflow': (__name__, 'WorkflowPublishChatIn', 'work_workflow_publish'),
         'retire_workflow': (__name__, 'WorkflowRetireChatIn', 'work_workflow_retire'),
+        # New or changed contacts and projects (the older chat reaches these through its own intents).
+        'create_client': (__name__, 'ClientCreateChatIn', 'create_client'),
+        'update_client': (__name__, 'ClientUpdateChatIn', 'update_client'),
+        'create_vendor': (__name__, 'VendorCreateChatIn', 'create_vendor'),
+        'update_vendor': (__name__, 'VendorUpdateChatIn', 'update_vendor'),
+        'create_project': (__name__, 'ProjectCreateChatIn', 'create_project'),
+        'update_project': (__name__, 'ProjectUpdateChatIn', 'update_project'),
     },
     'viewspecs_and_dashboards': {
         'create_view': (__name__, 'ViewCreateChatIn', 'view_create'),
@@ -86,7 +95,19 @@ OPERATIONS = {
 }
 # Offered only to the agent (STUDIOOS_AGENT_DRAFTS). The older chat path has its own wording for notes and tasks, and
 # its prompt is already close to the request size limit (ai_usage.reserve), so it does not list these.
-AGENT_ONLY = {'timer_and_work_propose': frozenset({'project_note', 'task_comment', 'create_task'})}
+AGENT_ONLY = {'timer_and_work_propose': frozenset({'project_note', 'task_comment', 'create_task', 'update_task'}),
+              'project_and_work_manage': frozenset({'create_client', 'update_client', 'create_vendor', 'update_vendor',
+                                                    'create_project', 'update_project'})}
+# How open_form names a form to the agent when the action table's label does not say what the agent may draft there.
+AGENT_LABELS = {
+    'project_and_work_manage': ('New or changed suppliers (vendors), clients and projects; project stages, budgets '
+                                'and workflows'),
+    'timer_and_work_propose': 'Project notes, task comments, new tasks, task changes (progress, status, due date)',
+}
+# Kinds whose chat fields are already the ticket's own field names: empty values are dropped so an update changes
+# only what the person said.
+CONTACT_AND_PROJECT_KINDS = frozenset({'create_client', 'update_client', 'create_vendor', 'update_vendor',
+                                       'create_project', 'update_project', 'update_task'})
 ADDITIONAL_ROLES = {'books_ledger_draft': FINANCE_WRITE}
 IDEMPOTENT = {'sales_advance', 'sales_allocate_advance', 'finance_transfer', 'finance_manual_journal',
               'finance_direct_bill_payment', 'finance_payment'}
@@ -205,6 +226,19 @@ def prepare(key, fields, source_id, *, agent=False):
         payload = _compile_view_create_payload(payload, source_id)
     if kind in ('site_update', 'task_comment', 'create_task'):
         payload = _work_note_payload(kind, payload)
+    if kind in CONTACT_AND_PROJECT_KINDS:
+        payload = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.items()}
+        payload = {k: v for k, v in payload.items() if v is not None and v != ''}
+        from .ticket_intelligence import clean_phone
+        for field in ('phone', 'client_phone'):
+            if field in payload:
+                try:
+                    clean_phone(payload[field])
+                except ValueError:
+                    raise ValueError('That phone number does not look right: an Indian mobile number has 10 digits '
+                                     'and starts with 6, 7, 8 or 9. What is the number?') from None
+        if kind.startswith('update_') and set(payload) == {'id'}:
+            raise ValueError('What should change? Nothing was saved.')
     if kind in IDEMPOTENT:
         payload['idempotency_key'] = f'chat-draft:{source_id}'
     if kind == 'finance_expense':
@@ -242,6 +276,75 @@ def _work_note_payload(kind, payload):
     if kind == 'task_comment':
         return {'id': clean['task_id'], 'project': project, 'note': clean['note']}
     return {'project': project, **{k: v for k, v in clean.items() if v != ''}}
+
+
+class ClientCreateChatIn(BaseModel):
+    """A new client. Only the name is needed; the rest can be added now or later."""
+    name: str = Field(min_length=2, max_length=200)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    email: Optional[str] = Field(default=None, max_length=200)
+    trade: Optional[str] = Field(default=None, max_length=120)
+    gstin: Optional[str] = Field(default=None, max_length=20)
+    pan: Optional[str] = Field(default=None, max_length=12)
+    gst_treatment: Optional[str] = Field(default=None, max_length=40)
+    state_code: Optional[str] = Field(default=None, max_length=2)
+    billing_address: Optional[str] = Field(default=None, max_length=1000)
+    shipping_address: Optional[str] = Field(default=None, max_length=1000)
+    payment_terms_days: Optional[int] = Field(default=None, ge=0, le=365)
+
+
+class VendorCreateChatIn(ClientCreateChatIn):
+    """A new supplier (vendor). ``trade`` is what they supply or do, such as false ceiling or plywood."""
+    default_tds_section: Optional[str] = Field(default=None, max_length=16)
+    bank_account_name: Optional[str] = Field(default=None, max_length=200)
+    bank_ifsc: Optional[str] = Field(default=None, max_length=11)
+
+
+class ClientUpdateChatIn(ClientCreateChatIn):
+    """A change to an existing client: its number from the parties table and only the details that change."""
+    id: int = Field(gt=0)
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+
+
+class VendorUpdateChatIn(VendorCreateChatIn):
+    id: int = Field(gt=0)
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+
+
+class ProjectCreateChatIn(BaseModel):
+    """A new project. ``client`` is the client's name; StudioOS links an existing client of that name."""
+    name: str = Field(min_length=2, max_length=200)
+    client: Optional[str] = Field(default=None, max_length=200)
+    client_id: Optional[int] = Field(default=None, gt=0)
+    client_phone: Optional[str] = Field(default=None, max_length=40)
+    location: Optional[str] = Field(default=None, max_length=300)
+    stage: Optional[str] = Field(default=None, max_length=60)
+    service_type: Optional[str] = Field(default=None, max_length=60)
+    company_id: Optional[int] = Field(default=None, gt=0)
+    amount_paise: Optional[int] = Field(default=None, ge=0)
+    start_date: Optional[str] = Field(default=None, min_length=10, max_length=10)
+    end_date: Optional[str] = Field(default=None, min_length=10, max_length=10)
+    project_type: Optional[str] = Field(default=None, max_length=60)
+    manager: Optional[str] = Field(default=None, max_length=150)
+    description: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ProjectUpdateChatIn(ProjectCreateChatIn):
+    """A change to an existing project: its number from the projects table and only the details that change."""
+    id: int = Field(gt=0)
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+
+
+class TaskUpdateChatIn(BaseModel):
+    """A change to an existing task: its number from the tasks table and only what changes."""
+    id: int = Field(gt=0)
+    title: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    assignee: Optional[str] = Field(default=None, max_length=120)
+    due_date: Optional[str] = Field(default=None, min_length=10, max_length=10)
+    progress: Optional[int] = Field(default=None, ge=0, le=100)
+    status: Optional[str] = Field(default=None, max_length=40)
+    priority: Optional[str] = Field(default=None, max_length=20)
+    description: Optional[str] = Field(default=None, max_length=2000)
 
 
 class ProjectMemberChatIn(BaseModel):
