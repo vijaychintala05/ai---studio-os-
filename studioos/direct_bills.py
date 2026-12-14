@@ -178,10 +178,8 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
                 raise ValueError(f'Bill line {idx}: give the quantity and rate for {item.name}, so its cost can be '
                                  'compared across projects.')
         bps = raw.get('tax_rate_bps', 0)
-        from .tax_engine import GST_RATES_BPS
-        if type(bps) is not int or bps not in GST_RATES_BPS:
-            raise ValueError(f'Bill line {idx}: GST rate must be one of '
-                             + ', '.join(f'{b // 100}%' for b in GST_RATES_BPS) + '.')
+        from .tax_engine import check_gst_rate
+        check_gst_rate(bps, f'Bill line {idx}: GST rate')
         tax_paise = (amount * bps + 5000) // 10000 if bps else 0
         pid = raw.get('project_id')
         if pid is not None:
@@ -388,6 +386,9 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         from .expense_lines import company_state
         from .gst_states import place_label
         home = company_state(db, ent.id)
+        if not home:
+            from .expense_lines import STATE_NOT_SET
+            raise ValueError(STATE_NOT_SET)
         if (sup_state == home) != (supply_type == 'intra'):
             raise ValueError(f"{supplier.name}'s GSTIN is from {place_label(sup_state)}, "
                              + ("the company's own state, so the bill carries CGST and SGST (supply type intra)."

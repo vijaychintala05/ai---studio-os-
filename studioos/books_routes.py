@@ -20,6 +20,7 @@ from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
 from .books_details import DEFAULT_PAYMENT_TERMS_DAYS   # Net 30 for a new client or supplier
 from .chart_rules import postable_clause
+from .tax_engine import DEFAULT_GST_RATE_BPS   # the rate a new line starts at
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
@@ -1542,12 +1543,12 @@ def create_finance_attachment_draft(v: FinanceAttachmentIn, user: User = Depends
 
 
 class TaxPreviewIn(BaseModel):
-    firm_state_code: str = Field(default='29', min_length=2, max_length=2)
-    counterparty_state_code: str = Field(default='29', min_length=2, max_length=2)
+    firm_state_code: str = Field(min_length=2, max_length=2)   # chosen on the form, never assumed
+    counterparty_state_code: str | None = Field(default=None, min_length=2, max_length=2)   # none = same as the firm
     site_state_code: str | None = Field(default=None, min_length=2, max_length=2)
     sac_hsn: str = Field(default='', max_length=20)
     taxable_paise: int = Field(ge=0)
-    gst_rate_bps: int = Field(default=1800, ge=0, le=2800)
+    gst_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)   # checked against the one rate list
     itc_category: str | None = None
     gstr2b_matched: bool = True
     days_unpaid: int = 0

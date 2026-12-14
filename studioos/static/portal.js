@@ -48,7 +48,7 @@
   // "13 Dec 2026, 8:14 pm" for a time and "20 Dec 2026" for a day; blank, never "Invalid Date", when there is none.
   function when(iso) {
     var d = new Date(iso);
-    return iso && !isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+    return iso && !isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (typeof state !== 'undefined' && state.zone) || undefined}) : '';
   }
   function day(iso) {
     var d = new Date(String(iso || '').slice(0, 10) + 'T00:00:00');
@@ -95,6 +95,7 @@
   /* ---------- main ---------- */
   function start() {
     api('/me').then(function (me) {
+      state.zone = me.time_zone || '';   // the studio's time zone, for every time shown
       $('who').textContent = 'Signed in as ' + me.name;
       $('project-name').textContent = me.project;
       document.title = me.project + ' · Client portal';

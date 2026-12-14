@@ -257,7 +257,10 @@ def portal_context(request: Request) -> PortalContext:
 
 @router.get('/portal-api/me')
 def portal_me(ctx: PortalContext = Depends(portal_context)):
-    return {'name': ctx.contact_name, 'project': ctx.project_name}
+    from .time_rules import studio_zone
+    # The studio's time zone, so the portal shows times as the studio keeps them, not the client's computer.
+    return {'name': ctx.contact_name, 'project': ctx.project_name,
+            'time_zone': getattr(studio_zone(), 'key', 'Asia/Kolkata')}
 
 
 @router.post('/portal-api/logout')

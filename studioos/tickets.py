@@ -113,7 +113,7 @@ ALLOWED_FIELDS={
  'metadata_document_revision':{'template_key','expected_version','definition'},
  'metadata_document_issue':{'template_key','project_id','expected_revision','source_digest'},
  'metadata_document_withdraw':{'template_key','project_id','expected_revision','reason'},
- 'finance_setup':{'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked','project_ids_to_assign'},
+ 'finance_setup':{'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked','project_ids_to_assign','state_code'},
  'finance_open_petty_cash':{'entity_id','user_id'},
  'finance_enable_cash':{'entity_id'},
  CATEGORY_TYPE:CATEGORY_FIELDS,

@@ -147,8 +147,13 @@ def required_text(x,label,maxlen=120):
 
 def setup_input(db:Session,d:dict):
     keys={'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked'}
-    if set(d) - {'project_ids_to_assign'} != keys:
+    if set(d) - {'project_ids_to_assign', 'state_code'} != keys:
         raise ValueError('Choose a company, account codes and bank account.')
+    if 'state_code' in d:
+        # The company's GST state decides CGST + SGST or IGST on every bill and invoice (round 5: asked, not guessed).
+        from .gst_states import STATE_NAMES
+        if str(d['state_code'] or '') not in STATE_NAMES:
+            raise ValueError('Choose the state the company is registered in for GST.')
     from .project_links import projects_for_first_company
     expected = [project.id for project in projects_for_first_company(db)]
     if 'project_ids_to_assign' in d and d['project_ids_to_assign'] != expected:
@@ -1531,6 +1536,11 @@ def apply_item(db:Session,item,actor):
                payable_account_id=accounts['payable'].id,approval_ticket_id=item.ticket_id))
         db.add(RegisteredBank(entity_id=obj.id,display_name=d['bank_name'],masked_identifier=d['bank_masked'],
                                gl_account_id=accounts['bank'].id))
+        if d.get('state_code'):
+            # TDS stays on, as bills already assumed with no setting; Tax & Recurring can turn it off.
+            from .db import FinanceTaxSetting
+            db.add(FinanceTaxSetting(entity_id=obj.id, gstin='', state_code=str(d['state_code']),
+                                     tds_deductor_active=True, composition_scheme=False, ticket_id=item.ticket_id))
         rid=obj.id;kind='accounting_entity'
     elif typ=='finance_open_petty_cash':
         from .chart_of_accounts import _code_for

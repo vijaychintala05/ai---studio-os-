@@ -5,7 +5,7 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function accountName(a){return String(a?.name||a?.code||'').trim();}   // an account as people know it: its name, not its code
 function text(s){return esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');}
 function inr(n){return '₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});}
-function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});}
+function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:studioZone()});}
 function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('studioos_csrf='))?.split('=')[1]||'');}
 function hasFinance(){return ['admin','manager','accounts'].includes(state.user?.role);}
 function isApprover(){return ['admin','manager'].includes(state.user?.role);}
@@ -16,6 +16,7 @@ function dayText(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso??'').t
 function localMonthIso(){return localTodayIso().slice(0,7);}
 function gstRatesBps(){return (state.facts&&state.facts.gst_rates_bps)||[0,500,1200,1800,2800];}   // the server's one GST list (tax_engine.GST_RATES_BPS); the fallback is only for the first moment before it loads
 function gstRateOptions(selected){const list=gstRatesBps().slice();const cur=Number(selected);if(Number.isInteger(cur)&&!list.includes(cur))list.push(cur);return list.sort((a,b)=>a-b).map(b=>`<option value="${b}"${b===cur?' selected':''}>${b/100}%</option>`).join('');}
+function defaultGstRateBps(){const b=Number(state.facts&&state.facts.default_gst_rate_bps);return Number.isInteger(b)?b:1800;}   // the server's DEFAULT_GST_RATE_BPS
 function tdsSections(){return (state.facts&&state.facts.tds_sections)||[];}   // the server's one TDS list (tax_engine.TDS_SECTIONS)
 function tdsSectionOptions(selected,withRates){return '<option value="">None</option>'+tdsSections().map(s=>`<option value="${esc(s.code)}"${s.code===selected?' selected':''}>${esc(s.code.replace('_TECH',' Technical'))} (${esc(s.label)}${withRates?', '+esc(s.rate):''})</option>`).join('');}
 function defaultTermsDays(){const d=Number(state.facts&&state.facts.default_payment_terms_days);return Number.isInteger(d)?d:30;}   // the server's DEFAULT_PAYMENT_TERMS_DAYS

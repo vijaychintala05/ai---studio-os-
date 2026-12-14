@@ -50,7 +50,7 @@ def test_bank_balances_are_read_together_and_include_reversals(admin):
     _, _, company = books(admin)
     for suffix in ('First Empty', 'Second Empty'):
         save(admin, propose(admin, 'finance_setup', {
-            'entity_name': f'Fictional {suffix} Company', 'expense_code': '5000', 'ap_code': '2100',
+            'state_code': '29', 'entity_name': f'Fictional {suffix} Company', 'expense_code': '5000', 'ap_code': '2100',
             'bank_code': '1000', 'bank_name': f'Fictional {suffix} Bank', 'bank_masked': '****1234',
         }))
     for path in ('/api/books/home', '/api/home'):
