@@ -75,7 +75,7 @@ class Records:
         self.events, self.responses, self.findings, self.detail, self.n = [], [], [], [], 0
         page.on('pageerror', lambda e: self.events.append(f'JavaScript error: {e}'[:300]))
         page.on('console', lambda m: m.type == 'error' and not m.text.startswith('Failed to load resource') and self.events.append(f'Console: {m.text[:200]}'))
-        page.on('response', self.responses.append)
+        page.on('response', lambda r: self.responses.append(r))
         page.on('dialog', lambda d: d.dismiss())   # a native confirm is never accepted
 
     # ------------------------------------------------------------------ browser helpers

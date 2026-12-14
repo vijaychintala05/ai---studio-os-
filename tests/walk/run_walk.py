@@ -10,6 +10,7 @@ Usage: python tests/walk/run_walk.py --out walk-output [--mode explore|records|e
 With more than one mode, each writes into its own subfolder of --out (walk-output/explore, walk-output/records), in
 the order given, against the same seeded server.
 """
+import traceback
 import argparse, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
@@ -83,7 +84,7 @@ def main():
                     explore.run(f'http://127.0.0.1:{PORT}', out / mode if len(modes) > 1 else out, mode)
                 except Exception as error:   # one mode failing still lets the next one run
                     print(f'walk mode {mode} failed: {error}')
-                    Path(out, f'{mode}-error.txt').write_text(str(error))
+                    Path(out, f'{mode}-error.txt').write_text(traceback.format_exc())
                     failed.append(mode)
     finally:
         proc.terminate()
