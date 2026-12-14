@@ -269,7 +269,7 @@ function tpRenderPanel() {
         <span class="muted">Quick 10–15s task setup</span>
       </div>
       <div class="field">
-        <label for="f-title">Task name <span class="req-star">*</span></label>
+        <label for="f-title">Task title <span class="req-star">*</span></label>
         <input class="form-input" id="f-title" name="title" type="text" required maxlength="400" placeholder="${d.mode === 'personal' ? 'e.g. Visit new client place today' : 'e.g. Issue revised flooring drawings'}" value="${esc(d.title)}" data-tp-field="title">
       </div>
       <div class="field">
@@ -300,7 +300,7 @@ function tpRenderPanel() {
 
       <div class="tp-grid-2">
         <div class="field">
-          <label for="tpAssignee">Assignee (Primary owner) <span class="req-star">*</span></label>
+          <label for="tpAssignee">Assignee <span class="req-star">*</span></label>
           <input class="form-input" id="tpAssignee" name="assignee" list="tpPeopleList" required placeholder="Select or type owner" value="${esc(d.assignee)}" data-tp-field="assignee">
           <datalist id="tpPeopleList">${ownerOptions.join('')}</datalist>
           ${ownerConflicts.join('')}
@@ -1428,7 +1428,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   }).join('');
 
   return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
-    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
+    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assignee</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
   </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
