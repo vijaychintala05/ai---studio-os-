@@ -562,7 +562,6 @@ function showLogin(message=''){
  showAuthForm('loginForm');
 }
 function updateIdentity(){
- $('sampleBadge').hidden=!state.settings?.sample_data;
  const env=state.settings?.environment||'development';
  $('envLabel').dataset.env=env;document.body.dataset.env=env;$('envText').textContent=({production:'LIVE DATA',test:'TEST COPY · NOT LIVE',development:'DEVELOPMENT'})[env]||'DEVELOPMENT';
  const fin=hasFinance(),approver=isApprover(),admin=isAdmin();
