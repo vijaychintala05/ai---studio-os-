@@ -10,6 +10,8 @@ permissions:
 jobs:
   walk:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +23,12 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - name: Walk every screen
         run: python tests/walk/run_walk.py --out walk-output --mode "${WALK_MODE:-explore}"
-      - uses: actions/upload-artifact@v4
+      # Results go to their own throwaway branch (made-up data only), so they can be read back with git.
+      - name: Save results to a walk-results branch
         if: always()
-        with:
-          name: walk-output
-          path: walk-output
-          retention-days: 7
+        run: |
+          cd walk-output
+          git init -q -b results
+          git -c user.name=walk -c user.email=walk@example.invalid add -A
+          git -c user.name=walk -c user.email=walk@example.invalid commit -q -m "Walk run ${GITHUB_RUN_NUMBER}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" results:refs/heads/walk-results/run-${GITHUB_RUN_NUMBER}

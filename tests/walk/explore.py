@@ -76,9 +76,9 @@ class Walker:
     def dump(self, label, path):
         self.settle()
         self.n += 1
-        name = f'{self.size}-{self.n:04d}-{re.sub(r"[^a-z0-9]+", "-", label.lower())[:60]}.png'
+        name = f'{self.size}-{self.n:04d}-{re.sub(r"[^a-z0-9]+", "-", label.lower())[:60]}.jpg'
         try:
-            self.page.screenshot(path=str(self.out / 'shots' / name), full_page=True, timeout=15000)
+            self.page.screenshot(path=str(self.out / 'shots' / name), full_page=True, timeout=15000, type='jpeg', quality=55)
         except Exception as error:
             name = f'screenshot failed: {error}'[:120]
         try:
