@@ -1,0 +1,93 @@
+"""The one place that decides what a valid date, phone number, email address or short text is.
+
+Pure functions with no database and no web imports, so any module (rules, routes, forms) can use them.
+Owner decisions (REFACTOR_PLAN.md section 6):
+- a date is written YYYY-MM-DD and nothing else (no 20260430, no week dates, no 2026-4-30);
+- a phone number is an Indian mobile: 10 digits starting 6-9, with an optional +91 and spaces or dashes; it is stored as the 10 digits.
+Amounts are parsed by `amount_text.py`, not here.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+
+_DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
+_PHONE_TEXT = re.compile(r'(?:\+?91[ -]?)?[6-9][\d -]{9,12}')   # shape only; the digits are counted below
+_EMAIL = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
+
+DAY_FORMAT_HELP = 'YYYY-MM-DD'
+PHONE_HELP = 'Enter a 10-digit mobile number, with or without +91.'
+EMAIL_HELP = 'Enter a valid email address.'
+
+
+def day_or_none(value) -> dt.date | None:
+    """The calendar day for text written exactly YYYY-MM-DD, else None. Surrounding spaces are ignored."""
+    if isinstance(value, dt.datetime):
+        return None
+    if isinstance(value, dt.date):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not _DAY.fullmatch(text):
+        return None
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def iso_day(value, label: str = 'Date', *, required: bool = True) -> dt.date | None:
+    """A real calendar day written YYYY-MM-DD. Blank gives None when not required."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise ValueError(f'{label} is required.')
+        return None
+    day = day_or_none(value)
+    if day is None:
+        raise ValueError(f'{label} must be a real day written as {DAY_FORMAT_HELP}.')
+    return day
+
+
+def not_in_future(day: dt.date, today: dt.date, label: str = 'Date') -> dt.date:
+    if day > today:
+        raise ValueError(f'{label} cannot be in the future.')
+    return day
+
+
+def day_order(first: dt.date | None, last: dt.date | None, first_label: str, last_label: str) -> None:
+    """`last` may not come before `first` (either may be missing)."""
+    if first and last and last < first:
+        raise ValueError(f'{last_label} cannot be before {first_label.lower()}.')
+
+
+def phone_digits(value) -> str | None:
+    """The 10-digit Indian mobile number inside the text, or None when it is not one."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not _PHONE_TEXT.fullmatch(text):
+        return None
+    digits = re.sub(r'\D', '', text)
+    if text.lstrip().startswith('+') or (len(digits) == 12 and digits.startswith('91')):
+        if not digits.startswith('91'):
+            return None
+        digits = digits[2:]
+    return digits if re.fullmatch(r'[6-9]\d{9}', digits) else None
+
+
+def phone(value, label: str = 'Phone') -> str:
+    digits = phone_digits(value)
+    if digits is None:
+        raise ValueError(PHONE_HELP)
+    return digits
+
+
+def is_email(value) -> bool:
+    return isinstance(value, str) and bool(_EMAIL.fullmatch(value.strip()))
+
+
+def email(value, label: str = 'Email') -> str:
+    if not is_email(value):
+        raise ValueError(EMAIL_HELP)
+    return value.strip()

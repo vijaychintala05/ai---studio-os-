@@ -11,6 +11,7 @@ Rules from the owner's plan:
 from __future__ import annotations
 
 import datetime as dt
+from .validators import day_or_none
 
 ENTRY_STATUSES = ('draft', 'submitted', 'approved', 'rejected')
 COUNTED_STATUSES = ('draft', 'submitted', 'approved')       # rejected time does not use up the limit
@@ -23,10 +24,10 @@ MAX_ENTRY_MINUTES = 1440
 
 
 def parse_date(value, what='Date'):
-    try:
-        return dt.date.fromisoformat(value)
-    except (TypeError, ValueError):
-        raise ValueError(f'{what} must be a date like 2026-03-31') from None
+    day = day_or_none(value)
+    if day is None:
+        raise ValueError(f'{what} must be a date like 2026-03-31')
+    return day
 
 
 def hours_text(minutes):

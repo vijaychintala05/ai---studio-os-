@@ -7,6 +7,8 @@ from sqlalchemy import select
 from .db import CustomFieldValue, FieldRule, User, add_audit
 
 
+from . import validators
+from .validators import day_or_none
 from .form_field_defs import PERSON_FIELDS, PROJECT_FIELDS, TASK_FIELDS   # the one definition of the form columns
 
 from .work_rules_core import ACCEPTED_PRIORITIES as _ACCEPTED_PRIORITIES, TASK_PRIORITIES as PRIORITIES   # the one list
@@ -88,17 +90,14 @@ def details(data, fields):
         if not value:
             continue
         if kind == 'date':
-            try:
-                if date.fromisoformat(value).isoformat() != value:
-                    raise ValueError()
-            except ValueError:
-                raise ValueError(f'{label} must be a valid calendar date.') from None
+            if day_or_none(value) is None:
+                raise ValueError(f'{label} must be a valid calendar date.')
         elif kind == 'select' and key == 'priority' and value not in _ACCEPTED_PRIORITIES:
             raise ValueError('Choose a valid task priority.')
-        elif kind == 'email' and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
-            raise ValueError('Enter a valid email address.')
-        elif kind == 'tel' and not re.fullmatch(r'\+?[\d ()-]+', value):
-            raise ValueError('Enter a valid phone number.')
+        elif kind == 'email':
+            value = validators.email(value)
+        elif kind == 'tel':
+            value = validators.phone(value, label)   # stored as the 10 digits, as the project's client phone column expects
         out[key] = value
     return out
 

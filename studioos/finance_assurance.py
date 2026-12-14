@@ -14,6 +14,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import case,func,or_,select
 from sqlalchemy.orm import Session
+from .validators import day_or_none
 
 from .db import (AccountingEntity, AccountingPolicy, FinanceAdvanceAllocation,
                  FinanceDirectBill, FinanceSupplierBill, FinanceSupplierPayment, FinanceReversal, FinanceVendorCredit,
@@ -41,13 +42,10 @@ def _date(value: str | None, label: str) -> date | None:
         return None
     if not isinstance(value, str) or len(value) != 10:
         raise ValueError(f'{label} must be YYYY-MM-DD')
-    try:
-        day = date.fromisoformat(value)
-        if day.isoformat() != value:
-            raise ValueError()
-        return day
-    except ValueError:
-        raise ValueError(f'{label} must be a valid YYYY-MM-DD date') from None
+    day = day_or_none(value)
+    if day is None:
+        raise ValueError(f'{label} must be a valid YYYY-MM-DD date')
+    return day
 
 
 def _date_window(start_date: str | None, end_date: str | None):

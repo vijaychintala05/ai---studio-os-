@@ -14,6 +14,7 @@ from .db import (FinanceBankAccess, FinanceBankLineExclusion, FinanceBankPeriodR
 
 from .fixed_assets import ASSET_FIELDS, ASSET_TYPES
 from .report_tags import TAG_FIELDS, TAG_TYPES
+from .validators import day_or_none
 
 PERIOD_TYPES = frozenset({'finance_bank_period_reconcile', 'finance_bank_period_unreconcile', 'finance_deposit', 'finance_bank_access'}) | TAG_TYPES | ASSET_TYPES
 PERIOD_FIELDS = {
@@ -66,13 +67,10 @@ def _book_movement_on_bank(db: Session, bank: RegisteredBank, upto: str) -> int:
 
 
 def _iso(value, label):
-    try:
-        d = date.fromisoformat(value)
-        if d.isoformat() != value:
-            raise ValueError
-        return d
-    except (ValueError, TypeError):
+    d = day_or_none(value)
+    if d is None:
         raise ValueError(f'{label} must be a date as YYYY-MM-DD')
+    return d
 
 
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:

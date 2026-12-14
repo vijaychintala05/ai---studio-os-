@@ -34,6 +34,7 @@ from .work_mgmt_models import (  # noqa: E402
 
 from .roles import WORK_ROLES as WORK_WRITE_ROLES
 from .roles import APPROVER_ROLES
+from .validators import day_or_none
 
 
 def _firm_today() -> date:
@@ -53,10 +54,10 @@ def _iso(value: str | None, label: str) -> str | None:
     """A date typed as YYYY-MM-DD, or empty."""
     if not value:
         return None
-    try:
-        return date.fromisoformat(value).isoformat()
-    except ValueError:
+    day = day_or_none(value)
+    if day is None:
         raise HTTPException(422, f'{label} must be a date like 2026-04-30.')
+    return day.isoformat()
 
 
 def _check_revision_file(db: Session, user: User, project_id: int, document_id: int | None, file_link: str | None) -> tuple[int | None, str | None]:

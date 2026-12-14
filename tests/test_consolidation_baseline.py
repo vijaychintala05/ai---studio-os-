@@ -1,9 +1,7 @@
-"""Phase 0 of REFACTOR_PLAN.md: pin what the duplicated date and phone rules do today, using fictional values only.
+"""Phases 0-1 of REFACTOR_PLAN.md: every date helper and the form phone/email rules behave the same, with fictional values only.
 
-Two kinds of test live here:
-- plain tests pin today's behaviour, so the later consolidation cannot change it by accident;
-- `xfail(strict=True)` tests state the owner's decided rule (dates must be written YYYY-MM-DD, never 20260430).
-  They fail today. When phase 1 makes every helper strict, strict mode fails them until the marker is removed there.
+Written in phase 0 to pin the old behaviour; phase 1 (studioos/validators.py) flipped the expected-failure markers
+into the owner's decided rules: a date is YYYY-MM-DD only, a phone is an Indian mobile stored as 10 digits.
 """
 import pytest
 
@@ -27,9 +25,8 @@ def _time_rules(v): return time_rules_core.parse_date(v, 'Date')
 def _sales(v): return sales_invoices.iso_day(v, 'Date')
 
 
-STRICT = [_task_panel, _bank_periods, _fixed_assets, _report_engine, _finance_assurance, _sales]
-LENIENT = [_party_reports, _work_rules, _time_rules]   # call date.fromisoformat with no round-trip check
-EVERY = STRICT + LENIENT
+EVERY = [_task_panel, _bank_periods, _fixed_assets, _report_engine, _finance_assurance, _sales,
+         _party_reports, _work_rules, _time_rules]
 
 
 def _accepts(fn, value):
@@ -55,23 +52,16 @@ def test_every_date_helper_refuses_unpadded_months(fn):
     assert not _accepts(fn, '2026-4-30')
 
 
-@pytest.mark.parametrize('fn', STRICT)
+@pytest.mark.parametrize('fn', EVERY)
 @pytest.mark.parametrize('value', SLOPPY)
-def test_strict_helpers_refuse_other_spellings(fn, value):
+def test_every_helper_refuses_other_spellings(fn, value):
+    """Owner decision 1 (phase 1): only YYYY-MM-DD, in every module."""
     assert not _accepts(fn, value)
 
 
-@pytest.mark.xfail(strict=True, reason='owner decision 1: refuse 20260430 and week dates everywhere (phase 1 removes this marker)')
-@pytest.mark.parametrize('fn', LENIENT)
-@pytest.mark.parametrize('value', ('20260430', '2026-W01-1'))
-def test_lenient_helpers_should_refuse_other_spellings(fn, value):
-    assert not _accepts(fn, value)
-
-
-@pytest.mark.parametrize('fn', LENIENT)
-def test_lenient_helpers_today_accept_compact_dates(fn):
-    """Pins the gap, so it is visible in the test list. Delete this test in phase 1 together with the xfail above."""
-    assert _accepts(fn, '20260430')
+@pytest.mark.parametrize('fn', EVERY)
+def test_every_helper_accepts_surrounding_spaces_or_none_but_never_a_datetime(fn):
+    assert not _accepts(fn, '2026-04-30T10:00:00')
 
 
 def test_empty_date_handling_differs_between_helpers():
@@ -99,28 +89,19 @@ def _detail(kind, value):
     return form_fields.details({'field': value}, {'field': ('Field', kind, 200)})
 
 
-@pytest.mark.parametrize('value', ('+91 98765 43210', '9876543210', '(044) 2345-6789', '12'))
-def test_form_phone_today_accepts_digits_with_punctuation(value):
-    assert _detail('tel', value) == {'field': value}
+@pytest.mark.parametrize('value, stored', (
+    ('+91 98765 43210', '9876543210'), ('9876543210', '9876543210'), ('+919876543210', '9876543210'),
+    ('98765-43210', '9876543210'), ('91 98765 43210', '9876543210'),
+))
+def test_form_phone_takes_an_indian_mobile_and_stores_ten_digits(value, stored):
+    """Owner decision 2: 10 digits starting 6-9, optional +91. The project's client phone column is 10 characters wide."""
+    assert _detail('tel', value) == {'field': stored}
 
 
-@pytest.mark.parametrize('value', ('call me', '98765x43210'))
-def test_form_phone_today_refuses_letters(value):
+@pytest.mark.parametrize('value', ('12', '12345', '(044) 2345-6789', '5876543210', '+44 98765 43210', 'call me', '98765x43210', '+91 9876543'))
+def test_form_phone_refuses_everything_else(value):
     with pytest.raises(ValueError):
         _detail('tel', value)
-
-
-@pytest.mark.xfail(strict=True, reason='owner decision 2: Indian mobile, 10 digits, optional +91 (phase 1 removes this marker)')
-@pytest.mark.parametrize('value', ('12', '(044) 2345-6789', '12345'))
-def test_form_phone_should_need_an_indian_mobile_number(value):
-    with pytest.raises(ValueError):
-        _detail('tel', value)
-
-
-@pytest.mark.parametrize('value', ('+91 98765 43210', '9876543210', '+919876543210', '98765-43210'))
-def test_form_phone_must_keep_accepting_real_mobiles(value):
-    """The decided rule still accepts these, so this must pass before and after phase 1."""
-    assert _detail('tel', value) == {'field': value}
 
 
 def test_form_email_rule_is_pinned():
