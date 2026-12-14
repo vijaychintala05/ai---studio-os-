@@ -168,7 +168,7 @@ function moneyEntryView() {
     ${r.items.length?`<div class="field"><label>Material, service or income category<select class="form-input" name="item_id" required><option value="">Choose…</option>${moneyOptions(r.items,v.item_id)}</select></label></div>${input('description','Description (optional)')}`:''}
     ${r.parties.length?`<div class="field"><label>${r.key==='purchase'||r.key==='vendor_payment'?'Supplier / contractor':'Client'}<select class="form-input" name="party_id" required><option value="">Choose…</option>${moneyOptions(r.parties,v.party_id)}</select></label></div>`:input('party','Payee (optional)')}
     ${sel('settlement','Payment',settlements,v.settlement)}
-    <div class="field"><label>Bank account<select class="form-input" name="bank_id">${moneyOptions(r.banks,v.bank_id)}</select></label></div>
+    ${(settlements.some(([id])=>id===v.settlement)?v.settlement:settlements[0][0])==='bank'?`<div class="field"><label>Bank account<select class="form-input" name="bank_id">${moneyOptions(r.banks,v.bank_id)}</select></label></div>`:''}
     ${tax?sel('gst_rate','GST rate',ZX_NO_RATES().map(b=>[String(b/100),b===0?'No GST':`${b/100}%`]),v.gst_rate)+sel('gst_mode','GST included or added',[['none','No GST'],['extra','Add GST to amount'],['included','Amount includes GST']],v.gst_mode)+sel('gst_type','GST location',[['intra','Within state (CGST + SGST)'],['inter','Other state (IGST)']],v.gst_type):''}`}
     </div><div class="g-actions"><button class="btn btn-primary" type="submit">Propose entry</button><button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form></section>`;
 }
@@ -253,7 +253,7 @@ function moneyRenderKeepFocus(target){
   if(next&&typeof next.focus==='function')next.focus();
 }
 document.addEventListener('change',e=>{
-  if(!e.target.closest('#moneyEntryForm')||!['recipe','gst_rate','project_id','vendor_id','category_id','expense_account_id','customer_id','billable','tax_bps'].includes(e.target.name))return;
+  if(!e.target.closest('#moneyEntryForm')||!['recipe','settlement','gst_rate','project_id','vendor_id','category_id','expense_account_id','customer_id','billable','tax_bps'].includes(e.target.name))return;
   const m=state.moneyEntry;
   const v=Object.fromEntries(new FormData(e.target.form));
   if(e.target.name==='project_id'){
