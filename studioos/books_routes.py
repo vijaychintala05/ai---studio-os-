@@ -842,8 +842,9 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
     parties = [{'id': p.id, 'name': p.name, 'kind': p.kind}
                for p in db.scalars(select(Party).where(Party.deleted_at.is_(None), Party.kind.in_(('vendor', *CLIENT_KINDS)))
                                    .order_by(Party.name))]
+    from .chart_of_accounts import account_type_choices   # the New account form offers the same types as the chart
     return {'companies': companies, 'accounts': accounts, 'projects': projects, 'parties': parties,
-            'today': _today().isoformat()}
+            'account_types': account_type_choices(), 'today': _today().isoformat()}
 
 
 @router.post('/transfers')

@@ -8,16 +8,6 @@ const SENSE_DRAWER = {open: false, kind: null, ticketId: null};
 const SENSE_CONTACTS = {filter: 'all', query: '', vendors: [], clients: []};
 const SENSE_AI = {thinking: false, messages: []};
 
-const SENSE_ACCOUNT_TYPES = [
-  ['cash', 'Cash'], ['bank', 'Bank'], ['other_current_asset', 'Other Current Asset'],
-  ['fixed_asset', 'Fixed Asset'], ['accounts_receivable', 'Accounts Receivable'], ['stock', 'Stock / Inventory'],
-  ['other_current_liability', 'Other Current Liability'], ['accounts_payable', 'Accounts Payable'],
-  ['credit_card', 'Credit Card'], ['long_term_liability', 'Long-Term Liability'], ['other_liability', 'Other Liability'],
-  ['equity', 'Equity'], ['income', 'Income'], ['other_income', 'Other Income'],
-  ['cost_of_goods_sold', 'Cost of Goods Sold'], ['expense', 'Expense'], ['other_expense', 'Other Expense'],
-  ['input_tax', 'Input Tax (GST)'], ['output_tax', 'Output Tax (GST)'],
-];
-
 function senseQuickItemsForRole(role) {
   const groups = [];
   if (['admin', 'accounts'].includes(role)) {
@@ -140,19 +130,10 @@ function senseAccountFormHtml(opts) {
   const companies = opts?.companies || [];
   if (!companies.length) return '<p class="muted">Set up a company first before adding an account.</p>';
   const entId = companies[0].id;
-  const compOpts = companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
-  const typeOpts = SENSE_ACCOUNT_TYPES.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
-  const parents = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId));
-  const parentOpts = '<option value="">None (top-level account)</option>' +
-    parents.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
+  // The same fields, labels and limits as the Chart of accounts form (account_fields.js); types come from the server.
+  const parents = (opts.accounts || []).filter(a => Number(a.entity_id) === Number(entId)).map(a => ({id: a.id, label: accountName(a)}));
   return `<form id="senseAccountForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
-    `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${compOpts}</select></label>` +
-    `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required>${typeOpts}</select></label>` +
-    `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required maxlength="160" placeholder="e.g. HDFC Current Account"></label>` +
-    `<label class="g-field"><span>Account code</span><input name="code" class="form-input" maxlength="40" placeholder="Auto or custom e.g. 1115"></label>` +
-    `<label class="g-field"><span>Bank / card last 4 digits (for bank accounts)</span><input name="masked_identifier" class="form-input" maxlength="20" placeholder="e.g. 1234"></label>` +
-    `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input">${parentOpts}</select></label>` +
-    `<label class="g-field"><span>Description</span><input name="description" class="form-input" maxlength="300" placeholder="What this account tracks"></label>` +
+    accountCreateFieldsHtml({types: opts.account_types, parents, companies}) +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Send account for approval</button></div></form>`;
 }
 
@@ -453,8 +434,7 @@ document.addEventListener('change', e => {
   if (accForm && e.target.name === 'entity_id' && state.bk.journalOpts) {
     const entId = Number(accForm.entity_id.value);
     const parents = (state.bk.journalOpts.accounts || []).filter(a => Number(a.entity_id) === entId);
-    accForm.parent_id.innerHTML = '<option value="">None (top-level account)</option>' +
-      parents.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
+    accForm.parent_id.innerHTML = accountParentOptions(parents.map(a => ({id: a.id, label: accountName(a)})));
   }
 });
 
@@ -506,6 +486,7 @@ document.addEventListener('submit', async e => {
           masked_identifier: aForm.masked_identifier ? aForm.masked_identifier.value.trim() : '',
           parent_id: aForm.parent_id.value ? Number(aForm.parent_id.value) : null,
           description: aForm.description.value.trim(),
+          is_group: aForm.is_group ? aForm.is_group.value === 'true' : false,
           request_key: aForm.dataset.requestKey || formRequestKey(),
         }),
       });

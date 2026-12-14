@@ -36,8 +36,10 @@ function twMyPanels() {
     // A rejected entry is listed too: changing its time makes it a draft again, ready to submit.
     list = gkStackTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft' || e.status === 'rejected').map(e => [esc(dayText(e.work_date)),
       twOn(e), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">${e.status === 'rejected' ? 'Rejected' : 'Sent back'}: ${esc(e.decision_reason)}</small>` : ''),
-      `${e.status === 'draft' ? gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`) + ' ' : ''}${gkButton('edit', 'Change time', `data-id="${Number(e.id)}" data-hours="${esc(twHours(e.minutes))}"`)}`]),
+      `${e.status === 'draft' ? gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`) + ' ' : ''}${gkButton('edit', 'Change', `data-id="${Number(e.id)}"`)}`]),
     'Nothing is waiting to be submitted.');
+    const editing = mine.find(e => e.id === Number(state.gk.ui.twEditId));
+    if (editing) list = twEditForm(editing) + list;
   }
   // Leave is asked for under People, Leave, so the balances, the monthly limit and a manager's approval apply to it.
   const leaveForm = `<p class="muted">To take leave, ask for it under People, Leave. It goes to a manager or the owner, and your balance is checked.</p>` +
@@ -63,6 +65,16 @@ function twMyPanels() {
   ]);
 }
 
+/* Changing an entry: the date, hours and note it was logged with, filled in, with the same labels and limits as Add time.
+   What it was logged against (a task or an activity) stays; the server keeps it. Only what changed is sent. */
+function twEditForm(e) {
+  return gkPanel('Change this entry', `On ${twOn(e)}. Only what you change is sent, and the entry waits to be submitted again.`,
+    gkForm('editTime', gkInput('Date', 'work_date', 'required', 'date', e.work_date || '') +
+      gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"', 'text', twHours(e.minutes)) +
+      gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', e.note || ''), 'Draft change', `data-id="${Number(e.id)}"`) +
+    gkButton('cancelEdit', 'Cancel'));
+}
+
 /* Hours typed by a person ("1.5") to whole minutes. */
 function twMinutes(raw, most = 24) {
   const hours = Number(String(raw ?? '').trim());
@@ -81,14 +93,24 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
         minutes: twMinutes(v.hours), note: v.note || '', source: 'manual'});
     },
     estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours, 1666)}); },
+    editTime: async form => {
+      const id = Number(form.dataset.id);
+      const mine = state.gk.data['tw:mine']?.value;
+      const e = (Array.isArray(mine) ? mine : []).find(x => x.id === id) || {};
+      const v = gkValues(form);
+      const data = {entry_id: id};
+      if (v.work_date !== undefined && v.work_date !== (e.work_date || '')) data.work_date = v.work_date;
+      if (v.hours !== undefined) { const minutes = twMinutes(v.hours); if (minutes !== Number(e.minutes)) data.minutes = minutes; }
+      if (v.note !== undefined && v.note !== (e.note || '')) data.note = v.note;
+      if (Object.keys(data).length === 1) throw new Error('Nothing is changed yet. Change the date, hours or note first.');
+      await twPropose('time_edit', data);
+      state.gk.ui.twEditId = null;
+    },
   },
   click: {
     submit: async el => twPropose('time_submit', {entry_id: Number(el.dataset.id)}),
-    edit: async el => {
-      const hours = await askText('How many hours should this entry be?', el.dataset.hours || '', 'Draft change');
-      if (hours === null || hours === undefined) return;
-      await twPropose('time_edit', {entry_id: Number(el.dataset.id), minutes: twMinutes(hours)});
-    },
+    edit: async el => { state.gk.ui.twEditId = Number(el.dataset.id); },
+    cancelEdit: async () => { state.gk.ui.twEditId = null; },
     askLeave: async () => switchView('leave'),
     cancelLeave: async el => { if (await askConfirm('Draft cancelling this leave?', 'Draft cancellation')) await twPropose('leave_cancel', {leave_id: Number(el.dataset.id), source: el.dataset.source || ''}); },
   },

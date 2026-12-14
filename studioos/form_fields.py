@@ -207,44 +207,45 @@ def save_custom_values(db, form, record_id, values):
 
 
 def validate_person_values(db, data):
+    """Extra person fields for a staff account: when the login is made, or a correction later (an empty value clears
+    one), checked as the New person form checks it. Returns only what changes."""
     person_id = data.get('user_id')
     person = db.get(User, person_id) if type(person_id) is int else None
     if not person or person.role == 'admin' or not person.active:
         raise ValueError('Choose an active staff account.')
+    custom = data.get('custom', {})
+    if not isinstance(custom, dict) or any(not isinstance(value, str) for value in custom.values()):
+        raise ValueError('Use only extra fields approved for this form.')
+    saved = {field['name']: field['value'] for field in custom_values(db, 'person', [person.id]).get(person.id, [])}
     person_data = {**record_details(person, PERSON_FIELDS), 'username': person.username,
                    'display_name': person.display_name, 'role': person.role, 'password': True,
-                   'custom': data.get('custom', {})}
-    values = checked_custom_values(db, 'person', person_data)
-    if not values:
-        raise ValueError('Enter at least one extra person field.')
-    existing = db.scalar(select(CustomFieldValue.id).where(
-        CustomFieldValue.form == 'person', CustomFieldValue.record_id == person.id,
-        CustomFieldValue.field.in_(values),
-    ).limit(1))
-    if existing is not None:
-        raise ValueError('An extra field in this request is already saved.')
-    return values
+                   'custom': {**saved, **custom}}
+    checked_custom_values(db, 'person', person_data)   # known fields, their lengths, and required ones still filled in
+    changes = {key: value.strip() for key, value in custom.items() if value.strip() != saved.get(key, '')}
+    if not changes:
+        raise ValueError('Nothing changes in the extra person fields.')
+    return changes
 
 
 def apply_person_values(db, item, actor):
     data = item.after_data
     person_id = data['user_id']
-    save_custom_values(db, 'person', person_id, validate_person_values(db, data))
+    changes = validate_person_values(db, data)
+    rows = {row.field: row for row in db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == 'person', CustomFieldValue.record_id == person_id, CustomFieldValue.field.in_(changes)))}
+    for key, value in changes.items():   # one value per field: an approved correction replaces it (the ticket keeps the request)
+        if key in rows:
+            rows[key].value = value
+        else:
+            db.add(CustomFieldValue(form='person', record_id=person_id, field=key, value=value))
     add_audit(db, 'set_person_custom_fields', 'user', person_id, 'Approved extra person fields', actor=actor)
     return {'type': 'person_custom_fields', 'id': person_id, 'item_id': item.id}
 
 
 def person_values(db):
-    field_labels = {field['name']: field['label'] for field in form_specs(db)['person']['fields'] if field.get('custom')}
-    if not field_labels:
-        return {}
-    values = {}
-    rows = db.scalars(select(CustomFieldValue).where(
-        CustomFieldValue.form == 'person', CustomFieldValue.field.in_(field_labels),
-    ).order_by(CustomFieldValue.field))
-    for row in rows:
-        values.setdefault(row.record_id, []).append({'name': row.field, 'label': field_labels[row.field], 'value': row.value})
-    return values
+    """Every person's extra fields, read the one way (custom_values): the newest value of each field, blanks left out."""
+    ids = db.scalars(select(CustomFieldValue.record_id).where(CustomFieldValue.form == 'person').distinct()).all()
+    return custom_values(db, 'person', list(ids))
 
 def custom_labels(db, form):
     """The active extra fields on a form, as (name, label) pairs in form order."""
@@ -263,8 +264,9 @@ def custom_values(db, form, record_ids):
     for row in db.scalars(select(CustomFieldValue).where(
         CustomFieldValue.form == form, CustomFieldValue.record_id.in_(ids),
     ).order_by(CustomFieldValue.id)):
-        if row.field in labels and (row.value or '').strip():
-            saved.setdefault(row.record_id, {})[row.field] = row.value
-    return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
-                        for name in labels if name in values]
-            for record_id, values in saved.items()}
+        if row.field in labels:   # a correction that emptied a value clears it
+            saved.setdefault(row.record_id, {})[row.field] = row.value or ''
+    out = {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
+                       for name in labels if (values.get(name) or '').strip()]
+           for record_id, values in saved.items()}
+    return {record_id: fields for record_id, fields in out.items() if fields}

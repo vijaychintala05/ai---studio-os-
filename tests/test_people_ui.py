@@ -2,9 +2,15 @@
 field names, and show only what the server sent. Fictional people only."""
 from studioos.people_rules import PEOPLE_FIELDS
 from studioos.time_rules import TIME_FIELDS
+from pathlib import Path
+
 from tests.gk_harness import assert_wired, needs_node, run
 
-SETUP = r"""
+# The person change form builds email, phone and joining date with the Add person form's control (forms.js, loaded on the page).
+_FORMS = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'forms.js').read_text(encoding='utf-8')
+REG_CONTROL = _FORMS[_FORMS.index('function regControl'):_FORMS.index('function extraCreateFields')]
+
+SETUP = REG_CONTROL + r"""
 replies['/api/people'] = {can_edit: true, is_owner: true, people: [
   {id: 1, name: 'Fictional Owner', designation: 'Principal', department: 'Studio', manager_id: null, manager_name: '', work_location: 'Head office', work_state_name: 'Karnataka', status: 'active', status_label: 'Working'},
   {id: 2, name: 'Fictional Lead', designation: 'Studio lead', department: 'Design', manager_id: 1, manager_name: 'Fictional Owner', work_location: '', work_state_name: '', status: 'active', status_label: 'Working'},
@@ -22,6 +28,8 @@ replies['/api/people/2'] = {self: false, can_edit: true, is_owner: true, reports
   cost: {year: 2026, monthly_hours: 208, hourly_cost_paise: 20000, cost_per_productive_hour_paise: 24500, productive_hours_a_month: 169.8,
          working_days: 300, paid_leave_days: 0, leave_policy_set: false, state_set: true, daily_minutes: 480},
   salary: {monthly_salary_paise: 4160000}, pay_history: [{effective_from: '2024-01-01', monthly_salary_paise: 4160000, reason: 'Fictional joining pay'}]};
+replies['/api/form-fields'] = {forms: {person: {fields: [{key: 'email', label: 'Email', kind: 'email', required: false, max: 200},
+  {key: 'phone', label: 'Phone', kind: 'phone', required: false, max: 30}, {key: 'joining_date', label: 'Joining date', kind: 'date', required: false}]}}};
 replies['/api/people/choices'] = {employment_types: [{code: 'permanent', name: 'Permanent'}], statuses: [{code: 'active', name: 'Working'}, {code: 'exited', name: 'Left the firm'}],
   firm_states: [{code: 'KA', name: 'Karnataka'}], managers: [{id: 1, name: 'Fictional Owner'}, {id: 2, name: 'Fictional Lead'}]};
 replies['/api/people/calendar?year=2026'] = {year: 2026, off_weekdays: [6], daily_minutes: 480, monthly_hours: 208, is_owner: true, can_edit_holidays: true,

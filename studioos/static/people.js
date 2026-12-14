@@ -104,9 +104,22 @@ function peJobForm(p, d, choices) {
     'Draft job change', `data-id="${Number(p.id)}"`);
 }
 
-function peDetailsForm(p, d, choices) {
+/* The fields the New person form saved on the login (form_field_defs.PERSON_FIELDS, read from /api/form-fields so the
+   labels, kinds and limits are the same), filled in with what the person has now. */
+function peLoginFields(p, specs) {
+  const meta = name => (specs || []).find(f => f.name === name) || {name, label: name, type: 'text'};
+  const control = name => {
+    const f = meta(name);
+    return `<label class="g-field"><span>${esc(f.label)}</span>${regControl(f, 'pe-' + name, p[name] || '', name) || ''}</label>`;
+  };
+  return gkInput('Display name', 'display_name', 'required minlength="2" maxlength="150"', 'text', p.display_name || p.name || '') +
+    control('email') + control('phone') + control('joining_date');
+}
+
+function peDetailsForm(p, d, choices, specs) {
   const ec = d.emergency_contact || {};
   return gkForm('details',
+    peLoginFields(p, specs) +
     gkInput('Employee code', 'employee_code', 'maxlength="30"', 'text', p.employee_code) +
     gkSelect('Employment type', 'employment_type', [['', 'Not set'], ...(choices.employment_types || []).map(t => [t.code, t.name])], p.employment_type) +
     gkSelect('Status', 'status', (choices.statuses || []).map(s => [s.code, s.name]), p.status) +
@@ -114,6 +127,15 @@ function peDetailsForm(p, d, choices) {
     gkInput('Emergency contact name', 'emergency_contact_name', 'maxlength="150"', 'text', ec.name || '') +
     gkInput('Emergency contact phone', 'emergency_contact_phone', 'maxlength="20" inputmode="tel"', 'text', ec.phone || ''),
     'Draft change to details', `data-id="${Number(p.id)}"`);
+}
+
+/* The owner's extra person fields (added with "Add a field to the person form"), filled in; a change is a new row. */
+function peExtrasForm(p, d, specs) {
+  const extras = (specs || []).filter(f => f.custom);
+  if (!extras.length) return '';
+  const saved = Object.fromEntries((d.custom_fields || []).map(f => [f.name, f.value]));
+  return gkForm('extras', extras.map(f => `<label class="g-field"><span>${esc(f.label)}</span>${regControl(f, 'pe-x-' + f.name, saved[f.name] || '', 'custom.' + f.name) || ''}</label>`).join(''),
+    'Draft change to extra details', `data-id="${Number(p.id)}"`);
 }
 
 function pePersonView() {
@@ -124,6 +146,7 @@ function pePersonView() {
   if (!d || d.gkError) return head('Person', '') + back + gkWait(d);
   const p = d.person;
   const choices = d.can_edit ? gkGet('pe:choices', () => api('/api/people/choices')) : null;
+  const forms = d.can_edit ? gkGet('pe:formfields', () => api('/api/form-fields')) : null;
   const details = `<div class="g-values">` + [
     peKv('Designation', esc(p.designation)), peKv('Department', esc(p.department)),
     peKv('Reports to', p.manager_id ? peOpen(p.manager_id, p.manager_name) : ''),
@@ -168,11 +191,14 @@ function pePersonView() {
   }
   if (d.jobs) parts.push(['leave', 'Leave', () => peLeavePanels(p.id, d.is_owner)]);
   if (d.can_edit) {
-    let forms = gkWait(choices);
-    if (choices && !choices.gkError) {
-      forms = `<h3 class="panel-sub">Job</h3>` + peJobForm(p, d, choices) + `<h3 class="panel-sub">Details</h3>` + peDetailsForm(p, d, choices);
+    let editForms = gkWait(choices) || gkWait(forms);
+    if (choices && !choices.gkError && forms && !forms.gkError) {
+      const specs = forms.forms?.person?.fields || [];
+      const extras = d.is_owner && p.role !== 'admin' ? peExtrasForm(p, d, specs) : '';
+      editForms = `<h3 class="panel-sub">Job</h3>` + peJobForm(p, d, choices) + `<h3 class="panel-sub">Details</h3>` + peDetailsForm(p, d, choices, specs) +
+        (extras ? `<h3 class="panel-sub">Extra details</h3>` + extras : '');
     }
-    parts.push(['edit', 'Change', () => gkPanel('Change', 'Your change goes for approval; nothing changes until it is approved.', forms)]);
+    parts.push(['edit', 'Change', () => gkPanel('Change', 'Your change goes for approval; nothing changes until it is approved.', editForms)]);
   }
   return head(p.name, [p.designation, p.department].filter(Boolean).join(', ')) + back + gkSections('pePersonSection', parts);
 }
@@ -208,10 +234,26 @@ gkScreen('person', {
     },
     details: async form => {
       const v = gkValues(form);
+      const p = state.gk.data[`pe:person:${Number(form.dataset.id)}`]?.value?.person || {};
+      const login = {};   // only the login details that were changed, so nothing else on the login is touched
+      for (const [key, now] of [['display_name', p.display_name || p.name || ''], ['email', p.email || ''], ['phone', p.phone || ''], ['joining_date', p.joining_date || '']]) {
+        if (v[key] !== undefined && v[key] !== now) login[key] = v[key];
+      }
       await pePropose('person_profile_set', {
-        user_id: Number(form.dataset.id), employee_code: v.employee_code || null, employment_type: v.employment_type || null,
+        user_id: Number(form.dataset.id), ...login, employee_code: v.employee_code || null, employment_type: v.employment_type || null,
         status: v.status, last_working_day: v.last_working_day || null,
         emergency_contact_name: v.emergency_contact_name || '', emergency_contact_phone: v.emergency_contact_phone || ''});
+    },
+    extras: async form => {
+      const v = gkValues(form);
+      const d = state.gk.data[`pe:person:${Number(form.dataset.id)}`]?.value || {};
+      const saved = Object.fromEntries((d.custom_fields || []).map(f => [f.name, f.value]));
+      const custom = {};
+      for (const [key, value] of Object.entries(v)) {
+        if (key.startsWith('custom.') && String(value) !== (saved[key.slice(7)] || '')) custom[key.slice(7)] = String(value);
+      }
+      if (!Object.keys(custom).length) throw new Error('Nothing is changed yet. Change an extra detail first.');
+      await pePropose('person_custom_fields', {user_id: Number(form.dataset.id), custom});
     },
     pay: async form => {
       const v = gkValues(form), paise = gkPaise(v.rupees);

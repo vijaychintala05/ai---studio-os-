@@ -335,6 +335,13 @@ async function bkShowGstTreatment(form) {
   } catch (e) { note.textContent = ''; }
 }
 
+/* An item's fields: the same name and unit, labels and limits wherever an item is added or changed (the bill form and
+   Reports, Item list). The server's limit is item_list.clean_name: 2 to 120 characters. */
+function bkItemFieldsHtml(units, item = {}, prefix = '') {
+  return `<label class="g-field"><span>Item name</span><input name="${prefix}name" class="form-input" minlength="2" maxlength="120" placeholder="e.g. 18mm BWP plywood" value="${esc(item.name || '')}"></label>` +
+    `<label class="g-field"><span>Unit</span><select name="${prefix}unit" class="form-input">${(units || []).map(u => `<option value="${esc(u)}"${u === item.unit ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select></label>`;
+}
+
 function bkBillFormHtml() {
   const opts = state.bk.billOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading bill form…</div></div></section>';
@@ -367,8 +374,7 @@ function bkBillFormHtml() {
     `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small></div>` +
     `<div class="w-sub">Bill lines</div><div id="bkBillLines">${bkBillLineRow(opts, entId)}</div>` +
     `<details class="bk-new-item"><summary>Item not on the list? Add it</summary><div class="g-form">` +
-    `<label class="g-field"><span>Item name</span><input name="new_item_name" class="form-input" maxlength="120" placeholder="e.g. 18mm BWP plywood"></label>` +
-    `<label class="g-field"><span>Unit</span><select name="new_item_unit" class="form-input">${(opts.units || []).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></label>` +
+    bkItemFieldsHtml(opts.units, {}, 'new_item_') +
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="new-item">Send for approval</button></div></div>` +
     `<small class="muted">It joins the item list once approved, so every bill names it the same way.</small></details>` +
     ((opts.items || []).length ? `<details class="bk-item-costs"><summary>Compare an item's cost by project</summary>` +

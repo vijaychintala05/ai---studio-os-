@@ -465,7 +465,7 @@ function approvals(){return tickets();}
 function projectNames(ids){const names=Object.fromEntries((state.projects||[]).map(p=>[p.id,p.name]));return (ids||[]).map(id=>names[id]||('#'+id)).join(', ');}
 function peopleButton(p){return isAdmin()?`<button class="btn btn-secondary btn-sm" data-action="project-members" data-id="${Number(p.id)}">People</button>`:'';}
 function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span class="muted">Owner</span>';
- return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
+ return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-edit-details" data-id="${Number(x.id)}">Change details</button><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
   `<button class="btn btn-secondary btn-sm" data-action="reset-password" data-id="${Number(x.id)}">Reset password</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
@@ -1023,6 +1023,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    notify('Salary sent to your Inbox. Approve it to set the hourly cost.');await refresh();
   }catch(err){notify(err.message,true);}return;
  }
+ if(a==='user-edit-details'){if(typeof peOpenPerson==='function'){if(state.gk?.ui)state.gk.ui.pePersonSection='edit';peOpenPerson(b.dataset.id);}return;}   // the person's record has the same fields as Add person, filled in
  if(['project-members','reset-password','user-toggle','user-reset-2fa','dismiss-codes','cancel-2fa-setup'].includes(a)){
   try{
    if(a==='project-members'){await peopleModal(b.dataset.id);return;}

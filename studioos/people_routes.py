@@ -38,7 +38,7 @@ def _name(u):
 
 
 def _row(u, job, profile, names, viewer):
-    out = {'id': u.id, 'name': _name(u), 'username': u.username, 'role': u.role, 'active': u.active,
+    out = {'id': u.id, 'name': _name(u), 'display_name': u.display_name or '', 'username': u.username, 'role': u.role, 'active': u.active,
            'email': u.email or '', 'phone': u.phone or '', 'joining_date': u.joining_date or '',
            'designation': job['designation'], 'department': job['department'], 'manager_id': job['manager_id'],
            'manager_name': names.get(job['manager_id'], ''), 'work_state': job['work_state'],
@@ -138,7 +138,9 @@ def choices(user: User = Depends(permit(*PEOPLE_EDIT_ROLES)), db: Session = Depe
 @router.post('/propose')
 def propose(v: Proposal, user: User = Depends(permit(*PEOPLE_EDIT_ROLES)), db: Session = Depends(get_db)):
     """Draft a ticket for one People change. A person approves it in the Inbox before anything is written."""
-    if v.kind not in rules.PEOPLE_TYPES:
+    from .form_fields import PERSON_VALUES_TYPE
+    # The owner also corrects a person's extra fields here (the same draft the New person form makes; owner only).
+    if v.kind not in rules.PEOPLE_TYPES and not (v.kind == PERSON_VALUES_TYPE and user.role in ADMIN_ONLY):
         raise HTTPException(400, 'Unknown kind of People change')
     from .main import _manual_draft
     try:
@@ -269,6 +271,8 @@ def person(person_id: int, user: User = Depends(current_user), db: Session = Dep
     if user.role in RATE_ROLES:
         out['cost'] = rules.productive_figures(db, who)
     if user.role in ADMIN_ONLY:
+        from .form_fields import custom_values
+        out['custom_fields'] = custom_values(db, 'person', [who.id]).get(who.id, [])   # extra fields are the owner's to see
         out['salary'] = salary_of(db, who.id)
         out['pay_history'] = [{'id': r.id, 'effective_from': r.effective_from, 'monthly_salary_paise': r.monthly_salary_paise,
                                'monthly_hours': r.monthly_hours, 'reason': r.reason or '', 'created_by': r.created_by}

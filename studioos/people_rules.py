@@ -28,8 +28,11 @@ ATTENDANCE_FIX_TYPE = 'people_attendance_fix'     # phase 3
 PROFILE_KEYS = ('employee_code', 'employment_type', 'status', 'last_working_day', 'emergency_contact_name',
                 'emergency_contact_phone')
 JOB_KEYS = ('designation', 'department', 'manager_id', 'work_state', 'work_location', 'daily_minutes')
+# What the New person form saved on the login itself and a change to their details can also correct. Not the username,
+# the role or the password: those stay with Team and roles.
+LOGIN_DETAIL_KEYS = ('display_name', 'email', 'phone', 'joining_date')
 PEOPLE_FIELDS = {
-    PROFILE_TYPE: {'user_id', *PROFILE_KEYS},
+    PROFILE_TYPE: {'user_id', *PROFILE_KEYS, *LOGIN_DETAIL_KEYS},
     JOB_TYPE: {'user_id', 'effective_from', 'reason', *JOB_KEYS},
     STATES_TYPE: {'states'},
     LEAVE_POLICY_TYPE: {'year', 'types', 'monthly_limit', 'comp_off_expiry_days'},
@@ -228,7 +231,7 @@ def _clean_profile(db, d, user):
         if phone and not all(c.isdigit() or c in '+- ' for c in phone):
             raise ValueError('An emergency contact phone has digits, spaces, + and - only')
         out['emergency_contact_phone'] = phone
-    if not out:
+    if not out and not any(k in d for k in LOGIN_DETAIL_KEYS):
         raise ValueError('Nothing to change')
     merged = {**profile_of(db, user.id), **out}
     if merged['status'] in ('on_notice', 'exited') and not merged['last_working_day']:
@@ -236,9 +239,36 @@ def _clean_profile(db, d, user):
     return out
 
 
+def _clean_login_details(db, item, d, user):
+    """The name, email, phone and joining date saved on the login, checked with the same limits as the New person form
+    (form_field_defs.PERSON_FIELDS; the display name as on the form). An empty email, phone or joining date clears it."""
+    from .form_field_defs import PERSON_FIELDS
+    from .form_fields import details
+    out = {}
+    if 'display_name' in d:
+        out['display_name'] = ' '.join(core.check_text(d['display_name'] or '', 'A display name', 2, 150).split())
+    for key in ('email', 'phone', 'joining_date'):
+        if key in d:
+            raw = d[key]
+            if raw not in (None, '') and not isinstance(raw, str):
+                raise ValueError(f'{PERSON_FIELDS[key][0]} must be text')
+            out[key] = details({key: raw}, {key: PERSON_FIELDS[key]}).get(key) if raw not in (None, '') else None
+    if out:
+        from .form_fields import form_specs
+        required = {f['name']: f['label'] for f in form_specs(db)['person']['fields'] if f.get('required')}
+        emptied = [required[k] for k, v in out.items() if k in required and not v]
+        if emptied:
+            raise ValueError('Fill in the required fields: ' + ', '.join(emptied) + '.')
+    if out and user.role in ADMIN_ONLY and _actor(db, item).role not in ADMIN_ONLY:
+        raise ValueError("Only the owner changes the owner's own name, email, phone or joining date")
+    return out
+
+
 def _validate_person_profile_set(db, item, d):
     _need(_actor(db, item), PEOPLE_EDIT_ROLES)
-    _clean_profile(db, d, _person(db, d))
+    user = _person(db, d)
+    _clean_profile(db, d, user)
+    _clean_login_details(db, item, d, user)
 
 
 def _merged_job(db, user, d):
@@ -364,6 +394,10 @@ def apply(db, item, actor):
 def _apply_profile(db, item, d, actor):
     user = _person(db, d)
     changes = _clean_profile(db, d, user)
+    login = _clean_login_details(db, item, d, user)
+    login_said = '; '.join(f'{k}: {getattr(user, k)!r} to {v!r}' for k, v in login.items() if getattr(user, k) != v)
+    for k, v in login.items():
+        setattr(user, k, v)
     row = db.get(PersonProfile, user.id)
     before = profile_of(db, user.id)
     op = 'update' if row else 'create'
@@ -373,7 +407,8 @@ def _apply_profile(db, item, d, actor):
     for k, v in changes.items():
         setattr(row, k, v)
     row.updated_by, row.updated_at = actor, now()
-    said = '; '.join(f'{k}: {before.get(k)!r} to {v!r}' for k, v in changes.items() if before.get(k) != v)
+    said = '; '.join(x for x in (login_said, '; '.join(f'{k}: {before.get(k)!r} to {v!r}' for k, v in changes.items()
+                                                        if before.get(k) != v)) if x)
     return 'person_profile', user.id, op, f'{user.display_name or user.username} details changed ({said or "no change"})'
 
 
