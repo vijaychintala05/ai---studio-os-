@@ -417,9 +417,10 @@ def ontology_prompt(ontology, mask_values, *, read_only=False) -> str:
             + json.dumps(mask_values(extra_fields), ensure_ascii=False)[:2000]
         )
     if operations:
-        hints = {key: {operation: [field['name'] + ('*' if field['required'] else '') for field in fields]
+        # One comma-separated string per operation, not a JSON list: the quotes around each name cost ~600 bytes.
+        hints = {key: {operation: ','.join(field['name'] + ('*' if field['required'] else '') for field in fields)
                        for operation, fields in variants.items()} for key, variants in operations.items()}
-        text += ('\nStructured draft operations and fields (* required):\n'
+        text += ('\nStructured draft operations and their fields, comma-separated (* required):\n'
                  + json.dumps(hints, separators=(',', ':')))
     return text
 

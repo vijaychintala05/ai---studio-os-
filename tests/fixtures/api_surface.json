@@ -218,6 +218,8 @@
   "GET /api/books/parties/{party_id}",
   "GET /api/books/suppliers/{supplier_id}/gst-treatment",
   "GET /api/books/bill-options",
+  "GET /api/books/items",
+  "GET /api/books/items/{item_id}/costs",
   "POST /api/books/bills",
   "GET /api/books/bills-due",
   "GET /api/books/bills-list",
@@ -629,7 +631,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 563,
+ "route_count": 565,
  "routes": [
   {
    "dependencies": [],
@@ -1791,6 +1793,32 @@
     "GET"
    ],
    "path": "/api/books/home",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "list_items",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/items",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "item_costs",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/items/{item_id}/costs",
    "status_code": null
   },
   {
