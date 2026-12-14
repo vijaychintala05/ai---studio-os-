@@ -1718,6 +1718,28 @@ class ExpenseBulkIn(BaseModel):
     batch_key: str = Field(min_length=8, max_length=80)
 
 
+class EntrySplitIn(BaseModel):
+    entries: list[dict] = Field(min_length=2, max_length=2)
+
+
+@router.post('/entry-split')
+def split_payment_draft(v: EntrySplitIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One supplier payment or client receipt made partly by bank and partly in cash: two entries on one ticket."""
+    def shared(entry):
+        slots, accounts = entry.get('slots'), entry.get('accounts')
+        if not isinstance(slots, dict) or not isinstance(accounts, dict):
+            raise HTTPException(422, 'Open the form and try again.')
+        return ({k: x for k, x in entry.items() if k not in ('slots', 'accounts', 'idempotency_key')},
+                {k: x for k, x in slots.items() if k not in ('amount', 'settlement')},
+                {k: x for k, x in accounts.items() if k != 'bank'})
+    first, second = v.entries
+    if (shared(first) != shared(second) or first.get('recipe') not in ('vendor_payment', 'client_receipt')
+            or sorted(str(e['slots'].get('settlement')) for e in v.entries) != ['bank', 'cash']):
+        raise HTTPException(422, 'A split is one supplier payment or client receipt, part by bank and part in cash.')
+    t = _multi_item_ticket(db, user, 'finance_text_entry', v.entries, 'Payment split between bank and cash')
+    return {'ticket_id': t.id, 'status': t.status}
+
+
 @router.post('/expenses/split')
 def split_expense_draft(v: ExpenseSplitIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
     """One bill shared across projects: one expense per project on one ticket."""
