@@ -7,6 +7,8 @@ const ppFormState = {
   previewOpen: false,
   budgetOpts: null,
   controls: null,
+  editProject: null,   // the saved project while the project page's edit panel is open
+  original: null,      // that panel's starting values, so only changes are sent
 };
 
 async function ppLoadFormOptions() {
@@ -16,19 +18,45 @@ async function ppLoadFormOptions() {
   return data;
 }
 
+// The project form's fields as the owner set them (form_field_defs.py plus "make X required" rules and extra fields),
+// read from /api/form-fields. The create panel and the project page's edit panel both draw from this one list.
+function ppFormFields() {
+  return typeof createFields === 'function' ? createFields('project') : [];
+}
+function ppField(name) {
+  return ppFormFields().find(f => f.name === name) || {name, label: name.replaceAll('_', ' '), required: false};
+}
+function ppLabel(name, required = ppField(name).required) {
+  return esc(ppField(name).label) + (required ? ' <span class="req-star">*</span>' : '');
+}
+function ppLimits(name) {
+  const f = ppField(name);
+  return (f.maxlength ? ` maxlength="${Number(f.maxlength)}"` : '') + (f.required ? ' required' : '');
+}
+
+// Rupees as a person types them ("25,00,000") from paise, for an edit's starting value.
+function ppPaiseText(paise) {
+  return paise == null ? '' : String(Number(paise) / 100);
+}
+
 function ppResetProjectDraft(opts = {}) {
   const o = ppFormState.options || state.projectFormOptions || {};
   const pre = opts.prefill || {};
-  const defaultStage = pre.stage || o.controls?.default_project_stage || 'Enquiry';
+  const editing = Boolean(opts.editing);
+  const defaultStage = pre.stage || (editing ? '' : o.controls?.default_project_stage || 'Enquiry');
   const companies = o.companies || [];
+  const custom = Array.isArray(pre.custom)
+    ? Object.fromEntries(pre.custom.map(c => [c.name, String(c.value ?? '')]))
+    : (pre.custom && typeof pre.custom === 'object' ? {...pre.custom} : {});
   ppFormState.previewOpen = false;
   ppFormState.draft = {
     name: pre.name || '',
     client_id: pre.client_id ? String(pre.client_id) : '',
     client_new: pre.client && !pre.client_id ? pre.client : '',
-    client_phone: pre.client_phone || '',
-    project_type: pre.project_type || 'Residential',
-    service_type: pre.service_type || 'To be decided',
+    client_phone: editing ? '' : (pre.client_phone || ''),
+    // An edit shows what is saved, even when it is blank; a new project starts from the usual choices.
+    project_type: pre.project_type || (editing ? '' : 'Residential'),
+    service_type: pre.service_type || (editing ? '' : 'To be decided'),
     stage: defaultStage,
     location: pre.location || '',
     description: pre.description || '',
@@ -36,11 +64,20 @@ function ppResetProjectDraft(opts = {}) {
     start_date: pre.start_date || '',
     end_date: pre.end_date || '',
     contract_status: pre.contract_status || 'not_decided',
-    contract_value: pre.contract_value_paise ? String(pre.contract_value_paise / 100) : '',
-    company_id: pre.company_id ? String(pre.company_id) : (companies.length === 1 ? String(companies[0].id) : (companies[0] ? String(companies[0].id) : '')),
+    contract_value: pre.contract_value_paise ? ppPaiseText(pre.contract_value_paise) : '',
+    budget: editing ? ppPaiseText(pre.approved_budget_paise) : '',
+    company_id: pre.company_id ? String(pre.company_id) : (editing ? '' : (companies[0] ? String(companies[0].id) : '')),
     project_code: pre.project_code || '',
     cost_centre: pre.cost_centre || '',
+    custom,
   };
+}
+
+// The project page's "Edit project details": the same panel as a new project, filled with what is saved.
+function ppStartProjectEdit(project) {
+  ppFormState.editProject = project;
+  ppResetProjectDraft({prefill: project, editing: true});
+  ppFormState.original = JSON.parse(JSON.stringify(ppFormState.draft));
 }
 
 // '25,00,000' or '2500000' -> '₹25,00,000' for reading; anything else is shown as typed.
@@ -65,30 +102,66 @@ function ppBudgetResult(form) {
   out.textContent = `The project budget will be ${inr(paise / 100)}.`;
 }
 
+// A budget is typed by hand only when the owner's control allows it; otherwise it comes from an approved invoice.
+// One rule for both panels, so a new project and an edit never disagree about where the budget comes from.
+function ppBudgetTyped() {
+  const controls = ppFormState.options?.controls || {};
+  return controls.budget_from_invoice_only === false;
+}
+
+function ppBudgetBlock(d) {
+  const p = ppFormState.editProject;
+  if (ppBudgetTyped()) {
+    return `<div class="field">
+        <label for="ppBudget">Approved budget (₹)</label>
+        <input class="form-input" id="ppBudget" type="text" inputmode="decimal" placeholder="Not decided yet" value="${esc(d.budget || '')}" data-pp-f="budget">
+      </div>`;
+  }
+  const current = p && p.approved_budget_paise != null ? inr(Number(p.approved_budget_paise) / 100) : 'Not decided yet';
+  return `<div class="pp-info-banner">
+        <strong>Internal project budget: ${esc(current)}</strong><br>
+        ${p ? `Budgets come from an approved Client Sales Invoice. <button type="button" class="link-btn" data-pp-derive-budget="${Number(p.id)}">Derive budget from invoice</button>`
+    : 'You can immediately log site measurements, design costs, and expenses—StudioOS will show a gentle reminder until you derive the project budget from an approved Client Sales Invoice.'}
+      </div>`;
+}
+
+// A drop-down of fixed choices that still shows a saved value outside the list (and "Not set yet" for a blank one).
+function ppChoiceOptions(choices, current) {
+  const list = [...choices];
+  if (current && !list.includes(current)) list.unshift(current);
+  return (current ? '' : '<option value="" selected>Not set yet</option>') +
+    list.map(t => `<option value="${esc(t)}"${t === current ? ' selected' : ''}>${esc(t)}</option>`).join('');
+}
+
 function ppRenderProjectPanel() {
   const d = ppFormState.draft;
   const o = ppFormState.options || {};
   if (!d) return '';
+  const editing = Boolean(ppFormState.editProject);
+  const showMoney = !editing || 'contract_status' in ppFormState.editProject;
   const stages = o.stages || (state.facts && state.facts.project_stages) || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
   const services = o.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey', 'Design only', 'PMC', 'Landscape', 'Renovation'];
-  const ptypes = o.project_types || ['Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other'];
+  const ptypes = o.project_types || ppField('project_type').options || ['Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other'];
   const clients = o.clients || [];
   const managers = o.managers || [];
   const companies = o.companies || [];
+  const extras = typeof regControl === 'function'
+    ? ppFormFields().filter(f => f.custom).map(f => `<div class="field"><label for="f-${esc(f.name)}">${ppLabel(f.name)}</label>${regControl(f, 'f-' + f.name, (d.custom || {})[f.name] || '', 'custom.' + f.name)}</div>`).join('')
+    : '';
   const preview = ppFormState.previewOpen ? `<div class="tp-preview-box">
     <strong>Project workspace preview</strong>
     <div class="tp-meta-grid">
       <div class="tp-meta-card"><small>Project</small><strong>${esc(d.name || 'Untitled project')}</strong></div>
       <div class="tp-meta-card"><small>Code · Cost centre</small><strong>${esc(d.project_code || o.next_project_code || 'Auto')} · ${esc(d.cost_centre || o.next_cost_centre || 'Auto')}</strong></div>
       <div class="tp-meta-card"><small>Stage · Type</small><strong>${esc(d.stage)} · ${esc(d.project_type)}</strong></div>
-      <div class="tp-meta-card"><small>Client contract</small><strong>${d.contract_status === 'not_decided' ? 'Not decided' : esc(ppRupees(d.contract_value) || 'Not entered')}</strong></div>
-      <div class="tp-meta-card"><small>Internal budget</small><strong>Not decided (set from approved invoice)</strong></div>
+      ${showMoney ? `<div class="tp-meta-card"><small>Client contract</small><strong>${d.contract_status === 'not_decided' ? 'Not decided' : esc(ppRupees(d.contract_value) || 'Not entered')}</strong></div>
+      <div class="tp-meta-card"><small>Internal budget</small><strong>${ppBudgetTyped() ? esc(ppRupees(d.budget) || 'Not decided') : 'Set from an approved invoice'}</strong></div>` : ''}
     </div>
   </div>` : '';
 
   return `<div class="pp-panel">
     <div class="tp-mode-bar">
-      <span class="muted">Start with just a project name. Scope, timeline, contract value, and invoice-derived budget can be added as the project evolves.</span>
+      <span class="muted">${editing ? 'Change any detail below. Only what you change is sent for approval.' : 'Start with just a project name. Scope, timeline, contract value, and invoice-derived budget can be added as the project evolves.'}</span>
       <button type="button" class="btn btn-secondary btn-sm" data-pp-form="toggle-preview">${ppFormState.previewOpen ? 'Hide preview' : 'Preview'}</button>
     </div>
     ${preview}
@@ -100,7 +173,7 @@ function ppRenderProjectPanel() {
         <span class="muted">Only Project name is mandatory</span>
       </div>
       <div class="field">
-        <label for="f-name">Project name <span class="req-star">*</span></label>
+        <label for="f-name">${ppLabel('name', true)}</label>
         <input class="form-input" id="f-name" name="name" type="text" required maxlength="200" placeholder="e.g. Sharma Residence" value="${esc(d.name)}" data-pp-f="name">
       </div>
       <div class="tp-grid-2">
@@ -117,38 +190,39 @@ function ppRenderProjectPanel() {
           <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Meera Rao" value="${esc(d.client_new)}" data-pp-f="client_new">
         </div>
         <div class="field">
-          <label for="ppClientPhone">Client phone (optional)</label>
-          <input class="form-input" id="ppClientPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(d.client_phone)}" data-pp-f="client_phone">
+          <label for="ppClientPhone">${ppLabel('client_phone')}</label>
+          <input class="form-input" id="ppClientPhone" type="tel" inputmode="numeric" maxlength="10"${ppField('client_phone').required ? ' required' : ''} placeholder="10-digit mobile" value="${esc(d.client_phone)}" data-pp-f="client_phone">
         </div>` : ''}
         <div class="field">
-          <label for="ppLocation">Site location</label>
-          <input class="form-input" id="ppLocation" type="text" maxlength="200" placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">
+          <label for="ppLocation">${ppLabel('location')}</label>
+          <input class="form-input" id="ppLocation" type="text" maxlength="200"${ppField('location').required ? ' required' : ''} placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">
         </div>
       </div>
       <div class="tp-grid-3">
         <div class="field">
-          <label for="ppPType">Project type</label>
-          <select class="form-input tp-select" id="ppPType" data-pp-f="project_type">
-            ${ptypes.map(t => `<option value="${esc(t)}"${t === d.project_type ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+          <label for="ppPType">${ppLabel('project_type')}</label>
+          <select class="form-input tp-select" id="ppPType" data-pp-f="project_type"${ppField('project_type').required ? ' required' : ''}>
+            ${ppChoiceOptions(ptypes, d.project_type)}
           </select>
         </div>
         <div class="field">
           <label for="ppService">Service type</label>
           <select class="form-input tp-select" id="ppService" data-pp-f="service_type">
-            ${services.map(s => `<option value="${esc(s)}"${s === d.service_type ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            ${ppChoiceOptions(services, d.service_type)}
           </select>
         </div>
         <div class="field">
           <label for="ppStage">Project stage</label>
           <select class="form-input tp-select" id="ppStage" data-pp-f="stage">
-            ${stages.map(s => `<option value="${esc(s)}"${s === d.stage ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            ${ppChoiceOptions(stages, d.stage)}
           </select>
         </div>
       </div>
       <div class="field">
-        <label for="ppDesc">Project description</label>
-        <textarea class="form-input" id="ppDesc" rows="2" maxlength="2000" placeholder="Initial requirements, scope notes, or brief (optional)" data-pp-f="description">${esc(d.description)}</textarea>
+        <label for="ppDesc">${ppLabel('description')}</label>
+        <textarea class="form-input" id="ppDesc" rows="2"${ppLimits('description')} placeholder="Initial requirements, scope notes, or brief${ppField('description').required ? '' : ' (optional)'}" data-pp-f="description">${esc(d.description)}</textarea>
       </div>
+      ${extras ? `<div class="tp-grid-2">${extras}</div>` : ''}
     </div>
 
     <!-- 02 · Team and timeline -->
@@ -159,26 +233,26 @@ function ppRenderProjectPanel() {
       </div>
       <div class="tp-grid-3">
         <div class="field">
-          <label for="ppManager">Project manager</label>
-          <input class="form-input" id="ppManager" list="ppMgrList" placeholder="Assign later" value="${esc(d.manager)}" data-pp-f="manager">
+          <label for="ppManager">${ppLabel('manager')}</label>
+          <input class="form-input" id="ppManager" list="ppMgrList"${ppLimits('manager')} placeholder="Assign later" value="${esc(d.manager)}" data-pp-f="manager">
           <datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>
         </div>
         <div class="field">
-          <label for="ppStart">Start date</label>
-          <input class="form-input" id="ppStart" type="date" value="${esc(d.start_date)}" data-pp-f="start_date">
+          <label for="ppStart">${ppLabel('start_date')}</label>
+          <input class="form-input" id="ppStart" type="date"${ppField('start_date').required ? ' required' : ''} value="${esc(d.start_date)}" data-pp-f="start_date">
         </div>
         <div class="field">
-          <label for="ppEnd">Target completion</label>
-          <input class="form-input" id="ppEnd" type="date" value="${esc(d.end_date)}" data-pp-f="end_date">
+          <label for="ppEnd">${ppLabel('end_date')}</label>
+          <input class="form-input" id="ppEnd" type="date"${ppField('end_date').required ? ' required' : ''} value="${esc(d.end_date)}" data-pp-f="end_date">
         </div>
       </div>
     </div>
 
-    <!-- 03 · Financial setup -->
+    ${showMoney ? `<!-- 03 · Financial setup -->
     <div class="pp-step-card pp-step-finance">
       <div class="pp-step-head">
         <span class="pp-step-badge">03 · Financial setup</span>
-        <span class="muted">Budgets are derived from approved invoices</span>
+        <span class="muted">${ppBudgetTyped() ? 'Contract value and approved budget' : 'Budgets are derived from approved invoices'}</span>
       </div>
       <div class="field">
         <label>Client contract value</label>
@@ -190,32 +264,33 @@ function ppRenderProjectPanel() {
       </div>
       ${d.contract_status !== 'not_decided' ? `<div class="field">
         <label for="ppContractVal">Contract value (₹)</label>
-        <input class="form-input" id="ppContractVal" type="text" placeholder="e.g. 25,00,000" value="${esc(d.contract_value)}" data-pp-f="contract_value">
+        <input class="form-input" id="ppContractVal" type="text" inputmode="decimal" placeholder="e.g. 25,00,000" value="${esc(d.contract_value)}" data-pp-f="contract_value">
       </div>` : ''}
-      <div class="pp-info-banner">
-        <strong>Internal project budget: Not decided yet</strong><br>
-        You can immediately log site measurements, design costs, and expenses—StudioOS will show a gentle reminder until you derive the project budget from an approved Client Sales Invoice.
-      </div>
-    </div>
+      ${ppBudgetBlock(d)}
+    </div>` : ''}
 
     <!-- Additional settings (collapsed) -->
     <details class="tp-advanced">
-      <summary>Additional settings <span class="muted">Company · Project ID (${esc(o.next_project_code || 'Auto')}) · Cost centre</span></summary>
+      <summary>Additional settings <span class="muted">Company · ${esc(ppField('project_code').label)} (${esc(editing ? (d.project_code || 'none') : (o.next_project_code || 'Auto'))}) · Cost centre</span></summary>
       <div class="tp-advanced-body">
         <div class="tp-grid-3">
           <div class="field">
             <label for="ppCompany">Company</label>
             <select class="form-input tp-select" id="ppCompany" data-pp-f="company_id">
+              ${d.company_id ? '' : '<option value="" selected>Not set yet</option>'}
               ${companies.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.company_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
-            <label for="ppCode">Project ID (auto if blank)</label>
-            <input class="form-input" id="ppCode" type="text" maxlength="40" placeholder="${esc(o.next_project_code || 'PRJ-2026-001')}" value="${esc(d.project_code)}" data-pp-f="project_code">
+            <label for="ppCode">${ppLabel('project_code')}</label>
+            ${editing
+              ? `<input class="form-input" id="ppCode" type="text"${ppLimits('project_code')} readonly value="${esc(d.project_code)}"><div class="tp-hint">Set when the project was made; it can't be changed.</div>`
+              : `<input class="form-input" id="ppCode" type="text"${ppLimits('project_code')} placeholder="${esc(o.next_project_code || 'PRJ-2026-001')}" value="${esc(d.project_code)}" data-pp-f="project_code">${ppField('project_code').required ? '' : '<div class="tp-hint">Made for you if left blank.</div>'}`}
           </div>
           <div class="field">
-            <label for="ppCC">Cost centre (auto if blank)</label>
-            <input class="form-input" id="ppCC" type="text" maxlength="40" placeholder="${esc(o.next_cost_centre || 'CC-PRJ-2026-001')}" value="${esc(d.cost_centre)}" data-pp-f="cost_centre">
+            <label for="ppCC">Cost centre</label>
+            <input class="form-input" id="ppCC" type="text" maxlength="40" placeholder="${esc(editing ? '' : (o.next_cost_centre || 'CC-PRJ-2026-001'))}" value="${esc(d.cost_centre)}" data-pp-f="cost_centre">
+            ${editing ? '' : '<div class="tp-hint">Made for you if left blank.</div>'}
           </div>
         </div>
       </div>
@@ -224,8 +299,10 @@ function ppRenderProjectPanel() {
 }
 
 function ppSyncProjectPanel() {
-  const host = $('modalFields');
-  if (!host || $('entryDialog')?.dataset.type !== 'project') return;
+  // The edit panel sits on the project page; a new project's panel sits in the entry dialog.
+  const host = ppFormState.editProject ? document.getElementById('ppDetailsBody')
+    : ($('entryDialog')?.dataset.type === 'project' ? $('modalFields') : null);
+  if (!host) return;
   const openAdv = host.querySelector('.tp-advanced')?.open;
   host.innerHTML = ppRenderProjectPanel();
   if (openAdv) {
@@ -237,6 +314,8 @@ function ppSyncProjectPanel() {
 async function openProjectPanel(opts = {}) {
   try {
     await ppLoadFormOptions();
+    // The owner's labels, required rules and extra fields, read fresh every time the panel opens.
+    if (typeof loadCreateFormOptions === 'function') await loadCreateFormOptions(true);
   } catch (err) {
     notify(err.message || 'Could not load project options.', true);
     return;
@@ -255,18 +334,31 @@ async function openProjectPanel(opts = {}) {
   $('saveEntry').disabled = false;
   $('modalTitle').textContent = 'New project';
   $('saveEntry').textContent = 'Send for approval';
+  ppFormState.editProject = null;
   ppResetProjectDraft(opts);
   $('modalFields').innerHTML = ppRenderProjectPanel();
   dlg.showModal();
 }
 
-function ppBuildProjectPayload() {
-  const d = ppFormState.draft;
-  if (!d) return null;
+// The checks both panels make before anything is sent: the same words for a new project and an edit.
+function ppCheckProjectDraft(d) {
   if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
   if (d.client_id === '__new__' && !d.client_new.trim()) throw new Error('Enter the new client\'s name, or choose Assign later.');
   if (d.client_id === '__new__' && d.client_phone.trim() && !/^[6-9]\d{9}$/.test(d.client_phone.trim())) throw new Error('Enter the client phone as a 10-digit mobile number, or leave it blank.');
   if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
+  const values = {name: d.name, location: d.location, client_phone: d.client_id === '__new__' ? d.client_phone : 'n/a',
+    start_date: d.start_date, end_date: d.end_date, project_code: ppFormState.editProject ? 'n/a' : d.project_code,
+    project_type: d.project_type, manager: d.manager, description: d.description};
+  const missing = ppFormFields().filter(f => f.required)
+    .filter(f => !String((f.custom ? (d.custom || {})[f.name] : values[f.name]) ?? '').trim()).map(f => f.label);
+  if (missing.length) throw new Error('Fill in the required fields: ' + missing.join(', ') + '.');
+}
+
+function ppBuildProjectPayload() {
+  const d = ppFormState.draft;
+  if (!d) return null;
+  ppCheckProjectDraft(d);
+  const typedBudget = ppBudgetTyped() && String(d.budget || '').trim();
   const payload = {
     name: d.name.trim(),
     stage: d.stage || 'Enquiry',
@@ -277,8 +369,8 @@ function ppBuildProjectPayload() {
     manager: d.manager.trim() || null,
     start_date: d.start_date || null,
     end_date: d.end_date || null,
-    budget: null,
-    budget_status: 'not_decided',
+    budget: typedBudget || null,
+    budget_status: typedBudget ? null : 'not_decided',
     contract_status: d.contract_status || 'not_decided',
     contract_value: d.contract_status !== 'not_decided' && d.contract_value.trim() ? d.contract_value.trim() : null,
     company_id: d.company_id ? Number(d.company_id) : null,
@@ -291,6 +383,12 @@ function ppBuildProjectPayload() {
     payload.client = d.client_new.trim();
     payload.client_phone = d.client_phone.trim();
   }
+  const custom = {};
+  for (const f of ppFormFields().filter(x => x.custom)) {
+    const value = String((d.custom || {})[f.name] ?? '').trim();
+    if (value) custom[f.name] = value;
+  }
+  if (Object.keys(custom).length) payload.custom = custom;
   return payload;
 }
 
@@ -382,6 +480,7 @@ document.addEventListener('input', e => {
   const el = e.target;
   if (!ppFormState.draft || !el.closest || !el.closest('.pp-panel')) return;
   if (el.dataset.ppF) ppFormState.draft[el.dataset.ppF] = el.value;
+  else if (String(el.name || '').startsWith('custom.')) ppFormState.draft.custom[el.name.slice('custom.'.length)] = el.value;
 });
 
 document.addEventListener('change', e => {

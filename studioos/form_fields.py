@@ -268,3 +268,40 @@ def custom_values(db, form, record_ids):
     return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
                         for name in labels if name in values]
             for record_id, values in saved.items()}
+
+
+UPDATE_TICKET_FORMS = {'update_project': 'project', 'update_task': 'task'}
+
+
+def checked_custom_update(db, form, custom):
+    """Extra-field values sent with an edit, {name: text}. A blank clears that field; a required field cannot be cleared.
+
+    Only the fields sent are checked, so an edit that leaves the extra fields alone never asks for them."""
+    fields = {field['name']: field for field in form_specs(db)[form]['fields'] if field.get('custom')}
+    if not isinstance(custom, dict) or set(custom) - set(fields):
+        raise ValueError('Use only extra fields approved for this form.')
+    clean, missing = {}, []
+    for key, value in custom.items():
+        if not isinstance(value, str) or len(value) > 500:
+            raise ValueError('Extra field values must be text of at most 500 characters.')
+        clean[key] = value.strip()
+        if not clean[key] and fields[key]['required']:
+            missing.append(fields[key]['label'])
+    if missing:
+        raise ValueError('Fill in the required fields: ' + ', '.join(missing) + '.')
+    return clean
+
+
+def update_custom_values(db, form, record_id, values):
+    """Save an edit's extra-field values on the one row each field has; a blank value clears it."""
+    if not values:
+        return
+    saved = {row.field: row for row in db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == form, CustomFieldValue.record_id == record_id, CustomFieldValue.field.in_(values),
+    ))}
+    for key, value in values.items():
+        row = saved.get(key)
+        if row is not None:
+            row.value = value
+        elif value:
+            db.add(CustomFieldValue(form=form, record_id=record_id, field=key, value=value))

@@ -172,7 +172,9 @@ def test_a_site_report_draft_for_another_project_is_not_poured_into_this_one():
 def test_the_details_form_sends_only_what_changed():
     text = _js('projectpage.js')
     assert 'Nothing was changed, so nothing was sent.' in text
-    assert 'data-was' in text
+    # The edit panel compares with the values it opened with (ppFormState.original), not per-input data-was attributes;
+    # tests/test_walk_r1_tasks_projects.py runs it and checks that only changed fields are sent.
+    assert 'ppFormState.original' in text and 'function ppProjectChanges' in text
 
 
 PANEL_HARNESS = """
