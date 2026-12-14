@@ -132,13 +132,16 @@ OPTIONS = {'companies': [{'id': 2, 'name': 'Fictional Studio'}], 'clients': [{'i
 
 def _project_script():
     return ''.join(_fn('projectpanel.js', n) for n in (
-        'ppResetProjectDraft', 'ppRupees', 'ppOptions', 'ppRenderProjectPanel', 'ppRupeesToPaise', 'ppBuildProjectUpdate'))
+        'ppResetProjectDraft', 'ppBudgetTyped', 'ppExtraFields', 'ppExtraFieldsHtml', 'ppCustomValues',
+        'ppCheckRequiredExtras', 'ppRupees', 'ppOptions', 'ppRenderProjectPanel', 'ppRupeesToPaise', 'ppBuildProjectUpdate'))
 
 
 @needs_node
 def test_edit_project_shows_every_new_project_field_filled_in():
+    # The owner has switched off "budget must come from an approved invoice", so both panels let a budget be typed.
+    options = {**OPTIONS, 'controls': {'budget_from_invoice_only': False}}
     out = _node(_project_script() + f"""
-ppFormState.options = {json.dumps(OPTIONS)};
+ppFormState.options = {json.dumps(options)};
 ppResetProjectDraft({{}});
 ppFormState.draft.contract_status = 'estimated';                   // shows the contract value box on a new project
 const create = ppRenderProjectPanel();
@@ -195,3 +198,18 @@ def test_every_field_the_edit_project_panel_sends_is_saved_on_approval(admin):
 def test_tasks_edit_in_the_same_panel_they_are_created_in():
     panel = (STATIC / 'taskpanel.js').read_text(encoding='utf-8')
     assert "tpResetDraft({prefill: opts.editTask" in panel and "openTaskPanel({editTask:" in panel
+
+
+@needs_node
+def test_edit_project_keeps_the_owners_invoice_only_budget_rule():
+    """With the owner's default control on, Edit shows the budget as set from an invoice, like New, and never sends one."""
+    out = _node(_project_script() + f"""
+ppFormState.options = {json.dumps({**OPTIONS, 'controls': {'budget_from_invoice_only': True}})};
+ppResetProjectDraft({{prefill: {json.dumps(PROJECT)}, editId: 4}});
+const edit = ppRenderProjectPanel();
+ppFormState.draft.budget = '1';
+const changed = ppBuildProjectUpdate();
+process.stdout.write(JSON.stringify({{edit, changed}}));""")
+    assert 'data-pp-f="budget"' not in out['edit']
+    assert 'data-pp-derive-budget="4"' in out['edit'] and 'Rs 18000' in out['edit']
+    assert out['changed'] == {'id': 4}
