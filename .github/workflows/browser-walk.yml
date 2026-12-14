@@ -1,0 +1,29 @@
+# Browser walk of every screen on a throwaway server with a made-up firm.
+# Runs only on claude/browser-walk* branches; never needed on main.
+name: browser-walk
+on:
+  push:
+    branches: ['claude/browser-walk*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r sim/requirements.txt -c constraints.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Walk every screen
+        run: python tests/walk/run_walk.py --out walk-output --mode "${WALK_MODE:-explore}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk-output
+          path: walk-output
+          retention-days: 7
