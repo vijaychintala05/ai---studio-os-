@@ -798,10 +798,9 @@ def _validate_and_build_receipt_draft(db, user, fields: dict, source_id: int):
 
     amount = fields.get('amount_paise')
     if amount is None and fields.get('amount_rupees') is not None:
-        try:
-            amount = int(round(float(str(fields['amount_rupees']).replace(',', '')) * 100))
-        except (TypeError, ValueError):
-            amount = None
+        # The one money reader the chat uses everywhere: knows lakh and crore, and has no float rounding.
+        from .providers import parse_money
+        amount = parse_money(fields['amount_rupees'])
     if amount is not None:
         try:
             amount = int(amount)

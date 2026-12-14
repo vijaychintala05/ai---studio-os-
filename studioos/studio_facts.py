@@ -16,12 +16,13 @@ def studio_facts() -> dict:
     from .books_details import DEFAULT_PAYMENT_TERMS_DAYS, DUE_SOON_DAYS
     from .work_rules_core import CLOSED_TASK_STATUSES, TASK_PRIORITIES
     from .project_budget import PROJECT_STAGES
-    from .tax_engine import GST_RATES_BPS, TDS_SECTIONS
+    from .tax_engine import DEFAULT_GST_RATE_BPS, GST_RATES_BPS, TDS_SECTIONS
     from .time_rules import studio_today, studio_zone
     return {
         'time_zone': getattr(studio_zone(), 'key', 'Asia/Kolkata'),
         'today': studio_today().isoformat(),
         'gst_rates_bps': list(GST_RATES_BPS),
+        'default_gst_rate_bps': DEFAULT_GST_RATE_BPS,
         'tds_sections': [{'code': code, 'label': label, 'rate': rate} for code, label, rate in TDS_SECTIONS],
         'due_soon_days': DUE_SOON_DAYS,
         'project_stages': list(PROJECT_STAGES),

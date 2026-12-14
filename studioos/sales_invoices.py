@@ -133,6 +133,9 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         place_of_supply = str(d.get('place_of_supply') or '').strip()[:40]
         from .expense_lines import company_state
         home = company_state(db, ent_id)
+        if not home:
+            from .expense_lines import STATE_NOT_SET
+            raise ValueError(STATE_NOT_SET)
         if not place_of_supply:   # no place given: the supply is in the company's own state
             if supply_type != 'intra':
                 raise ValueError('Choose the place of supply (the state where the work is done) for an inter-state invoice.')
@@ -164,8 +167,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             bps = whole_number(ln.get('tax_rate_bps'), f'Line {idx}: tax rate (basis points)')
             if rate <= 0:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
-            if not (0 <= bps <= 2800):
-                raise ValueError(f'Line {idx}: tax rate must be between 0% and 28%.')
+            from .tax_engine import check_gst_rate
+            check_gst_rate(bps, f'Line {idx}: GST rate')   # the one rate list, as bills and expenses use
             taxable = line_amount(milli, rate)
             if taxable <= 0:
                 raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')

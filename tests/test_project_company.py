@@ -40,7 +40,7 @@ def test_project_link_draft_previews_and_saves_existing_client(admin):
 
 def test_first_company_setup_assigns_earlier_project_on_approval(admin):
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Workshop'}).json()
-    draft = propose(admin, 'finance_setup', {'entity_name': 'Fictional Design Company',
+    draft = propose(admin, 'finance_setup', {'state_code': '29', 'entity_name': 'Fictional Design Company',
                     'expense_code': '5000', 'ap_code': '2100', 'bank_code': '1000',
                     'bank_name': 'Fictional Bank', 'bank_masked': '****1234'})
     item = admin.get(f'/api/tickets/{draft["ticket_id"]}').json()['items'][0]
@@ -54,7 +54,7 @@ def test_first_company_setup_assigns_earlier_project_on_approval(admin):
 
 def test_create_project_needs_a_valid_company_and_client(admin):
     company = finance_setup(admin)
-    save(admin, propose(admin, 'finance_setup', {'entity_name': 'Fictional Second Company',
+    save(admin, propose(admin, 'finance_setup', {'state_code': '29', 'entity_name': 'Fictional Second Company',
                     'expense_code': '5000', 'ap_code': '2100', 'bank_code': '1000',
                     'bank_name': 'Fictional Bank', 'bank_masked': '****1234'}))
     supplier = vendor(admin)
@@ -98,7 +98,7 @@ def test_company_links_are_visible_only_with_money_access(admin):
 def test_project_company_cannot_change_after_an_approved_purchase_order(admin):
     first = finance_setup(admin)
     project = save(admin, _project_draft(admin).json())['id']
-    second = save(admin, propose(admin, 'finance_setup', {'entity_name': 'Fictional Second Company',
+    second = save(admin, propose(admin, 'finance_setup', {'state_code': '29', 'entity_name': 'Fictional Second Company',
                     'expense_code': '5000', 'ap_code': '2100', 'bank_code': '1000',
                     'bank_name': 'Fictional Bank', 'bank_masked': '****1234'}))['id']
     save(admin, propose(admin, 'finance_po', {'entity_id': first, 'supplier_id': vendor(admin),
@@ -110,7 +110,7 @@ def test_project_company_cannot_change_after_an_approved_purchase_order(admin):
 
 
 def test_first_company_setup_refuses_to_include_an_unreviewed_project(admin):
-    draft = propose(admin, 'finance_setup', {'entity_name': 'Fictional Design Company',
+    draft = propose(admin, 'finance_setup', {'state_code': '29', 'entity_name': 'Fictional Design Company',
                     'expense_code': '5000', 'ap_code': '2100', 'bank_code': '1000',
                     'bank_name': 'Fictional Bank', 'bank_masked': '****1234'})
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional New Project'}).json()

@@ -59,7 +59,8 @@ def test_client_signs_in_and_sees_only_name_and_project(admin, portal_client):
     _setup(admin)
     assert _sign_in(portal_client, 'villa-one').status_code == 200
     me = portal_client.get('/portal-api/me', headers=_host('villa-one'))
-    assert me.json() == {'name': 'Asha Fictional', 'project': 'Villa One'}
+    # Only their name and project, plus the studio's time zone (not about anyone) so times read as the studio keeps them.
+    assert me.json() == {'name': 'Asha Fictional', 'project': 'Villa One', 'time_zone': 'Asia/Kolkata'}
 
 
 def test_same_answer_for_unknown_person(admin, portal_client):

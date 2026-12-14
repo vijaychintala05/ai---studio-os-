@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .access import visible_project_ids
+from .tax_engine import DEFAULT_GST_RATE_BPS
 from .chart_of_accounts import chart_rows
 from .quantity import line_milli, qty_number
 from .chart_rules import postable_clause
@@ -112,7 +113,7 @@ def sales_options(user: User = Depends(permit(*FINANCE_READ)), db: Session = Dep
             'expense': policy.expense_account_id if policy and policy.expense_account_id in ids else None,
         }
         ts = tax_settings.get(entity.id)
-        companies.append({**_choice(entity), 'state_code': ts.state_code if ts and ts.state_code else '29',
+        companies.append({**_choice(entity), 'state_code': ts.state_code if ts and ts.state_code else '',   # '' = not set yet; never assumed
                           'gstin': (ts.gstin or '').strip() if ts else '',
                           'tds_deductor_active': bool(ts.tds_deductor_active) if ts else False,
                           'accounts': defaults,
@@ -254,7 +255,7 @@ class QuoteLineIn(BaseModel):
     sac_hsn: str = Field(default='', max_length=20)
     quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
-    tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
+    tax_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)
 
 
 class QuoteIn(BaseModel):
@@ -351,7 +352,7 @@ class InvoiceLineIn(BaseModel):
     sac_hsn: str = Field(default='', max_length=20)
     quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
-    tax_rate_bps: int = Field(default=1800, ge=0, le=2800)
+    tax_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)
 
 
 class InvoiceIn(BaseModel):

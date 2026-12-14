@@ -152,7 +152,7 @@ def test_schema_and_values_fail_closed(admin):
 
 
 def finance_setup(admin):
-    return save(admin,propose(admin,'finance_setup',{'entity_name':'Fictional Constructions Pvt Ltd',
+    return save(admin,propose(admin,'finance_setup',{'state_code': '29', 'entity_name':'Fictional Constructions Pvt Ltd',
       'expense_code':'5000','ap_code':'2100','bank_code':'1000',
       'bank_name':'ICICI Current - Fictional','bank_masked':'****6789'}))['id']
 
