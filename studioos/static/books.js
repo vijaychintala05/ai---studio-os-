@@ -230,22 +230,75 @@ function bkAddDays(iso, days) {
   return d.toISOString().slice(0, 10);
 }
 
+/* One definition of a supplier's or client's details. New supplier, New client and Edit details all draw from it, so
+   Edit details always shows every field the create panel asked for, filled with what was saved, and the two cannot
+   drift apart again. */
+const PARTY_GST_TREATMENTS = {
+  vendor: [['unregistered', 'Unregistered Business'], ['registered_regular', 'Registered — Regular'],
+           ['registered_composition', 'Registered — Composition'], ['overseas', 'Overseas']],
+  client: [['unregistered', 'Unregistered / Individual'], ['registered_regular', 'Registered — Regular'],
+           ['registered_composition', 'Registered — Composition'], ['overseas', 'Overseas'], ['consumer', 'Consumer']],
+};
+
+function partyFields(kind) {
+  const supplier = kind === 'vendor';
+  return [
+    {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
+     placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
+    {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
+    {name: 'gstin', label: supplier ? 'GSTIN (mandatory if registered)' : 'GSTIN (if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
+    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="20" inputmode="tel"', placeholder: '9876543210'},
+    {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
+    ...(supplier ? [{name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: 'Tiles, Carpentry, Electrical'}] : []),
+    {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
+    ...(supplier ? [{name: 'default_tds_section', label: 'Default TDS section', type: 'tds'}] : []),
+    {name: 'billing_address', label: 'Billing address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
+    ...(supplier ? [{name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11"', placeholder: 'HDFC0001234'},
+                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40"', placeholder: 'XXXX1234'}] : []),
+  ];
+}
+
+// The fields of a supplier (kind 'vendor') or client form. ``values`` is the saved record when editing; a new record
+// gets the default payment terms.
+function partyFieldsHtml(kind, values = null) {
+  const v = values || {payment_terms_days: typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30};
+  return partyFields(kind).map(f => {
+    const saved = v[f.name] ?? '';
+    let control;
+    if (f.type === 'gst') {
+      const options = PARTY_GST_TREATMENTS[kind === 'vendor' ? 'vendor' : 'client'].slice();
+      if (saved && !options.some(([key]) => key === saved)) options.push([saved, String(saved).replace(/_/g, ' ')]);
+      const chosen = saved || 'unregistered';
+      control = `<select name="gst_treatment" class="form-input" required>${options.map(([key, label]) =>
+        `<option value="${esc(key)}"${key === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+    } else if (f.type === 'tds') {
+      const opts = typeof tdsSectionOptions === 'function' ? tdsSectionOptions(String(saved), false) : '<option value="">None</option>';
+      const known = typeof tdsSectionOptions !== 'function' || !saved || opts.includes(`value="${esc(saved)}"`);
+      control = `<select name="default_tds_section" class="form-input">${opts}${known ? '' : `<option value="${esc(saved)}" selected>${esc(saved)}</option>`}</select>`;
+    } else {
+      control = `<input name="${f.name}" class="form-input"${f.attrs || ''} value="${esc(saved)}"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''}>`;
+    }
+    return `<label class="g-field"><span>${esc(f.label)}</span>${control}</label>`;
+  }).join('');
+}
+
+// What a filled supplier or client form says, in the shape the server takes.
+function partyFormValues(form, kind) {
+  const out = {};
+  for (const f of partyFields(kind)) {
+    const el = form.elements.namedItem(f.name);
+    if (!el) continue;
+    if (f.type === 'number') out[f.name] = el.value === '' ? null : Number(el.value);
+    else out[f.name] = f.type === 'gst' || f.type === 'tds' ? el.value : String(el.value).trim();
+  }
+  return out;
+}
+
 function bkVendorFormHtml() {
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
-    `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
-    `<label class="g-field"><span>Supplier name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
-    `<label class="g-field"><span>GST treatment *</span><select name="gst_treatment" class="form-input" required><option value="unregistered">Unregistered Business</option><option value="registered_regular">Registered — Regular</option><option value="registered_composition">Registered — Composition</option><option value="overseas">Overseas</option></select></label>` +
-    `<label class="g-field"><span>GSTIN (mandatory if registered)</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>` +
-    `<label class="g-field"><span>PAN</span><input name="pan" class="form-input" maxlength="10" placeholder="ABCDE1234F"></label>` +
-    `<label class="g-field"><span>State code (2-digit)</span><input name="state_code" class="form-input" maxlength="2" placeholder="29"></label>` +
-    `<label class="g-field"><span>Phone (10 digits)</span><input name="phone" class="form-input" maxlength="10" placeholder="9876543210"></label>` +
-    `<label class="g-field"><span>Email</span><input name="email" type="email" class="form-input" maxlength="120" placeholder="accounts@vendor.example"></label>` +
-    `<label class="g-field"><span>Trade / category</span><input name="trade" class="form-input" maxlength="120" placeholder="Tiles, Carpentry, Electrical"></label>` +
-    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
-    `<label class="g-field"><span>Default TDS section</span><select name="default_tds_section" class="form-input">${tdsSectionOptions('', false)}</select></label>` +
-    `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
-    `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
-    `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
+    `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` + partyFieldsHtml('vendor') +
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send supplier for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
@@ -1202,21 +1255,9 @@ function bkSupplierAccount(acc) {
 function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
 
 function bkPartyEditForm(p) {
-  const client = p.kind !== 'vendor';
-  const field = (name, label, value, extra = '') =>
-    `<label class="g-field"><span>${label}</span><input name="${name}" class="form-input" value="${esc(value ?? '')}"${extra}></label>`;
-  const treatments = ['unregistered', 'registered_regular', 'registered_composition', 'consumer', 'overseas'];
-  const gst = `<label class="g-field"><span>GST treatment</span><select name="gst_treatment" class="form-input">${treatments.map(t =>
-    `<option value="${t}"${t === p.gst_treatment ? ' selected' : ''}>${esc(t.replace(/_/g, ' '))}</option>`).join('')}</select></label>`;
-  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="form-grid">` +
-    field('name', 'Name', p.name, ' required minlength="2" maxlength="200"') + field('phone', 'Phone', p.phone, ' inputmode="tel" maxlength="20"') +
-    field('email', 'Email', p.email, ' type="email" maxlength="120"') + gst + field('gstin', 'GSTIN', p.gstin, ' maxlength="15"') +
-    field('pan', 'PAN', p.pan, ' maxlength="10"') + field('state_code', 'GST state code', p.state_code, ' maxlength="2" inputmode="numeric"') +
-    field('billing_address', 'Address', p.billing_address, ' maxlength="300"') +
-    field('payment_terms_days', 'Payment terms (days)', p.payment_terms_days, ' type="number" min="0" max="365"') +
-    (client ? '' : field('default_tds_section', 'Default TDS section', p.default_tds_section, ' maxlength="16"') +
-      field('bank_ifsc', 'Bank IFSC', p.bank_ifsc, ' maxlength="11"') + field('bank_masked_number', 'Bank account (last digits only)', p.bank_masked_number, ' maxlength="40"')) +
-    `</div>${client ? '<p class="muted">A new name or phone also shows on this client’s projects once approved.</p>' : ''}` +
+  const kind = p.kind === 'vendor' ? 'vendor' : 'client';
+  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="g-form">` + partyFieldsHtml(kind, p) +
+    `</div>${kind === 'client' ? '<p class="muted">A new name or phone also shows on this client’s projects once approved.</p>' : ''}` +
     '<div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>' +
     '<button type="button" class="btn btn-secondary" data-bk="party-edit-cancel">Cancel</button></div></form>';
 }
@@ -1236,9 +1277,8 @@ document.addEventListener('submit', async e => {
   if (!p) return;
   const body = {request_key: form.dataset.requestKey || formRequestKey()};
   form.dataset.requestKey = body.request_key;
-  for (const input of form.querySelectorAll('input, select')) {
-    const value = input.name === 'payment_terms_days' ? (input.value === '' ? null : Number(input.value)) : String(input.value).trim();
-    if (value !== (p[input.name] ?? (input.name === 'payment_terms_days' ? null : ''))) body[input.name] = value;
+  for (const [name, value] of Object.entries(partyFormValues(form, p.kind === 'vendor' ? 'vendor' : 'client'))) {
+    if (value !== (p[name] ?? (name === 'payment_terms_days' ? null : ''))) body[name] = value;
   }
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
@@ -1837,19 +1877,8 @@ document.addEventListener('submit', async e => {
       const res = await api('/api/books/vendors', {
         method: 'POST',
         body: JSON.stringify({
-          name: vForm.name.value.trim(),
-          gst_treatment: vForm.gst_treatment.value,
-          gstin: vForm.gstin.value.trim(),
-          pan: vForm.pan.value.trim(),
-          state_code: vForm.state_code.value.trim(),
-          phone: vForm.phone.value.trim(),
-          email: vForm.email.value.trim(),
-          trade: vForm.trade.value.trim(),
+          ...partyFormValues(vForm, 'vendor'),
           payment_terms_days: Number(vForm.payment_terms_days.value || (typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)),
-          default_tds_section: vForm.default_tds_section.value,
-          billing_address: vForm.billing_address.value.trim(),
-          bank_ifsc: vForm.bank_ifsc.value.trim(),
-          bank_masked_number: vForm.bank_masked_number.value.trim(),
           request_key: vForm.dataset.requestKey || formRequestKey(),
         }),
       });
