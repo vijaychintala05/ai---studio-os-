@@ -82,7 +82,7 @@ Each PR states what was and was not tested, as AGENTS.md requires. Phases 1, 2, 
 2. **Phone:** Indian mobile, 10 digits starting 6-9, with an optional `+91` prefix (spaces and dashes allowed).
 3. **Quick-add project types:** all 7, from the server list.
 4. **Amounts:** more than 2 decimals is refused; no silent rounding (`gst_recon` changes).
-5. **Label:** "Task title" everywhere. *Still open:* "Owner" or "Assignee" for the person field.
+5. **Label:** "Task title" everywhere. The person field is labelled "Assignee" everywhere (today the server form says "Owner").
 6. **Legacy "Urgent" priority:** keep accepting it on input and treat it as Critical.
 
 ## 7. Not verified in this audit
