@@ -220,13 +220,15 @@ const pick = name => src.slice(src.indexOf(`function ${name}(`), src.indexOf('\n
 const ctx = vm.createContext({esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
   bkDay: d => d, bkRs: n => 'Rs ' + n, bkCleanAmount: s => String(s).replace(/,/g, '').trim(), BK_WRITE_ROLES: ['admin'],
   state: {user: {role: 'admin'}, bk: {expenseEditId: 3, billOpts: {
-    vendors: [{id: 11, name: 'Fictional Paints'}, {id: 12, name: 'Fictional Tiles'}],
-    accounts: [{id: 21, entity_id: 1, code: '5100', name: 'Fictional Materials'}, {id: 22, entity_id: 1, code: '5200', name: 'Fictional Travel'},
-               {id: 23, entity_id: 2, code: '5100', name: 'Other company'}],
-    projects: [{id: 31, name: 'Fictional Villa', company_id: 1}, {id: 32, name: 'Fictional Flat', company_id: 1}]}}}});
-for (const f of ['bkParsePaise', 'bkExpenseEditHtml', 'bkExpenseEditChanges', 'bkExpensesHtml']) vm.runInContext(pick(f), ctx);
+    projects: [{id: 31, name: 'Fictional Villa', company_id: 1}, {id: 32, name: 'Fictional Flat', company_id: 1}, {id: 33, name: 'Other company', company_id: 2}]},
+    // Round 3: the account and supplier lists are Record expense's own, for the expense's company.
+    expenseOpts: {1: {recipes: [{key: 'expense', parties: [{id: 11, name: 'Fictional Paints'}, {id: 12, name: 'Fictional Tiles'}],
+      items: [{id: 21, code: '5100', name: 'Fictional Materials'}, {id: 22, code: '5200', name: 'Fictional Travel'}],
+      customers: [], paid_through: [{id: 51, name: '1001 Cash'}]}]},
+                  2: {recipes: [{key: 'expense', parties: [], items: [{id: 23, code: '5100', name: 'Other company'}], customers: [], paid_through: []}]}}}}});
+for (const f of ['bkParsePaise', 'bkExpenseEditOpts', 'bkExpenseEditHtml', 'bkExpenseEditChanges', 'bkExpensesHtml']) vm.runInContext(pick(f), ctx);
 const row = {id: 3, entity_id: 1, date: '2026-11-30', vendor: 'Fictional Paints', vendor_id: 11, note: 'Primer', project: 'Fictional Villa',
-  project_id: 31, expense_account_id: 21, paid_through: '1001 Cash', amount_paise: 12345, reference_number: 'INV-1', can_reverse: true};
+  project_id: 31, expense_account_id: 21, paid_through: '1001 Cash', paid_through_id: 51, amount_paise: 12345, reference_number: 'INV-1', can_reverse: true};
 ctx.row = row;
 const html = vm.runInContext('bkExpensesHtml({expenses: [row]})', ctx);
 const changed = vm.runInContext(`bkExpenseEditChanges(row, {date: '2026-11-29', vendor_id: '12', expense_account_id: '22', amount: '123.45',

@@ -99,7 +99,7 @@ function peJobForm(p, d, choices) {
     gkSelect('Reports to', 'manager_id', managers, p.manager_id || '') +
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
-    gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric"', 'text', d.daily_minutes ?? '') +
+    gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
     gkInput('Why (optional)', 'reason', 'maxlength="300"'),
     'Draft job change', `data-id="${Number(p.id)}"`);
 }
@@ -184,6 +184,13 @@ function peNumberOrNull(raw, what) {
   return n;
 }
 
+/* Working time a day, checked here with the server's own limits, so the change is not drafted only to be refused. */
+function peDailyMinutes(raw) {
+  const n = peNumberOrNull(raw, 'Working time a day');
+  if (n !== null && (n < 60 || n > 1440)) throw new Error('Working time a day is a whole number of minutes from 60 to 1440, or left empty for the firm setting.');
+  return n;
+}
+
 gkScreen('person', {
   title: 'Person', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'], view: pePersonView,
   click: {
@@ -201,10 +208,15 @@ gkScreen('person', {
     },
     job: async form => {
       const v = gkValues(form);
+      // One job change a day per person (the job history keeps one row a day): say so before drafting.
+      const jobs = state.gk.data[`pe:person:${Number(form.dataset.id)}`]?.value?.jobs || [];
+      if (v.effective_from && jobs.some(j => j.effective_from === v.effective_from)) {
+        throw new Error('A job change on that date already exists for this person. Choose another date for this change.');
+      }
       await pePropose('person_job_change', {
         user_id: Number(form.dataset.id), effective_from: v.effective_from, designation: v.designation || '', department: v.department || '',
         manager_id: v.manager_id ? Number(v.manager_id) : null, work_state: v.work_state || null, work_location: v.work_location || '',
-        daily_minutes: peNumberOrNull(v.daily_minutes, 'Working time a day'), reason: v.reason || ''});
+        daily_minutes: peDailyMinutes(v.daily_minutes), reason: v.reason || ''});
     },
     details: async form => {
       const v = gkValues(form);

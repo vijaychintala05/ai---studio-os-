@@ -107,7 +107,8 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
       const v = gkValues(form);
       const data = {entry_id: id};
       if (v.task_id !== undefined || v.activity !== undefined) {
-        const taskId = v.task_id ? Number(v.task_id) : null, activity = taskId ? '' : String(v.activity || '').trim();
+        // The same rule as Add time: a task or a general activity, never both, so a typed activity is not dropped.
+        const taskId = v.task_id ? Number(v.task_id) : null, activity = String(v.activity || '').trim();
         if (!taskId === !activity) throw new Error('Choose one: a task, or a general activity.');
         if (taskId !== (e.task_id ? Number(e.task_id) : null) || activity !== (e.task_id ? '' : (e.activity || ''))) {
           if (taskId) data.task_id = taskId; else data.activity = activity;

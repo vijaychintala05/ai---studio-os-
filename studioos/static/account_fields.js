@@ -32,19 +32,27 @@ function accountCreateFieldsHtml(opts = {}) {
     `<label class="g-field"><span>Group only (no entries)?</span><select name="is_group" class="form-input"><option value="false">No, entries are posted to it</option><option value="true">Yes, it only groups other accounts</option></select></label>`;
 }
 
+/* True when entries are posted to the account itself (a group only sums its sub-accounts). */
+function accountHasEntries(a) {
+  return Boolean(a) && !a.is_group && (Number(a.debit_paise) > 0 || Number(a.credit_paise) > 0);
+}
+
 /* The same fields for changing an account, filled in with what it holds now. Things the server keeps fixed for a
    system account (its type, its place and staying active) are shown but cannot be changed. */
 function accountEditFieldsHtml(account, opts = {}) {
   const L = ACCOUNT_LIMITS;
   const a = account || {};
   const fixed = a.locked ? ' disabled' : '';
+  // An account with entries keeps its type (the server refuses the change, as past reports would change too).
+  const typeFixed = a.locked || accountHasEntries(a) ? ' disabled' : '';
   const parents = (opts.parents || []).filter(p => Number(p.id) !== Number(a.id) && (!a.nature || !p.nature || p.nature === a.nature));
   return `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required minlength="2" maxlength="${L.name}" value="${esc(a.name || '')}"></label>` +
-    `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required${fixed}>${accountTypeOptions(opts.types, a.account_type || '', a.nature || '')}</select></label>` +
+    `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required${typeFixed}>${accountTypeOptions(opts.types, a.account_type || '', a.nature || '')}</select></label>` +
     `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input"${fixed}>${accountParentOptions(parents, a.parent ?? '', opts.noneLabel)}</select></label>` +
     `<label class="g-field"><span>Account code (optional)</span><input name="display_code" class="form-input" maxlength="${L.code}" value="${esc(a.display_code || a.code || '')}"></label>` +
     `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="${L.description}" value="${esc(a.description || '')}"></label>` +
     `<label class="g-field"><span>State</span><select name="is_active" class="form-input"${fixed}><option value="true"${a.active !== false ? ' selected' : ''}>Active</option><option value="false"${a.active === false ? ' selected' : ''}>Archived</option></select></label>` +
+    (!a.locked && accountHasEntries(a) ? '<p class="muted" data-account-has-entries>This account has entries, so its type stays as it is. To use another type, open a new account and move the entries.</p>' : '') +
     (a.locked ? '<p class="muted" data-account-locked>This is a system account. Its name, code and description can change; its type, its place in the chart and its state stay as they are.</p>' : '');
 }
 
@@ -62,7 +70,7 @@ function accountEditChanges(account, values) {
   if (desc !== undefined && desc !== String(a.description || '')) out.description = desc;
   if (!a.locked) {
     const type = text('account_type');
-    if (type && type !== String(a.account_type || '')) out.account_type = type;
+    if (type && type !== String(a.account_type || '') && !accountHasEntries(a)) out.account_type = type;
     const parent = text('parent_id');
     if (parent !== undefined && String(parent) !== String(a.parent ?? '')) out.parent_id = parent ? Number(parent) : null;
     const active = text('is_active');
