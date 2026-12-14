@@ -13,6 +13,7 @@ import zipfile
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree as ET
+from .amount_text import AmountError, paise_from_digits
 
 MAX_BYTES = 5_000_000
 MAX_ROWS = 20_000
@@ -22,14 +23,12 @@ FORMATS = ('csv', 'ofx', 'qif', 'camt053', 'xlsx')
 
 
 def _paise(text: str) -> int:
-    clean = str(text or '').replace(',', '').strip()
     try:
-        value = Decimal(clean)
-    except InvalidOperation:
+        return paise_from_digits(str(text or '').strip(), allow_negative=True)
+    except AmountError as error:
+        if error.reason == 'decimals':
+            raise ValueError(f'"{text}" has more than two decimals')
         raise ValueError(f'"{text}" is not an amount')
-    if value != value.quantize(Decimal('0.01')):
-        raise ValueError(f'"{text}" has more than two decimals')
-    return int(value * 100)
 
 
 def _check_size(raw) -> None:

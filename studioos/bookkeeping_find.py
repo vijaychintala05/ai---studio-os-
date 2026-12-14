@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from .bookkeeping_share import _rs
 from .db import FinanceDirectBill, FinanceDirectBillPayment, Party, SalesInvoice, SalesReceipt
 from .security import FINANCE_WRITE
+from .amount_text import AmountError, paise_from_digits
 
 AMOUNT = re.compile(r'^\s*(?:₹|rs\.?\s*)?(\d{1,12}(?:,\d{2,3})*)(?:\.(\d{1,2}))?\s*$', re.I)
 MAX_HITS = 10
@@ -22,7 +23,7 @@ def parse_amount_query(text: str) -> int | None:
     m = AMOUNT.match(text or '')
     if not m:
         return None
-    return int(m.group(1).replace(',', '')) * 100 + int((m.group(2) or '').ljust(2, '0') or 0)
+    return paise_from_digits(m.group(1) + '.' + (m.group(2) or '0'))
 
 
 def _bill_visible(db, user, bill) -> bool:

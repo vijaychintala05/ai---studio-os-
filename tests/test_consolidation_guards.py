@@ -94,3 +94,13 @@ FROMISOFORMAT = {
 def test_no_new_date_parsing_outside_validators():
     assert_ratchet(counts(r'\bfromisoformat\(', skip=('validators.py',)), FROMISOFORMAT,
                    'Use validators.iso_day / validators.day_or_none for a date a person typed')
+
+
+# Parsing a rupee amount typed or pasted as digits. Use amount_text.paise_from_digits (or finance_helpers.parse_amount for
+# words such as "1.5 lakh").
+def test_no_new_hand_rolled_amount_parsers():
+    names = [m.group(0) for path in SOURCE.glob('*.py') if path.name not in ('amount_text.py',)
+             for m in re.finditer(r'^def (?:_parse_rupees_to_paise|_paise|parse_rupees\w*|_to_paise|rupees_to_paise)\b',
+                                  path.read_text(encoding='utf-8'), re.M)]
+    assert sorted(names) == sorted(['def _parse_rupees_to_paise', 'def _paise', 'def _paise']), (
+        'Read an amount with amount_text.paise_from_digits, not a new parser: ' + repr(names))
