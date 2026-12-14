@@ -1,0 +1,632 @@
+[
+ {
+  "type": "supplier",
+  "issue": "every-field edit refused",
+  "detail": "HTTP 422 /api/books/parties/8/edit: GSTIN is mandatory for GST-registered suppliers and clients",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-006-supplier-all-fields-sent.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Supplier name * [name]: was 'Fictional Vendor 00', set 'Fictional Vendor 00 W', Edit shows 'Fictional Vendor 00'",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "GST treatment *Unregistered BusinessRegistered \u2014 RegularRegistered \u2014 Composition [gst_treatment]: was 'unregistered', set 'registered_regular', Edit shows 'unregistered'",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "State code (2-digit) [state_code]: was '', set '1', Edit shows ''",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Phone (10 digits) [phone]: was '9000000000', set '9876543210', Edit shows '9000000000'",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Email [email]: was '', set 'walk.check@example.com', Edit shows ''",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Trade / category [trade]: was 'tiles', set 'tiles W', Edit shows 'tiles'",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Payment terms (days) [payment_terms_days]: was '30', set '31', Edit shows '30'",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Default TDS sectionNone194C (Contractor)194J (Professional)194J Technical (Techn [default_tds_section]: was '', set '194C', Edit shows ''",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "supplier",
+  "issue": "every-field edit: change not kept",
+  "detail": "Billing address [billing_address]: was 'Fictional walk address, Plot 7', set 'Fictional walk address, Plot 7 W', Edit shows 'Fictional walk address, Plot 7'",
+  "create_shot": "records-005-supplier-all-fields-changed.jpg",
+  "edit_shot": "records-007-supplier-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit refused",
+  "detail": "HTTP 422 /api/books/parties/1/edit: GSTIN is mandatory for GST-registered suppliers and clients",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-013-client-all-fields-sent.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "Client name * [name]: was 'Fictional Client 00', set 'Fictional Client 00 W', Edit shows 'Fictional Client 00'",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "GST treatment *Unregistered / IndividualRegistered \u2014 RegularRegistered \u2014 Composi [gst_treatment]: was 'unregistered', set 'registered_regular', Edit shows 'unregistered'",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "State code (2-digit) [state_code]: was '', set '1', Edit shows ''",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "Phone (10 digits) [phone]: was '', set '9876543210', Edit shows ''",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "Email [email]: was '', set 'walk.check@example.com', Edit shows ''",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "Payment terms (days) [payment_terms_days]: was '30', set '31', Edit shows '30'",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "client",
+  "issue": "every-field edit: change not kept",
+  "detail": "Billing address [billing_address]: was 'Fictional walk client address, Plot 9', set 'Fictional walk client address, Plot 9 W', Edit shows 'Fictional walk client address, Plot 9'",
+  "create_shot": "records-012-client-all-fields-changed.jpg",
+  "edit_shot": "records-014-client-all-fields-reopened.jpg"
+ },
+ {
+  "type": "project",
+  "issue": "options differ",
+  "detail": "Client (optional) [client_id]: 9 in create vs 9 in edit; only in create ['+ New client']; only in edit ['+ Add new client\u2026']",
+  "create_shot": "records-015-project-create.jpg",
+  "edit_shot": "records-016-project-edit.jpg"
+ },
+ {
+  "type": "project",
+  "issue": "read-only differs",
+  "detail": "Project ID (auto if blank) [project_code]: create editable vs edit read-only",
+  "create_shot": "records-015-project-create.jpg",
+  "edit_shot": "records-016-project-edit.jpg"
+ },
+ {
+  "type": "project",
+  "issue": "every-field edit refused",
+  "detail": "HTTP 422 /api/tickets/proposals: This project already has quotes or invoices raised to its client. Its client can't change.",
+  "create_shot": "records-019-project-all-fields-changed.jpg",
+  "edit_shot": "records-020-project-all-fields-sent.jpg"
+ },
+ {
+  "type": "project",
+  "issue": "every-field edit: change not kept",
+  "detail": "Project name * [name]: was 'Fictional Site 00', set 'Fictional Site 00 W', Edit shows 'Fictional Site 00'",
+  "create_shot": "records-019-project-all-fields-changed.jpg",
+  "edit_shot": "records-021-project-all-fields-reopened.jpg"
+ },
+ {
+  "type": "project",
+  "issue": "every-field edit: change not kept",
+  "detail": "Client (optional) [client_id]: was '1', set '2', Edit shows '1'",
+  "create_shot": "records-019-project-all-fields-changed.jpg",
+  "edit_shot": "records-021-project-all-fields-reopened.jpg"
+ },
+ {
+  "type": "task",
+  "issue": "read-only differs",
+  "detail": "Project * [project_id]: create editable vs edit read-only",
+  "create_shot": "records-022-task-create.jpg",
+  "edit_shot": "records-023-task-edit.jpg"
+ },
+ {
+  "type": "task",
+  "issue": "options differ",
+  "detail": "Project * [project_id]: 12 in create vs 11 in edit; only in create ['+ Add new project\u2026']; only in edit []",
+  "create_shot": "records-022-task-create.jpg",
+  "edit_shot": "records-023-task-edit.jpg"
+ },
+ {
+  "type": "task",
+  "issue": "options differ",
+  "detail": "Collaborators [tpCollabPick]: 9 in create vs 8 in edit; only in create ['StudioOS Administrator']; only in edit []",
+  "create_shot": "records-022-task-create.jpg",
+  "edit_shot": "records-023-task-edit.jpg"
+ },
+ {
+  "type": "task",
+  "issue": "options differ",
+  "detail": "(no label) [tpDepTask]: 10 in create vs 9 in edit; only in create ['Firm review T00001 (due 4 Jan 2026)']; only in edit []",
+  "create_shot": "records-022-task-create.jpg",
+  "edit_shot": "records-023-task-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "field in create missing from edit",
+  "detail": "Masked bank number (bank accounts only) [masked_identifier]",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "field in create missing from edit",
+  "detail": "Group only (no entries)? [is_group]",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "field in edit missing from create",
+  "detail": "Account [account_id]",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "field in edit missing from create",
+  "detail": "State [is_active]",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "field in edit missing from create",
+  "detail": "Why * [why]",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "options differ",
+  "detail": "Account type * [account_type]: 23 in create vs 3 in edit; only in create ['Accounts Payable (liability)', 'Accounts Receivable (asset)', 'Bank (asset)', 'Cash (asset)', 'Credit Card (liability)', 'Deferred Tax Asset (asset)', 'Deferred Tax Liability (liability)', 'Equity (equity)']; only in edit []",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "options differ",
+  "detail": "Sub-account of (optional) [parent_id]: 141 in create vs 43 in edit; only in create ['Accounts Payable \u2014 Suppliers [Accounts Payable]', 'Advances from Clients [Other Current Liability]', 'Advances to Suppliers [Other Current Asset]', 'Assets [Other Current Asset]', 'Bank Accounts [Bank]', 'Bank Charges [Expense]', 'Capital Account [Equity]', 'Cash in Hand [Cash]']; only in edit ['Furnishings and Decor [Cost of Goods Sold]', 'Glass and Aluminium [Cost of Goods Sold]', 'Gypsum and False Ceiling Material [Cost of Goods Sold]', 'Hardware and Fittings [Cost of Goods Sold]', 'Indirect Expenses [Expense]', 'Laminates and Veneers [Cost of Goods Sold]', 'Marketing and Advertising [Expense]', 'Material Purchases / Project Expense [Cost of Goods Sold]']",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "field name differs",
+  "detail": "'Account code (optional)': create 'code' vs edit 'display_code'",
+  "create_shot": "records-029-account-create.jpg",
+  "edit_shot": "records-030-account-edit.jpg"
+ },
+ {
+  "type": "account",
+  "issue": "every-field edit sent nothing",
+  "detail": "messages ['Nothing is changed yet. Change a field first. \u00d7', 'Nothing is changed yet. Change a field first. \u00d7']",
+  "create_shot": "records-033-account-all-fields-changed.jpg",
+  "edit_shot": "records-034-account-all-fields-sent.jpg"
+ },
+ {
+  "type": "quote",
+  "issue": "read-only differs",
+  "detail": "Client * [client_id]: create editable vs edit read-only",
+  "create_shot": "records-035-quote-create.jpg",
+  "edit_shot": "records-036-quote-edit.jpg"
+ },
+ {
+  "type": "quote",
+  "issue": "options differ",
+  "detail": "Client * [client_id]: 9 in create vs 8 in edit; only in create ['+ Add new client\u2026']; only in edit []",
+  "create_shot": "records-035-quote-create.jpg",
+  "edit_shot": "records-036-quote-edit.jpg"
+ },
+ {
+  "type": "quote",
+  "issue": "read-only differs",
+  "detail": "Project [project_id]: create editable vs edit read-only",
+  "create_shot": "records-035-quote-create.jpg",
+  "edit_shot": "records-036-quote-edit.jpg"
+ },
+ {
+  "type": "quote",
+  "issue": "options differ",
+  "detail": "Project [project_id]: 12 in create vs 11 in edit; only in create ['+ Add new project\u2026']; only in edit []",
+  "create_shot": "records-035-quote-create.jpg",
+  "edit_shot": "records-036-quote-edit.jpg"
+ },
+ {
+  "type": "quote",
+  "issue": "read-only differs",
+  "detail": "Quote number * [number]: create editable vs edit read-only",
+  "create_shot": "records-035-quote-create.jpg",
+  "edit_shot": "records-036-quote-edit.jpg"
+ },
+ {
+  "type": "quote",
+  "issue": "every-field edit: could not send",
+  "detail": "Locator.wait_for: Timeout 8000ms exceeded.\nCall log:\n  - waiting for locator(\"[data-sales-action=\\\"revise\\\"][data-id=\\\"1\\\"]\").visible.first to be visible\n",
+  "create_shot": "records-035-quote-create.jpg",
+  "edit_shot": ""
+ },
+ {
+  "type": "time entry",
+  "issue": "field in create missing from edit",
+  "detail": "Task [task_id]",
+  "create_shot": "records-039-time-entry-create.jpg",
+  "edit_shot": "records-040-time-entry-edit.jpg"
+ },
+ {
+  "type": "time entry",
+  "issue": "field in create missing from edit",
+  "detail": "General activity (if no task) [activity]",
+  "create_shot": "records-039-time-entry-create.jpg",
+  "edit_shot": "records-040-time-entry-edit.jpg"
+ },
+ {
+  "type": "time entry",
+  "issue": "every-field edit refused",
+  "detail": "HTTP 400 /api/time/propose: Time cannot be logged on the weekly day off",
+  "create_shot": "records-043-time-entry-all-fields-changed.jpg",
+  "edit_shot": "records-044-time-entry-all-fields-sent.jpg"
+ },
+ {
+  "type": "time entry",
+  "issue": "every-field edit: change not kept",
+  "detail": "Date * [work_date]: was '2026-12-14', set '2026-12-13', Edit shows '2026-12-14'",
+  "create_shot": "records-043-time-entry-all-fields-changed.jpg",
+  "edit_shot": "records-045-time-entry-all-fields-reopened.jpg"
+ },
+ {
+  "type": "time entry",
+  "issue": "every-field edit: change not kept",
+  "detail": "Hours * [hours]: was '1.5', set '2.5', Edit shows '1.5'",
+  "create_shot": "records-043-time-entry-all-fields-changed.jpg",
+  "edit_shot": "records-045-time-entry-all-fields-reopened.jpg"
+ },
+ {
+  "type": "time entry",
+  "issue": "every-field edit: change not kept",
+  "detail": "Note (optional) [note]: was 'Fictional walk time note, changed', set 'Fictional walk time note, changed W', Edit shows 'Fictional walk time note, changed'",
+  "create_shot": "records-043-time-entry-all-fields-changed.jpg",
+  "edit_shot": "records-045-time-entry-all-fields-reopened.jpg"
+ },
+ {
+  "type": "item",
+  "issue": "HTTP error when saving the edit",
+  "detail": "HTTP 422 POST /api/finance-ledger/proposals",
+  "create_shot": "records-046-item-create.jpg",
+  "edit_shot": "records-047-item-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Username * [username]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Display name * [display_name]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Password (12+ characters) * [password]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Role * [role]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Email [email]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Phone [phone]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in create missing from edit",
+  "detail": "Joining date [joining_date]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Applies from * [effective_from]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Reports to [manager_id]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "State they work in [work_state]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Place of work [work_location]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Working time a day in minutes (empty for the firm setting) [daily_minutes]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Why (optional) [reason]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Employee code [employee_code]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Employment type [employment_type]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Status [status]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Last working day (when on notice or leaving) [last_working_day]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Emergency contact name [emergency_contact_name]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "field in edit missing from create",
+  "detail": "Emergency contact phone [emergency_contact_phone]",
+  "create_shot": "records-049-person-create.jpg",
+  "edit_shot": "records-050-person-edit.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "every-field edit refused",
+  "detail": "HTTP 400 /api/people/propose: A job change on that date already exists for this person; use another date",
+  "create_shot": "records-053-person-all-fields-changed.jpg",
+  "edit_shot": "records-054-person-all-fields-sent.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "every-field edit: change not kept",
+  "detail": "Designation [designation]: was '', set 'Walk designation', Edit shows ''",
+  "create_shot": "records-053-person-all-fields-changed.jpg",
+  "edit_shot": "records-055-person-all-fields-reopened.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "every-field edit: change not kept",
+  "detail": "Department [department]: was '', set 'Walk department', Edit shows ''",
+  "create_shot": "records-053-person-all-fields-changed.jpg",
+  "edit_shot": "records-055-person-all-fields-reopened.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "every-field edit: change not kept",
+  "detail": "Reports toNo oneFictional Staff 02Fictional Staff 03Fictional Staff 04Fictional  [manager_id]: was '', set '3', Edit shows ''",
+  "create_shot": "records-053-person-all-fields-changed.jpg",
+  "edit_shot": "records-055-person-all-fields-reopened.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "every-field edit: change not kept",
+  "detail": "Place of work [work_location]: was 'Fictional walk studio, Hall 2', set 'Fictional walk studio, Hall 2 W', Edit shows 'Fictional walk studio, Hall 2'",
+  "create_shot": "records-053-person-all-fields-changed.jpg",
+  "edit_shot": "records-055-person-all-fields-reopened.jpg"
+ },
+ {
+  "type": "person",
+  "issue": "every-field edit: change not kept",
+  "detail": "Working time a day in minutes (empty for the firm setting) [daily_minutes]: was '', set '1', Edit shows ''",
+  "create_shot": "records-053-person-all-fields-changed.jpg",
+  "edit_shot": "records-055-person-all-fields-reopened.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Entry type [recipe]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Date * [date]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Expense Account * [expense_account_id]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Amount * [amount]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Tax [tax_bps]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Paid Through * [paid_through_id]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Supplier * [vendor_id]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Invoice# [reference]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Customer Name [customer_id]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Billable [billable]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Project [project_id]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Notes [note]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in create missing from edit",
+  "detail": "Browse files [moneyFiles]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "field in edit missing from create",
+  "detail": "What should the amount for Fictional Vendor 00 on 2026-12-15 be, in rupees? The old entry is undone and a corrected one  [input]",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "expense",
+  "issue": "edit offers no text field to change",
+  "detail": "The only change offered is \"Change amount\", one amount box that reverses and redrafts the expense; there is no text field to change, so the save step is skipped.",
+  "create_shot": "records-056-expense-create.jpg",
+  "edit_shot": "records-057-expense-edit.jpg"
+ },
+ {
+  "type": "leave request",
+  "issue": "no edit form",
+  "detail": "A leave request has no edit form: My requests offers only Cancel once approved.",
+  "create_shot": "records-058-leave-request-create.jpg",
+  "edit_shot": ""
+ }
+]
