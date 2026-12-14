@@ -31,7 +31,7 @@ from .roles import AMOUNT_ROLES, APPROVER_ROLES, BOOKS_ROLES
 
 DAILY_HOUR = 8                 # daily money and approval reminders start at 8 am (firm time)
 RECENT = dt.timedelta(days=2)  # quick notices look back this far, so a pass that was missed still catches up
-BILL_WARNING_DAYS = 3
+from .books_details import DUE_SOON_DAYS as BILL_WARNING_DAYS   # one due-soon window, the one bills() counts with
 BANK_LINE_AGE_DAYS = 7
 
 

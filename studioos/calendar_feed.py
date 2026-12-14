@@ -154,8 +154,10 @@ def describe_event(item: dict, overdue: bool, base_url: str = '') -> str:
 
 def feed_text(db: Session, user: User, today: dt.date, at: dt.datetime | None = None, base_url: str = '') -> str:
     stamp = (at or now()).astimezone(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    from .time_rules import studio_zone   # the Studio time zone setting, not a fixed India zone
+    zone = getattr(studio_zone(), 'key', 'Asia/Kolkata')
     lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//StudioOS//Tasks//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-             'X-WR-CALNAME:StudioOS tasks', 'X-WR-TIMEZONE:Asia/Kolkata', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
+             'X-WR-CALNAME:StudioOS tasks', f'X-WR-TIMEZONE:{zone}', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
              'X-PUBLISHED-TTL:PT1H']
     for item in person_tasks(db, user, today):
         overdue = item['due'] < today

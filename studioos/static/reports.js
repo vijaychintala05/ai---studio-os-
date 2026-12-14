@@ -35,11 +35,19 @@ function rpEventLabel(raw) {
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : 'Other activity';
 }
 
+// The studio's day (app.js); when this page runs alone, the browser's own local day, never the UTC day.
+function rpToday() {
+  if (typeof localTodayIso === 'function') return localTodayIso();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function rpFiscalYear(isoDate) {
   const s = String(isoDate || '').trim();
   const m = /^(\d{4})-(\d{2})/.exec(s);
-  const y = m ? Number(m[1]) : new Date().getFullYear();
-  const mo = m ? Number(m[2]) : (new Date().getMonth() + 1);
+  const t = rpToday().split('-').map(Number);   // the studio's day when no date is given
+  const y = m ? Number(m[1]) : t[0];
+  const mo = m ? Number(m[2]) : t[1];
   const start = mo >= 4 ? y : y - 1;
   return `${start}-${String((start + 1) % 100).padStart(2, '0')}`;
 }
@@ -83,7 +91,7 @@ function rpReportFilters(tab) {
 }
 
 function rpDateRangePreset(preset, todayIso) {
-  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || '')) ? todayIso : (typeof localTodayIso === 'function' ? localTodayIso() : new Date().toISOString().slice(0, 10));
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || '')) ? todayIso : rpToday();
   const [y, m] = base.split('-').map(Number);
   const pad = n => String(n).padStart(2, '0');
   const lastDay = (yr, mo) => `${yr}-${pad(mo)}-${pad(new Date(Date.UTC(yr, mo, 0)).getUTCDate())}`;
@@ -459,8 +467,8 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>SAC / HSN</span><input name="sac_hsn" class="form-input" value="998391"></label>` +
     `<label class="g-field"><span>Firm state</span><select name="firm_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
     `<label class="g-field"><span>Site state</span><select name="site_state" class="form-input">${rpStateOptions(defaultState)}</select></label>` +
-    `<label class="g-field"><span>GST %</span><select name="gst_bps" class="form-input"><option value="2800">28%</option><option value="1800" selected>18%</option><option value="1200">12%</option><option value="500">5%</option><option value="0">0%</option></select></label>` +
-    `<label class="g-field"><span>TDS section (optional)</span><select name="tds_sec" class="form-input"><option value="">None</option><option value="194C">194C (Contractor 1% Ind / 2% Co)</option><option value="194J">194J (Professional 10%)</option><option value="194J_TECH">194J Tech (2%)</option><option value="194I">194I (Rent 10%)</option><option value="194H">194H (Commission 5%)</option></select></label>` +
+    `<label class="g-field"><span>GST %</span><select name="gst_bps" class="form-input">${gstRateOptions(1800)}</select></label>` +
+    `<label class="g-field"><span>TDS section (optional)</span><select name="tds_sec" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
     `<label class="g-field"><span>Supplier type (for 194C)</span><select name="vendor_entity_type" class="form-input"><option value="company">Company / Firm (2%)</option><option value="individual">Individual / HUF (1%)</option></select></label>` +
     `</div><div class="section-gap"><button type="submit" class="btn btn-primary">Calculate</button></div></form><div class="section-gap">${tpHtml}</div></div></section>` +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Company GST & TDS settings</div></div><div class="panel-body">` +
@@ -477,7 +485,7 @@ function rpTaxToolsView() {
     `<label class="g-field"><span>Title</span><input name="title" class="form-input" required minlength="2" maxlength="120" placeholder="e.g. Monthly office rent"></label>` +
     `<label class="g-field"><span>Entry type</span><select name="entry_kind" class="form-input" required><option value="direct_bill">Supplier bill</option><option value="sales_invoice">Client invoice</option><option value="manual_journal">Manual journal</option></select></label>` +
     `<label class="g-field"><span>Cadence</span><select name="cadence" class="form-input" required><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option></select></label>` +
-    `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc((typeof localTodayIso === 'function' ? localTodayIso() : new Date().toISOString().slice(0, 10)))}"></label>` +
+    `<label class="g-field"><span>First draft date</span><input type="date" name="next_run_date" class="form-input" required value="${esc(localTodayIso())}"></label>` +
     `<label class="g-field"><span>Repeat this saved entry</span><select name="copy_from_id" class="form-input" required><option value="">Loading…</option></select></label>` +
     `</div><p class="muted">Each draft copies the saved entry's supplier or client, lines and tax, dated for its own period.</p>` +
     `<div class="section-gap"><button type="submit" class="btn btn-primary">Send template for approval</button></div></form>` +

@@ -178,8 +178,10 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
                 raise ValueError(f'Bill line {idx}: give the quantity and rate for {item.name}, so its cost can be '
                                  'compared across projects.')
         bps = raw.get('tax_rate_bps', 0)
-        if type(bps) is not int or not (0 <= bps <= 2800):
-            raise ValueError(f'Bill line {idx}: GST rate must be between 0% and 28%.')
+        from .tax_engine import GST_RATES_BPS
+        if type(bps) is not int or bps not in GST_RATES_BPS:
+            raise ValueError(f'Bill line {idx}: GST rate must be one of '
+                             + ', '.join(f'{b // 100}%' for b in GST_RATES_BPS) + '.')
         tax_paise = (amount * bps + 5000) // 10000 if bps else 0
         pid = raw.get('project_id')
         if pid is not None:
@@ -424,9 +426,13 @@ def validate(db: Session, kind: str, data: dict, actor=None):
         # TDS is worked out on the bill value before GST, so it can never be more than that value.
         raise ValueError(f'TDS of ₹{tds_paise / 100:,.2f} is more than the ₹{taxable_total / 100:,.2f} bill value before GST. '
                          'TDS is deducted on the value before GST; check the TDS amount.')
+    from .tax_engine import TDS_SECTION_CODES
     tds_section = str(data.get('tds_section') or '').strip().upper()[:16]
     if tds_paise > 0 and not tds_section:
         tds_section = '194C'
+    if tds_section and tds_section not in TDS_SECTION_CODES:
+        # The TDS register and the books read this code, so it must be one the app can work out.
+        raise ValueError(f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
     expected_payable = taxable_total + tax_total - tds_paise
     if expected_payable != data['amount_paise']:
         raise ValueError('Bill lines (plus GST minus TDS) must add up to the total bill amount.')

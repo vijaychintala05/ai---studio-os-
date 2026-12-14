@@ -368,7 +368,7 @@ function salesView(view) {
 }
 
 function salesGstSelect(bps) {   // the GST slabs as a drop-down (like Zoho's tax picker); an older odd rate stays selectable
-  const slabs = [0, 5, 12, 18, 28], current = Number(bps) / 100;
+  const slabs = gstRatesBps().map(b => b / 100), current = Number(bps) / 100;   // the server's one GST list
   const rates = slabs.includes(current) ? slabs : [...slabs, current].sort((x, y) => x - y);
   return `<label class="field"><span>GST (%)</span><select class="form-input" name="gst" required>${rates.map(r => `<option value="${r}"${r === current ? ' selected' : ''}>${r}%</option>`).join('')}</select></label>`;
 }

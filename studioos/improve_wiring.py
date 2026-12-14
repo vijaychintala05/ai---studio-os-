@@ -378,18 +378,29 @@ def _release_lock(holder: str) -> None:
         pass
 
 
+def _studio_local(t: dt.datetime) -> dt.datetime:
+    """A stored UTC time as the studio's wall-clock time. The daily jobs follow the one Studio time zone setting, the
+    same zone the books, screens and quiet hours use; the older STUDIOOS_TZ_OFFSET_MINUTES still wins where it is set."""
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    if os.getenv('STUDIOOS_TZ_OFFSET_MINUTES', '').strip():
+        offset = _env_int('STUDIOOS_TZ_OFFSET_MINUTES', 330, lo=-720, hi=840)
+        return (t.astimezone(dt.timezone.utc) + dt.timedelta(minutes=offset)).replace(tzinfo=None)
+    from .time_rules import studio_zone
+    return t.astimezone(studio_zone()).replace(tzinfo=None)
+
+
 def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
-    """One scheduler pass: run every due job (local time from STUDIOOS_TZ_OFFSET_MINUTES, default IST)."""
-    offset = _env_int('STUDIOOS_TZ_OFFSET_MINUTES', 330, lo=-720, hi=840)
+    """One scheduler pass: run every due job, in the studio's local time (the Studio time zone setting)."""
     from .settings_catalog import saved_value
     jobs_hour = saved_value('jobs_hour')
     if jobs_hour is None:
         jobs_hour = _env_int('STUDIOOS_JOBS_HOUR', 7, lo=0, hi=23)
-    local_now = local_now or (now() + dt.timedelta(minutes=offset)).replace(tzinfo=None)
+    local_now = local_now or _studio_local(now())
     with SessionLocal() as db:
         if not _take_lock(db, holder):
             return []
-        runs = {k: (v + dt.timedelta(minutes=offset)).replace(tzinfo=None) for k, v in last_runs(db).items()}
+        runs = {k: _studio_local(v) for k, v in last_runs(db).items()}
     done = []
     for job in IM.due_jobs(local_now, runs, jobs_hour):
         with SessionLocal() as db:

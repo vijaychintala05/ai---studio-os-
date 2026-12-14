@@ -561,15 +561,26 @@ def _display(value, primitive):
         return 'Yes' if value else 'No'
     if primitive == 'money' and isinstance(value, dict):
         n = as_number(value)
-        return f'₹{n:,.2f}' if n is not None else '(invalid)'
+        return inr_text(n) if n is not None else '(invalid)'
     if primitive == 'quantity' and isinstance(value, dict):
         return f'{value.get("value")} {value.get("unit")}'
     return str(value)
 
 
+def inr_text(n) -> str:
+    """Rupees with Indian grouping and the paise, e.g. ₹12,50,000.00 (the same rule as money_format.inr).
+
+    Kept here because this module is loaded on its own, without the studioos package."""
+    q = Decimal(str(n)).quantize(Decimal('0.01'))
+    rupees, paise = f'{abs(q):.2f}'.split('.')
+    if len(rupees) > 3:
+        rupees = re.sub(r'(\d)(?=(\d\d)+$)', r'\1,', rupees[:-3]) + ',' + rupees[-3:]
+    return ('-' if q < 0 else '') + f'₹{rupees}.{paise}'
+
+
 def _fmt_number(n: Decimal, money: bool):
     if money:
-        return f'₹{n.quantize(Decimal("0.01")):,.2f}'
+        return inr_text(n)
     q = n.normalize()
     return format(q if q == q.to_integral() else n.quantize(Decimal('0.01')), 'f')
 

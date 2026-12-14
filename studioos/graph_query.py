@@ -358,7 +358,7 @@ def _display(f, value, res: Resolver):
         return n['label'] if n else '(not visible to you)'
     if f['type'] == 'money' and isinstance(value, dict):
         n = G.as_number(value)
-        return f'₹{n:,.2f}' if n is not None else ''
+        return G.inr_text(n) if n is not None else ''
     if f['type'] == 'quantity' and isinstance(value, dict):
         return f'{value.get("value")} {value.get("unit")}'
     if f['type'] == 'boolean':

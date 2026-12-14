@@ -252,6 +252,7 @@
   "POST /api/books/bank-matches/pairs",
   "GET /api/books/attachments",
   "POST /api/books/attachments",
+  "GET /api/books/tds-suggest",
   "POST /api/books/tax/preview",
   "POST /api/books/tax/settings",
   "GET /api/books/reports/run",
@@ -587,7 +588,8 @@
   "POST /api/portal/{project_id}/contacts/{contact_id}/enrolment-link",
   "POST /portal-api/passkey/enrol/info",
   "POST /portal-api/passkey/enrol/options",
-  "POST /portal-api/passkey/enrol/verify"
+  "POST /portal-api/passkey/enrol/verify",
+  "GET /api/studio-facts"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -631,7 +633,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 565,
+ "route_count": 567,
  "routes": [
   {
    "dependencies": [],
@@ -2532,6 +2534,19 @@
     "POST"
    ],
    "path": "/api/books/tax/settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "tds_suggest",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/books/tds-suggest",
    "status_code": null
   },
   {
@@ -5725,6 +5740,17 @@
     "POST"
    ],
    "path": "/api/snags/{record_id}/photos",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "read_studio_facts",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/studio-facts",
    "status_code": null
   },
   {

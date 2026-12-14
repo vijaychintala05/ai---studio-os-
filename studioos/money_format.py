@@ -26,3 +26,11 @@ def inr_from_rupees(amount) -> str:
 
     paise = int((Decimal(str(float(amount or 0))) * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
     return inr(paise, always_decimals=True)
+
+
+def inr_decimal(amount) -> str:
+    """For records that hold rupees as a Decimal: Indian grouping with the paise, e.g. ₹12,50,000.00."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    paise = int((Decimal(str(amount)) * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    return inr(paise, always_decimals=True)

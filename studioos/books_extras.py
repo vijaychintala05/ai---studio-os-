@@ -463,7 +463,8 @@ def _validate(db: Session, typ: str, d: dict, actor=None) -> dict:
 
 
 def _rupees(paise: int) -> str:
-    return f'₹{paise / 100:,.2f}'
+    from .money_format import inr   # Indian grouping (₹1,25,000.00), as every other screen and PDF shows
+    return inr(int(paise), always_decimals=True)
 
 
 def preview(db: Session, typ: str, d: dict, actor=None) -> dict:

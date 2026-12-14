@@ -232,10 +232,10 @@ def effective_limits(db:Session,user_id,role:str):
     return own if own is not None else (manager_limit_paise(db),manager_monthly_paise(db))
 
 def approved_this_month_paise(db:Session,user_id:int, *, at=None, exclude_item_id=None)->int:
-    """Count approvals in the India calendar month, including approved drafts."""
+    """Count approvals in the studio's calendar month (the Studio time zone setting), including approved drafts."""
     from datetime import timezone
-    from zoneinfo import ZoneInfo
-    start=(at or now()).astimezone(ZoneInfo('Asia/Kolkata')).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+    from .time_rules import studio_zone
+    start=(at or now()).astimezone(studio_zone()).replace(day=1,hour=0,minute=0,second=0,microsecond=0)
     start=start.astimezone(timezone.utc)
     total=0
     approved=select(ApprovalTicketItem).join(ApprovalTicket).where(
@@ -783,8 +783,9 @@ def validate_item(db:Session,item):
             if type(d['payment_terms_days']) is not int or not (0 <= d['payment_terms_days'] <= 365):
                 raise ValueError('Payment terms must be between 0 and 365 days')
         tds_s = str(d.get('default_tds_section') or '').strip().upper()
-        if tds_s and tds_s not in ('194C','194J','194J_TECH','194I','194H'):
-            raise ValueError('Choose a valid TDS section (194C, 194J, 194J_TECH, 194I, 194H)')
+        from .tax_engine import TDS_SECTION_CODES
+        if tds_s and tds_s not in TDS_SECTION_CODES:
+            raise ValueError(f'Choose a valid TDS section ({", ".join(TDS_SECTION_CODES)})')
         ifsc = str(d.get('bank_ifsc') or '').strip().upper()
         if ifsc and not _re.fullmatch(r'[A-Z]{4}0[A-Z0-9]{6}', ifsc):
             raise ValueError('Enter a valid 11-character IFSC code (for example HDFC0001234)')

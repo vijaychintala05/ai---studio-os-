@@ -4415,3 +4415,5 @@ from .passkey_enrol_routes import router as passkey_enrol_router
 app.include_router(passkey_enrol_router)
 from .client_passkey_routes import router as client_passkey_router
 app.include_router(client_passkey_router)
+from .studio_facts import router as studio_facts_router   # one place for the shared values screens use
+app.include_router(studio_facts_router)

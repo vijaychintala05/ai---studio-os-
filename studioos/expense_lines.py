@@ -15,7 +15,7 @@ from .chart_rules import account_is_postable, postable_clause
 from .db import FinanceTaxSetting, GLAccount
 
 TAX_MODES = ('none', 'exclusive', 'inclusive')
-GST_BPS = (0, 500, 1200, 1800, 2800)
+from .tax_engine import GST_RATES_BPS as GST_BPS   # the one GST rate list
 MAX_LINES = 10
 DEFAULT_STATE = '29'
 

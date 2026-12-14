@@ -5,7 +5,7 @@ function moneyOptions(options,value) {return options.map(o=>`<option value="${Nu
 /* The expense page, laid out the way Zoho Books lays out its New Expense page: a full page, labels on the left (the
    mandatory ones in red), one narrow column of fields, a receipt box on the right and a bar of buttons at the bottom.
    Zoho's help describes the fields and the Billable / mark-up behaviour; the exact look here follows its familiar layout. */
-const ZX_NO_RATES = [0, 500, 1200, 1800, 2800];
+function ZX_NO_RATES() { return gstRatesBps(); }   // the server's one GST list (app.js), read when the form is drawn
 function zxSplit(amount, bps, mode) {            // [cost before GST, GST] for one typed amount, as the server works it out
   if (mode === 'none' || !bps) return [amount, 0];
   const a = BigInt(amount), b = BigInt(bps);
@@ -83,10 +83,10 @@ function zohoExpenseView(m, v, r) {
       [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${opts(list, value, '')}</optgroup>`).join('');
   };
   const billable = Boolean(v.billable) && Boolean(v.customer_id);
-  const gst = r.gst || {rates_bps: ZX_NO_RATES, company_state: '29', intra_ready: true, inter_ready: true};
+  const gst = r.gst || {rates_bps: ZX_NO_RATES(), company_state: '29', intra_ready: true, inter_ready: true};
   const itemised = v.itemize === '1';
   const accountRows = r.items.map(x => [x.id, (x.code ? x.code + ' · ' : '') + x.name]);
-  const rateRows = (gst.rates_bps || ZX_NO_RATES).map(b => [String(b), b === 0 ? 'Non-taxable' : `GST ${b / 100}%`]);
+  const rateRows = (gst.rates_bps || ZX_NO_RATES()).map(b => [String(b), b === 0 ? 'Non-taxable' : `GST ${b / 100}%`]);
   const items = itemised ? (m.items || (m.items = [{account: '', desc: '', amount: '', tax: '0'}])) : [];
   const figures = zxFigures(v, gst);
   const anyTax = Boolean(figures && figures.any) || (!itemised && Number(v.tax_bps || 0) > 0);

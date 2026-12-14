@@ -55,11 +55,8 @@ def _aware(t):
 
 
 def _today():
-    try:
-        from zoneinfo import ZoneInfo
-        return dt.datetime.now(ZoneInfo(os.getenv('STUDIOOS_TIMEZONE', 'Asia/Kolkata'))).date()
-    except Exception:
-        return dt.date.today()
+    from .chart_of_accounts import local_today   # the one studio day, which also follows the test clock
+    return local_today()
 
 
 # ------------------------------------------------------------------ access keys (web app)

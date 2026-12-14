@@ -31,12 +31,13 @@ function pcView() {
 }
 
 function pcDefaultMonth() {
-  const now = new Date();
-  if (now.getDate() <= 10) {
-    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+  const today = typeof localTodayIso === 'function' ? localTodayIso() : new Date().toLocaleDateString('en-CA');   // the studio's day, as the server's period checks use
+  const [y, m, d] = today.split('-').map(Number);
+  if (d <= 10) {
+    const prev = new Date(Date.UTC(y, m - 2, 1));
+    return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`;
   }
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return `${y}-${String(m).padStart(2, '0')}`;
 }
 
 function pcReadiness(company) {
