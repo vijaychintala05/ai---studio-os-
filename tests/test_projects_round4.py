@@ -160,8 +160,10 @@ def test_a_rejected_entry_is_listed_so_it_can_be_fixed_and_its_hours_are_prefill
     panel = _fn(TW, 'function twMyPanels', '\n}\n')
     assert "e.status === 'draft' || e.status === 'rejected'" in panel
     assert "e.status === 'draft' ? gkButton('submit'" in panel          # only a draft can be submitted
-    assert 'data-hours="${esc(twHours(e.minutes))}"' in panel
-    assert "askText('How many hours should this entry be?', el.dataset.hours || ''" in TW
+    # Change opens the entry's own form with its date, hours and note filled in (walk round 1), not an hours-only prompt.
+    assert "gkButton('edit', 'Change', `data-id=\"${Number(e.id)}\"`)" in panel and 'twEditForm(editing)' in panel
+    edit = _fn(TW, 'function twEditForm', '\n}\n')
+    assert "'text', twHours(e.minutes))" in edit and "'date', e.work_date" in edit and "e.note || ''" in edit
 
 
 def test_time_and_leave_lists_show_readable_days_and_upcoming_leave_first():

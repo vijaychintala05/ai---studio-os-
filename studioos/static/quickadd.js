@@ -166,7 +166,7 @@ function qaCollectPayload(kind, form, select, requestKey) {
         masked_identifier: val('masked_identifier') || null,
         parent_id: val('parent_id') ? Number(val('parent_id')) : null,
         description: val('description'),
-        is_group: false,
+        is_group: val('is_group') === 'true',
         request_key: requestKey,
       },
     };

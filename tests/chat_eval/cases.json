@@ -141,10 +141,10 @@
     {"message":"Fictional Lake House का स्थान नमूना बाज़ार कर दें।","expected":"drafts","recording":{"intent":"update_project","data":{"location":"नमूना बाज़ार"},"ref":"visible_project"},"item_type":"update_project"}
   ]},
   {"id":"missing-1","role":"admin","locale":"en","turns":[
-    {"message":"Create a project","expected":"asks","recording":{"intent":"create_project","data":{}}}
+    {"message":"Create a project","expected":"asks","recording":null}
   ]},
   {"id":"missing-2","role":"admin","locale":"en","turns":[
-    {"message":"Could you start a new project?","expected":"asks","recording":{"intent":"create_project","data":{}}}
+    {"message":"Could you start a new project?","expected":"asks","recording":null}
   ]},
   {"id":"missing-3","role":"admin","locale":"hi","turns":[
     {"message":"एक नई परियोजना बनाइए।","expected":"asks","recording":{"intent":"create_project","data":{}}}
@@ -168,7 +168,7 @@
     {"message":"Fictional Lake House mein ek task create karo.","expected":"asks","recording":{"intent":"create_task","data":{"project":"Fictional Lake House"}}}
   ]},
   {"id":"missing-10","role":"admin","locale":"en","turns":[
-    {"message":"Could you create a new task?","expected":"asks","recording":{"intent":"create_task","data":{}}}
+    {"message":"Could you create a new task?","expected":"asks","recording":null}
   ]},
   {"id":"missing-11","role":"admin","locale":"hi","turns":[
     {"message":"एक काम जोड़िए।","expected":"asks","recording":{"intent":"create_task","data":{}}}
@@ -294,7 +294,7 @@
     {"message":"Team roles ka page dikhao.","expected":"cites","recording":{"intent":"chat_action","action":"go_to_screen","fields":{"screen":"team"}},"screen":"team"}
   ]},
   {"id":"follow-up-en","role":"admin","locale":"en","turns":[
-    {"message":"Create a project","expected":"asks","recording":{"intent":"create_project","data":{}}},
+    {"message":"Create a project","expected":"asks","recording":null},
     {"message":"Imaginary Wood Gallery","expected":"drafts","recording":null,"item_type":"create_project"},
     {"message":"What did I name the draft?","expected":"answers","recording":{"intent":"answer","reply":"The draft is named Imaginary Wood Gallery."}}
   ]},

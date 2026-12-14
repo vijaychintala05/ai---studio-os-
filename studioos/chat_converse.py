@@ -52,17 +52,39 @@ def smalltalk_reply(text):
 
 # "create a project" and nothing more: the model may chat instead of starting a draft, so these are routed directly to the
 # action. StudioOS then asks for the missing details itself (e.g. "What should it be called?").
-_THING = {'project': 'create_project', 'task': 'create_task', 'client': 'create_client', 'vendor': 'create_vendor',
-          'supplier': 'create_vendor'}
+_THING = {'project': 'create_project', 'task': 'create_task', 'client': 'create_client', 'customer': 'create_client',
+          'vendor': 'create_vendor', 'supplier': 'create_vendor', 'contractor': 'create_vendor'}
+# Short and loose asks count too: "new supplier", "add vendor", "open vendor form", "naya vendor add karo",
+# "pls create new suplier". Common misspellings are folded into the thing's name before matching.
+_TYPOS = {'suplier': 'supplier', 'supplyer': 'supplier', 'suppiler': 'supplier', 'vender': 'vendor',
+          'vendr': 'vendor', 'cleint': 'client', 'clent': 'client', 'projet': 'project', 'proj': 'project'}
 _BARE_CREATE = re.compile(
-    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+|i\s+(?:want|need|would\s+like)\s+to\s+|let'?s\s+)?"
-    r"(?:create|add|make|start|set\s*up|register|open)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(project|task|client|vendor|supplier)"
-    r"(?:\s+(?:for\s+me|please))?\s*[.!?]*\s*$", re.I)
+    r"^\s*(?:ok(?:ay)?\s*,?\s+|so\s+)?(?:please\s+|pls\s+|plz\s+|kindly\s+)?"
+    r"(?:(?:can|could|would)\s+you\s+|i\s+(?:want|need|would\s+like)\s+to\s+|let'?s\s+|i\s+want\s+(?:a\s+)?)?"
+    r"(?:(?:create|add|make|start|set\s*up|register|open)\s+(?:a\s+|an\s+|the\s+|one\s+)?(?:new\s+)?"
+    r"|new\s+|naya\s+|nayi\s+|ek\s+(?:naya\s+|nayi\s+)?)"
+    r"(project|task|client|customer|vendor|supplier|contractor)s?"
+    r"(?:\s+(?:form|record|entry|details))?"
+    r"(?:\s+(?:add|create|bana(?:o|na)?|banao|kholo|open)(?:\s+(?:karo|kar\s+do|kijiye|please))?)?"
+    r"(?:\s+(?:for\s+me|please|pls|plz))?"
+    r"(?:\s*,?\s*i'?ll\s+fill\s+(?:it\s+)?(?:up|in)?)?\s*[.!?]*\s*$", re.I)
+
+
+_WHICH_NEW = re.compile(r"^\s*(?:(?:add|create|make)\s+)?(?:new|naya|add|create)\s*(?:one|entry|record)?\s*[.!?]*\s*$", re.I)
+WHICH_NEW = ('What would you like to add: a supplier, a client, a project or a task? '
+             'For example, "new supplier" opens the supplier draft and I ask for the details.')
+
+
+def which_new_reply(text: str) -> str:
+    """'new' or 'add' on its own: ask what to add, instead of guessing."""
+    return WHICH_NEW if _WHICH_NEW.match(text or '') else ''
 
 
 def bare_create_intent(text: str) -> str:
-    """'create a project' -> 'create_project' when the message names only the thing, with no details. Otherwise ''."""
-    m = _BARE_CREATE.match(text or '')
+    """'create a project', 'new supplier', 'open vendor form' -> the create intent when the message names only the
+    thing, with no details. Otherwise ''."""
+    words = ' '.join(_TYPOS.get(word.casefold(), word) for word in (text or '').split())
+    m = _BARE_CREATE.match(words)
     return _THING[m.group(1).lower()] if m else ''
 
 

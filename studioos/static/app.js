@@ -465,7 +465,7 @@ function approvals(){return tickets();}
 function projectNames(ids){const names=Object.fromEntries((state.projects||[]).map(p=>[p.id,p.name]));return (ids||[]).map(id=>names[id]||('#'+id)).join(', ');}
 function peopleButton(p){return isAdmin()?`<button class="btn btn-secondary btn-sm" data-action="project-members" data-id="${Number(p.id)}">People</button>`:'';}
 function userActions(x){if(x.role==='admin'||x.id===state.user?.id)return '<span class="muted">Owner</span>';
- return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
+ return `<div class="row-actions"><button class="btn btn-secondary btn-sm" data-action="user-edit-details" data-id="${Number(x.id)}">Change details</button><button class="btn btn-secondary btn-sm" data-action="user-toggle" data-id="${Number(x.id)}" data-active="${x.active?'1':'0'}">${x.active?'Deactivate':'Reactivate'}</button>`+
   `<button class="btn btn-secondary btn-sm" data-action="reset-password" data-id="${Number(x.id)}">Reset password</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-link="${Number(x.id)}">Sign-in link</button>`+
   `<button class="btn btn-secondary btn-sm" data-passkey-recover="${Number(x.id)}">Lost device</button>`+
@@ -677,6 +677,7 @@ function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class=
  const label=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  return plan.map(f=>{const k=f.key,v=f.value;
   if(f.kind==='readonly')return `<div class="field"><label>${esc(label(k))}</label><div class="muted">${esc(f.display||v)} (cannot be changed here)</div></div>`;
+  if(f.contactField&&typeof contactControlHtml==='function')return `<div class="field"><label for="ie-${esc(k)}">${esc(contactFieldLabel(f.contactField,{[k]:v}))}</label>${contactControlHtml(f.contactField,{[k]:v},'ie-'+k)}</div>`;   // a client or supplier: the same labels, choices and limits as its forms (books.js)
   if(f.formField && ['text','date','choice'].includes(f.kind)){
    const control=regControl(f.formField,'ie-'+k,v,k);
    if(control)return `<div class="field"><label for="ie-${esc(k)}">${esc(f.formField.label)}</label>${control}</div>`;
@@ -697,10 +698,11 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(f.kind==='project'){if(typeof f.value==='string'){after[k]=String(raw);}else{after[k]=raw===''?null:Number(raw);}continue;}
   if(f.kind==='cost'){after[k]=Number(raw);continue;}
   if(f.kind==='boolean'){after[k]=raw==='true';continue;}
+  if(f.contactField?.name==='payment_terms_days'&&!String(raw??'').trim()){after[k]=defaultTermsDays();continue;}   // empty means the usual terms, as on the contact forms
   if(f.kind==='number'||f.kind==='optional-number'){const t=String(raw==null?'':raw).trim();if(!t&&f.kind==='optional-number'){after[k]=null;continue;}if(!/^[0-9]+$/.test(t))throw new Error('This field expects a whole number.');after[k]=Number(t);continue;}
   after[k]=raw==null?'':String(raw);}
  return after;}
-function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id};
+function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id};
  $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}
@@ -894,6 +896,15 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }
+ if(type==='project'&&d.dataset.editProjectId&&typeof ppBuildProjectUpdate==='function'){
+  let data;
+  try{data=ppBuildProjectUpdate();}catch(err){notify(err.message,true);return;}
+  if(!data||Object.keys(data).length===1){notify('Nothing was changed, so nothing was sent.');return;}
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  try{await api('/api/tickets/proposals',{method:'POST',body:JSON.stringify({kind:'update_project',data,evidence:'Project details edited in the Edit project panel'})});d.close();d.classList.remove('pp-dialog');delete d.dataset.editProjectId;notify(typeof draftSentMessage==='function'?draftSentMessage():'Project change sent for approval.');await refresh();}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  return;
+ }
  if(type==='project'&&typeof ppBuildProjectPayload==='function'){
   let payload;
   try{payload=ppBuildProjectPayload();}catch(err){notify(err.message,true);return;}
@@ -1023,6 +1034,7 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    notify('Salary sent to your Inbox. Approve it to set the hourly cost.');await refresh();
   }catch(err){notify(err.message,true);}return;
  }
+ if(a==='user-edit-details'){if(typeof peOpenPerson==='function'){if(state.gk?.ui)state.gk.ui.pePersonSection='edit';peOpenPerson(b.dataset.id);}return;}   // the person's record has the same fields as Add person, filled in
  if(['project-members','reset-password','user-toggle','user-reset-2fa','dismiss-codes','cancel-2fa-setup'].includes(a)){
   try{
    if(a==='project-members'){await peopleModal(b.dataset.id);return;}

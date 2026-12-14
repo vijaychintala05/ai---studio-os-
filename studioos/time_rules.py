@@ -203,6 +203,8 @@ def _validate_time_edit(db, item, d):
     core.check_editable(e.status)
     _check_log(db, user, task_id=e.task_id, activity=e.activity or None, work_date=d.get('work_date', e.work_date),
                minutes=d.get('minutes', e.minutes), exclude_id=e.id)
+    if 'note' in d and (not isinstance(d['note'], str) or len(d['note']) > 1000):   # the same limit as when it was logged
+        raise ValueError('A note is at most 1000 characters')
 
 
 def _review(db, item, d, action):

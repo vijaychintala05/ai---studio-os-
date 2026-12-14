@@ -31,8 +31,9 @@ def test_my_time_panels_and_drafts():
   await any.submit.add({values: {task_id: '5', activity: '', work_date: '2026-10-03', hours: '1.5', note: 'x'}});
   await any.submit.estimate({values: {task_id: '5', hours: '4'}});
   await any.click.submit({dataset: {id: '30'}});
-  replies.reason = '2';
-  await any.click.edit({dataset: {id: '30'}});
+  await any.click.edit({dataset: {id: '30'}});   // opens the entry's form, filled in; only the changed hours are sent
+  await settle(twMyPanels);                       // the panel shows that form, from the entries it loaded
+  await any.submit.editTime({dataset: {id: '30'}, values: {work_date: '2026-10-01', hours: '2', note: ''}});
   await any.click.cancelLeave({dataset: {id: '8'}});
   let both = '';
   try { await any.submit.add({values: {task_id: '5', activity: 'also', work_date: '2026-10-03', hours: '1', note: ''}}); } catch (e) { both = e.message; }

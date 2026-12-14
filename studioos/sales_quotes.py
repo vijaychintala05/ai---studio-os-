@@ -53,6 +53,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError(f'Quote number {qno} is already used for another client. Choose a new quote number.')
             if proj_id is not None and first.project_id is not None and first.project_id != proj_id:
                 raise ValueError(f'Quote {qno} is for another project. Choose a new quote number for this project.')
+            if proj_id is None and first.project_id is not None:   # leaving the project out would quietly drop it
+                raise ValueError(f'Quote {qno} is for a project, and a revision stays on that project. Choose the project again.')
         qdate = _iso(d.get('quote_date'), 'Quote date')
         valid_until = _iso(d.get('valid_until'), 'Valid until date')
         if valid_until < qdate:

@@ -170,9 +170,10 @@ def test_a_site_report_draft_for_another_project_is_not_poured_into_this_one():
 
 
 def test_the_details_form_sends_only_what_changed():
-    text = _js('projectpage.js')
-    assert 'Nothing was changed, so nothing was sent.' in text
-    assert 'data-was' in text
+    # The Edit project panel compares with the saved project (ppFormState.original); tests/test_create_edit_panels_match.py
+    # runs ppBuildProjectUpdate and checks that an unchanged panel sends only the id.
+    assert 'Nothing was changed, so nothing was sent.' in _js('app.js')
+    assert 'ppFormState.original' in _js('projectpanel.js')
 
 
 PANEL_HARNESS = """

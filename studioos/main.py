@@ -263,6 +263,7 @@ class TaskUpdateIn(BaseModel):
     type_fields: dict[str, str] | None = None
     subtasks: list | None = None
     add_time_minutes: int | None = None
+    custom: dict[str, str] | None = None   # the owner's extra fields: only the ones changed; a blank clears one
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
     direct_save: bool = False
 
@@ -1136,6 +1137,7 @@ def _review_evidence(db, task, links, attachments):
 
 
 from .tickets import SUPERSEDED_REVIEW_NOTE, ticket_outcome  # noqa: E402  (F7: one shared status)
+from .tickets import snapshot_for_edit as tickets_snapshot  # noqa: E402
 
 def _close_replaced_task_submissions(db, task, user):
     """F6 (phone audit): a task sent for review again replaces its earlier submissions that are still open.
@@ -1609,6 +1611,10 @@ def _project_question(data, question):
 def ask_missing(intent,data,db):
     if intent=='create_project':
         if not str(data.get('name') or '').strip(): return ('name','What should the project be called?')
+    elif intent in ('create_vendor','create_client'):
+        if not str(data.get('name') or '').strip():
+            return ('name','What is the supplier\'s name? You can add their trade and phone number too.'
+                    if intent=='create_vendor' else 'What is the client\'s name? You can add their phone number too.')
     elif intent=='create_task':
         if not resolve_project(db,data.get('project')): return ('project',_project_question(data,'Which existing project is this task for?'))
         if not data.get('title'): return ('title','What is the task?')
@@ -2134,10 +2140,22 @@ _OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'app
 def _agent_draft_item(db, user, session, original_id, proposal, provider):
     """Make the one pending ticket for an agent proposal, with the same access checks as any other proposal."""
     kind, data = proposal['kind'], proposal['payload']
-    authorize_intent(user, kind)
+    if kind in ('update_client', 'update_vendor'):
+        # The agent sends only what changes; a supplier or client is checked whole, so keep the saved values.
+        saved = tickets_snapshot(db, kind, data) or {}
+        data = {**{k: v for k, v in saved.items() if v not in (None, '')}, **data}
+    if not proposal.get('site_expense'):    # a site expense has its own role rule, checked when it was drafted
+        authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
+    if proposal.get('key') in agent_drafts_action_keys():
+        validate_item(db, item)              # the same check the older chat makes for these drafts
     return item
+
+
+def agent_drafts_action_keys():
+    from .agent_drafts import ACTION_DRAFTS
+    return ACTION_DRAFTS
 
 
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
@@ -2570,9 +2588,13 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     from .chat_gaps import GAP_QUESTION, weekly_summary
     if GAP_QUESTION.fullmatch(msg):
         return _preview_reply(db, session, weekly_summary(db, user))
+    which = chat_converse.which_new_reply(v.message) if not session.pending else ''
+    if which:
+        return _preview_reply(db, session, which)
     from . import agent_chat
     if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
-            and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS):
+            and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS
+            and not chat_converse.bare_create_intent(original.content)):   # "new supplier": the draft below asks
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
@@ -2924,9 +2946,13 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         from .sorting_core import site_status_note
 
         note = site_status_note(original.content)
+        bare_create = chat_converse.bare_create_intent(original.content)
         if note:
             named = [project['name'] for project in projects if project['name'].casefold() in msg.casefold()]
             extracted = {'intent': 'site_update', 'data': {'project': named[0] if len(named) == 1 else None, 'note': note}}
+        elif bare_create:
+            # "new supplier", "open vendor form": start that draft at once and ask for its details, with no AI call.
+            extracted = {'intent': bare_create, 'data': {}}
         else:
             from . import agent_chat
             if agent_chat.enabled(provider, msg) and not v.attachment_ids:
