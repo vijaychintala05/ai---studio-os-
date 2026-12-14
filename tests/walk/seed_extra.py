@@ -96,6 +96,20 @@ def run(url, boot):
         records['expense'] = rows[0]['id']
         return records['expense']
 
-    for key, fn in (('quote', quote), ('time_entry', time_entry), ('item', item), ('account', account), ('expense', expense)):
+    def work():
+        # The older Work screen's four registers save directly (no approval); one record of each to change.
+        pid = records['project']
+        day = today.isoformat()
+        records['milestone'] = a.call('POST', '/api/work-mgmt/milestones', {'project_id': pid, 'title': 'Fictional walk milestone',
+                                                                          'phase': 'Design', 'start_date': day})['milestone']['id']
+        records['drawing'] = a.call('POST', '/api/work-mgmt/drawings', {'project_id': pid, 'drawing_no': 'WALK-A-1', 'title': 'Fictional walk plan',
+                                                                      'discipline': 'Architecture', 'revision': 'R0'})['drawing']['id']
+        records['rfi'] = a.call('POST', '/api/work-mgmt/rfis', {'project_id': pid, 'rfi_no': 'WALK-RFI-1', 'kind': 'rfi',
+                                                              'title': 'Fictional walk lintel level'})['rfi']['id']
+        records['boq'] = a.call('POST', '/api/work-mgmt/boq', {'project_id': pid, 'item_code': 'WALK-1', 'description': 'Fictional walk flooring',
+                                                             'unit': 'sqft', 'planned_qty': 100, 'completed_qty': 0, 'rate_paise': 45000})['boq_item']['id']
+        return [records[k] for k in ('milestone', 'drawing', 'rfi', 'boq')]
+
+    for key, fn in (('quote', quote), ('time_entry', time_entry), ('item', item), ('account', account), ('expense', expense), ('work', work)):
         _step(done, key, fn)
     return done

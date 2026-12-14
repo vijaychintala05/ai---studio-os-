@@ -293,6 +293,11 @@ def _today(rec):
     return rec.page.evaluate('() => typeof localTodayIso === "function" ? localTodayIso() : new Date().toISOString().slice(0, 10)')
 
 
+def _yesterday(rec):
+    return rec.page.evaluate('() => { const d = new Date(); d.setDate(d.getDate() - 1); '
+                             'return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }')
+
+
 def _party_saved(rec, rid):
     return rec.api('GET', f'/api/books/parties/{rid}')['party']
 
@@ -362,8 +367,39 @@ def _items(rec):
 def _expense_edit(rec, rid):
     rec.view('books')
     rec.click('#mainContent [data-sense-new="expenses"]', timeout=15000)
-    rec.click(f'[data-bk-expense-action="amount"][data-id="{rid}"]')
-    return 'view books (switchView), click "Expenses", click "Change amount"'
+    rec.click(f'[data-bk-expense-action][data-id="{rid}"]:not([data-bk-expense-action="reverse"])')
+    return 'view books (switchView), click "Expenses", click "Change"'
+
+
+def _expense_latest(rec, rid):
+    """A corrected expense is a new one; the newest expense with the same supplier is the record now."""
+    rows = rec.api('GET', '/api/books/expenses')['expenses']
+    old = _first(rows, rid) or {}
+    same = [x for x in rows if x.get('can_reverse') and x['id'] >= rid and (not old or x.get('vendor') == old.get('vendor'))]
+    return max((x['id'] for x in same), default=rid)
+
+
+def _work(rec, tab, kind, rid):
+    rec.view('workmgmt')
+    rec.call('(tab) => { state.wm.tab = tab; state.wm.edit = null; render(); }', tab)
+    rec.click(f'[data-wm-edit="{kind}:{rid}"]', timeout=20000)
+    return f'view workmgmt (switchView), tab "{tab}" via state.wm (function), click "Change"'
+
+
+def _work_saved(rec, kind, rid):
+    key = {'milestones': 'milestones', 'drawings': 'drawings', 'rfis': 'rfis', 'boq': 'boq'}[kind]
+    return _first(rec.api('GET', f'/api/work-mgmt/{kind}')[key], rid) or {}
+
+
+def _work_spec(type_, sid, tab, kind, form_id, change_name, value):
+    scope = '#wmEditForm'
+    return dict(type=type_, id=sid,
+                create=lambda r: (r.view('workmgmt'), r.call('(tab) => { state.wm.tab = tab; render(); }', tab),
+                                  f'view workmgmt (switchView), tab "{tab}"')[2],
+                create_scope=f'#{form_id}', edit=lambda r, i: _work(r, tab, kind, i), edit_scope=scope,
+                saved=lambda r, i: _work_saved(r, kind, i),
+                aliases={'rate_rupees': 'rate_paise'},
+                change=(f'{scope} [name="{change_name}"]', value), submit=f'{scope} button[type=submit]', check_key=change_name)
 
 
 def type_specs():
@@ -433,14 +469,20 @@ def type_specs():
              all_scope='form[data-gk-submit="job"]',
              change=('form[data-gk-submit="job"] [name="work_location"]', 'Fictional walk studio, Hall 2'),
              fills=[('form[data-gk-submit="job"] [name="effective_from"]', _today)],
+             all_fills=[('form[data-gk-submit="job"] [name="effective_from"]', _yesterday)],   # one job change a day
              submit='form[data-gk-submit="job"] button[type=submit]', check_key='work_location'),
         dict(type='expense', id='expense',
              create=lambda r: (_quick(r, 'books-expense'), 'click + New, click "Record expense"')[1], create_scope='#moneyEntryForm',
-             edit=_expense_edit, edit_scope='#actionDialog',
+             edit=_expense_edit, edit_scope='#bkExpenseEditForm',
              saved=lambda r, i: _first(r.api('GET', '/api/books/expenses')['expenses'], i) or {},
-             no_change='The only change offered is "Change amount", one amount box that reverses and redrafts the expense; '
-                       'there is no text field to change, so the save step is skipped.',
-             cleanup='#actionDialogCancel'),
+             aliases={'reference': 'reference_number', 'amount': 'amount_paise'},
+             change=('#bkExpenseEditForm [name="note"]', 'Fictional walk expense note, changed'),
+             fills=[('#bkExpenseEditForm [name="reason"]', 'Fictional records walk check')],
+             submit='#bkExpenseEditForm button[type=submit]', check_key='note', after_id=_expense_latest),
+        _work_spec('milestone', 'milestone', 'milestones', 'milestones', 'wmMilestoneForm', 'title', 'Fictional walk milestone, renamed'),
+        _work_spec('drawing', 'drawing', 'drawings', 'drawings', 'wmDrawingForm', 'title', 'Fictional walk plan, renamed'),
+        _work_spec('RFI', 'rfi', 'rfiboq', 'rfis', 'wmRfiForm', 'title', 'Fictional walk lintel level, renamed'),
+        _work_spec('BOQ item', 'boq', 'rfiboq', 'boq', 'wmBoqForm', 'description', 'Fictional walk flooring, renamed'),
         dict(type='leave request', id=None,
              create=lambda r: (r.view('leave'), r.call('() => { state.gk.ui.peLeaveSection = "mine"; render(); }'), 'view leave (switchView), section "My leave"')[2],
              create_scope='form[data-gk-submit="ask"]', edit=None,
@@ -452,7 +494,9 @@ CHANGE_ALL_JS = r"""(scope) => {
   const form = document.querySelector(scope); const out = [];
   if (!form) return out;
   for (const d of form.querySelectorAll('details')) d.open = true;
-  const skip = /gstin|^pan$|ifsc|password|username|^why$|reason|effective_from|csrf|masked|account_number|^code$|number$/i;
+  // Left alone: secrets and ids, and choices that the server rightly ties to other facts (GST treatment needs a
+  // GSTIN, a project's client is fixed once quoted, the account picker reloads the form).
+  const skip = /gstin|^pan$|ifsc|password|username|^why$|reason|effective_from|csrf|masked|account_number|^code$|number$|^account_id$|^gst_treatment$|^state_code$|^client_id$|^customer_id$|^send_for_revision$/i;
   const vis = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const set = (el, v) => { const proto = el.tagName === 'SELECT' ? HTMLSelectElement : el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
@@ -469,9 +513,11 @@ CHANGE_ALL_JS = r"""(scope) => {
       if (!opt) continue; nv = opt.value; set(el, nv);
     } else if (el.type === 'checkbox') { el.click(); nv = String(el.checked); }
     else if (el.type === 'date') {
-      const d = new Date(); d.setDate(d.getDate() - 2); nv = iso(d);
+      const d = new Date(); d.setDate(d.getDate() - 2);
+      while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() - 1);   // a working day, not the weekly day off
+      nv = iso(d);
       if (el.max && nv > el.max) nv = el.max; if (el.min && nv < el.min) nv = el.min;
-      if (nv === old) { d.setDate(d.getDate() - 1); nv = iso(d); if (el.min && nv < el.min) continue; }
+      if (nv === old) { do { d.setDate(d.getDate() - 1); } while (d.getDay() === 0 || d.getDay() === 6); nv = iso(d); if (el.min && nv < el.min) continue; }
       set(el, nv);
     } else if (el.type === 'number' || el.inputMode === 'numeric' || el.inputMode === 'decimal') {
       if (/phone|mobile/i.test(name)) { nv = old === '9876543210' ? '9876543211' : '9876543210'; set(el, nv); }
@@ -502,6 +548,8 @@ def walk_all_fields(rec, spec, rid, cshot):
     """Change every editable field of the Edit form at once, send, approve through the API, open Edit again, and say
     which fields did not keep their new value."""
     t = spec['type']
+    if 'after_id' in spec:
+        rid = spec['after_id'](rec, rid)   # step 5 may have replaced the record (a quote revision, a corrected expense)
     scope = spec['edit_scope_fn'](rid) if 'edit_scope_fn' in spec else spec.get('all_scope', spec['edit_scope'])
     submit = spec['submit_fn'](rid) if 'submit_fn' in spec else spec['submit']
     info = {'scope': scope}
@@ -513,7 +561,7 @@ def walk_all_fields(rec, spec, rid, cshot):
         rec.take_network(); rec.take_events()
         changed = rec.page.evaluate(CHANGE_ALL_JS, scope)
         rec.settle(0.3)
-        for selector, fill in spec.get('fills', []):
+        for selector, fill in spec.get('all_fills', spec.get('fills', [])):
             box = rec.page.locator(selector).first
             box.fill(fill(rec) if callable(fill) else fill)
             box.dispatch_event('change')
