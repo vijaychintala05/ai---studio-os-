@@ -677,6 +677,7 @@ function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class=
  const label=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  return plan.map(f=>{const k=f.key,v=f.value;
   if(f.kind==='readonly')return `<div class="field"><label>${esc(label(k))}</label><div class="muted">${esc(f.display||v)} (cannot be changed here)</div></div>`;
+  if(f.contactField&&typeof contactControlHtml==='function')return `<div class="field"><label for="ie-${esc(k)}">${esc(contactFieldLabel(f.contactField,{[k]:v}))}</label>${contactControlHtml(f.contactField,{[k]:v},'ie-'+k)}</div>`;   // a client or supplier: the same labels, choices and limits as its forms (books.js)
   if(f.formField && ['text','date','choice'].includes(f.kind)){
    const control=regControl(f.formField,'ie-'+k,v,k);
    if(control)return `<div class="field"><label for="ie-${esc(k)}">${esc(f.formField.label)}</label>${control}</div>`;
@@ -697,10 +698,11 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(f.kind==='project'){if(typeof f.value==='string'){after[k]=String(raw);}else{after[k]=raw===''?null:Number(raw);}continue;}
   if(f.kind==='cost'){after[k]=Number(raw);continue;}
   if(f.kind==='boolean'){after[k]=raw==='true';continue;}
+  if(f.contactField?.name==='payment_terms_days'&&!String(raw??'').trim()){after[k]=defaultTermsDays();continue;}   // empty means the usual terms, as on the contact forms
   if(f.kind==='number'||f.kind==='optional-number'){const t=String(raw==null?'':raw).trim();if(!t&&f.kind==='optional-number'){after[k]=null;continue;}if(!/^[0-9]+$/.test(t))throw new Error('This field expects a whole number.');after[k]=Number(t);continue;}
   after[k]=raw==null?'':String(raw);}
  return after;}
-function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id};
+function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id};
  $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}

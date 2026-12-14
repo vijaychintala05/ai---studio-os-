@@ -230,22 +230,118 @@ function bkAddDays(iso, days) {
   return d.toISOString().slice(0, 10);
 }
 
+/* One list of a client's or supplier's fields (walk round 1). The New supplier and New client forms, quick add, the
+   contact page's Edit details form, its details list and the Inbox draft editor all read it, so making and editing a
+   contact can never ask for different things. Limits follow the server: a phone is 10 digits (tickets.py checks it,
+   the parties table holds 10), the others as in books_routes.ZohoPartyIn. */
+const CONTACT_GST_TREATMENTS = {
+  vendor: [['unregistered', 'Unregistered Business'], ['registered_regular', 'Registered — Regular'],
+    ['registered_composition', 'Registered — Composition'], ['overseas', 'Overseas']],
+  client: [['unregistered', 'Unregistered / Individual'], ['registered_regular', 'Registered — Regular'],
+    ['registered_composition', 'Registered — Composition'], ['overseas', 'Overseas']],
+};
+const CONTACT_GST_OLD_LABELS = {consumer: 'Consumer (treated as unregistered)'};   // saved by older screens; no longer offered
+const contactKind = kind => (kind === 'vendor' ? 'vendor' : 'client');   // 'customer' and 'both' are clients, as on the server
+
+function contactTdsChoices() {
+  return (typeof tdsSections === 'function' ? tdsSections() : [])
+    .map(s => [s.code, `${s.code.replace('_TECH', ' Technical')} (${s.label})`]);
+}
+
+function contactFieldList(kind) {
+  const vendor = contactKind(kind) === 'vendor';
+  const terms = typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30;
+  return [
+    {name: 'name', label: vendor ? 'Supplier name' : 'Client name', required: true, maxlength: 200, minlength: 2,
+      placeholder: vendor ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
+    {name: 'gst_treatment', label: 'GST treatment', required: true, choices: () => CONTACT_GST_TREATMENTS[contactKind(kind)]},
+    {name: 'gstin', label: 'GSTIN (needed if registered)', maxlength: 15, placeholder: '29ABCDE1234F1Z5'},
+    {name: 'pan', label: 'PAN', maxlength: 10, placeholder: 'ABCDE1234F'},
+    {name: 'state_code', label: 'State code (2-digit)', maxlength: 2, inputmode: 'numeric', placeholder: '29'},
+    {name: 'phone', label: 'Phone (10 digits)', type: 'tel', maxlength: 10, inputmode: 'numeric', placeholder: '9876543210'},
+    {name: 'email', label: 'Email', type: 'email', maxlength: 120, placeholder: vendor ? 'accounts@vendor.example' : 'client@example.com'},
+    vendor ? {name: 'trade', label: 'Trade / category', maxlength: 120, placeholder: 'Tiles, Carpentry, Electrical'} : null,
+    {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', min: 0, max: 365, initial: terms,
+      placeholder: `Leave empty for the usual ${terms} days`, viewLabel: 'Payment terms', shown: v => `${Number(v)} days`},
+    vendor ? {name: 'default_tds_section', label: 'Default TDS section', choices: contactTdsChoices, none: 'None'} : null,
+    {name: 'billing_address', label: 'Billing address', maxlength: 300, placeholder: 'Street, City, State'},
+    vendor ? {name: 'bank_ifsc', label: 'Bank IFSC', maxlength: 11, placeholder: 'HDFC0001234'} : null,
+    vendor ? {name: 'bank_masked_number', label: 'Bank account (last digits only)', maxlength: 40, placeholder: 'XXXX1234'} : null,
+  ].filter(Boolean);
+}
+
+/* The choices a select offers. When editing, a saved value is always one of them, so saving never changes it by
+   itself: an empty one shows as "Not set", an old one as it was saved. */
+function contactChoices(field, value, editing) {
+  const list = [...(field.none ? [['', field.none]] : []), ...field.choices()];
+  const saved = value == null ? '' : String(value);
+  if (editing && !list.some(([v]) => v === saved)) {
+    list.unshift(saved ? [saved, CONTACT_GST_OLD_LABELS[saved] || saved] : ['', 'Not set']);
+  }
+  return list;
+}
+
+/* One field's input or select. values: the saved contact when editing, or null for a new one. */
+function contactControlHtml(field, values, id = '') {
+  const editing = Boolean(values);
+  const value = editing ? values[field.name] : field.initial;
+  const idAttr = id ? ` id="${esc(id)}"` : '';
+  if (field.choices) {
+    const options = contactChoices(field, value, editing);
+    const chosen = editing ? (value == null ? '' : String(value)) : options[0][0];
+    const required = field.required && chosen !== '' ? ' required' : '';
+    return `<select name="${esc(field.name)}"${idAttr} class="form-input"${required}>` +
+      options.map(([v, text]) => `<option value="${esc(v)}"${v === chosen ? ' selected' : ''}>${esc(text)}</option>`).join('') + '</select>';
+  }
+  const attrs = [field.type ? `type="${field.type}"` : '', field.required ? 'required' : '',
+    field.minlength ? `minlength="${field.minlength}"` : '', field.maxlength ? `maxlength="${field.maxlength}"` : '',
+    field.min != null ? `min="${field.min}"` : '', field.max != null ? `max="${field.max}"` : '',
+    field.inputmode ? `inputmode="${field.inputmode}"` : '', field.placeholder ? `placeholder="${esc(field.placeholder)}"` : '',
+    value != null ? `value="${esc(value)}"` : ''].filter(Boolean).join(' ');
+  return `<input name="${esc(field.name)}"${idAttr} class="form-input" ${attrs}>`;
+}
+
+function contactFieldLabel(field, values) {
+  const required = field.required && !(field.choices && values && (values[field.name] ?? '') === '');
+  return field.label + (required ? ' *' : '');
+}
+
+function contactFieldsHtml(kind, values = null) {
+  return contactFieldList(kind).map(field =>
+    `<label class="g-field"><span>${esc(contactFieldLabel(field, values))}</span>${contactControlHtml(field, values)}</label>`).join('');
+}
+
+/* What the contact page lists: every field the forms collect that has a saved value, with the same labels. */
+function bkContactDetails(p) {
+  return contactFieldList(p.kind).filter(f => f.name !== 'name').map(field => {
+    const value = p[field.name];
+    if (field.choices) {
+      if (field.name === 'gst_treatment' && (value ?? '') === '') return [field.label, 'Not set'];
+      if ((value ?? '') === '') return null;
+      const hit = contactChoices(field, value, true).find(([v]) => v === String(value));
+      return [field.label, hit ? hit[1] : String(value)];
+    }
+    if (value == null || value === '') return null;
+    return [field.viewLabel || field.label, field.shown ? field.shown(value) : String(value)];
+  }).filter(Boolean);
+}
+
+/* The Inbox draft editor: a new or changed client or supplier is edited with the same labels and choices. */
+const CONTACT_DRAFT_KINDS = {create_client: 'client', update_client: 'client', create_vendor: 'vendor', update_vendor: 'vendor'};
+function withContactFields(item, plan) {
+  const kind = CONTACT_DRAFT_KINDS[item?.item_type];
+  if (!kind) return plan;
+  const fields = contactFieldList(kind);
+  return plan.map(entry => {
+    const field = fields.find(f => f.name === entry.key);
+    return field && entry.kind !== 'readonly' ? {...entry, contactField: field} : entry;
+  });
+}
+
 function bkVendorFormHtml() {
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
     `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
-    `<label class="g-field"><span>Supplier name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
-    `<label class="g-field"><span>GST treatment *</span><select name="gst_treatment" class="form-input" required><option value="unregistered">Unregistered Business</option><option value="registered_regular">Registered — Regular</option><option value="registered_composition">Registered — Composition</option><option value="overseas">Overseas</option></select></label>` +
-    `<label class="g-field"><span>GSTIN (mandatory if registered)</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>` +
-    `<label class="g-field"><span>PAN</span><input name="pan" class="form-input" maxlength="10" placeholder="ABCDE1234F"></label>` +
-    `<label class="g-field"><span>State code (2-digit)</span><input name="state_code" class="form-input" maxlength="2" placeholder="29"></label>` +
-    `<label class="g-field"><span>Phone (10 digits)</span><input name="phone" class="form-input" maxlength="10" placeholder="9876543210"></label>` +
-    `<label class="g-field"><span>Email</span><input name="email" type="email" class="form-input" maxlength="120" placeholder="accounts@vendor.example"></label>` +
-    `<label class="g-field"><span>Trade / category</span><input name="trade" class="form-input" maxlength="120" placeholder="Tiles, Carpentry, Electrical"></label>` +
-    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
-    `<label class="g-field"><span>Default TDS section</span><select name="default_tds_section" class="form-input">${tdsSectionOptions('', false)}</select></label>` +
-    `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
-    `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
-    `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
+    contactFieldsHtml('vendor') +
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send supplier for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
@@ -1129,19 +1225,8 @@ function bkPartyView() {
       `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Supplier credit</button>` +
       (hasOpenBills ? `<button type="button" class="btn btn-accent btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills (${openBillCount})</button>` : '') + `</div>` : '') +
     `</div>`;
-  const metaItems = [
-    ['Type', p.kind],
-    p.trade ? ['Trade', p.trade] : null,
-    p.phone ? ['Phone', p.phone] : null,
-    p.email ? ['Email', p.email] : null,
-    p.gst_treatment ? ['GST treatment', String(p.gst_treatment).replace(/_/g, ' ')] : null,
-    p.gstin ? ['GSTIN', p.gstin] : null,
-    p.pan ? ['PAN', p.pan] : null,
-    p.payment_terms_days != null ? ['Payment terms', `${Number(p.payment_terms_days)} days`] : null,
-    p.default_tds_section ? ['Default TDS', p.default_tds_section] : null,
-    p.billing_address ? ['Address', p.billing_address] : null,
-    (p.bank_ifsc || p.bank_masked_number) ? ['Bank', [p.bank_ifsc, p.bank_masked_number].filter(Boolean).join(' · ')] : null,
-  ].filter(Boolean).map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const metaItems = [['Type', {vendor: 'Supplier', client: 'Client'}[p.kind] || p.kind], ...bkContactDetails(p)]
+    .map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   const isClient = p.kind === 'client' || Boolean(d.client_statement);
   const cs = d.client_statement;
   const clientSection = isClient && d.amounts
@@ -1202,23 +1287,24 @@ function bkSupplierAccount(acc) {
 function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
 
 function bkPartyEditForm(p) {
-  const client = p.kind !== 'vendor';
-  const field = (name, label, value, extra = '') =>
-    `<label class="g-field"><span>${label}</span><input name="${name}" class="form-input" value="${esc(value ?? '')}"${extra}></label>`;
-  const treatments = ['unregistered', 'registered_regular', 'registered_composition', 'consumer', 'overseas'];
-  const gst = `<label class="g-field"><span>GST treatment</span><select name="gst_treatment" class="form-input">${treatments.map(t =>
-    `<option value="${t}"${t === p.gst_treatment ? ' selected' : ''}>${esc(t.replace(/_/g, ' '))}</option>`).join('')}</select></label>`;
-  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="form-grid">` +
-    field('name', 'Name', p.name, ' required minlength="2" maxlength="200"') + field('phone', 'Phone', p.phone, ' inputmode="tel" maxlength="20"') +
-    field('email', 'Email', p.email, ' type="email" maxlength="120"') + gst + field('gstin', 'GSTIN', p.gstin, ' maxlength="15"') +
-    field('pan', 'PAN', p.pan, ' maxlength="10"') + field('state_code', 'GST state code', p.state_code, ' maxlength="2" inputmode="numeric"') +
-    field('billing_address', 'Address', p.billing_address, ' maxlength="300"') +
-    field('payment_terms_days', 'Payment terms (days)', p.payment_terms_days, ' type="number" min="0" max="365"') +
-    (client ? '' : field('default_tds_section', 'Default TDS section', p.default_tds_section, ' maxlength="16"') +
-      field('bank_ifsc', 'Bank IFSC', p.bank_ifsc, ' maxlength="11"') + field('bank_masked_number', 'Bank account (last digits only)', p.bank_masked_number, ' maxlength="40"')) +
+  const client = contactKind(p.kind) === 'client';
+  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="g-form">` + contactFieldsHtml(p.kind, p) +
     `</div>${client ? '<p class="muted">A new name or phone also shows on this client’s projects once approved.</p>' : ''}` +
     '<div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>' +
     '<button type="button" class="btn btn-secondary" data-bk="party-edit-cancel">Cancel</button></div></form>';
+}
+
+/* Only what the person changed. An emptied Payment terms is sent as null, which puts back the usual terms. */
+function bkPartyEditChanges(values, p) {
+  const body = {};
+  for (const field of contactFieldList(p.kind)) {
+    if (!(field.name in values)) continue;
+    const raw = String(values[field.name] ?? '').trim();
+    const value = field.type === 'number' ? (raw === '' ? null : Number(raw)) : raw;
+    const saved = p[field.name] ?? (field.type === 'number' ? null : '');
+    if (value !== saved) body[field.name] = value;
+  }
+  return body;
 }
 
 document.addEventListener('click', e => {
@@ -1234,12 +1320,12 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const p = state.bk.party?.party;
   if (!p) return;
-  const body = {request_key: form.dataset.requestKey || formRequestKey()};
+  const values = {};
+  for (const input of form.querySelectorAll('input, select')) values[input.name] = input.value;
+  const body = bkPartyEditChanges(values, p);
+  if (!Object.keys(body).length) { notify('Nothing has changed.', true); return; }
+  body.request_key = form.dataset.requestKey || formRequestKey();
   form.dataset.requestKey = body.request_key;
-  for (const input of form.querySelectorAll('input, select')) {
-    const value = input.name === 'payment_terms_days' ? (input.value === '' ? null : Number(input.value)) : String(input.value).trim();
-    if (value !== (p[input.name] ?? (input.name === 'payment_terms_days' ? null : ''))) body[input.name] = value;
-  }
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   try {
