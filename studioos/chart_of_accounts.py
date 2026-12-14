@@ -1278,13 +1278,18 @@ def chart_report(db: Session, entity_id: int) -> dict:
     total_c = sum(c for _, c in own.values())
     have = installed(db, entity_id)
     return {'entity_id': entity_id, 'currency': 'INR', 'standard': {'key': have.standard_key, 'version': have.version} if have else None,
-            'account_types': [{'key': k, 'nature': v[0], 'label': v[2]} for k, v in ZOHO_ACCOUNT_TYPES.items()],
+            'account_types': account_type_choices(),
             'accounts': sorted(out, key=lambda x: (x['code'])), 'total_debit_paise': total_d, 'total_credit_paise': total_c,
             'balanced': total_d == total_c, 'income_paise': income, 'expense_paise': expense, 'profit_paise': income - expense,
             'assets_paise': by_nature.get('asset', 0), 'liabilities_paise': -by_nature.get('liability', 0), 'equity_paise': -by_nature.get('equity', 0),
             'settings': _settings_for_report(db, entity_id), 'defaults': _defaults_for_report(db, entity_id),
             'basis': 'Posted GL journals (reversals included, so a reversed entry nets to zero). Not statutory accounts; '
                      'opening balances, depreciation, closing stock and year-end adjustments are not covered.'}
+
+
+def account_type_choices() -> list[dict]:
+    """The account types a person may pick, in the one order, for every form that makes or changes an account."""
+    return [{'key': k, 'nature': v[0], 'label': v[2]} for k, v in ZOHO_ACCOUNT_TYPES.items()]
 
 
 def text_entries(db: Session, entity_id: int, allowed_projects=None, limit: int = 200) -> list[dict]:

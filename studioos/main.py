@@ -263,6 +263,7 @@ class TaskUpdateIn(BaseModel):
     type_fields: dict[str, str] | None = None
     subtasks: list | None = None
     add_time_minutes: int | None = None
+    custom: dict[str, str] | None = None   # the owner's extra fields: only the ones changed; a blank clears one
     request_key: str | None = Field(default=None, min_length=12, max_length=100)
     direct_save: bool = False
 

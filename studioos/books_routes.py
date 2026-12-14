@@ -842,8 +842,9 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
     parties = [{'id': p.id, 'name': p.name, 'kind': p.kind}
                for p in db.scalars(select(Party).where(Party.deleted_at.is_(None), Party.kind.in_(('vendor', *CLIENT_KINDS)))
                                    .order_by(Party.name))]
+    from .chart_of_accounts import account_type_choices   # the New account form offers the same types as the chart
     return {'companies': companies, 'accounts': accounts, 'projects': projects, 'parties': parties,
-            'today': _today().isoformat()}
+            'account_types': account_type_choices(), 'today': _today().isoformat()}
 
 
 @router.post('/transfers')
@@ -2855,7 +2856,15 @@ def edit_party_draft(party_id: int, v: PartyEditIn, user: User = Depends(permit(
     if not party or party.deleted_at:
         raise HTTPException(404, 'Contact not found')
     kind = 'update_client' if party.kind in CLIENT_KINDS else 'update_vendor'
-    changes = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    # Only the fields that were sent. A field sent empty (null) was cleared on purpose: text becomes empty and payment
+    # terms go back to the usual terms, as when a contact is made without them. A name and GST treatment stay required.
+    changes = v.model_dump(exclude={'request_key'}, exclude_unset=True)
+    if 'name' in changes and changes['name'] is None:
+        raise HTTPException(422, 'Enter a name for this contact (at least 2 characters).')
+    if 'gst_treatment' in changes and changes['gst_treatment'] is None:
+        raise HTTPException(422, 'Choose a GST treatment for this contact.')
+    changes = {k: (DEFAULT_PAYMENT_TERMS_DAYS if k == 'payment_terms_days' else '') if val is None else val
+               for k, val in changes.items()}
     if kind == 'update_client':
         changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_ifsc', 'bank_masked_number')}
     changes = {k: val for k, val in changes.items() if getattr(party, k, None) != val}
