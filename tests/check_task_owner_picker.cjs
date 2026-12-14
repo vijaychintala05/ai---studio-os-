@@ -35,7 +35,8 @@ vm.runInContext(`
   for (const owner of ['Aster Vale', 'Former owner', 'aster.two']) {
     tpResetDraft({prefill: {title: 'Existing drawing', assignee: owner}});
     assert.equal(tpBuildPayload().assignee, owner);
-    assert.ok(tpRenderPanel().includes('value="' + owner + '" data-tp-field="assignee"'));
+    const box = tpRenderPanel().match(/<input[^>]*data-tp-field="assignee"[^>]*>/)[0];   // attribute order belongs to the shared field row
+    assert.ok(box.includes('value="' + owner + '"'), box);
     tpState.draft.assignee = 'aster.one';
     assert.equal(tpBuildPayload().assignee, 'aster.one');
   }

@@ -12,6 +12,7 @@ const lists = JSON.parse(spawnSync('python', ['-c',
 
 module.exports = function loadFormat(ctx) {
   vm.runInContext(fs.readFileSync(path.join(root, 'studioos/static/format.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'studioos/static/fields.js'), 'utf8'), ctx);   // fieldRow, fieldControl, peopleChoices
   vm.runInContext('if (typeof state !== "undefined" && state && !state.roles) state.roles = ' + JSON.stringify(lists) + ';', ctx);
 };
 module.exports.lists = lists;

@@ -34,9 +34,9 @@ def studio_facts() -> dict:
         'task_priorities': list(TASK_PRIORITIES),
         'project_types': list(PROJECT_TYPES),
         # Every create-form field the screens draw, from the one registry: {form: {key: {label, kind, max, required, options}}}.
-        'form_fields': {form: {row['key']: {'label': row['label'], 'kind': row['kind'], 'max': row['max'],
-                                            'required': row['required'], 'options': lists.get(row['options'])}
-                               for row in rows}
+        'form_fields': {form: {name: {'label': row['label'], 'kind': row['kind'], 'max': row['max'],
+                                      'required': row['required'], 'options': lists.get(row['options'])}
+                               for row in rows for name in {row['key'], row['ticket_key']}}   # a ticket may call it by another key
                         for form, rows in REGISTRY.items()},
     }
 

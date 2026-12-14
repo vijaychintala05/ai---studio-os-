@@ -655,9 +655,9 @@ function resetPasswordModal(userId){const u=(state.users||[]).find(x=>x.id===Num
  $('modalFields').innerHTML=`<p class="muted">They will be signed out everywhere and must use the new password. Tell them in person or by phone, not in a group chat.</p><div class="form-grid">${accountField('rp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}</div>`;$('saveEntry').textContent='Reset password';d.showModal();}
 function siteNoteHtml(note){return '<span class="site-note">'+String(note||'').split('\n').filter(l=>l.trim()).map(l=>'<span class="site-note-line">'+esc(l)+'</span>').join('')+'</span>';}   // F22: one labelled line per field, not one run-on paragraph
 function composeSiteReport(v){const line=(label,text)=>String(text||'').trim()?label+': '+String(text).trim():'';return [line('Work done today',v.work_done),line('People on site',v.people_on_site),line('Materials received',v.materials),line('Delays or problems',v.issues),line('Plan for tomorrow',v.tomorrow)].filter(Boolean).join('\n');}   // the standard daily site report, saved as one note
-function assigneeField(){const people=(state.users||[]).filter(u=>u.active!==false&&u.role!=='viewer');   // a picker when the team list is available, so names are not typed (and mistyped)
- if(!people.length)return fieldRow('task','assignee',{kind:'text',placeholder:'e.g. Ravi'});
- return `<div class="field"><label for="f-assignee">${esc(fieldLabel('task','assignee'))}</label><select name="assignee" class="form-input" id="f-assignee"><option value="">Not assigned yet</option>${people.map(u=>`<option value="${esc(u.display_name||u.username)}">${esc(u.display_name||u.username)} · ${esc(String(u.role).replaceAll('_',' '))}</option>`).join('')}</select></div>`;}
+function assigneeField(){   // a picker when the team list is available, so names are not typed (and mistyped)
+ if(!peopleChoices().length)return fieldRow('task','assignee',{kind:'text',placeholder:'e.g. Ravi'});
+ return fieldRow('task','assignee',{kind:'select',options:peopleChoices(),blank:'Not assigned yet'});}
 function homeViewFor(role){return ({site_engineer:'home',accounts:'home',architect:'home',viewer:'home'})[role]||'assistant';}   // the first screen each role sees after signing in
 const SITE_DRAFT_FIELDS=['project_id','work_done','people_on_site','materials','issues','tomorrow'];
 function siteDraftKey(username){return 'studioos-site-draft:'+String(username||'');}
@@ -676,7 +676,8 @@ function itemFieldPlan(after){   // how each field of a proposed item is edited;
   fields.push({key:k,kind,value:v});}
  return fields;}
 function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class="field"><label for="ie-${esc(k)}">${esc(label)}</label><select class="form-input" id="ie-${esc(k)}" name="${esc(k)}">${options.map(([val,text])=>`<option value="${esc(val)}" ${String(val)===String(chosen)?'selected':''}>${esc(text)}</option>`).join('')}</select></div>`;
- const label=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+ const entity=state.itemEdit?.entity;const words=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+ const label=k=>(entity&&fieldMeta(entity,k)?.label)||words(k);   // a project, task or person field is named by the registry
  return plan.map(f=>{const k=f.key,v=f.value;
   if(f.kind==='readonly')return `<div class="field"><label>${esc(label(k))}</label><div class="muted">${esc(f.display||v)} (cannot be changed here)</div></div>`;
   if(f.formField && ['text','date','choice'].includes(f.kind)){
@@ -686,7 +687,7 @@ function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class=
   if(f.kind==='amount')return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))} (₹)</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" inputmode="decimal" autocomplete="off" value="${v?esc(String(v/100)):''}"><small class="muted amount-echo" data-amount-for="${esc(k)}" aria-live="polite">${v?esc(amountEcho(String(v/100))):''}</small></div>`;
   if(f.kind==='project'){const projects=(state.projects||[]),byName=typeof v==='string',known=projects.some(p=>byName?p.name===v:Number(p.id)===Number(v));const opts=projects.map(p=>[byName?p.name:p.id,p.name]);if(!known&&v!==''&&v!=null)opts.unshift([v,'(current) '+v]);if(v===null)opts.unshift(['','No project']);return sel(k,label(k),opts,v??'');}
   if(f.kind==='cost')return sel(k,'Related expense or purchase',(state.costs||[]).map(c=>[c.id,'#'+c.id+' – '+c.title+(c.project?' ('+c.project+')':'')]),v);
-  if(f.kind==='person'){const people=(state.users||[]).filter(u=>u.active!==false&&u.role!=='viewer').map(u=>[u.display_name||u.username,(u.display_name||u.username)+' · '+String(u.role).replaceAll('_',' ')]);if(!people.length)return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;if(v&&!people.some(x=>x[0]===v))people.unshift([v,'(current) '+v]);return sel(k,label(k),[['','Not assigned yet'],...people],v);}
+  if(f.kind==='person'){const people=peopleChoices();if(!people.length)return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;if(v&&!people.some(x=>x[0]===v))people.unshift([v,'(current) '+v]);return sel(k,label(k),[['','Not assigned yet'],...people],v);}
   if(f.kind==='date')return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="date" value="${esc(v)}"></div>`;
   if(f.kind==='boolean')return sel(k,changeFieldLabel(k),[['true','Yes'],['false','No']],v);
   if(f.kind==='choice')return sel(k,(f.label||label(k))+(f.required?' *':''),[['','Choose…'],...f.options.map(o=>Array.isArray(o)?o:[o,o])],v??'');
@@ -702,7 +703,7 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(f.kind==='number'||f.kind==='optional-number'){const t=String(raw==null?'':raw).trim();if(!t&&f.kind==='optional-number'){after[k]=null;continue;}if(!/^[0-9]+$/.test(t))throw new Error('This field expects a whole number.');after[k]=Number(t);continue;}
   after[k]=raw==null?'':String(raw);}
  return after;}
-function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id};
+function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
  $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}

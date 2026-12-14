@@ -71,3 +71,63 @@ def test_the_page_loads_fields_js_and_the_screens_use_it():
     for name, expected in (('app.js', "fieldRow('task','title'"), ('projectpanel.js', "fieldRow('project', 'start_date'"),
                            ('taskpanel.js', "fieldRow('task', 'due_date'"), ('quickadd.js', "fieldLabel('project', 'name')")):
         assert expected in (STATIC / name).read_text(encoding='utf-8'), name
+
+
+# ---------------------------------------------------------------- phase 6: edit and view use the same registry
+
+def run_with_users(body):
+    users = [{'display_name': 'Asha Fictional', 'username': 'asha', 'role': 'site_engineer', 'active': True},
+             {'display_name': 'Ravi Fictional', 'username': 'ravi', 'role': 'viewer', 'active': True},
+             {'display_name': 'Meera Fictional', 'username': 'meera', 'role': 'architect', 'active': False},
+             {'username': 'dev', 'role': 'manager'}]
+    return run(f"state.users = {json.dumps(users)};\n" + body)
+
+
+@needs_node
+def test_one_people_list_feeds_every_assignee_picker():
+    got = run_with_users("""
+console.log(JSON.stringify({
+  people: peopleChoices(),
+  edit: fieldRow('task', 'assignee', {kind: 'select', options: peopleChoices(), blank: 'Not assigned yet', value: 'Asha Fictional'}),
+  bare: fieldControl('task', 'assignee', {kind: 'select', id: 'cxe-1-assignee', name: 'value', value: 'dev', options: peopleChoices(), blank: 'Not assigned yet'}),
+}));""")
+    assert got['people'] == [['Asha Fictional', 'Asha Fictional · site engineer'], ['dev', 'dev · manager']]   # not viewers, not inactive
+    assert '<label for="f-assignee">Assignee</label>' in got['edit'] and '<option value="Asha Fictional" selected>' in got['edit']
+    assert 'Not assigned yet' in got['edit'] and 'required' not in got['edit']
+    assert got['bare'].startswith('<select class="form-input" id="cxe-1-assignee" name="value"') and '<option value="dev" selected>' in got['bare']
+    assert '<label' not in got['bare']
+
+
+@needs_node
+def test_a_ticket_may_call_the_task_project_field_by_its_ticket_key():
+    got = run("console.log(JSON.stringify([fieldLabel('task', 'project'), fieldLabel('task', 'project_id'), fieldMeta('task', 'title').required]));")
+    assert got == ['Project', 'Project', True]
+
+
+@needs_node
+def test_edit_and_view_of_the_same_field_use_the_same_label():
+    got = run("""
+const edit = fieldRow('project', 'end_date', {mode: 'edit', value: '2026-12-31'});
+const view = fieldRow('project', 'end_date', {mode: 'view', value: '2026-12-31'});
+console.log(JSON.stringify([edit, view]));""")
+    assert 'Target end date' in got[0] and 'type="date"' in got[0] and 'value="2026-12-31"' in got[0]
+    assert 'Target end date' in got[1] and '<input' not in got[1] and '2026-12-31' in got[1]
+
+
+@needs_node
+def test_screens_that_view_or_review_a_record_ask_the_registry_for_labels():
+    for name, expected in (('projectpage.js', "fieldLabel('project', 'end_date')"), ('people.js', "fieldLabel('person', 'designation')"),
+                           ('app.js', "fieldMeta(entity,k)?.label"), ('chat.js', "peopleChoices()")):
+        assert expected in (STATIC / name).read_text(encoding='utf-8'), name
+    app = (STATIC / 'app.js').read_text(encoding='utf-8')
+    assert "entity:({create_project:'project'" in app
+
+
+def test_no_new_hand_built_people_pickers():
+    """The assignee list (active, not view-only) is peopleChoices() in fields.js; one older copy remains in universal.js."""
+    import re
+
+    found = {path.name: len(re.findall(r"u(?:ser)?\.role *!== *'viewer'", path.read_text(encoding='utf-8')))
+             for path in STATIC.glob('*.js')}
+    allowed = {'fields.js': 1, 'universal.js': 1, 'connectors.js': 1}
+    assert {name for name, n in found.items() if n and n > allowed.get(name, 0) and not name.startswith(('graph', 'intake', 'projectpage', 'views'))} == set()

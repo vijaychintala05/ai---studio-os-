@@ -277,8 +277,8 @@ function ppView() {
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
   const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
-    `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact('Location', esc(p.location || ''))}${fact('Manager', esc(p.manager || ''))}` +
-    `${fact('Target end', p.end_date ? esc(plDate(p.end_date)) : '')}${fact('Code', esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
+    `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
+    `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
     `<div class="pp-edit">${canEdit ? '<button type="button" class="pp-back" data-pp="links">Change company or client</button>' : ''}` +
     `${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit location, budget or contract value</button>' : ''}</div></div></div>`;
   const editor = canEdit && state.pp.editLinks ? '<section class="panel section-gap"><form class="panel-body" id="ppLinksForm"><div class="form-grid">'+

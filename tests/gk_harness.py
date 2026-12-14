@@ -62,7 +62,7 @@ async function settle(view) {
 
 
 def run(scripts, body):
-    files = [str(STATIC / 'format.js'), str(STATIC / 'gapkit.js'), *[str(STATIC / s) for s in scripts]]   # format.js loads before app.js on the page
+    files = [str(STATIC / 'format.js'), str(STATIC / 'fields.js'), str(STATIC / 'gapkit.js'), *[str(STATIC / s) for s in scripts]]   # format.js loads before app.js on the page
     from studioos.roles import role_lists
     program = (_HARNESS.replace('SCRIPT_FILES', json.dumps(files)).replace('ROLE_LISTS', json.dumps(role_lists()))
                .replace('TEST_BODY', json.dumps(SETTLE + body)))
