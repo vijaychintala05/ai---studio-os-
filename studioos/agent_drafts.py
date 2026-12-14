@@ -16,6 +16,19 @@ from . import chat_structured_drafts as structured
 
 PREFIX = 'propose_'
 OPEN_FORM = 'open_form'
+ACTION_TOOL = 'draft_action'
+# Draft actions the chat has that are not form operations: each runs through chat_actions.run_ai_action, the same
+# checks as the older chat. The text tells the agent which fields each one reads.
+ACTION_DRAFTS = {
+    'site_expense_draft': ('A site expense up to 5,000 rupees: project_id, title (what was bought), amount_paise, '
+                           'personal_payment (true when the person paid from their own pocket), and vendor_id, or '
+                           'suggested_vendor_name, or no_vendor true with no_vendor_name (who was paid); category_id '
+                           'and expense_date are optional.'),
+    'record_client_receipt': ('Money received from a client against an invoice: invoice_number, amount_paise, '
+                              'deposit_account (the bank or cash account name), reference (UTR or cheque number), '
+                              'receipt_date.'),
+    'draft_recurring_entry': 'The next entry from an approved recurring template: title, exactly as listed.',
+}
 MAX_OPEN_AT_ONCE = 3
 MAX_PROPOSALS = 5      # related steps of one request, approved together on one card
 _JSON_TYPES = {'int': 'integer', 'Optional[int]': 'integer', 'float': 'number', 'Optional[float]': 'number',
@@ -53,11 +66,18 @@ def tools_for(user) -> list[dict]:
         operations = structured.schemas(key, user, _action_fields_schema, agent=True)
         if not operations:
             continue
-        props, required_sets = {}, []
+        props, required_sets, untyped = {}, [], set()
         for operation, fields in operations.items():
             required_sets.append({f['name'] for f in fields if f['required']})
             for field in fields:
-                props.setdefault(field['name'], {'type': _json_type(field['type'])})
+                name = field['name']
+                if field['type'] == 'value':      # an older kind's field with no declared type
+                    if name not in props:
+                        props[name] = {'type': _json_type(field['type'])}
+                        untyped.add(name)
+                elif name not in props or name in untyped:   # a form model's own type wins over an untyped field
+                    props[name] = {'type': _json_type(field['type'])}
+                    untyped.discard(name)
         required = sorted(set.intersection(*required_sets)) if required_sets else []
         if len(operations) > 1:
             props = {'operation': {'type': 'string', 'enum': list(operations),
@@ -79,7 +99,8 @@ def open_form_tool(user, forms: dict) -> dict:
     an Admin's first request almost as large as the prompt size limit (ai_usage.reserve), so a lookup round went
     over it. The agent opens only the forms the message needs; ``open_forms`` then adds their full propose_ tools."""
     from .chat_actions import ACTIONS
-    labels = {a['key']: a['label'] for a in ACTIONS}
+    from .chat_structured_drafts import AGENT_LABELS
+    labels = {a['key']: a['label'] for a in ACTIONS} | AGENT_LABELS
     keys = [name[len(PREFIX):] for name in forms]
     listing = '; '.join(f'{key} ({labels.get(key, key)})' for key in keys)
     return {
@@ -145,3 +166,42 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
             return {'error': f'At most {MAX_PROPOSALS} changes can be proposed in one message.'}
         proposals.append({'key': key, 'kind': kind, 'payload': payload})
     return {'status': 'Draft ready for review. Nothing has been posted or saved.', 'action': key}
+
+
+def action_tool(user) -> dict | None:
+    """One tool for the draft actions in ACTION_DRAFTS that this person may use, or None."""
+    from .chat_actions import _may
+    keys = [key for key in ACTION_DRAFTS if structured.enabled() and _may(user, key)]
+    if not keys:
+        return None
+    return {
+        'name': ACTION_TOOL,
+        'description': ('Draft one of these for approval. Nothing is saved. ' +
+                        ' '.join(f'{key}: {ACTION_DRAFTS[key]}' for key in keys)),
+        'parameters': {'type': 'object', 'required': ['action', 'fields'], 'properties': {
+            'action': {'type': 'string', 'enum': keys},
+            'fields': {'type': 'object'}}},
+    }
+
+
+def run_action(db, user, args: dict, source_id, sink: dict | None = None) -> dict:
+    """Run a draft action with the older chat's own dispatcher. A draft goes to ``sink`` as a proposal; a question or
+    a refusal goes back to the agent as text to pass on."""
+    from .chat_actions import _may, run_ai_action
+    key = (args or {}).get('action')
+    fields = (args or {}).get('fields')
+    if key not in ACTION_DRAFTS or not _may(user, key):
+        return {'error': 'That action is not available to you.'}
+    if not isinstance(fields, dict):
+        return {'error': 'Give the details as fields.'}
+    result = run_ai_action(db, user, key, fields, source_id)   # unique per message: drafts key on it
+    if isinstance(result, dict):
+        return {'reply': result.get('text') or 'That could not be drafted. Nothing was saved.'}
+    kind, payload, _questions, said = result
+    if sink is not None:
+        proposals = sink.setdefault('proposals', [])
+        if len(proposals) >= MAX_PROPOSALS:
+            return {'error': f'At most {MAX_PROPOSALS} changes can be proposed in one message.'}
+        proposals.append({'key': key, 'kind': kind, 'payload': payload,
+                          'site_expense': key == 'site_expense_draft' and payload.get('site_expense') is True})
+    return {'status': said or 'Draft ready for review. Nothing has been posted or saved.', 'action': key}
