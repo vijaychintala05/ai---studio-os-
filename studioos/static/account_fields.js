@@ -26,10 +26,20 @@ function accountCreateFieldsHtml(opts = {}) {
     `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required minlength="2" maxlength="${L.name}" placeholder="e.g. HDFC Current Account or Lighting Materials"></label>` +
     `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required>${accountTypeOptions(opts.types)}</select></label>` +
     `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input">${accountParentOptions(opts.parents, '', opts.noneLabel)}</select></label>` +
-    `<label class="g-field"><span>Account code (optional)</span><input name="code" class="form-input" maxlength="${L.code}" placeholder="Made for you if left empty"></label>` +
+    `<label class="g-field"><span>Account code (optional)</span><input name="code" class="form-input" maxlength="${L.code}" pattern="[A-Za-z0-9_\\-]{2,30}" title="2 to 30 letters, digits, hyphens or underscores" placeholder="Made for you if left empty"></label>` +
     `<label class="g-field"><span>Masked bank number (bank accounts only)</span><input name="masked_identifier" class="form-input" maxlength="${L.masked_identifier}" placeholder="XXXX1234"></label>` +
     `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="${L.description}" placeholder="What this account tracks"></label>` +
     `<label class="g-field"><span>Group only (no entries)?</span><select name="is_group" class="form-input"><option value="false">No, entries are posted to it</option><option value="true">Yes, it only groups other accounts</option></select></label>`;
+}
+
+/* The server's rules for an account code, so a code it would refuse is named before anything is sent. A new
+   account's code (kind 'new') is 2 to 30 letters, digits, hyphens or underscores; a changed code is 1 to 30 letters,
+   digits, dots, dashes or underscores, starting with a letter or digit. Empty is fine for both. */
+function accountCodeProblem(code, kind) {
+  const c = String(code ?? '').trim();
+  if (!c) return '';
+  if (kind === 'new') return /^[A-Za-z0-9_-]{2,30}$/.test(c) ? '' : 'Account code must be 2 to 30 letters, digits, hyphens or underscores, with no spaces.';
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,29}$/.test(c) ? '' : 'A code is 1 to 30 letters, digits, dots, dashes or underscores, with no spaces.';
 }
 
 /* True when entries are posted to the account itself (a group only sums its sub-accounts). */
@@ -49,7 +59,7 @@ function accountEditFieldsHtml(account, opts = {}) {
   return `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required minlength="2" maxlength="${L.name}" value="${esc(a.name || '')}"></label>` +
     `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required${typeFixed}>${accountTypeOptions(opts.types, a.account_type || '', a.nature || '')}</select></label>` +
     `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input"${fixed}>${accountParentOptions(parents, a.parent ?? '', opts.noneLabel)}</select></label>` +
-    `<label class="g-field"><span>Account code (optional)</span><input name="display_code" class="form-input" maxlength="${L.code}" value="${esc(a.display_code || a.code || '')}"></label>` +
+    `<label class="g-field"><span>Account code (optional)</span><input name="display_code" class="form-input" maxlength="${L.code}" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,29}" title="1 to 30 letters, digits, dots, dashes or underscores" value="${esc(a.display_code || a.code || '')}"></label>` +
     `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="${L.description}" value="${esc(a.description || '')}"></label>` +
     `<label class="g-field"><span>State</span><select name="is_active" class="form-input"${fixed}><option value="true"${a.active !== false ? ' selected' : ''}>Active</option><option value="false"${a.active === false ? ' selected' : ''}>Archived</option></select></label>` +
     (!a.locked && accountHasEntries(a) ? '<p class="muted" data-account-has-entries>This account has entries, so its type stays as it is. To use another type, open a new account and move the entries.</p>' : '') +
@@ -65,7 +75,11 @@ function accountEditChanges(account, values) {
   const name = text('name');
   if (name !== undefined && name !== String(a.name || '')) out.name = name;
   const code = text('display_code');
-  if (code !== undefined && code !== String(a.display_code || a.code || '')) out.display_code = code;
+  if (code !== undefined && code !== String(a.display_code || a.code || '')) {
+    const problem = accountCodeProblem(code, 'change');
+    if (problem) throw new Error(problem);
+    out.display_code = code;
+  }
   const desc = text('description');
   if (desc !== undefined && desc !== String(a.description || '')) out.description = desc;
   if (!a.locked) {

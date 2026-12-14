@@ -462,6 +462,8 @@ document.addEventListener('submit', async e => {
     const btn = aForm.querySelector('button[type="submit"]');
     if (btn) btn.disabled = true;
     try {
+      const codeProblem = accountCodeProblem(aForm.code.value, 'new');
+      if (codeProblem) throw new Error(codeProblem);
       const res = await api('/api/books/accounts', {
         method: 'POST',
         body: JSON.stringify({

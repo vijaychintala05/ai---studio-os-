@@ -910,7 +910,8 @@ function bkExpenseEditHtml(x) {
     field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
     field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
     field('Customer Name', `<select name="customer_id" class="form-input">${customers}</select>`) +
-    `<label class="g-field"><span>Billable</span><select name="billable" class="form-input">${opt('false', 'No', String(Boolean(x.billable_flag)))}${opt('true', 'Yes, bill it to the customer', String(Boolean(x.billable_flag)))}</select></label>` +
+    // A tick box, as on Record expense; it is sent only with a customer chosen.
+    `<label class="zx-inline"><input type="checkbox" name="billable" value="true"${x.billable_flag ? ' checked' : ''}> <span>Billable</span></label>` +
     field('Project', `<select name="project_id" class="form-input"><option value="">Office / common costs</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
     field('Notes', `<textarea name="note" class="form-input" rows="3" maxlength="400">${esc(x.note || '')}</textarea>`) +
     field('Why *', '<input name="reason" class="form-input" required maxlength="400">') +
@@ -940,7 +941,7 @@ function bkExpenseEditChanges(x, v) {
   if (v.paid_through_id !== undefined && !x.staff_claim && id(v.paid_through_id) !== (x.paid_through_id ?? null)) data.paid_through_id = id(v.paid_through_id);
   if (id(v.expense_account_id) !== (x.expense_account_id ?? null)) data.expense_account_id = id(v.expense_account_id);
   if (id(v.customer_id) !== (x.customer_id ?? null)) data.customer_id = id(v.customer_id);
-  const billable = v.billable === 'true';
+  const billable = v.billable === 'true' || v.billable === true || v.billable === '1';
   if (billable && id(v.customer_id) === null) throw new Error('Choose a customer to make this expense billable.');
   if (billable !== Boolean(x.billable_flag)) data.billable = billable;
   if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
@@ -958,7 +959,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const x = (state.bk.expenses?.expenses || []).find(r => r.id === Number(form.dataset.id));
   if (!x) return;
-  const v = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.value]));
+  // A tick box counts only when ticked (its value is there either way).
+  const v = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.type === 'checkbox' ? (el.checked ? el.value : '') : el.value]));
   const button = form.querySelector('button[type="submit"]');
   try {
     const data = bkExpenseEditChanges(x, v);
