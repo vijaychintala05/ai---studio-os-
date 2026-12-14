@@ -64,6 +64,18 @@ def bank_balance_rows(db):
     return db.execute(query)
 
 
+def cash_balance_rows(db):
+    """Each cash account (cash on hand and petty cash) with its balance from posted journals, like bank_balance_rows."""
+    net = case((GLJournal.id.is_(None), 0), (GLLine.side == 'debit', GLLine.amount_paise), else_=-GLLine.amount_paise)
+    query = (select(GLAccount.entity_id, GLAccount.id, GLAccount.name, func.coalesce(func.sum(net), 0).label('balance_paise'))
+             .select_from(GLAccount).outerjoin(GLLine, GLLine.account_id == GLAccount.id)
+             .outerjoin(GLJournal, and_(GLJournal.id == GLLine.journal_id, GLJournal.entity_id == GLAccount.entity_id,
+                                        GLJournal.status == 'posted'))
+             .where(GLAccount.kind == 'cash')
+             .group_by(GLAccount.entity_id, GLAccount.id, GLAccount.name).order_by(GLAccount.entity_id, GLAccount.id))
+    return db.execute(query)
+
+
 def _reversed(journal_id):
     return select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_id).exists()
 
@@ -302,6 +314,9 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
         # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
         banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
                                  'gl_account_id': gl_account_id})
+    cash = defaultdict(list)
+    for entity_id, account_id, name, balance in cash_balance_rows(db):
+        cash[entity_id].append({'gl_account_id': account_id, 'name': name, 'balance_paise': int(balance)})
     from .sales_receipts import open_invoice_balances
     receivable = defaultdict(lambda: [0, 0])
     for inv, owed in open_invoice_balances(db):
@@ -319,7 +334,7 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
         companies.append({'entity_id': ent.id, 'name': ent.name, 'payable_paise': sum(r['owed_paise'] for r in rows), 'open_bills': sum(1 for r in rows if r['owed_paise'] > 0),
                           'receivable_paise': receivable[ent.id][0], 'open_invoices': receivable[ent.id][1],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
-                          'ageing': ageing(rows), 'banks': banks[ent.id], 'closed_months': list(closed),
+                          'ageing': ageing(rows), 'banks': banks[ent.id], 'cash': cash[ent.id], 'closed_months': list(closed),
                           'unmatched_payments': unmatched_payment_totals(db, ent.id),
                           'owed_by_supplier': sorted(({'party_id': k, 'name': names.get(k, ''), 'owed_paise': v} for k, v in by_supplier.items()), key=lambda x: -x['owed_paise'])[:10]})
     return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}

@@ -86,7 +86,10 @@ function bkHomeView() {
   }
   const h = state.bk.home;
   const cards = h.companies.map(c => {
-    const totalBankPaise = (c.banks || []).reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
+    const cash = c.cash || [];
+    const accountCount = c.banks.length + cash.length;
+    const totalBankPaise = [...c.banks, ...cash].reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
+    const cashRows = cash.map(a => `<tr><td>${esc(a.name)} <span class="muted">Cash</span></td><td class="num">${esc(bkRs(a.balance_paise))}</td></tr>`).join('');
     const banks = c.banks.map(b => `<tr><td>${esc(b.name)} <span class="muted">${esc(b.masked)}</span></td><td class="num">${esc(bkRs(b.balance_paise))}</td></tr>`).join('');
     const owed = c.owed_by_supplier.map(s => `<tr><td><button type="button" class="cx-link" data-bk="party" data-id="${Number(s.party_id)}">${esc(s.name || 'Supplier ' + s.party_id)}</button></td><td class="num">${esc(bkRs(s.owed_paise))}</td></tr>`).join('');
     const unmatchedCount = Number(c.unmatched_payments?.count || 0);
@@ -96,7 +99,7 @@ function bkHomeView() {
       : '<span class="muted">none yet</span>';
     return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} owed to suppliers</div></div></div><div class="panel-body">` +
       `<div class="sense-kpi-grid">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${c.banks.length} account${c.banks.length === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Posted expenses</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Approved &amp; posted</div></div>` +
@@ -104,7 +107,7 @@ function bkHomeView() {
       `</div>` +
       `<div class="w-sub">What you owe suppliers, by due date</div>${bkAgeing(c.ageing)}` +
       `<div class="money-split-grid">` +
-      `<div class="money-split-col"><div class="w-sub">Bank accounts</div>${banks ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}</tbody></table></div>` : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
+      `<div class="money-split-col"><div class="w-sub">Bank and cash accounts</div>${banks || cashRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}${cashRows}</tbody></table></div>` : ''}${banks ? '' : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
       `<div class="money-split-col"><div class="w-sub">Owed, by supplier</div>${owed ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Owed</th></tr></thead><tbody>${owed}</tbody></table></div>` : '<p class="muted">Nothing owed.</p>'}</div>` +
       `</div>` +
       bkCompanyProjects(c.projects) +
