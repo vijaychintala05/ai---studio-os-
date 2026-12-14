@@ -60,7 +60,7 @@ def test_review_panel_names_the_bill_and_the_bank_for_a_bill_payment(admin):
 
 def test_company_setup_has_a_plain_title(admin):
     ticket = propose(admin, 'finance_setup', {
-        'entity_name': 'Fictional Polish Interiors Pvt Ltd', 'expense_code': '5000', 'ap_code': '2100',
+        'state_code': '29', 'entity_name': 'Fictional Polish Interiors Pvt Ltd', 'expense_code': '5000', 'ap_code': '2100',
         'bank_code': '1000', 'bank_name': 'Fictional Current Account', 'bank_masked': '****4321'})['ticket_id']
     assert admin.get(f'/api/tickets/{ticket}').json()['items'][0]['title'] == 'Company and bank setup'
 

@@ -45,6 +45,15 @@ def resolve_place_of_supply(firm_state_code: str, counterparty_state_code: str,
 # The one list of GST rates StudioOS offers and accepts on new supplier bills and expenses, in basis points.
 # Every form reads it from the server (GET /api/studio-facts), so no screen keeps its own copy.
 GST_RATES_BPS = (0, 500, 1200, 1800, 2800)
+# The rate a new quote, invoice or calculator line starts at (the usual rate for interior design work).
+DEFAULT_GST_RATE_BPS = 1800
+
+
+def check_gst_rate(bps, label: str = 'GST rate') -> int:
+    """One of GST_RATES_BPS, or a plain message naming the real rates (quotes, invoices, bills, the calculator)."""
+    if type(bps) is not int or bps not in GST_RATES_BPS:
+        raise ValueError(f'{label} must be one of ' + ', '.join(f'{b // 100}%' for b in GST_RATES_BPS) + '.')
+    return bps
 
 # The one list of TDS sections: code, label and the rate shown beside it. compute_tds below works out every one of
 # them, so a section a form offers is always one the books can calculate.
@@ -186,14 +195,18 @@ def _party_pan(party) -> str:
 
 def preview_tax_calculation(payload: dict) -> dict:
     """Unified deterministic preview for GST + PoS + §170 rounding + ITC + RCM + TDS."""
+    # The firm's state is chosen, never assumed (it used to fall back to Karnataka, 29).
+    firm = str(payload.get('firm_state_code') or '').strip()
+    if len(firm) != 2 or not firm.isdecimal():
+        raise ValueError("Choose the firm's GST state.")
     pos = resolve_place_of_supply(
-        payload.get('firm_state_code', '29'),
-        payload.get('counterparty_state_code', '29'),
+        firm,
+        payload.get('counterparty_state_code') or firm,
         payload.get('site_state_code'),
         payload.get('sac_hsn', ''),
     )
     taxable = int(payload.get('taxable_paise') or 0)
-    gst_bps = int(payload.get('gst_rate_bps') or 0)
+    gst_bps = check_gst_rate(int(payload.get('gst_rate_bps') or 0))
     gst = compute_gst_line(taxable, gst_bps, pos['supply_type'])
     raw_total = taxable + gst['total_tax_paise']
     rounded_total, rounding_paise = round_nearest_rupee_paise(raw_total)

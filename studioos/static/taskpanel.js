@@ -693,7 +693,7 @@ async function openTaskDetailDrawer(taskId) {
       ${tfRows ? `<div class="tp-section"><div class="tp-section-title">${esc(t.task_type_label)} details</div><div class="tp-meta-grid">${tfRows}</div></div>` : ''}
       ${checklistRows ? `<div class="tp-section"><div class="tp-section-title">Checklist (${checklistItems.filter(c => c && c.done).length}/${checklistItems.length})</div><div class="tp-list-items">${checklistRows}</div></div>` : ''}
       ${subRows ? `<div class="tp-section"><div class="tp-section-title">Subtasks (${t.subtasks.length})</div><div class="tp-list-items">${subRows}</div></div>` : ''}
-      ${(!t.is_personal && canEdit && !(t.is_closed ?? ['done', 'closed', 'cancelled'].includes(t.status))) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
+      ${(!t.is_personal && canEdit && !taskIsClosed(t)) ? `<div class="tp-section tp-section-inline"><span class="tp-section-title">Quick time log</span>
         <div class="row-actions">
           <button type="button" class="tp-act-btn" data-tp-log-time="30" data-id="${Number(t.id)}">+30 min</button>
           <button type="button" class="tp-act-btn" data-tp-log-time="60" data-id="${Number(t.id)}">+1 hr</button>
@@ -1059,8 +1059,8 @@ function tpStatusToneClass(status) {
 
 function tpPriorityToneClass(prio) {
   const p = String(prio || '').toLowerCase();
-  if (p === 'critical') return 'tp-tone-critical';
-  if (p === 'high' || p === 'urgent') return 'tp-tone-high';
+  if (p === 'critical' || p === 'urgent') return 'tp-tone-critical';   // 'Urgent' is the old word for Critical, as My Work ranks it
+  if (p === 'high') return 'tp-tone-high';
   if (p === 'medium') return 'tp-tone-medium';
   if (p === 'low') return 'tp-tone-low';
   return '';

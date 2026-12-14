@@ -290,7 +290,7 @@ def main():
         if rr.status_code!=200:raise RuntimeError(rr.text)
         books = write(client, 'post', '/api/universal/proposals', {
             'kind': 'finance_setup', 'evidence': 'Fictional company for the Books benchmark',
-            'data': {'entity_name': 'Fictional Benchmark Company', 'expense_code': '5000', 'ap_code': '2100',
+            'data': {'state_code': '29', 'entity_name': 'Fictional Benchmark Company', 'expense_code': '5000', 'ap_code': '2100',
                      'bank_code': '1000', 'bank_name': 'Fictional Benchmark Bank', 'bank_masked': '****1234'},
         })
         if books.status_code != 200:

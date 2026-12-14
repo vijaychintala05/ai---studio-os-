@@ -49,7 +49,8 @@ def _once(db: Session, user: User, kind: str, urgency: str, title: str, body: st
 
 
 def _names(user: User) -> set[str]:
-    return {n.casefold() for n in (user.display_name, user.username) if n}
+    from .access import person_keys
+    return person_keys(user)
 
 
 # ---------------------------------------------------------------- work
@@ -64,7 +65,7 @@ def task_assigned(db: Session, today: dt.date) -> int:
         if task.status in CLOSED_TASK_STATUSES:
             continue
         for user in users:
-            if task.assignee.casefold() not in _names(user) or task.created_by_id == user.id:
+            if (task.assignee or "").strip().lower() not in _names(user) or task.created_by_id == user.id:
                 continue
             if not can_access_task(db, user, task):
                 continue

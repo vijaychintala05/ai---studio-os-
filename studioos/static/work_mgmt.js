@@ -90,7 +90,7 @@ function wmPeopleOpts() {
 
 function wmDrawingsTab() {
   const tax = state.wm.options.taxonomy || {};
-  const discOpts = (tax.drawing_disciplines || ['Architecture', 'Structural', 'MEP', 'Interior', 'Landscape', 'Site', 'Other'])
+  const discOpts = (tax.drawing_disciplines || [])   // the server's lists (work_mgmt_models), sent with the form options
     .map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rows = (state.wm.drawings || []).map(d => `
@@ -99,7 +99,7 @@ function wmDrawingsTab() {
       <td>${esc(d.title)}<div class="muted">${esc(d.project_name)} · ${esc(d.discipline)}</div></td>
       <td>${esc(d.revision)}</td>
       <td>${WM_CAN_WRITE() && d.status !== 'revision_requested'
-        ? wmStatusSelect('drawings', d.id, d.status, ['draft', 'in_review', 'approved', 'issued_gfc'])
+        ? wmStatusSelect('drawings', d.id, d.status, (tax.drawing_statuses || []).filter(s => s !== 'revision_requested'))   // a revision is asked for with its own button
         : `<span class="badge">${esc(wmWord(d.status))}</span>`}</td>
       <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
         ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
@@ -149,14 +149,14 @@ function wmDrawingsTab() {
 
 function wmMilestonesTab() {
   const tax = state.wm.options.taxonomy || {};
-  const phaseOpts = (tax.milestone_phases || ['Concept', 'Design', 'GFC', 'Execution', 'Handover', 'Other'])
+  const phaseOpts = (tax.milestone_phases || [])
     .map(d => `<option value="${esc(d)}"${d === 'Design' ? ' selected' : ''}>${esc(d)}</option>`).join('');
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const mRows = (state.wm.milestones || []).map(m => `
     <tr>
       <td><strong>${esc(m.title)}</strong><div class="muted">${esc(m.project_name)} · ${esc(m.phase)}</div></td>
       <td>${esc(wmDay(m.start_date))} → ${esc(wmDay(m.target_date))}</td>
-      <td>${WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || ['planned', 'in_progress', 'done', 'delayed'])
+      <td>${WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || [])
         : `<span class="badge">${esc(wmWord(m.status))}</span>`}</td>
       <td>${Number(m.progress_pct)}%</td>
     </tr>`).join('');
@@ -212,7 +212,7 @@ function wmQty(n) {
 function wmRfiBoqTab() {
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rRows = (state.wm.rfis || []).map(r => `
-    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || ['open', 'answered', 'approved', 'closed']) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td></tr>`).join('');
+    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
     <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${esc(wmQty(b.completed_qty))} / ${esc(wmQty(b.planned_qty))} ${esc(b.unit)} (${Number(b.pct)}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
   const forms = canWrite ? `
@@ -236,7 +236,7 @@ function wmRfiBoqTab() {
           <div class="field"><label for="wmBoqProj">Project</label><select class="form-input" id="wmBoqProj" name="project_id" required>${wmProjectOpts()}</select></div>
           <div class="field"><label for="wmBoqCode">Code</label><input class="form-input" id="wmBoqCode" name="item_code" placeholder="FLR-01" required></div>
           <div class="field"><label for="wmBoqDesc">Description</label><input class="form-input" id="wmBoqDesc" name="description" placeholder="Italian marble flooring" required></div>
-          <div class="field"><label for="wmBoqUnit">Unit</label><select class="form-input" id="wmBoqUnit" name="unit">${((state.wm.options.taxonomy || {}).boq_units || ['sqft', 'rft', 'sqm', 'cum', 'bags', 'nos', 'kg', 'lot']).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></div>
+          <div class="field"><label for="wmBoqUnit">Unit</label><select class="form-input" id="wmBoqUnit" name="unit">${((state.wm.options.taxonomy || {}).boq_units || []).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></div>
           <div class="field"><label for="wmBoqPlan">Planned qty</label><input class="form-input" id="wmBoqPlan" name="planned_qty" type="number" step="0.1" min="0.1" required></div>
           <div class="field"><label for="wmBoqRate">Rate (₹)</label><input class="form-input" id="wmBoqRate" name="rate_rupees" type="number" step="1" min="0" value="0"></div>
           <div class="field"><button class="btn btn-primary" type="submit">Add BOQ item</button></div>

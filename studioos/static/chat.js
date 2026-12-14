@@ -501,16 +501,27 @@ function cxCoerce(item, field, raw) {
     if (!Number.isFinite(n) || n <= 0) return {error: 'Enter an amount in rupees, like 12500'};
     value = Math.round(n * 100);
   }
+  if (!shown.type && shown.choices?.length) {                    // a choice whose value is a number (a GST rate, an item)
+    const picked = shown.choices.find(choice => String(choice.value) === text);
+    if (picked && typeof picked.value === 'number') value = picked.value;
+  }
   if ((field === 'parent_id' || field.startsWith('accounts.')) && /^\d+$/.test(text)) value = Number(raw);
   if (field === 'slots.gst_rate' && text.trim() !== '') value = Number(text.replace('%', ''));
   return {value};
 }
 
-// The draft's values with one field changed ("group.name" changes a value inside a group).
+// The draft's values with one field changed ("group.name" changes a value inside a group; "lines.2.item_id" changes one
+// value on the third row of a list, such as a bill line).
 function cxAfterWith(after, field, value) {
   const dot = field.indexOf('.');
   if (dot < 0) return {...after, [field]: value};
   const group = field.slice(0, dot), sub = field.slice(dot + 1);
+  const row = /^(\d+)\.(.+)$/.exec(sub);
+  if (row && Array.isArray(after[group])) {
+    const rows = after[group].slice(), n = Number(row[1]);
+    if (n < rows.length) rows[n] = {...rows[n], [row[2]]: value};
+    return {...after, [group]: rows};
+  }
   return {...after, [group]: {...(after[group] || {}), [sub]: value}};
 }
 

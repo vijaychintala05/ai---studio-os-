@@ -127,7 +127,7 @@ def test_site_expense_uses_only_the_approved_project_company(admin, site):
     mine, _, engineer, _, _ = site
     first = finance_setup(admin)
     chosen = save(admin, propose(admin, 'finance_setup', {
-        'entity_name': 'Fictional Second Company', 'expense_code': '5000', 'ap_code': '2100',
+        'state_code': '29', 'entity_name': 'Fictional Second Company', 'expense_code': '5000', 'ap_code': '2100',
         'bank_code': '1000', 'bank_name': 'Fictional Second Bank', 'bank_masked': '****1357',
     }))['id']
     data = {'project_id': mine, 'entity_id': chosen}

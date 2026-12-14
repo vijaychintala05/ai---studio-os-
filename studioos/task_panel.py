@@ -34,8 +34,7 @@ def _firm_today() -> dt.date:
     return chart_of_accounts.local_today()
 
 
-PRIORITIES = ('Low', 'Medium', 'High', 'Critical')
-ACCEPTED_PRIORITIES = PRIORITIES + ('Urgent',)
+from .work_rules_core import ACCEPTED_PRIORITIES, TASK_PRIORITIES as PRIORITIES   # the one list, shared with the create form
 
 TASK_STATUSES = (
     ('open', 'Not started'),

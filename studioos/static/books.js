@@ -241,7 +241,7 @@ function bkVendorFormHtml() {
     `<label class="g-field"><span>Phone (10 digits)</span><input name="phone" class="form-input" maxlength="10" placeholder="9876543210"></label>` +
     `<label class="g-field"><span>Email</span><input name="email" type="email" class="form-input" maxlength="120" placeholder="accounts@vendor.example"></label>` +
     `<label class="g-field"><span>Trade / category</span><input name="trade" class="form-input" maxlength="120" placeholder="Tiles, Carpentry, Electrical"></label>` +
-    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="30"></label>` +
+    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
     `<label class="g-field"><span>Default TDS section</span><select name="default_tds_section" class="form-input">${tdsSectionOptions('', false)}</select></label>` +
     `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
     `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
@@ -355,7 +355,7 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Purchase order (optional)</span><select name="po_id" class="form-input">${poOpts}</select></label>` +
     `<label class="g-field"><span>Invoice number *</span><input name="invoice_number" class="form-input" maxlength="120" required placeholder="INV-2026-001"></label>` +
     `<label class="g-field"><span>Bill date *</span><input type="date" name="bill_date" class="form-input" required value="${esc(today)}" max="${esc(today)}"></label>` +
-    `<label class="g-field"><span>Payment terms (days) *</span><input type="number" name="payment_terms_days" class="form-input" min="0" max="365" required value="30"></label>` +
+    `<label class="g-field"><span>Payment terms (days) *</span><input type="number" name="payment_terms_days" class="form-input" min="0" max="365" required value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
     `<label class="g-field"><span>Due date *</span><input type="date" name="due_date" class="form-input" required value="${esc(due)}"></label>` +
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
     `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
@@ -1845,7 +1845,7 @@ document.addEventListener('submit', async e => {
           phone: vForm.phone.value.trim(),
           email: vForm.email.value.trim(),
           trade: vForm.trade.value.trim(),
-          payment_terms_days: Number(vForm.payment_terms_days.value || 30),
+          payment_terms_days: Number(vForm.payment_terms_days.value || (typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)),
           default_tds_section: vForm.default_tds_section.value,
           billing_address: vForm.billing_address.value.trim(),
           bank_ifsc: vForm.bank_ifsc.value.trim(),

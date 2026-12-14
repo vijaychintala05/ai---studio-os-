@@ -13,11 +13,7 @@ from . import financial_statements as fs
 PRESETS = ('this_month', 'last_month', 'this_quarter', 'last_quarter', 'this_year', 'last_year',
            'month_to_date', 'quarter_to_date', 'year_to_date', 'custom')
 MAX_COMPARE = 6
-FY_START_MONTH = 4  # financial year runs April to March
-
-
-def _fy_start(day: date) -> date:
-    return date(day.year if day.month >= FY_START_MONTH else day.year - 1, FY_START_MONTH, 1)
+from .chart_of_accounts import FY_START_MONTH, fy_start as _fy_start   # the one financial-year rule
 
 
 def _quarter_start(day: date) -> date:

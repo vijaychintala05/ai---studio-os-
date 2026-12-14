@@ -123,7 +123,7 @@ function qaCollectPayload(kind, form, select, requestKey) {
         state_code: val('state_code'),
         phone: val('phone'),
         email: val('email'),
-        payment_terms_days: Number(val('payment_terms_days') || 15),
+        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
         billing_address: val('billing_address'),
         request_key: requestKey,
       },
@@ -142,7 +142,7 @@ function qaCollectPayload(kind, form, select, requestKey) {
         phone: val('phone'),
         email: val('email'),
         trade: val('trade'),
-        payment_terms_days: Number(val('payment_terms_days') || 30),
+        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
         default_tds_section: val('default_tds_section'),
         billing_address: val('billing_address'),
         bank_ifsc: val('bank_ifsc'),
@@ -201,7 +201,7 @@ function qaSyncCachesAfterCreate(kind, record, label, form) {
     if (state.bk?.billOpts?.vendors && !state.bk.billOpts.vendors.some(v => Number(v.id) === Number(record.id))) {
       state.bk.billOpts.vendors.push({
         id: record.id, name: label,
-        payment_terms_days: Number(val('payment_terms_days') || 30),
+        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
         default_tds_section: val('default_tds_section'),
       });
     }

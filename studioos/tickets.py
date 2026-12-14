@@ -113,7 +113,7 @@ ALLOWED_FIELDS={
  'metadata_document_revision':{'template_key','expected_version','definition'},
  'metadata_document_issue':{'template_key','project_id','expected_revision','source_digest'},
  'metadata_document_withdraw':{'template_key','project_id','expected_revision','reason'},
- 'finance_setup':{'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked','project_ids_to_assign'},
+ 'finance_setup':{'entity_name','expense_code','ap_code','bank_code','bank_name','bank_masked','project_ids_to_assign','state_code'},
  'finance_open_petty_cash':{'entity_id','user_id'},
  'finance_enable_cash':{'entity_id'},
  CATEGORY_TYPE:CATEGORY_FIELDS,
@@ -166,6 +166,12 @@ ALLOWED_FIELDS.update(TAX_FIELDS)
 ALLOWED_FIELDS.update(VIEW_FIELDS)
 ALLOWED_FIELDS.update(CONVERSATION_FIELDS)
 ALLOWED_FIELDS.update(project_parties.FIELDS)
+
+
+def _default_terms_days():
+    from .books_details import DEFAULT_PAYMENT_TERMS_DAYS
+    return DEFAULT_PAYMENT_TERMS_DAYS
+
 
 def policy(db:Session):
     x=db.get(Config,'ticket_approvers');stored={}
@@ -379,6 +385,11 @@ def snapshot_for_edit(db,kind,data):
         out['amount_paise']=cost_net(db,obj)
     out['id']=id_
     return out
+
+# A valid Indian GSTIN: state code, PAN, entity number, Z, check character. The one pattern for saved suppliers and
+# clients and for a GSTIN read from a bill photo (bill_photo.py).
+GSTIN_PATTERN = r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]'
+
 
 def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo'):
     if intent in RETIRED_TRACKER_KINDS:
@@ -755,7 +766,7 @@ def validate_item(db:Session,item):
         gstin = str(d.get('gstin') or '').strip().upper()
         if gst_t in ('registered_regular','registered_composition') and not gstin:
             raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
-        if gstin and not _re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]', gstin):
+        if gstin and not _re.fullmatch(GSTIN_PATTERN, gstin):
             raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1Z5)')
         pan = str(d.get('pan') or '').strip().upper()
         if pan and not _re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan):
@@ -1005,7 +1016,7 @@ def apply_item(db:Session,item,actor):
             gst_treatment=(d.get('gst_treatment') or ('registered_regular' if gstin else 'unregistered')).strip().lower(),
             state_code=sc, billing_address=(d.get('billing_address') or '').strip()[:300],
             shipping_address=(d.get('shipping_address') or '').strip()[:300],
-            payment_terms_days=int(d['payment_terms_days']) if d.get('payment_terms_days') is not None else 30,
+            payment_terms_days=int(d['payment_terms_days']) if d.get('payment_terms_days') is not None else _default_terms_days(),
             default_tds_section=(d.get('default_tds_section') or '').strip().upper(),
             bank_account_name=(d.get('bank_account_name') or '').strip()[:120],
             bank_ifsc=(d.get('bank_ifsc') or '').strip().upper(),

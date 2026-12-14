@@ -13,7 +13,7 @@ def _setup(admin):
     company = finance_setup(admin)
     client = _client(admin, 'Fictional Project Client')
     project = save(admin, _project_draft(admin, client_id=client).json())['id']
-    other = save(admin, propose(admin, 'finance_setup', {'entity_name': 'Fictional Other Company',
+    other = save(admin, propose(admin, 'finance_setup', {'state_code': '29', 'entity_name': 'Fictional Other Company',
                  'expense_code': '5000', 'ap_code': '2100', 'bank_code': '1000',
                  'bank_name': 'Fictional Bank', 'bank_masked': '****1234'}))['id']
     return company, client, project, other

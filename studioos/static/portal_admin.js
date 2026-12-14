@@ -11,7 +11,7 @@ Object.assign(state, {pa: {pid: null, ...paFresh()}});
 const PA_ROLES = ['admin', 'manager', 'architect'];
 const PA_KINDS = ['Drawing', 'Render', 'Material selection', 'Report', 'Other'];
 // "13 Dec 2026, 8:14 pm": the day and the minute, without seconds.
-const paWhen = iso => { const d = new Date(iso); return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : ''; };
+const paWhen = iso => { const d = new Date(iso); return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: (typeof studioZone === 'function' ? studioZone() : undefined)}) : ''; };
 const paCount = (n, one, many) => `${Number(n)} ${Number(n) === 1 ? one : many}`;
 const paSize = n => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 const paOpts = (items, sel) => items.map(x => `<option value="${esc(x.value ?? x)}"${String(x.value ?? x) === String(sel ?? '') ? ' selected' : ''}>${esc(x.label ?? x)}</option>`).join('');

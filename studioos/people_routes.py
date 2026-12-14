@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .access import assigned_to   # the one "whose task is it" rule
 from . import people_core as core
 from . import people_leave as leave
 from . import people_rules as rules
@@ -72,8 +73,8 @@ def _month_figures(db, person, job):
     today = studio_today()
     first = today.replace(day=1)
     last = (first + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
-    leave = leave_dates(db, person.id)
-    month_leave = {d for d in leave if first.isoformat() <= d <= last.isoformat()}
+    on_leave = leave_dates(db, person.id)
+    month_leave = {d for d in on_leave if first.isoformat() <= d <= last.isoformat()}
     days = rules.working_days(db, first, last, job['work_state'])
     from .time_rules import week_off
     off = week_off(db)
@@ -83,12 +84,11 @@ def _month_figures(db, person, job):
         TimeEntry.user_id == person.id, TimeEntry.work_date >= first.isoformat(), TimeEntry.work_date <= last.isoformat(),
         TimeEntry.status.in_(COUNTED_STATUSES))) or 0)
     open_tasks = int(db.scalar(select(func.count()).select_from(Task).where(
-        Task.assignee.in_({person.username, _name(person)}), Task.deleted_at.is_(None),
+        assigned_to(person), Task.deleted_at.is_(None),
         Task.status.notin_(CLOSED_TASK_STATUSES))) or 0)
-    year = str(today.year)
     return {'month': first.isoformat()[:7], 'open_tasks': open_tasks, 'logged_minutes': logged, 'capacity_minutes': capacity,
             'use_percent': round(logged * 100 / capacity) if capacity else None,
-            'leave_days_this_year': sum(1 for d in leave if d.startswith(year))}
+            'leave_days_this_year': leave.days_taken(db, person.id, today.year)}
 
 
 @router.get('/calendar')

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from sqlalchemy import or_, select
 
+from .access import assigned_to   # the one "whose task is it" rule
 from . import rhythm_core as core
 from . import rhythm_summaries as summaries
 from .access import visible_project_ids
@@ -25,10 +26,9 @@ def _status_map(db, ids):
 
 
 def person_todos(db, user, today):
-    names = {n for n in (user.display_name, user.username) if n}
     allowed = visible_project_ids(db, user)
     query = select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id).where(
-        Task.assignee.in_(names), Task.deleted_at.is_(None), Task.status.notin_(core.CLOSED),
+        assigned_to(user), Task.deleted_at.is_(None), Task.status.notin_(core.CLOSED),
         or_(Task.project_id.is_(None), Project.deleted_at.is_(None)))
     rows = [
         (t, p) for t, p in db.execute(query).all()

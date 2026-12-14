@@ -17,7 +17,7 @@ def _setup_company_and_vendor(admin):
     setup = write(admin, 'post', '/api/universal/proposals', {
         'kind': 'finance_setup', 'evidence': 'Fictional company setup',
         'data': {
-            'entity_name': 'Fictional Interiors Studio',
+            'state_code': '29', 'entity_name': 'Fictional Interiors Studio',
             'expense_code': '5000',
             'ap_code': '2000',
             'bank_code': '1000',

@@ -9,6 +9,7 @@ from collections import defaultdict
 
 from sqlalchemy import func, or_, select
 
+from .access import assigned_to   # the one "whose task is it" rule
 from . import rhythm_core as core
 from .access import visible_project_ids
 from .db import ApprovalTicket, ApprovalTicketItem, FlexibleRecord, GLJournal, GLLine, Project, SiteReport, Task
@@ -139,8 +140,7 @@ def _money_today(db, today):
 
 
 def _progress(db, user, today, healths):
-    names = _names(user)
-    mine = {t.project_id for t in db.scalars(select(Task).where(Task.assignee.in_(names), Task.deleted_at.is_(None))) if t.project_id is not None}
+    mine = {t.project_id for t in db.scalars(select(Task).where(assigned_to(user), Task.deleted_at.is_(None))) if t.project_id is not None}
     reports = {}
     for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))):
         if (r.report_date or (_local_date(r.created_at) or today).isoformat()) == today.isoformat():
@@ -155,10 +155,9 @@ def _progress(db, user, today, healths):
 
 def evening_sections(db, user, today, todos, healths):
     tomorrow = (today + dt.timedelta(days=1)).isoformat()
-    names = _names(user)
     allowed = visible_project_ids(db, user)
     tomorrow_tasks = db.execute(select(Task, Project.name).outerjoin(Project, Project.id == Task.project_id).where(
-        Task.assignee.in_(names), Task.deleted_at.is_(None), Task.due_date == tomorrow, Task.status.notin_(core.CLOSED),
+        assigned_to(user), Task.deleted_at.is_(None), Task.due_date == tomorrow, Task.status.notin_(core.CLOSED),
         or_(Task.project_id.is_(None), Project.deleted_at.is_(None)))).all()
     tomorrow_lines = [f"{t.title} ({p})" if p else t.title for t, p in tomorrow_tasks
                       if t.project_id is None or allowed is None or t.project_id in allowed]
