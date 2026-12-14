@@ -112,10 +112,10 @@ function wmDrawingsTab() {
       <div class="panel-body">
         <form id="wmDrawingForm" class="form-grid">
           <div class="field"><label for="wmDrwProj">Project</label><select class="form-input" id="wmDrwProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmDrwNo">Drawing no.</label><input class="form-input" id="wmDrwNo" name="drawing_no" placeholder="e.g. A-101" required></div>
-          <div class="field"><label for="wmDrwTitle">Title</label><input class="form-input" id="wmDrwTitle" name="title" placeholder="Ground Floor Plan" required></div>
+          <div class="field"><label for="wmDrwNo">Drawing no.</label><input class="form-input" id="wmDrwNo" name="drawing_no" placeholder="e.g. A-101" required maxlength="80"></div>
+          <div class="field"><label for="wmDrwTitle">Title</label><input class="form-input" id="wmDrwTitle" name="title" placeholder="Ground Floor Plan" required maxlength="240"></div>
           <div class="field"><label for="wmDrwDisc">Discipline</label><select class="form-input" id="wmDrwDisc" name="discipline">${discOpts}</select></div>
-          <div class="field"><label for="wmDrwRev">Revision</label><input class="form-input" id="wmDrwRev" name="revision" value="R0"></div>
+          <div class="field"><label for="wmDrwRev">Revision</label><input class="form-input" id="wmDrwRev" name="revision" value="R0" maxlength="30"></div>
           <div class="field">
             <label for="wmSendForRevision">
               <input type="checkbox" id="wmSendForRevision" name="send_for_revision" ${state.wm.sendForRevision ? 'checked' : ''}>
@@ -133,7 +133,7 @@ function wmDrawingsTab() {
             <select class="form-input" id="wmRevisionDoc" name="document_id">${wmDocOpts((state.wm.options.projects || [])[0]?.id)}</select>
             <input class="form-input" id="wmRevisionLink" name="file_link" type="url" maxlength="500" placeholder="https://… link to the drawing file" aria-label="Link to the drawing file">
           </div>
-          <div class="field"><label for="wmDrwNotes">Notes</label><input class="form-input" id="wmDrwNotes" name="notes" placeholder="Optional revision notes"></div>
+          <div class="field"><label for="wmDrwNotes">Notes</label><input class="form-input" id="wmDrwNotes" name="notes" placeholder="Optional revision notes" maxlength="2000"></div>
           <div class="field"><button class="btn btn-primary" type="submit">Save drawing</button></div>
         </form>
       </div>
@@ -177,7 +177,7 @@ function wmMilestonesTab() {
       <div class="panel-body">
         <form id="wmMilestoneForm" class="form-grid">
           <div class="field"><label for="wmMsProj">Project</label><select class="form-input" id="wmMsProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmMsTitle">Milestone</label><input class="form-input" id="wmMsTitle" name="title" placeholder="Schematic Design Sign-off" required></div>
+          <div class="field"><label for="wmMsTitle">Milestone</label><input class="form-input" id="wmMsTitle" name="title" placeholder="Schematic Design Sign-off" required maxlength="200"></div>
           <div class="field"><label for="wmMsPhase">Phase</label><select class="form-input" id="wmMsPhase" name="phase">${phaseOpts}</select></div>
           <div class="field"><label for="wmMsStart">Start date</label><input class="form-input" id="wmMsStart" name="start_date" type="date"></div>
           <div class="field"><label for="wmMsTarget">Target date</label><input class="form-input" id="wmMsTarget" name="target_date" type="date"></div>
@@ -223,9 +223,9 @@ function wmRfiBoqTab() {
       <div class="panel-body">
         <form id="wmRfiForm" class="form-grid">
           <div class="field"><label for="wmRfiProj">Project</label><select class="form-input" id="wmRfiProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmRfiNo">Ref no.</label><input class="form-input" id="wmRfiNo" name="rfi_no" placeholder="RFI-001" required></div>
+          <div class="field"><label for="wmRfiNo">Ref no.</label><input class="form-input" id="wmRfiNo" name="rfi_no" placeholder="RFI-001" required maxlength="80"></div>
           <div class="field"><label for="wmRfiKind">Type</label><select class="form-input" id="wmRfiKind" name="kind"><option value="rfi">RFI</option><option value="submittal">Submittal</option></select></div>
-          <div class="field"><label for="wmRfiTitle">Subject</label><input class="form-input" id="wmRfiTitle" name="title" required></div>
+          <div class="field"><label for="wmRfiTitle">Subject</label><input class="form-input" id="wmRfiTitle" name="title" required maxlength="240"></div>
           <div class="field"><label for="wmRfiDue">Due date</label><input class="form-input" id="wmRfiDue" name="due_date" type="date"></div>
           <div class="field"><button class="btn btn-primary" type="submit">Save RFI</button></div>
         </form>
@@ -236,8 +236,8 @@ function wmRfiBoqTab() {
       <div class="panel-body">
         <form id="wmBoqForm" class="form-grid">
           <div class="field"><label for="wmBoqProj">Project</label><select class="form-input" id="wmBoqProj" name="project_id" required>${wmProjectOpts()}</select></div>
-          <div class="field"><label for="wmBoqCode">Code</label><input class="form-input" id="wmBoqCode" name="item_code" placeholder="FLR-01" required></div>
-          <div class="field"><label for="wmBoqDesc">Description</label><input class="form-input" id="wmBoqDesc" name="description" placeholder="Italian marble flooring" required></div>
+          <div class="field"><label for="wmBoqCode">Code</label><input class="form-input" id="wmBoqCode" name="item_code" placeholder="FLR-01" required maxlength="80"></div>
+          <div class="field"><label for="wmBoqDesc">Description</label><input class="form-input" id="wmBoqDesc" name="description" placeholder="Italian marble flooring" required maxlength="240"></div>
           <div class="field"><label for="wmBoqUnit">Unit</label><select class="form-input" id="wmBoqUnit" name="unit">${((state.wm.options.taxonomy || {}).boq_units || []).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></div>
           <div class="field"><label for="wmBoqPlan">Planned qty</label><input class="form-input" id="wmBoqPlan" name="planned_qty" type="number" step="0.1" min="0.1" required></div>
           <div class="field"><label for="wmBoqRate">Rate (₹)</label><input class="form-input" id="wmBoqRate" name="rate_rupees" type="number" step="1" min="0" value="0"></div>

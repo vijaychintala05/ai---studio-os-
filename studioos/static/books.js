@@ -865,28 +865,54 @@ function bkFilterPaymentsMade(root) {
 
 /* Changing a recorded expense: the fields of New expense (same labels), filled with what was posted. The old entry is
    reversed and a corrected one posted once approved, so only what changed is sent, with the reason. */
+// The Record expense form's own choices (accounts, suppliers, customers, paying accounts) for one company.
+function bkExpenseEditOpts(entityId) {
+  const r = state.bk.expenseOpts?.[Number(entityId)];
+  return r ? (r.recipes || []).find(x => x.key === 'expense') || null : null;
+}
+
 function bkExpenseEditHtml(x) {
   const o = state.bk.billOpts;
+  const r = bkExpenseEditOpts(x.entity_id);
   const head = `<section class="panel money-inline-panel section-gap" data-bk-exp-edit><div class="panel-head"><div><div class="panel-title">Change this expense</div>` +
     `<div class="muted">${esc(x.vendor || x.note || 'Expense')} on ${esc(bkDay(x.date))}. Once approved, the old entry is reversed and the corrected one posted.</div></div>` +
     '<button type="button" class="btn btn-secondary btn-sm" data-bk-exp-edit-cancel>Close</button></div><div class="panel-body">';
-  if (!o) return head + '<div class="loading">Loading the form…</div></div></section>';
+  if (!o || !r) return head + '<div class="loading">Loading the form…</div></div></section>';
   const opt = (value, label, chosen) => `<option value="${esc(value)}"${String(value) === String(chosen ?? '') ? ' selected' : ''}>${esc(label)}</option>`;
-  const vendors = (o.vendors || []).map(v => opt(v.id, v.name, x.vendor_id));
-  const noVendor = x.vendor_id ? '' : opt('', x.vendor ? `No supplier (${x.vendor})` : 'No supplier', '');
-  const accounts = (o.accounts || []).filter(a => Number(a.entity_id) === Number(x.entity_id));
-  const knownAccount = accounts.some(a => Number(a.id) === Number(x.expense_account_id));
+  const has = (list, id) => (list || []).some(a => Number(a.id) === Number(id));
+  // The same lists, labels and limits as Record expense; a choice no longer offered there stays shown as it is.
+  const groups = new Map();
+  for (const a of r.items || []) {
+    const g = a.account_type_label || 'Other';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(opt(a.id, (a.code ? a.code + ' · ' : '') + a.name, x.expense_account_id));
+  }
+  const accounts = (has(r.items, x.expense_account_id) ? '' : opt(x.expense_account_id, 'The account it was posted to', x.expense_account_id)) +
+    [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${list.join('')}</optgroup>`).join('');
+  const vendorNow = x.vendor_id ? x.vendor_id : 'none';
+  const vendors = '<option value="">Select a supplier</option>' + (has(r.parties, x.vendor_id) || !x.vendor_id ? '' : opt(x.vendor_id, x.vendor || 'Its supplier', vendorNow)) +
+    (r.parties || []).map(v => opt(v.id, v.name, vendorNow)).join('') + opt('none', 'No supplier', vendorNow);
+  const staffClaim = Boolean(x.staff_claim);
+  const paid = staffClaim ? opt('', 'Paid by a staff member (a claim)', '') :
+    '<option value="">Select an account</option>' + (has(r.paid_through, x.paid_through_id) ? '' : opt(x.paid_through_id, x.paid_through || 'Its paying account', x.paid_through_id)) +
+    (r.paid_through || []).map(a => opt(a.id, a.name, x.paid_through_id)).join('');
+  const customers = '<option value="">Select a customer</option>' + (has(r.customers, x.customer_id) || !x.customer_id ? '' : opt(x.customer_id, 'Its customer', x.customer_id)) +
+    (r.customers || []).map(c => opt(c.id, c.name, x.customer_id)).join('');
   const projects = (o.projects || []).filter(pr => Number(pr.company_id) === Number(x.entity_id));
   const knownProject = !x.project_id || projects.some(pr => Number(pr.id) === Number(x.project_id));
   const field = (label, control) => `<label class="g-field"><span>${label}</span>${control}</label>`;
   return head + `<form id="bkExpenseEditForm" data-id="${Number(x.id)}"><div class="g-form">` +
     field('Date *', `<input type="date" name="date" class="form-input" required value="${esc(x.date)}">`) +
-    field('Supplier *', `<select name="vendor_id" class="form-input">${noVendor}${vendors.join('')}</select>`) +
-    field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${knownAccount ? '' : opt(x.expense_account_id, 'The account it was posted to', x.expense_account_id)}${accounts.map(a => opt(a.id, `${a.code} ${a.name}`, x.expense_account_id)).join('')}</select>`) +
+    field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${accounts}</select>`) +
     field('Amount *', `<input name="amount" class="form-input" required inputmode="decimal" value="${(Number(x.amount_paise) / 100).toFixed(2)}">`) +
-    field('Project', `<select name="project_id" class="form-input"><option value="">No project</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
+    field('Paid Through *', `<select name="paid_through_id" class="form-input"${staffClaim ? ' disabled' : ' required'}>${paid}</select>`) +
+    field('Supplier *', `<select name="vendor_id" class="form-input" required>${vendors}</select>`) +
+    field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
     field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
-    field('Notes', `<input name="note" class="form-input" maxlength="1000" value="${esc(x.note || '')}">`) +
+    field('Customer Name', `<select name="customer_id" class="form-input">${customers}</select>`) +
+    `<label class="g-field"><span>Billable</span><select name="billable" class="form-input">${opt('false', 'No', String(Boolean(x.billable_flag)))}${opt('true', 'Yes, bill it to the customer', String(Boolean(x.billable_flag)))}</select></label>` +
+    field('Project', `<select name="project_id" class="form-input"><option value="">Office / common costs</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
+    field('Notes', `<textarea name="note" class="form-input" rows="3" maxlength="400">${esc(x.note || '')}</textarea>`) +
     field('Why *', '<input name="reason" class="form-input" required maxlength="400">') +
     '</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send change for approval</button>' +
     '<button type="button" class="btn btn-secondary" data-bk-exp-edit-cancel>Cancel</button></div></form></div></section>';
@@ -899,10 +925,24 @@ function bkExpenseEditChanges(x, v) {
   const reason = String(v.reason || '').trim();
   if (!reason) throw new Error('Say why the expense is changing.');
   const data = {expense_id: Number(x.id), before_amount_paise: Number(x.amount_paise), amount_paise: amount, reason};
-  const id = raw => (raw === '' || raw === undefined ? null : Number(raw));
+  const id = raw => (raw === '' || raw === undefined || raw === 'none' ? null : Number(raw));
   if (v.date && v.date !== x.date) data.date = v.date;
-  if (id(v.vendor_id) !== (x.vendor_id ?? null)) data.vendor_id = id(v.vendor_id);
+  if (v.vendor_id === '') throw new Error('Choose a supplier, or No supplier.');
+  const vendor = id(v.vendor_id);
+  if (vendor !== (x.vendor_id ?? null)) data.vendor_id = vendor;
+  const payee = String(v.no_vendor_name || '').trim();
+  if (vendor === null) {
+    if (payee.length < 2) throw new Error('Say who was paid when you choose No supplier.');
+    if (payee !== String(x.no_vendor_name || '')) data.no_vendor_name = payee;
+  } else if (payee && payee !== String(x.no_vendor_name || '')) {
+    throw new Error('Who was paid is only for No supplier. Clear it, or choose No supplier.');
+  }
+  if (v.paid_through_id !== undefined && !x.staff_claim && id(v.paid_through_id) !== (x.paid_through_id ?? null)) data.paid_through_id = id(v.paid_through_id);
   if (id(v.expense_account_id) !== (x.expense_account_id ?? null)) data.expense_account_id = id(v.expense_account_id);
+  if (id(v.customer_id) !== (x.customer_id ?? null)) data.customer_id = id(v.customer_id);
+  const billable = v.billable === 'true';
+  if (billable && id(v.customer_id) === null) throw new Error('Choose a customer to make this expense billable.');
+  if (billable !== Boolean(x.billable_flag)) data.billable = billable;
   if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
   const ref = String(v.reference_number || '').trim();
   if (ref !== String(x.reference_number || '')) data.reference_number = ref;
@@ -1538,6 +1578,12 @@ document.addEventListener('click', e => {
         state.bk.expenseEditId = id;
         if (!state.bk.billOpts) {
           api('/api/books/bill-options').then(r => { state.bk.billOpts = r; bkRedrawExpenses(); }).catch(err => notify(err.message, true));
+        }
+        const row = (state.bk.expenses?.expenses || []).find(r => r.id === id);
+        if (row && !bkExpenseEditOpts(row.entity_id)) {
+          api('/api/finance-ledger/entry-form/' + Number(row.entity_id))
+            .then(r => { state.bk.expenseOpts = {...(state.bk.expenseOpts || {}), [Number(row.entity_id)]: r}; bkRedrawExpenses(); })
+            .catch(err => notify(err.message, true));
         }
         bkRedrawExpenses();
         document.querySelector('[data-bk-exp-edit]')?.scrollIntoView?.({block: 'start'});
