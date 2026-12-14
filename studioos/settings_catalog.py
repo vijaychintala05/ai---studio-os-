@@ -284,7 +284,8 @@ def parse(spec: Setting, raw) -> object:
 
 def _show(spec: Setting, value) -> str:
     if spec.kind == 'money' and isinstance(value, int):
-        return f'₹{value / 100:,.2f}'
+        from .money_format import inr
+        return inr(value, always_decimals=True)
     return str(value)
 
 

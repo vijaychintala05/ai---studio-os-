@@ -71,8 +71,9 @@ def _provider(db):
 @router.get('')
 def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
     provider = _provider(db)
-    start = datetime.now(timezone.utc).date() - timedelta(days=6)
-    recent = ChatFeedback.created_at >= datetime.combine(start, datetime.min.time(), timezone.utc)
+    from .time_rules import studio_today, studio_zone   # the last seven studio days, as the AI usage day counts
+    start = studio_today() - timedelta(days=6)
+    recent = ChatFeedback.created_at >= datetime.combine(start, datetime.min.time(), studio_zone()).astimezone(timezone.utc)
     counts = dict(db.execute(
         select(ChatFeedback.rating, func.count()).where(recent).group_by(ChatFeedback.rating)
     ).all())

@@ -24,6 +24,8 @@ const head = () => '';
 const empty = () => '';
 const pill = text => text;
 const inr = value => `Rs ${value}`;
+const gstRateOptions = () => '';   // app.js helpers that draw the server's GST and TDS lists
+const tdsSectionOptions = () => '';
 """ + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
 state.bk.billOpts = {companies: [{id: 1, name: 'Fictional Company'}], vendors: [], documents: [], accounts: [], projects: [], today: '2026-11-01'};
 const bill = bkBillFormHtml();

@@ -242,7 +242,7 @@ function bkVendorFormHtml() {
     `<label class="g-field"><span>Email</span><input name="email" type="email" class="form-input" maxlength="120" placeholder="accounts@vendor.example"></label>` +
     `<label class="g-field"><span>Trade / category</span><input name="trade" class="form-input" maxlength="120" placeholder="Tiles, Carpentry, Electrical"></label>` +
     `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="30"></label>` +
-    `<label class="g-field"><span>Default TDS section</span><select name="default_tds_section" class="form-input"><option value="">None</option><option value="194C">194C (Contractor)</option><option value="194J">194J (Professional)</option><option value="194J_TECH">194J Technical (2%)</option><option value="194I">194I (Rent)</option><option value="194H">194H (Commission)</option></select></label>` +
+    `<label class="g-field"><span>Default TDS section</span><select name="default_tds_section" class="form-input">${tdsSectionOptions('', false)}</select></label>` +
     `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
     `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
     `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
@@ -271,7 +271,7 @@ function bkBillLineRow(opts, entityId, projectLinked = false) {
     `<label class="g-field"><span>Quantity (optional)</span><input name="line_qty" class="form-input" inputmode="decimal" placeholder="e.g. 10 or 2.5"></label>` +
     `<label class="g-field"><span>Rate per unit (₹)</span><input name="line_rate" class="form-input" inputmode="decimal" placeholder="0.00"></label>` +
     `<label class="g-field"><span>Taxable (₹)</span><input name="line_amount" class="form-input" inputmode="decimal" required placeholder="0.00"></label>` +
-    `<label class="g-field"><span>GST %</span><select name="line_gst" class="form-input"><option value="0">0%</option><option value="500">5%</option><option value="1200">12%</option><option value="1800">18%</option><option value="2800">28%</option></select></label>` +
+    `<label class="g-field"><span>GST %</span><select name="line_gst" class="form-input">${gstRateOptions(0)}</select></label>` +
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="rm-line">Remove</button></div></div>`;
 }
 
@@ -359,7 +359,7 @@ function bkBillFormHtml() {
     `<label class="g-field"><span>Due date *</span><input type="date" name="due_date" class="form-input" required value="${esc(due)}"></label>` +
     `<label class="g-field"><span>Supply type</span><select name="supply_type" class="form-input"><option value="intra">Intra-state (CGST + SGST)</option><option value="inter">Inter-state (IGST)</option></select></label>` +
     `<label class="g-field"><span>Reverse charge (optional)</span><select name="rcm_kind" class="form-input"><option value="">Not under reverse charge</option><option value="gta_unregistered">Goods transport agency (5%)</option><option value="legal_advocate">Legal services from an advocate (18%)</option><option value="import_of_services">Import of services (18%)</option><option value="commercial_rent_unreg">Commercial rent from an unregistered landlord (18%)</option></select><small class="muted" id="bkGstNote"></small></label>` +
-    `<label class="g-field"><span>TDS section (optional)</span><select name="tds_section" class="form-input"><option value="">None</option><option value="194C">194C (Contractor 2%)</option><option value="194J">194J (Professional 10%)</option><option value="194J_TECH">194J Technical (2%)</option><option value="194I">194I (Rent 10%)</option><option value="194H">194H (Commission 5%)</option></select></label>` +
+    `<label class="g-field"><span>TDS section (optional)</span><select name="tds_section" class="form-input">${tdsSectionOptions('', true)}</select></label>` +
     `<label class="g-field"><span>TDS deducted (₹)</span><input name="tds_amount" class="form-input" inputmode="decimal" value="0.00"></label>` +
     `<label class="g-field"><span>Attachment (optional)</span><select name="attachment_id" class="form-input">${docOpts}</select></label>` +
     `<label class="g-field"><span>Note (optional)</span><input name="note" class="form-input" maxlength="500" placeholder="Reference or delivery note"></label>` +
@@ -408,21 +408,33 @@ function bkSyncBillCompany(form, options) {
   }
 }
 
-const BK_TDS_RATES_BPS = {'194C': 200, '194J': 1000, '194J_TECH': 200, '194I': 1000, '194H': 500};
-
-function bkAutoCalcTds(form) {
+/* TDS on a supplier bill is worked out by the server (tax_engine.compute_tds, the same rules as the tax calculator):
+   1% for an individual or HUF and 2% for others under 194C, the yearly thresholds, and 20% when the supplier has no PAN.
+   The amount stays editable; the server still checks it is not more than the bill value before GST. */
+async function bkAutoCalcTds(form) {
   if (!form || !form.tds_section || !form.tds_amount) return;
   const sec = form.tds_section.value;
-  if (!sec) { form.tds_amount.value = '0.00'; bkUpdateBillTotal(form); return; }
-  const bps = BK_TDS_RATES_BPS[sec] || 0;
+  if (!sec) { form.tds_amount.value = '0.00'; form.tds_amount.title = ''; bkUpdateBillTotal(form); return; }
   let taxable = 0;
   for (const row of form.querySelectorAll('.bk-bill-line')) {
     taxable += bkParsePaise(row.querySelector('[name="line_amount"]')?.value);
   }
-  const tds = Math.floor((taxable * bps + 5000) / 10000);
-  form.tds_amount.value = (tds / 100).toFixed(2);
-  bkUpdateBillTotal(form);
+  const entity = Number(form.entity_id?.value || 0), supplier = Number(form.supplier_id?.value || 0);
+  if (!entity || !supplier || !(taxable > 0)) return;   // nothing to work out yet; the amount is left as typed
+  const ask = ++bkAutoCalcTds.seq;
+  try {
+    const q = new URLSearchParams({entity_id: entity, supplier_id: supplier, section: sec, taxable_paise: taxable,
+                                   bill_date: form.bill_date?.value || ''});
+    const r = await api('/api/books/tds-suggest?' + q.toString());
+    if (ask !== bkAutoCalcTds.seq) return;              // a newer change already asked
+    form.tds_amount.value = (Number(r.tds_paise || 0) / 100).toFixed(2);
+    form.tds_amount.title = r.reason || '';
+    bkUpdateBillTotal(form);
+  } catch (err) {
+    notify(err.message || 'Could not work out the TDS. Type the amount.', true);
+  }
 }
+bkAutoCalcTds.seq = 0;
 function bkCleanAmount(raw) {               // "₹1,250.50", "Rs. 500" and "1250" all read as rupees
   return String(raw ?? '').trim().replace(/^(?:₹|rs\.?|inr)\s*/i, '').replace(/,/g, '').trim();
 }

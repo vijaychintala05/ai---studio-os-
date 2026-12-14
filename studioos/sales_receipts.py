@@ -8,6 +8,7 @@ from datetime import date
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from .money_format import inr
 from .number_input import whole_number
 from .project_links import project_client, project_for_company
 from .chart_rules import account_is_postable
@@ -460,7 +461,7 @@ def client_account_activity(db: Session, client_id: int, entity_id: int | None =
     for r in db.scalars(select(SalesReceipt).where(SalesReceipt.invoice_id.in_(ids), SalesReceipt.journal_id.is_not(None),
                                                    ~_reversed_subq(SalesReceipt.journal_id))):
         tds = int(r.tds_paise or 0)
-        detail = f'For invoice {invoices[r.invoice_id].invoice_number}' + (f', including TDS {tds / 100:,.2f}' if tds else '')
+        detail = f'For invoice {invoices[r.invoice_id].invoice_number}' + (f', including TDS {inr(tds, always_decimals=True)}' if tds else '')
         events.append((r.receipt_date, 1, r.id, {'kind': 'payment', 'date': r.receipt_date, 'reference': r.reference,
                        'detail': detail, 'charge_paise': 0, 'credit_paise': int(r.amount_paise) + tds}))
     for a in db.scalars(select(SalesAdvanceAllocation).where(

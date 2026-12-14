@@ -136,7 +136,10 @@ def daily_cap():
     return lower if lower is not None and 0 < lower < cap else cap
 
 
-def _day():return datetime.now(timezone.utc).date().isoformat()
+def _day():
+    """The day the AI daily cap counts in: the studio's day (Studio time zone), the same day the screens show."""
+    from .chart_of_accounts import local_today
+    return local_today().isoformat()
 
 
 def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=False):

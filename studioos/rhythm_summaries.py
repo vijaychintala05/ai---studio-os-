@@ -24,7 +24,8 @@ PURCHASE_AND_PAYMENT_LABELS = {
 
 
 def _rupees(paise):
-    return 'Rs ' + format(round(int(paise or 0) / 100, 2), ',.2f').rstrip('0').rstrip('.')
+    from .money_format import inr   # Indian grouping (Rs 1,25,000), as the screens show
+    return 'Rs ' + inr(int(paise or 0)).replace('₹', '')
 
 
 def _names(user):

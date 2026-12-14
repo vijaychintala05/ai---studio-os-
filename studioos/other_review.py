@@ -31,7 +31,8 @@ SUGGEST_AT = 3          # words used this many times in a month are offered as a
 
 def _month(value):
     if value is None:
-        return datetime.now().strftime('%Y-%m')
+        from .chart_of_accounts import local_today   # the studio's month, not the server clock's
+        return local_today().strftime('%Y-%m')
     if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', str(value)):
         raise ValueError('Month must look like 2026-12.')
     return str(value)

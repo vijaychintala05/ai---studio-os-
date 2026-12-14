@@ -26,6 +26,7 @@ from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, Clo
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
                  GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
+from .money_format import inr
 from .operating_totals import company_expense_totals, portfolio_totals
 from .project_budget import effective_budget_paise
 from .project_links import CLIENT_KINDS
@@ -180,12 +181,21 @@ def bill_rows(db, today, entity_id=None, supplier_id=None, allowed_projects=None
             or_(FinanceDirectBillLine.project_id.is_(None), FinanceDirectBillLine.project_id.not_in(allowed_projects)),
         ).exists()
         dstmt = dstmt.where(~hidden_line)
-    for b, posted_at, paid_paise, settled_paise, reversed_bill in db.execute(dstmt):
+    drows = db.execute(dstmt).all()
+    # A direct bill whose lines are all for one project carries that project, as a bill against a purchase order
+    # does, so the due lists, notices and chat can name it. A bill split across projects (or with office lines) has none.
+    line_projects = defaultdict(set)
+    for bill_id, pid in db.execute(select(FinanceDirectBillLine.bill_id, FinanceDirectBillLine.project_id).where(
+            FinanceDirectBillLine.bill_id.in_([r[0].id for r in drows] or [-1]))):
+        line_projects[bill_id].add(pid)
+    for b, posted_at, paid_paise, settled_paise, reversed_bill in drows:
+        projects = line_projects.get(b.id, set())
+        one_project = next(iter(projects)) if len(projects) == 1 else None
         owed = 0 if reversed_bill else max(0, b.amount_paise - int(paid_paise) - int(settled_paise))
         age = _bill_age(today, b.bill_date, posted_at)
         late = days_overdue(today, due_day(b.due_date, b.bill_date or posted_at))
         out.append({'id': b.id, 'direct_bill': True, 'entity_id': b.entity_id, 'supplier_id': b.supplier_id,
-                    'po_id': None, 'invoice_number': b.invoice_number,
+                    'po_id': None, 'invoice_number': b.invoice_number, 'project_id': one_project,
                     'journal_id': b.journal_id, 'reversed': bool(reversed_bill),
                     **{field: getattr(b, field) for field in BILL_DATE_FIELDS},
                     'amount_paise': b.amount_paise, 'paid_paise': int(paid_paise), 'owed_paise': owed, 'age_days': age,
@@ -553,7 +563,7 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
 def list_items(user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
     """The firm's item and material list: one name and one unit per item, so every bill names it the same way."""
     from .item_list import UNITS, items as item_list
-    return {'items': item_list(db), 'units': list(UNITS), 'units': list(UNITS)}
+    return {'items': item_list(db), 'units': list(UNITS)}
 
 
 @router.get('/items/{item_id}/costs')
@@ -1558,6 +1568,45 @@ class TaxSettingIn(BaseModel):
     request_key: str | None = Field(default=None, max_length=120)
 
 
+@router.get('/tds-suggest')
+def tds_suggest(entity_id: int, supplier_id: int, section: str, taxable_paise: int = Query(ge=0), bill_date: str = '',
+                user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """The TDS the bill form fills in, worked out by the same rules as the tax calculator (tax_engine.compute_tds):
+    the payee type from the supplier's PAN, 20% when there is no PAN, and the threshold counted over the financial
+    year's earlier bills from this supplier under this section. Before this the form used a flat rate of its own."""
+    from .db import FinanceDirectBill, FinanceDirectBillLine, FinanceReversal, FinanceTaxSetting, GLJournal, Party
+    from .tax_engine import TDS_SECTION_CODES, compute_tds, payee_type_from_pan
+    from .chart_of_accounts import local_today
+    sec = str(section or '').strip().upper()
+    if sec not in TDS_SECTION_CODES:
+        raise HTTPException(422, f'Choose a TDS section the app knows: {", ".join(TDS_SECTION_CODES)}.')
+    supplier = db.get(Party, supplier_id)
+    if supplier is None or db.get(AccountingEntity, entity_id) is None:
+        raise HTTPException(404, 'Supplier or company not found.')
+    try:
+        day = date.fromisoformat(bill_date) if bill_date else local_today()
+    except ValueError:
+        raise HTTPException(422, 'Bill date must be a real day written as YYYY-MM-DD.') from None
+    fy_start = date(day.year if day.month >= 4 else day.year - 1, 4, 1)
+    setting = db.scalar(select(FinanceTaxSetting).where(FinanceTaxSetting.entity_id == entity_id)
+                        .order_by(FinanceTaxSetting.id.desc()).limit(1))
+    gone = select(FinanceReversal.original_journal_id)
+    earlier = db.scalar(select(func.sum(FinanceDirectBillLine.amount_paise))
+                        .join(FinanceDirectBill, FinanceDirectBill.id == FinanceDirectBillLine.bill_id)
+                        .join(GLJournal, GLJournal.id == FinanceDirectBill.journal_id)
+                        .where(FinanceDirectBill.entity_id == entity_id, FinanceDirectBill.supplier_id == supplier_id,
+                               FinanceDirectBill.tds_section == sec, GLJournal.status == 'posted',
+                               GLJournal.id.not_in(gone), FinanceDirectBill.bill_date >= fy_start.isoformat(),
+                               FinanceDirectBill.bill_date < day.isoformat())) or 0
+    gstin = (supplier.gstin or '').strip().upper()
+    pan = (supplier.pan or '').strip().upper() or (gstin[2:12] if len(gstin) == 15 else '')   # a GSTIN holds the PAN
+    result = compute_tds(sec, taxable_paise, tds_deductor_active=bool(setting.tds_deductor_active) if setting else True,
+                         payee_entity_type=payee_type_from_pan(pan), vendor_has_pan=bool(pan),
+                         fy_cumulative_paise=int(earlier))
+    result.update(fy_earlier_paise=int(earlier), deductor_setting_saved=setting is not None)
+    return result
+
+
 @router.post('/tax/preview')
 def tax_preview(v: TaxPreviewIn, user: User = Depends(permit(*FINANCE_WRITE))):
     """M3-4: Pure deterministic Indian GST + TDS calculation preview (no writes)."""
@@ -2131,7 +2180,7 @@ def recurring_sources(entity_id: int, entry_kind: str, user: User = Depends(perm
         if _source_hidden(db, r.journal_id, allowed):
             continue
         number = getattr(r, number_key) or f'#{r.id}'
-        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · Rs {getattr(r, amount_key) / 100:,.2f}'})
+        out.append({'id': r.id, 'label': f'{word} {number} · {getattr(r, date_key)} · {inr(getattr(r, amount_key), always_decimals=True)}'})
     return {'sources': out[:50]}
 
 

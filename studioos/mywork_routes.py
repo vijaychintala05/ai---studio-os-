@@ -70,10 +70,9 @@ def reset_brief_cache() -> None:
 def local_clock() -> tuple[dt.date, int]:
     """The firm's local date and hour (STUDIOOS_TIMEZONE, default Asia/Kolkata)."""
     try:
-        from zoneinfo import ZoneInfo
+        from .time_rules import studio_zone
 
-        tz = ZoneInfo(os.getenv('STUDIOOS_TIMEZONE', 'Asia/Kolkata'))
-        now_local = utc_now().astimezone(tz)
+        now_local = utc_now().astimezone(studio_zone())
         return now_local.date(), now_local.hour
     except Exception:
         if os.getenv('STUDIOOS_SIMULATION_CLOCK'):
