@@ -17,6 +17,8 @@
 /api/books/bank-feed/{bank_id}
 /api/books/banks/{bank_id}/brs
 /api/books/bill-options
+/api/books/items
+/api/books/items/{item_id}/costs
 /api/books/bills-due
 /api/books/bills-list
 /api/books/payments-made

@@ -23,6 +23,7 @@ from .books_extras import BOOKS_EXTRA_FIELDS, BOOKS_EXTRA_TYPES
 from .expense_entry import CORRECTION_FIELDS, EXPENSE_FIELDS, display_values as expense_display
 from .expense_categories import CATEGORY_FIELDS, CATEGORY_TYPE, RETIRE_FIELDS as CATEGORY_RETIRE_FIELDS, RETIRE_TYPE as CATEGORY_RETIRE_TYPE
 from .document_categories import DOC_CATEGORY_FIELDS, DOC_CATEGORY_TYPE
+from .item_list import ITEM_TYPE as FIN_ITEM_TYPE, RENAME_FIELDS as FIN_ITEM_FIELDS, RETIRE_TYPE as FIN_ITEM_RETIRE_TYPE, RETIRE_FIELDS as FIN_ITEM_RETIRE_FIELDS
 from .staff_reimbursements import PAYMENT_FIELDS
 from .finance_helpers import BOOKS_BILL_PAYMENT_KINDS, BOOKS_ENTRY_MESSAGE
 from .petty_cash import REVERSE_FIELDS, REVERSE_TOPUP, TOPUP, TOPUP_FIELDS
@@ -57,7 +58,7 @@ UNIVERSAL_TYPES={'metadata_summary','metadata_import','intake_file_accept','meta
 FINANCE_TYPES={'finance_setup','finance_po','finance_bill','finance_payment','finance_reverse_payment','finance_reverse_bill','finance_reverse_advance_allocation','finance_reverse_advance','finance_close_period','finance_enable_advances','finance_advance','finance_allocate_advance','finance_enable_inventory','finance_goods_receipt','finance_inventory_bill','finance_material_issue','finance_bank_statement_line','finance_reconcile_bank',
              *CHART_TYPES,
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
-             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
+             'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE,FIN_ITEM_TYPE,FIN_ITEM_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
 ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
@@ -117,6 +118,8 @@ ALLOWED_FIELDS={
  'finance_enable_cash':{'entity_id'},
  CATEGORY_TYPE:CATEGORY_FIELDS,
  CATEGORY_RETIRE_TYPE:CATEGORY_RETIRE_FIELDS,
+ FIN_ITEM_TYPE:FIN_ITEM_FIELDS,
+ FIN_ITEM_RETIRE_TYPE:FIN_ITEM_RETIRE_FIELDS,
  DOC_CATEGORY_TYPE:DOC_CATEGORY_FIELDS,
  TOPUP:TOPUP_FIELDS,
  REVERSE_TOPUP:REVERSE_FIELDS,

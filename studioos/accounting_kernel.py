@@ -734,6 +734,9 @@ def validate_finance_item(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import validate
         return validate(db, typ, d, actor)
+    if typ in ('finance_item', 'finance_item_retire'):
+        from .item_list import validate as il_validate
+        return il_validate(db, typ, d)
     if typ == 'finance_expense_category':
         from .expense_categories import validate
 
@@ -1152,6 +1155,9 @@ def preview(db:Session,typ:str,d:dict,actor=None):
     if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import preview as direct_bill_preview
         return direct_bill_preview(db, typ, d, actor)
+    if typ in ('finance_item', 'finance_item_retire'):
+        from .item_list import preview as il_preview
+        return il_preview(db, typ, d)
     if typ == 'finance_expense_category':
         from .expense_categories import preview as category_preview
 
@@ -1307,6 +1313,9 @@ def apply_item(db:Session,item,actor):
     if typ in ('finance_direct_bill', 'finance_reverse_direct_bill', 'finance_direct_bill_payment', 'finance_reverse_direct_bill_payment', 'finance_allocate_direct_bill', 'finance_reverse_direct_bill_allocation'):
         from .direct_bills import apply
         return apply(db, item, actor)
+    if typ in ('finance_item', 'finance_item_retire'):
+        from .item_list import apply as il_apply
+        return il_apply(db, item, actor)
     if typ == 'finance_expense_category':
         from .expense_categories import apply
 

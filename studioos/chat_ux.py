@@ -16,6 +16,8 @@ ITEM_TITLES = {
     'finance_po': 'Purchase order', 'finance_payment': 'Bill payment',
     'finance_expense_category': 'Set the default account for an expense category',
     'finance_expense_category_retire': 'Retire an expense category',
+    'finance_item': 'Add or change an item on the item and material list',
+    'finance_item_retire': 'Retire an item from the item and material list',
     'document_categorize': 'Categorize a file',
     'finance_petty_cash_topup': 'Top up petty cash',
     'finance_reverse_petty_cash_topup': 'Reverse a petty cash top-up',

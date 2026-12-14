@@ -169,7 +169,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/books/(tax/settings|bank-rules|opening-balances/csv|accounts/(move-entries|merge|bulk|bulk/preview|import/preview|import/draft)|chart-settings|default-accounts)$', LINK, 'books'),
     (r'^GET /api/books/accounts/export\.csv$', NEVER, 'A spreadsheet file for download from the chart screen.'),
     # ---- never: screen-only form options & previews (Packages 3) ---------------------------------------------------
-    (r'^GET /api/(books/(bill-options|journal-options|attachments)|site-expenses/options)$', NEVER, 'Form option list or attachment list used by the screen.'),
+    (r'^GET /api/(books/(bill-options|journal-options|attachments|items)|site-expenses/options)$', NEVER, 'Form option list or attachment list used by the screen.'),
+    (r'^GET /api/books/items/\{item_id\}/costs$', LINK, 'books'),
     (r'^POST /api/books/tax/preview$', NEVER, 'Live tax preview used by the form on the screen.'),
     (r'^(GET|PUT|POST) /api/finance-ledger/(entry-form|legacy-expenses|chart-ideas|standards|purchase-path)/.*$', NEVER, 'Screen-only setup or form helper.'),
     (r'^(GET /api/tasks/form-options|GET /api/tasks/\{task_id\}|PATCH /api/tasks/\{task_id\}|POST /api/tasks/\{task_id\}/(submit-review|review-decision))$', NEVER, 'Task creation panel and detail drawer endpoints.'),

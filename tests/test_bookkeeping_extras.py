@@ -144,7 +144,7 @@ def test_copy_as_new_gives_a_button_and_the_form_starting_point(admin, books):
     tpl = admin.get(f"/api/books/bills/{books['bill']}/copy-template").json()
     assert tpl['copied_from'] == 'FICT-CHAT-B1' and tpl['entity_id'] == books['entity'] and tpl['lines']
     assert set(tpl['lines'][0]) == {'account_id', 'project_id', 'description', 'amount_paise', 'tax_rate_bps',
-                                    'quantity', 'unit_rate_paise'} and 'po_id' not in tpl
+                                    'quantity', 'unit_rate_paise', 'item_id'} and 'po_id' not in tpl
     bill = say(admin, 'copy bill FICT-CHAT-B1 as new')
     assert links_of(bill) == [{'label': 'Copy bill FICT-CHAT-B1 as new', 'kind': 'copy', 'what': 'bill', 'id': books['bill']}]
     inv = say(admin, 'duplicate invoice INV-CHAT-1')

@@ -1007,6 +1007,23 @@ class FinanceDirectBillLine(Base):
     tax_paise: Mapped[int] = mapped_column(BigInteger, default=0)
     quantity: Mapped[int | None] = mapped_column(Integer, nullable=True)
     unit_rate_paise: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # v101: the item from the firm's item and material list, and the quantity in thousandths (2.5 sqft is 2500), as on
+    # quotes and invoices. `quantity` keeps the rounded whole number for older readers.
+    item_id: Mapped[int | None] = mapped_column(ForeignKey('finance_items.id'), nullable=True, index=True)
+    quantity_milli: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('quantity_milli > 0', name='ck_bill_line_qty_milli'), nullable=True)
+
+
+class FinanceItem(Base):
+    """v101: one version of an item or material on the firm's list (18mm ply, hinges, cement), with its unit. Append-only:
+    a rename, a unit change or retiring it is a new row with the same item_key; the newest row for a key is the item."""
+    __tablename__ = 'finance_items'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    item_key: Mapped[str] = mapped_column(String(120), index=True)
+    unit: Mapped[str] = mapped_column(String(20))
+    retired: Mapped[bool] = mapped_column(Boolean, default=False)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class FinanceDirectBillAllocation(Base):
@@ -2383,7 +2400,7 @@ _TRACKED = frozenset({
     'cost_rates', 'costs', 'data_dictionary_entries', 'documents', 'finance_advance_allocations',
     'finance_advance_policies', 'finance_bank_reconciliations', 'finance_bank_statement_lines', 'finance_expenses',
     'finance_goods_receipts', 'finance_inventory_policies', 'finance_material_issues', 'finance_po_lines',
-    'finance_expense_categories', 'finance_direct_bill_allocations',
+    'finance_expense_categories', 'finance_items', 'finance_direct_bill_allocations',
     'finance_petty_cash_accounts', 'finance_project_companies', 'finance_purchase_orders', 'finance_reversals', 'finance_standard_installs', 'finance_supplier_advances',
     'finance_staff_accounts', 'finance_staff_reimbursements', 'finance_supplier_cash_advances', 'finance_cash_advance_allocations',
     'finance_supplier_bills', 'finance_supplier_payments', 'finance_supplier_cash_payments', 'finance_text_entries', 'financial_adjustments',
@@ -2423,7 +2440,7 @@ _TRACKED = frozenset({
     'finance_account_budgets',
     'finance_bank_rule_stops', 'finance_recurring_entry_stops', 'sales_client_refunds', 'finance_supplier_refunds',
     'sales_credit_note_allocations', 'finance_allocation_undos',
-    'sales_invoice_write_offs', 'finance_account_budget_clears',
+    'sales_invoice_write_offs', 'finance_account_budget_clears', 'finance_items',
     'finance_chart_settings', 'finance_default_accounts', 'finance_entry_moves', 'finance_bank_matches', 'finance_bank_match_parts', 'finance_bank_unmatches', 'finance_bank_line_exclusions', 'finance_bank_line_restores',
     'finance_bank_period_recs', 'finance_bank_period_rec_undos', 'finance_deposits', 'finance_deposit_parts', 'finance_bank_access',
     'finance_reporting_tags', 'finance_journal_tags', 'finance_fixed_assets', 'finance_asset_depreciations',

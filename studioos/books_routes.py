@@ -472,8 +472,9 @@ class DirectBillLineIn(BaseModel):
     description: str = Field(default='', max_length=250)
     amount_paise: int
     tax_rate_bps: int = Field(default=0, ge=0, le=2800)
-    quantity: int | None = None
+    quantity: int | float | str | None = None      # v101: up to three decimals, like 2.5 sqft
     unit_rate_paise: int | None = None
+    item_id: int | None = None                    # v101: an item from the item and material list
 
 
 class DirectBillIn(BaseModel):
@@ -542,8 +543,27 @@ def bill_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Dep
         if rem > 0:
             pos.append({'id': po.id, 'entity_id': po.entity_id, 'supplier_id': po.supplier_id,
                         'po_number': po.po_number, 'amount_paise': po.amount_paise, 'remaining_paise': rem})
+    from .item_list import UNITS, items as item_list
     return {'companies': companies, 'vendors': vendors, 'accounts': accounts,
-            'projects': projects, 'documents': docs, 'purchase_orders': pos, 'today': _today().isoformat()}
+            'projects': projects, 'documents': docs, 'purchase_orders': pos, 'items': item_list(db), 'units': list(UNITS),
+            'today': _today().isoformat()}
+
+
+@router.get('/items')
+def list_items(user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
+    """The firm's item and material list: one name and one unit per item, so every bill names it the same way."""
+    from .item_list import UNITS, items as item_list
+    return {'items': item_list(db), 'units': list(UNITS), 'units': list(UNITS)}
+
+
+@router.get('/items/{item_id}/costs')
+def item_costs(item_id: int, user: User = Depends(permit(*MONEY_READ_ROLES)), db: Session = Depends(get_db)):
+    """What one item cost on each project the reader can see, from posted supplier bills: quantity, amount, average rate."""
+    from .item_list import costs_by_project
+    try:
+        return costs_by_project(db, item_id, visible_project_ids(db, user))
+    except ValueError as e:
+        raise HTTPException(404, str(e))
 
 
 def pending_bill_number(db: Session, entity_id: int, supplier_id: int, number: str) -> str | None:
@@ -2893,7 +2913,8 @@ def supplier_bill_copy_template(bill_id: int, user: User = Depends(permit(*FINAN
             'payment_terms_days': bill.payment_terms_days,
             'lines': [{'account_id': ln.account_id, 'project_id': ln.project_id, 'description': ln.description or '',
                        'amount_paise': ln.amount_paise, 'tax_rate_bps': ln.tax_rate_bps or 0,
-                       'quantity': ln.quantity, 'unit_rate_paise': ln.unit_rate_paise} for ln in lines]}
+                       'quantity': (ln.quantity_milli / 1000 if ln.quantity_milli else ln.quantity),
+                       'unit_rate_paise': ln.unit_rate_paise, 'item_id': ln.item_id} for ln in lines]}
 
 
 @router.get('/bills/{bill_id}/payment-history')

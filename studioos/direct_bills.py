@@ -144,7 +144,7 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
     for idx, raw in enumerate(lines, 1):
         if not isinstance(raw, dict):
             raise ValueError(f'Bill line {idx} is not valid.')
-        unknown = set(raw) - {'account_id', 'project_id', 'description', 'amount_paise', 'tax_rate_bps', 'quantity', 'unit_rate_paise'}
+        unknown = set(raw) - {'account_id', 'project_id', 'description', 'amount_paise', 'tax_rate_bps', 'quantity', 'unit_rate_paise', 'item_id'}
         if unknown:
             raise ValueError(f'Bill line {idx} has unexpected fields.')
         acc_id = raw.get('account_id')
@@ -155,13 +155,28 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
         unit_rate = raw.get('unit_rate_paise')
         if (qty is None) != (unit_rate is None):
             raise ValueError(f'Bill line {idx}: provide both quantity and unit rate, or neither.')
+        milli = None
         if qty is not None:
-            if type(qty) is not int or qty <= 0 or type(unit_rate) is not int or unit_rate <= 0:
-                raise ValueError(f'Bill line {idx}: quantity and unit rate must be positive whole numbers.')
+            # v101: up to three decimals (2.5 sqft), kept in thousandths like quotes and invoices; the rate is whole paise.
+            from .quantity import line_amount, parse_quantity, whole_part
+            if type(unit_rate) is not int or unit_rate <= 0:
+                raise ValueError(f'Bill line {idx}: the unit rate must be more than zero.')
+            milli = parse_quantity(qty, f'Bill line {idx} quantity')
+            qty = whole_part(milli)
         amount = raw.get('amount_paise')
         positive_minor(amount)
-        if qty is not None and qty * unit_rate != amount:
+        if milli is not None and line_amount(milli, unit_rate) != amount:
             raise ValueError(f'Bill line {idx}: amount must equal quantity times unit rate.')
+        item = None
+        if raw.get('item_id') is not None:
+            from .item_list import resolve as resolve_item
+            try:
+                item = resolve_item(db, raw['item_id'])
+            except ValueError as e:
+                raise ValueError(f'Bill line {idx}: {e}') from None
+            if milli is None:
+                raise ValueError(f'Bill line {idx}: give the quantity and rate for {item.name}, so its cost can be '
+                                 'compared across projects.')
         bps = raw.get('tax_rate_bps', 0)
         if type(bps) is not int or not (0 <= bps <= 2800):
             raise ValueError(f'Bill line {idx}: GST rate must be between 0% and 28%.')
@@ -178,10 +193,13 @@ def _clean_lines(db: Session, entity_id: int, lines, actor):
         desc = raw.get('description') or ''
         if not isinstance(desc, str) or len(desc.strip()) > 250:
             raise ValueError(f'Bill line {idx}: description must be 250 characters or fewer.')
+        if item is not None and not desc.strip():
+            desc = item.name                      # the item's own name, so the line reads the same on every bill
         cleaned.append({'account': acc, 'account_id': acc.id, 'project_id': pid,
                         'description': desc.strip(), 'amount_paise': amount,
                         'tax_rate_bps': bps, 'tax_paise': tax_paise,
-                        'quantity': qty, 'unit_rate_paise': unit_rate})
+                        'quantity': qty, 'unit_rate_paise': unit_rate, 'quantity_milli': milli,
+                        'item_id': item.id if item is not None else None})
     return cleaned
 
 
@@ -654,6 +672,7 @@ def apply(db: Session, item, actor: str) -> dict:
             description=ln['description'], amount_paise=ln['amount_paise'],
             tax_rate_bps=ln['tax_rate_bps'], tax_paise=ln['tax_paise'],
             quantity=ln['quantity'], unit_rate_paise=ln['unit_rate_paise'],
+            quantity_milli=ln.get('quantity_milli'), item_id=ln.get('item_id'),
         ))
     db.flush()
     # Aggregate debits per account_id so _post_lines one-account-per-side invariant holds.

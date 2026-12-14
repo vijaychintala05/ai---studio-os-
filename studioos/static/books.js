@@ -263,10 +263,12 @@ function bkBillLineRow(opts, entityId, projectLinked = false) {
   const accOpts = '<option value="">Choose an account</option>' + accs.map(a => `<option value="${Number(a.id)}">${esc(accountName(a))}</option>`).join('');
   const available = (opts.projects || []).filter(p => p.company_id && (!projectLinked || p.company_id === entityId));
   const projOpts = '<option value="">Office / no project</option>' + available.map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('') + bkWaitingProjects(opts.projects);
+  const itemOpts = '<option value="">Not on the item list</option>' + (opts.items || []).map(it => `<option value="${Number(it.id)}" data-unit="${esc(it.unit)}">${esc(it.name)} (${esc(it.unit)})</option>`).join('');
   return `<div class="g-form bk-bill-line"><label class="g-field"><span>Account (Expense/COGS/Asset)</span><select name="line_account" class="form-input" required>${accOpts}</select></label>` +
     `<label class="g-field"><span>Project (optional)</span><select name="line_project" class="form-input">${projOpts}</select></label>` +
+    `<label class="g-field"><span>Item (optional)</span><select name="line_item" class="form-input">${itemOpts}</select></label>` +
     `<label class="g-field"><span>Description</span><input name="line_desc" class="form-input" maxlength="250" placeholder="What was supplied"></label>` +
-    `<label class="g-field"><span>Quantity (optional)</span><input name="line_qty" class="form-input" inputmode="numeric" placeholder="e.g. 10"></label>` +
+    `<label class="g-field"><span>Quantity (optional)</span><input name="line_qty" class="form-input" inputmode="decimal" placeholder="e.g. 10 or 2.5"></label>` +
     `<label class="g-field"><span>Rate per unit (₹)</span><input name="line_rate" class="form-input" inputmode="decimal" placeholder="0.00"></label>` +
     `<label class="g-field"><span>Taxable (₹)</span><input name="line_amount" class="form-input" inputmode="decimal" required placeholder="0.00"></label>` +
     `<label class="g-field"><span>GST %</span><select name="line_gst" class="form-input"><option value="0">0%</option><option value="500">5%</option><option value="1200">12%</option><option value="1800">18%</option><option value="2800">28%</option></select></label>` +
@@ -292,6 +294,9 @@ function bkApplyBillCopy() {
     rows[i].querySelector('[name="line_account"]').value = String(ln.account_id);
     rows[i].querySelector('[name="line_project"]').value = ln.project_id ? String(ln.project_id) : '';
     rows[i].querySelector('[name="line_desc"]').value = ln.description;
+    if (ln.item_id && rows[i].querySelector(`[name="line_item"] option[value="${Number(ln.item_id)}"]`)) {
+      rows[i].querySelector('[name="line_item"]').value = String(ln.item_id);
+    }
     rows[i].querySelector('[name="line_amount"]').value = (ln.amount_paise / 100).toFixed(2);
     if (ln.quantity && ln.unit_rate_paise) {
       rows[i].querySelector('[name="line_qty"]').value = String(ln.quantity);
@@ -361,6 +366,14 @@ function bkBillFormHtml() {
     `</div><div class="field files-field"><label for="bkBillFiles">Photos or PDF of the bill (optional)</label><input type="file" class="form-input" id="bkBillFiles" data-upload-files accept="image/jpeg,image/png,application/pdf" multiple>` +
     `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small></div>` +
     `<div class="w-sub">Bill lines</div><div id="bkBillLines">${bkBillLineRow(opts, entId)}</div>` +
+    `<details class="bk-new-item"><summary>Item not on the list? Add it</summary><div class="g-form">` +
+    `<label class="g-field"><span>Item name</span><input name="new_item_name" class="form-input" maxlength="120" placeholder="e.g. 18mm BWP plywood"></label>` +
+    `<label class="g-field"><span>Unit</span><select name="new_item_unit" class="form-input">${(opts.units || []).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></label>` +
+    `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="new-item">Send for approval</button></div></div>` +
+    `<small class="muted">It joins the item list once approved, so every bill names it the same way.</small></details>` +
+    ((opts.items || []).length ? `<details class="bk-item-costs"><summary>Compare an item's cost by project</summary>` +
+      `<label class="g-field"><span>Item</span><select name="cost_item" class="form-input"><option value="">Choose an item</option>${opts.items.map(it => `<option value="${Number(it.id)}">${esc(it.name)} (${esc(it.unit)})</option>`).join('')}</select></label>` +
+      `<div data-bk-item-costs aria-live="polite"></div></details>` : '') +
     `<div class="money-total-bar"><button type="button" class="btn btn-secondary btn-sm" data-bk="add-line">+ Add line</button>` +
     `<strong id="bkBillTotal" aria-live="polite">Net payable: ₹0.00</strong></div>` +
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
@@ -426,16 +439,28 @@ function bkParsePaise(raw) {
   return Number(rs) * 100 + Number((ps + '00').slice(0, 2));
 }
 
-/* Quantity and rate on a bill line: whole units (Books keeps bill quantities as whole numbers) times rupees per unit.
-   Returns {quantity, unit_rate_paise} when both are filled, null when both are empty, and throws when only one is. */
+/* Quantity and rate on a bill line: up to three decimals (2.5 sqft) times rupees per unit.
+   Returns {quantity, unit_rate_paise, milli} when both are filled, null when both are empty, and throws when only one is.
+   A line that names an item from the item list needs both, so its cost can be compared across projects. */
 function bkLineQtyRate(row) {
   const qtyRaw = String(row.querySelector('[name="line_qty"]')?.value || '').trim();
   const rateRaw = String(row.querySelector('[name="line_rate"]')?.value || '').trim();
-  if (!qtyRaw && !rateRaw) return null;
+  const itemPicked = !!row.querySelector('[name="line_item"]')?.value;
+  if (!qtyRaw && !rateRaw) {
+    if (itemPicked) throw new Error('Enter the quantity and rate on a line that names an item, so its cost can be compared across projects.');
+    return null;
+  }
   if (!qtyRaw || !rateRaw) throw new Error('Enter both the quantity and the rate on a bill line, or leave both empty.');
-  if (!/^\d+$/.test(qtyRaw) || Number(qtyRaw) <= 0) throw new Error('Bill line quantity must be a whole number above zero, like 10.');
+  if (!/^\d+(\.\d{1,3})?$/.test(qtyRaw) || Number(qtyRaw) <= 0) throw new Error('Bill line quantity must be above zero, with at most three decimals, like 10 or 2.5.');
   if (!bkAmountOk(rateRaw) || bkParsePaise(rateRaw) <= 0) throw new Error('Check the rate. Enter rupees like 450 or 1,250.50, with at most two decimals.');
-  return {quantity: Number(qtyRaw), unit_rate_paise: bkParsePaise(rateRaw)};
+  const [whole, frac = ''] = qtyRaw.split('.');
+  const milli = Number(whole) * 1000 + Number((frac + '000').slice(0, 3));
+  return {quantity: Number(qtyRaw), unit_rate_paise: bkParsePaise(rateRaw), milli};
+}
+
+/* Quantity times rate in whole paise, half a paisa rounding up, the way the server checks it (quantity.line_amount). */
+function bkQtyAmount(qr) {
+  return Math.floor((qr.milli * qr.unit_rate_paise + 500) / 1000);
 }
 
 /* When quantity and rate are both typed, the taxable amount is their product, so the three can't disagree. */
@@ -444,7 +469,7 @@ function bkFillLineAmount(row) {
   try { qr = bkLineQtyRate(row); } catch (_) { return; }
   if (!qr) return;
   const box = row.querySelector('[name="line_amount"]');
-  if (box) box.value = ((qr.quantity * qr.unit_rate_paise) / 100).toFixed(2);
+  if (box) box.value = (bkQtyAmount(qr) / 100).toFixed(2);
 }
 
 function bkUpdateBillTotal(form) {
@@ -1473,6 +1498,19 @@ document.addEventListener('click', e => {
     render();
     return;
   }
+  const newItem = e.target.closest('[data-bk="new-item"]');
+  if (newItem) {
+    const box = newItem.closest('.bk-new-item');
+    const name = String(box.querySelector('[name="new_item_name"]').value || '').trim();
+    const unit = box.querySelector('[name="new_item_unit"]').value;
+    if (name.length < 2) { notify('Give the item a name, like 18mm BWP plywood.', true); return; }
+    newItem.disabled = true;
+    api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({kind: 'finance_item', data: {name, unit}, evidence: 'Item added from the New supplier bill form'})})
+      .then(() => { box.querySelector('[name="new_item_name"]').value = ''; box.open = false; notify(`${name} was sent for approval. It shows in the item picker once approved.`); })
+      .catch(err => notify(err.message, true))
+      .finally(() => { newItem.disabled = false; });
+    return;
+  }
   const addLine = e.target.closest('[data-bk="add-line"]');
   if (addLine && state.bk.billOpts) {
     const form = document.getElementById('bkBillForm');
@@ -1495,6 +1533,11 @@ document.addEventListener('click', e => {
   if (b) openParty(b.dataset.id);
 });
 
+/* Enter in the Add item box must not send the whole bill. */
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target?.name === 'new_item_name') { e.preventDefault(); e.target.closest('.bk-new-item')?.querySelector('[data-bk="new-item"]')?.click(); }
+});
+
 document.addEventListener('input', e => {
   if (e.target.matches?.('[data-bk-bills-search]')) { bkFilterAllBills(e.target.parentElement); return; }
   if (e.target.matches?.('[data-bk-paid-search]')) { bkFilterPaymentsMade(e.target.parentElement); return; }
@@ -1505,6 +1548,29 @@ document.addEventListener('input', e => {
   if (e.target.matches?.('[data-bk-exp-search]')) { bkFilterExpenses(e.target.closest('[data-bk-exp-list]')); return; }
   const form = e.target.closest('#bkBillForm');
   if (!form) return;
+  if (e.target.name === 'cost_item') {
+    const out = e.target.closest('.bk-item-costs')?.querySelector('[data-bk-item-costs]');
+    if (!out) return;
+    if (!e.target.value) { out.innerHTML = ''; return; }
+    out.textContent = 'Loading…';
+    api(`/api/books/items/${Number(e.target.value)}/costs`).then(r => {
+      const rupees = p => p == null ? '' : `₹${(p / 100).toFixed(2)}`;
+      out.innerHTML = r.projects.length
+        ? `<table class="data-table"><thead><tr><th>Project</th><th>Quantity (${esc(r.item.unit)})</th><th>Amount before GST</th><th>Average rate</th></tr></thead><tbody>` +
+          r.projects.map(row => `<tr><td>${esc(row.project)}</td><td>${esc(row.quantity)}</td><td>${rupees(row.amount_paise)}</td><td>${rupees(row.average_rate_paise)}</td></tr>`).join('') + '</tbody></table>'
+        : '<p class="muted">No posted bill names this item yet.</p>';
+    }).catch(err => { out.textContent = err.message; });
+    return;
+  }
+  if (e.target.name === 'line_item') {
+    const row = e.target.closest('.bk-bill-line');
+    const pick = e.target.selectedOptions?.[0];
+    const desc = row?.querySelector('[name="line_desc"]');
+    if (desc && pick?.value && !desc.value.trim()) desc.value = pick.textContent.replace(/ \([^)]*\)$/, '');
+    const qty = row?.querySelector('[name="line_qty"]');
+    if (qty) qty.placeholder = pick?.dataset.unit ? `e.g. 10 ${pick.dataset.unit}` : 'e.g. 10 or 2.5';
+    return;
+  }
   if (e.target.name === 'line_qty' || e.target.name === 'line_rate') {
     const row = e.target.closest('.bk-bill-line');
     if (row) bkFillLineAmount(row);
@@ -1801,7 +1867,8 @@ document.addEventListener('submit', async e => {
     let taxable = 0, gstTotal = 0;
     const lines = Array.from(form.querySelectorAll('.bk-bill-line')).map(row => {
       const qr = bkLineQtyRate(row);
-      const amount_paise = qr ? qr.quantity * qr.unit_rate_paise : bkParsePaise(row.querySelector('[name="line_amount"]').value);
+      const amount_paise = qr ? bkQtyAmount(qr) : bkParsePaise(row.querySelector('[name="line_amount"]').value);
+      const itemId = row.querySelector('[name="line_item"]')?.value;
       const tax_rate_bps = Number(row.querySelector('[name="line_gst"]')?.value || 0);
       taxable += amount_paise;
       gstTotal += Math.floor((amount_paise * tax_rate_bps + 5000) / 10000);
@@ -1811,7 +1878,8 @@ document.addEventListener('submit', async e => {
         description: row.querySelector('[name="line_desc"]').value.trim(),
         amount_paise,
         tax_rate_bps,
-        ...(qr || {}),
+        ...(qr ? {quantity: qr.quantity, unit_rate_paise: qr.unit_rate_paise} : {}),
+        ...(itemId ? {item_id: Number(itemId)} : {}),
       };
     });
     const tds_paise = bkParsePaise(form.tds_amount?.value);

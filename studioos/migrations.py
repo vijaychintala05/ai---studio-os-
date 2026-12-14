@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 100
+LATEST_VERSION = 101
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -120,6 +120,12 @@ BILL_AND_PAYMENT_COLUMNS = {
     'finance_expenses': {'no_vendor_name': 'VARCHAR(120)', 'category_id': 'INTEGER REFERENCES finance_expense_categories(id)'},
 }
 
+# v101: a supplier bill line can name an item from the item and material list, and keep a quantity with decimals.
+BILL_LINE_ITEM_COLUMNS = {
+    'item_id': 'INTEGER REFERENCES finance_items(id)',
+    'quantity_milli': 'BIGINT CONSTRAINT ck_bill_line_qty_milli CHECK (quantity_milli > 0)',
+}
+
 FORM_FIELD_COLUMNS = {
     'projects': {
         'project_code': 'VARCHAR(40)', 'project_type': 'VARCHAR(60)', 'manager': 'VARCHAR(150)',
@@ -184,6 +190,7 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('tasks', set()).update(_task_panel_columns(engine.dialect.name))
     needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     needed_columns.setdefault('finance_po_lines', set()).add('boq_item_id')
+    needed_columns.setdefault('finance_direct_bill_lines', set()).update(BILL_LINE_ITEM_COLUMNS)
     needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
@@ -633,6 +640,15 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
+        # v101: the item and material list (one new append-only table from create_all) and two nullable columns on supplier
+        # bill lines: the item, and the quantity in thousandths. Additive only; no row is changed.
+        for column, spec in BILL_LINE_ITEM_COLUMNS.items():
+            add_column('finance_direct_bill_lines', column, spec)
+        if engine.dialect.name in ('sqlite', 'postgresql'):
+            conn.execute(text('CREATE INDEX IF NOT EXISTS ix_finance_direct_bill_lines_item_id ON finance_direct_bill_lines(item_id)'))
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 101, 'Item and material list; item and decimal quantity on supplier bill lines', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=101)"))
         # v100: reverse charge on supplier bills (two defaulted columns, added by the column list above) and a saved import mapping
         # for each bank (one new table from create_all); additive only.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
