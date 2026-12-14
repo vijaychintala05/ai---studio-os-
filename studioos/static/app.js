@@ -894,6 +894,15 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}
   return;
  }
+ if(type==='project'&&d.dataset.editProjectId&&typeof ppBuildProjectUpdate==='function'){
+  let data;
+  try{data=ppBuildProjectUpdate();}catch(err){notify(err.message,true);return;}
+  if(!data||Object.keys(data).length===1){notify('Nothing was changed, so nothing was sent.');return;}
+  const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;
+  try{await api('/api/tickets/proposals',{method:'POST',body:JSON.stringify({kind:'update_project',data,evidence:'Project details edited in the Edit project panel'})});d.close();d.classList.remove('pp-dialog');delete d.dataset.editProjectId;notify(typeof draftSentMessage==='function'?draftSentMessage():'Project change sent for approval.');await refresh();}
+  catch(err){notify(err.message,true);}finally{saveButton.disabled=false;}
+  return;
+ }
  if(type==='project'&&typeof ppBuildProjectPayload==='function'){
   let payload;
   try{payload=ppBuildProjectPayload();}catch(err){notify(err.message,true);return;}
