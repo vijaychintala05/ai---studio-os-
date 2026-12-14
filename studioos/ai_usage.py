@@ -149,12 +149,15 @@ def max_prompt_bytes():
     return int(os.environ.get('STUDIOOS_MAX_PROMPT_BYTES','30000')) if max_bytes is None else int(max_bytes)
 
 
-def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=False):
+def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=False, image_tokens=0):
     """Reserve a deliberately pessimistic model-call cost BEFORE sending any request.
 
     Byte count is a conservative surrogate for text tokens plus a protocol buffer;
     request is restricted to text, including responses from approved read-only tools.
+    A request that carries photos (a bill photo read in the chat) passes its text without the picture data and
+    image_tokens, a fixed upper bound per photo (bill_photo.IMAGE_TOKENS), which is reserved on top of the text.
     """
+    if type(image_tokens) is not int or image_tokens<0:raise RuntimeError('Photo token allowance is malformed')
     rates = model_prices(provider, model)
     max_bytes=max_prompt_bytes()
     request_bytes=len(request_text.encode('utf-8'))
@@ -164,7 +167,7 @@ def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=Fals
         raise RuntimeError('AI output limit exceeds authorized limit')
     # Every token consumes at least one byte when encoded for plain text, plus
     # protocol framing. Cache reads cannot reduce the reservation.
-    worst_input=request_bytes+1024
+    worst_input=request_bytes+1024+image_tokens
     high_input = max(rates['input'], rates.get('cache_read', rates['input']),
                      rates.get('cache_write', rates['input']) if cache_allowed else rates['input'])
     reserve_micro=_micro((Decimal(worst_input)*high_input+Decimal(max_output_tokens)*rates['output'])/1_000_000)

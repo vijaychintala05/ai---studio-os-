@@ -228,7 +228,25 @@ def _one_live_request(provider, model, prompt, message, url, headers, body, read
     return _decode(_metered_live_request(provider, model, body, call))
 
 
-def _metered_live_request(provider, model, body, call):
+def _without_images(body):
+    """The request with each photo's data left out: what the byte limit and the cost reservation count as text.
+    The photos themselves are reserved as image_tokens (see bill_photo.request_body, the only sender of photos)."""
+    def strip(value):
+        if isinstance(value, dict):
+            if value.get('type') == 'base64' and 'data' in value:            # Claude: {"type":"base64","media_type","data"}
+                return {**value, 'data': ''}
+            if isinstance(value.get('url'), str) and value['url'].startswith('data:'):   # OpenAI: image_url.url data URL
+                return {**value, 'url': ''}
+            if 'inlineData' in value and isinstance(value['inlineData'], dict):         # Gemini: parts[].inlineData.data
+                return {**value, 'inlineData': {**value['inlineData'], 'data': ''}}
+            return {key: strip(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [strip(item) for item in value]
+        return value
+    return strip(body)
+
+
+def _metered_live_request(provider, model, body, call, *, image_tokens=0):
     """Authorize and reconcile a single outbound request, including a lookup round."""
     from .ai_usage import reserve, settle, fail_closed
     # Two ways to reach a real AI model (v0.7.0):
@@ -250,12 +268,12 @@ def _metered_live_request(provider, model, body, call):
             raise RuntimeError('Live provider must use an isolated fictional benchmark SQLite database')
         if os.environ.get('STUDIOOS_NAS_ROOT','').strip():
             raise RuntimeError('NAS must be disconnected in live test mode')
-    full_request=json.dumps(body,ensure_ascii=False)
+    full_request=json.dumps(_without_images(body) if image_tokens else body,ensure_ascii=False)
     out_limit=body.get('max_completion_tokens') or body.get('max_tokens') or body.get('generationConfig',{}).get('maxOutputTokens',0)
     if not isinstance(out_limit,int) or out_limit<=0:raise RuntimeError('Model output must have an explicit maximum')
     cached = provider == 'claude' and isinstance(body.get('system'), list)
-    callid=reserve(provider,model,full_request,out_limit,cache_allowed=True) if cached else reserve(
-        provider,model,full_request,out_limit)
+    callid=reserve(provider,model,full_request,out_limit,cache_allowed=True,image_tokens=image_tokens) if cached else reserve(
+        provider,model,full_request,out_limit,image_tokens=image_tokens)
     try:
         raw, used = call()
         if used is None:raise RuntimeError('Provider omitted billable token usage; retained full spend reservation')

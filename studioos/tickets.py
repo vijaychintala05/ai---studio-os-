@@ -386,6 +386,11 @@ def snapshot_for_edit(db,kind,data):
     out['id']=id_
     return out
 
+# A valid Indian GSTIN: state code, PAN, entity number, Z, check character. The one pattern for saved suppliers and
+# clients and for a GSTIN read from a bill photo (bill_photo.py).
+GSTIN_PATTERN = r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]'
+
+
 def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo'):
     if intent in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
@@ -761,7 +766,7 @@ def validate_item(db:Session,item):
         gstin = str(d.get('gstin') or '').strip().upper()
         if gst_t in ('registered_regular','registered_composition') and not gstin:
             raise ValueError('GSTIN is mandatory for GST-registered suppliers and clients')
-        if gstin and not _re.fullmatch(r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]', gstin):
+        if gstin and not _re.fullmatch(GSTIN_PATTERN, gstin):
             raise ValueError('Enter a valid 15-character Indian GSTIN (for example 29ABCDE1234F1Z5)')
         pan = str(d.get('pan') or '').strip().upper()
         if pan and not _re.fullmatch(r'[A-Z]{5}[0-9]{4}[A-Z]', pan):
