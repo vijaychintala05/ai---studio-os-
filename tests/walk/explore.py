@@ -16,7 +16,7 @@ SIZES = {'desktop': (1440, 900), 'phone': (390, 844)}
 NAV_SELECTOR = ('#mainContent :is([data-bk],[data-pp],[data-tab],[data-mw-nav],[data-home],[role=tab],'
                 '[data-sales-action],[data-view],[data-sense-new],[data-action],[data-record-type])')
 OPENER = re.compile(r'^\s*(\+\s*)?(new|add|create|edit|record|raise|log|make|apply|ask)\b', re.I)
-NEVER = re.compile(r'sign out|log ?out|delete|remove|approve|reject|reverse|void|restore|backup|reset|'
+NEVER = re.compile(r'sign out|log ?out|delete|remove|deactivate|activate|retire|close|mark (as )?(done|paid|complete)|pay |submit|approve|reject|reverse|void|restore|backup|reset|'
                    r'run now|send|e-?mail|disable|archive|cancel this|undo|merge|install|switch off|revoke|lock', re.I)
 
 DUMP_JS = r'''(scope) => {
