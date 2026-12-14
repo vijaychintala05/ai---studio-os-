@@ -118,6 +118,10 @@ SETTINGS: tuple[Setting, ...] = (
        'drafting.', kind='bool', edit=PANEL, env='STUDIOOS_CHAT_CONVERSATION', default=False),
     _s('chat_voice', 'chat', 'Voice notes in chat', 'People can speak a message. Needs the paid AI master switch on the server.',
        kind='bool', edit=PANEL, env='STUDIOOS_CHAT_VOICE', default=False),
+    _s('chat_bill_photos', 'chat', 'Read bill photos in chat', 'A supplier bill photo sent in the chat is read by the AI '
+       'and drafted as a supplier bill for approval. The photo itself goes to the AI provider.', kind='bool', edit=PANEL,
+       default=True, note='Needs the paid AI master switch on the server and an AI that '
+       'reads photos (Claude, OpenAI or Gemini).'),
 
     # ---- Money and Books
     _s('expense_no_vendor_limit', 'money', 'Largest expense without a supplier', 'An expense above this must name a '
