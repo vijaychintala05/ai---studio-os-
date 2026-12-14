@@ -57,8 +57,8 @@ def test_request_changes_feedback(admin, browser, width):
             field.fill(note)
             with reviewer.page.expect_response(lambda r: r.url.endswith(f'/tasks/{chosen}/review-decision')) as decision:
                 dialog.get_by_role('button', name='Request changes').tap()
-            assert staff.get(f'/api/tasks/{chosen}').json()['status'] == 'in_review'
-            approve(decision.value)
+            assert decision.value.ok and decision.value.json()['applied'] is True
+            assert staff.get(f'/api/tasks/{chosen}').json()['status'] == 'in_progress'
             assert len(decisions) == 1
 
         screen.page.reload()
@@ -119,7 +119,7 @@ def test_task_resubmission_shows_only_explicit_current_evidence(admin, browser, 
         dialog.get_by_role('textbox').fill('Fictional: adjust stair width')
         with reviewer.page.expect_response(lambda res: res.url.endswith(f'/tasks/{task}/review-decision')) as sent:
             dialog.get_by_role('button', name='Request changes').tap()
-        approve(sent.value)
+        assert sent.value.ok and sent.value.json()['applied'] is True
 
         worker.page.reload()
         details = drawer(worker)

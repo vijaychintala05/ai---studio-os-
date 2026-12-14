@@ -369,7 +369,7 @@ def mirror_files(src: Path | None, dest: Path) -> dict:
         partial=final.with_name(final.name+'.partial')
         try:
             shutil.copyfile(source,partial)
-            with partial.open('rb')as fh:os.fsync(fh.fileno())
+            with partial.open('r+b')as fh:os.fsync(fh.fileno())
             if sha256_of(partial)!=source.name:
                 partial.unlink(missing_ok=True);out['problems'].append('Copy did not verify: '+relative.as_posix());continue
             os.replace(partial,final);out['copied']+=1
