@@ -1,0 +1,32 @@
+{
+  "entity": 1,
+  "gst_state": "36",
+  "records": {
+    "supplier": 8,
+    "client": 1,
+    "project": 1,
+    "task": 1,
+    "person": 2,
+    "entity": 1,
+    "quote": 1,
+    "time": 1,
+    "item": 1,
+    "account": 70,
+    "expense": 116,
+    "milestone": 1,
+    "drawing": 1,
+    "rfi": 1,
+    "boq": 1
+  },
+  "quote": 1,
+  "time_entry": 1,
+  "item": 1,
+  "account": 70,
+  "expense": 116,
+  "work": [
+    1,
+    1,
+    1,
+    1
+  ]
+}
