@@ -263,11 +263,12 @@ def custom_values(db, form, record_ids):
     for row in db.scalars(select(CustomFieldValue).where(
         CustomFieldValue.form == form, CustomFieldValue.record_id.in_(ids),
     ).order_by(CustomFieldValue.id)):
-        if row.field in labels and (row.value or '').strip():
-            saved.setdefault(row.record_id, {})[row.field] = row.value
-    return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
-                        for name in labels if name in values]
-            for record_id, values in saved.items()}
+        if row.field in labels:   # a correction that emptied a value clears it
+            saved.setdefault(row.record_id, {})[row.field] = row.value or ''
+    out = {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
+                       for name in labels if (values.get(name) or '').strip()]
+           for record_id, values in saved.items()}
+    return {record_id: fields for record_id, fields in out.items() if fields}
 
 
 UPDATE_TICKET_FORMS = {'update_project': 'project', 'update_task': 'task'}

@@ -1,0 +1,72 @@
+'use strict';
+/* One account form. Making an account (Chart of accounts, and New account in the + menu) and changing one
+   (accountedit.js) use these fields, labels and limits. The limits are the server's (OpenAccountIn and UpdateAccountIn
+   in books_routes.py; a test keeps them equal), and the account types always come from the server's one list
+   (chart_rules.ACCOUNT_TYPES, sent as account_types). Loaded before chart.js. */
+
+const ACCOUNT_LIMITS = {name: 180, code: 30, masked_identifier: 40, description: 300};
+
+function accountTypeOptions(types, selected = '', nature = '') {
+  return (types || []).filter(t => !nature || t.nature === nature)
+    .map(t => `<option value="${esc(t.key)}"${t.key === selected ? ' selected' : ''}>${esc(t.label)} (${esc(t.nature)})</option>`).join('');
+}
+
+function accountParentOptions(parents, selected = '', noneLabel = 'None (top-level account)') {
+  return `<option value="">${esc(noneLabel)}</option>` + (parents || []).map(a => {
+    const id = Number(a.id);
+    return `<option value="${id}"${String(id) === String(selected ?? '') ? ' selected' : ''}>${esc(a.label || a.name)}</option>`;
+  }).join('');
+}
+
+/* The fields of the New account form. opts: types, parents, companies (a company picker when given), noneLabel. */
+function accountCreateFieldsHtml(opts = {}) {
+  const L = ACCOUNT_LIMITS;
+  const companies = opts.companies || [];
+  return (companies.length ? `<label class="g-field"><span>Company *</span><select name="entity_id" class="form-input" required>${companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>` : '') +
+    `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required minlength="2" maxlength="${L.name}" placeholder="e.g. HDFC Current Account or Lighting Materials"></label>` +
+    `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required>${accountTypeOptions(opts.types)}</select></label>` +
+    `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input">${accountParentOptions(opts.parents, '', opts.noneLabel)}</select></label>` +
+    `<label class="g-field"><span>Account code (optional)</span><input name="code" class="form-input" maxlength="${L.code}" placeholder="Made for you if left empty"></label>` +
+    `<label class="g-field"><span>Masked bank number (bank accounts only)</span><input name="masked_identifier" class="form-input" maxlength="${L.masked_identifier}" placeholder="XXXX1234"></label>` +
+    `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="${L.description}" placeholder="What this account tracks"></label>` +
+    `<label class="g-field"><span>Group only (no entries)?</span><select name="is_group" class="form-input"><option value="false">No, entries are posted to it</option><option value="true">Yes, it only groups other accounts</option></select></label>`;
+}
+
+/* The same fields for changing an account, filled in with what it holds now. Things the server keeps fixed for a
+   system account (its type, its place and staying active) are shown but cannot be changed. */
+function accountEditFieldsHtml(account, opts = {}) {
+  const L = ACCOUNT_LIMITS;
+  const a = account || {};
+  const fixed = a.locked ? ' disabled' : '';
+  const parents = (opts.parents || []).filter(p => Number(p.id) !== Number(a.id) && (!a.nature || !p.nature || p.nature === a.nature));
+  return `<label class="g-field"><span>Account name *</span><input name="name" class="form-input" required minlength="2" maxlength="${L.name}" value="${esc(a.name || '')}"></label>` +
+    `<label class="g-field"><span>Account type *</span><select name="account_type" class="form-input" required${fixed}>${accountTypeOptions(opts.types, a.account_type || '', a.nature || '')}</select></label>` +
+    `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input"${fixed}>${accountParentOptions(parents, a.parent ?? '', opts.noneLabel)}</select></label>` +
+    `<label class="g-field"><span>Account code (optional)</span><input name="display_code" class="form-input" maxlength="${L.code}" value="${esc(a.display_code || a.code || '')}"></label>` +
+    `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="${L.description}" value="${esc(a.description || '')}"></label>` +
+    `<label class="g-field"><span>State</span><select name="is_active" class="form-input"${fixed}><option value="true"${a.active !== false ? ' selected' : ''}>Active</option><option value="false"${a.active === false ? ' selected' : ''}>Archived</option></select></label>` +
+    (a.locked ? '<p class="muted" data-account-locked>This is a system account. Its name, code and description can change; its type, its place in the chart and its state stay as they are.</p>' : '');
+}
+
+/* Only what was changed on the edit form, in the server's field names. An emptied description is sent as empty, so it
+   is cleared; an emptied code goes back to the account's own code. */
+function accountEditChanges(account, values) {
+  const a = account || {};
+  const out = {};
+  const text = k => (values[k] === undefined ? undefined : String(values[k]).trim());
+  const name = text('name');
+  if (name !== undefined && name !== String(a.name || '')) out.name = name;
+  const code = text('display_code');
+  if (code !== undefined && code !== String(a.display_code || a.code || '')) out.display_code = code;
+  const desc = text('description');
+  if (desc !== undefined && desc !== String(a.description || '')) out.description = desc;
+  if (!a.locked) {
+    const type = text('account_type');
+    if (type && type !== String(a.account_type || '')) out.account_type = type;
+    const parent = text('parent_id');
+    if (parent !== undefined && String(parent) !== String(a.parent ?? '')) out.parent_id = parent ? Number(parent) : null;
+    const active = text('is_active');
+    if (active && (active === 'true') !== (a.active !== false)) out.is_active = active === 'true';
+  }
+  return out;
+}
