@@ -236,6 +236,14 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
         from .sales_receipts import invoice_outstanding
         if invoice_outstanding(db, inv.id) < inv.total_paise:
             raise ValueError('First reverse every receipt, applied advance, credit note and bad debt write-off on this invoice (Reverse buttons in its details), then reverse the invoice.')
+        # The approved budget of a project can be worked out from one invoice (project_budget.apply_budget_from_invoice).
+        # Reversing that invoice would leave the budget resting on a sale that no longer exists, so it is set again first.
+        from .db import Project
+        based = db.scalar(select(Project.name).where(Project.budget_source_invoice_id == inv.id,
+                                                     Project.deleted_at.is_(None)).limit(1))
+        if based:
+            raise ValueError(f'Invoice {inv.invoice_number} sets the approved budget of {based}. Set that budget again, '
+                             'from another invoice or by hand, then reverse this invoice.')
         reason = str(d.get('reason') or '').strip()
         if len(reason) < 5:
             raise ValueError('Give a short reason (at least 5 characters) for reversing the invoice.')

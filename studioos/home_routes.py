@@ -157,10 +157,9 @@ def build(db, user, today):
     reports = [r for r in db.scalars(select(SiteReport).where(SiteReport.deleted_at.is_(None))) if (allowed is None or r.project_id in allowed) and (r.report_date or (_firm_date(r.created_at).isoformat())) == today.isoformat()] if {'site_today','site_report_today'}.intersection(widgets) else []
     out['site_today'] = lambda: metric('site_today', 'Site reports today', len(reports), '', 'good' if reports else '', 'site')
     if 'site_report_today' in widgets:
-        from .time_rules import STUDIO_UTC_OFFSET_MINUTES
+        from .time_rules import studio_zone
 
-        offset = dt.timezone(dt.timedelta(minutes=STUDIO_UTC_OFFSET_MINUTES))
-        start = dt.datetime.combine(today, dt.time.min, offset).astimezone(dt.timezone.utc)
+        start = dt.datetime.combine(today, dt.time.min, studio_zone()).astimezone(dt.timezone.utc)
         pending = db.scalars(select(ApprovalTicketItem).join(ApprovalTicket).where(
             ApprovalTicket.submitter_id == user.id, ApprovalTicketItem.item_type == 'site_update',
             ApprovalTicketItem.status.in_(('pending','approved')),

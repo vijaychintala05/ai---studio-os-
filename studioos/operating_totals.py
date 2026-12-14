@@ -147,4 +147,9 @@ def portfolio_totals(db, project_id=None):
     staff = staff_time_totals(db, project_id)
     projects = {pid: amounts(posted.get(pid, 0), orders.get(pid, 0), staff.get(pid, 0))
                 for pid in posted.keys() | orders.keys() | staff.keys()}
-    return projects, amounts(sum(posted.values()), sum(orders.values()), sum(staff.values()))
+    if project_id is not None:
+        return projects, amounts(sum(posted.values()), sum(orders.values()), sum(staff.values()))
+    # The firm-wide total is the ledger, the same as the Books P&L and the profitability report: each project carries its
+    # staff time, and Office / Overhead gives the same amount back, because the salaries behind it are already posted
+    # there. Adding staff time on top of every posted expense counted each salary twice.
+    return projects, amounts(sum(posted.values()), sum(orders.values()), 0)

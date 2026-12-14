@@ -354,6 +354,10 @@ def _apply_task_structure(db, d, actor, item):
     for k in ('stage_id', 'parent_task_id', 'client_visible', 'start_date'):
         if k in d:
             setattr(row, k, d[k] if d[k] is not None or k in ('stage_id', 'parent_task_id') else '')
+    if 'start_date' in d:
+        task = db.get(Task, d['task_id'])
+        if task is not None:
+            task.start_date = d['start_date'] or None   # one start date: the task panel and calendar read this one
     db.add(row)
     db.flush()
     return 'task', d['task_id']
@@ -412,7 +416,7 @@ def _apply_apply_template(db, d, actor, item):
         stage_rows[s['key']] = row.id
     task_ids = {}
     for p in plan:
-        t = Task(project_id=d['project_id'], title=p['title'], due_date=p['due_date'])
+        t = Task(project_id=d['project_id'], title=p['title'], due_date=p['due_date'], start_date=p['start_date'] or None)
         db.add(t)
         db.flush()
         task_ids[p['key']] = t.id

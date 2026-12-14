@@ -165,10 +165,15 @@ def bank_lines_unmatched(db: Session, today: dt.date) -> int:
 
 
 def budgets_passed(db: Session, today: dt.date) -> int:
-    from .budget_models import BudgetBreach
+    from .budget_models import BudgetBreach, WorkBudget
     sent = 0
     for breach in db.scalars(select(BudgetBreach).where(BudgetBreach.acknowledged_at.is_(None))):
-        body = f'Actual cost {inr(breach.actual_paise)} is over the budget of {inr(breach.budget_paise)}.'
+        budget = db.get(WorkBudget, breach.budget_id)
+        if budget is not None and budget.scope == 'project':   # the same rule as the Budget screen (budget_rules)
+            body = (f'Known costs of {inr(breach.actual_paise)} (spent plus orders still to bill) are over the budget '
+                    f'of {inr(breach.budget_paise)}.')
+        else:
+            body = f'Approved time of {inr(breach.actual_paise)} is over the {budget.scope if budget else ""} budget of {inr(breach.budget_paise)}.'.replace('the  budget', 'the budget')
         for u in _people(db, AMOUNT_ROLES):
             sent += _once(db, u, f'budget:{breach.id}', 'needs_action', 'A project budget has been passed', body)
     return sent

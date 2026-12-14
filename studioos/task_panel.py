@@ -633,28 +633,30 @@ def apply_task_extras(db: Session, task: Task, data: dict, clean: dict, actor: s
     """Sync TaskStructure, TaskEstimate, subtasks, and dependencies inside an approved ticket commit."""
     # Sync TaskStructure (stage_id and start_date) so Gantt/workload/structure views stay consistent.
     stage_id = clean.get('stage_id')
-    start_date = clean.get('start_date') or task.start_date or ''
-    if stage_id is not None or start_date:
-        ts = db.get(TaskStructure, task.id)
-        if ts is None:
-            ts = TaskStructure(task_id=task.id, stage_id=stage_id, start_date=start_date)
-            db.add(ts)
-        else:
-            if stage_id is not None:
-                ts.stage_id = stage_id
-            if 'start_date' in data:
-                ts.start_date = start_date
+    start_date = (clean.get('start_date') or '') if 'start_date' in data else (task.start_date or '')
+    ts = db.get(TaskStructure, task.id)
+    if ts is None and (stage_id is not None or start_date):
+        ts = TaskStructure(task_id=task.id, stage_id=stage_id, start_date=start_date)
+        db.add(ts)
+    elif ts is not None:
+        if stage_id is not None:
+            ts.stage_id = stage_id
+        if 'start_date' in data:
+            ts.start_date = start_date   # a cleared start date is cleared in both places
 
-    # Sync TaskEstimate so workload warnings include estimated effort.
+    # Sync TaskEstimate so workload warnings include estimated effort. A cleared estimate is cleared there too, so the
+    # task panel and the workload check never read two different estimates for one task.
     est = clean.get('estimated_minutes')
+    row = db.get(TaskEstimate, task.id)
     if est is not None and est > 0:
-        row = db.get(TaskEstimate, task.id)
         if row is None:
             db.add(TaskEstimate(task_id=task.id, minutes=est, updated_by=actor))
         else:
             row.minutes = est
             row.updated_by = actor
             row.updated_at = now()
+    elif 'estimated_minutes' in data and row is not None:
+        db.delete(row)
 
     # Create child subtasks if provided on creation or update (skip existing titles to avoid duplicates).
     if clean.get('subtasks'):

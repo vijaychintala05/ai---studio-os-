@@ -195,6 +195,17 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
             bill = db.get(FinanceDirectBill, int(bill_id))
             if not bill or bill.entity_id != ent_id or bill.supplier_id != sup.id or not bill.journal_id:
                 raise ValueError('Choose a posted direct bill for this company and supplier.')
+            # A credit lowers the cost of the bill it is tied to, so it lands on that bill's project, as a client
+            # credit note follows its invoice's project. Otherwise one project keeps the cost and another gets the credit.
+            from .db import FinanceDirectBillLine
+            bill_projects = set(db.scalars(select(FinanceDirectBillLine.project_id)
+                                           .where(FinanceDirectBillLine.bill_id == bill.id)))
+            if proj_id not in bill_projects:
+                from .db import Project
+                names = sorted(p.name for p in (db.get(Project, i) for i in bill_projects if i is not None) if p)
+                where = ', '.join(names) if names else 'no project'
+                raise ValueError(f'Bill {bill.invoice_number} was booked to {where}. Choose that project for the credit, '
+                                 'so it lowers the cost where the bill put it.')
             if ndate < bill.bill_date:   # as a client credit note can't predate its invoice
                 raise ValueError(f"The supplier credit date cannot be earlier than bill {bill.invoice_number}'s date ({bill.bill_date}).")
             owed = direct_bill_outstanding(db, bill.id)

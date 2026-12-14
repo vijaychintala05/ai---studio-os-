@@ -57,6 +57,13 @@ def validate_project_links(db, data, project=None):
                                  for model in models)))):
             raise ValueError("This project already has money or sales entries. Its company can't change.")
 
+    if project and 'client_id' in data and project.client_id is not None and data['client_id'] != project.client_id:
+        # Quotes, invoices, advances and credit notes carry the client they were raised to. A new client on the
+        # project would leave Books and the project page naming two different clients for the same sales.
+        sales = (SalesQuote, SalesInvoice, SalesAdvance, SalesCreditNote)
+        if db.scalar(select(or_(*(select(model.id).where(model.project_id == project.id).exists() for model in sales)))):
+            raise ValueError("This project already has quotes or invoices raised to its client. Its client can't change.")
+
     if data.get('client_id') is not None:
         client_record(db, data['client_id'])
     elif project and project.client_id and 'client_id' not in data and 'client' in data:

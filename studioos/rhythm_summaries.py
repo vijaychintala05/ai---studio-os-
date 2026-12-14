@@ -13,7 +13,7 @@ from . import rhythm_core as core
 from .access import visible_project_ids
 from .db import ApprovalTicket, ApprovalTicketItem, FlexibleRecord, GLJournal, GLLine, Project, SiteReport, Task
 from .security import APPROVERS, FINANCE_READ
-from .time_rules import STUDIO_UTC_OFFSET_MINUTES
+from .time_rules import studio_zone
 
 PURCHASE_AND_PAYMENT_LABELS = {
     'finance_po': 'purchase order', 'finance_bill': 'supplier bill', 'finance_direct_bill': 'supplier bill',
@@ -36,7 +36,7 @@ def _local_date(moment):
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
-    return (moment + dt.timedelta(minutes=STUDIO_UTC_OFFSET_MINUTES)).date()
+    return moment.astimezone(studio_zone()).date()
 
 
 def _mentions(text, names):
@@ -127,8 +127,7 @@ def _decisions_today(db, user, today):
 
 
 def _money_today(db, today):
-    studio_zone = dt.timezone(dt.timedelta(minutes=STUDIO_UTC_OFFSET_MINUTES))
-    start = dt.datetime.combine(today, dt.time.min, studio_zone).astimezone(dt.timezone.utc)
+    start = dt.datetime.combine(today, dt.time.min, studio_zone()).astimezone(dt.timezone.utc)
     end = start + dt.timedelta(days=1)
     rows = db.execute(select(GLJournal.id, GLJournal.source_event, func.sum(GLLine.amount_paise))
                       .join(GLLine).where(GLJournal.status == 'posted', GLLine.side == 'debit',

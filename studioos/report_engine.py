@@ -39,7 +39,8 @@ def _month_end(day: date) -> date:
 
 def preset_range(preset: str, today: date | None = None) -> tuple[str, str]:
     """The (from, to) days for a named period. Raises ValueError for an unknown name."""
-    t = today or date.today()
+    from .chart_of_accounts import local_today
+    t = today or local_today()
     if preset == 'this_month':
         a, b = t.replace(day=1), _month_end(t)
     elif preset == 'last_month':
@@ -313,7 +314,8 @@ def _more(db, kind, entity_id, a, b, params, user):
     elif kind == 'bank_status':
         data = rm.bank_status(db, entity_id, visible_banks=banks)
     else:
-        data = rm.unmatched_by_age(db, entity_id, as_of=b or date.today().isoformat(), visible_banks=banks)
+        from .chart_of_accounts import local_today
+        data = rm.unmatched_by_age(db, entity_id, as_of=b or local_today().isoformat(), visible_banks=banks)
     filters = {'entity_id': entity_id, 'project_id': pid, 'date_from': a, 'date_to': b}
     return {**data, 'report': {'kind': kind, 'title': ALL_KINDS[kind], 'filters': filters}, 'drill': {'ledger_filters': filters}}
 

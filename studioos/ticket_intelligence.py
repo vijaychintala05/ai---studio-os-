@@ -116,6 +116,18 @@ def finished_project_flags(db,kind,data):
     """Projects and Cash (BOOKS_PROJECTS_GAPS): a new cost or payment on a finished project gets a warning. It does not
     block; the reviewer checks that the money belongs to that project. Uses the one list of finished stages."""
     from .project_budget import is_closed_stage
+    if isinstance(data,dict) and kind in ('time_log','time_edit','time_approve'):
+        # Approved staff time is a project cost too (BOOKS_PROJECTS_GAPS E3), so it gets the same warning.
+        from .db import Task
+        from .time_models import TimeEntry
+        task=db.get(Task,data['task_id']) if type(data.get('task_id')) is int else None
+        if task is None and type(data.get('entry_id')) is int:
+            entry=db.get(TimeEntry,data['entry_id'])
+            task=db.get(Task,entry.task_id) if entry is not None and entry.task_id else None
+        p=db.get(Project,task.project_id) if task is not None and task.project_id else None
+        if p is not None and not p.deleted_at and is_closed_stage(p.stage):
+            return [f'This project is finished ({p.name}: {p.stage}). Check this time belongs to it.']
+        return []
     if not isinstance(data,dict) or 'reverse' in kind or not (kind.startswith('finance_') or kind in ('record_cost','update_cost')):
         return []
     ids={data.get('project_id'),data.get('suggested_project_id')}|{line.get('project_id') for line in data.get('lines') or [] if isinstance(line,dict)}

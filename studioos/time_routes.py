@@ -16,7 +16,7 @@ from .deps import get_db
 from .security import current_user, permit
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimerRun, WorkHoliday, WorkLeave
 from .work_mgmt_models import LeaveRequest
-from .time_rules import (MANAGE_ROLES, RATE_ROLES, SETTINGS, STUDIO_UTC_OFFSET_MINUTES, TIME_TYPES, holiday_dates, leave_dates,
+from .time_rules import (MANAGE_ROLES, RATE_ROLES, SETTINGS, TIME_TYPES, studio_zone, holiday_dates, leave_dates,
                          setting, studio_now, studio_today, week_off)
 from .work_models import TaskStructure
 from .work_rules_core import CLOSED_TASK_STATUSES
@@ -94,11 +94,18 @@ def workload(assignee: str, due_date: str, start_date: str = '', estimate_minute
                              Task.status.notin_(CLOSED_TASK_STATUSES)))
     rows = [r for r in db.execute(query).all() if task_visible(user, allowed, r[0])]
     can_see_leave = person and (person.id == user.id or user.role in MANAGE_ROLES)
-    tasks = [{'id': t.id, 'minutes': m or t.estimated_minutes or 0, 'start': s or t.start_date or '', 'due': t.due_date} for t, m, s in rows]
+    # The task's own start date and estimate come first, the same figures the task panel shows; the older copies only fill
+    # in for rows saved before the two were kept in step.
+    tasks = [{'id': t.id, 'minutes': t.estimated_minutes or m or 0, 'start': t.start_date or s or '', 'due': t.due_date} for t, m, s in rows]
+    if person is not None:   # the person's own working day from People, the same one their productive hours use
+        from .people_rules import current_job, daily_minutes_of
+        capacity = daily_minutes_of(db, current_job(db, person))
+    else:
+        capacity = setting(db, 'work_daily_capacity_minutes')
     try:
         result = core.workload_check(
             tasks=tasks, new_task={'id': task_id or None, 'minutes': estimate_minutes, 'start': start_date, 'due': due_date},
-            capacity=setting(db, 'work_daily_capacity_minutes'), off_weekdays=week_off(db), holidays=holiday_dates(db, person.id if person else None),
+            capacity=capacity, off_weekdays=week_off(db), holidays=holiday_dates(db, person.id if person else None),
             leave_days=leave_dates(db, person.id) if can_see_leave else set(), today=studio_today())
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -177,7 +184,7 @@ def timer_stop(user: User = Depends(permit('admin', 'manager', 'architect', 'sit
         raise HTTPException(400, 'No timer is running')
     started_utc = _naive_utc(t.started_at)
     minutes = max(1, round((dt.datetime.utcnow() - started_utc).total_seconds() / 60))
-    work_date = (started_utc + dt.timedelta(minutes=STUDIO_UTC_OFFSET_MINUTES)).date().isoformat()
+    work_date = started_utc.replace(tzinfo=dt.timezone.utc).astimezone(studio_zone()).date().isoformat()
     data = {'work_date': work_date, 'minutes': minutes, 'source': 'timer'}
     data.update({'task_id': t.task_id} if t.task_id else {'activity': t.activity})
     from .main import _manual_draft

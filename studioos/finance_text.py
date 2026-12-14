@@ -116,7 +116,8 @@ def _strip_projects(text: str, project_names) -> tuple[str, str | None]:
 
 def read_entry(text: str, project_names=(), today: dt.date | None = None) -> dict:
     """The values a money sentence carries. Anything not clearly stated is left out."""
-    today = today or dt.date.today()
+    from .chart_of_accounts import local_today
+    today = today or local_today()
     original = text.strip()
     slots: dict = {'evidence': {}}
     work, project = _strip_projects(original, project_names)

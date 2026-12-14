@@ -8,7 +8,7 @@ from sqlalchemy import select
 from . import budget_core as core
 from .budget_models import BudgetBreach, WorkBudget
 from .db import ApprovalTicket, Config, GLAccount, GLLine, Project, Task, TicketRecordEvent, User, add_audit, now
-from .operating_totals import project_expense, staff_time_totals
+from .operating_totals import _outstanding_orders, project_expense, staff_time_totals
 from .time_models import TimeEntry
 from .work_models import ProjectStage, TaskStructure
 
@@ -79,15 +79,48 @@ def evaluate(db, project_id):
     return out
 
 
+def _project_known_costs(db, project_id):
+    """Known costs for the whole project: what the Budget screen and the Dashboard call over budget
+    (project_budget.budget_position), so an alert, a block and the screens use one rule."""
+    from .operating_totals import amounts, portfolio_totals
+    return portfolio_totals(db, project_id)[0].get(project_id, amounts(0, 0))['known_costs_paise']
+
+
+def _measured(db, project_id, row, known=None):
+    return (known if known is not None else _project_known_costs(db, project_id)) if row['scope'] == 'project' else row['actual_paise']
+
+
 def log_breaches(db, project_id):
-    """Log one open breach per budget that actual cost has passed. Called when approved cost changes."""
+    """Keep one open breach per budget that cost has passed, with today's figures. Called when cost or a budget
+    changes. A breach whose budget was replaced, or whose cost is back within the budget, is closed, so an alert never
+    keeps asking about a budget that is no longer passed."""
     made = 0
-    for row in evaluate(db, project_id):
-        if core.is_breach(row['budget_paise'], row['actual_paise']):
-            if not db.scalar(select(BudgetBreach.id).where(BudgetBreach.budget_id == row['budget_id'], BudgetBreach.acknowledged_at.is_(None))):
-                db.add(BudgetBreach(budget_id=row['budget_id'], project_id=project_id, actual_paise=row['actual_paise'],
+    # One read of the project's open breaches serves both the "already open" check and the closing of stale ones.
+    open_rows = {}
+    for b in db.scalars(select(BudgetBreach).where(BudgetBreach.project_id == project_id,
+                                                   BudgetBreach.acknowledged_at.is_(None))):
+        open_rows.setdefault(b.budget_id, b)
+    rows = evaluate(db, project_id)
+    # Known costs = the project row's posted cost plus staff time (already read by evaluate) plus orders still to bill,
+    # the same sum portfolio_totals makes, without reading the ledger and time a second time.
+    project_rows = [r for r in rows if r['scope'] == 'project']
+    known = (project_rows[0]['actual_paise'] + _outstanding_orders(db, project_id).get(project_id, 0)) if project_rows else None
+    live = set()
+    for row in rows:
+        measured = _measured(db, project_id, row, known)
+        open_row = open_rows.get(row['budget_id'])
+        if core.is_breach(row['budget_paise'], measured):
+            live.add(row['budget_id'])
+            if open_row is None:
+                db.add(BudgetBreach(budget_id=row['budget_id'], project_id=project_id, actual_paise=measured,
                                     budget_paise=row['budget_paise']))
                 made += 1
+            else:
+                open_row.actual_paise, open_row.budget_paise = measured, row['budget_paise']
+    for budget_id, stale in open_rows.items():
+        if budget_id not in live:
+            stale.acknowledged_by, stale.acknowledged_at = 'system', now()
+            stale.note = 'Closed by itself: the cost is no longer over this budget, or the budget was changed.'
     db.flush()
     return made
 
@@ -119,7 +152,7 @@ def check_time_approval(db, entry, cost_paise):
     act = actuals(db, task.project_id)
     stage_id = _stage_of(db).get(task.id)
     for b in current_budgets(db, task.project_id):
-        now_actual = act['project'] if b.scope == 'project' else act[b.scope].get(b.ref_id, 0)
+        now_actual = _project_known_costs(db, task.project_id) if b.scope == 'project' else act[b.scope].get(b.ref_id, 0)
         applies = b.scope == 'project' or (b.scope == 'task' and b.ref_id == task.id) or (b.scope == 'stage' and b.ref_id == stage_id)
         if applies and now_actual + cost_paise > b.amount_paise:
             raise ValueError(f'Approving this time would put the {b.scope} over its budget; the owner has set breaches to block')

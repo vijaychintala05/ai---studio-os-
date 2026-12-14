@@ -49,11 +49,21 @@ from .roles import RATE_ROLES       # everyone else never sees a rate or a cost
 from .roles import MANAGE_ROLES
 
 
-STUDIO_UTC_OFFSET_MINUTES = 330   # India Standard Time. A proposed default; the owner confirms the studio's time zone.
+def studio_zone():
+    """The firm's time zone: the one Studio time zone setting (STUDIOOS_TIMEZONE, default India), the same zone the
+    Books day uses (chart_of_accounts.local_today). Before this, the time screens used a fixed +5:30 of their own."""
+    import os
+    from zoneinfo import ZoneInfo
+    try:
+        return ZoneInfo(os.getenv('STUDIOOS_TIMEZONE', 'Asia/Kolkata'))
+    except Exception:
+        return ZoneInfo('Asia/Kolkata')
 
 
 def studio_now():
-    return dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=STUDIO_UTC_OFFSET_MINUTES)
+    """Now in the firm's time zone, from the one clock (runtime_clock.utc_now)."""
+    from .runtime_clock import utc_now
+    return utc_now().astimezone(studio_zone())
 
 
 def studio_today():
@@ -205,8 +215,24 @@ def _validate_time_submit(db, item, d):
     _review(db, item, d, 'submit')
 
 
+def _closed_month_check(db, e):
+    """Approved staff time is a project cost in Books reports by its work date (operating_totals.staff_time_totals), so
+    approving it into a closed month, or taking approved time out of one, would change a month the books have closed."""
+    from .db import Project
+    from .sales_invoices import assert_period_open
+    task = db.get(Task, e.task_id) if e.task_id else None
+    project = db.get(Project, task.project_id) if task is not None and task.project_id else None
+    if project is not None and project.company_id:
+        try:
+            assert_period_open(db, project.company_id, e.work_date[:7])
+        except ValueError:
+            raise ValueError(f'{e.work_date[:7]} is closed in the books for this project\'s company, so time on '
+                             f'{e.work_date} cannot change there. Reopen the month first.') from None
+
+
 def _validate_time_approve(db, item, d):
     e, _ = _review(db, item, d, 'approve')
+    _closed_month_check(db, e)
     rate = core.rate_in_force(rates_of(db, e.user_id), e.work_date)
     from .budget_rules import check_time_approval
     check_time_approval(db, e, core.cost_paise(e.minutes, rate))   # v0.21: only when the owner chose to block breaches
@@ -217,7 +243,9 @@ def _validate_time_reject(db, item, d):
 
 
 def _validate_time_send_back(db, item, d):
-    _review(db, item, d, 'send_back')
+    e, _ = _review(db, item, d, 'send_back')
+    if e.status == 'approved':
+        _closed_month_check(db, e)
 
 
 def _validate_leave_record(db, item, d):
@@ -232,6 +260,12 @@ def _validate_leave_record(db, item, d):
         raise ValueError('Leave must end on or after it starts, and last at most a year')
     if d.get('kind', 'leave') not in core.LEAVE_KINDS:
         raise ValueError('Leave kind must be one of: ' + ', '.join(core.LEAVE_KINDS))
+    # Once the owner sets a leave policy for the year, leave goes through People > Leave, the one path that checks the
+    # balance, the monthly cap and half days. Leave saved here has no leave type, so it would never come off a balance.
+    from .people_rules import leave_policy
+    if leave_policy(db, a.year) is not None:
+        raise ValueError(f'The leave policy for {a.year} is set, so ask for this leave on People > Leave, where it is '
+                         'checked against the balance')
     booked = db.scalar(select(func.count()).select_from(TimeEntry).where(
         TimeEntry.user_id == who, TimeEntry.work_date >= d['start_date'], TimeEntry.work_date <= d['end_date'],
         TimeEntry.status.in_(core.COUNTED_STATUSES)))
@@ -477,6 +511,9 @@ def _apply_task_estimate(db, item, d, actor):
     else:
         row = TaskEstimate(task_id=d['task_id'], minutes=d['minutes'], updated_by=actor)
         db.add(row)
+    task = db.get(Task, d['task_id'])
+    if task is not None:
+        task.estimated_minutes = d['minutes']   # one estimate: the task panel shows and compares against this one
     return 'task', d['task_id'], 'update'
 
 

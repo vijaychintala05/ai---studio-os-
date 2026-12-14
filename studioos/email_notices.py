@@ -171,7 +171,8 @@ def _local(when: dt.datetime | None) -> dt.datetime:
     when = when or now()
     if when.tzinfo is None:
         when = when.replace(tzinfo=dt.timezone.utc)
-    return when.astimezone(IST)
+    from .time_rules import studio_zone
+    return when.astimezone(studio_zone())   # the one Studio time zone setting
 
 
 def json_ld(data: dict) -> str:
