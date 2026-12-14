@@ -103,6 +103,7 @@ function wmDrawingsTab() {
         : `<span class="badge">${esc(wmWord(d.status))}</span>`}</td>
       <td>${d.send_for_revision ? `<strong>Yes</strong> → ${esc(d.revision_assignee_name || 'Assigned')}` : 'No'}
         ${d.file_href ? `<div><a href="${esc(d.file_href)}" target="_blank" rel="noopener noreferrer">Open tagged file</a></div>` : ''}</td>
+      <td>${wmEditButton('drawings', d)}</td>
     </tr>`).join('');
 
   const formHtml = canWrite ? `
@@ -138,11 +139,11 @@ function wmDrawingsTab() {
       </div>
     </details>` : '';
 
-  return `
+  return wmEditPanel(['drawings']) + `
     <section class="panel section-gap">
       <div class="panel-head"><h2>Drawing register</h2></div>
       <div class="panel-body">
-        ${rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>No.</th><th>Drawing</th><th>Rev</th><th>Status</th><th>Sent for revision</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No drawings logged yet.</p>'}
+        ${rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>No.</th><th>Drawing</th><th>Rev</th><th>Status</th><th>Sent for revision</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No drawings logged yet.</p>'}
       </div>
     </section>` + formHtml;
 }
@@ -159,6 +160,7 @@ function wmMilestonesTab() {
       <td>${WM_CAN_WRITE() ? wmStatusSelect('milestones', m.id, m.status, (state.wm.options.taxonomy || {}).milestone_statuses || [])
         : `<span class="badge">${esc(wmWord(m.status))}</span>`}</td>
       <td>${Number(m.progress_pct)}%</td>
+      <td>${wmEditButton('milestones', m)}</td>
     </tr>`).join('');
   const cRows = (state.wm.capacity || []).map(c => `
     <tr>
@@ -184,11 +186,11 @@ function wmMilestonesTab() {
       </div>
     </section>` : '';
 
-  return formHtml + `
+  return formHtml + wmEditPanel(['milestones']) + `
     <section class="panel section-gap">
       <div class="panel-head"><h2>Project Schedule & Milestones</h2></div>
       <div class="panel-body">
-        ${mRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Milestone</th><th>Dates</th><th>Status</th><th>Progress</th></tr></thead><tbody>${mRows}</tbody></table></div>` : '<p class="muted">No milestones yet.</p>'}
+        ${mRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Milestone</th><th>Dates</th><th>Status</th><th>Progress</th><th></th></tr></thead><tbody>${mRows}</tbody></table></div>` : '<p class="muted">No milestones yet.</p>'}
       </div>
     </section>
     <section class="panel section-gap">
@@ -212,9 +214,9 @@ function wmQty(n) {
 function wmRfiBoqTab() {
   const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
   const rRows = (state.wm.rfis || []).map(r => `
-    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td></tr>`).join('');
+    <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td><td>${wmEditButton('rfis', r)}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `
-    <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${esc(wmQty(b.completed_qty))} / ${esc(wmQty(b.planned_qty))} ${esc(b.unit)} (${Number(b.pct)}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td></tr>`).join('');
+    <tr><td><strong>${esc(b.item_code)}</strong></td><td>${esc(b.description)}<div class="muted">${esc(b.project_name)}</div></td><td>${esc(wmQty(b.completed_qty))} / ${esc(wmQty(b.planned_qty))} ${esc(b.unit)} (${Number(b.pct)}%)${WM_CAN_WRITE() ? `<div class="wm-inline"><input class="form-input" type="number" min="0" step="0.1" value="${Number(b.completed_qty)}" data-wm-qty="${Number(b.id)}" aria-label="Completed quantity for ${esc(b.item_code)}"> <button type="button" class="btn btn-secondary btn-sm" data-wm-qty-save="${Number(b.id)}">Save</button></div>` : ''}</td><td>${esc(inr(b.rate_paise / 100))}</td><td>${wmEditButton('boq', b)}</td></tr>`).join('');
   const forms = canWrite ? `
     <section class="panel section-gap">
       <div class="panel-head"><h2>Log RFI / Submittal</h2></div>
@@ -243,9 +245,9 @@ function wmRfiBoqTab() {
         </form>
       </div>
     </section>` : '';
-  return forms + `
-    <section class="panel section-gap"><div class="panel-head"><h2>RFIs & Submittals</h2></div><div class="panel-body">${rRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Ref</th><th>Subject</th><th>Status</th><th>Due</th></tr></thead><tbody>${rRows}</tbody></table></div>` : '<p class="muted">No RFIs or submittals yet.</p>'}</div></section>
-    <section class="panel section-gap"><div class="panel-head"><h2>BOQ Quantity Progress</h2></div><div class="panel-body">${bRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Code</th><th>Item</th><th>Progress</th><th>Rate</th></tr></thead><tbody>${bRows}</tbody></table></div>` : '<p class="muted">No BOQ items yet.</p>'}</div></section>`;
+  return forms + wmEditPanel(['rfis', 'boq']) + `
+    <section class="panel section-gap"><div class="panel-head"><h2>RFIs & Submittals</h2></div><div class="panel-body">${rRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Ref</th><th>Subject</th><th>Status</th><th>Due</th><th></th></tr></thead><tbody>${rRows}</tbody></table></div>` : '<p class="muted">No RFIs or submittals yet.</p>'}</div></section>
+    <section class="panel section-gap"><div class="panel-head"><h2>BOQ Quantity Progress</h2></div><div class="panel-body">${bRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Code</th><th>Item</th><th>Progress</th><th>Rate</th><th></th></tr></thead><tbody>${bRows}</tbody></table></div>` : '<p class="muted">No BOQ items yet.</p>'}</div></section>`;
 }
 
 function wmTasksLeaveTab() {
@@ -359,7 +361,7 @@ document.addEventListener('change', e => {
 
 document.addEventListener('click', e => {
   const tab = e.target.closest('[data-wm-tab]');
-  if (tab) { state.wm.tab = tab.dataset.wmTab; render(); return; }
+  if (tab) { state.wm.tab = tab.dataset.wmTab; state.wm.edit = null; render(); return; }
   const due = e.target.closest('[data-wm-due]');
   if (due) { state.wm.dueFilter = due.dataset.wmDue; wmLoadAll(); return; }
   const qtyBtn = e.target.closest('[data-wm-qty-save]');
@@ -473,4 +475,131 @@ document.addEventListener('click', e => {
     tpViewPrefs.filters.global.mine = false;
   }
   switchView('tasks');
+});
+
+/* Changing a milestone, drawing, RFI or BOQ item: the fields its Add form asks for, filled with what was saved, with the
+   same labels and limits. The project stays (move the work by adding it on the other project). Only what changed is
+   sent. WM_EDIT lists each form's fields; a test holds it to the Add forms above so the two can't drift apart. */
+const wmTax = key => (state.wm.options.taxonomy || {})[key] || [];
+const WM_EDIT = {
+  milestones: {list: 'milestones', what: m => `milestone ${m.title}`, url: id => `/api/work-mgmt/milestones/${id}`, fields: [
+    ['title', 'Milestone', 'text', 'required maxlength="200"'],
+    ['phase', 'Phase', 'select', '', () => wmTax('milestone_phases').map(p => [p, p])],
+    ['start_date', 'Start date', 'date', ''],
+    ['target_date', 'Target date', 'date', ''],
+    ['progress_pct', 'Progress (%)', 'number', 'min="0" max="100" step="1"'],
+  ]},
+  drawings: {list: 'drawings', what: d => `drawing ${d.drawing_no}`, url: id => `/api/work-mgmt/drawings/${id}`, fields: [
+    ['drawing_no', 'Drawing no.', 'text', 'required maxlength="80"'],
+    ['title', 'Title', 'text', 'required maxlength="240"'],
+    ['discipline', 'Discipline', 'select', '', () => wmTax('drawing_disciplines').map(d => [d, d])],
+    ['revision', 'Revision', 'text', 'maxlength="30"'],
+    ['notes', 'Notes', 'text', 'maxlength="2000"'],
+  ]},
+  rfis: {list: 'rfis', what: r => `${r.kind === 'rfi' ? 'RFI' : 'submittal'} ${r.rfi_no}`, url: id => `/api/work-mgmt/rfis/${id}`, fields: [
+    ['rfi_no', 'Ref no.', 'text', 'required maxlength="80"'],
+    ['kind', 'Type', 'select', '', () => [['rfi', 'RFI'], ['submittal', 'Submittal']]],
+    ['title', 'Subject', 'text', 'required maxlength="240"'],
+    ['due_date', 'Due date', 'date', ''],
+    ['response', 'Response', 'text', 'maxlength="2000"'],
+  ]},
+  boq: {list: 'boq', what: b => `BOQ item ${b.item_code}`, url: id => `/api/work-mgmt/boq/${id}`, fields: [
+    ['item_code', 'Code', 'text', 'required maxlength="80"'],
+    ['description', 'Description', 'text', 'required maxlength="240"'],
+    ['unit', 'Unit', 'select', '', () => wmTax('boq_units').map(u => [u, u])],
+    ['planned_qty', 'Planned qty', 'number', 'step="0.1" min="0.1" required'],
+    ['rate_rupees', 'Rate (₹)', 'number', 'step="1" min="0"'],
+  ]},
+};
+
+// What the form shows for a saved field: rupees for the BOQ rate, the stored value otherwise.
+function wmEditValue(kind, rec, name) {
+  if (kind === 'boq' && name === 'rate_rupees') return String(Number(rec.rate_paise || 0) / 100);
+  if (name === 'progress_pct') return String(Number(rec.progress_pct || 0));
+  const v = rec[name];
+  return v === null || v === undefined ? '' : String(v);
+}
+
+function wmEditRecord() {
+  const ed = state.wm.edit;
+  if (!ed || !WM_EDIT[ed.kind]) return null;
+  return (state.wm[WM_EDIT[ed.kind].list] || []).find(x => Number(x.id) === Number(ed.id)) || null;
+}
+
+function wmEditButton(kind, rec) {
+  return WM_CAN_WRITE() ? ` <button type="button" class="btn btn-secondary btn-sm" data-wm-edit="${esc(kind)}:${Number(rec.id)}">Change</button>` : '';
+}
+
+function wmEditPanel(kinds) {
+  const ed = state.wm.edit;
+  if (!ed || !kinds.includes(ed.kind)) return '';
+  const rec = wmEditRecord();
+  if (!rec) return '';
+  const spec = WM_EDIT[ed.kind];
+  const fields = spec.fields.map(([name, label, type, attrs, opts]) => {
+    const id = `wmEdit-${name}`;
+    const value = wmEditValue(ed.kind, rec, name);
+    const control = type === 'select'
+      ? `<select class="form-input" id="${id}" name="${name}">${(opts ? opts() : []).map(([v, t]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`
+      : `<input class="form-input" id="${id}" name="${name}" type="${type}" value="${esc(value)}" ${attrs}>`;
+    return `<div class="field"><label for="${id}">${esc(label)}</label>${control}</div>`;
+  }).join('');
+  return `<section class="panel section-gap">
+      <div class="panel-head"><h2>Change ${esc(spec.what(rec))}</h2><span class="muted">${esc(rec.project_name || '')}</span></div>
+      <div class="panel-body">
+        <form id="wmEditForm" class="form-grid" data-kind="${esc(ed.kind)}" data-id="${Number(rec.id)}">${fields}
+          <div class="field"><button class="btn btn-primary" type="submit">Save changes</button>
+            <button class="btn btn-secondary" type="button" data-wm-edit-cancel>Cancel</button></div>
+        </form>
+      </div>
+    </section>`;
+}
+
+/* The changed fields of the edit form, in the shape the server takes; throws a plain message when nothing changed. */
+function wmEditChanges(kind, rec, values) {
+  const body = {};
+  for (const [name, , type] of WM_EDIT[kind].fields) {
+    if (!(name in values)) continue;
+    const raw = String(values[name] ?? '').trim();
+    if (raw === wmEditValue(kind, rec, name)) continue;
+    if (name === 'rate_rupees') {
+      const rupees = Number(raw || 0);
+      if (!Number.isFinite(rupees) || rupees < 0) throw new Error('Enter the rate in rupees, 0 or more.');
+      body.rate_paise = Math.round(rupees * 100);
+    } else if (type === 'number') {
+      const n = Number(raw);
+      if (!raw || !Number.isFinite(n)) throw new Error('Enter a number.');
+      body[name] = name === 'progress_pct' ? Math.round(n) : n;
+    } else if (type === 'date') body[name] = raw;   // "" clears the date
+    else body[name] = raw;
+  }
+  if (!Object.keys(body).length) throw new Error('Nothing is changed yet. Change a field first.');
+  return body;
+}
+
+document.addEventListener('click', e => {
+  const open = e.target.closest?.('[data-wm-edit]');
+  if (open) {
+    const [kind, id] = open.dataset.wmEdit.split(':');
+    state.wm.edit = {kind, id: Number(id)};
+    render();
+    document.getElementById('wmEditForm')?.scrollIntoView?.({block: 'start'});
+    return;
+  }
+  if (e.target.closest?.('[data-wm-edit-cancel]')) { state.wm.edit = null; render(); }
+});
+
+document.addEventListener('submit', async e => {
+  if (e.target.id !== 'wmEditForm') return;
+  e.preventDefault();
+  const kind = e.target.dataset.kind;
+  const rec = wmEditRecord();
+  if (!rec || !WM_EDIT[kind]) return;
+  try {
+    const body = wmEditChanges(kind, rec, Object.fromEntries(new FormData(e.target)));
+    await api(WM_EDIT[kind].url(Number(rec.id)), {method: 'PATCH', body: JSON.stringify(body)});
+    state.wm.edit = null;
+    notify('Changes saved.');
+    wmLoadAll();
+  } catch (err) { notify(err.message, true); }
 });

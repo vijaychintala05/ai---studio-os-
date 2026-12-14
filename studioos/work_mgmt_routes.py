@@ -141,8 +141,12 @@ class MilestoneIn(BaseModel):
 
 
 class MilestonePatch(BaseModel):
+    """Every field the Add milestone form asks for can be changed, except the project. A date sent as "" is cleared."""
     status: str | None = None
     progress_pct: int | None = Field(default=None, ge=0, le=100)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    phase: str | None = Field(default=None, max_length=80)
+    start_date: str | None = Field(default=None, max_length=10)
     target_date: str | None = Field(default=None, max_length=10)
 
 
@@ -211,10 +215,20 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
         m.status = v.status
     if v.progress_pct is not None:
         m.progress_pct = v.progress_pct
-    if v.target_date is not None:
-        target = _iso(v.target_date, 'Target date')
-        _check_milestone_dates(m.start_date, target)
-        m.target_date = target
+    if v.title is not None:
+        if not v.title.strip():
+            raise HTTPException(422, 'Give the milestone a name.')
+        m.title = v.title.strip()
+    if v.phase is not None:
+        phase = next((p for p in MILESTONE_PHASES if p.casefold() == v.phase.strip().casefold()), None)
+        if phase is None:
+            raise HTTPException(422, f'Phase must be one of: {", ".join(MILESTONE_PHASES)}')
+        m.phase = phase
+    start = _iso(v.start_date, 'Start date') if v.start_date is not None else m.start_date
+    target = _iso(v.target_date, 'Target date') if v.target_date is not None else m.target_date
+    if v.start_date is not None or v.target_date is not None:
+        _check_milestone_dates(start, target)
+        m.start_date, m.target_date = start, target
     db.flush()
     add_audit(db, 'update', 'milestone', m.id, 'Updated milestone', actor=user.username)
     db.commit()
@@ -308,6 +322,9 @@ class DrawingIn(BaseModel):
 
 
 class DrawingPatch(BaseModel):
+    drawing_no: str | None = Field(default=None, min_length=1, max_length=80)
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    discipline: str | None = None
     revision: str | None = Field(default=None, max_length=30)
     status: str | None = None
     send_for_revision: bool | None = None
@@ -390,6 +407,18 @@ def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit
     if d is None:
         raise HTTPException(404, 'Drawing not found.')
     _require_project(db, user, d.project_id)
+    if v.drawing_no is not None:
+        if not v.drawing_no.strip():
+            raise HTTPException(422, 'Give the drawing number, like A-101.')
+        d.drawing_no = v.drawing_no.strip()
+    if v.title is not None:
+        if not v.title.strip():
+            raise HTTPException(422, 'Give the drawing a title.')
+        d.title = v.title.strip()
+    if v.discipline is not None:
+        if v.discipline not in DRAWING_DISCIPLINES:
+            raise HTTPException(422, f'Discipline must be one of: {", ".join(DRAWING_DISCIPLINES)}')
+        d.discipline = v.discipline
     if v.revision is not None:
         d.revision = v.revision.strip() or d.revision
     if v.status is not None:
@@ -439,8 +468,13 @@ class RfiIn(BaseModel):
 
 
 class RfiPatch(BaseModel):
+    """Every field the Log RFI form asks for can be changed, except the project. A due date sent as "" is cleared."""
     status: str | None = None
     response: str | None = Field(default=None, max_length=2000)
+    rfi_no: str | None = Field(default=None, min_length=1, max_length=80)
+    kind: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=240)
+    due_date: str | None = Field(default=None, max_length=10)
 
 
 @router.get('/rfis')
@@ -495,10 +529,24 @@ def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE
         r.status = v.status
     if v.response is not None:
         r.response = v.response.strip()
+    if v.rfi_no is not None:
+        if not v.rfi_no.strip():
+            raise HTTPException(422, 'Give the reference number, like RFI-001.')
+        r.rfi_no = v.rfi_no.strip()
+    if v.kind is not None:
+        if v.kind not in RFI_KINDS:
+            raise HTTPException(422, f'Kind must be one of: {", ".join(RFI_KINDS)}')
+        r.kind = v.kind
+    if v.title is not None:
+        if not v.title.strip():
+            raise HTTPException(422, 'Give the subject.')
+        r.title = v.title.strip()
+    if v.due_date is not None:
+        r.due_date = _iso(v.due_date, 'Due date')
     db.flush()
     add_audit(db, 'update', 'rfi', r.id, 'Updated RFI or submittal', actor=user.username)
     db.commit()
-    return {'rfi': {'id': r.id, 'status': r.status, 'response': r.response}}
+    return {'rfi': {'id': r.id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status, 'due_date': r.due_date, 'response': r.response}}
 
 
 # ---- 5. BOQ & Quantity Progress (integer paise) --------------------------------------------------------------
@@ -514,7 +562,13 @@ class BoqIn(BaseModel):
 
 
 class BoqPatch(BaseModel):
-    completed_qty: float = Field(ge=0)
+    """Every field the Add BOQ form asks for can be changed, except the project."""
+    completed_qty: float | None = Field(default=None, ge=0)
+    item_code: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, min_length=1, max_length=240)
+    unit: str | None = None
+    planned_qty: float | None = Field(default=None, gt=0)
+    rate_paise: int | None = Field(default=None, ge=0)
 
 
 @router.get('/boq')
@@ -565,11 +619,27 @@ def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRIT
     if b is None:
         raise HTTPException(404, 'BOQ item not found.')
     _require_project(db, user, b.project_id)
-    b.completed_qty = v.completed_qty
+    for key in ('item_code', 'description'):
+        value = getattr(v, key)
+        if value is not None:
+            if not value.strip():
+                raise HTTPException(422, 'Give the BOQ code and description.')
+            setattr(b, key, value.strip())
+    if v.unit is not None:
+        if v.unit not in BOQ_UNITS:
+            raise HTTPException(422, f'Unit must be one of: {", ".join(BOQ_UNITS)}')
+        b.unit = v.unit
+    if v.planned_qty is not None:
+        b.planned_qty = v.planned_qty
+    if v.rate_paise is not None:
+        b.rate_paise = int(v.rate_paise)
+    if v.completed_qty is not None:
+        b.completed_qty = v.completed_qty
     db.flush()
-    add_audit(db, 'update', 'boq_item', b.id, 'Updated BOQ progress', actor=user.username)
+    add_audit(db, 'update', 'boq_item', b.id, 'Updated BOQ item', actor=user.username)
     db.commit()
-    return {'boq_item': {'id': b.id, 'completed_qty': b.completed_qty}}
+    return {'boq_item': {'id': b.id, 'item_code': b.item_code, 'description': b.description, 'unit': b.unit,
+                         'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty, 'rate_paise': b.rate_paise}}
 
 
 # ---- 6. Tasks Due-Date Filter & CSV Export -------------------------------------------------------------------

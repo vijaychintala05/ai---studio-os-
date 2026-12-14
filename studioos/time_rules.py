@@ -22,7 +22,7 @@ TIME_TYPES = {'time_log', 'time_edit', 'time_submit', 'time_approve', 'time_reje
 
 TIME_FIELDS = {
     'time_log': {'task_id', 'activity', 'work_date', 'minutes', 'note', 'source'},
-    'time_edit': {'entry_id', 'minutes', 'note', 'work_date'},
+    'time_edit': {'entry_id', 'minutes', 'note', 'work_date', 'task_id', 'activity'},
     'time_submit': {'entry_id'}, 'time_approve': {'entry_id'},
     'time_reject': {'entry_id', 'reason'}, 'time_send_back': {'entry_id', 'reason'},
     'leave_record': {'user_id', 'start_date', 'end_date', 'kind', 'note'}, 'leave_cancel': {'leave_id', 'source'},
@@ -196,12 +196,23 @@ def _validate_time_log(db, item, d):
         raise ValueError('A note is at most 1000 characters')
 
 
+def _edit_target(e, d):
+    """What an edited entry is logged against: the task or general activity the edit names (one of the two, as when it
+    was logged), else the entry's own."""
+    if 'task_id' in d or 'activity' in d:
+        return d.get('task_id') or None, (d.get('activity') or None)
+    return e.task_id, e.activity or None
+
+
 def _validate_time_edit(db, item, d):
     user, e = _actor(db, item), _entry(db, d)
     if e.user_id != user.id:
         raise ValueError('Only the person who logged the time can edit it')
     core.check_editable(e.status)
-    _check_log(db, user, task_id=e.task_id, activity=e.activity or None, work_date=d.get('work_date', e.work_date),
+    task_id, activity = _edit_target(e, d)
+    if 'activity' in d and d['activity'] is not None and not isinstance(d['activity'], str):
+        raise ValueError('A general activity needs a name of 2 to 80 characters')
+    _check_log(db, user, task_id=task_id, activity=activity, work_date=d.get('work_date', e.work_date),
                minutes=d.get('minutes', e.minutes), exclude_id=e.id)
     if 'note' in d and (not isinstance(d['note'], str) or len(d['note']) > 1000):   # the same limit as when it was logged
         raise ValueError('A note is at most 1000 characters')
@@ -414,6 +425,9 @@ def _apply_time_edit(db, item, d, actor):
     for k in ('minutes', 'note', 'work_date'):
         if k in d:
             setattr(e, k, d[k])
+    if 'task_id' in d or 'activity' in d:
+        task_id, activity = _edit_target(e, d)
+        e.task_id, e.activity = task_id, activity or ''
     e.status = 'draft'
     _log(db, item, e, 'edited', actor)
     return 'time_entry', e.id, 'update'

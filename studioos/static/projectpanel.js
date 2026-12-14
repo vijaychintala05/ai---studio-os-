@@ -152,7 +152,7 @@ function ppRenderProjectPanel() {
             <option value="">Assign later</option>
             ${(d.client_id && d.client_id !== '__new__' && !clients.some(c => String(c.id) === String(d.client_id))
               ? [{id: d.client_id, name: d.client_name || 'Saved client'}, ...clients] : clients).map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.client_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
-            ${editing ? '' : `<option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ New client</option>`}
+            ${editing ? '' : `<option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ Add new client…</option>`}
           </select>
         </div>
         ${d.client_id === '__new__' ? `<div class="field">
