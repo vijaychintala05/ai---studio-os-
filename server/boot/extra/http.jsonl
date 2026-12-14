@@ -1,0 +1,5 @@
+{"method": "GET", "path": "/health", "status": 200, "seconds": 0.0031}
+{"method": "POST", "path": "/api/auth/login", "status": 200, "seconds": 0.1114}
+{"method": "POST", "path": "/api/books/tax/settings", "status": 200, "seconds": 0.0074}
+{"method": "GET", "path": "/api/tickets/111", "status": 200, "seconds": 0.0047}
+{"method": "POST", "path": "/api/tickets/111/approve-and-save", "status": 200, "seconds": 0.0097}
