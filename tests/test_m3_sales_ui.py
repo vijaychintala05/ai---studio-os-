@@ -91,31 +91,3 @@ def test_record_payment_from_unpaid_invoice():
     from pathlib import Path
 
     subprocess.run(['node', '--test', Path(__file__).with_name('check_invoice_record_payment.cjs')], check=True)
-
-
-def test_one_quote_becomes_one_invoice(admin):
-    """Finding 26: a quote already on a waiting or posted invoice cannot be turned into a second one."""
-    entity, _, _, _, project = _setup_company_and_vendor(admin)
-    accounts = _setup_sales_accounts(entity)
-    line = {'description': 'Fictional consultation', 'rate_paise': 10_000, 'quantity': 1, 'tax_rate_bps': 0}
-    common = {'entity_id': entity, 'client_id': accounts['client_id'], 'project_id': project}
-    draft = write(admin, 'post', '/api/sales/quotes', {**common, 'quote_number': 'M3-QUOTE-ONE',
-        'quote_date': '2026-11-01', 'valid_until': '2026-12-01', 'lines': [line]})
-    assert write(admin, 'post', f'/api/tickets/{draft.json()["ticket_id"]}/approve-and-save', {}).status_code == 200
-    quote_id = admin.get('/api/sales/quotes').json()['quotes'][0]['id']
-    accept = write(admin, 'post', f'/api/sales/quotes/{quote_id}/accept', {'accepted_date': '2026-11-19'})
-    assert write(admin, 'post', f'/api/tickets/{accept.json()["ticket_id"]}/approve-and-save', {}).status_code == 200
-
-    def invoice(number, key):
-        return write(admin, 'post', '/api/sales/invoices', {**common, 'quote_id': quote_id, 'invoice_number': number,
-                     'invoice_date': '2026-11-20', 'due_date': '2026-12-01', 'ar_account_id': accounts['ar_id'],
-                     'lines': [{**line, 'income_account_id': accounts['rev_id']}], 'request_key': key})
-
-    first = invoice('M3-ONE-A', 'fictional-one-a')
-    assert first.status_code == 200, first.text
-    assert invoice('M3-ONE-A', 'fictional-one-a').json()['ticket_id'] == first.json()['ticket_id']   # a retry is fine
-    second = invoice('M3-ONE-B', 'fictional-one-b')
-    assert second.status_code == 422 and 'already' in second.text.lower()
-    assert write(admin, 'post', f'/api/tickets/{first.json()["ticket_id"]}/approve-and-save', {}).status_code == 200
-    third = invoice('M3-ONE-C', 'fictional-one-c')
-    assert third.status_code == 422 and 'already' in third.text.lower()

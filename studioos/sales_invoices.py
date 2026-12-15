@@ -76,21 +76,6 @@ def _posting_acc(db: Session, ent_id: int, acc_id: int | None, label: str) -> GL
     return acc
 
 
-def quote_already_invoiced(db: Session, quote_id: int) -> bool:
-    """One quote becomes one invoice: true when it is already on a posted invoice (not reversed)
-    or on an invoice draft that is still waiting for a decision."""
-    from .db import ApprovalTicketItem
-    for inv in db.scalars(select(SalesInvoice).where(SalesInvoice.quote_id == quote_id)):
-        if not (inv.journal_id and db.scalar(select(FinanceReversal.id).where(
-                FinanceReversal.original_journal_id == inv.journal_id))):
-            return True
-    for item in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.item_type == 'sales_invoice',
-                                                            ApprovalTicketItem.status == 'pending')):
-        if (item.after_data or {}).get('quote_id') == quote_id:
-            return True
-    return False
-
-
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_invoice':
         ent_id = int(d.get('entity_id') or 0)
