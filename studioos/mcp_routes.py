@@ -552,7 +552,9 @@ def t_create_draft(db, user, args, token):
                        content=f"Received through the AI connector '{token.name}' · {chat_ux.when_text(now())}"))
     db.commit()
     try:
-        reply = enrich_chat_reply(db, user, _chat_turn(ChatIn(message=args['message'], session_id=sid), user, db))
+        from . import ai_usage
+        with ai_usage.billing_context(user_id=user.id, turn_id=uuid.uuid4().hex, purpose='mcp'):
+            reply = enrich_chat_reply(db, user, _chat_turn(ChatIn(message=args['message'], session_id=sid), user, db))
     except _HTTP as err:
         db.rollback()
         raise P.ToolError(str(err.detail))

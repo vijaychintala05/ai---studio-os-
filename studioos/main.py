@@ -2309,7 +2309,10 @@ def _update_preview_from_chat(db, session, user, msg, original):
 def chat(v:ChatIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     """One chat turn. v0.8.0 adds tap-to-answer questions, a natural summary of
     any draft, and whether this person can approve it from the chat."""
-    return _complete_chat_turn(v,user,db)
+    from . import ai_usage
+    # Every model call in this turn counts for this person, and the turn has its own id (made here, never taken from the browser).
+    with ai_usage.billing_context(user_id=user.id, turn_id=uuid.uuid4().hex, purpose='chat'):
+        return _complete_chat_turn(v,user,db)
 
 
 @app.post('/api/chat/stream')
@@ -2324,7 +2327,9 @@ async def chat_events(v:ChatIn,user:User=Depends(current_user)):
         with SessionLocal() as db:
             db.info['write_source'] = 'api:POST /api/chat/stream'
             event.listen(db, 'before_commit', lambda _session: stream.check())
-            return _complete_chat_turn(v,user,db,stream=stream)
+            from . import ai_usage
+            with ai_usage.billing_context(user_id=user.id, turn_id=uuid.uuid4().hex, purpose='chat'):
+                return _complete_chat_turn(v,user,db,stream=stream)
 
     return response_for(turn)
 
@@ -2367,7 +2372,10 @@ def chat_attachment(value: ChatAttachmentIn, user: User = Depends(current_user),
         # A supplier bill photo is read by the AI and drafted as a supplier bill. Any failure (AI off, over the cap,
         # not a bill, an unreadable reply) leaves the older path below to take the file.
         try:
-            photo = bill_photo.draft(db, user, project, bill_photo.read_bill(db, source), source)
+            from . import ai_usage
+            with ai_usage.billing_context(user_id=user.id, purpose='bill_photo'):
+                read = bill_photo.read_bill(db, source)
+            photo = bill_photo.draft(db, user, project, read, source)
             kind, data = 'finance_direct_bill', photo[0]
         except bill_photo.NotRead:
             photo = None
@@ -2518,6 +2526,8 @@ def _action_reply(db, session, action):
 
 
 def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
+    from . import ai_usage
+    ai_usage.require_context()      # fail closed: a chat turn must say who it is for (the chat and connector entry points do)
     if v.attachment_ids:
         from .expense_images import validate_receipts
 

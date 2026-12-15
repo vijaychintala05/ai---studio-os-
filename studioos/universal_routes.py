@@ -314,7 +314,10 @@ class DocumentSuggestion(BaseModel):
 def document_suggest(body:DocumentSuggestion,user:User=Depends(current_user),db:Session=Depends(_db)):
     from .document_suggestions import suggest
     if user.role=='viewer':raise HTTPException(403,'Viewers cannot prepare document proposals')
-    try:return suggest(db,**body.model_dump())
+    from . import ai_usage
+    try:
+        with ai_usage.billing_context(user_id=user.id, purpose='document_suggest'):
+            return suggest(db,**body.model_dump())
     except (ValueError,RuntimeError) as ex:raise HTTPException(422,str(ex))
 
 @router.get('/documents/due')
