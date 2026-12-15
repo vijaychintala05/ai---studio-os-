@@ -960,7 +960,11 @@ function cxNewRequestId() {
   return ('r' + part() + part() + Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
 }
 
-function cxTurnSave(rec) { try { sessionStorage.setItem(CX_TURN_KEY, JSON.stringify(rec)); } catch (e) {} }
+function cxTurnSave(rec) {
+  // Only keep the send envelope. Replaying from the server rechecks access to the reply.
+  const {request_id, user, turn_id, session_id, body} = rec;
+  try { sessionStorage.setItem(CX_TURN_KEY, JSON.stringify({request_id, user, turn_id, session_id, body})); } catch (e) {}
+}
 function cxTurnClear() { try { sessionStorage.removeItem(CX_TURN_KEY); } catch (e) {} }
 // The stored turn belongs to the person who sent it (same idea as the kept typing): after a sign-out and another person's
 // sign-in on the same browser tab, it is dropped, never followed.
@@ -969,7 +973,10 @@ function cxTurnLoad() {
     const rec = JSON.parse(sessionStorage.getItem(CX_TURN_KEY) || 'null');
     if (!rec || typeof rec.request_id !== 'string' || !rec.body) return null;
     if (!state.user || rec.user !== state.user.username) { cxTurnClear(); return null; }
-    return rec;
+    const {request_id, user, turn_id, session_id, body} = rec;
+    const resume = {request_id, user, turn_id, session_id, body, last_seq: 0};
+    cxTurnSave(resume); // Remove reply data written by older clients.
+    return resume;
   } catch (e) { return null; }
 }
 
@@ -1038,9 +1045,17 @@ async function cxTurnReadStream(rec, signal) {
         const id = lines.find(l => l.startsWith('id: '));
         const kind = lines.find(l => l.startsWith('event: '));
         const data = lines.filter(l => l.startsWith('data: ')).map(l => l.slice(6)).join('\n');
-        if (!id || !kind || !data) continue;
+        if (!kind || !data) continue;
         let payload;
         try { payload = JSON.parse(data); } catch (e) { continue; }
+        if (!id) {
+          if (kind === 'event: error' && payload?.code === 'no_access') {
+            const error = new Error('This reply is no longer available.');
+            error.status = 404;
+            throw error;
+          }
+          continue;
+        }
         if (cxTurnEvent(rec, {seq: Number(id.slice(4)), kind: kind.slice(7).trim(), payload})) return true;
       }
     }

@@ -41,18 +41,16 @@ def note(sink: dict, kind: str, resource_id: int = 0, key: str = '') -> None:
 
 def approved_sop(data) -> bool:
     """One publication rule for the V2 procedure lookup and its stored sources."""
-    from datetime import date
     from .chart_of_accounts import local_today
+    from .validators import day_or_none
     data = data or {}
     if data.get('sop_status') != 'Approved':
         return False
     effective = data.get('effective_date')
     if not effective:
         return True
-    try:
-        return date.fromisoformat(str(effective)) <= local_today()
-    except ValueError:
-        return False
+    day = day_or_none(effective)
+    return day is not None and day <= local_today()
 
 
 def sop_revisions(db, ids) -> dict:
