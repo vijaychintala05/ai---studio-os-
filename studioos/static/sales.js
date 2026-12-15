@@ -185,7 +185,7 @@ function salesRegisterTableHtml(book) {
       return `<tr class="sales-quote-row"><th scope="row" data-label="Quote"><span class="sales-quote-number">${esc(quote.quote_number)}</span></th>
         <td data-label="Client"><span class="sales-quote-client">${esc(salesName(book.options.clients, quote.client_id))}</span></td>
         <td data-label="Project">${esc(salesName(book.options.projects, quote.project_id))}</td>
-        <td data-label="Ver.">v${Number(quote.version)}</td><td data-label="Valid until">${esc(quote.valid_until)}</td>
+        <td data-label="Ver.">v${Number(quote.version)}</td><td data-label="Valid until">${esc(salesDay(quote.valid_until))}</td>
         <td class="num sales-quote-total-cell" data-label="Total"><span class="sales-quote-total">${total}</span></td>
         <td class="sales-quote-status-cell" data-label="Status"><span class="sales-quote-status">${status}</span></td>
         <td data-label="Actions"><div class="money-row-actions">${quotePdf}${actions}</div></td></tr>`;

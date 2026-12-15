@@ -365,7 +365,7 @@ function peAttendance(a) {
   const summary = ['present', 'half_day', 'leave', 'half_leave', 'absent', 'no_time', 'off_worked'].filter(k => counts[k])
     .map(k => `${PE_STATUS[k][0]}: ${peDays(counts[k])}`).join(' · ');
   return (summary ? `<p>${esc(summary)}</p>` : '') + gkStackTable(['Date', 'Day', 'Status', 'Time'], (a.days || []).filter(x => x.status !== 'future').map(x => [
-    esc(x.date), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
+    esc(dayText(x.date)), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
     x.minutes ? esc(peHours(x.minutes)) : '']), 'No days yet this month.');
 }
 
@@ -417,7 +417,7 @@ function peLeaveView() {
     gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], '') +
     gkInput('Reason (optional)', 'reason', 'maxlength="300"'), 'Ask for leave') : gkWait(mine);
   const myRequests = reqs && !reqs.gkError ? gkStackTable(['Request', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
-    esc(peRequestWhat(r)), esc(r.kind === 'attendance' ? r.date : r.from_date), esc(r.kind === 'attendance' ? '' : r.to_date),
+    esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
       r.status === 'approved' ? 'good' : r.status === 'waiting' ? 'warn' : ''),
     r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}"`) : '']),
@@ -428,11 +428,11 @@ function peLeaveView() {
   const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(c.date), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
     'No staff expense claims.') + `<p class="muted">Expense claims are made and paid in Books, under My claims.</p>`;
   const toDecide = reqs && !reqs.gkError && reqs.can_decide ? gkStackTable(['Name', 'Request', 'From', 'To', 'Reason', ''], (reqs.to_decide || []).map(r => [
-    peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(r.kind === 'attendance' ? r.date : r.from_date), esc(r.kind === 'attendance' ? '' : r.to_date),
+    peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     esc(r.reason), gkButton('review', 'Review', `data-id="${Number(r.ticket_id)}"`)]),
     'Nothing waiting for you.') : '';
   const teamList = team && !team.gkError ? gkStackTable(['Name', 'Leave', 'From', 'To', ''], (team.leave || []).map(r => [
-    peOpen(r.user_id, r.name), esc(r.leave_type), esc(r.from_date), esc(r.to_date), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
+    peOpen(r.user_id, r.name), esc(r.leave_type), esc(dayText(r.from_date)), esc(dayText(r.to_date)), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
     'Nobody is on leave this month.') : gkWait(team);
   return head(title, 'Ask for leave, see what you have left, and who is away.') + gkSections('peLeaveSection', [
     ['mine', 'My leave', () => (mine && !mine.gkError ? gkPanel(`My leave in ${mine.balances.year}`, '', peBalances(mine.balances)) : gkWait(mine)) +

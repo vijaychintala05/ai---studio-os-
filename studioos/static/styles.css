@@ -329,6 +329,10 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
 .w-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:var(--line-width) solid var(--line);border-radius:9px}
 .w-table{border-collapse:collapse;width:100%;font-size:13px}
 .w-table th,.w-table td{padding:7px 9px;border-bottom:var(--line-width) solid var(--line);text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+/* Keep words intact in horizontal scrollers. Stacked rows still wrap to the phone. */
+@media (max-width:600px){
+  .w-table-wrap .w-table:not(.w-table-stack) :is(th,td){overflow-wrap:break-word}
+}
 .w-table th{background:var(--sel);font-weight:600;color:var(--muted)}
 .w-qs,.w-entries{margin:4px 0 0;padding-left:18px;font-size:14px}
 .w-entries li{margin:6px 0;overflow-wrap:anywhere}

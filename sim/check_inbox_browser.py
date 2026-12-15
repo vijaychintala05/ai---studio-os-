@@ -106,6 +106,9 @@ def check(browser, url, password):
         return range.getClientRects().length > 1
     }"""):
         failures.append("Expense date breaks across lines on phones")
+    from walkthrough_checks import narrow_tables, review_checks
+    failures.extend(narrow_tables(page))
+    failures.extend(review_checks(page))
     assert not failures, failures
 
 

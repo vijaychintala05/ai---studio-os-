@@ -514,7 +514,8 @@ function senseContactsBodyHtml() {
     [['all', 'All'], ['vendor', 'Suppliers'], ['client', 'Clients']].map(([k, l]) =>
       `<button type="button" class="sense-filter-pill${SENSE_CONTACTS.filter === k ? ' active' : ''}" data-sense-cfilter="${k}">${l}</button>`
     ).join('') +
-    `<input type="search" class="form-input" id="senseContactSearch" placeholder="Filter by name or GSTIN…" value="${esc(SENSE_CONTACTS.query)}">` +
+    `<label class="form-label" for="senseContactSearch">Filter by name or GSTIN</label>` +
+    `<input type="search" class="form-input" id="senseContactSearch" value="${esc(SENSE_CONTACTS.query)}">` +
     `</div>`;
   const rows = all.map(c => {
     const client = c.kind === 'client';

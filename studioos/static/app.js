@@ -361,7 +361,13 @@ function bankBatchReview(t){
  return `<section class="panel section-gap"><div class="panel-body"><h3>Review bank matches</h3><p>Check every proposed match below against the statement. Each match keeps its own approval record. Saving rechecks the evidence and exact bank amount; a failed check prevents the changes from being saved.</p><label><input type="checkbox" id="bankBatchChecked"> I checked every proposed match against the statement.</label><button class="btn btn-primary" data-action="approve-bank-batch" data-id="${Number(t.id)}">Approve and save bank matches</button></div></section>`;
 }
 function changeFieldLabel(key){
- const known={before_amount_paise:'Previous amount (₹)',gst_treatment:'GST treatment',gstin:'GSTIN',pan:'PAN',payment_terms_days:'Payment terms (days)',name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)'};
+ const known={
+  tds_paise:'TDS (₹)',tds_account_id:'TDS account',deposit_account_id:'Deposit account',
+  ar_account_id:'Accounts receivable',cgst_account_id:'CGST account',sgst_account_id:'SGST account',
+  igst_account_id:'IGST account',rounding_account_id:'Rounding account',estimated_minutes:'Estimated effort',
+  bank_ifsc:'Bank IFSC',bank_masked_number:'Bank account (last digits only)',default_tds_section:'Default TDS section',
+  rcm_kind:'Reverse charge',tds_section:'TDS section',po_id:'Purchase order',attachment_id:'Attachment',
+  before_amount_paise:'Previous amount (₹)',gst_treatment:'GST treatment',gstin:'GSTIN',pan:'PAN',payment_terms_days:'Payment terms (days)',name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)'};
  return known[key]||key.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 }
 function formatProposedLines(lines){
@@ -375,6 +381,37 @@ function formatProposedLines(lines){
   return parts.length?parts.join(' · '):plainStructuredValue(ln);
  }).join('; ');
 }
+function reviewValue(type,key,value){
+ if(typeof value==='string' && (key==='date'||key.endsWith('_date')||key==='valid_until'))return dayText(value);
+ if(key==='gst_treatment'){
+  const choices=PARTY_GST_TREATMENTS[type==='create_vendor'?'vendor':'client'];
+  return choices.find(([code])=>code===value)?.[1]??value;
+ }
+ if(type==='create_task'||type==='update_task'){
+  if(key==='status' && TP_KANBAN_COLUMNS.some(c=>c.key===value))return tpStatusWord(value);
+  if(key==='visibility' && Object.hasOwn(TP_VISIBILITY_WORDS,value))return TP_VISIBILITY_WORDS[value];
+  if(key==='review_requirement' && value==='none')return 'No review required';
+  if(key==='review_requirement' && Object.hasOwn(TP_REVIEW_RULE_WORDS,value))return TP_REVIEW_RULE_WORDS[value];
+  if(key==='task_type' && tpTypeMeta(value).key===value)return tpTypeMeta(value).label;
+  if(key==='estimated_minutes' && Number.isInteger(value))return peHours(value);
+ }
+ if((key==='budget_status'||key==='contract_status') && value==='not_decided')return 'Not decided';
+ if(key==='standard' && value==='india_interiors')return 'Indian interiors and turnkey projects';
+ if(key==='account_type' && value==='accounts_receivable')return 'Accounts receivable';
+ if(key==='supply_type' && value==='intra')return 'Intra-state (CGST + SGST)';
+ if(key==='supply_type' && value==='inter')return 'Inter-state (IGST)';
+ return value;
+}
+
+function reviewLabel(item,key){
+ if((item.item_type==='create_task'||item.item_type==='update_task') && key==='title')return 'Task title';
+ if(item.display_values?.[key]){
+  if(key==='invoice_id')return 'Invoice number';
+  if(key==='quote_id')return 'Quote number';
+ }
+ return changeFieldLabel(key);
+}
+
 function proposedValues(item, data){
  if(item.item_type==='person_custom_fields'&&data?.custom){
   const person=item.display_values?.user_id||'Staff account';
@@ -383,18 +420,20 @@ function proposedValues(item, data){
  }
  const entries=Object.entries(data||{}).filter(([key])=>!IMMUTABLE_ITEM_KEYS.has(key)||key==='receipt_intake_id');
  return entries.length?'<dl class="change-values">'+entries.map(([key,value])=>{
+  if(key==='client' && !value && data.client_id)return '';
   let shown=item.display_values?.[key]??friendlyValue(key,value,item.item_type);
   if(shown===null||shown===undefined){
    if(typeof value==='boolean')shown=value?'Yes':'No';
    else if(key.endsWith('_paise')&&Number.isInteger(value))shown=inr(value/100);
    else if(key.endsWith('_bps')&&Number.isInteger(value))shown=(value/100).toFixed(value%100?2:0)+'%';
    else if(key==='lines'&&Array.isArray(value))shown=formatProposedLines(value);
-   else shown=value;
+   else shown=reviewValue(item.item_type,key,value);
   }
   if(key==='receipt_intake_id'&&Number.isSafeInteger(value)&&value>0){
    return `<dt>Receipt</dt><dd><a href="/api/intake/items/${value}/file">Download receipt photo</a></dd>`;
   }
-  return `<dt>${esc(changeFieldLabel(key))}</dt><dd>${esc(typeof shown==='object'&&shown!==null?plainStructuredValue(shown):shown??'—')}</dd>`;
+  if(shown==='')shown='—';
+  return `<dt>${esc(reviewLabel(item,key))}</dt><dd>${esc(typeof shown==='object'&&shown!==null?plainStructuredValue(shown):shown??'—')}</dd>`;
  }).join('')+'</dl>':'<p class="muted">No values</p>';
 }
 function changeSaveReview(id){
