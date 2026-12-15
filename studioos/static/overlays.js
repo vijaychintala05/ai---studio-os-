@@ -211,6 +211,9 @@ function filterTaskRows(orig, f, me, todayIso) {
 const _ovRender = render;
 render = function () {
   const f = state.ovFilter, orig = state.tasks;
+  const focused = document.activeElement;
+  const taskFocus = state.view === 'tasks' && focused?.matches('#mainContent [data-record-type="task"][data-record-id]')
+    ? Number(focused.dataset.recordId) : null;
   const active = f.status !== 'all' || f.mine || (f.due && f.due !== 'all') || f.sort !== 'due';
   if (state.view === 'tasks' && Array.isArray(orig) && active) {
     const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean));
@@ -233,6 +236,9 @@ render = function () {
   } else _ovRender();
   ovChrome();
   const target = state.ovRecord;
+  if (!target && taskFocus && !focused.isConnected && document.activeElement === document.body) {
+    document.querySelector(`#mainContent [data-record-type="task"][data-record-id="${taskFocus}"]`)?.focus({preventScroll: true});
+  }
   if (target?.view === state.view) {
     const record = document.querySelector(`[data-record-type="${target.type}"][data-record-id="${Number(target.id)}"]`);
     if (record) {
