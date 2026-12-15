@@ -643,7 +643,7 @@ if (typeof tickets === 'function') {
       : empty('◇', 'No matching requests', 'Change requests for this filter appear here.');
     const rightPane = state.ticketDetail
       ? ticketDetail(state.ticketDetail)
-      : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Pick any request on the left to review its fields, journal lines, and approve or reject.')}</div></section>`;
+      : !filtered.length ? '' : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Choose a request from the list to review its details and available actions.')}</div></section>`;
     const rangeText = allRows.length ? `Showing ${offset + 1}–${offset + allRows.length}` : 'Showing 0';
     return head('Change requests', 'Review proposed changes side by side and approve what is ready.') +
       filters +
