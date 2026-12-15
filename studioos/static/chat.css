@@ -1225,6 +1225,11 @@
 .cx-review-panel section { padding: 20px 20px calc(24px + env(safe-area-inset-bottom)); }
 .cx-review-panel input { width: 100%; font-size: 16px; }
 .cx-composer-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
+.cx-draft-picker, .cx-draft-control { display: grid; gap: 8px; }
+.cx-draft-picker { margin-top: 16px; }
+.cx-draft-picker label { font-weight: 600; }
+.cx-draft-picker > button { justify-self: start; min-height: 44px; }
+.cx-draft-picker [role="status"]:empty { display: none; }
 .cx-workspace .cx-block { border-radius: 16px; padding: 16px; background: var(--card); }
 .cx-workspace .cx-block-title { font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
 .cx-workspace .cx-block td { font-variant-numeric: tabular-nums; }

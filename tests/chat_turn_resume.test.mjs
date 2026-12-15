@@ -98,3 +98,62 @@ test('expired events recover the exact authorized answer, never a different mess
   turn.session_id = 'another-thread';
   await assert.rejects(recover({...envelope}), {status: 404});
 });
+
+test('the draft picker lists only the latest open status and excludes unavailable sources', () => {
+  const pending = (id, version) => ({id, status: 'pending', revision: {status: 'open', version}});
+  const state = {messages: [
+    {sources: ['Approved procedure'], card: {id: 7, items: [pending(1, 1), pending(2, 1)]}},
+    {sourcesHidden: true, sources: ['Revoked procedure'], links: [{kind: 'source', id: 20}], card: {id: 7, items: [
+      pending(1, 2), {...pending(2, 1), status: 'rejected'}, pending(3, 1),
+    ]}},
+    {card: {id: 8, status: 'committed', items: [pending(4, 1)]}},
+    {card: {id: 9, items: [pending(5, 1)]}},
+    {card: {id: 9, items: []}},
+  ]};
+  const {cxThreadContext, cxDraftFieldChoices} = runInNewContext(
+    source.slice(source.indexOf('function cxThreadContext('), source.indexOf('function cxChooseDraft(')) +
+    '\n({cxThreadContext, cxDraftFieldChoices})', {state},
+  );
+  const context = cxThreadContext();
+  assert.deepEqual(JSON.parse(JSON.stringify(context.labels)), ['Approved procedure']);
+  assert.equal(context.sources.length, 0);
+  assert.deepEqual(Array.from(context.drafts, ({item}) => [item.id, item.revision.version]), [[1, 2], [3, 1]]);
+  const fields = cxDraftFieldChoices({fields: [
+    {key: 'amount_paise'}, {key: 'id'}, {key: 'company', locked: true},
+  ]});
+  assert.deepEqual(Array.from(fields, field => field.key), ['amount_paise']);
+});
+
+test('selecting a stale draft refuses the edit before showing fields', async () => {
+  const entries = [5, 9].map(id => ({ticket: 7, item: {id, title: 'Fictional expense', revision: {id: 'draft-' + id, version: 1}}}));
+  const requests = [];
+  const panel = {children: [], append(button) { this.children.push(button); }};
+  const dialog = {open: true, querySelector: () => panel};
+  const document = {createElement: () => ({append() {}})};
+  const pick = runInNewContext(
+    source.slice(source.indexOf('function cxChooseDraft('), source.indexOf('function cxContextHtml(')) + '\ncxChooseDraft',
+    {state: {session: 2, sessionId: 'thread'}, document, cxDialog: () => dialog, cxThreadContext: () => ({drafts: entries}),
+      api: async url => { requests.push(url); return {version: 2, ticket_item_id: 9, can_edit: true}; }},
+  );
+  pick();
+  assert.equal(panel.children.length, 2);
+  assert.deepEqual(requests, []);
+  await panel.children[1].onclick();
+  assert.deepEqual(requests, ['/api/ai/drafts/draft-9']);
+  assert.match(panel.textContent, /changed/);
+  assert.equal(panel.innerHTML, undefined);
+});
+
+test('Stop requests cancellation once and leaves the turn eligible for recovery', async () => {
+  const rec = {...envelope};
+  const calls = [];
+  const {cxStop} = runInNewContext(
+    source.slice(source.indexOf('async function cxTurnCancel('), source.indexOf('async function cxResumeTurn(')) +
+    '\n({cxStop})',
+    {state: {chatTurn: rec}, api: async (url, options) => calls.push([url, options.method]), cxTurnStatusText: () => {}},
+  );
+  await Promise.all([cxStop(), cxStop()]);
+  assert.deepEqual(calls, [['/api/ai/turns/turn-1/cancel', 'POST']]);
+  assert.equal(rec.stopping, true);
+  assert.equal(rec.status, undefined);
+});

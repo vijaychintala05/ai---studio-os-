@@ -160,9 +160,15 @@ def test_agent_source_id_is_stable_for_a_message_and_differs_between_messages(mo
     monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
     seen, main = _answer_recorder(monkeypatch)
     user = SimpleNamespace(id=1, role='admin')
-    assert main._agent_reply(None, user, 'hello', 'claude', None, 41) is None
-    assert main._agent_reply(None, user, 'hello', 'claude', None, 41) is None
-    assert main._agent_reply(None, user, 'hello', 'claude', None, 42) is None
+    outcome = main._agent_reply(None, user, 'hello', 'claude', None, 41)
+    assert 'could not complete' in outcome[0]
+    assert outcome[1:] == ([], None, {})
+    outcome = main._agent_reply(None, user, 'hello', 'claude', None, 41)
+    assert 'could not complete' in outcome[0]
+    assert outcome[1:] == ([], None, {})
+    outcome = main._agent_reply(None, user, 'hello', 'claude', None, 42)
+    assert 'could not complete' in outcome[0]
+    assert outcome[1:] == ([], None, {})
     assert seen == ['m41', 'm41', 'm42']
 
 

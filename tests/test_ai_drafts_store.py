@@ -291,7 +291,7 @@ def test_edit_rechecks_ticket_before_replacing_fields(v2):
 
 
 def test_discovery_uses_the_signed_in_roles_actions_and_screens(v2, monkeypatch):
-    from studioos.chat_actions import actions_for, screens_for
+    from studioos.chat_actions import actions_for, legacy_for, screens_for
     for name, role in [('fixture_viewer', 'viewer'), ('fixture_manager', 'manager')]:
         make_user(name, role)
         client = login(name)
@@ -299,6 +299,7 @@ def test_discovery_uses_the_signed_in_roles_actions_and_screens(v2, monkeypatch)
         with SessionLocal() as db:
             user = db.scalar(select(User).where(User.username == name))
             assert result['screens'] == screens_for(user)
+            assert result['legacy'] == legacy_for(user)
             assert {a['key'] for a in result['actions'] if 'key' in a} == {a['key'] for a in actions_for(user)}
     monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
     assert v2.get('/api/ai/config?discover=true').json() == {'v2': False}

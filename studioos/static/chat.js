@@ -227,7 +227,7 @@ function cxAlerts() {
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
   const projectName = state.scope?.project_id ? state.scope.name : '';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div>
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
     <h2>${projectName ? esc(projectName) : 'What are we working on?'}</h2>
     <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work or prepare a draft for approval.'}</p>`}
     ${cxReminders()}
@@ -770,7 +770,9 @@ function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
     && window.AudioContext && window.OfflineAudioContext;
-  const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : 'Message Ask Studio';
+  const openCard = cxOpenDraft();
+  const placeholder = openCard && !openCard.items.some(item => item.revision)
+    ? "Reply to update this draft, or tap a field above" : 'Message Ask Studio';
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
@@ -841,22 +843,97 @@ function cxIsActive() {
 function cxThreadContext() {
   const sources = new Map();
   const labels = new Set();
-  const drafts = new Map();
+  const tickets = new Map();
   for (const message of state.messages) {
     if (!message.sourcesHidden) {
       for (const label of message.sources || []) if (typeof label === 'string') labels.add(label);
-    }
-    for (const link of message.links || []) {
-      if (link.kind === 'source') sources.set(JSON.stringify([link.record_kind, link.project_id, link.id, link.revision]), link);
-    }
-    for (const item of message.card?.items || []) {
-      drafts.delete(item.id);
-      if (item.revision?.status === 'open' && item.status === 'pending') {
-        drafts.set(item.id, {item, ticket: message.card.id});
+      for (const link of message.links || []) {
+        if (link.kind === 'source') sources.set(JSON.stringify([link.record_kind, link.project_id, link.id, link.revision]), link);
       }
     }
+    if (message.card?.id) tickets.set(message.card.id, message.card);
   }
-  return {sources: [...sources.values()], labels: [...labels], drafts: [...drafts.values()]};
+  const drafts = [...tickets.values()].flatMap(card =>
+    ['committed', 'reversed', 'rejected'].includes(card.status) ? [] :
+      (card.items || []).filter(item => item.revision?.status === 'open' && item.status === 'pending')
+        .map(item => ({item, ticket: card.id})));
+  return {sources: [...sources.values()], labels: [...labels], drafts};
+}
+
+function cxDraftFieldChoices(item) {
+  return (item.fields || []).filter(field => !field.locked && field.key !== 'id');
+}
+
+function cxChooseDraft() {
+  const session = state.session;
+  const thread = state.sessionId;
+  const dialog = cxDialog('Choose a draft to edit');
+  const panel = dialog.querySelector('section');
+  const entries = cxThreadContext().drafts;
+  if (!entries.length) {
+    panel.textContent = 'There are no open drafts in this conversation.';
+    return;
+  }
+  for (const {item, ticket} of entries) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'cx-context-item';
+    const title = document.createElement('strong');
+    title.textContent = (item.title || 'Draft') + ' · v' + item.revision.version;
+    const details = document.createElement('span');
+    details.textContent = item.line || 'Ticket #' + ticket;
+    button.append(title, details);
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      const url = '/api/ai/drafts/' + encodeURIComponent(item.revision.id);
+      try {
+        const current = await api(url);
+        if (!dialog.open || session !== state.session || thread !== state.sessionId) return;
+        if (current.version !== item.revision.version || current.ticket_item_id !== item.id || !current.can_edit) {
+          throw new Error('This draft has changed. Open its ticket to review the current values.');
+        }
+        const fields = cxDraftFieldChoices(item);
+        panel.innerHTML = `<h3>${esc(current.title)} · v${Number(current.version)}</h3>
+          <form class="cx-draft-picker"><label for="cxDraftField">Field to edit</label>
+          <select class="form-input" id="cxDraftField" required>
+            <option value="">Choose a field</option>${fields.map((field, index) =>
+              `<option value="${index}">${esc(field.label)}</option>`).join('')}
+          </select><div class="cx-draft-control"></div>
+          <p class="cx-fine" role="status"></p>
+          <button type="submit" class="btn btn-primary" disabled>Preview changes</button></form>`;
+        const form = panel.querySelector('form');
+        const select = form.querySelector('select');
+        const control = form.querySelector('.cx-draft-control');
+        const submit = form.querySelector('button');
+        const field = () => select.value === '' ? null : fields[Number(select.value)];
+        select.onchange = () => {
+          const chosen = field();
+          control.innerHTML = chosen ? `<label for="cxDraftValue">${esc(chosen.label)}</label>${cxFieldInput(item, chosen, 'cxDraftValue')}` : '';
+          submit.disabled = !chosen;
+        };
+        form.onsubmit = event => {
+          event.preventDefault();
+          const chosen = field();
+          if (!chosen || session !== state.session || thread !== state.sessionId) return;
+          const value = cxCoerce(item, chosen.key, new FormData(form).get('value'));
+          if (value.error) {
+            form.querySelector('[role="status"]').textContent = value.error;
+            control.querySelector('.form-input')?.focus();
+            return;
+          }
+          dialog.close();
+          cxReviewEdit(item, cxAfterWith(item.after, chosen.key, value.value));
+        };
+        select.focus();
+      } catch (error) {
+        if (dialog.open) panel.textContent = error.message || 'Could not check the draft.';
+      } finally {
+        button.disabled = false;
+      }
+    };
+    panel.append(button);
+  }
 }
 
 function cxContextHtml() {
@@ -876,7 +953,7 @@ function cxDialog(title) {
   const dialog = document.createElement('dialog');
   dialog.className = 'cx-review-panel';
   dialog.setAttribute('aria-label', title);
-  dialog.innerHTML = `<header><strong>${esc(title)}</strong><button type="button" class="cx-icon-btn" aria-label="Close">×</button></header><section></section>`;
+  dialog.innerHTML = `<header><strong>${esc(title)}</strong><button type="button" class="cx-icon-btn" aria-label="Close" title="Close">×</button></header><section></section>`;
   dialog.querySelector('button').onclick = () => dialog.close();
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
   dialog.addEventListener('click', event => {
@@ -896,7 +973,7 @@ async function cxExplore() {
     const catalog = await api('/api/ai/config?discover=true');
     if (!dialog.open || session !== state.session) return;
     if (!catalog.v2) { dialog.close(); return; }
-    const rows = [...catalog.screens, ...catalog.actions];
+    const rows = [...catalog.screens, ...catalog.actions, ...(catalog.legacy || [])];
     panel.innerHTML = '<input class="form-input" type="search" aria-label="Search actions and screens" placeholder="Search actions and screens"><div class="cx-results"></div>';
     const input = panel.querySelector('input');
     const results = panel.querySelector('.cx-results');
@@ -968,7 +1045,7 @@ async function cxMountWorkspace() {
     const drafts = document.createElement('button');
     drafts.className = 'cx-icon-btn';
     drafts.textContent = 'Review drafts (' + count + ')';
-    drafts.onclick = contextButton.onclick;
+    drafts.onclick = cxChooseDraft;
     actions.append(drafts);
   }
   root.querySelector('.cx-composer').prepend(actions);

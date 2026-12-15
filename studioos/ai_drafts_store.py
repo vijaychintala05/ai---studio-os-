@@ -202,6 +202,23 @@ def edit_draft(db, user, draft_id: str, changes: dict, expected_version: int | N
     Makes a new version and returns ``{version, changes: [{field, label, before, after}]}``. The values are changed through
     the ticket's own edit step, so the ticket checks (allowed fields, project access, validation) apply, and the item goes back
     to "waiting for approval" with an "edited" mark, exactly as an edit on the ticket screen does."""
+    for attempt in range(3):
+        try:
+            return _edit_draft_once(db, user, draft_id, changes, expected_version, note)
+        except IntegrityError as error:
+            db.rollback()
+            detail = str(error.orig).lower()
+            version_collision = 'ux_ai_draft_version' in detail or (
+                'unique constraint failed' in detail and 'ai_draft_versions.draft_id' in detail
+                and 'ai_draft_versions.version' in detail
+            )
+            if not version_collision or attempt == 2:
+                raise DraftError(409, 'The draft changed. Refresh it before editing again.') from error
+    raise AssertionError('Draft edit retry loop exited unexpectedly.')
+
+
+def _edit_draft_once(db, user, draft_id, changes, expected_version, note):
+    """Each attempt repeats the access, version and fingerprint checks under the ticket lock."""
     from . import main as app_main
     app_main._lock_ticket_changes(db)
     draft = get_draft(db, user, draft_id, lock=True)
@@ -237,9 +254,6 @@ def edit_draft(db, user, draft_id: str, changes: dict, expected_version: int | N
     except HTTPException as error:
         db.rollback()
         raise _ticket_error(error) from None
-    except IntegrityError as error:
-        db.rollback()
-        raise DraftError(409, 'The draft changed. Refresh it before editing again.') from error
     after = dict(item.after_data or {})
     return {'draft_id': draft.id, 'version': draft.version, 'changes': diff_words(db, draft.kind, old, after)}
 

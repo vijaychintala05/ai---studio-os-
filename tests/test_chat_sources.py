@@ -160,7 +160,8 @@ def test_a_recording_failure_cannot_leave_unprotected_prose(admin, world, script
         raise RuntimeError('cannot record')
     monkeypatch.setattr(chat_sources, 'record_sources', boom)
     r = _ask(admin, scripted)
-    assert r.status_code == 409, r.text
+    assert r.status_code == 200, r.text
+    assert 'Could not verify the sources' in r.json()['reply']
     assert 'Two fictional projects exist.' not in r.text
     with SessionLocal() as db:
         assert db.scalar(select(ChatMessage.id).where(
