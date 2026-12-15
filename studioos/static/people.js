@@ -66,7 +66,7 @@ function pePeopleView() {
   const shown = people.filter(p => showLeavers || p.status !== 'exited');
   const where = p => [p.work_location, p.work_state_name].filter(Boolean).map(esc).join(', ');
   const status = p => p.status === 'active' ? '' : pill(p.status_label, p.status === 'exited' ? 'critical' : 'warn');
-  const list = gkStackTable(['Name', 'Designation', 'Department', 'Reports to', 'Place of work', ''], shown.map(p => [
+  const list = gkStackTable(['Name', fieldLabel('person', 'designation'), fieldLabel('person', 'department'), 'Reports to', 'Place of work', ''], shown.map(p => [
     peOpen(p.id, p.name), esc(p.designation), esc(p.department), esc(p.manager_name), where(p), status(p)]), 'Nobody to show.') +
     (people.some(p => p.status === 'exited') ? gkButton('leavers', showLeavers ? 'Hide people who left' : 'Show people who left') : '');
   const attention = people.filter(p => p.login_still_on);
@@ -94,8 +94,8 @@ function peJobForm(p, d, choices) {
   const states = [['', 'Not set'], ...(choices.firm_states || []).map(s => [s.code, s.name])];
   return gkForm('job',
     gkInput('Applies from', 'effective_from', 'required', 'date') +
-    gkInput('Designation', 'designation', 'maxlength="100"', 'text', p.designation) +
-    gkInput('Department', 'department', 'maxlength="100"', 'text', p.department) +
+    gkInput(fieldLabel('person', 'designation'), 'designation', 'maxlength="100"', 'text', p.designation) +
+    gkInput(fieldLabel('person', 'department'), 'department', 'maxlength="100"', 'text', p.department) +
     gkSelect('Reports to', 'manager_id', managers, p.manager_id || '') +
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
@@ -131,13 +131,13 @@ function pePersonView() {
   const p = d.person;
   const choices = d.can_edit ? gkGet('pe:choices', () => api('/api/people/choices')) : null;
   const details = `<div class="g-values">` + [
-    peKv('Designation', esc(p.designation)), peKv('Department', esc(p.department)),
+    peKv(fieldLabel('person', 'designation'), esc(p.designation)), peKv(fieldLabel('person', 'department'), esc(p.department)),
     peKv('Reports to', p.manager_id ? peOpen(p.manager_id, p.manager_name) : ''),
     peKv('People who report to them', (d.reports || []).map(r => peOpen(r.id, r.name)).join(', ')),
     peKv('Place of work', esc([p.work_location, p.work_state_name].filter(Boolean).join(', '))),
     peKv('Status', esc(p.status_label) + (p.last_working_day ? ` <small class="muted">last day ${esc(p.last_working_day)}</small>` : '')),
     peKv('Employee code', esc(p.employee_code)), peKv('Employment type', esc(p.employment_type_label)),
-    peKv('Joined', esc(p.joining_date)), peKv('Email', esc(p.email)), peKv('Phone', esc(p.phone)),
+    peKv(fieldLabel('person', 'joining_date'), esc(p.joining_date)), peKv(fieldLabel('person', 'email'), esc(p.email)), peKv(fieldLabel('person', 'phone'), esc(p.phone)),
     d.emergency_contact ? peKv('Emergency contact', esc([d.emergency_contact.name, d.emergency_contact.phone].filter(Boolean).join(', '))) : '',
   ].join('') + `</div>` + (p.login_still_on ? `<p>${pill('Left the firm but can still sign in', 'warn')}</p>` : '');
 
@@ -162,7 +162,7 @@ function pePersonView() {
   }
   if (d.jobs) {
     parts.push(['jobs', 'Job history', () => gkPanel('Job history', 'Every change, newest first. The last row is what was saved when their login was made.',
-      gkStackTable(['From', 'Designation', 'Department', 'Reports to', 'Place of work', 'Why'], d.jobs.map(j => [
+      gkStackTable(['From', fieldLabel('person', 'designation'), fieldLabel('person', 'department'), 'Reports to', 'Place of work', 'Why'], d.jobs.map(j => [
         esc(j.effective_from || (j.opening ? 'Start' : '')), esc(j.designation), esc(j.department), esc(j.manager_name),
         esc([j.work_location, j.work_state_name].filter(Boolean).join(', ')), esc(j.opening ? 'When the login was made' : j.reason)]), 'No job recorded.'))]);
   }
@@ -365,7 +365,7 @@ function peAttendance(a) {
   const summary = ['present', 'half_day', 'leave', 'half_leave', 'absent', 'no_time', 'off_worked'].filter(k => counts[k])
     .map(k => `${PE_STATUS[k][0]}: ${peDays(counts[k])}`).join(' · ');
   return (summary ? `<p>${esc(summary)}</p>` : '') + gkStackTable(['Date', 'Day', 'Status', 'Time'], (a.days || []).filter(x => x.status !== 'future').map(x => [
-    esc(x.date), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
+    esc(dayText(x.date)), esc(x.weekday), (PE_STATUS[x.status] || ['', ''])[0] ? pill(x.label || PE_STATUS[x.status][0], PE_STATUS[x.status][1]) : '',
     x.minutes ? esc(peHours(x.minutes)) : '']), 'No days yet this month.');
 }
 
@@ -417,7 +417,7 @@ function peLeaveView() {
     gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], '') +
     gkInput('Reason (optional)', 'reason', 'maxlength="300"'), 'Ask for leave') : gkWait(mine);
   const myRequests = reqs && !reqs.gkError ? gkStackTable(['Request', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
-    esc(peRequestWhat(r)), esc(r.kind === 'attendance' ? r.date : r.from_date), esc(r.kind === 'attendance' ? '' : r.to_date),
+    esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
       r.status === 'approved' ? 'good' : r.status === 'waiting' ? 'warn' : ''),
     r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}"`) : '']),
@@ -428,11 +428,11 @@ function peLeaveView() {
   const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(c.date), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
     'No staff expense claims.') + `<p class="muted">Expense claims are made and paid in Books, under My claims.</p>`;
   const toDecide = reqs && !reqs.gkError && reqs.can_decide ? gkStackTable(['Name', 'Request', 'From', 'To', 'Reason', ''], (reqs.to_decide || []).map(r => [
-    peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(r.kind === 'attendance' ? r.date : r.from_date), esc(r.kind === 'attendance' ? '' : r.to_date),
+    peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     esc(r.reason), gkButton('review', 'Review', `data-id="${Number(r.ticket_id)}"`)]),
     'Nothing waiting for you.') : '';
   const teamList = team && !team.gkError ? gkStackTable(['Name', 'Leave', 'From', 'To', ''], (team.leave || []).map(r => [
-    peOpen(r.user_id, r.name), esc(r.leave_type), esc(r.from_date), esc(r.to_date), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
+    peOpen(r.user_id, r.name), esc(r.leave_type), esc(dayText(r.from_date)), esc(dayText(r.to_date)), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
     'Nobody is on leave this month.') : gkWait(team);
   return head(title, 'Ask for leave, see what you have left, and who is away.') + gkSections('peLeaveSection', [
     ['mine', 'My leave', () => (mine && !mine.gkError ? gkPanel(`My leave in ${mine.balances.year}`, '', peBalances(mine.balances)) : gkWait(mine)) +

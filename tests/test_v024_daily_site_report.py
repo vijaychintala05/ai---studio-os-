@@ -39,7 +39,8 @@ def test_task_form_offers_a_people_picker_when_the_team_is_known():
     import json
     fn = JS[JS.index('function assigneeField'):JS.index('function formRequestKey')]
     script = ("const esc=s=>String(s);const field=()=>'TEXTBOX';const state={users:[{display_name:'Fictional Ravi',username:'ravi',role:'site_engineer',active:true},{display_name:'Old',username:'old',role:'architect',active:false},{display_name:'Watcher',username:'w',role:'viewer',active:true}]};\n"
-              + fn + "\nconsole.log(assigneeField());state.users=[];console.log(assigneeField());")
+              + (pathlib.Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'fields.js').read_text(encoding='utf-8') + '\n' + fn + "\nconsole.log(assigneeField());state.users=[];console.log(assigneeField());")
     out = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout
     assert 'Fictional Ravi · site engineer' in out and 'Old' not in out and 'Watcher' not in out
-    assert out.strip().splitlines()[-1] == 'TEXTBOX'
+    last = out.strip().splitlines()[-1]   # no team list: a plain text box (placeholder), not a picker
+    assert '<input' in last and 'e.g. Ravi' in last and '<select' not in last

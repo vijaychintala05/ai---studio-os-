@@ -7,16 +7,14 @@ from difflib import SequenceMatcher
 from datetime import timedelta
 from sqlalchemy import select
 from .db import ChatMessage, Project, Cost, Task, Party, now
+from . import validators
 
 PHONE = re.compile(r'^[6-9][0-9]{9}$')
 
 def clean_phone(value):
     if value in (None, ''): return ''
-    s=str(value).strip()
-    if s.startswith('+91'): s=s[3:]
-    elif s.startswith('91') and len(re.sub(r'\D','',s))==12:s=s[2:]
-    s=re.sub(r'[\s\-()]','',s)
-    if not PHONE.fullmatch(s): raise ValueError('Indian phone must be 10 digits and start with 6–9')
+    s=validators.phone_digits(str(value))   # the one phone rule (validators.py)
+    if s is None: raise ValueError('Indian phone must be 10 digits and start with 6–9')
     return s
 
 def normalized(value):

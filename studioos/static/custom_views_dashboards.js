@@ -51,7 +51,7 @@ const CVD_OPS = [
 ];
 
 function cvdCanBuildView() { return CVD_VIEW_PROPOSERS.includes(state.user?.role); }
-function cvdCanShareView() { return ['admin', 'manager'].includes(state.user?.role); }
+function cvdCanShareView() { return roleIn('BROAD_SCOPE_ROLES'); }
 function cvdSlug(text, fallback) {
   const s = String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
   return /^[a-z]/.test(s) && s.length > 1 ? s : (fallback || 'item') + '_' + (s || Date.now().toString(36).slice(-4));

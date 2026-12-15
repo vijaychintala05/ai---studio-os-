@@ -90,7 +90,7 @@ function plLoad() {
 function projects() {
   const title = head('Projects', 'The jobs that need you are listed first.', 'New project', 'project');
   const list = state.projects.length ? state.projects : state.budgets;
-  if (!list.length) return title + empty('▤', 'No projects yet', 'Create your first project to begin.');
+  if (!list.length) return title + empty('▤', 'No projects yet', isApprover() ? 'Create your first project to begin.' : 'Ask your manager to check your project access.');
   if (state.pl.of !== state.projects) plLoad();                    // refreshed data means the list asks again
   const data = state.pl.data;
   const info = new Map((data?.projects || []).map(r => [r.id, r]));

@@ -53,7 +53,7 @@ function twMyPanels() {
     leave = gkStackTable(['From', 'To', 'Kind', ''], [...ahead, ...past].map(l => [esc(dayText(l.start_date)), esc(dayText(l.end_date)), esc(twLeaveWord(l.kind)),
       gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}"`)]), 'No leave recorded.');
   }
-  const estimate = ['admin', 'manager', 'architect'].includes(state.user?.role) && tasks.length
+  const estimate = roleIn('TASK_CREATE_ROLES') && tasks.length
     ? gkPanel('Estimate a task', 'Used by the workload warning.', gkForm('estimate', gkSelect('Task', 'task_id', tasks.map(t => [t.id, t.title]), tasks[0].id) +
       gkInput('Estimate in hours', 'hours', 'required inputmode="decimal"'), 'Draft estimate')) : '';
   return gkSections('twSection', [

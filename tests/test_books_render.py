@@ -1,4 +1,5 @@
 """Run Books view functions with fictional account data."""
+from tests.format_js import FORMAT_JS
 import json
 from pathlib import Path
 import shutil
@@ -27,7 +28,7 @@ const inr = value => `Rs ${value}`;
 const gstRateOptions = () => '';   // app.js helpers that draw the server's GST and TDS lists
 const tdsSectionOptions = () => '';
 const defaultTermsDays = () => 30;   // app.js: the server's default payment term
-""" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
 state.bk.billOpts = {companies: [{id: 1, name: 'Fictional Company'}], vendors: [], documents: [], accounts: [], projects: [], today: '2026-11-01'};
 const bill = bkBillFormHtml();
 state.bk.partyId = 7;
@@ -56,7 +57,7 @@ const head = title => `<h1>${title}</h1>`;
 const empty = () => '';
 const inr = value => `Rs ${value}`;
 const pill = text => `<span>${text}</span>`;
-""" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
 const ageing = {current: 4127, days_31_60: 0, days_61_90: 0, over_90: 0};
 state.bk.home = {companies: [{name: 'Fictional Company', open_bills: 1, posted_expense_paise: 8173,
   payable_paise: 4127, ageing, banks: [], closed_months: [], unmatched_payments: {count: 0, paise: 0},
@@ -97,7 +98,7 @@ const head = title => `<h1>${title}</h1>`;
 const financial = () => '';
 const projectRows = () => '';
 const isAdmin = () => true;
-""" + view + """
+""" + FORMAT_JS + view + """
 const afterLoad = budgets();
 delete state.budgetLedger;
 delete state.session;
@@ -129,7 +130,7 @@ const head = () => '';
 const empty = () => '';
 let render = () => {};
 let switchView = view => { state.view = view; render(); };
-""" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function check() {
   switchView('books');

@@ -6,6 +6,7 @@ even when the client's record says otherwise (the bill form already used the sup
 its dates as 2026-11-10."""
 from __future__ import annotations
 
+from tests.format_js import FORMAT_JS
 import json
 import re
 import shutil
@@ -86,7 +87,8 @@ def _harness() -> str:
     "const bfAmountHtml = p => `Rs ${p}`; const money = p => `Rs ${p}`; const bfRs = p => `Rs ${p}`;\n"
     + next(line for line in APP.splitlines() if line.startswith('function dayText(')) + "\nconst bfDay = dayText;\n"
     + SALES[SALES.index('const salesOption '):SALES.index('const salesOptions ')]
-    + "\n".join(_fn(SALES, n) for n in ('salesAddDays', 'salesClientTerms', 'salesTermsChoices', 'salesApplyClientTerms')) + "\n"
+    + FORMAT_JS + "\nconst salesAddDays = addDaysIso;\n"   # salesAddDays is now the shared helper from format.js
+    + "\n".join(_fn(SALES, n) for n in ('salesClientTerms', 'salesTermsChoices', 'salesApplyClientTerms')) + "\n"
     + "\n".join(_fn(BANK, n) for n in ('bfMatchedHtml', 'bfStatementHtml')) + """
 const state = {bf: {feed: {reconciliations: []},
   matched: {has_more: false, matches: [{id: 3, journal_id: 41, statement_reference: 'UTR-1', signed_amount_paise: -50000,

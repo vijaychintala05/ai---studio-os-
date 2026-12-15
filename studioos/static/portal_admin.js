@@ -31,7 +31,7 @@ async function paLoad(pid) {
       [a.deliverables, a.documents] = await Promise.all([api(`/api/portal/${pid}/deliverables`).then(r => r.deliverables), api(`/api/portal/${pid}/documents`).then(r => r.documents)]);
     }
     // What the client answered, kept with the files; only the owner and managers may read it.
-    if (a.tab === 'files' && ['admin', 'manager'].includes(state.user?.role)) a.decisions = (await api(`/api/portal/${pid}/decisions`)).decisions;
+    if (a.tab === 'files' && roleIn('CLIENT_LINK_ROLES')) a.decisions = (await api(`/api/portal/${pid}/decisions`)).decisions;
     if (a.tab === 'records') a.records = await api(`/api/portal/${pid}/conversations`);
     if (a.tab === 'setup') a.setup = await api(`/api/portal/${pid}`);
   } catch (e) {

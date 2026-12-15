@@ -65,7 +65,8 @@ def test_the_details_form_has_every_new_person_field_filled_in():
         at = text.index(f'function {name}(')
         return text[at:text.index('\n}\n', at) + 3]
 
-    script = ("const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/\"/g, '&quot;');\n"
+    from tests.format_js import FIELDS_JS
+    script = ("const state = {};\n" + FIELDS_JS + "const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/\"/g, '&quot;');\n"
               + ''.join(fn(kit, n) for n in ('gkOptions', 'gkInput', 'gkSelect', 'gkForm')) + fn(source, 'peDetailsForm')
               + """
 const p = {id: 5, display_name: 'Fictional Ravi Kumar', email: 'ravi@example.test', phone: '9876543210',

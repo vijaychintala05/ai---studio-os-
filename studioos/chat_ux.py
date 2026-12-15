@@ -95,7 +95,7 @@ FIELD_LABELS = {
     'link_id': 'Project contact link', 'role': 'Role on the project',
     'project': 'Project', 'name': 'Name', 'client': 'Client', 'client_phone': 'Client phone',
     'location': 'Location', 'start_date': 'Start date', 'amount_paise': 'Amount', 'stage': 'Stage',
-    'phone': 'Phone', 'gstin': 'GSTIN', 'trade': 'Trade', 'title': 'What', 'assignee': 'Assigned to',
+    'phone': 'Phone', 'gstin': 'GSTIN', 'trade': 'Trade', 'title': 'What', 'assignee': 'Assignee',
     'due_date': 'Due', 'progress': 'Progress', 'status': 'Status', 'kind': 'Type', 'vendor': 'Vendor',
     'payment_mode': 'Paid by', 'date': 'Date', 'gst_included': 'GST', 'category': 'Category',
     'cost_id': 'For bill', 'note': 'Note', 'record_type': 'Kind', 'data': 'Details', 'idea': 'Idea',

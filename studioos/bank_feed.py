@@ -20,6 +20,7 @@ from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
 
 from .bank_matching import BANK_MATCH_FIELDS, BANK_MATCH_TYPES
+from .amount_text import AmountError, paise_from_digits
 
 BANK_FEED_TYPES = frozenset({'finance_bank_rule', 'finance_unreconcile_bank'}) | BANK_MATCH_TYPES
 BANK_FEED_FIELDS = {
@@ -99,8 +100,7 @@ def _parse_rupees_to_paise(raw: str) -> int:
         clean = clean[1:-1].strip()
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]{1,2})?', clean):
         raise ValueError(f'Invalid amount in CSV: {raw!r}')
-    whole, _, fraction = clean.partition('.')
-    paise = int(whole) * 100 + int(fraction.ljust(2, '0'))
+    paise = paise_from_digits(clean)
     return -paise if neg else paise
 
 

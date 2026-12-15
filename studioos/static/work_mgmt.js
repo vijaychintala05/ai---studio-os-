@@ -61,7 +61,7 @@ function wmProjectOpts() {
     .join('');
 }
 
-const WM_CAN_WRITE = () => ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+const WM_CAN_WRITE = () => roleIn('WORK_ROLES');
 
 // status and role words people read; the stored codes stay as they are
 const WM_WORDS = {draft: 'Draft', in_review: 'In review', revision_requested: 'Revision requested', approved: 'Approved', issued_gfc: 'Issued for construction',
@@ -92,7 +92,7 @@ function wmDrawingsTab() {
   const tax = state.wm.options.taxonomy || {};
   const discOpts = (tax.drawing_disciplines || [])   // the server's lists (work_mgmt_models), sent with the form options
     .map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
-  const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+  const canWrite = roleIn('WORK_ROLES');
   const rows = (state.wm.drawings || []).map(d => `
     <tr>
       <td><strong>${esc(d.drawing_no)}</strong></td>
@@ -152,7 +152,7 @@ function wmMilestonesTab() {
   const tax = state.wm.options.taxonomy || {};
   const phaseOpts = (tax.milestone_phases || [])
     .map(d => `<option value="${esc(d)}"${d === 'Design' ? ' selected' : ''}>${esc(d)}</option>`).join('');
-  const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+  const canWrite = roleIn('WORK_ROLES');
   const mRows = (state.wm.milestones || []).map(m => `
     <tr>
       <td><strong>${esc(m.title)}</strong><div class="muted">${esc(m.project_name)} · ${esc(m.phase)}</div></td>
@@ -212,7 +212,7 @@ function wmQty(n) {
 }
 
 function wmRfiBoqTab() {
-  const canWrite = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+  const canWrite = roleIn('WORK_ROLES');
   const rRows = (state.wm.rfis || []).map(r => `
     <tr><td><strong>${esc(r.rfi_no)}</strong> (${r.kind === 'rfi' ? 'RFI' : 'Submittal'})</td><td>${esc(r.title)}<div class="muted">${esc(r.project_name)}</div></td><td>${WM_CAN_WRITE() ? wmStatusSelect('rfis', r.id, r.status, (state.wm.options.taxonomy || {}).rfi_statuses || []) : `<span class="badge">${esc(wmWord(r.status))}</span>`}</td><td>${wmRfiLate(r) ? pill(wmDay(r.due_date), 'critical') + ' <span class="muted">Overdue</span>' : esc(wmDay(r.due_date))}</td><td>${wmEditButton('rfis', r)}</td></tr>`).join('');
   const bRows = (state.wm.boq || []).map(b => `

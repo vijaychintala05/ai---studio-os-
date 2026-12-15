@@ -6,7 +6,7 @@ const TR_KINDS = [['rate', 'Rate'], ['threshold', 'Threshold'], ['section_alias'
 const trKindName = k => (TR_KINDS.find(x => x[0] === k) || [0, k])[1];
 function trFormatEntry(k, x) {
   if (typeof x === 'number' && /_bps$/i.test(k)) return `${k.replace(/_bps$/i, '')}: ${(x / 100).toFixed(2).replace(/\.00$/, '')}%`;
-  if (typeof x === 'number' && /_paise$/i.test(k)) return `${k.replace(/_paise$/i, '')}: ₹${(x / 100).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+  if (typeof x === 'number' && /_paise$/i.test(k)) return `${k.replace(/_paise$/i, '')}: ${paiseText(x, {fixed: true})}`;
   return `${k} = ${typeof x === 'object' ? JSON.stringify(x) : x}`;
 }
 const trValueText = v => Object.entries(v || {}).map(([k, x]) => trFormatEntry(k, x)).join('; ');
@@ -31,7 +31,7 @@ function trView() {
   const sub = 'Dated rules used for tax. A new rule starts on its date; older entries keep the rule that applied then.';
   const rules = gkGet('tr:rules', () => api('/api/tax-rules'));
   let list = gkWait(rules);
-  const mayChange = ['admin', 'accounts'].includes(state.user?.role);
+  const mayChange = roleIn('BOOKS_ROLES');
   if (Array.isArray(rules)) {
     list = gkTable(['Kind', 'Rule', 'Applies to', 'Value', 'From', ''], rules.map(r => [esc(trKindName(r.kind)), esc(r.key), esc(r.scope || 'Everyone'),
       esc(trValueText(r.value)), esc(r.effective_from), mayChange ? gkButton('retire', 'Retire', `data-id="${Number(r.id)}"`) : '']), 'No tax rule has been recorded yet.');

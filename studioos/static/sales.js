@@ -13,19 +13,12 @@ const SALES_STATES = {
   '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala', '33': 'Tamil Nadu', '34': 'Puducherry',
   '35': 'Andaman and Nicobar Islands', '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh',
 };
-const salesMoney = paise => '₹' + (paise / 100).toLocaleString('en-IN', {
-  minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
+const salesMoney = paise => paiseText(paise, {fixed: true});
 const salesOption = (value, label, selected) =>
   `<option value="${esc(value)}"${String(value) === String(selected) ? ' selected' : ''}>${esc(label)}</option>`;
 const salesOptions = (rows, selected) => rows.map(row => salesOption(row.id, row.name, selected)).join('');
 const salesBook = () => state.sales ||= {tab: 'quotes', companyId: null, clientId: null, form: null, q: '', statusFilter: 'all', stmtFrom: '', stmtTo: '', statementLoading: false, statementError: null};
-function salesAddDays(iso, days) {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
-  const d = new Date(iso + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + Math.max(0, Number(days) || 0));
-  return d.toISOString().slice(0, 10);
-}
+const salesAddDays = addDaysIso;
 const salesCompany = book => book.options.companies.find(row => row.id === book.companyId);
 const salesProject = (book, id) => book.options.projects.find(row => Number(row.id) === Number(id));
 function salesFormCompany(book, form) {
@@ -192,7 +185,7 @@ function salesRegisterTableHtml(book) {
       return `<tr class="sales-quote-row"><th scope="row" data-label="Quote"><span class="sales-quote-number">${esc(quote.quote_number)}</span></th>
         <td data-label="Client"><span class="sales-quote-client">${esc(salesName(book.options.clients, quote.client_id))}</span></td>
         <td data-label="Project">${esc(salesName(book.options.projects, quote.project_id))}</td>
-        <td data-label="Ver.">v${Number(quote.version)}</td><td data-label="Valid until">${esc(quote.valid_until)}</td>
+        <td data-label="Ver.">v${Number(quote.version)}</td><td data-label="Valid until">${esc(salesDay(quote.valid_until))}</td>
         <td class="num sales-quote-total-cell" data-label="Total"><span class="sales-quote-total">${total}</span></td>
         <td class="sales-quote-status-cell" data-label="Status"><span class="sales-quote-status">${status}</span></td>
         <td data-label="Actions"><div class="money-row-actions">${quotePdf}${actions}</div></td></tr>`;

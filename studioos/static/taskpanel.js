@@ -19,7 +19,7 @@ const tpState = {
 function tpResetDraft(opts = {}) {
   const pre = opts.prefill || {};
   const me = state.user?.display_name || state.user?.username || '';
-  const canProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  const canProject = roleIn('TASK_CREATE_ROLES');
   const hasProjects = Array.isArray(state.projects) && state.projects.length > 0;
   const editing = Boolean(tpState.editTaskId);
   // A saved task keeps its own kind: a site engineer may edit a project task without it turning personal.
@@ -274,7 +274,7 @@ function tpRenderPanel() {
   const extras = typeof regControl === 'function'
     ? tpFormFields().filter(f => f.custom).map(f => `<div class="field"><label for="f-${esc(f.name)}">${tpLabel(f.name)}</label>${regControl(f, 'f-' + f.name, d.custom[f.name] || '', 'custom.' + f.name)}</div>`).join('')
     : '';
-  const priorities = opts.priorities || tpField('priority').options || ['Low', 'Medium', 'High', 'Critical'];
+  const priorities = opts.priorities || tpField('priority').options || taskPriorities();
   // An older priority (Urgent) is still a saved value: show it chosen rather than lighting nothing.
   const priorityChoices = d.priority && !priorities.includes(d.priority) ? [...priorities, d.priority] : priorities;
   const scopeLocked = editing ? ' disabled title="A saved task stays in its project"' : '';
@@ -683,9 +683,9 @@ async function openTaskDetailDrawer(taskId) {
     const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
       ? Number(lastSubmission.actor_id) === Number(state.user?.id)
       : lastSubmission.actor === (state.user?.display_name || state.user?.username));
-    const canDecideReview = t.status === 'in_review' && !submittedByMe && ['admin', 'manager', 'architect'].includes(state.user?.role);
-    const canEdit = t.is_personal || ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
-    const canDeleteTask = ['admin', 'manager'].includes(state.user?.role) || (t.is_personal && t.created_by_id === state.user?.id);
+    const canDecideReview = t.status === 'in_review' && !submittedByMe && roleIn('TASK_CREATE_ROLES');
+    const canEdit = t.is_personal || roleIn('WORK_ROLES');
+    const canDeleteTask = roleIn('APPROVER_ROLES') || (t.is_personal && t.created_by_id === state.user?.id);
 
     const dateRange = (t.start_date && t.due_date) ? `${dayText(t.start_date)} → ${dayText(t.due_date)}` : (t.due_date || t.start_date ? dayText(t.due_date || t.start_date) : 'Not set');
     const createdFmt = time(t.created_at);                    // local time, not the stored UTC clock
@@ -1202,7 +1202,7 @@ function tpTaskCardHtml(t, {showProject, canAct, showMove}) {
 }
 
 function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope, shownCount, filter}) {
-  const canCreateProject = ['admin', 'manager', 'architect'].includes(state.user?.role);
+  const canCreateProject = roleIn('TASK_CREATE_ROLES');
   const f = filter || tpViewPrefs.filters[context] || {q: '', assignee: 'all', status: 'all', priority: 'all', taskType: 'all', mine: false, sort: 'due'};
   const activeCount = [Boolean(f.q && f.q.trim()), Boolean(f.projectId && f.projectId !== 'all'), Boolean(f.assignee && f.assignee !== 'all'), f.status !== 'all', f.priority !== 'all', f.taskType !== 'all', Boolean(f.mine), Boolean(f.overdue), Boolean(f.waitingReview)].filter(Boolean).length;
   const assigneeNames = [...new Set([
@@ -1260,7 +1260,7 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
           </select>
           <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
             <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
-            ${['Critical', 'High', 'Medium', 'Low'].map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
+            ${[...taskPriorities()].reverse().map(p => `<option class="tp-opt-${p.toLowerCase()}" value="${p}"${f.priority === p ? ' selected' : ''}>● ${p}</option>`).join('')}
           </select>
           <select class="tp-filter-select ${f.taskType !== 'all' ? tpTypeToneClass(f.taskType) : ''}" aria-label="Filter by task type" data-tp-flt="taskType" data-tp-ctx="${context}">
             <option value="all"${f.taskType === 'all' ? ' selected' : ''}>All types</option>
@@ -1418,15 +1418,16 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope: scoped.length, shownCount: list.length, filter: f});
   if (!list.length) {
+    const readOnly = state.user?.role === 'viewer';
     const emptyMsg = tpHasActiveFilters(f)
       ? empty('☑', 'No tasks match your filters', 'Try clearing one or more filters above.')
       : (context === 'global' && scope === 'personal'
-        ? empty('☑', 'No personal tasks yet', 'Create a personal non-project task with "+ New task".')
+        ? empty('☑', 'No personal tasks yet', readOnly ? 'Personal tasks are unavailable with read-only access.' : 'Create a personal non-project task with "+ New task".')
         : (context === 'project'
           ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
           : (state.ovFilterActive && state.ovTotalTasks > 0
             ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
-            : empty('☑', 'No tasks yet', 'Create a project task or personal task manually, or by talking to AI.'))));
+            : empty('☑', 'No tasks yet', readOnly ? 'Tasks from projects you can view will appear here.' : 'Create a project task or personal task manually, or by talking to AI.'))));
     return bar + emptyMsg;
   }
 
@@ -1473,7 +1474,7 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   }).join('');
 
   return bar + `<div class="table-wrap tp-list-wrap"><table class="data-table"><thead><tr>
-    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assigned to</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
+    <th class="tp-col-task">Task</th>${showProject ? '<th class="tp-col-project">Project / Scope</th>' : ''}<th class="tp-col-compact">Assignee</th><th class="tp-col-compact">Start date</th><th class="tp-col-compact">Due date</th><th class="tp-col-compact">Priority</th><th class="tp-col-compact">Status</th>
   </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 

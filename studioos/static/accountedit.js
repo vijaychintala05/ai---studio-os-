@@ -20,7 +20,7 @@ function aeFieldsFor(account) {
 
 function aePanel() {
   const c = state.coa;
-  if (!c?.entity || !['admin', 'manager', 'accounts'].includes(state.user?.role)) return '';
+  if (!c?.entity || !roleIn('MONEY_READ_ROLES')) return '';
   const list = aeAccounts();
   if (!list.length) return '';
   return gkPanel('Change an account', 'The change waits for approval; past entries are not rewritten. Only what you change is sent.',

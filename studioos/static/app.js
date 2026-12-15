@@ -7,8 +7,8 @@ function text(s){return esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
 function inr(n){return '₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:2});}
 function time(s){if(!s)return '';const raw=String(s).trim();const iso=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw)?raw.replace(' ','T')+'Z':raw;let d=new Date(iso);return Number.isNaN(d.getTime())?s:d.toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:studioZone()});}
 function csrf(){return decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('studioos_csrf='))?.split('=')[1]||'');}
-function hasFinance(){return ['admin','manager','accounts'].includes(state.user?.role);}
-function isApprover(){return ['admin','manager'].includes(state.user?.role);}
+function hasFinance(){return roleIn('MONEY_READ_ROLES');}
+function isApprover(){return roleIn('APPROVER_ROLES');}
 function isAdmin(){return state.user?.role==='admin';}
 function studioZone(){return (state&&state.facts&&state.facts.time_zone)||'Asia/Kolkata';}   // the Studio time zone setting, served by /api/studio-facts
 function localTodayIso(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:studioZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}}   // the studio's day, the same day the server's books use, wherever the browser is
@@ -21,6 +21,8 @@ function tdsSections(){return (state.facts&&state.facts.tds_sections)||[];}   //
 function tdsSectionOptions(selected,withRates){return '<option value="">None</option>'+tdsSections().map(s=>`<option value="${esc(s.code)}"${s.code===selected?' selected':''}>${esc(s.code.replace('_TECH',' Technical'))} (${esc(s.label)}${withRates?', '+esc(s.rate):''})</option>`).join('');}
 function defaultTermsDays(){const d=Number(state.facts&&state.facts.default_payment_terms_days);return Number.isInteger(d)?d:30;}   // the server's DEFAULT_PAYMENT_TERMS_DAYS
 function closedTaskStatuses(){return (state.facts&&state.facts.closed_task_statuses)||['done','closed','cancelled'];}   // the server's CLOSED_TASK_STATUSES
+function taskPriorities(){return (state.facts&&state.facts.task_priorities)||[];}   // the server's TASK_PRIORITIES, lowest first
+function studioProjectTypes(){return (state.facts&&state.facts.project_types)||[];}   // the server's PROJECT_TYPES
 function taskIsClosed(t){return t&&(t.is_closed??closedTaskStatuses().includes(String(t.status||'').toLowerCase()));}
 function studioFyStart(){const [y,m]=localTodayIso().split('-').map(Number);return m>=4?y:y-1;}   // the financial year (April to March) the studio's today falls in
 async function api(path,opts={}){
@@ -46,7 +48,7 @@ async function api(path,opts={}){
 }
 const VIEW_DATA={documents:['documents'],agents:['agents']};   // loaded only when that screen is open, so every refresh is lighter
 function ticketPageKey(){const f=state.ticketFilter;const q=f==='pending'?'&waiting=true':(f==='approved'||f==='rejected')?`&status=${encodeURIComponent(f)}`:'';return `tickets?limit=100&offset=${state.ticketPageOffset||0}${q}`;}
-function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','studio-facts','projects',...(['admin','manager'].includes(state.user?.role)?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
+function refreshKeys(){if(state.mustSetup2fa)return ['auth/2fa'];return ['auth/2fa','studio-facts','projects',...(roleIn('APPROVER_ROLES')?['projects/form-options']:[]),'summary','tasks','settings','site-reports','work-queue',ticketPageKey(),'new-types/inbox',...(hasFinance()?['budgets','activity']:[]),...(isAdmin()?['users','system/data-safety']:[]),...(VIEW_DATA[state.view]||[]).filter(k=>k!=='agents'||isApprover()),...(state.view==='documents'&&isApprover()?['documents/categories']:[])];}
 let _refreshSeq=0;
 async function refresh(){
  if(!state.user)return;
@@ -105,7 +107,7 @@ async function restoreTyping(){
   if(restored)notify('Welcome back. What you were typing has been kept.');
  }catch(e){}
 }
-function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!['admin','manager'].includes(state.user?.role))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!['admin','manager','site_engineer'].includes(state.user?.role))buttonLabel='';if(action==='task'&&!['admin','manager','architect','site_engineer','accounts'].includes(state.user?.role))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${buttonLabel?`<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>`:''}</div>`;}
+function head(title,subtitle,buttonLabel='',action=''){if(action==='project'&&!roleIn('APPROVER_ROLES'))buttonLabel='';if(action==='cost'&&!hasFinance())buttonLabel='';if(action==='site'&&!roleIn('SITE_EXPENSE_ROLES'))buttonLabel='';if(action==='task'&&!roleIn('VIEW_PROPOSER_ROLES'))buttonLabel='';if(action==='index-nas'&&!isApprover())buttonLabel='';return `<div class="headline"><div><h1>${esc(title)}</h1><div class="subhead">${esc(subtitle)}</div></div>${buttonLabel?`<button class="btn btn-primary" data-action="${esc(action)}">+ &nbsp;${esc(buttonLabel)}</button>`:''}</div>`;}
 function statusWords(status){return ({pending:'Waiting for approval',draft:'Draft',approved:'Approved',rejected:'Rejected',replaced:'Replaced by a newer submission',returned:'Returned for correction',committed:'Saved',reversed:'Undone',in_review:'In review',approved_design_only:'Design approved',done:'Done',open:'Open'})[status]||String(status||'').replaceAll('_',' ');}   // plain words for a status
 // F21: a request that has not been decided is waiting for approval, whatever its stored draft state is called.
 function ticketStatusWords(status){return statusWords(status==='draft'||status==='in_review'?'pending':status);}
@@ -129,7 +131,7 @@ function overview(){const s=state.summary||{projects:0,open_tasks:0,budget_alert
 function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
 function draftSentMessage(approverHint){return `Sent for approval${approverHint?' to '+approverHint:''}. It is not saved yet. Find it in Inbox → Waiting.`;}
 function plainStructuredValue(val){if(val===null||val===undefined||val==='')return '—';if(typeof val==='boolean')return val?'Yes':'No';if(Array.isArray(val))return val.length?val.map(plainStructuredValue).join('; '):'None';if(typeof val==='object'){const parts=Object.entries(val).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`${changeFieldLabel(k)}: ${plainStructuredValue(v)}`);return parts.length?parts.join(' · '):'—';}return String(val);}
-function exportTasksCsv(){const rows=[['Task','Type','Project','Assigned to','Start date','Due date','Priority','Status','Tags']];const f=state.ovFilter||{status:'all',mine:false,due:'all',sort:'due'};const me=new Set([state.user?.display_name,state.user?.username].filter(Boolean));const list=(typeof filterTaskRows==='function')?filterTaskRows(state.tasks||[],f,me):(state.tasks||[]);list.forEach(t=>rows.push([t.title||'',t.task_type_label||t.task_type||'General',t.is_personal?'Personal':(t.project||''),t.assignee||'Unassigned',t.start_date||'',t.due_date||'',t.priority||'Medium',statusWords(t.status),(t.tags||[]).join(' ')]));const cell=c=>{let s=String(c??'');const t=s.replace(/^ +/,'');if(/^[\t\r\n]/.test(s)||(/^[=+\-@]/.test(t)&&!/^-?\d+(\.\d+)?$/.test(t)))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};const csv=rows.map(r=>r.map(cell).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`studioos-tasks-${localTodayIso()}.csv`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}
+function exportTasksCsv(){const rows=[['Task','Type','Project','Assignee','Start date','Due date','Priority','Status','Tags']];const f=state.ovFilter||{status:'all',mine:false,due:'all',sort:'due'};const me=new Set([state.user?.display_name,state.user?.username].filter(Boolean));const list=(typeof filterTaskRows==='function')?filterTaskRows(state.tasks||[],f,me):(state.tasks||[]);list.forEach(t=>rows.push([t.title||'',t.task_type_label||t.task_type||'General',t.is_personal?'Personal':(t.project||''),t.assignee||'Unassigned',t.start_date||'',t.due_date||'',t.priority||'Medium',statusWords(t.status),(t.tags||[]).join(' ')]));const cell=c=>{let s=String(c??'');const t=s.replace(/^ +/,'');if(/^[\t\r\n]/.test(s)||(/^[=+\-@]/.test(t)&&!/^-?\d+(\.\d+)?$/.test(t)))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;};const csv=rows.map(r=>r.map(cell).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`studioos-tasks-${localTodayIso()}.csv`;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);}
 function taskActions(task, canDelete) {
  const detail=`<button type="button" class="tp-act-btn" data-action="open-task-detail" data-id="${task.id}">Details</button>`;
  const complete=!taskIsClosed(task)?`<button type="button" class="tp-act-btn tp-act-done" data-action="complete" data-id="${task.id}" title="Mark task complete">✓ Complete</button>`:'';
@@ -138,7 +140,7 @@ function taskActions(task, canDelete) {
  return inner?`<div class="tp-row-actions">${inner}</div>`:'—';
 }
 function customLines(list){return (list||[]).map(c=>`<div class="panel-sub">${esc(c.label)}: ${esc(c.value)}</div>`).join('');}
-function tasks(){const canDelete=['admin','manager'].includes(state.user?.role);const canComplete=['admin','manager','architect','site_engineer'].includes(state.user?.role);const canAct=canComplete||state.user?.role==='accounts';const body=typeof tpRenderTaskViews==='function'?tpRenderTaskViews(state.tasks,{context:'global',canAct,canDelete}):(state.tasks.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Project</th><th>Assigned to</th><th>Start date</th><th>Due date</th><th>Status</th>${canAct?'<th>Action</th>':''}</tr></thead><tbody>${state.tasks.map(t=>`<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}"><td><strong>${esc(t.title)}</strong>${customLines(t.custom)}</td><td>${esc(t.project)}</td><td>${esc(t.assignee||'Unassigned')}</td><td>${t.start_date?esc(t.start_date):'—'}</td><td>${t.due_date?esc(t.due_date):'—'}</td><td>${pill(statusWords(t.status),t.status==='done'?'good':'warn')}</td>${canAct?`<td>${taskActions(t,canDelete)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('☑','No tasks yet','Create tasks manually or by talking to AI.'));return head('Tasks','Project work and your own tasks. Open ones come first.','New task','task')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Task register</div><div class="panel-sub">Changes appear after review and approval.</div></div>${state.tasks.length?'<button type="button" class="btn btn-secondary btn-sm" data-action="export-tasks-csv">Export CSV</button>':''}</div>${body}</section>`;}
+function tasks(){const canDelete=roleIn('APPROVER_ROLES');const canComplete=roleIn('WORK_ROLES');const canAct=canComplete||state.user?.role==='accounts';const body=typeof tpRenderTaskViews==='function'?tpRenderTaskViews(state.tasks,{context:'global',canAct,canDelete}):(state.tasks.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Task</th><th>Project</th><th>Assignee</th><th>Start date</th><th>Due date</th><th>Status</th>${canAct?'<th>Action</th>':''}</tr></thead><tbody>${state.tasks.map(t=>`<tr tabindex="-1" data-record-type="task" data-record-id="${Number(t.id)}"><td><strong>${esc(t.title)}</strong>${customLines(t.custom)}</td><td>${esc(t.project)}</td><td>${esc(t.assignee||'Unassigned')}</td><td>${t.start_date?esc(t.start_date):'—'}</td><td>${t.due_date?esc(t.due_date):'—'}</td><td>${pill(statusWords(t.status),t.status==='done'?'good':'warn')}</td>${canAct?`<td>${taskActions(t,canDelete)}</td>`:''}</tr>`).join('')}</tbody></table></div>`:empty('☑','No tasks yet','Create tasks manually or by talking to AI.'));return head('Tasks','Project work and your own tasks. Open ones come first.','New task','task')+`<section class="panel"><div class="panel-head"><div><div class="panel-title">Task register</div><div class="panel-sub">Changes appear after review and approval.</div></div>${state.tasks.length?'<button type="button" class="btn btn-secondary btn-sm" data-action="export-tasks-csv">Export CSV</button>':''}</div>${body}</section>`;}
 function budgets() {
  const report = state.budgetLedger?.session === state.session ? state.budgetLedger?.data : null;
  const kinds = {DIRECT_EXPENSE_POSTED:'Expense', SUPPLIER_BILL_ACCEPTED:'Supplier bill', DIRECT_BILL_POSTED:'Direct supplier bill',
@@ -161,9 +163,9 @@ function budgets() {
   (options?'<form id="budgetBooksForm" class="money-inline-filter"><label class="g-field" for="budgetBooksProject"><span>Project</span><select id="budgetBooksProject" name="project" class="form-input">'+options+
    '</select></label><button class="btn btn-secondary" type="submit">Show entries</button></form>':'')+'</div></div>'+list+
   (report?.truncated||report?.orders_truncated?'<p class="panel-body muted">This list shows only part of the project history. The totals include all posted entries.</p>':'')+'</section>'+
-  (['admin','manager'].includes(state.user?.role)&&options?'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose project budget</div><div class="panel-sub">Set or revise a project’s approved budget. Nothing changes until approved.</div></div></div><div class="panel-body"><form id="budgetProposeForm"><div class="g-form"><label class="g-field"><span>Project</span><select name="project_id" class="form-input" required>'+options+'</select></label><label class="g-field"><span>Approved budget (₹)</span><input name="amount_rupees" class="form-input" inputmode="decimal" required placeholder="e.g. 2500000"></label></div><div class="money-form-actions"><button class="btn btn-primary" type="submit">Propose budget change</button></div></form></div></section>':'');
+  (roleIn('APPROVER_ROLES')&&options?'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose project budget</div><div class="panel-sub">Set or revise a project’s approved budget. Nothing changes until approved.</div></div></div><div class="panel-body"><form id="budgetProposeForm"><div class="g-form"><label class="g-field"><span>Project</span><select name="project_id" class="form-input" required>'+options+'</select></label><label class="g-field"><span>Approved budget (₹)</span><input name="amount_rupees" class="form-input" inputmode="decimal" required placeholder="e.g. 2500000"></label></div><div class="money-form-actions"><button class="btn btn-primary" type="submit">Propose budget change</button></div></form></div></section>':'');
 }
-function site(){const pick=state.sitePick||'';const names=[...new Set(state.site.map(s=>s.project).filter(Boolean))].sort();const day=s=>String(s.report_date||s.created_at||'');const rows=state.site.filter(s=>!pick||s.project===pick).sort((a,b)=>day(b).localeCompare(day(a))||b.id-a.id);const filter=names.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="sitePick" aria-label="Show reports for"><option value="">All projects</option>${names.map(n=>`<option value="${esc(n)}"${n===pick?' selected':''}>${esc(n)}</option>`).join('')}</select><span class="muted pl-count">${rows.length} report${rows.length===1?'':'s'}</span></div>`:'';return head('Site reports','What happened on site, newest first.','New site report','site')+(['admin','manager','site_engineer'].includes(state.user?.role)?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+filter+`<section class="panel"><div class="panel-body">${rows.length?rows.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong>${siteNoteHtml(s.note)}</div><div class="activity-time">${s.report_date?esc(plDate(s.report_date)):time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section><div class="section-gap">${myPettyCashPanel()}</div>`;}
+function site(){const pick=state.sitePick||'';const names=[...new Set(state.site.map(s=>s.project).filter(Boolean))].sort();const day=s=>String(s.report_date||s.created_at||'');const rows=state.site.filter(s=>!pick||s.project===pick).sort((a,b)=>day(b).localeCompare(day(a))||b.id-a.id);const filter=names.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="sitePick" aria-label="Show reports for"><option value="">All projects</option>${names.map(n=>`<option value="${esc(n)}"${n===pick?' selected':''}>${esc(n)}</option>`).join('')}</select><span class="muted pl-count">${rows.length} report${rows.length===1?'':'s'}</span></div>`:'';return head('Site reports','What happened on site, newest first.','New site report','site')+(roleIn('SITE_EXPENSE_ROLES')?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+filter+`<section class="panel"><div class="panel-body">${rows.length?rows.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong>${siteNoteHtml(s.note)}</div><div class="activity-time">${s.report_date?esc(plDate(s.report_date)):time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section><div class="section-gap">${myPettyCashPanel()}</div>`;}
 document.addEventListener('change',e=>{if(e.target.id==='sitePick'){state.sitePick=e.target.value;render();}});
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
 function documents(){const viewer=state.user?.role==='viewer';const pick=Number(state.docPick)||0;const named=(state.projects||[]).filter(p=>state.docs.some(d=>d.project_id===p.id));const shown=state.docs.filter(d=>!pick||d.project_id===pick);return head(viewer?'Project documents':'Documents',viewer?'Files indexed for your projects.':'Files found in the project folder on your NAS. StudioOS lists them and never changes them.','Scan NAS folder','index-nas')+(named.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="docPick" aria-label="Show files for"><option value="">All projects</option>${named.map(p=>`<option value="${Number(p.id)}"${p.id===pick?' selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="muted pl-count">${shown.length} file${shown.length===1?'':'s'}</span></div>`:'')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">Click any document to open or download it. The original files stay in the project folder.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${shown.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th><th>File</th></tr></thead><tbody>${shown.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><a class="cx-link" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener"><strong>${esc(d.name)}</strong></a></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td><td><a class="btn btn-secondary btn-sm" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener">Open</a></td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>`;}
@@ -359,7 +361,13 @@ function bankBatchReview(t){
  return `<section class="panel section-gap"><div class="panel-body"><h3>Review bank matches</h3><p>Check every proposed match below against the statement. Each match keeps its own approval record. Saving rechecks the evidence and exact bank amount; a failed check prevents the changes from being saved.</p><label><input type="checkbox" id="bankBatchChecked"> I checked every proposed match against the statement.</label><button class="btn btn-primary" data-action="approve-bank-batch" data-id="${Number(t.id)}">Approve and save bank matches</button></div></section>`;
 }
 function changeFieldLabel(key){
- const known={name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)'};
+ const known={
+  tds_paise:'TDS (₹)',tds_account_id:'TDS account',deposit_account_id:'Deposit account',
+  ar_account_id:'Accounts receivable',cgst_account_id:'CGST account',sgst_account_id:'SGST account',
+  igst_account_id:'IGST account',rounding_account_id:'Rounding account',estimated_minutes:'Estimated effort',
+  bank_ifsc:'Bank IFSC',bank_masked_number:'Bank account (last digits only)',default_tds_section:'Default TDS section',
+  rcm_kind:'Reverse charge',tds_section:'TDS section',po_id:'Purchase order',attachment_id:'Attachment',
+  before_amount_paise:'Previous amount (₹)',gst_treatment:'GST treatment',gstin:'GSTIN',pan:'PAN',payment_terms_days:'Payment terms (days)',name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)'};
  return known[key]||key.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 }
 function formatProposedLines(lines){
@@ -373,6 +381,37 @@ function formatProposedLines(lines){
   return parts.length?parts.join(' · '):plainStructuredValue(ln);
  }).join('; ');
 }
+function reviewValue(type,key,value){
+ if(typeof value==='string' && (key==='date'||key.endsWith('_date')||key==='valid_until'))return dayText(value);
+ if(key==='gst_treatment'){
+  const choices=PARTY_GST_TREATMENTS[type==='create_vendor'?'vendor':'client'];
+  return choices.find(([code])=>code===value)?.[1]??value;
+ }
+ if(type==='create_task'||type==='update_task'){
+  if(key==='status' && TP_KANBAN_COLUMNS.some(c=>c.key===value))return tpStatusWord(value);
+  if(key==='visibility' && Object.hasOwn(TP_VISIBILITY_WORDS,value))return TP_VISIBILITY_WORDS[value];
+  if(key==='review_requirement' && value==='none')return 'No review required';
+  if(key==='review_requirement' && Object.hasOwn(TP_REVIEW_RULE_WORDS,value))return TP_REVIEW_RULE_WORDS[value];
+  if(key==='task_type' && tpTypeMeta(value).key===value)return tpTypeMeta(value).label;
+  if(key==='estimated_minutes' && Number.isInteger(value))return peHours(value);
+ }
+ if((key==='budget_status'||key==='contract_status') && value==='not_decided')return 'Not decided';
+ if(key==='standard' && value==='india_interiors')return 'Indian interiors and turnkey projects';
+ if(key==='account_type' && value==='accounts_receivable')return 'Accounts receivable';
+ if(key==='supply_type' && value==='intra')return 'Intra-state (CGST + SGST)';
+ if(key==='supply_type' && value==='inter')return 'Inter-state (IGST)';
+ return value;
+}
+
+function reviewLabel(item,key){
+ if((item.item_type==='create_task'||item.item_type==='update_task') && key==='title')return 'Task title';
+ if(item.display_values?.[key]){
+  if(key==='invoice_id')return 'Invoice number';
+  if(key==='quote_id')return 'Quote number';
+ }
+ return changeFieldLabel(key);
+}
+
 function proposedValues(item, data){
  if(item.item_type==='person_custom_fields'&&data?.custom){
   const person=item.display_values?.user_id||'Staff account';
@@ -381,18 +420,20 @@ function proposedValues(item, data){
  }
  const entries=Object.entries(data||{}).filter(([key])=>!IMMUTABLE_ITEM_KEYS.has(key)||key==='receipt_intake_id');
  return entries.length?'<dl class="change-values">'+entries.map(([key,value])=>{
+  if(key==='client' && !value && data.client_id)return '';
   let shown=item.display_values?.[key]??friendlyValue(key,value,item.item_type);
   if(shown===null||shown===undefined){
    if(typeof value==='boolean')shown=value?'Yes':'No';
    else if(key.endsWith('_paise')&&Number.isInteger(value))shown=inr(value/100);
    else if(key.endsWith('_bps')&&Number.isInteger(value))shown=(value/100).toFixed(value%100?2:0)+'%';
    else if(key==='lines'&&Array.isArray(value))shown=formatProposedLines(value);
-   else shown=value;
+   else shown=reviewValue(item.item_type,key,value);
   }
   if(key==='receipt_intake_id'&&Number.isSafeInteger(value)&&value>0){
    return `<dt>Receipt</dt><dd><a href="/api/intake/items/${value}/file">Download receipt photo</a></dd>`;
   }
-  return `<dt>${esc(changeFieldLabel(key))}</dt><dd>${esc(typeof shown==='object'&&shown!==null?plainStructuredValue(shown):shown??'—')}</dd>`;
+  if(shown==='')shown='—';
+  return `<dt>${esc(reviewLabel(item,key))}</dt><dd>${esc(typeof shown==='object'&&shown!==null?plainStructuredValue(shown):shown??'—')}</dd>`;
  }).join('')+'</dl>':'<p class="muted">No values</p>';
 }
 function changeSaveReview(id){
@@ -575,7 +616,7 @@ function updateIdentity(){
  if(footAvatar)footAvatar.textContent=displayName.slice(0,1).toUpperCase();
  applyRoleMenu();
 }
-function signedIn(r){state.user=r.user;state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
+function signedIn(r){state.user=r.user;state.roles=r.roles||{};state.mustSetup2fa=!!r.two_factor_setup_required;if(state.mustSetup2fa)state.view='account';$('loginError').textContent='';$('toasts').replaceChildren();$('loginLayer').classList.add('hidden');document.querySelector('.shell').inert=false;}
 async function initialize(){try{let r=await api('/api/auth/me');signedIn(r);await refresh();}catch(err){showLogin();offerSetup();}}
 $('loginForm').addEventListener('submit',async e=>{
  e.preventDefault();$('loginError').textContent='';
@@ -635,11 +676,11 @@ function projectLinkValues(values) {
  else links.client_id = Number(values.client_id) || null;
  return links;
 }
-function formMarkup(type){const projectSelect=`<div class="field"><label for="f-project_id">Project</label><select name="project_id" class="form-input" id="f-project_id" required>${optionsHtml()}</select></div>`;
+function formMarkup(type){const projectSelect=`<div class="field"><label for="f-project_id">${esc(fieldLabel('task','project_id'))}</label><select name="project_id" class="form-input" id="f-project_id" required>${optionsHtml()}</select></div>`;
  const extras=typeof extraCreateFields==='function'?extraCreateFields(type):'';
- if(type==='project')return field('Project name','name','text','e.g. Villa A')+projectOwnerFields(state.projectFormOptions, {}, true)+field('Location','location','text','',false)+field('Client phone','client_phone','tel','',false)+field('Approved budget (₹)','budget','amount','',false)+extras;
- if(type==='task')return projectSelect+field('Task title','title','text','e.g. Issue revised flooring drawings')+assigneeField()+field('Due date','due_date','date','',false)+extras;
- if(type==='user')return field('Username','username','text','')+field('Display name','display_name','text','')+field('Password (12+ characters)','password','password','')+`<div class="field"><label for="f-role">Role</label><select id="f-role" name="role" class="form-input" required><option value="architect">Architect</option><option value="site_engineer">Site engineer</option><option value="accounts">Accounts</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></div>`+extras;
+ if(type==='project')return fieldRow('project','name',{placeholder:'e.g. Villa A'})+projectOwnerFields(state.projectFormOptions, {}, true)+fieldRow('project','location')+fieldRow('project','client_phone')+field('Approved budget (₹)','budget','amount','',false)+extras;
+ if(type==='task')return projectSelect+fieldRow('task','title',{placeholder:'e.g. Issue revised flooring drawings'})+assigneeField()+fieldRow('task','due_date')+extras;
+ if(type==='user')return fieldRow('person','username')+fieldRow('person','display_name')+fieldRow('person','password',{hint:'(12+ characters)'})+`<div class="field"><label for="f-role">Role</label><select id="f-role" name="role" class="form-input" required><option value="architect">Architect</option><option value="site_engineer">Site engineer</option><option value="accounts">Accounts</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></div>`+extras;
  if(type==='siteexpense')return projectSelect+field('What was it for?','title','text','e.g. Tea and snacks for the crew')+field('Amount (₹, up to 5,000)','amount','amount','e.g. 1,200')+'<div id="siteExpensePayment">Loading Books options…</div><p class="muted">Someone else approves the expense before it is saved.</p>';
  if(type==='site')return projectSelect+`<div class="field"><label for="f-date">Report date</label><input class="form-input" id="f-date" name="date" type="date" required value="${localTodayIso()}" max="${localTodayIso()}"></div>`+field('Work done today','work_done','textarea','e.g. Slab shuttering finished on the first floor')+`<div class="field"><label for="f-people_on_site">People on site (number)</label><input class="form-input" id="f-people_on_site" name="people_on_site" type="number" required placeholder="e.g. 12" step="1" min="0" inputmode="numeric"></div>`+field('Materials received','materials','text','e.g. 40 bags cement',false)+field('Delays or problems','issues','textarea','Anything that held work up, or "None"',false)+field('Plan for tomorrow','tomorrow','text','e.g. Start brickwork',false);return '';
 }
@@ -653,9 +694,9 @@ function resetPasswordModal(userId){const u=(state.users||[]).find(x=>x.id===Num
  $('modalFields').innerHTML=`<p class="muted">They will be signed out everywhere and must use the new password. Tell them in person or by phone, not in a group chat.</p><div class="form-grid">${accountField('rp','New password (12+ characters)','new_password','password','new-password','minlength="12"')}</div>`;$('saveEntry').textContent='Reset password';d.showModal();}
 function siteNoteHtml(note){return '<span class="site-note">'+String(note||'').split('\n').filter(l=>l.trim()).map(l=>'<span class="site-note-line">'+esc(l)+'</span>').join('')+'</span>';}   // F22: one labelled line per field, not one run-on paragraph
 function composeSiteReport(v){const line=(label,text)=>String(text||'').trim()?label+': '+String(text).trim():'';return [line('Work done today',v.work_done),line('People on site',v.people_on_site),line('Materials received',v.materials),line('Delays or problems',v.issues),line('Plan for tomorrow',v.tomorrow)].filter(Boolean).join('\n');}   // the standard daily site report, saved as one note
-function assigneeField(){const people=(state.users||[]).filter(u=>u.active!==false&&u.role!=='viewer');   // a picker when the team list is available, so names are not typed (and mistyped)
- if(!people.length)return field('Assigned to','assignee','text','e.g. Ravi',false);
- return `<div class="field"><label for="f-assignee">Assigned to</label><select name="assignee" class="form-input" id="f-assignee"><option value="">Not assigned yet</option>${people.map(u=>`<option value="${esc(u.display_name||u.username)}">${esc(u.display_name||u.username)} · ${esc(String(u.role).replaceAll('_',' '))}</option>`).join('')}</select></div>`;}
+function assigneeField(){   // a picker when the team list is available, so names are not typed (and mistyped)
+ if(!peopleChoices().length)return fieldRow('task','assignee',{kind:'text',placeholder:'e.g. Ravi'});
+ return fieldRow('task','assignee',{kind:'select',options:peopleChoices(),blank:'Not assigned yet'});}
 function homeViewFor(role){return ({site_engineer:'home',accounts:'home',architect:'home',viewer:'home'})[role]||'assistant';}   // the first screen each role sees after signing in
 const SITE_DRAFT_FIELDS=['project_id','work_done','people_on_site','materials','issues','tomorrow'];
 function siteDraftKey(username){return 'studioos-site-draft:'+String(username||'');}
@@ -674,7 +715,8 @@ function itemFieldPlan(after){   // how each field of a proposed item is edited;
   fields.push({key:k,kind,value:v});}
  return fields;}
 function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class="field"><label for="ie-${esc(k)}">${esc(label)}</label><select class="form-input" id="ie-${esc(k)}" name="${esc(k)}">${options.map(([val,text])=>`<option value="${esc(val)}" ${String(val)===String(chosen)?'selected':''}>${esc(text)}</option>`).join('')}</select></div>`;
- const label=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+ const entity=state.itemEdit?.entity;const words=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+ const label=k=>(entity&&fieldMeta(entity,k)?.label)||words(k);   // a project, task or person field is named by the registry
  return plan.map(f=>{const k=f.key,v=f.value;
   if(f.kind==='readonly')return `<div class="field"><label>${esc(label(k))}</label><div class="muted">${esc(f.display||v)} (cannot be changed here)</div></div>`;
   if(f.contactField&&typeof contactControlHtml==='function')return `<div class="field"><label for="ie-${esc(k)}">${esc(contactFieldLabel(f.contactField,{[k]:v}))}</label>${contactControlHtml(f.contactField,{[k]:v},'ie-'+k)}</div>`;   // a client or supplier: the same labels, choices and limits as its forms (books.js)
@@ -685,7 +727,7 @@ function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class=
   if(f.kind==='amount')return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))} (₹)</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" inputmode="decimal" autocomplete="off" value="${v?esc(String(v/100)):''}"><small class="muted amount-echo" data-amount-for="${esc(k)}" aria-live="polite">${v?esc(amountEcho(String(v/100))):''}</small></div>`;
   if(f.kind==='project'){const projects=(state.projects||[]),byName=typeof v==='string',known=projects.some(p=>byName?p.name===v:Number(p.id)===Number(v));const opts=projects.map(p=>[byName?p.name:p.id,p.name]);if(!known&&v!==''&&v!=null)opts.unshift([v,'(current) '+v]);if(v===null)opts.unshift(['','No project']);return sel(k,label(k),opts,v??'');}
   if(f.kind==='cost')return sel(k,'Related expense or purchase',(state.costs||[]).map(c=>[c.id,'#'+c.id+' – '+c.title+(c.project?' ('+c.project+')':'')]),v);
-  if(f.kind==='person'){const people=(state.users||[]).filter(u=>u.active!==false&&u.role!=='viewer').map(u=>[u.display_name||u.username,(u.display_name||u.username)+' · '+String(u.role).replaceAll('_',' ')]);if(!people.length)return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;if(v&&!people.some(x=>x[0]===v))people.unshift([v,'(current) '+v]);return sel(k,label(k),[['','Not assigned yet'],...people],v);}
+  if(f.kind==='person'){const people=peopleChoices();if(!people.length)return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;if(v&&!people.some(x=>x[0]===v))people.unshift([v,'(current) '+v]);return sel(k,label(k),[['','Not assigned yet'],...people],v);}
   if(f.kind==='date')return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="date" value="${esc(v)}"></div>`;
   if(f.kind==='boolean')return sel(k,changeFieldLabel(k),[['true','Yes'],['false','No']],v);
   if(f.kind==='choice')return sel(k,(f.label||label(k))+(f.required?' *':''),[['','Choose…'],...f.options.map(o=>Array.isArray(o)?o:[o,o])],v??'');
@@ -702,7 +744,7 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(f.kind==='number'||f.kind==='optional-number'){const t=String(raw==null?'':raw).trim();if(!t&&f.kind==='optional-number'){after[k]=null;continue;}if(!/^[0-9]+$/.test(t))throw new Error('This field expects a whole number.');after[k]=Number(t);continue;}
   after[k]=raw==null?'':String(raw);}
  return after;}
-function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id};
+function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
  $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}

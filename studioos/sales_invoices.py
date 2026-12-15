@@ -15,6 +15,7 @@ from .number_input import whole_number
 from .quantity import line_amount, parse_quantity, whole_part
 from .project_links import project_client, project_for_company
 from .chart_rules import account_is_postable
+from .validators import day_or_none
 from .db import (AccountingEntity, ClosedAccountingPeriod, FinanceReversal, GLAccount, GLJournal, GLLine,
                  SalesInvoice, SalesInvoiceLine, SalesQuote, SalesQuoteAcceptance, add_audit)
 
@@ -44,19 +45,13 @@ SALES_INVOICE_FIELDS = {
 }
 
 
-_ISO_DAY = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-
-
 def iso_day(val, label: str) -> str:
     """A real calendar day written as YYYY-MM-DD. date.fromisoformat alone also takes week dates such as
     2026-W48-1 (stored as typed, so they broke every date comparison) and refuses a bad day in Python's words."""
-    s = str(val or '').strip()
-    try:
-        if not _ISO_DAY.match(s):
-            raise ValueError
-        return date.fromisoformat(s).isoformat()
-    except ValueError:
-        raise ValueError(f'{label} must be a real day written as YYYY-MM-DD, like 2026-11-30.') from None
+    day = day_or_none(str(val or ''))
+    if day is None:
+        raise ValueError(f'{label} must be a real day written as YYYY-MM-DD, like 2026-11-30.')
+    return day.isoformat()
 
 
 def _iso(val: str, label: str) -> str:

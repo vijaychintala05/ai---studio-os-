@@ -25,7 +25,7 @@ async function imLoad() {
   const im = state.im;
   const jobs = [imApi('/api/improve/summaries/mine').then(x => { im.mine = x.summaries; })];
   if (isAdmin()) jobs.push(imApi('/api/improve/health').then(x => { im.health = x; }), imApi('/api/improve/suggestions').then(x => { im.sugg = x.suggestions; }));
-  if (['admin', 'manager'].includes(state.user?.role)) jobs.push(api('/api/graph/targets/system.user').then(x => { im.staff = x; }).catch(() => { im.staff = []; }));
+  if (roleIn('APPROVER_ROLES')) jobs.push(api('/api/graph/targets/system.user').then(x => { im.staff = x; }).catch(() => { im.staff = []; }));
   await Promise.all(jobs);
   im.loaded = true;
 }

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from . import form_field_defs   # the one field registry
 from .accounting_kernel import BILL_DATE_FIELDS, PAYMENT_DATE_FIELDS
 from .direct_bills import DIRECT_BILL_FIELDS, DIRECT_BILL_TYPES, display_values as direct_bill_display
 from .transfers_journals import TRANSFER_JOURNAL_FIELDS, TRANSFER_JOURNAL_TYPES, display_values as tj_display
@@ -71,13 +72,13 @@ ALLOWED_FIELDS={
  task_controls.TASK_CONTROLS_TYPE: {'task_code_prefix','default_view','working_days','personal_task_auto_approve','evidence_required_for_review','evidence_required_types','allow_direct_progress_move','default_checklists'},
  task_controls.TASK_TEMPLATE_CREATE_TYPE: {'name','stage','task_type','title','description','priority','review_requirement','checklist','due_offset_days'},
  task_controls.TASK_TEMPLATE_DELETE_TYPE: {'template_id','id'},
- 'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom','service_type','cost_centre','contract_value_paise','contract_status','budget_status'} | set(form_fields.PROJECT_FIELDS),
+ 'create_project':set(form_field_defs.ticket_keys('project')),   # the form's fields plus the ticket-only keys, from the one registry
  'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','service_type','cost_centre','contract_value_paise','contract_status','budget_status','project_type','manager','end_date','description','custom'},
  'create_client':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
- 'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS) | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'create_task':set(form_field_defs.ticket_keys('task')) | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'update_task':{'id','project','title','assignee','due_date','progress','status','add_time_minutes','custom'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'task_comment':{'id','project','note'},
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
@@ -972,7 +973,7 @@ def apply_item(db:Session,item,actor):
         c_status = d.get('contract_status') or ('estimated' if c_val is not None else 'not_decided')
         obj=Project(name=d['name'].strip(),client=client.name if client else d.get('client',''),
           client_id=client.id if client else None,company_id=d.get('company_id'),
-          client_phone=d.get('client_phone',''),location=d.get('location',''),
+          client_phone=clean_phone(d.get('client_phone','')),location=d.get('location',''),   # stored as the 10 digits
           budget_paise=approved_amt or 0, approved_budget_paise=approved_amt, budget_status=b_status,
           contract_value_paise=c_val, contract_status=c_status,
           service_type=(d.get('service_type') or '').strip()[:60] or None,
@@ -989,7 +990,7 @@ def apply_item(db:Session,item,actor):
         before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
             if k in ('id','amount_paise','custom'):continue
-            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else v)
+            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else clean_phone(v) if k=='client_phone' else v)
         if 'amount_paise' in d:
             # One budget: the approved figure, the legacy column and the Work project budget move together
             # (BOOKS_PROJECTS_GAPS B1, B3, G1).

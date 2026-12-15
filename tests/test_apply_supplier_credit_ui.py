@@ -5,6 +5,7 @@ Before this, the server could apply an advance or a credit to a direct bill, but
 under "Unused advances" or "Supplier credits" with no way to use it, and the bill stayed owed in full."""
 from __future__ import annotations
 
+from tests.format_js import FORMAT_JS
 import json
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ const calls = [];
 const notes = [];
 const api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return {ticket_id: 91}; };
 const notify = (text, bad) => notes.push([text, Boolean(bad)]);
-""" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + BOOKS_SCRIPT.read_text(encoding='utf-8') + """
 function party(bills) {
   return {party: {id: 7, name: 'Fictional Supplier', kind: 'vendor'}, amounts: true, ageing: {}, projects: [], payments: [],
     today: '2026-11-20', bills,

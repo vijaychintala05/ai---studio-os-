@@ -19,6 +19,7 @@ const context = vm.createContext({
   esc: String,
   pill: label => '<span>' + label + '</span>',
 });
+require('./format_loader.cjs')(context);
 vm.runInContext(fs.readFileSync(require.resolve('../studioos/static/sales.js'), 'utf8'), context);
 vm.runInContext("render = () => {}", context);   // sales.js wraps render with DOM work this test does not need
 

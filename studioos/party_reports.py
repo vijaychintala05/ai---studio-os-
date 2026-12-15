@@ -11,15 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import AccountingEntity, FinanceReversal, FinanceVendorCredit, Party, SalesCreditNote, SalesInvoice
+from .validators import day_or_none
 
 
 def _day(value: str | None, label: str) -> str | None:
     if value in (None, ''):
         return None
-    try:
-        return date.fromisoformat(str(value)).isoformat()
-    except ValueError:
-        raise ValueError(f'{label} must be a date like 2026-04-01.') from None
+    day = day_or_none(value)
+    if day is None:
+        raise ValueError(f'{label} must be a date like 2026-04-01.')
+    return day.isoformat()
 
 
 def _in_range(day: str | None, start: str | None, end: str | None) -> bool:

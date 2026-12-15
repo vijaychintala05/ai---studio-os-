@@ -1,6 +1,8 @@
 """The filter bar and builder screen (static/viewbar.js), run in node with fictional view data: the query it sends, which
 operators it offers, the chips, the builder's checks, and that it carries no inline scripts or styles. The page itself is
 exercised in a real browser by the PR author; these pin the logic."""
+from studioos.roles import role_lists
+from tests.format_js import FORMAT_JS
 import json
 from pathlib import Path
 import re
@@ -41,7 +43,8 @@ RAN = {'key': 'v', 'name': 'All tasks', 'version': 1, 'primitive': 'table', 'rec
 
 
 def run(body):
-    script = PRELUDE + SCRIPT + f"""
+    script = PRELUDE + FORMAT_JS + SCRIPT + f"""
+state.roles = {json.dumps(role_lists())};
 state.nw.ran = {json.dumps(RAN)};
 state.nw.fb.catalog = {json.dumps(CAT)};
 """ + body

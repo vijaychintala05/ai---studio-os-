@@ -25,7 +25,7 @@ function pcView() {
   return head(title, sub) + gkSections('pcSection', [
     ['readiness', 'Close readiness', () => pcReadiness(company)],
     ['locks', 'Locked months', () => pcLocks(company)],
-    ['admin', 'accounts'].includes(state.user?.role) && ['holds', 'Legal holds', pcHolds],
+    roleIn('BOOKS_ROLES') && ['holds', 'Legal holds', pcHolds],
     ['tax', 'Tax registration', () => pcTaxProfile(opts)],
   ]);
 }
@@ -80,7 +80,7 @@ function pcLocks(company) {
 }
 
 function pcHolds() {
-  if (!['admin', 'accounts'].includes(state.user?.role)) return '';
+  if (!roleIn('BOOKS_ROLES')) return '';
   const holds = gkGet('pc:holds', () => api('/api/period/holds'));
   const projects = gkGet('pc:projects', () => api('/api/projects'));
   let list = gkWait(holds);

@@ -10,7 +10,7 @@ const SENSE_AI = {thinking: false, messages: []};
 
 function senseQuickItemsForRole(role) {
   const groups = [];
-  if (['admin', 'accounts'].includes(role)) {
+  if (roleIn('BOOKS_ROLES', role)) {
     groups.push({
       label: 'Books & Purchases',
       items: [
@@ -26,7 +26,7 @@ function senseQuickItemsForRole(role) {
       ],
     });
   }
-  if (['admin', 'manager', 'accounts'].includes(role)) {
+  if (roleIn('MONEY_READ_ROLES', role)) {
     groups.push({
       label: 'Sales & Projects',
       items: [
@@ -35,7 +35,7 @@ function senseQuickItemsForRole(role) {
       ],
     });
   }
-  if (['admin', 'manager', 'site_engineer'].includes(role)) {
+  if (roleIn('SITE_EXPENSE_ROLES', role)) {
     groups.push({
       label: 'Studio & Site',
       items: [
@@ -102,6 +102,7 @@ function closeSenseDrawer() {
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.ticketId = null;
+  SENSE_DRAWER.review = null;
   scrim.classList.remove('open');
   drawer.classList.remove('open', 'sense-drawer-ask');
   setTimeout(() => {
@@ -283,6 +284,7 @@ function senseReviewRows(items) {
 
 async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
   if (!ticketId) return;
+  SENSE_DRAWER.review = null;
   SENSE_DRAWER.ticketId = Number(ticketId);
   const session = state.session;
   const isCurrent = () => state.session === session && SENSE_DRAWER.open &&
@@ -312,6 +314,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     const foot = `${approveBtn}<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button>` +
       `<button type="button" class="btn btn-secondary" data-sense-close="1">Done</button>`;
     if (isCurrent()) {
+      SENSE_DRAWER.review = ticket;
       $('senseDrawerBody').innerHTML = body;
       const footEl = $('senseDrawerFoot');
       if (footEl) { footEl.innerHTML = foot; footEl.hidden = false; }
@@ -374,8 +377,13 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('[data-sense-goto-inbox]')) {
+    const review = SENSE_DRAWER.review;
+    state.ticketDetail = review && review.id === SENSE_DRAWER.ticketId ? review : null;
+    state.ticketFilter = 'all';
+    state.ticketPageOffset = 0;
     closeSenseDrawer();
     switchView('tickets');
+    document.getElementById('ticketReview')?.scrollIntoView({block: 'start'});
     return;
   }
   const approveBtn = e.target.closest('[data-sense-approve]');
@@ -514,7 +522,8 @@ function senseContactsBodyHtml() {
     [['all', 'All'], ['vendor', 'Suppliers'], ['client', 'Clients']].map(([k, l]) =>
       `<button type="button" class="sense-filter-pill${SENSE_CONTACTS.filter === k ? ' active' : ''}" data-sense-cfilter="${k}">${l}</button>`
     ).join('') +
-    `<input type="search" class="form-input" id="senseContactSearch" placeholder="Filter by name or GSTIN…" value="${esc(SENSE_CONTACTS.query)}">` +
+    `<label class="form-label" for="senseContactSearch">Filter by name or GSTIN</label>` +
+    `<input type="search" class="form-input" id="senseContactSearch" value="${esc(SENSE_CONTACTS.query)}">` +
     `</div>`;
   const rows = all.map(c => {
     const client = c.kind === 'client';
@@ -643,7 +652,7 @@ if (typeof tickets === 'function') {
       : empty('◇', 'No matching requests', 'Change requests for this filter appear here.');
     const rightPane = state.ticketDetail
       ? ticketDetail(state.ticketDetail)
-      : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Pick any request on the left to review its fields, journal lines, and approve or reject.')}</div></section>`;
+      : !filtered.length ? '' : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Choose a request from the list to review its details and available actions.')}</div></section>`;
     const rangeText = allRows.length ? `Showing ${offset + 1}–${offset + allRows.length}` : 'Showing 0';
     return head('Change requests', 'Review proposed changes side by side and approve what is ready.') +
       filters +

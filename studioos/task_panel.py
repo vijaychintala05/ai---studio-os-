@@ -35,6 +35,7 @@ def _firm_today() -> dt.date:
 
 
 from .work_rules_core import ACCEPTED_PRIORITIES, TASK_PRIORITIES as PRIORITIES   # the one list, shared with the create form
+from .validators import day_or_none
 
 TASK_STATUSES = (
     ('open', 'Not started'),
@@ -192,7 +193,6 @@ EXTRA_TASK_TICKET_FIELDS = {
     'recurrence', 'reminders', 'type_fields', 'branch',
 }
 
-_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 
 
 def _parse_iso_date(value: str | None, label: str) -> str:
@@ -203,14 +203,8 @@ def _parse_iso_date(value: str | None, label: str) -> str:
     raw = value.strip()
     if not raw:
         return ''
-    if not _DATE_RE.match(raw):
+    if day_or_none(raw) is None:
         raise ValueError(f'{label} must be a valid calendar date (YYYY-MM-DD).')
-    try:
-        parsed = dt.date.fromisoformat(raw)
-        if parsed.isoformat() != raw:
-            raise ValueError()
-    except ValueError:
-        raise ValueError(f'{label} must be a valid calendar date.') from None
     return raw
 
 

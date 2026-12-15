@@ -15,9 +15,9 @@ const BM_KINDS = [
 ];
 const BM_PRESETS = [['this_year', 'This financial year'], ['last_year', 'Last financial year'], ['this_quarter', 'This quarter'], ['last_quarter', 'Last quarter'], ['this_month', 'This month'], ['last_month', 'Last month'], ['year_to_date', 'Year to date'], ['custom', 'Custom dates']];
 
-function bmEsc(v) { return esc(String(v ?? '')); }
+const bmEsc = esc;
 function bmEntity() { return Number(state.rp && state.rp.entityId) || 0; }
-function bmRs(p) { return typeof inr === 'function' ? inr(Number(p || 0) / 100) : String(Number(p || 0) / 100); }
+const bmRs = paiseText;
 function bmLabel(k) { return String(k).replace(/_paise$/, '').replace(/_hundredths$/, ' (x100)').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()); }
 function bmCell(k, v) { return v == null ? '' : (/_paise$/.test(k) && Number.isInteger(v)) ? bmRs(v) : typeof v === 'object' ? '' : bmEsc(v); }
 

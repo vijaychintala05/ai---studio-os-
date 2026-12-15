@@ -672,11 +672,7 @@ function cxFieldInput(item, f, id) {
   else if (f.key.startsWith('data.')) input = `<textarea class="form-input" id="${id}" name="value" rows="2">${f.raw == null ? '' : esc(String(f.raw))}</textarea>`;
   else if (f.key === 'markup_bps') input = `<input class="form-input" id="${id}" name="value" inputmode="decimal" placeholder="e.g. 10" value="${f.raw == null ? '' : esc(String(f.raw / 100))}">`;
   else if (f.key === 'progress') input = `<input class="form-input" id="${id}" name="value" inputmode="numeric" value="${f.raw == null ? '' : esc(String(f.raw))}" placeholder="0 to 100">`;
-  else if (f.key === 'assignee' && (state.users || []).some(u => u.active !== false && u.role !== 'viewer')) {
-    const people = (state.users || []).filter(u => u.active !== false && u.role !== 'viewer');
-    const opts = people.map(u => { const name = u.display_name || u.username; return `<option value="${esc(name)}" ${f.raw === name ? 'selected' : ''}>${esc(name)} · ${esc(String(u.role).replaceAll('_', ' '))}</option>`; }).join('');
-    input = `<select class="form-input" id="${id}" name="value"><option value="">Not assigned yet</option>${opts}</select>`;
-  }
+  else if (f.key === 'assignee' && peopleChoices().length) input = fieldControl('task', 'assignee', {kind: 'select', id, name: 'value', value: f.raw, options: peopleChoices(), blank: 'Not assigned yet'});
   else input = `<input class="form-input" id="${id}" name="value" value="${f.raw == null ? '' : esc(String(f.raw))}">`;
   return input;
 }

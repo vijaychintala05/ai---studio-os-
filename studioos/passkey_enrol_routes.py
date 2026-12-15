@@ -25,6 +25,7 @@ from .passkey_models import EnrolmentLink, Passkey
 from .passkey_routes import (FAIL_KEY, _b64, _client_data_challenge, _config, _new_challenge, _passkey_dict,
                              _too_many_failures, _unb64, _use_challenge, _webauthn, active_passkeys)
 from .security import admin_needs_2fa, end_user_sessions, make_session, permit, user_dict
+from .roles import role_lists
 
 router = APIRouter()
 LINK_HOURS = 24
@@ -185,4 +186,4 @@ def enrol_verify(v: EnrolVerifyIn, request: Request, response: Response):
         db.commit()
         token, csrf = make_session(db, user)
         _session_cookies(response, token, csrf)
-        return {'user': user_dict(user), 'passkey': _passkey_dict(row), 'two_factor_setup_required': admin_needs_2fa(user)}
+        return {'user': user_dict(user), 'passkey': _passkey_dict(row), 'two_factor_setup_required': admin_needs_2fa(user), 'roles': role_lists()}

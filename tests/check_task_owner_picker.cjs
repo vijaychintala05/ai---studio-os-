@@ -8,9 +8,11 @@ const people = [
   {display_name: 'Mica Fern', username: 'mica', role: 'manager'},
 ];
 const ctx = vm.createContext({
+  taskPriorities: () => ['Low', 'Medium', 'High', 'Critical'],   // app.js serves the server's TASK_PRIORITIES
   people, assert, esc: String, $: () => null, document: {addEventListener() {}},
   state: {projects: [{id: 7, name: 'Fictional Atrium'}], user: {role: 'admin'}},
 });
+require('./format_loader.cjs')(ctx);
 vm.runInContext(fs.readFileSync(require.resolve('../studioos/static/taskpanel.js'), 'utf8'), ctx);
 vm.runInContext(`
   tpState.options = {people, project_context: {members: people}};
@@ -33,7 +35,8 @@ vm.runInContext(`
   for (const owner of ['Aster Vale', 'Former owner', 'aster.two']) {
     tpResetDraft({prefill: {title: 'Existing drawing', assignee: owner}});
     assert.equal(tpBuildPayload().assignee, owner);
-    assert.ok(tpRenderPanel().includes('value="' + owner + '" data-tp-field="assignee"'));
+    const box = tpRenderPanel().match(/<input[^>]*data-tp-field="assignee"[^>]*>/)[0];   // attribute order belongs to the shared field row
+    assert.ok(box.includes('value="' + owner + '"'), box);
     tpState.draft.assignee = 'aster.one';
     assert.equal(tpBuildPayload().assignee, 'aster.one');
   }

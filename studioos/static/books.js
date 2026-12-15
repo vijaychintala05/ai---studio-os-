@@ -8,7 +8,7 @@ const bkDay = typeof dayText === 'function' ? dayText : day => String(day ?? '')
 
 Object.assign(state, {bk: {home: null, party: null, partyId: null, activePanel: null, billOpts: null, billPrefillVendor: null, dueData: null, dueCompanyId: null, dueFilterVendor: null, journalOpts: null}});
 
-const bkRs = p => inr(Number(p || 0) / 100);
+const bkRs = paiseText;
 const BK_AGE = {not_due: 'Not due yet', current: '1 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
 
 // Where an unpaid bill stands against its due date, in words.
@@ -79,7 +79,7 @@ function bkCompanyProjects(projects, label = 'Projects') {
     '<thead><tr><th scope="col">Project</th><th scope="col" class="num">Budget</th><th scope="col" class="num">Cost to date</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function bkHomeView() {
-  if (!['admin', 'accounts'].includes(state.user?.role)) return head('Books', 'Books are for the owner and accounts.');
+  if (!roleIn('BOOKS_ROLES')) return head('Books', 'Books are for the owner and accounts.');
   if (!state.bk.home) {
     bkLoad('books');
     return head('Books', 'What is owed, what is in the bank.') + '<div class="loading">Loading…</div>';
@@ -226,12 +226,7 @@ function bkBillsDueHtml() {
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
-function bkAddDays(iso, days) {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
-  const d = new Date(iso + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + Math.max(0, Number(days) || 0));
-  return d.toISOString().slice(0, 10);
-}
+const bkAddDays = addDaysIso;
 
 /* One definition of a supplier's or client's details. New supplier, New client and Edit details all draw from it, so
    Edit details always shows every field the create panel asked for, filled with what was saved, and the two cannot
@@ -249,19 +244,29 @@ function partyFields(kind) {
     {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
      placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
     {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
-    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
-    {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
-    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
-    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric"', placeholder: '9876543210'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1Z5."', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'pan', label: 'PAN', attrs: ' maxlength="10" data-party-format pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" title="Enter five letters, four digits and one letter, like ABCDE1234F."', placeholder: 'ABCDE1234F'},
+    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric" data-party-format pattern="[0-9]{2}" title="Enter the two-digit GST state code, for example 29."', placeholder: '29'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
-    ...(supplier ? [{name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: 'Tiles, Carpentry, Electrical'}] : []),
+    {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
     {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
     ...(supplier ? [{name: 'default_tds_section', label: 'Default TDS section', type: 'tds'}] : []),
     {name: 'billing_address', label: 'Billing address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
-    ...(supplier ? [{name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11"', placeholder: 'HDFC0001234'},
-                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40"', placeholder: 'XXXX1234'}] : []),
+    {name: 'shipping_address', label: 'Shipping address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
+    ...(supplier ? [{name: 'bank_account_name', label: 'Bank account name', attrs: ' maxlength="120"', placeholder: 'Name on the account'},
+                    {name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11" data-party-format pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" title="Enter an 11-character IFSC with zero after the first four letters, like HDFC0001234."', placeholder: 'HDFC0001234'},
+                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40" data-party-format pattern="(?![0-9]{5,}$).*" title="Use only the last four digits or a masked value like XXXX1234."', placeholder: 'XXXX1234'}] : []),
   ];
 }
+
+// Chrome may omit the pattern hint from its validation bubble.
+document.addEventListener('input', event => {
+  const field = event.target;
+  if (field.matches?.('input[data-party-format]')) {
+    field.setCustomValidity(field.validity.patternMismatch ? field.title : '');
+  }
+});
 
 // One supplier or client field's control. ``editing`` is true when ``saved`` is a saved record's value: a GST
 // treatment that was never set then stays "Not set" until someone picks one, instead of quietly becoming Unregistered.
@@ -745,8 +750,8 @@ function bkExpensesHtml(d) {
     const tags = (billing[x.billing] || '') + (x.staff_claim ? ' <span class="tag">Staff claim</span>' : '');
     const find = [x.date, x.vendor, x.note, x.project, x.category, x.reference_number, x.company, x.paid_through]
       .filter(Boolean).join(' ').toLowerCase();
-    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td>${esc(bkDay(x.date))}</td><td>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</td>` +
-      `<td>${esc(x.paid_through)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
+    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td data-label="Date">${esc(bkDay(x.date))}</td><td data-label="Paid to"><div>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</div></td>` +
+      `<td data-label="Paid through">${esc(x.paid_through)}</td><td data-label="Amount" class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
   }).join('');
   const total = rows.reduce((sum, x) => sum + Number(x.amount_paise || 0), 0);
   // The list holds the latest 200; say so rather than let an older expense look missing.
@@ -755,7 +760,7 @@ function bkExpensesHtml(d) {
   return `${editing ? bkExpenseEditHtml(editing) : ''}<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
     `<input type="search" id="bkExpSearch" class="form-input" data-bk-exp-search autocomplete="off">` +
     `<p class="muted" data-bk-exp-summary aria-live="polite">${rows.length} expense${rows.length === 1 ? '' : 's'} · Total ${esc(bkRs(total))}</p>` +
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
+    `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
     `<p class="muted" data-bk-exp-none hidden>No expenses match.</p>${more}</div>`;
 }
 
@@ -1406,7 +1411,7 @@ function bkSupplierAccount(acc) {
 }
 
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
-function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
+function bkMayEditParty() { return roleIn('MONEY_READ_ROLES'); }
 
 // What the contact page lists: every field the New and Edit forms collect, with the same labels, shown as read.
 function bkPartyDetails(p) {

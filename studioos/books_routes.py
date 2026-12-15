@@ -377,6 +377,10 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                      'bank_ifsc': getattr(party, 'bank_ifsc', None),
                      'bank_masked_number': getattr(party, 'bank_masked_number', None)},
            'projects': projects, 'amounts': amounts}
+    if user.role in FINANCE_WRITE:
+        out['party']['shipping_address'] = party.shipping_address
+        if party.kind == 'vendor':
+            out['party']['bank_account_name'] = party.bank_account_name
     if user.role in AMOUNT_ROLES:
         if party.kind in CLIENT_KINDS:
             try:
@@ -2880,6 +2884,8 @@ class PartyEditIn(BaseModel):
     pan: str | None = Field(default=None, max_length=10)
     state_code: str | None = Field(default=None, max_length=2)
     billing_address: str | None = Field(default=None, max_length=300)
+    shipping_address: str | None = Field(default=None, max_length=300)
+    bank_account_name: str | None = Field(default=None, max_length=120)
     payment_terms_days: int | None = Field(default=None, ge=0, le=365)
     default_tds_section: str | None = Field(default=None, max_length=16)
     bank_ifsc: str | None = Field(default=None, max_length=11)
@@ -2906,7 +2912,7 @@ def edit_party_draft(party_id: int, v: PartyEditIn, user: User = Depends(permit(
     changes = {k: (DEFAULT_PAYMENT_TERMS_DAYS if k == 'payment_terms_days' else '') if val is None else val
                for k, val in changes.items()}
     if kind == 'update_client':
-        changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_ifsc', 'bank_masked_number')}
+        changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_account_name', 'bank_ifsc', 'bank_masked_number')}
     changes = {k: val for k, val in changes.items() if getattr(party, k, None) != val}
     if not changes:
         raise HTTPException(422, 'Nothing has changed.')

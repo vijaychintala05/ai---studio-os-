@@ -76,7 +76,7 @@ async function uLedgerPickLists(action,companies){
  return lists;
 }
 function uLedgerActionFields(action,ctx){
- const rs=p=>'₹'+(Number(p||0)/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const rs=p=>paiseText(p,{fixed:true});
  const vendor=id=>(ctx.vendors||[]).find(v=>Number(v.id)===Number(id))?.name||'Supplier #'+id;
  const pick=(name,label,rows,empty)=>rows.length
   ?`<label class="field"><span>${esc(label)}</span><select class="form-input" name="${name}" required><option value="">Choose…</option>${rows.map(([value,text])=>`<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select></label>`

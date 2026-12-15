@@ -17,17 +17,19 @@ from sqlalchemy import select
 from studioos.db import Party, Project, SessionLocal
 from tests.conftest import write
 
+from tests.format_js import FIELDS_JS, FORMAT_JS, ROLES_JSON
+
 STATIC = Path(__file__).resolve().parents[1] / 'studioos' / 'static'
 needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
 
-STUBS = r"""
+STUBS = FORMAT_JS + FIELDS_JS + r"""
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const inr = n => 'Rs ' + n;
 const formRequestKey = () => 'fictional-request-key';
 const defaultTermsDays = () => 30;
 const tdsSectionOptions = (selected) => '<option value="">None</option>' + ['194C', '194J'].map(c =>
   `<option value="${c}"${c === selected ? ' selected' : ''}>${c}</option>`).join('');
-const state = {user: {role: 'admin'}, projects: []};
+const state = {user: {role: 'admin'}, projects: [], roles: """ + ROLES_JSON + r"""};
 const ppFormState = {options: null, draft: null, previewOpen: false};
 """
 
@@ -81,7 +83,8 @@ process.stdout.write(JSON.stringify({{
     assert _names(out['newSupplier']) == _names(out['editSupplier'])
     assert _names(out['newClient']) == _names(out['editClient'])
     assert {'trade', 'default_tds_section', 'bank_ifsc', 'bank_masked_number'} <= set(_names(out['editSupplier']))
-    assert 'trade' not in _names(out['editClient'])
+    assert 'trade' in _names(out['editClient'])                                 # a client has a trade too (contact walkthrough)
+    assert not {'default_tds_section', 'bank_ifsc', 'bank_masked_number', 'bank_account_name'} & set(_names(out['editClient']))
     edit = out['editSupplier']
     for key in ('name', 'phone', 'email', 'gstin', 'pan', 'state_code', 'trade', 'billing_address', 'bank_ifsc',
                 'bank_masked_number'):
