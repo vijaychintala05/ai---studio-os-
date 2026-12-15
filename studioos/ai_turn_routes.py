@@ -29,6 +29,12 @@ def _on() -> None:
         raise HTTPException(404, 'Not found.')
 
 
+@router.get('/api/ai/config')
+def chat_config(user: User = Depends(current_user)):
+    """Lets the page ask, without an error, whether the new chat is switched on. Always 200 for a signed-in person."""
+    return {'v2': ai_turns.enabled()}
+
+
 class TurnIn(BaseModel):
     client_request_id: str = Field(..., max_length=64)
     message: str = Field(..., max_length=8000)
