@@ -797,7 +797,8 @@ def test_delete_and_restore_task_through_the_recycle_bin(admin, browser):
         context.close()
 
 
-def test_search_quick_look_opens_the_task_and_supplier_statement(admin, browser):
+@pytest.mark.parametrize("scoped", [False, True], ids=["all-projects", "one-project"])
+def test_search_quick_look_opens_the_task_and_supplier_statement(admin, browser, scoped):
     project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Search Site'}).json()
     title = 'Fictional Tile Work to Find'
     task = approved_form(admin, 'post', '/api/tasks', {'project_id': project['id'], 'title': title}).json()
@@ -819,12 +820,22 @@ def test_search_quick_look_opens_the_task_and_supplier_statement(admin, browser)
             page.get_by_role('button', name='Open', exact=True).click()
             expect(page.get_by_role('dialog', name='Quick look')).not_to_be_visible()
 
+        if scoped:
+            screen.open_view('projects')
+            page.locator('#mainContent [data-project-open]').filter(has_text=project['name']).click()
+            expect(page.get_by_text(project['name'], exact=True).first).to_be_visible()
+            screen.open_view('tasks')
+            expect(page.locator('#scopeStrip')).to_contain_text(project['name'])
+
         quick_open(title)
         row = page.locator(f'[data-record-type="task"][data-record-id="{task["id"]}"]')
         expect(row).to_contain_text(title)
         expect(row).to_be_focused()
         page.evaluate('refresh()')
         expect(row).to_be_focused()
+        if scoped:
+            expect(page.locator('#scopeStrip')).to_be_visible()
+            page.get_by_role('button', name='All projects', exact=True).click()
         quick_open(vendor_name)
         expect(page.get_by_role('heading', name=vendor_name)).to_be_visible()
         expect(page.get_by_role('link', name='Download statement (PDF)')).to_have_attribute(
