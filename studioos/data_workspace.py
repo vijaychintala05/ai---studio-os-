@@ -284,6 +284,8 @@ class Workspace:
     vocabulary: dict = field(default_factory=dict)       # the firm's governed lists this person may see
     extra: list = field(default_factory=list)            # described custom record tables
 
+    sop_revisions: dict[int, int] = field(default_factory=dict)
+
     def close(self):
         self.conn.close()
 
@@ -299,7 +301,7 @@ def _authorize(action, arg1, arg2, _db, _source):
     return _OK
 
 
-def build(db, user) -> Workspace:
+def build(db, user, *, approved_sops_only: bool = False) -> Workspace:
     """Fill a new in-memory copy with the rows this person may see. The live session is only read here."""
     allowed = access.visible_project_ids(db, user)
     conn = sqlite3.connect(':memory:', check_same_thread=False)
@@ -318,7 +320,7 @@ def build(db, user) -> Workspace:
         )
         ws.tables[spec.name] = tuple(names)
     ws.vocabulary = _vocabulary(db, user, allowed)
-    _record_tables(db, user, allowed, ws)
+    _record_tables(db, user, allowed, ws, approved_sops_only=approved_sops_only)
     conn.set_authorizer(_authorize)
     return ws
 
@@ -347,7 +349,7 @@ def _scalar(value):
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def _record_tables(db, user, allowed, ws: Workspace) -> None:
+def _record_tables(db, user, allowed, ws: Workspace, *, approved_sops_only: bool = False) -> None:
     """The firm's own record types, one table each (``record_<key>``), with the same access rules as the screens:
     rows from ``visible_records_clause``, money fields only for finance roles. A type that cannot be copied
     safely is skipped, never quoted into SQL."""
@@ -357,6 +359,10 @@ def _record_tables(db, user, allowed, ws: Workspace) -> None:
 
     for rt in db.scalars(select(RecordType).where(RecordType.status == 'active').order_by(RecordType.key)):
         if not _SAFE_NAME.match(rt.key or '') or not _can_see_type(user, rt, allowed):
+            continue
+        # Procedure steps/change requests lack an approved-parent check on this copy.
+        # Keep editorial and step access on their governed screens until that exists.
+        if approved_sops_only and rt.key in ('sop_step', 'sop_change_request'):
             continue
         seen, fields = set(_RECORD_RESERVED), []
         for f in engine.readable_fields(rt, user):
@@ -371,6 +377,10 @@ def _record_tables(db, user, allowed, ws: Workspace) -> None:
         query = engine.visible_records_clause(db, user, rt, select(FlexibleRecord).where(
             FlexibleRecord.record_type == rt.key, FlexibleRecord.deleted_at.is_(None)))
         rows = list(db.scalars(query.order_by(FlexibleRecord.id).limit(MAX_RECORD_ROWS)))
+        if approved_sops_only and rt.key == 'sop':
+            from .chat_sources import approved_sop, sop_revisions
+            rows = [r for r in rows if approved_sop(r.data)]
+            ws.sop_revisions = sop_revisions(db, [r.id for r in rows])
         try:
             ws.conn.execute(f'CREATE TABLE "{table}" ({", ".join(f'"{n}"' for n in names)})')
             ws.conn.executemany(

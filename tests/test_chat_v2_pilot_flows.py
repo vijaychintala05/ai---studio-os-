@@ -25,6 +25,7 @@ from studioos.work_models import TaskLink
 from tests.conftest import write
 from tests.test_agent_chat_wiring import _tickets
 from tests.test_agent_work_notes import _lake_house, _login, _text, drafts, model  # noqa: F401  (fixtures)
+from tests.test_people_leave import team  # noqa: F401
 from tests.test_data_workspace import world  # noqa: F401  (fixture and fictional data)
 
 @pytest.fixture(autouse=True)
@@ -107,6 +108,8 @@ def test_delay_is_explained_from_real_tasks_and_the_project_is_the_source(admin,
     assert 'Fictional tile laying' in told and 'waiting_for' in told and 'Delayed' in told
     assert _counts() == before and _tickets() == tickets                # read only
     assert ('project', late_lake_house, '') in _sources(out['session_id'])
+    assert out['blocks'][0]['title'].startswith('Project health')
+    assert any(b['title'] == 'Overdue tasks' for b in out['blocks'])
 
 
 def test_delay_for_a_project_the_person_cannot_see_says_not_found_and_reveals_nothing(admin, late_lake_house, model, drafts):  # noqa: F811
@@ -190,28 +193,28 @@ def test_an_sop_is_cited_from_the_approved_record_with_title_and_revision(admin,
     assert 'keep fresh concrete wet for seven days' in told.lower() or 'Keep fresh concrete wet' in told
     assert 'SOP-CUR-01 Concrete curing v3 rev 2' in told
     assert 'DRAFT-ONLY' not in told and 'cure for ten days' not in told         # Approved only by default
-    assert ('sop', ids[0], 'SOP-CUR-01 Concrete curing v3 rev 2') in _sources(out['session_id'])
+    assert ('sop', ids[0], 'rev:2') in _sources(out['session_id'])
     assert _counts() == before
 
 
-def test_other_statuses_are_read_only_when_the_person_asks_and_are_marked(admin, world, model, drafts):  # noqa: F811
+def test_the_model_cannot_request_unapproved_procedure_content(admin, world, model, drafts):  # noqa: F811
     ids = _add_sops()
     replies, bodies = model
     replies.append(_call('find_sop', {'query': 'concrete curing', 'statuses': ['Draft']}))
-    replies.append(_text('The draft SOP says ten days; it is not approved yet.'))
+    replies.append(_text('Open the SOP screen to review unpublished procedures.'))
     _ask(admin, 'What does the draft curing SOP say?')
     told = _result_told(bodies[1])
-    assert 'DRAFT-ONLY' in told and 'not Approved' in told and 'Keep fresh concrete wet' not in told
+    assert 'DRAFT-ONLY' not in told and 'Open the SOP screen' in told and 'Keep fresh concrete wet' not in told
 
 
 def test_when_only_an_unapproved_sop_matches_its_content_is_not_given(admin, world, model, drafts):  # noqa: F811
     _add_sops()
     replies, bodies = model
     replies.append(_call('find_sop', {'query': 'scaffold'}))
-    replies.append(_text('There is a scaffold SOP but it is still in review. Do you want me to read it?'))
+    replies.append(_text('No current approved SOP matches.'))
     _ask(admin, 'What is our scaffold procedure?')
     told = _result_told(bodies[1])
-    assert 'In review' in told and 'REVIEW-ONLY' not in told and '"found": 0' in told
+    assert 'In review' not in told and 'REVIEW-ONLY' not in told and '"found": 0' in told
 
 
 def test_an_sop_a_role_may_not_read_is_not_found(admin, world, model, drafts):  # noqa: F811
@@ -275,6 +278,7 @@ def test_balance_asks_which_company_when_there_are_two_and_never_guesses(admin, 
     told = _result_told(bodies[1])
     assert 'question' in told and 'balance_due' not in told               # no figure before the company is chosen
     assert out['questions'] == ['Which company is this for? Fictional Interiors Studio or Fictional Execution Pvt Ltd?']
+    assert [row['label'] for row in out['balance_choices']] == ['Fictional Interiors Studio', 'Fictional Execution Pvt Ltd']
 
 
 def test_balance_is_the_books_figure_for_the_chosen_company_only(admin, books, model, drafts, monkeypatch):  # noqa: F811
@@ -306,6 +310,8 @@ def test_balance_is_the_books_figure_for_the_chosen_company_only(admin, books, m
     assert seen['client'].startswith('[CLIENT_') and seen['balance_due'].startswith('[AMOUNT_')   # the model never sees them
     assert out['reply'] == 'Fictional Residency Client owes Fictional Interiors Studio ₹680.'     # the person does
     assert ('finance', 0, 'client_statement') in _sources(out['session_id'])
+    assert out['blocks'][0]['rows'][0][1] == inr(st['balance_due_paise'])
+    assert 'Fictional Interiors Studio' in out['blocks'][0]['title']
     assert _counts() == before
 
 
@@ -607,3 +613,164 @@ def test_with_v2_off_a_reply_that_sounds_like_a_draft_is_left_alone(admin, one_c
     replies.append(_text('Your expense draft is ready for you to approve on the card.'))
     out = _ask(admin, 'add an expense of 2,500 for cement')
     assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
+
+
+def test_generic_query_cannot_read_unapproved_or_future_sops(admin, world):  # noqa: F811
+    from studioos import data_workspace
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        future = db.get(FlexibleRecord, ids[1])
+        future.data = {**future.data, 'sop_status': 'Approved',
+                       'effective_date': (local_today() + timedelta(days=1)).isoformat()}
+        db.commit()
+        ws = data_workspace.build(db, user, approved_sops_only=True)
+        try:
+            rows = data_workspace.query(ws, 'SELECT id, purpose FROM record_sop')['rows']
+            assert [row[0] for row in rows] == [ids[0]]
+            assert ws.sop_revisions == {ids[0]: 2}
+        finally:
+            ws.close()
+
+
+def test_sop_sources_recheck_current_record_and_revision(admin, world):  # noqa: F811
+    from studioos import chat_sources
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        session = ChatSession(id='sop-source-test', user_id=user.id)
+        db.add(session)
+        db.flush()
+        reply = ChatMessage(session_id=session.id, user_id=user.id, speaker='assistant', content='Fictional approved procedure')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('sop', ids[0], 'rev:2')})
+        db.commit()
+        assert chat_sources.hidden_message_ids(db, user, session.id) == set()
+        record = db.get(FlexibleRecord, ids[0])
+        record.data = {**record.data, 'sop_status': 'Retired'}
+        db.commit()
+        assert chat_sources.hidden_message_ids(db, user, session.id) == {reply.id}
+        assert chat_sources.visible_sources(db, user, reply.id) == []
+        assert db.get(ChatMessage, reply.id).content == 'Fictional approved procedure'
+
+
+def test_sop_generic_query_records_sources_for_aggregates(admin, world):  # noqa: F811
+    from studioos import chat_sources, data_workspace
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        ws = data_workspace.build(db, user, approved_sops_only=True)
+        try:
+            args = {'sql': 'SELECT count(*) FROM record_sop'}
+            sink = {}
+            chat_sources.note_tool(sink, ws, 'query', args, data_workspace.query(ws, args['sql']))
+            assert ('sop', ids[0], 'rev:2') in sink['sources']
+            assert all(source[1] != ids[1] for source in sink['sources'])
+        finally:
+            ws.close()
+
+
+def test_sop_source_revocation_is_enforced_on_turn_replay(admin, world):  # noqa: F811
+    from studioos import ai_turns, chat_sources
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        turn, _ = ai_turns.create_turn(db, user, {'message': 'Explain concrete curing'}, 'sop-replay-test')
+        reply = ChatMessage(session_id=turn.session_id, user_id=user.id, speaker='assistant',
+                            content='Fictional procedure text')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('sop', ids[0], 'rev:2')})
+        turn.reply_message_id = reply.id
+        ai_turns.emit(db, turn.id, 'text_final', {'reply': {'message_id': reply.id, 'text': reply.content}},
+                      ai_turns.current_scope(db, user))
+        db.commit()
+        assert 'Fictional procedure text' in str(ai_turns.events_after(db, user, turn))
+        record = db.get(FlexibleRecord, ids[0])
+        record.data = {**record.data, 'sop_status': 'Retired'}
+        db.commit()
+        events = ai_turns.events_after(db, user, turn)
+        assert 'Fictional procedure text' not in str(events)
+        assert any(event['kind'] == 'access_changed' for event in events)
+
+
+def test_ask_studio_task_subtasks_use_the_normal_approval_path(admin, late_lake_house, model, drafts):
+    from studioos.work_models import TaskStructure
+
+    replies, bodies = model
+    replies.extend([
+        _call('open_form', {'forms': ['timer_and_work_propose']}),
+        _call('propose_timer_and_work_propose',
+              {'operation': 'create_task', 'project_id': late_lake_house,
+               'title': 'Fictional finish checklist', 'subtasks': ['Fictional check skirting']}),
+        _text('The task is ready for review.'),
+    ])
+    out = _ask(admin, 'Prepare a finish checklist task with a subtask to check skirting.')
+    assert out['drafts']
+    assert 'Fictional check skirting' in json.dumps(out['preview']['items'][0]['after']['subtasks'])
+    with SessionLocal() as db:
+        assert db.scalar(select(Task.id).where(Task.title == 'Fictional finish checklist')) is None
+    result = write(admin, 'post', f"/api/tickets/{out['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert result.status_code == 200, result.text
+    with SessionLocal() as db:
+        parent = db.scalar(select(Task).where(Task.title == 'Fictional finish checklist'))
+        child = db.scalar(select(Task).where(Task.title == 'Fictional check skirting'))
+        assert child.project_id == parent.project_id == late_lake_house
+        assert db.get(TaskStructure, child.id).parent_task_id == parent.id
+
+
+def test_leave_draft_is_bound_to_the_signed_in_employee_and_calendar_matches_people(admin, model, drafts, team):
+    from studioos.work_mgmt_models import LeaveRequest
+    from tests.test_people_leave import Y, decide, monday
+
+    replies, _ = model
+    day = monday(Y, 3).isoformat()
+    args = {'leave_type': 'Casual', 'from_date': day, 'to_date': day, 'reason': 'Fictional private reason'}
+    replies.extend([_call('open_form', {'forms': ['request_own_leave']}),
+                    _call('propose_request_own_leave', args), _text('The leave request is ready for review.')])
+    out = _ask(team['site'], 'Draft one day of casual leave for me.')
+    assert out['drafts'] and out['preview']['items'][0]['after']['user_id'] == team['site_id']
+    with SessionLocal() as db:
+        assert db.scalar(select(LeaveRequest.id).where(LeaveRequest.user_id == team['site_id'])) is None
+    assert decide(team['site'], out['ticket_id']).status_code == 403
+    assert decide(team['manager'], out['ticket_id']).status_code == 200
+    month = day[:7]
+    approved = [row for row in admin.get('/api/people/leave', params={'month': month}).json()['leave']
+                if row['state'] == 'approved']
+    replies.extend([_call('approved_leave', {'month': month}), _text('Here is the approved leave calendar.')])
+    calendar = _ask(admin, 'Who is on approved leave in this month?')
+    assert calendar['blocks'][0]['rows'] == [[r['name'], r['from_date'], r['to_date']] for r in approved]
+    assert 'Fictional private reason' not in json.dumps(calendar)
+    from studioos.agent_drafts import propose
+    with SessionLocal() as db:
+        employee = db.get(User, team['site_id'])
+        assert 'error' in propose('request_own_leave', {**args, 'user_id': team['manager_id']},
+                                  employee, 'fictional-denied', {}, db=db)
+
+
+def test_client_receipt_tool_matches_the_screen_fields_and_permissions(admin, books, drafts):
+    from studioos.agent_drafts import propose, tools_for
+    from studioos.sales_receipts import invoice_outstanding
+    from studioos.sales_routes import SalesReceiptIn
+    from types import SimpleNamespace
+
+    with SessionLocal() as db:
+        actor = db.scalar(select(User).where(User.username == 'admin'))
+        invoice = db.scalar(select(SalesInvoice).where(SalesInvoice.invoice_number == 'INV-PILOT-1'))
+        bank = db.scalar(select(GLAccount).where(GLAccount.entity_id == books['design'], GLAccount.kind == 'bank').limit(1))
+        fields = {'invoice_id': invoice.id, 'deposit_account_id': bank.id, 'amount_paise': 12_345,
+                  'receipt_date': invoice.invoice_date, 'reference': 'Fictional receipt parity'}
+        sink = {}
+        result = propose('record_client_receipt', fields, actor, 'fictional-receipt', sink, db=db)
+        assert result.get('status'), result
+        payload = sink['proposals'][0]['payload']
+        assert {k: v for k, v in payload.items() if k != 'idempotency_key'} == SalesReceiptIn(**fields).model_dump(exclude={'request_key'})
+        owed = invoice_outstanding(db, invoice.id)
+        assert owed == 68_000
+        oversized = propose('record_client_receipt', {**fields, 'amount_paise': owed + 1}, actor,
+                            'fictional-too-high', {}, db=db)
+        assert 'error' in oversized
+        viewer = SimpleNamespace(role='viewer')
+        assert not {'propose_record_client_receipt', 'propose_request_own_leave'} & {t['name'] for t in tools_for(viewer)}
+        assert 'error' in propose('record_client_receipt', fields, viewer, 'fictional-denied', {}, db=db)

@@ -823,6 +823,8 @@ def test_search_quick_look_opens_the_task_and_supplier_statement(admin, browser)
         row = page.locator(f'[data-record-type="task"][data-record-id="{task["id"]}"]')
         expect(row).to_contain_text(title)
         expect(row).to_be_focused()
+        page.evaluate('refresh()')
+        expect(row).to_be_focused()
         quick_open(vendor_name)
         expect(page.get_by_role('heading', name=vendor_name)).to_be_visible()
         expect(page.get_by_role('link', name='Download statement (PDF)')).to_have_attribute(

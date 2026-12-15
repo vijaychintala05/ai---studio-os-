@@ -143,6 +143,7 @@ Rules every action follows:
 | `bank_lines` | read | admin, manager, accounts | Bank statement lines not yet matched, with how many possible matches each has. Matching is done on the Banking screen. |
 | `month_end` | read | admin, manager, accounts | What to look at before a month is closed: open requests, unmatched bank lines, overdue items, balance. Closing is a separate approved step. |
 | `copy_document` | screen | admin, manager, accounts | A button that opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until it is sent for approval. |
+| `request_own_leave` | draft | accounts, admin, architect, manager, site_engineer | Drafts a leave request for the signed-in employee. The Leave screen is the fallback. |
 | `record_client_receipt` | draft | admin, manager, accounts | Drafts a client receipt against an invoice for approval. Nothing is posted until it is approved. |
 | `go_to_screen` | screen | everyone with a screen role (the link is shown only if the role may open the screen) | A link to a sensitive screen (Document look, Approval rules, Team and roles, AI settings, Data safety). Chat never changes these. |
 | `sales_summary` | read | admin, manager, accounts | Total invoiced, received, and still owed across posted client invoices. |

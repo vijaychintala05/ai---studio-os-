@@ -32,7 +32,7 @@ ACTION_DRAFTS = {
 MAX_OPEN_AT_ONCE = 3
 MAX_PROPOSALS = 5      # related steps of one request, approved together on one card
 _JSON_TYPES = {'int': 'integer', 'Optional[int]': 'integer', 'float': 'number', 'Optional[float]': 'number',
-               'bool': 'boolean', 'Optional[bool]': 'boolean'}
+               'bool': 'boolean', 'Optional[bool]': 'boolean', 'Optional[list]': 'array'}
 
 
 def _action_fields_schema(model_cls):
@@ -77,6 +77,8 @@ def tools_for(user) -> list[dict]:
                         untyped.add(name)
                 elif name not in props or name in untyped:   # a form model's own type wins over an untyped field
                     props[name] = {'type': _json_type(field['type'])}
+                    if name == 'subtasks':
+                        props[name]['items'] = {'type': 'string'}
                     untyped.discard(name)
         required = sorted(set.intersection(*required_sets)) if required_sets else []
         if len(operations) > 1:
@@ -165,6 +167,25 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         kind, payload, _, _ = structured.prepare(key, details, source_id, agent=True)
     except ValueError as error:
         return {'error': str(error)}
+    from .people_rules import LEAVE_REQUEST_TYPE
+    if kind == LEAVE_REQUEST_TYPE:
+        payload['user_id'] = user.id
+    if db is not None and kind == 'sales_receipt':
+        from .access import can_access_project
+        from .db import SalesInvoice
+        from .party_access import visible_party_ids
+        from .sales_receipts import validate
+
+        invoice = db.get(SalesInvoice, payload['invoice_id'])
+        parties = visible_party_ids(db, user)
+        if not invoice or (invoice.project_id is not None and not can_access_project(db, user, invoice.project_id)):
+            return {'error': 'Posted sales invoice not found.'}
+        if parties is not None and invoice.client_id not in parties:
+            return {'error': 'Posted sales invoice not found.'}
+        try:
+            validate(db, kind, payload, actor=user)
+        except ValueError as error:
+            return {'error': str(error)}
     if db is not None and kind == 'finance_expense' and _v2():
         from . import agent_pilot
         problem = agent_pilot.expense_company_problem(db, user, payload, sink)

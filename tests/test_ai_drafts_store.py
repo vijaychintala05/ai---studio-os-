@@ -104,20 +104,20 @@ def test_edit_creates_a_version_and_shows_money_in_rupees(v2):
 
 def test_an_edit_that_changes_nothing_makes_no_version(v2):
     draft_id = register(propose(v2))
-    r = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 1999}})
+    r = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 1999}})
     assert r.status_code == 200 and r.json() == {'draft_id': draft_id, 'version': 1, 'changes': []}
 
 
 def test_edit_with_an_old_version_number_is_refused(v2):
     draft_id = register(propose(v2))
-    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 5000}}).status_code == 200
+    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 5000}}).status_code == 200
     r = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 6000}, 'expected_version': 1})
     assert r.status_code == 409 and 'version 2' in r.json()['detail']
 
 
 def test_a_field_the_ticket_does_not_allow_is_refused(v2):
     draft_id = register(propose(v2))
-    r = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'not_a_real_field': 'x'}})
+    r = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'not_a_real_field': 'x'}})
     assert r.status_code == 422
     assert v2.get(f'/api/ai/drafts/{draft_id}').json()['version'] == 1
 
@@ -131,11 +131,11 @@ def test_only_the_owner_or_admin_can_edit_and_others_get_404(v2):
     draft_id = register(item_id, 'maker')
     stranger = login('stranger')
     assert stranger.get(f'/api/ai/drafts/{draft_id}').status_code == 404
-    assert write(stranger, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 1}}).status_code == 404
+    assert write(stranger, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 1}}).status_code == 404
     assert stranger.get(f'/api/ai/drafts/{draft_id}/receipt').status_code == 404
     assert stranger.get('/api/ai/drafts/does-not-exist').status_code == 404
-    assert write(maker, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 4200}}).status_code == 200
-    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 4300}}).status_code == 200   # admin
+    assert write(maker, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 4200}}).status_code == 200
+    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 2, 'changes': {'amount_paise': 4300}}).status_code == 200   # admin
 
 
 def test_a_second_manager_can_see_but_not_edit(v2):
@@ -144,13 +144,13 @@ def test_a_second_manager_can_see_but_not_edit(v2):
     draft_id = register(propose(login('maker'), 'Fictional Maker Site'), 'maker')
     checker = login('checker')
     assert checker.get(f'/api/ai/drafts/{draft_id}').status_code == 200
-    assert write(checker, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 1}}).status_code == 403
+    assert write(checker, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 1}}).status_code == 403
 
 
 def test_everything_is_404_until_chat_v2_is_on(admin, monkeypatch):
     monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
     assert admin.get('/api/ai/drafts/x').status_code == 404
-    assert write(admin, 'post', '/api/ai/drafts/x/edit', {'changes': {'a': 1}}).status_code == 404
+    assert write(admin, 'post', '/api/ai/drafts/x/edit', {'expected_version': 1, 'changes': {'a': 1}}).status_code == 404
     assert write(admin, 'post', '/api/ai/drafts/x/approve', {'version': 1}).status_code == 404
     assert admin.get('/api/ai/drafts/x/receipt').status_code == 404
 
@@ -166,7 +166,7 @@ def test_the_approve_route_needs_its_own_switch(v2, monkeypatch):
 
 def test_approving_a_stale_version_is_refused_and_nothing_is_saved(v2):
     draft_id = register(propose(v2))
-    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 7000}}).status_code == 200
+    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 7000}}).status_code == 200
     with pytest.raises(store.DraftError) as error:
         as_user('admin', store.approve_version, draft_id, 1)
     assert error.value.status == 409 and 'version 2' in error.value.message
@@ -207,7 +207,7 @@ def test_approve_saves_through_the_ticket_and_the_receipt_says_so(v2):
         assert db.scalar(select(Project).where(Project.name == 'Fictional Receipt House')) is not None
     receipt = v2.get(f'/api/ai/drafts/{draft_id}/receipt').json()
     assert receipt['saved'] is True and '₹19.99' in receipt['text'] and 'Version 1' in receipt['text']
-    again = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 5}})
+    again = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 5}})
     assert again.status_code == 409
 
 
@@ -215,7 +215,7 @@ def test_nothing_is_saved_to_a_business_table_before_approval(v2):
     with SessionLocal() as db:
         before = len(db.scalars(select(Project)).all())
     draft_id = register(propose(v2, 'Fictional Not Yet House'))
-    write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 8800}})
+    write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 8800}})
     with SessionLocal() as db:
         assert len(db.scalars(select(Project)).all()) == before
 
@@ -243,7 +243,7 @@ def test_expiry_marks_old_open_drafts_and_never_deletes(v2):
         assert db.get(AiDraft, old).status == 'expired' and db.get(AiDraft, fresh).status == 'open'
         assert db.get(ApprovalTicketItem, db.get(AiDraft, old).ticket_item_id) is not None
     assert 'expired' in v2.get(f'/api/ai/drafts/{old}/receipt').json()['text']
-    assert write(v2, 'post', f'/api/ai/drafts/{old}/edit', {'changes': {'amount_paise': 9}}).status_code == 409
+    assert write(v2, 'post', f'/api/ai/drafts/{old}/edit', {'expected_version': 1, 'changes': {'amount_paise': 9}}).status_code == 409
     with pytest.raises(store.DraftError) as error:
         as_user('admin', store.approve_version, old, 1)
     assert error.value.status == 409
@@ -254,7 +254,7 @@ def test_a_draft_past_its_time_cannot_be_edited_even_before_the_sweep_runs(v2):
     with SessionLocal() as db:
         db.get(AiDraft, draft_id).expires_at = now() - timedelta(minutes=1)
         db.commit()
-    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'changes': {'amount_paise': 9}}).status_code == 409
+    assert write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit', {'expected_version': 1, 'changes': {'amount_paise': 9}}).status_code == 409
 
 
 def test_rejected_on_the_ticket_screen_shows_as_rejected(v2):
@@ -263,3 +263,43 @@ def test_rejected_on_the_ticket_screen_shows_as_rejected(v2):
     assert write(v2, 'post', f'/api/tickets/items/{item_id}/reject', {'note': 'Fictional no'}).status_code == 200
     assert v2.get(f'/api/ai/drafts/{draft_id}').json()['status'] == 'rejected'
     assert 'rejected' in v2.get(f'/api/ai/drafts/{draft_id}/receipt').json()['text']
+
+
+def test_v2_edit_requires_the_version_the_person_reviewed(v2):
+    draft_id = register(propose(v2))
+    before = v2.get(f'/api/ai/drafts/{draft_id}').json()
+    for extra in ({}, {'expected_version': None}, {'expected_version': 0}, {'expected_version': True}):
+        result = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit',
+                       {'changes': {'amount_paise': 9000}, **extra})
+        assert result.status_code == 422
+    after = v2.get(f'/api/ai/drafts/{draft_id}').json()
+    assert after['version'] == before['version']
+    assert after['fields'] == before['fields']
+
+
+def test_edit_rechecks_ticket_before_replacing_fields(v2):
+    item_id = propose(v2)
+    draft_id = register(item_id)
+    updated = {'name': 'Fictional Harbour House', 'amount_paise': 3000}
+    assert write(v2, 'patch', f'/api/tickets/items/{item_id}', {'after': updated}).status_code == 200
+    response = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit',
+                     {'expected_version': 1, 'changes': {'amount_paise': 4000}})
+    assert response.status_code == 409
+    with SessionLocal() as db:
+        assert db.get(ApprovalTicketItem, item_id).after_data['amount_paise'] == 3000
+        assert db.get(AiDraft, draft_id).version == 1
+
+
+def test_discovery_uses_the_signed_in_roles_actions_and_screens(v2, monkeypatch):
+    from studioos.chat_actions import actions_for, legacy_for, screens_for
+    for name, role in [('fixture_viewer', 'viewer'), ('fixture_manager', 'manager')]:
+        make_user(name, role)
+        client = login(name)
+        result = client.get('/api/ai/config?discover=true').json()
+        with SessionLocal() as db:
+            user = db.scalar(select(User).where(User.username == name))
+            assert result['screens'] == screens_for(user)
+            assert result['legacy'] == legacy_for(user)
+            assert {a['key'] for a in result['actions'] if 'key' in a} == {a['key'] for a in actions_for(user)}
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
+    assert v2.get('/api/ai/config?discover=true').json() == {'v2': False}
