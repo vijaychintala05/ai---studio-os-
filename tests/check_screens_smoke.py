@@ -1474,6 +1474,61 @@ def test_site_engineer_saves_daily_report_once_at_phone_width(browser, site, wid
         assert not screen.errors, sorted(screen.errors)
 
 
+@pytest.mark.parametrize('width', [390, 1440])
+def test_books_bill_amount_and_cancel(admin, browser, width):
+    from .test_zoho_bookkeeping import _setup_with_chart
+
+    _setup_with_chart(admin)
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('books')
+        page = screen.page
+        page.get_by_role('button', name='+ Supplier bill', exact=True).click()
+        drawer = page.locator('#senseDrawer')
+        form = drawer.locator('#bkBillForm')
+        form.locator('[name=line_qty]').fill('3')
+        form.locator('[name=line_rate]').fill('125.50')
+        amount = form.locator('[name=line_amount]')
+        expect(amount).to_have_value('376.50')
+        expect(amount).not_to_be_editable()
+        expect(form.locator('#bkBillTotal')).to_contain_text('376.5')
+        form.locator('[name=line_qty]').clear()
+        form.locator('[name=line_rate]').clear()
+        expect(amount).to_be_editable()
+        amount.fill('100')
+        expect(form.locator('#bkBillTotal')).to_contain_text('Net payable ₹100')
+        drawer.get_by_role('button', name='Cancel', exact=True).click()
+        expect(drawer).not_to_have_class(re.compile(r'\bopen\b'))
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1440])
+def test_bill_details_over_the_list(admin, browser, width):
+    from .test_integrity_direct_bills import _bill
+    from .test_zoho_bookkeeping import _acc_by_code, _setup_with_chart
+
+    entity, project, supplier = _setup_with_chart(admin)
+    bill_id = _bill(admin, entity, supplier, project, _acc_by_code(entity, 'CEMENT'),
+                    number='FICT-RESERVE', taxable=100_000, tds=0)
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('books')
+        page = screen.page
+        page.get_by_role('button', name='All bills', exact=True).click()
+        drawer = page.locator('#senseDrawer')
+        search = drawer.get_by_label('Search supplier or bill number')
+        search.fill('FICT-RESERVE')
+        drawer.get_by_role('button', name='Details', exact=True).click()
+        sheet = page.get_by_role('dialog', name='Bill details')
+        sheet.locator('summary').filter(has_text='Record a payment').click()
+        expect(sheet.locator('[name=amount]')).to_have_value('1180.00')
+        page.keyboard.press('Escape')
+        expect(sheet).to_have_count(0)
+        expect(search).to_have_value('FICT-RESERVE')
+        expect(drawer).to_have_class(re.compile(r'\bopen\b'))
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_project_site_report_shows_without_reload(admin, browser):
     name = 'Fictional Juniper Studio'
     approved_form(admin, 'post', '/api/projects', {'name': name})
@@ -1494,6 +1549,25 @@ def test_project_site_report_shows_without_reload(admin, browser):
         expect(page.get_by_text(note, exact=False)).to_be_visible()
         page.get_by_role('tab', name='Site & Snags', exact=False).click()
         expect(page.get_by_text(note, exact=False)).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [320, 844, 1024])
+def test_report_header_actions_fit_inside_the_view(admin, browser, width):
+    post_example_invoice(admin)
+    with browser.new_context(viewport={'width': width, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('reports')
+        page = screen.page
+        for label in ('Account menu', 'Notices'):
+            button = page.get_by_role('button', name=label, exact=True)
+            expect(button).to_be_visible()
+            box = button.bounding_box()
+            assert box and box['x'] >= 0 and box['x'] + box['width'] <= width
+        assert page.evaluate('document.documentElement.scrollWidth') <= width
+        if width == 320:
+            page.locator('#senseQuickNewBtn').click()
+            expect(page.locator('#senseQuickNewMenu').get_by_text('New supplier', exact=True)).to_be_in_viewport()
         assert not screen.errors, sorted(screen.errors)
 
 
@@ -1563,6 +1637,60 @@ def test_approval_drawer_and_inbox_show_identical_financial_details(admin, brows
           });
         }""")
         assert failures == []
+
+
+def test_unsent_quote_restores_after_back_and_reload(admin, browser):
+    post_example_invoice(admin)
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('projects')
+        screen.open_view('sales')
+        page.get_by_role('button', name='New quote', exact=True).click()
+        form = page.locator('[data-sales-form=quote]')
+        form.locator('[name=description]').fill('Fictional shelf design')
+        form.locator('[name=rate]').fill('793.50')
+        form.locator('[name=until]').fill('2027-01-17')
+        page.go_back()
+        page.go_forward()
+        expect(form.locator('[name=description]')).to_have_value('Fictional shelf design')
+        expect(form.locator('[name=rate]')).to_have_value('793.50')
+        page.reload()
+        expect(form.locator('[name=description]')).to_have_value('Fictional shelf design')
+        expect(form.locator('[name=until]')).to_have_value('2027-01-17')
+        form.get_by_role('button', name='Cancel', exact=True).click()
+        page.reload()
+        expect(form).to_have_count(0)
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_books_and_site_reports_follow_current_project(admin, browser):
+    from .test_finance_expense import expense_data
+    from .test_v098_universal_accounting import propose, save
+    from .test_zoho_bookkeeping import _setup_with_chart
+
+    entity, project, _ = _setup_with_chart(admin)
+    annex = 'Fictional Empty Annex'
+    approved_form(admin, 'post', '/api/projects', {'name': annex, 'company_id': entity})
+    save(admin, propose(admin, 'finance_expense', expense_data(
+        admin, entity, project_id=project, amount_paise=15000, note='Fictional orchard expense',
+        request_key='fictional-project-expense',
+    )))
+    approved_form(admin, 'post', '/api/site-reports', {'project_id': project, 'note': 'Fictional orchard report'})
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('site')
+        expect(page.get_by_text('Fictional orchard report', exact=False)).to_be_visible()
+        page.get_by_role('button', name='Choose project', exact=True).click()
+        page.locator('[data-ov="pick-scope"]').filter(has_text=annex).click()
+        expect(page.get_by_text('Fictional orchard report', exact=False)).to_have_count(0)
+        screen.open_view('books')
+        expect(page.get_by_text('The company summary covers all projects.', exact=False)).to_be_visible()
+        expect(page.get_by_role('button', name='Fictional Project A', exact=True)).to_have_count(0)
+        page.get_by_role('button', name='Expenses', exact=True).click()
+        expect(page.locator('#senseDrawer').get_by_text('No expenses recorded for this project.')).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
 
 
 def test_mobile_time_error_leaves_correction_reachable(admin, browser):

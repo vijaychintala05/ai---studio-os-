@@ -344,7 +344,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   const root = document.getElementById('dpSheet');
   if (!root) return;
-  if (e.key === 'Escape') { dpClose(); return; }
+  if (e.key === 'Escape') { e.preventDefault(); dpClose(); return; }
   if (e.key !== 'Tab') return;
   const items = [...root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), summary')]
     .filter(el => el.offsetParent !== null);

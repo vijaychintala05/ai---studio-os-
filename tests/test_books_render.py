@@ -76,7 +76,8 @@ console.log(JSON.stringify([home, supplier, homeAtNavigation]));
     assert result.returncode == 0, result.stderr
     home, supplier, home_at_navigation = json.loads(result.stdout)
     assert '1 unpaid bill' in home and 'Fictional Supplier' in home
-    assert 'Posted expenses' in home and 'Rs 81.73' in home
+    assert 'Net posted expense costs' in home and 'Rs 81.73' in home
+    assert 'Includes supplier bill costs. GST in tax accounts is separate.' in home
     assert 'FICT-BOOKS-BILL' in supplier and 'Rs 41.27' in supplier
     assert 'data-project-open="4"' in supplier and '<span>Vendor</span>' in supplier and 'Spent Rs 81.73' in supplier
     assert home_at_navigation is None

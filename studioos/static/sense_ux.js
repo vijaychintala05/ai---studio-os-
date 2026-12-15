@@ -217,8 +217,9 @@ async function senseOpenAction(actionId) {
   if (actionId === 'expenses') {
     openSenseDrawer('Expenses', 'Recorded expenses, newest first. Change or reverse a wrong one; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
     try {
-      const d = await api('/api/books/expenses');
-      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
+      const projectId = state.scope?.project_id;
+      const d = await api('/api/books/expenses' + (projectId ? '?project_id=' + Number(projectId) : ''));
+      if (state.scope?.project_id === projectId && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
     } catch (err) {
       notify(err.message, true);
       closeSenseDrawer();
@@ -420,7 +421,7 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.defaultPrevented && !$('dpSheet')) {
     senseCloseQuickMenu();
     if (SENSE_DRAWER.open) closeSenseDrawer();
   }

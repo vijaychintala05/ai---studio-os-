@@ -1,5 +1,5 @@
 /* Bill / invoice details sheet (docpreview.js). Colours come from the shared design tokens. */
-.dp-wrap{position:fixed;inset:0;z-index:90;display:flex;justify-content:flex-end}
+.dp-wrap{position:fixed;inset:0;z-index:130;display:flex;justify-content:flex-end}
 .dp-backdrop{position:absolute;inset:0;background:rgba(15,23,42,.45)}
 .dp-sheet{position:relative;width:min(520px,100%);height:100%;overflow:auto;background:var(--card);color:var(--ink);border-left:1px solid var(--line);padding:20px 20px 28px;display:flex;flex-direction:column;gap:14px}
 .dp-head{display:flex;justify-content:space-between;align-items:center;gap:12px}

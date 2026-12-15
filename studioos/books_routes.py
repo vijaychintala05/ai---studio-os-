@@ -941,6 +941,7 @@ EXPENSES_LIST_LIMIT = 200
 
 @router.get('/expenses')
 def expenses_list(entity_id: int | None = None, submitted_by: int | None = None, billing: str | None = None, date_from: str | None = None,
+                  project_id: int | None = None,
                   date_to: str | None = None, q: str | None = Query(default=None, max_length=80),
                   user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
@@ -956,6 +957,8 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
     _report_dates(date_from, date_to)
     if entity_id is not None:
         query = query.where(FinanceExpense.entity_id == entity_id)
+    if project_id is not None:
+        query = query.where(FinanceExpense.project_id == project_id)
     if submitted_by is not None:
         query = query.where(FinanceExpense.submitted_by_id == submitted_by)
     if date_from:
@@ -2557,8 +2560,14 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
         body = report_to_csv(kind, data)
     except (ValueError, LookupError) as exc:
         raise HTTPException(404, str(exc))
+    if kind == 'budget-vs-actual':
+        period = year_month
+    elif kind in ('balance-sheet', 'ar-ageing', 'ap-ageing'):
+        period = f'as_of_{as_of or date_to or _today().isoformat()}'
+    else:
+        period = f'{date_from or "start"}_to_{date_to or "latest"}'
     return Response(content=body, media_type='text/csv; charset=utf-8',
-                    headers={'Content-Disposition': f'attachment; filename="studioos-{kind}-{entity_id}.csv"'})
+                    headers={'Content-Disposition': f'attachment; filename="studioos-{kind}-{entity_id}-{period}.csv"'})
 
 
 @router.get('/banks/{bank_id}/brs')
