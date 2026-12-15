@@ -338,8 +338,10 @@ def diagnose_capability(inbox_id:int,v:DiagnoseRequest,user:User=Depends(current
     provider=selection.value if selection else __import__('os').getenv('STUDIOOS_PROVIDER','demo')
     blueprint=(obj.proposed_design or {}).get('capability_blueprint')
     try:
-        result=(heuristic_advice(raw,fit,blueprint) if provider=='demo'
-                else live_advice(raw,fit,blueprint,provider))
+        from . import ai_usage
+        with ai_usage.billing_context(user_id=user.id, purpose='new_type_advice'):
+            result=(heuristic_advice(raw,fit,blueprint) if provider=='demo'
+                    else live_advice(raw,fit,blueprint,provider))
     except (ValueError,RuntimeError) as ex:
         raise HTTPException(422,str(ex))
     # Store diagnostic advice as metadata, not as approved design or executable work.
