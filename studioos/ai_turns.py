@@ -137,7 +137,7 @@ def _give_back_if_crowded(db, turn, owner: str) -> bool:
     return True
 
 
-def claim_next(db, owner: str):
+def claim_next(db, owner: str, only_turn_id: str | None = None):
     """Take the oldest queued turn, if its conversation and its person have nothing running. None when there is nothing to do.
 
     The claim is one conditional update, so two workers cannot take the same turn; the database also refuses a second running
@@ -149,12 +149,16 @@ def claim_next(db, owner: str):
        neither sees the other's uncommitted claim.
     2. so, after the claim is committed, the worker looks again. If this person now has another running turn, the claim is given
        back (the turn goes back to 'queued', untouched, to be taken on a later poll). When both see each other, both give back;
-       that is safe and rare, and one of them wins the next time. The worker never starts a turn before this check passes."""
+       that is safe and rare, and one of them wins the next time. The worker never starts a turn before this check passes.
+
+    ``only_turn_id`` makes the claim consider that one turn only (inline mode runs just the turn its own request stored)."""
     busy_sessions = select(AiTurn.session_id).where(AiTurn.status == 'running')
     busy_users = select(AiTurn.user_id).where(AiTurn.status == 'running')
-    queued = db.scalars(select(AiTurn).where(AiTurn.status == 'queued', AiTurn.session_id.not_in(busy_sessions),
-                                             AiTurn.user_id.not_in(busy_users))
-                        .order_by(AiTurn.created_at, AiTurn.id).limit(10)).all()
+    wanted = select(AiTurn).where(AiTurn.status == 'queued', AiTurn.session_id.not_in(busy_sessions),
+                                  AiTurn.user_id.not_in(busy_users))
+    if only_turn_id is not None:
+        wanted = wanted.where(AiTurn.id == only_turn_id)
+    queued = db.scalars(wanted.order_by(AiTurn.created_at, AiTurn.id).limit(10)).all()
     for turn in queued:
         started = now()
         other = aliased(AiTurn)
@@ -191,6 +195,7 @@ def heartbeat(db, turn_id: str, owner: str) -> bool:
 
 
 def finish(db, turn_id: str, owner: str, *, status: str = 'done', reply_message_id: int | None = None,
+           user_message_id: int | None = None,
            error_code: str | None = None, error_detail: str | None = None, message: str = '') -> bool:
     """End a turn this worker owns. Cancelling during a run still ends as ``cancelled`` (what the run already wrote stays),
     except that a finished turn with a saved reply stays ``done``: a Stop that arrives after the reply was saved must not hide it.
@@ -206,6 +211,8 @@ def finish(db, turn_id: str, owner: str, *, status: str = 'done', reply_message_
     turn.error_code, turn.error_detail = error_code, (error_detail or None) and error_detail[:1000]
     if reply_message_id is not None:
         turn.reply_message_id = reply_message_id
+    if user_message_id is not None:
+        turn.user_message_id = user_message_id
     if status == 'failed':
         emit(db, turn.id, 'error', {'code': error_code or 'failed', 'message': message or 'This did not finish. Try again.'}, '')
     if status == 'cancelled':
@@ -244,12 +251,21 @@ def cancel(db, user, turn_id: str) -> AiTurn:
     if turn is None:
         raise TurnError(404, 'Not found.')
     if turn.status == 'queued':
-        turn.status, turn.finished_at, turn.cancel_requested = 'cancelled', now(), True
-        emit(db, turn.id, 'status', {'state': 'cancelled'}, '')
-        emit(db, turn.id, 'done', {'status': 'cancelled', 'reply_message_id': None}, '')
+        # One conditional update: it only cancels a turn that is still queued at this very moment. If a worker claimed it
+        # first, nothing is cancelled here and the person's Stop is recorded on the running turn instead.
+        cancelled = db.execute(update(AiTurn).where(AiTurn.id == turn_id, AiTurn.status == 'queued')
+                               .values(status='cancelled', finished_at=now(), cancel_requested=True)
+                               .execution_options(synchronize_session=False)).rowcount
+        if cancelled == 1:
+            emit(db, turn_id, 'status', {'state': 'cancelled'}, '')
+            emit(db, turn_id, 'done', {'status': 'cancelled', 'reply_message_id': None}, '')
+        else:
+            db.execute(update(AiTurn).where(AiTurn.id == turn_id, AiTurn.status == 'running')
+                       .values(cancel_requested=True).execution_options(synchronize_session=False))
     elif turn.status == 'running':
         turn.cancel_requested = True
     db.commit()
+    db.refresh(turn)
     return turn
 
 

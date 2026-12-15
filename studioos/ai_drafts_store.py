@@ -21,6 +21,7 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from .ai_turn_models import AiDraft, AiDraftVersion
 from .db import ApprovalTicket, ApprovalTicketItem, TicketRecordLink, now
@@ -201,7 +202,6 @@ def edit_draft(db, user, draft_id: str, changes: dict, expected_version: int | N
     Makes a new version and returns ``{version, changes: [{field, label, before, after}]}``. The values are changed through
     the ticket's own edit step, so the ticket checks (allowed fields, project access, validation) apply, and the item goes back
     to "waiting for approval" with an "edited" mark, exactly as an edit on the ticket screen does."""
-    from .tickets import review_fingerprint
     draft = get_draft(db, user, draft_id, lock=True)
     if user.role != 'admin' and draft.owner_id != user.id:
         raise DraftError(403, 'Only the person who made this draft can change it.')
@@ -224,14 +224,49 @@ def edit_draft(db, user, draft_id: str, changes: dict, expected_version: int | N
         db.rollback()
         raise _ticket_error(error) from None
     db.refresh(item)
-    draft = db.get(AiDraft, draft.id, populate_existing=True)
-    draft.version += 1
-    draft.updated_at = now()
+    draft = record_current_version(db, draft.id, user.id)
     after = dict(item.after_data or {})
-    db.add(AiDraftVersion(draft_id=draft.id, version=draft.version, payload=after,
-                          fingerprint=review_fingerprint(item), edited_by=user.id))
-    db.commit()
     return {'draft_id': draft.id, 'version': draft.version, 'changes': diff_words(db, draft.kind, old, after)}
+
+
+def record_current_version(db, draft_id: str, user_id: int | None) -> AiDraft:
+    """Make the draft's numbered versions match the ticket item as it is now. Safe to call again and from two requests at once.
+
+    The ticket's edit step commits (and so frees the draft's lock) before the version is written, so this takes the draft's
+    row lock again first. Then:
+    * the newest stored version already shows the item's values: nothing to add (a double tap, or another request, got there);
+    * the newest stored version's row is missing: it is written from the item as it is now (a repair);
+    * otherwise the number goes up by one and that row is written.
+    If the database still reports a clash on the version row (two writers raced), the work is re-read and tried again."""
+    from .tickets import review_fingerprint
+    last_error = None
+    for _ in range(3):
+        draft = db.get(AiDraft, draft_id, with_for_update=True, populate_existing=True)
+        item = db.get(ApprovalTicketItem, draft.ticket_item_id, populate_existing=True)
+        fingerprint = review_fingerprint(item)
+        newest = db.scalar(select(AiDraftVersion).where(AiDraftVersion.draft_id == draft.id)
+                           .order_by(AiDraftVersion.version.desc()).limit(1))
+        try:
+            if newest is None or newest.version < draft.version:
+                # the row for the draft's own number is missing: write it from the item as it is now (a repair)
+                db.add(AiDraftVersion(draft_id=draft.id, version=draft.version, payload=dict(item.after_data or {}),
+                                      fingerprint=fingerprint, edited_by=user_id))
+            elif newest.fingerprint != fingerprint:
+                draft.version = newest.version + 1      # after the highest stored number, so the numbers never repeat
+                db.add(AiDraftVersion(draft_id=draft.id, version=draft.version, payload=dict(item.after_data or {}),
+                                      fingerprint=fingerprint, edited_by=user_id))
+            elif newest.version != draft.version:
+                draft.version = newest.version          # a row got ahead of the counter: the counter catches up
+            else:
+                db.rollback()           # nothing to add: free the lock
+                return db.get(AiDraft, draft_id, populate_existing=True)
+            draft.updated_at = now()
+            db.commit()
+            return draft
+        except IntegrityError as error:
+            db.rollback()
+            last_error = error
+    raise DraftError(409, 'This draft was being changed at the same moment. Open it again and check the latest details.') from last_error
 
 
 # ----------------------------------------------------------------------------- approving
@@ -246,6 +281,13 @@ def approve_version(db, user, draft_id: str, version: int, note: str = '') -> di
     from .tickets import review_fingerprint
     draft = get_draft(db, user, draft_id, lock=True)
     status = effective_status(db, draft)
+    if status == 'committed' and type(version) is int and draft.approved_version == version:
+        # Approving the same version a second time (a double tap, or a retry after a dropped answer): nothing runs again,
+        # the person is shown what was saved.
+        receipt = draft_receipt(db, user, draft.id)
+        db.rollback()                   # free the lock
+        return {'draft_id': draft.id, 'status': 'committed', 'approved_version': draft.approved_version, 'saved': True,
+                'message': receipt['text'], 'already_done': True}
     if status != 'open':
         words = {'approved': 'already approved', 'committed': 'already saved', 'rejected': 'rejected',
                  'expired': 'expired'}.get(status, status)
@@ -255,7 +297,13 @@ def approve_version(db, user, draft_id: str, version: int, note: str = '') -> di
                               'Open it again, check the latest details, then approve.')
     item, ticket = _item_and_ticket(db, draft)
     row = _version_row(db, draft, draft.version)
-    if item is None or row is None or row.fingerprint != review_fingerprint(item):
+    if item is not None and (row is None or row.fingerprint != review_fingerprint(item)):
+        # The ticket item moved past the last stored version (an edit whose version row was never written, or a change made
+        # on another screen). Record it once, under this lock, as the newest version, and make the person look at it first.
+        record_current_version(db, draft.id, user.id)
+        raise DraftError(409, 'This draft was changed somewhere else after you looked at it. It is now saved as a new version: '
+                              'open it again and check the latest details, then approve.')
+    if item is None or row is None:
         raise DraftError(409, 'This draft was changed somewhere else after you looked at it. '
                               'Open it again and check the latest details before approving.')
     from . import main as app_main

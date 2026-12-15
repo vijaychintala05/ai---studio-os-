@@ -443,7 +443,9 @@ def test_two_companies_and_no_company_on_the_project_make_the_assistant_ask(admi
     replies.append(_text('Which company is this expense for?'))
     tickets = _tickets()
     out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House')
-    assert out['questions'] and 'Which company' in out['questions'][0] and 'Fictional Execution Pvt Ltd' in out['questions'][0]
+    # A site expense has no company field, so a question could never be answered (it looped). It is now a plain instruction
+    # to set the project's company first, and nothing is asked (tests/test_chat_v2_leftovers.py covers the second turn).
+    assert not out.get('questions')
     assert not out.get('item_id') and 'drafts' not in out and _tickets() == tickets
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(AiDraft)) == 0
