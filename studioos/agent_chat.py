@@ -207,6 +207,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 if problem:
                     return json.dumps({'error': problem})
                 result = agent_reports.run(db, user, args, message_id)
+                from . import chat_sources
+                chat_sources.note(sink, 'finance', 0, 'books_report')
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False)
             if name == agent_drafts.ACTION_TOOL and drafts_enabled():
                 args, problem = restore_args(masker, args)

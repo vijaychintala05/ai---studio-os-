@@ -1876,6 +1876,14 @@ def finish_chat(db,session,reply:dict):
     db.add(message)
     db.flush()
     reply['message_id'] = message.id
+    pending_sources = db.info.pop('reply_sources', None)      # set only by the agent path, for this one reply
+    if pending_sources:
+        from . import chat_sources
+        try:
+            owner = db.get(User, session.user_id)
+            chat_sources.record_sources(db, message.id, pending_sources, chat_sources.current_scope(db, owner))
+        except Exception:
+            pass          # a missing source list must never break the reply
     if approval_id:
         review = chat_card_actions.issue_approval(db, db.get(User, session.user_id), message.id, approval_id)
         if review:
@@ -2048,9 +2056,16 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     query_cards = {}
     query_summaries = {}
 
+    from . import chat_sources
+    source_info = chat_sources.session_sources(db, user, session_id)
+    source_hidden = chat_sources.hidden_message_ids(db, user, session_id) if source_info else set()
+
     def visible_content(message):
         if message.speaker != 'assistant':
             return message.content, []
+        if message.id in source_hidden:       # the stored row is untouched; only what this person is shown changes
+            unavailable_sources.add(message.id)
+            return chat_sources.HIDDEN_NOTICE, []
         text, links = split_links(message.content)
         text, action_marker, saved_action_scope = text.partition(ACTION_SCOPE_MARK)
         if action_marker and saved_action_scope != query_scope:
@@ -2107,7 +2122,9 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                          'content':rendered[m.id][0], 'links':rendered[m.id][1],
                          'created_at':m.created_at.isoformat(),
                          'feedback':feedback.get(m.id),
-                         'figures':figures.get(m.id),
+                         'figures':None if m.id in source_hidden else figures.get(m.id),
+                         **({'sources': source_info[m.id]['labels']} if m.id in source_info and m.id not in source_hidden and source_info[m.id]['labels'] else {}),
+                         **({'sources_hidden': True} if m.id in source_hidden else {}),
                          **({'blocks': blocks_by_message[m.id][0]} if blocks_by_message[m.id][0] else {}),
                          **({'blocks_unavailable': True} if blocks_by_message[m.id][1] else {}),
                          **({'record_cards': query_cards[m.id]} if query_cards.get(m.id) else {}),
@@ -2197,6 +2214,8 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         return (f'{friendly_ai_error(error)} No record changed.', [], None)
+    if sink.get('sources'):
+        db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
     proposals = sink.get('proposals') or []
     if not proposals:
         return text, blocks, None
