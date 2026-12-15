@@ -86,6 +86,32 @@ async function replyCount(page, text) { return page.locator('.cx-msg.ai .cx-text
   check((await page.evaluate(() => sessionStorage.getItem('studioos-chat-turn'))) === null, 'storage cleared after Stop');
   dropEvents = false;
 
+  // 5. A server fault while sending: the SAME request id is sent again and one reply shows.
+  let failNext = 0;
+  const attempts = [];
+  await context.route('**/api/ai/turns', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    try { attempts.push(JSON.parse(route.request().postData()).client_request_id); } catch (e) {}
+    if (failNext > 0) { failNext--; return route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"down"}' }); }
+    return route.fallback();
+  });
+  failNext = 1;
+  await page.fill('#chatInput', 'What is on my plate after that?');
+  await page.click('#chatSend');
+  await page.waitForFunction(() => document.querySelectorAll('.cx-msg.ai:not(.thinking)').length === 4, null, { timeout: 30000 });
+  check(attempts.length === 2 && attempts[0] === attempts[1], 'a 503 while sending was retried with the same request id');
+  check((await page.locator('.cx-msg.ai:not(.thinking)').count()) === 4, 'one reply after the retried send');
+
+  // 6. A stored turn that belongs to someone else is dropped, never followed.
+  await page.evaluate(() => sessionStorage.setItem('studioos-chat-turn', JSON.stringify({
+    request_id: 'someone-elses-request-0001', user: 'somebody-else', turn_id: '', last_seq: 0, session_id: '', body: { message: 'Not mine' } })));
+  const before = attempts.length;
+  await page.reload();
+  await page.waitForSelector('#chatInput', { timeout: 20000 });
+  await sleep(1500);
+  check(attempts.length === before, 'another person\'s stored turn was not sent');
+  check((await page.evaluate(() => sessionStorage.getItem('studioos-chat-turn'))) === null, 'another person\'s stored turn was cleared');
+
   check(errors.length === 0, 'no script or security-policy errors: ' + errors.join(' | '));
   await browser.close();
   console.log('OK');

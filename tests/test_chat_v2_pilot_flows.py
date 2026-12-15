@@ -27,6 +27,13 @@ from tests.test_agent_chat_wiring import _tickets
 from tests.test_agent_work_notes import _lake_house, _login, _text, drafts, model  # noqa: F401  (fixtures)
 from tests.test_data_workspace import world  # noqa: F401  (fixture and fictional data)
 
+@pytest.fixture(autouse=True)
+def _chat_v2_on(monkeypatch):
+    """These tests cover the new behaviour, which exists only with STUDIOOS_CHAT_V2=true. The one test at the end that
+    proves the switch really is off removes it again."""
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+
+
 BUSINESS_TABLES = (Project, Task, Cost, FinanceExpense, GLJournal, SalesInvoice, FlexibleRecord, SiteReport, Party)
 
 
@@ -391,7 +398,8 @@ def test_an_expense_becomes_a_registered_draft_and_the_reply_names_its_real_id(a
     assert len(made) == 1
     draft_id, version, kind, status, item_id = made[0]
     assert version == 1 and kind == 'finance_expense' and status == 'open' and item_id == out['item_id']
-    assert draft_id in out['reply'] and 'Nothing is saved until a person approves it' in out['reply']
+    assert 'Draft ready for your approval' in out['reply'] and 'Nothing is saved until a person approves it' in out['reply']
+    assert draft_id not in out['reply'] and out['drafts'][0]['draft_id'] == draft_id    # the person never sees the raw id
     with SessionLocal() as db:
         assert db.scalar(select(func.count()).select_from(AiDraftVersion).where(AiDraftVersion.draft_id == draft_id)) == 1
         item = db.get(ApprovalTicketItem, item_id)
@@ -505,6 +513,24 @@ def test_the_claim_guard_leaves_honest_replies_alone():
     assert agent_pilot.NO_DRAFT_NOTE in agent_pilot.without_false_claim('The draft is ready.', False)
 
 
+@pytest.mark.parametrize('wording', [
+    'I have drafted the expense for your approval.',
+    'I prepared a draft for you.',
+    'Done! I created the expense draft.',
+    'Your expense has been added and sent for approval.',
+])
+def test_the_server_adds_the_plain_note_whatever_words_the_model_uses(wording):
+    out = agent_pilot.without_false_claim(wording, False)
+    assert out.startswith(wording) and out.endswith(agent_pilot.NO_DRAFT_NOTE)
+    assert agent_pilot.without_false_claim(out, False) == out           # said once, not twice
+    assert agent_pilot.without_false_claim(wording, True) == wording    # a real draft id exists: nothing added
+
+
+def test_the_draft_line_shows_a_short_code_never_the_raw_id():
+    line = agent_pilot.draft_line([{'draft_id': '123e4567-e89b-12d3-a456-426614174000', 'version': 1}])
+    assert 'Draft ready for your approval' in line and '123e4567-e89b' not in line and '123E45' in line
+
+
 # ======================================================================================================================
 # The step budget keeps one round for the proposal
 # ======================================================================================================================
@@ -519,7 +545,7 @@ def test_the_last_tool_round_is_kept_for_the_proposal(admin, one_company, model,
     replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
     replies.append(_text('Your expense is ready for you to check and approve.'))
     out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House')
-    assert len(bodies) == 6 <= agent_loop.MAX_ROUNDS_WITH_FORMS
+    assert len(bodies) == 6 <= agent_loop.V2_MAX_ROUNDS_WITH_FORMS
     assert agent_loop.RESERVED_NOTE in bodies[4]['system'] and agent_loop.RESERVED_NOTE not in bodies[3]['system']
     assert bodies[5].get('tool_choice') == {'type': 'none'}
     assert out.get('item_id') and out['drafts']
@@ -547,3 +573,35 @@ def test_a_lookup_in_the_reserved_round_is_not_run_but_a_proposal_is():
     assert text == 'Done.' and ran == ['query', 'query', 'propose_x']
     refused = sent[3]['messages'][-1]['content'][0]['content']
     assert agent_loop.RESERVED_REFUSAL in refused
+
+
+# ======================================================================================================================
+# With AI Chat V2 off, the older chat is exactly as it was
+# ======================================================================================================================
+
+def test_with_v2_off_nothing_new_appears(admin, one_company, model, drafts, monkeypatch):  # noqa: F811
+    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+    assert agent_loop.MAX_ROUNDS_WITH_FORMS == 5
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Your expense draft is ready for you to check and approve.'))
+    out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    offered = {t['name'] for t in bodies[0]['tools']}
+    assert not offered & set(agent_pilot.READ_TOOLS)                      # no pilot tools
+    assert all(agent_loop.RESERVED_NOTE not in b['system'] for b in bodies)  # no reserved round
+    assert out.get('item_id') and 'drafts' not in out
+    assert 'Draft number' not in out['reply'] and 'Draft ready for your approval' not in out['reply']
+    assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(AiDraft)) == 0
+        assert db.scalar(select(func.count()).select_from(ChatMessageSource)) == 0
+
+
+def test_with_v2_off_a_reply_that_sounds_like_a_draft_is_left_alone(admin, one_company, model, drafts, monkeypatch):  # noqa: F811
+    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+    replies, bodies = model
+    replies.append(_text('Your expense draft is ready for you to approve on the card.'))
+    out = _ask(admin, 'add an expense of 2,500 for cement')
+    assert agent_pilot.NO_DRAFT_NOTE not in out['reply']

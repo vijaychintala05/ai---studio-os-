@@ -307,24 +307,31 @@ def expense_company_problem(db, user, payload: dict, sink: dict | None = None, *
 
 # ---- never claim a draft that does not exist ----------------------------------------------------------------------
 
-_CLAIM = re.compile(r"\b(?:draft|proposal|change request)\b[^.\n]{0,80}\b(?:is |are )?(?:ready|prepared|created|made|saved|waiting)\b"
-                    r"|\bready (?:for you )?to (?:check|approve|review)\b|\bapprove (?:it |this )?on the card\b"
-                    r"|\bwaiting (?:for|on) (?:your )?approval\b", re.I)
+# Any wording that sounds like a draft exists. It is the SERVER that decides whether one does: when this reply has no
+# draft id, a model sentence like "I have drafted it for your approval" is followed by the plain note below.
+_CLAIM = re.compile(r"\b(?:draft(?:s|ed|ing)?|approv(?:al|e|ed)|added|created|submitted|proposal|change request)\b"
+                    r"|\bsent for approval\b", re.I)
 NO_DRAFT_NOTE = 'No draft was actually made, so nothing is waiting for approval and nothing was saved.'
 
 
 def without_false_claim(text: str, drafts_made: bool) -> str:
-    """If the reply says a draft is ready but no draft exists, say plainly that none was made."""
-    if drafts_made or not text or not _CLAIM.search(text):
+    """If the reply sounds as if something was drafted or sent for approval but no draft id exists in this reply, say
+    plainly that none was made. The wording of the model is never trusted; only the server's draft ids are."""
+    if drafts_made or not text or NO_DRAFT_NOTE in text or not _CLAIM.search(text):
         return text
     return text.rstrip() + '\n\n' + NO_DRAFT_NOTE
 
 
+def short_code(draft_id: str) -> str:
+    return str(draft_id).replace('-', '')[:6].upper()
+
+
 def draft_line(drafts: list[dict]) -> str:
-    """The plain sentence that names each real draft (its id and version), added to the reply by the server."""
+    """The plain sentence that tells the person a real draft exists. The full draft id stays in the reply's ``drafts``
+    field (for the screen); the person only sees a short code they could quote."""
     if not drafts:
         return ''
-    lines = [f"Draft number {d['draft_id']} (version {d['version']})" for d in drafts]
+    lines = [f"Draft ready for your approval (code {short_code(d['draft_id'])}, version {d['version']})" for d in drafts]
     return '\n\n' + '\n'.join(lines) + '\nNothing is saved until a person approves it.'
 
 

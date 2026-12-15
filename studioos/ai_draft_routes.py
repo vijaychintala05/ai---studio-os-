@@ -10,15 +10,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from . import ai_drafts_store as store, ai_turns
-from .db import SessionLocal, User
+from .db import User
+from .deps import get_db as _db
 from .security import current_user
 
 router = APIRouter(tags=['AI chat drafts'])
-
-
-def _db():
-    with SessionLocal() as db:
-        yield db
 
 
 def _on() -> None:

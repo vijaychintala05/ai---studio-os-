@@ -81,8 +81,9 @@ class ScriptedAgent:
     def __enter__(self):
         from studioos import providers
         self.providers, self.saved = providers, (providers.resolve_credentials, providers._post_json, providers._metered_live_request)
-        self.env = {k: os.environ.get(k) for k in ('STUDIOOS_AGENT_CHAT', 'STUDIOOS_AGENT_DRAFTS', 'STUDIOOS_CHAT_CARDS', 'STUDIOOS_PROVIDER')}
-        os.environ.update({'STUDIOOS_AGENT_CHAT': 'true', 'STUDIOOS_AGENT_DRAFTS': 'true', 'STUDIOOS_CHAT_CARDS': 'true', 'STUDIOOS_PROVIDER': 'claude'})
+        self.env = {k: os.environ.get(k) for k in ('STUDIOOS_AGENT_CHAT', 'STUDIOOS_AGENT_DRAFTS', 'STUDIOOS_CHAT_CARDS', 'STUDIOOS_PROVIDER', 'STUDIOOS_CHAT_V2')}
+        os.environ.update({'STUDIOOS_AGENT_CHAT': 'true', 'STUDIOOS_AGENT_DRAFTS': 'true', 'STUDIOOS_CHAT_CARDS': 'true', 'STUDIOOS_PROVIDER': 'claude',
+                           'STUDIOOS_CHAT_V2': 'true'})      # the scripted pilot cases test AI Chat V2; the other cases run with it off
         providers.resolve_credentials = lambda provider, db=None: ('fictional-key', 'claude-haiku-5-5', '')
         self.bodies = []
         providers._post_json = lambda url, headers, body: (self.bodies.append(body), self.replies.pop(0))[1]

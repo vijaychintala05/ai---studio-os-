@@ -8,20 +8,17 @@ import json
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import Field
 from sqlalchemy.orm import Session
 
 from . import ai_turns, turn_worker
+from .chat_models import ChatIn
 from .db import SessionLocal, User
+from .deps import get_db as _db
 from .security import current_user
 
 router = APIRouter(tags=['AI chat turns'])
 SSE_SECONDS = 25            # one connection lasts this long; the browser reconnects with Last-Event-ID
-
-
-def _db():
-    with SessionLocal() as db:
-        yield db
 
 
 def _on() -> None:
@@ -35,16 +32,10 @@ def chat_config(user: User = Depends(current_user)):
     return {'v2': ai_turns.enabled()}
 
 
-class TurnIn(BaseModel):
-    client_request_id: str = Field(..., max_length=64)
-    message: str = Field(..., max_length=8000)
-    session_id: str | None = None
-    project_id: int | None = None
-    active_task_id: int | None = None
-    attachment_ids: list[int] = Field(default_factory=list, max_length=10)
-    revision: int | None = None
-    revise_reply_id: int | None = None
-    card_protocol: str | None = None
+class TurnIn(ChatIn):
+    """Exactly what the older chat accepts (same types and limits, so a bad message is refused here, not later as a failed
+    turn), plus the one id the browser makes for each send."""
+    client_request_id: str = Field(..., min_length=1, max_length=64)
 
 
 def _summary(turn) -> dict:

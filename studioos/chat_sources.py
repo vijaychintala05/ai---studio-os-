@@ -177,11 +177,13 @@ def visible_sources(db, user, message_id: int) -> list[dict]:
             for r in rows if _visible(db, user, r, ctx)]
 
 
-def hidden_message_ids(db, user, session_id: str) -> set[int]:
+def hidden_message_ids(db, user, session_id: str, info: dict | None = None) -> set[int]:
     """Replies of this conversation that must be hidden from ``user`` now. Fails closed: if the check itself breaks,
-    every reply that has recorded sources is hidden rather than shown unchecked."""
+    every reply that has recorded sources is hidden rather than shown unchecked. ``info`` is an already computed
+    ``session_sources`` result (so the history reads the sources once)."""
     try:
-        return {mid for mid, info in session_sources(db, user, session_id).items() if info['hidden']}
+        info = session_sources(db, user, session_id) if info is None else info
+        return {mid for mid, entry in info.items() if entry['hidden']}
     except Exception:
         log.warning('chat source check failed', exc_info=True)
         from .ai_turn_models import ChatMessageSource

@@ -12,9 +12,10 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from . import ai_turns
 from .ai_turn_models import AiTurn
@@ -22,11 +23,31 @@ from .db import SessionLocal, User
 
 log = logging.getLogger('studioos.turns')
 _THREAD: threading.Thread | None = None
+_THREADS: list[threading.Thread] = []
 _STOP = threading.Event()
 _WAKE = threading.Event()
 POLL_SECONDS = 2.0
 HEARTBEAT_SECONDS = 25.0      # well inside the 90 s lease
 PLAIN_FAILURE = 'This did not finish. Nothing was saved from it. Try again.'
+SAVED_FAILURE = 'The reply was saved, but something went wrong afterwards. Check the conversation before asking again.'
+
+
+class TurnStopped(Exception):
+    """The turn was cancelled, or is no longer this worker's (it was interrupted). Raised just before a commit so nothing is saved."""
+
+
+def worker_count() -> int:
+    raw = os.environ.get('STUDIOOS_TURN_WORKERS', '').strip()
+    return min(max(int(raw), 1), 16) if raw.isdigit() else 3
+
+
+def max_seconds() -> float:
+    """The longest one turn may keep its lease. After this the heartbeat stops, so the reaper marks it interrupted."""
+    try:
+        value = float(os.environ.get('STUDIOOS_TURN_MAX_SECONDS', '').strip() or 180)
+    except ValueError:
+        value = 180.0
+    return value if value > 0 else 180.0
 
 
 def mode() -> str:
@@ -60,11 +81,18 @@ def _plain_failure(error) -> str:
 
 
 def _keep_alive(turn_id: str, owner: str):
-    """Extend the lease while the pipeline runs, so a slow answer is not mistaken for a dead worker. Returns a stop function."""
+    """Extend the lease while the pipeline runs, so a slow answer is not mistaken for a dead worker. Returns a stop function.
+
+    The beat stops by itself after ``max_seconds()``: a hung provider call cannot hold the lease forever; the reaper then
+    marks the turn interrupted, and when the stuck call finally returns, its commit is refused (``_commit_guard``)."""
     done = threading.Event()
+    deadline = time.monotonic() + max_seconds()
 
     def beat():
         while not done.wait(HEARTBEAT_SECONDS):
+            if time.monotonic() >= deadline:
+                log.warning('Chat turn %s ran past its time limit; its lease is no longer renewed', turn_id)
+                return
             try:
                 with SessionLocal() as db:
                     if not ai_turns.heartbeat(db, turn_id, owner):
@@ -80,6 +108,32 @@ def _end(turn_id: str, owner: str, **kw) -> bool:
     """Close a turn in a fresh session (the chat pipeline leaves its own session marked as an AI session, which may not write turn rows)."""
     with SessionLocal() as db:
         return ai_turns.finish(db, turn_id, owner, **kw)
+
+
+def _commit_guard(turn_id: str, owner: str):
+    """A ``before_commit`` check for the pipeline's session (the old stream.check()). Under a row lock on the turn it
+    confirms the turn is still running, still this worker's, and not cancelled. Otherwise it raises, which rolls the
+    commit back, so a stopped turn leaves no reply and no draft behind. The lock is held until the commit finishes, so a
+    Stop arriving at that moment waits and cannot slip in half way."""
+    def check(session):
+        row = session.execute(select(AiTurn.status, AiTurn.lease_owner, AiTurn.cancel_requested)
+                              .where(AiTurn.id == turn_id).with_for_update()).first()
+        if row is None or row.status != 'running' or row.lease_owner != owner or row.cancel_requested:
+            raise TurnStopped('The turn was stopped before this could be saved')
+    return check
+
+
+def _finish_saved(turn_id: str, owner: str, scope: str, reply_id: int, error) -> str:
+    """The reply is already stored, but something failed afterwards. The turn is done (not failed) and points at the reply."""
+    with SessionLocal() as db:
+        if not ai_turns.heartbeat(db, turn_id, owner):
+            return 'skipped'
+        session_id = db.get(AiTurn, turn_id).session_id
+        ai_turns.emit(db, turn_id, 'text_final', {'reply': {'session_id': session_id, 'message_id': reply_id,
+                                                          'reply': SAVED_FAILURE}}, scope)
+        db.commit()
+    return 'done' if _end(turn_id, owner, reply_message_id=reply_id, error_code=type(error).__name__[:40],
+                          error_detail=str(error)) else 'skipped'
 
 
 def run_turn(turn_id: str, owner: str, runner=None) -> str:
@@ -117,12 +171,25 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
         with SessionLocal() as db:           # the pipeline's own session: it commits its own work
             work_user = db.get(User, user.id)
             db.info['write_source'] = 'api:POST /api/ai/turns'
+            event.listen(db, 'before_commit', _commit_guard(turn_id, owner))
             with ai_usage.use_context(context):
                 reply = runner(db, work_user, db.get(AiTurn, turn_id))
             db.commit()
+    except TurnStopped:       # stopped or interrupted: the commit was refused, so nothing was saved
+        stop_beat()
+        with SessionLocal() as db:
+            cancelled_now = bool(db.scalar(select(AiTurn.cancel_requested).where(AiTurn.id == turn_id)))
+        if cancelled_now:
+            _end(turn_id, owner, status='cancelled')
+            return 'cancelled'
+        return 'skipped'
     except Exception as error:      # the person sees plain words; the cause goes to the owner-only detail
         stop_beat()
         log.warning('Chat turn %s failed: %s', turn_id, type(error).__name__)
+        with SessionLocal() as db:
+            saved = _reply_message_id(db, session_id, before)
+        if saved is not None:       # the pipeline had already committed its reply: do not say nothing was saved
+            return _finish_saved(turn_id, owner, scope, saved, error)
         _end(turn_id, owner, status='failed', error_code=type(error).__name__[:40],
              error_detail=str(error), message=_plain_failure(error))
         return 'failed'
@@ -164,21 +231,25 @@ def _purge_days() -> int | None:
 
 
 def start():
-    """Start the worker thread (the app calls this when V2 is on). Returns the thread, or None."""
-    global _THREAD
+    """Start the worker threads (the app calls this when V2 is on). Returns the first thread, or None.
+
+    ``STUDIOOS_TURN_WORKERS`` (default 3) turns can run at once, each person and each conversation still one at a time.
+    One more small thread only reaps turns whose lease ran out, so a hung call can never keep its turn forever even
+    when every worker is busy."""
+    global _THREAD, _THREADS
     if mode() != 'thread' or not ai_turns.enabled() or (_THREAD and _THREAD.is_alive()):
         return None
-    owner = f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
     _STOP.clear()
+    base = f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
 
-    def loop():
+    def loop(owner: str, first: bool):
         ticks = 0
         while not _STOP.is_set():
             try:
                 run_pending(owner)
                 ticks += 1
                 days = _purge_days()
-                if days and ticks % 1800 == 0:
+                if first and days and ticks % 1800 == 0:
                     with SessionLocal() as db:
                         ai_turns.purge_finished_events(db, days)
             except Exception:           # never let the thread die
@@ -186,8 +257,20 @@ def start():
             _WAKE.wait(POLL_SECONDS)
             _WAKE.clear()
 
-    _THREAD = threading.Thread(target=loop, name='studioos-turn-worker', daemon=True)
-    _THREAD.start()
+    def reaper():
+        while not _STOP.wait(POLL_SECONDS):
+            try:
+                with SessionLocal() as db:
+                    ai_turns.reap_expired(db)
+            except Exception:
+                log.exception('Turn reaper tick failed')
+
+    _THREADS = [threading.Thread(target=loop, args=(f'{base}-{n}', n == 0), name=f'studioos-turn-worker-{n}', daemon=True)
+                for n in range(worker_count())]
+    _THREADS.append(threading.Thread(target=reaper, name='studioos-turn-reaper', daemon=True))
+    for thread in _THREADS:
+        thread.start()
+    _THREAD = _THREADS[0]
     return _THREAD
 
 

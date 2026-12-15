@@ -12,6 +12,11 @@ from studioos.db import ChatMessage, ChatSession, Project, ProjectMember, Sessio
 from tests.conftest import write
 from tests.test_data_workspace import world  # noqa: F401  (fixture and fictional data)
 
+@pytest.fixture(autouse=True)
+def _chat_v2_on(monkeypatch):
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')     # reply sources exist only with AI Chat V2
+
+
 NOTICE = 'Part of this answer used records you can no longer see, so it is hidden.'
 
 
@@ -157,3 +162,20 @@ def test_a_recording_failure_does_not_break_the_agent_reply(admin, world, script
     r = _ask(admin, scripted)
     assert r.status_code == 200, r.text
     assert 'Two fictional projects exist.' in r.json()['reply']
+
+
+def test_with_v2_off_history_and_model_context_ignore_sources(admin, world, monkeypatch):  # noqa: F811
+    """With the switch off nothing is hidden or labelled, exactly as the older chat."""
+    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        session = ChatSession(id='sess-v2off', user_id=user.id, created_at=now(), memory_scope_hash='scope-x')
+        db.add(session)
+        db.flush()
+        reply = ChatMessage(session_id=session.id, user_id=user.id, speaker='assistant', content='Fictional answer.')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('project', 99999)}, 'scope-x')    # a project that does not exist
+        db.commit()
+        shown = _history(db, user, session.id)[reply.id]
+        assert shown['content'] == 'Fictional answer.' and 'sources' not in shown and 'sources_hidden' not in shown

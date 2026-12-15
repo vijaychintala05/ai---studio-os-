@@ -595,6 +595,7 @@ function showLogin(message=''){
  clearSessionData();
  state.user=null;state.mustSetup2fa=false;state.twoFactorSetup=null;state.recoveryCodes=null;state.sessionId='';
  sessionStorage.removeItem('studioos-chat-id');
+ try{sessionStorage.removeItem('studioos-chat-turn');}catch(e){}   // an unfinished chat turn belongs to the person who sent it
  document.querySelector('.shell').inert=true;
  $('sidebar').classList.remove('open');
  $('toasts').replaceChildren();

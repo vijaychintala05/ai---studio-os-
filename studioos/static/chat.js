@@ -962,10 +962,14 @@ function cxNewRequestId() {
 
 function cxTurnSave(rec) { try { sessionStorage.setItem(CX_TURN_KEY, JSON.stringify(rec)); } catch (e) {} }
 function cxTurnClear() { try { sessionStorage.removeItem(CX_TURN_KEY); } catch (e) {} }
+// The stored turn belongs to the person who sent it (same idea as the kept typing): after a sign-out and another person's
+// sign-in on the same browser tab, it is dropped, never followed.
 function cxTurnLoad() {
   try {
     const rec = JSON.parse(sessionStorage.getItem(CX_TURN_KEY) || 'null');
-    return rec && typeof rec.request_id === 'string' && rec.body ? rec : null;
+    if (!rec || typeof rec.request_id !== 'string' || !rec.body) return null;
+    if (!state.user || rec.user !== state.user.username) { cxTurnClear(); return null; }
+    return rec;
   } catch (e) { return null; }
 }
 
@@ -1073,7 +1077,7 @@ async function cxFollowTurn(rec, controller, session) {
 
 // The result in the same shape the old path gives, or an error in plain words.
 function cxTurnResult(rec) {
-  if (rec.status === 'interrupted') throw new Error('This was interrupted. Nothing was saved. Ask again.');
+  if (rec.status === 'interrupted') throw new Error('This was interrupted. Check the conversation before asking again.');
   if (rec.status === 'cancelled') throw new DOMException('', 'AbortError');
   if (rec.reply === undefined || rec.status === 'failed') throw new Error(rec.access || rec.error || 'This did not finish. Try again.');
   // the worker stores the same result object the old path returns (reply, card, blocks...); a plain string is also accepted
@@ -1081,9 +1085,12 @@ function cxTurnResult(rec) {
   return {...result, message_id: result.message_id || rec.reply_message_id, session_id: result.session_id || rec.session_id};
 }
 
-async function cxTurnChat(body, controller, session) {
+// True for a refusal the server meant (bad input, no access): sending the same request id again would not help.
+function cxDefinite(err) { return Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 && err.status !== 408; }
+
+async function cxTurnChat(body, controller, session, requestId = '') {
   const sid = body.session_id;
-  const rec = {request_id: cxNewRequestId(), turn_id: '', last_seq: 0, session_id: sid || '', body: {...body, ...(sid ? {} : {session_id: undefined})}};
+  const rec = {request_id: requestId || cxNewRequestId(), user: state.user?.username || '', turn_id: '', last_seq: 0, session_id: sid || '', body: {...body, ...(sid ? {} : {session_id: undefined})}};
   cxTurnSave(rec);                 // saved before sending, so a reload can pick the turn up again
   state.chatTurn = rec;
   try {
@@ -1095,6 +1102,8 @@ async function cxTurnChat(body, controller, session) {
   } catch (err) {
     cxTurnClear();
     if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
+    // A send that never got an answer may be retried by hand with the SAME request id: the server then returns the same turn.
+    if (err && !rec.status && !cxDefinite(err)) err.requestId = rec.request_id;
     throw err;
   } finally {
     state.chatTurn = null;
@@ -1113,8 +1122,10 @@ async function cxTurnStart(rec, controller) {
       cxTurnSave(rec);
     } catch (err) {
       if (controller.signal.aborted) throw new DOMException('', 'AbortError');
-      if (!(err instanceof TypeError) || attempt >= CX_TURN_SEND_TRIES) throw err;
-      await cxPause(CX_TURN_POLL_MS, controller.signal);
+      // A dropped connection, a timeout (408) or a server fault (5xx): send the very same request again, a few times.
+      const again = err instanceof TypeError || err?.status === 408 || (Number.isInteger(err?.status) && err.status >= 500);
+      if (!again || attempt >= CX_TURN_SEND_TRIES) throw err;
+      await cxPause(Math.min(CX_TURN_POLL_MS * attempt, 8000), controller.signal);
     }
   }
 }
@@ -1157,7 +1168,7 @@ async function cxResumeTurn() {
     cxTurnClear();
     if (session === state.session && !controller.signal.aborted) {
       const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
-      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = {text, files: [], revision: null}; }
+      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = {text, files: [], revision: null, requestId: (!rec.status && !cxDefinite(err)) ? rec.request_id : ''}; }
       notify(err.message, true);
     } else if (outgoing) outgoing.stopped = true;
   } finally {
@@ -1168,7 +1179,7 @@ async function cxResumeTurn() {
   }
 }
 
-async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null) {
+async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null, requestId = '') {
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
@@ -1226,7 +1237,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
         ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
       };
-      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session) : await cxStreamChat(chatBody, controller, session);
+      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session, requestId) : await cxStreamChat(chatBody, controller, session);
     }
     if (session !== state.session) return;
     state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
@@ -1242,7 +1253,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       } else {
         outgoing.failed = true;
         outgoing.errorText = err.message || 'Could not send';
-        outgoing.retryPayload = {text: v, files, revision};
+        outgoing.retryPayload = {text: v, files, revision, requestId: err.requestId || ''};
         notify(err.message, true);
       }
     }
@@ -1551,7 +1562,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cx-retry') {
       const idx = Number(b.dataset.i), m = state.messages[idx];
-      if (m?.retryPayload) await sendChat(m.retryPayload.text, m.retryPayload.files, idx, m.retryPayload.revision);
+      if (m?.retryPayload) await sendChat(m.retryPayload.text, m.retryPayload.files, idx, m.retryPayload.revision, m.retryPayload.requestId || '');
       return;
     }
     if (a === 'cx-dismiss-failed') { state.messages.splice(Number(b.dataset.i), 1); state.keepScroll = true; render(); return; }

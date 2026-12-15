@@ -1093,7 +1093,7 @@
         "ask": [],
         "flags": [],
         "reply_contains": [
-          "Draft number",
+          "Draft ready for your approval",
           "Nothing is saved until a person approves it"
         ]
       }

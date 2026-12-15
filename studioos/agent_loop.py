@@ -13,7 +13,9 @@ from .agent_providers import ReplyError
 MAX_CALLS_PER_ROUND = 4
 MAX_ROUNDS = 4
 # With drafts on, opening a form takes one round of its own (agent_drafts.open_form_tool), so one more is allowed.
-MAX_ROUNDS_WITH_FORMS = 6
+MAX_ROUNDS_WITH_FORMS = 5
+# AI Chat V2 only: one more round, so the last tool round can be kept for the proposal (see ``reserve``).
+V2_MAX_ROUNDS_WITH_FORMS = 6
 # With drafts on, the last round that may still call a tool is kept for the proposal (or a question to the person): by
 # then only the names ``reserve`` accepts are run. Without this a model that spends its last tool round opening a form
 # or reading one more table can never propose, and then has to say so (or, worse, claim a draft that does not exist).

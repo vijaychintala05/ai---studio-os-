@@ -348,15 +348,7 @@ class SiteIn(BaseModel):
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
     direct_save: bool = False
 
-class ChatIn(BaseModel):
-    message: str = Field(min_length=1,max_length=5000)
-    session_id: str | None = Field(default="",max_length=70)
-    project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
-    active_task_id: int | None = None   # optional task open in the Details drawer so chat knows which task is being discussed
-    attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
-    revision: Literal['edit', 'regenerate'] | None = None
-    revise_reply_id: int | None = Field(default=None, gt=0)
-    card_protocol: Literal['studioos', 'a2ui-v0.9.1'] = 'studioos'
+from .chat_models import ChatIn      # one definition of what a chat message may hold (also used by the V2 turn route)
 
 class ProviderIn(BaseModel):
     provider: str
@@ -2056,9 +2048,17 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     query_cards = {}
     query_summaries = {}
 
-    from . import chat_sources
-    source_info = chat_sources.session_sources(db, user, session_id)
-    source_hidden = chat_sources.hidden_message_ids(db, user, session_id) if source_info else set()
+    from . import ai_turns, chat_sources
+    source_info, source_hidden = {}, set()
+    if ai_turns.enabled():          # reply sources exist only with AI Chat V2; with it off, history is exactly as before
+        try:
+            source_info = chat_sources.session_sources(db, user, session_id)
+            source_hidden = chat_sources.hidden_message_ids(db, user, session_id, source_info) if source_info else set()
+        except Exception:           # fail closed: if the check breaks, every reply that has recorded sources is hidden
+            from .ai_turn_models import ChatMessageSource
+            source_info = {}
+            source_hidden = set(db.scalars(select(ChatMessageSource.message_id).join(
+                ChatMessage, ChatMessage.id == ChatMessageSource.message_id).where(ChatMessage.session_id == session_id)))
 
     def visible_content(message):
         if message.speaker != 'assistant':
@@ -2185,7 +2185,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     ``extra`` holds ``questions`` (the question card) and ``drafts`` (the draft id and version of each proposal).
     With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
     extraction path: the same person, the same session, and only while their project access is unchanged."""
-    from . import agent_chat, agent_pilot
+    from . import agent_chat, agent_pilot, ai_turns
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
     key, model, _ = resolve_credentials(provider)
@@ -2204,25 +2204,33 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         history = context_for_model(db, session, user.id, memory_scope,
                                     exclude=(original_id, *db.info.get('chat_revision', ())))
     sink = {}
+    v2 = ai_turns.enabled()         # everything added by AI Chat V2 stays off while it is off
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
-                                         # One stable id per user message (the 'm' keeps it apart from the older path's bare numbers).
-                                         # Every message gets a new id, so this does not make a retried send safe; it only keeps the
-                                         # two tries inside one turn (here and at the fallback call) on the same draft keys.
-                                         sink=sink, source_id=f'm{original_id}', message_id=original_id,
+                                         # With V2: one stable id per user message (the 'm' keeps it apart from the older path's
+                                         # bare numbers), so the two tries inside one turn (here and at the fallback call) share
+                                         # draft keys. Without V2 the id is new each time, as before.
+                                         sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
         return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
-    if sink.get('sources'):
-        db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
-    extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
+    extra = {}
+    if v2:
+        if sink.get('sources'):
+            db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
+        extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
     proposals = sink.get('proposals') or []
     if not proposals:
-        return agent_pilot.without_false_claim(text, False), blocks, None, extra
+        return (agent_pilot.without_false_claim(text, False) if v2 else text), blocks, None, extra
     try:
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
+            if not v2:
+                item = None
+                for proposal in proposals:
+                    item = _agent_draft_item(db, user, session, original_id, proposal, provider)
+                return text, blocks, item, extra
             items = [_agent_draft_item(db, user, session, original_id, proposal, provider) for proposal in proposals]
             drafts = _register_agent_drafts(db, user, items)
         extra['drafts'] = drafts

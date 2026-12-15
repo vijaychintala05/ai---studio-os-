@@ -145,6 +145,11 @@ def strip_internal(tools: list[dict]) -> list[dict]:
     return [{k: v for k, v in tool.items() if not k.startswith('_')} for tool in tools]
 
 
+def _v2() -> bool:
+    from . import ai_turns
+    return ai_turns.enabled()
+
+
 def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None, *, db=None) -> dict:
     """Validate a proposed draft. Returns data for the model; the validated proposal goes to ``sink``.
 
@@ -160,7 +165,7 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         kind, payload, _, _ = structured.prepare(key, details, source_id, agent=True)
     except ValueError as error:
         return {'error': str(error)}
-    if db is not None and kind == 'finance_expense':
+    if db is not None and kind == 'finance_expense' and _v2():
         from . import agent_pilot
         problem = agent_pilot.expense_company_problem(db, user, payload, sink)
         if problem:
@@ -201,7 +206,7 @@ def run_action(db, user, args: dict, source_id, sink: dict | None = None) -> dic
         return {'error': 'That action is not available to you.'}
     if not isinstance(fields, dict):
         return {'error': 'Give the details as fields.'}
-    if key == 'site_expense_draft':
+    if key == 'site_expense_draft' and _v2():
         from . import agent_pilot       # the company is chosen (or asked for) before anything is drafted
         problem = agent_pilot.expense_company_problem(db, user, {'project_id': fields.get('project_id')}, sink)
         if problem:

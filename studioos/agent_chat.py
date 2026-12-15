@@ -195,7 +195,10 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
-        tools.extend(agent_pilot.tools_for(user, ws))
+        from . import ai_turns
+        v2 = ai_turns.enabled()         # the pilot tools and the reserved round exist only with AI Chat V2
+        if v2:
+            tools.extend(agent_pilot.tools_for(user, ws))
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS
         reserve = None
@@ -209,11 +212,11 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             if action:
                 tools.append(action)
             system = SYSTEM_DRAFTS
-            max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
-            reserve = _is_proposal_tool
+            max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS if v2 else agent_loop.MAX_ROUNDS_WITH_FORMS
+            reserve = _is_proposal_tool if v2 else None
 
         def execute(name, args):
-            if name in agent_pilot.READ_TOOLS:
+            if v2 and name in agent_pilot.READ_TOOLS:
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
