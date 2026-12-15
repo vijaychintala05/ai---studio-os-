@@ -2159,7 +2159,7 @@ def agent_drafts_action_keys():
 
 
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
-    """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set, so the caller falls back.
+    """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
     Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one.
     With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
@@ -2188,7 +2188,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [], None)
+        return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         return (f'{friendly_ai_error(error)} No record changed.', [], None)
     proposals = sink.get('proposals') or []

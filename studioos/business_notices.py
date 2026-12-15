@@ -17,6 +17,7 @@ System: a scheduled job failed (Admin only).
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -37,6 +38,13 @@ BANK_LINE_AGE_DAYS = 7
 
 def _people(db: Session, roles) -> list[User]:
     return list(db.scalars(select(User).where(User.active.is_(True), User.role.in_(roles)).order_by(User.id)))
+
+
+def plain_summary(text: str | None, limit: int = 120) -> str:
+    """A ticket summary for a notice: the first line only, with no raw field dump (JSON) after it."""
+    line = (text or '').strip().splitlines()[0] if (text or '').strip() else ''
+    line = re.split(r'\s*(?:[\[{]|"\w+"\s*:)', line, maxsplit=1)[0].rstrip(' :,-')
+    return line if len(line) <= limit else line[:limit - 1].rstrip() + '\u2026'
 
 
 def _once(db: Session, user: User, kind: str, urgency: str, title: str, body: str, link: str = '/') -> bool:
@@ -103,7 +111,7 @@ def approvals(db: Session, today: dt.date) -> int:
     for ticket in db.scalars(select(ApprovalTicket).where(ApprovalTicket.status == 'committed', ApprovalTicket.committed_at >= since)):
         user = db.get(User, ticket.submitter_id)
         if user is not None and user.active:
-            sent += _once(db, user, f'approved:{ticket.id}', 'normal', 'Your draft was approved', (ticket.summary or '')[:200])
+            sent += _once(db, user, f'approved:{ticket.id}', 'normal', 'Your draft was approved', plain_summary(ticket.summary))
     return sent
 
 
