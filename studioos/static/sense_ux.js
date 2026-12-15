@@ -102,6 +102,7 @@ function closeSenseDrawer() {
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.ticketId = null;
+  SENSE_DRAWER.review = null;
   scrim.classList.remove('open');
   drawer.classList.remove('open', 'sense-drawer-ask');
   setTimeout(() => {
@@ -283,6 +284,7 @@ function senseReviewRows(items) {
 
 async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
   if (!ticketId) return;
+  SENSE_DRAWER.review = null;
   SENSE_DRAWER.ticketId = Number(ticketId);
   const session = state.session;
   const isCurrent = () => state.session === session && SENSE_DRAWER.open &&
@@ -312,6 +314,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     const foot = `${approveBtn}<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button>` +
       `<button type="button" class="btn btn-secondary" data-sense-close="1">Done</button>`;
     if (isCurrent()) {
+      SENSE_DRAWER.review = ticket;
       $('senseDrawerBody').innerHTML = body;
       const footEl = $('senseDrawerFoot');
       if (footEl) { footEl.innerHTML = foot; footEl.hidden = false; }
@@ -374,8 +377,13 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('[data-sense-goto-inbox]')) {
+    const review = SENSE_DRAWER.review;
+    state.ticketDetail = review && review.id === SENSE_DRAWER.ticketId ? review : null;
+    state.ticketFilter = 'all';
+    state.ticketPageOffset = 0;
     closeSenseDrawer();
     switchView('tickets');
+    document.getElementById('ticketReview')?.scrollIntoView({block: 'start'});
     return;
   }
   const approveBtn = e.target.closest('[data-sense-approve]');

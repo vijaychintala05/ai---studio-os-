@@ -244,19 +244,29 @@ function partyFields(kind) {
     {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
      placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
     {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
-    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
-    {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
-    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
-    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric"', placeholder: '9876543210'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1Z5."', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'pan', label: 'PAN', attrs: ' maxlength="10" data-party-format pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" title="Enter five letters, four digits and one letter, like ABCDE1234F."', placeholder: 'ABCDE1234F'},
+    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric" data-party-format pattern="[0-9]{2}" title="Enter the two-digit GST state code, for example 29."', placeholder: '29'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
-    ...(supplier ? [{name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: 'Tiles, Carpentry, Electrical'}] : []),
+    {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
     {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
     ...(supplier ? [{name: 'default_tds_section', label: 'Default TDS section', type: 'tds'}] : []),
     {name: 'billing_address', label: 'Billing address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
-    ...(supplier ? [{name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11"', placeholder: 'HDFC0001234'},
-                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40"', placeholder: 'XXXX1234'}] : []),
+    {name: 'shipping_address', label: 'Shipping address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
+    ...(supplier ? [{name: 'bank_account_name', label: 'Bank account name', attrs: ' maxlength="120"', placeholder: 'Name on the account'},
+                    {name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11" data-party-format pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" title="Enter an 11-character IFSC with zero after the first four letters, like HDFC0001234."', placeholder: 'HDFC0001234'},
+                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40" data-party-format pattern="(?![0-9]{5,}$).*" title="Use only the last four digits or a masked value like XXXX1234."', placeholder: 'XXXX1234'}] : []),
   ];
 }
+
+// Chrome may omit the pattern hint from its validation bubble.
+document.addEventListener('input', event => {
+  const field = event.target;
+  if (field.matches?.('input[data-party-format]')) {
+    field.setCustomValidity(field.validity.patternMismatch ? field.title : '');
+  }
+});
 
 // One supplier or client field's control. ``editing`` is true when ``saved`` is a saved record's value: a GST
 // treatment that was never set then stays "Not set" until someone picks one, instead of quietly becoming Unregistered.

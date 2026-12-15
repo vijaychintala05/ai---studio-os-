@@ -83,7 +83,8 @@ process.stdout.write(JSON.stringify({{
     assert _names(out['newSupplier']) == _names(out['editSupplier'])
     assert _names(out['newClient']) == _names(out['editClient'])
     assert {'trade', 'default_tds_section', 'bank_ifsc', 'bank_masked_number'} <= set(_names(out['editSupplier']))
-    assert 'trade' not in _names(out['editClient'])
+    assert 'trade' in _names(out['editClient'])                                 # a client has a trade too (contact walkthrough)
+    assert not {'default_tds_section', 'bank_ifsc', 'bank_masked_number', 'bank_account_name'} & set(_names(out['editClient']))
     edit = out['editSupplier']
     for key in ('name', 'phone', 'email', 'gstin', 'pan', 'state_code', 'trade', 'billing_address', 'bank_ifsc',
                 'bank_masked_number'):

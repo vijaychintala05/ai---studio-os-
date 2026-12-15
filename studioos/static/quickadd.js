@@ -111,44 +111,12 @@ function qaCollectPayload(kind, form, select, requestKey) {
   const val = n => String(form.elements[n]?.value ?? '').trim();
   const name = val('name');
   if (name.length < 2) throw new Error(`Enter a ${QA_LABELS[kind]} name (at least 2 characters).`);
-  if (kind === 'client') {
+  if (kind === 'client' || kind === 'vendor') {
+    const values = partyFormValues(form, kind);
     return {
-      url: '/api/books/clients',
+      url: kind === 'client' ? '/api/books/clients' : '/api/books/vendors',
       label: name,
-      body: {
-        name,
-        gst_treatment: val('gst_treatment') || 'unregistered',
-        gstin: val('gstin'),
-        pan: val('pan'),
-        state_code: val('state_code'),
-        phone: val('phone'),
-        email: val('email'),
-        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
-        billing_address: val('billing_address'),
-        request_key: requestKey,
-      },
-    };
-  }
-  if (kind === 'vendor') {
-    return {
-      url: '/api/books/vendors',
-      label: name,
-      body: {
-        name,
-        gst_treatment: val('gst_treatment') || 'unregistered',
-        gstin: val('gstin'),
-        pan: val('pan'),
-        state_code: val('state_code'),
-        phone: val('phone'),
-        email: val('email'),
-        trade: val('trade'),
-        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
-        default_tds_section: val('default_tds_section'),
-        billing_address: val('billing_address'),
-        bank_ifsc: val('bank_ifsc'),
-        bank_masked_number: val('bank_masked_number'),
-        request_key: requestKey,
-      },
+      body: {...values, payment_terms_days: values.payment_terms_days ?? defaultTermsDays(), request_key: requestKey},
     };
   }
   if (kind === 'account') {

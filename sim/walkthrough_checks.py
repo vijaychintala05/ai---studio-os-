@@ -117,3 +117,41 @@ def review_checks(page):
         check('Task type',task.includes('General'));
         return failures;
     }""")
+
+
+def contact_format_checks(page):
+    """Check all six form renderers in Chromium, including lower-case and optional values."""
+    return page.evaluate("""() => {
+        const failures = [];
+        const cases = {
+            gstin: ['29abcde1234f1z5', '29ABCDE1234F1X5'],
+            pan: ['abcde1234f', 'ABCDE12345'],
+            phone: ['9876543210', '1234567890'],
+            state_code: ['09', 'AA'],
+            bank_ifsc: ['hdfc0001234', 'HDFC1001234'],
+            bank_masked_number: ['XXXX1234', '12345']
+        };
+        for (const kind of ['client', 'vendor']) {
+            const after = {name: 'Fictional', gst_treatment:'unregistered'};
+            for (const key in cases) if (kind==='vendor' || !key.startsWith('bank_')) after[key]='';
+            const plan = withContactFields({item_type:'create_'+kind}, itemFieldPlan(after));
+            const forms = {
+                create: kind==='client' ? senseClientFormHtml() : bkVendorFormHtml(),
+                edit: bkPartyEditForm({id:1,kind,...after}),
+                inbox: itemEditorMarkup(plan)
+            };
+            for (const [screen,html] of Object.entries(forms)) {
+                const root = document.createElement('div');
+                root.innerHTML = html;
+                for (const [key,[good,bad]] of Object.entries(cases)) {
+                    if (!(key in after)) continue;
+                    const control = root.querySelector('[name='+key+']');
+                    if (!control || !['',good,bad].every(value => {
+                        control.value = value;
+                        return control.checkValidity() === (value !== bad);
+                    })) failures.push([kind,screen,key].join(' '));
+                }
+            }
+        }
+        return failures;
+    }""")

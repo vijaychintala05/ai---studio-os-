@@ -229,3 +229,45 @@ def test_the_inbox_draft_editor_uses_the_contact_labels_choices_and_limits():
     assert '(cannot be changed here)' in html                                    # the id stays fixed
     assert out['edited']['payment_terms_days'] == 30 and out['edited']['id'] == 9  # empty terms mean the usual terms
     assert 'Fictional task' in out['other'] and 'contact' not in out['other']   # other drafts are unchanged
+
+
+@pytest.mark.parametrize('kind,key,initial,changed', [
+    ('clients', 'shipping_address', 'Fictional Street', 'Sample Road'),
+    ('vendors', 'shipping_address', 'Sample Lane', 'Fictional Avenue'),
+    ('vendors', 'bank_account_name', 'Fictional Timber', 'Sample Timber'),
+    ('clients', 'trade', 'Hotels', 'Offices'),
+])
+def test_contact_detail_round_trip(admin, kind, key, initial, changed):
+    pid = _party(admin, '/api/books/' + kind, 'Fictional Contact', **{key: initial})
+    url = f'/api/books/parties/{pid}'
+    assert admin.get(url).json()['party'].get(key) == initial
+    response = write(admin, 'post', url + '/edit', {key: changed})
+    assert response.status_code == 200, response.text
+    assert admin.get(url).json()['party'][key] == initial
+    _ok(admin, response.json()['ticket_id'])
+    assert admin.get(url).json()['party'][key] == changed
+
+
+@pytest.mark.parametrize('kind,key,limit', [
+    ('client', 'shipping_address', 300), ('client', 'trade', 120),
+    ('vendor', 'shipping_address', 300), ('vendor', 'bank_account_name', 120),
+])
+@pytest.mark.parametrize('screen', ['Create', 'Edit'])
+def test_contact_extra_controls(rendered, kind, key, limit, screen):
+    fields = {row['name']: row for row in rendered[kind + screen]}
+    assert key in fields and fields[key]['maxlength'] == str(limit)
+    if kind == 'client':
+        assert 'bank_account_name' not in fields
+
+
+@pytest.mark.parametrize('kind,key', [
+    ('vendor', 'bank_account_name'), ('vendor', 'shipping_address'),
+    ('client', 'trade'), ('client', 'shipping_address'),
+])
+def test_quick_contact_payload_keeps_details(kind, key):
+    script = HARNESS.split('const fields = html =>')[0] + _function(QUICK, 'qaCollectPayload') + """
+const form = {elements: {namedItem(k){return this[k]},name:{value:'Sample'}, [process.argv[3]]:{value:'Fictional'}}};
+console.log(JSON.stringify(qaCollectPayload(process.argv[2], form, null, 'demo').body));
+"""
+    result = subprocess.run(['node', '-', kind, key], input=script, capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout).get(key) == 'Fictional'

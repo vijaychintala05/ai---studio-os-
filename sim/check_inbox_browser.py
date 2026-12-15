@@ -27,18 +27,22 @@ def check(browser, url, password):
     page.set_viewport_size({"width": 390, "height": 844})
     form = page.locator("#senseClientForm")
     form.locator('[name=name]').fill("Fictional Mango Villa")
+    form.locator('[name=trade]').fill("Hospitality")
+    form.locator('[name=shipping_address]').fill("Fictional Street")
     phone = form.locator('[name=phone]')
     phone.fill("123")
     submit = form.get_by_text("Send client for approval")
     submit.click()
-    page.get_by_text("Indian phone must", exact=False).wait_for()
-    page.get_by_label("Close this message").click()
+    expect(phone).to_be_focused()
+    assert phone.evaluate("el => el.validity.patternMismatch")
+    assert "10-digit" in phone.get_attribute("title")
     phone.fill("9876543210")
     submit.dblclick()
     page.get_by_text("Open Inbox", exact=True).click()
     request = page.locator(".sense-queue-item")
     expect(request).to_have_count(1)
     expect(request).to_contain_text("Fictional Mango Villa")
+    page.locator(".sense-split-right").get_by_text("Close", exact=True).click()
     hint = page.get_by_text("Select a change request", exact=True)
     hint.wait_for()
     failures = []
@@ -59,6 +63,32 @@ def check(browser, url, password):
     request.click()
     expect(page.locator(".sense-split-right")).to_contain_text("9876543210")
     page.set_viewport_size({"width": 1440, "height": 900})
+    # Keep the saved client selected, then use the review shortcut on another draft.
+    page.locator("button:visible").filter(has_text="+").first.click()
+    page.get_by_text("New supplier", exact=True).first.click()
+    vendor = page.locator("#bkVendorForm")
+    vendor.locator('[name=name]').fill("Fictional Slate Works")
+    vendor.locator('[name=bank_account_name]').fill("Sample Stone")
+    vendor.locator('[name=shipping_address]').fill("Sample Road")
+    vendor.get_by_text("Send supplier for approval").click()
+    page.get_by_text("Open Inbox", exact=True).click()
+    expect(page.locator(".sense-split-right")).to_contain_text("Fictional Slate Works")
+    page.get_by_text("Approve and save", exact=True).click()
+    page.get_by_text("Approve now", exact=True).click()
+    expect(page.locator(".sense-split-right")).to_contain_text("Undo save")
+    page.reload()
+    for name, shipping, field, value in [
+        ("Fictional Mango Villa", "Fictional Street", "trade", "Hospitality"),
+        ("Fictional Slate Works", "Sample Road", "bank_account_name", "Sample Stone"),
+    ]:
+        page.locator("#senseQuickNewBtn").click()
+        page.get_by_text("Contacts directory", exact=True).first.click()
+        page.locator("#senseDrawerBody").get_by_text(name, exact=True).click()
+        page.get_by_text("Edit details", exact=True).click()
+        edit = page.locator("#bkPartyEditForm")
+        expect(edit.locator("[name=shipping_address]")).to_have_value(shipping)
+        expect(edit.locator(f"[name={field}]")).to_have_value(value)
+        edit.get_by_text("Cancel", exact=True).click()
     page.locator("button:visible").filter(has_text="Settings").first.click()
     page.locator("button:visible").filter(has_text="Add person").first.click()
     page.locator("#f-username").fill("fictionalviewer")
@@ -106,9 +136,10 @@ def check(browser, url, password):
         return range.getClientRects().length > 1
     }"""):
         failures.append("Expense date breaks across lines on phones")
-    from walkthrough_checks import narrow_tables, review_checks
+    from walkthrough_checks import narrow_tables, review_checks, contact_format_checks
     failures.extend(narrow_tables(page))
     failures.extend(review_checks(page))
+    failures.extend(contact_format_checks(page))
     assert not failures, failures
 
 
