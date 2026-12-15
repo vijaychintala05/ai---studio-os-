@@ -13,12 +13,13 @@ from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools,
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
 
-SYSTEM = """You are the assistant inside StudioOS, a private architecture and construction office system.
+_LOOKUP_INTRO = """You are the assistant inside StudioOS, a private architecture and construction office system.
 Answer the person's question using ONLY the data your tools return. Use describe_data with the relevant table names first, then query. If you do not know a name, ask for the list first.
 Rules:
 - Never invent a number, name or date. If the data cannot answer, say so in one sentence and say what would need recording.
 - Say how you measured anything (which statuses, which dates, which people) before the result.
-- Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
+"""
+SYSTEM = _LOOKUP_INTRO + """- Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
 - A value marked retired still appears in old records: count it, but never use it in a new proposal.
 - Show people the labels ("In progress"), not the stored values (in_progress).
 - Custom record types are tables named record_<key>. Use them like any other table.
@@ -61,8 +62,22 @@ _V2_DRAFT_RULES = (
 )
 _SHORT = "- Keep answers short, in plain English, with a small table when it helps."
 _NEVER = "- Never say something was saved, posted or approved."
-SYSTEM_V2 = SYSTEM.replace(_SHORT, _V2_RULES + _SHORT)
-SYSTEM_DRAFTS_V2 = SYSTEM_DRAFTS.replace(_SHORT, _V2_RULES + _SHORT).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
+def _conversation_prompt(base: str) -> str:
+    """Keep the tool and privacy contract while allowing ordinary writing and a change of topic."""
+    rules = base.removeprefix(_LOOKUP_INTRO)
+    rules = rules.replace('- When the person tells you something about a project that fits no form',
+                          '- Only when asked to record a project detail that fits no form')
+    return """You are Ask Studio. Reply in the person's language. Follow the latest request.
+Write, rewrite, translate or brainstorm directly. Do not look up data for ordinary writing or propose a record for a hypothetical.
+A new topic leaves unfinished drafts alone. Use history to resolve references only. Ask which draft when several fit.
+For StudioOS facts, figures, dates and procedures use authorized results from this turn only. If empty or unavailable,
+say what could not be verified. Label general advice. Lead with the conclusion, then scope and evidence.
+For a data query use describe_data first, then query.
+""" + rules.replace(_SHORT, _V2_RULES + '- Keep replies concise. Use a table when it helps.')
+
+
+SYSTEM_V2 = _conversation_prompt(SYSTEM)
+SYSTEM_DRAFTS_V2 = _conversation_prompt(SYSTEM_DRAFTS).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
 
 
 def system_prompt(*, drafts: bool, v2: bool) -> str:

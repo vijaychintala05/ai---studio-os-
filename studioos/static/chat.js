@@ -1226,7 +1226,8 @@ function cxTurnEvent(rec, ev) {
   rec.last_seq = ev.seq;
   const p = ev.payload || {};
   if (ev.kind === 'status') {
-    if (p.state === 'queued') cxTurnStatusText('Waiting…');
+    if (rec.stopping) cxTurnStatusText('Stopping…');
+    else if (p.state === 'queued') cxTurnStatusText('Waiting…');
     else if (p.state === 'running') cxTurnStatusText('Working…');
   } else if (ev.kind === 'text_final') {
     if (!rec.access) rec.reply = p.reply ?? '';
@@ -1359,6 +1360,7 @@ async function cxTurnStart(rec, controller) {
     try {
       const turn = await api('/api/ai/turns', {method: 'POST', signal: controller.signal, body: JSON.stringify({...rec.body, client_request_id: rec.request_id})});
       rec.turn_id = turn.turn_id;
+      if (rec.stopping) await cxTurnCancel(rec);
       rec.session_id = turn.session_id || rec.session_id;
       rec.last_seq = Math.min(rec.last_seq, 0);
       cxTurnSave(rec);
@@ -1372,29 +1374,28 @@ async function cxTurnStart(rec, controller) {
   }
 }
 
-// Stop: the screen stops waiting at once; the turn is then asked to stop and read back. A Stop that lands just after the reply
-// was saved ends the turn as done with that reply, so the saved reply is shown instead of "Reply stopped".
-async function cxTurnCancel() {
-  const rec = state.chatTurn;
-  if (!rec) return null;
-  cxTurnClear();
-  if (!rec.turn_id) return null;
-  const url = `/api/ai/turns/${encodeURIComponent(rec.turn_id)}`;
-  let turn = null;
-  try { turn = await api(`${url}/cancel`, {method: 'POST', body: '{}'}); } catch (e) { return null; /* the turn then ends by itself */ }
-  for (let i = 0; i < 6 && turn && ['queued', 'running'].includes(turn.status); i++) {
-    await cxPause(500, null);
-    try { turn = await api(url); } catch (e) { return null; }
+// Keep following the same turn until the server confirms cancellation or returns a saved result.
+async function cxTurnCancel(rec) {
+  if (!rec.turn_id || rec.cancelSent) return;
+  rec.cancelSent = true;
+  try {
+    await api('/api/ai/turns/' + encodeURIComponent(rec.turn_id) + '/cancel', {method: 'POST', body: '{}'});
+  } catch (error) {
+    rec.cancelSent = false;
+    rec.stopping = false;
+    if (state.chatTurn === rec) cxTurnStatusText('Could not confirm stop. Still checking the reply…');
   }
-  return turn && turn.reply_message_id && turn.status === 'done' ? turn : null;
 }
 
 async function cxStop() {
-  const controller = state.chatController, session = state.session;
-  const pending = cxTurnCancel();
-  controller?.abort();
-  const saved = await pending;
-  if (saved && session === state.session && saved.session_id) { try { await openSession(saved.session_id); } catch (e) { /* the reply shows when the conversation is opened */ } }
+  const rec = state.chatTurn;
+  if (!rec) {
+    state.chatController?.abort();
+    return;
+  }
+  rec.stopping = true;
+  cxTurnStatusText('Stopping…');
+  await cxTurnCancel(rec);
 }
 
 // Page load: a turn that was still going when the page closed is followed again; a finished one shows its reply once.
@@ -1426,6 +1427,7 @@ async function cxResumeTurn() {
     if (!(r.message_id && state.messages.some(m => m.id === r.message_id))) pushReply(r);
   } catch (err) {
     cxTurnClear();
+    if (rec.status === 'cancelled') controller.abort();
     if (session === state.session && !controller.signal.aborted) {
       const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
       if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && !cxDefinite(err)) ? rec.request_id : ''); }
