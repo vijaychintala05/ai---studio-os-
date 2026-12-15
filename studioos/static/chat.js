@@ -189,7 +189,7 @@ function assistant() {
     <div class="cx-bar"${state.historyOpen ? ' inert' : ''}>
       <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
       <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 16, '')}<span>Chats</span></button>
-      <div class="cx-bar-title">StudioOS${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
+      <div class="cx-bar-title">Ask Studio${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
       <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
     </div>
     ${scopeBar}
@@ -226,8 +226,10 @@ function cxAlerts() {
 
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><div class="cx-ai-pill">StudioOS AI · ${isViewer ? 'Read-only access' : 'Drafts require approval'}</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
-    <p>${isViewer ? 'Ask about the projects and tasks you can see. Your role has read-only access.' : "Tell me what happened, ask about a project, or attach a bill or photo. I'll draft it; nothing is saved until it's approved."}</p>
+  const projectName = state.scope?.project_id ? state.scope.name : '';
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div>
+    <h2>${projectName ? esc(projectName) : 'What are we working on?'}</h2>
+    <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work or prepare a draft for approval.'}</p>`}
     ${cxReminders()}
     <div class="cx-chips cx-three" aria-label="Quick actions">${cxSamplesForRole().map(s => `<button type="button" class="cx-chip cx-sample-card" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}"><span class="cx-chip-icon" aria-hidden="true">${cxIcon(s.icon, 20, '')}</span><span class="cx-chip-copy"><span class="cx-chip-title">${esc(s.label)}</span>${s.hint ? `<span class="cx-chip-hint">${esc(s.hint)}</span>` : ''}</span></button>`).join('')}</div></div>`;
 }
@@ -687,7 +689,7 @@ function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
     && window.AudioContext && window.OfflineAudioContext;
-  const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : 'Message StudioOS';
+  const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : 'Message Ask Studio';
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
