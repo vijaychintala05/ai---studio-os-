@@ -679,10 +679,83 @@ function cxFieldInput(item, f, id) {
   return input;
 }
 
+async function cxReviewEdit(item, after) {
+  const revision = item.revision;
+  const url = '/api/ai/drafts/' + encodeURIComponent(revision.id);
+  const panel = cxDialog('Review changes');
+  const section = panel.querySelector('section');
+  const session = state.session;
+  const thread = state.sessionId;
+  const current = () => session === state.session && thread === state.sessionId;
+  const active = () => panel.open && current();
+  section.textContent = 'Checking draft…';
+  const refresh = async () => {
+    if (!current()) return;
+    await reloadCard();
+    if (!current()) return;
+    state.editing = null;
+    state.keepScroll = true;
+    render();
+  };
+  const errorState = error => {
+    if (!active()) return;
+    section.textContent = error.message || 'Could not confirm this version.';
+    const retry = document.createElement('button');
+    retry.className = 'btn btn-secondary';
+    retry.textContent = 'Refresh draft';
+    retry.onclick = () => refresh().catch(errorState);
+    section.append(retry);
+  };
+  try {
+    const draft = await api(url);
+    if (!active()) return;
+    if (draft.version !== revision.version || draft.ticket_item_id !== item.id || !draft.can_edit) {
+      throw new Error('This draft changed or is no longer editable.');
+    }
+    const changes = Object.fromEntries(Object.entries(after).filter(([key, value]) => item.after[key] !== value));
+    if (!Object.keys(changes).length) {
+      section.textContent = 'No changes to save.';
+      return;
+    }
+    const rows = (item.fields || []).filter(field => {
+      const [key] = field.key.split('.');
+      return Object.hasOwn(changes, key);
+    });
+    section.innerHTML = `<h3>${esc(draft.title)} · v${Number(draft.version)}</h3>
+      ${rows.map(field => {
+        const value = field.key.split('.').reduce((obj, key) => obj?.[key], after);
+        const choice = field.choices?.find(c => String(c.value) === String(value));
+        const next = choice?.label ?? friendlyValue(field.key, value, item.item_type)
+          ?? (field.key.endsWith('_paise') && Number.isInteger(value) ? inr(value / 100)
+            : typeof value === 'object' && value ? plainStructuredValue(value)
+            : reviewValue(item.item_type, field.key, value) ?? '—');
+        return `<p><strong>${esc(field.label)}</strong><br>${esc(field.display || '—')} → ${esc(String(next))}</p>`;
+      }).join('')}
+      <button class="btn btn-primary">Save revision</button>`;
+    const save = section.querySelector('button');
+    save.onclick = async () => {
+      if (!active() || save.disabled) return;
+      save.disabled = true;
+      save.textContent = 'Saving…';
+      try {
+        const result = await api(url + '/edit', {method: 'POST', body: JSON.stringify({expected_version: draft.version, changes})});
+        if (!current()) return;
+        const showChanges = panel.open;
+        await refresh();
+        if (showChanges && current()) {
+          const summary = cxDialog('Saved revision · v' + result.version).querySelector('section');
+          summary.innerHTML = result.changes.map(row => `<p><strong>${esc(row.label)}</strong><br>${esc(row.before)} → ${esc(row.after)}</p>`).join('');
+        }
+      } catch (error) { errorState(error); }
+    };
+    save.focus();
+  } catch (error) { errorState(error); }
+}
+
 function cxEditForm(item, f) {
   const id = `cxe-${Number(item.id)}-${esc(f.key)}`;
   const input = cxFieldInput(item, f, id);
-  return `<form class="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}"><label for="${id}">${esc(f.label)}</label>${input}<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">Update</button><button class="btn btn-secondary btn-sm" type="button" data-action="cx-edit-cancel">Cancel</button></div></form>`;
+  return `<form class="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}"><label for="${id}">${esc(f.label)}</label>${input}<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">${item.revision ? 'Preview changes' : 'Update'}</button><button class="btn btn-secondary btn-sm" type="button" data-action="cx-edit-cancel">Cancel</button></div></form>`;
 }
 
 function cxComposer() {
@@ -756,8 +829,152 @@ function cxUpdateJump() {
 function cxIsActive() {
   return state.view === 'assistant' || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask');
 }
+// The rail and context use the same session, links and cards as the conversation.
+function cxThreadContext() {
+  const sources = new Map();
+  const drafts = new Map();
+  for (const message of state.messages) {
+    for (const link of message.links || []) {
+      if (link.kind === 'source') sources.set(JSON.stringify([link.record_kind, link.project_id, link.id, link.revision]), link);
+    }
+    for (const item of message.card?.items || []) {
+      drafts.delete(item.id);
+      if (item.revision?.status === 'open' && item.status === 'pending') {
+        drafts.set(item.id, {item, ticket: message.card.id});
+      }
+    }
+  }
+  return {sources: [...sources.values()], drafts: [...drafts.values()]};
+}
+
+function cxContextHtml() {
+  const {sources, drafts} = cxThreadContext();
+  const project = state.scope?.project_id ? state.scope.name : 'All accessible projects';
+  return `<h3>Context</h3><strong>${esc(project)}</strong>
+    <h4>Sources</h4>${cxLinks(sources) || '<p>Links appear here when a reply cites a record.</p>'}
+    <h4>Drafts in this thread</h4>${drafts.map(({item, ticket}) => `
+      <button class="cx-context-item" data-action="open-ticket" data-id="${Number(ticket)}">
+        <strong>${esc(item.title || 'Draft')} · v${Number(item.revision.version)}</strong>
+        <span>${esc(item.line || '')}</span><span>Open ticket ↗</span>
+      </button>`).join('') || '<p>No open drafts on these cards.</p>'}`;
+}
+
+function cxDialog(title) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'cx-review-panel';
+  dialog.setAttribute('aria-label', title);
+  dialog.innerHTML = `<header><strong>${esc(title)}</strong><button type="button" class="cx-icon-btn" aria-label="Close">×</button></header><section></section>`;
+  dialog.querySelector('button').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  dialog.addEventListener('click', event => {
+    if (event.target.closest('[data-view],[data-action]')) dialog.close();
+  });
+  $('cx').append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+async function cxExplore() {
+  const dialog = cxDialog('Find an action or screen');
+  const panel = dialog.querySelector('section');
+  panel.textContent = 'Loading…';
+  const session = state.session;
+  try {
+    const catalog = await api('/api/ai/config?discover=true');
+    if (!dialog.open || session !== state.session) return;
+    if (!catalog.v2) { dialog.close(); return; }
+    const rows = [...catalog.screens, ...catalog.actions];
+    panel.innerHTML = '<input class="form-input" type="search" aria-label="Search actions and screens" placeholder="Search actions and screens"><div class="cx-results"></div>';
+    const input = panel.querySelector('input');
+    const results = panel.querySelector('.cx-results');
+    const filter = () => {
+      const words = input.value.toLowerCase().trim().split(/\s+/);
+      results.replaceChildren();
+      for (const row of rows) {
+        const terms = [row.label, row.about, row.key?.replaceAll('_', ' ')].join(' ').toLowerCase();
+        if (!words.every(word => terms.includes(word))) continue;
+        const button = document.createElement('button');
+        button.className = 'cx-context-item';
+        button.type = 'button';
+        const name = document.createElement('strong');
+        name.textContent = row.label;
+        const hint = document.createElement('span');
+        hint.textContent = row.view ? 'Open screen ↗' : row.about || 'Add question to message';
+        button.append(name, hint);
+        if (row.view) button.dataset.view = row.view;
+        else button.onclick = () => {
+          const composer = $('chatInput');
+          if (!composer || composer.disabled || session !== state.session) return;
+          dialog.close();
+          composer.value = [composer.value, row.prompt || row.label].filter(Boolean).join('\n');
+          composer.dispatchEvent(new Event('input', {bubbles: true}));
+          composer.focus();
+        };
+        results.append(button);
+      }
+      if (!results.childElementCount) results.textContent = 'No matching actions or screens.';
+    };
+    input.oninput = filter;
+    filter();
+    input.focus();
+  } catch (error) {
+    panel.textContent = 'Could not load actions. Close and try again.';
+  }
+}
+
+let cxHistoryRequest = 0;
+async function cxMountWorkspace() {
+  const root = $('cx');
+  const session = state.session;
+  if (!root || root.closest('.sense-drawer-ask') || state.historyOpen || !await cxChatV2()) return;
+  if (!root.isConnected || session !== state.session || root.classList.contains('cx-workspace')) return;
+  root.classList.add('cx-workspace');
+  const bar = root.querySelector('.cx-bar');
+  const context = document.createElement('aside');
+  context.className = 'cx-context';
+  context.setAttribute('aria-label', 'Conversation context');
+  context.innerHTML = cxContextHtml();
+  root.append(context);
+  const contextButton = document.createElement('button');
+  contextButton.className = 'cx-icon-btn cx-context-toggle';
+  contextButton.textContent = 'Context';
+  contextButton.onclick = () => {
+    const panel = cxDialog('Conversation context').querySelector('section');
+    panel.innerHTML = cxContextHtml();
+  };
+  bar.append(contextButton);
+  const explore = document.createElement('button');
+  explore.className = 'cx-icon-btn cx-explore';
+  explore.textContent = 'Find actions';
+  explore.onclick = cxExplore;
+  root.querySelector('.cx-composer').prepend(explore);
+  const template = document.createElement('template');
+  template.innerHTML = cxHistory();
+  const rail = template.content.querySelector('.cx-drawer');
+  rail.className = 'cx-rail';
+  rail.removeAttribute('role');
+  rail.removeAttribute('aria-modal');
+  rail.querySelector('.cx-drawer-head').remove();
+  const profile = document.createElement('strong');
+  profile.textContent = state.user?.display_name || state.user?.username || '';
+  rail.append(profile);
+  const list = rail.querySelector('.cx-hlist');
+  list.textContent = 'Loading conversations…';
+  root.prepend(rail);
+  const request = ++cxHistoryRequest;
+  try {
+    const rows = await api('/api/chat/sessions');
+    if (!root.isConnected || request !== cxHistoryRequest || session !== state.session) return;
+    state.sessions = rows;
+    list.innerHTML = cxHistoryListHtml();
+  } catch {
+    list.textContent = 'Could not load conversations.';
+  }
+}
+
 function afterChatRender() {
   if (!cxIsActive()) return;
+  cxMountWorkspace();
   document.querySelectorAll('[data-chat-reply]').forEach(node => {
     const message = state.messages[Number(node.dataset.chatReply)];
     if (message?.recordCards?.length) {
@@ -999,17 +1216,24 @@ function cxTurnStatusText(text) {
 
 // Handle one event from the server. Returns true once the turn is over.
 function cxTurnEvent(rec, ev) {
-  if (ev.seq <= rec.last_seq) return false;
+  if (!Number.isSafeInteger(ev.seq) || ev.seq <= rec.last_seq) return false;
+  // A withheld range is intentionally represented by one access_changed event.
+  if (ev.seq !== rec.last_seq + 1 && ev.kind !== 'access_changed') {
+    const error = new Error('Waiting for missing events.');
+    error.noStream = true;
+    throw error;
+  }
   rec.last_seq = ev.seq;
   const p = ev.payload || {};
   if (ev.kind === 'status') {
     if (p.state === 'queued') cxTurnStatusText('Waiting…');
     else if (p.state === 'running') cxTurnStatusText('Working…');
   } else if (ev.kind === 'text_final') {
-    rec.reply = p.reply ?? '';
+    if (!rec.access) rec.reply = p.reply ?? '';
   } else if (ev.kind === 'error') {
     rec.error = String(p.message || 'This did not finish. Try again.');
   } else if (ev.kind === 'access_changed') {
+    delete rec.reply;
     rec.access = String(p.message || 'Your access changed, so part of this answer is hidden.');
   } else if (ev.kind === 'done') {
     rec.status = p.status || 'done';
@@ -1084,6 +1308,7 @@ async function cxFollowTurn(rec, controller, session) {
       if (controller.signal.aborted) break;
       if ([401, 403, 404].includes(err.status)) throw new Error(err.status === 404 ? 'This reply is no longer available. Ask again.' : plainRequestError(err.status, ''));
       if (err.noStream) live = false;          // no live connection here: check every second or so instead
+      cxTurnStatusText('Connection lost. Reconnecting…');
       pause = CX_TURN_POLL_MS;
     }
     if (over) return;
@@ -1176,6 +1401,7 @@ async function cxStop() {
 async function cxResumeTurn() {
   const rec = cxTurnLoad();
   if (!rec || state.thinking || !state.user) return;
+  if (state.sessionId && rec.session_id && rec.session_id !== state.sessionId) return;
   const session = state.session;
   const controller = new AbortController();
   if (rec.session_id && !state.sessionId) {
@@ -1316,7 +1542,10 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
 
 async function reloadCard() {
   if (!state.sessionId) return;
+  const thread = state.sessionId;
+  const session = state.session;
   const h = await api('/api/chat/history/' + encodeURIComponent(state.sessionId));
+  if (thread !== state.sessionId || session !== state.session) return;
   const idx = state.messages.map(m => !!m.card).lastIndexOf(true);
   if (h.card && idx >= 0) { state.messages[idx].card = h.card; state.messages[idx].ask = ['committed', 'reversed'].includes(h.card.status) ? [] : (h.ask || []); }
   const bidx = state.messages.map(m => !!m.build_request).lastIndexOf(true);
@@ -1345,8 +1574,13 @@ async function cxRefreshCards() {
   } catch (error) { /* the cards refresh the next time the conversation is opened */ }
 }
 
+let cxOpeningSession = 0;
 async function openSession(id) {
+  const request = ++cxOpeningSession;
+  const session = state.session;
+  const previous = state.sessionId;
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
+  if (request !== cxOpeningSession || session !== state.session || previous !== state.sessionId) return;
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
   state.memoryForgotten = !!h.memory_forgotten;
   state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, blocks: m.blocks || [], blocksHidden: m.blocks_unavailable === true, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
@@ -1500,7 +1734,7 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.action;
   if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
@@ -1751,6 +1985,12 @@ document.addEventListener('submit', async e => {
       changes.set(item.id, entry);
     }
     if (!changes.size) { notify('Fill in at least one detail, or leave them for later.', true); return; }
+    if ([...changes.values()].some(entry => entry.item.revision)) {
+      if (changes.size !== 1) { notify('Review one draft at a time using its fields.', true); return; }
+      const {item, after} = changes.values().next().value;
+      await cxReviewEdit(item, after);
+      return;
+    }
     const sc = $('chatMessages')?.scrollTop;
     try {
       for (const {item, after} of changes.values()) await api('/api/tickets/items/' + item.id, {method: 'PATCH', body: JSON.stringify({after, note: ''})});
@@ -1769,6 +2009,7 @@ document.addEventListener('submit', async e => {
     const got = cxCoerce(item, field, raw);
     if (got.error) { notify(got.error, true); return; }
     const after = cxAfterWith(item.after, field, got.value);
+    if (item.revision) { await cxReviewEdit(item, after); return; }
     try {
       await api('/api/tickets/items/' + itemId, {method: 'PATCH', body: JSON.stringify({after, note: ''})});
       state.editing = null; await reloadCard(); const sc = $('chatMessages')?.scrollTop; render(); if (sc != null && $('chatMessages')) $('chatMessages').scrollTop = sc;

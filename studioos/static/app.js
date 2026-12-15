@@ -1259,7 +1259,7 @@ if(e.target.id==='newTypeAnswers'){
    .catch(err=>notify(err.message,true));return;
  }
 if(e.target.id==='agentReviewForm'){e.preventDefault();const idea=$('agentReviewInput').value;api('/api/agents/review',{method:'POST',body:JSON.stringify({agent:'schema-reviewer',record:{idea}})}).then(result=>{const el=$('agentReviewResult');if(el)el.textContent=result.decision+': '+result.findings.map(x=>x.message).join(' · ');}).catch(err=>notify(err.message,true));return;}if(e.target.id==='chatForm'){e.preventDefault();const val=$('chatInput').value;sendChat(val);}});
-document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat(e.target.value);}});
+document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!window.matchMedia('(max-width: 700px)').matches){e.preventDefault();sendChat(e.target.value);}});
 $('entryForm').addEventListener('submit',submitModal);
 $('closeModal').addEventListener('click',()=>$('entryDialog').close());
 function hasUnsentSiteDraft(){

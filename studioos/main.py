@@ -3552,6 +3552,18 @@ def _needs_confirmation(item):
 
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
+    from . import ai_turns
+    if ai_turns.enabled() and card['items']:
+        from .ai_turn_models import AiDraft
+        from .ai_drafts_store import effective_status
+        by_item = {item['id']: item for item in card['items']}
+        drafts = db.scalars(select(AiDraft).where(AiDraft.ticket_item_id.in_(list(by_item)),
+                                                  AiDraft.session_id == ticket.session_id,
+                                                  AiDraft.owner_id == user.id)).all()
+        for draft in drafts:
+            by_item[draft.ticket_item_id]['revision'] = {
+                'id': draft.id, 'version': draft.version, 'status': effective_status(db, draft)
+            }
     for item in card['items']:
         if item['item_type'] in coa.CHART_TYPES:
             item['ticket_id']=ticket.id
@@ -4312,6 +4324,13 @@ def _validate_edited_bill_payment(db, ticket, item, after):
 
 @app.patch('/api/tickets/items/{item_id}')
 def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    ticket = _apply_ticket_edit(item_id, v, user, db)
+    db.commit()
+    return ticket_view(db, user, ticket)
+
+
+def _apply_ticket_edit(item_id, v, user, db):
+    """Apply normal ticket validation and audit. The caller owns the transaction."""
     ticket,item=_item_for_edit(db,item_id,user)
     # Only replace values; do not permit mutation of identity, item type, or provenance.
     allowed=ALLOWED_FIELDS
@@ -4380,13 +4399,13 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
         from . import chart_card
         try:chart_card.edit(db,user,ticket,item,v.after,v.note)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
-        db.commit();return ticket_view(db,user,ticket)
+        return ticket
     if item.item_type=='metadata_record':
         from . import graph_card
         if graph_card.is_universal(db.get(RecordType,str((item.after_data or {}).get('type_key') or ''))):
             try:graph_card.edit(db,user,ticket,item,v.after,v.note)
             except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
-            db.commit();return ticket_view(db,user,ticket)
+            return ticket
     if item.item_type=='generic_record' and v.after.get('record_type')!=(item.after_data or {}).get('record_type'):
         raise HTTPException(422,'The kind of record cannot be changed; reject this draft instead')
     built=db.get(RecordType,str(v.after.get('record_type') or '')) if item.item_type=='generic_record' else None
@@ -4422,7 +4441,7 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
     changes=item_changes(db,item.item_type,old,item.after_data)
     log_decision(db,ticket,user,f'edited the {item_title(db,item)}: '+('; '.join(changes) if changes else 'no values changed')
                  +(f' (note: {v.note.strip()})' if v.note.strip() else ''))
-    db.commit();return ticket_view(db,user,ticket)
+    return ticket
 
 @app.post('/api/tickets/{ticket_id}/commit')
 def commit_ticket(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):

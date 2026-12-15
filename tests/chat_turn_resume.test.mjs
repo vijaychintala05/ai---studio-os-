@@ -14,7 +14,7 @@ function turnClient(initial = null, fetch = undefined) {
   };
   const client = runInNewContext(
     source.slice(source.indexOf('function cxTurnSave('), source.indexOf('async function cxTurnReadPage(')) +
-    '\n({cxTurnSave, cxTurnLoad, cxTurnReadStream})',
+    '\n({cxTurnSave, cxTurnLoad, cxTurnReadStream, cxTurnEvent})',
     {CX_TURN_KEY: 'studioos-chat-turn', sessionStorage: storage, state: {user: {username: 'fixture'}}, fetch, TextDecoder},
   );
   return {...client, saved: () => stored && JSON.parse(stored)};
@@ -52,4 +52,26 @@ test('a live stream permission denial stops reading instead of retrying silently
   }));
   await assert.rejects(client.cxTurnReadStream({...envelope, last_seq: 0}), {status: 404});
   assert.equal(closed, true);
+});
+
+
+test('missing events cannot advance the replay cursor, duplicate events are ignored', () => {
+  const client = turnClient();
+  const turn = {...envelope, last_seq: 1};
+  assert.throws(() => client.cxTurnEvent(turn, {seq: 3, kind: 'done'}), /missing events/);
+  assert.equal(turn.last_seq, 1);
+  client.cxTurnEvent(turn, {seq: 2, kind: 'text_final', payload: {reply: 'Current'}});
+  client.cxTurnEvent(turn, {seq: 2, kind: 'text_final', payload: {reply: 'Duplicate'}});
+  assert.equal(turn.reply, 'Current');
+  assert.equal(client.cxTurnEvent(turn, {seq: 3, kind: 'done'}), true);
+});
+
+test('one redacted range can bridge a gap and invalidates previous text', () => {
+  const client = turnClient();
+  const turn = {...envelope, last_seq: 1, reply: 'Previous amount'};
+  client.cxTurnEvent(turn, {seq: 4, kind: 'access_changed', payload: {message: 'Hidden'}});
+  assert.equal(turn.last_seq, 4);
+  assert.equal(turn.reply, undefined);
+  client.cxTurnEvent(turn, {seq: 5, kind: 'text_final', payload: {reply: 'Restricted'}});
+  assert.equal(turn.reply, undefined);
 });

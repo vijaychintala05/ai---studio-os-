@@ -275,3 +275,30 @@ def test_v2_edit_requires_the_version_the_person_reviewed(v2):
     after = v2.get(f'/api/ai/drafts/{draft_id}').json()
     assert after['version'] == before['version']
     assert after['fields'] == before['fields']
+
+
+def test_edit_rechecks_ticket_before_replacing_fields(v2):
+    item_id = propose(v2)
+    draft_id = register(item_id)
+    updated = {'name': 'Fictional Harbour House', 'amount_paise': 3000}
+    assert write(v2, 'patch', f'/api/tickets/items/{item_id}', {'after': updated}).status_code == 200
+    response = write(v2, 'post', f'/api/ai/drafts/{draft_id}/edit',
+                     {'expected_version': 1, 'changes': {'amount_paise': 4000}})
+    assert response.status_code == 409
+    with SessionLocal() as db:
+        assert db.get(ApprovalTicketItem, item_id).after_data['amount_paise'] == 3000
+        assert db.get(AiDraft, draft_id).version == 1
+
+
+def test_discovery_uses_the_signed_in_roles_actions_and_screens(v2, monkeypatch):
+    from studioos.chat_actions import actions_for, screens_for
+    for name, role in [('fixture_viewer', 'viewer'), ('fixture_manager', 'manager')]:
+        make_user(name, role)
+        client = login(name)
+        result = client.get('/api/ai/config?discover=true').json()
+        with SessionLocal() as db:
+            user = db.scalar(select(User).where(User.username == name))
+            assert result['screens'] == screens_for(user)
+            assert {a['key'] for a in result['actions'] if 'key' in a} == {a['key'] for a in actions_for(user)}
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
+    assert v2.get('/api/ai/config?discover=true').json() == {'v2': False}
