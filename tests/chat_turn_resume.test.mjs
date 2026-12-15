@@ -75,3 +75,26 @@ test('one redacted range can bridge a gap and invalidates previous text', () => 
   client.cxTurnEvent(turn, {seq: 5, kind: 'text_final', payload: {reply: 'Restricted'}});
   assert.equal(turn.reply, undefined);
 });
+
+test('expired events recover the exact authorized answer, never a different message', async () => {
+  const turn = {turn_id: 'turn-1', session_id: 'session-1', status: 'done', reply_message_id: 3};
+  const target = {id: 3, speaker: 'assistant', content: 'Original answer'};
+  const history = {messages: [target, {id: 5, speaker: 'assistant', content: 'Later'}], card: {id: 9}};
+  const requests = [];
+  const api = async url => {
+    requests.push(url);
+    return url.includes('/history/') ? history : turn;
+  };
+  const recover = runInNewContext(
+    source.slice(source.indexOf('async function cxRecoverTurn('), source.indexOf('async function cxFollowTurn(')) +
+    '\ncxRecoverTurn', {api, cleanStored: s => s});
+  const rec = {...envelope};
+  assert.equal(await recover(rec), true);
+  assert.equal(rec.reply.reply, 'Original answer');
+  assert.equal(rec.reply.preview, undefined);
+  assert.deepEqual(requests, ['/api/ai/turns/turn-1', '/api/chat/history/session-1']);
+  target.sources_hidden = true;
+  await assert.rejects(recover({...envelope}), {status: 404});
+  turn.session_id = 'another-thread';
+  await assert.rejects(recover({...envelope}), {status: 404});
+});

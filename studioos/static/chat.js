@@ -257,7 +257,11 @@ function cxMessage(m, i, lastCardIndex) {
   }
   const live = m.card && lastCardIndex[m.card.id] === i;
   const card = m.approvalReview ? cxCard(m.approvalReview.preview, [], m.approvalReview) : !m.card ? '' : live ? cxCard(m.card, m.ask) : `<div class="cx-stale">${esc(m.card.items?.[0]?.line || 'Draft')} <span class="muted">· updated below</span></div>`;
-  const asks = live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : '');
+  const companyChoices = m.balanceChoices?.length && i === state.messages.length - 1
+    ? `<div class="cx-ask-choices" aria-label="Choose company">${m.balanceChoices.map((choice, index) =>
+      `<button class="cx-choice" data-action="cx-balance-company" data-index="${index}">${esc(choice.label)}</button>`).join('')}</div>`
+    : '';
+  const asks = companyChoices || (live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : ''));
   const hold = m.build_request ? cxBuildRequest(m.build_request)
     : m.holding_item ? `<div class="cx-note">Kept unchanged in the waiting area. <button class="cx-link" data-action="open-new-type" data-id="${Number(m.holding_item.id)}">Open</button></div>` : '';
   const copyBtn = m.reply && String(m.reply).trim() ? `<button type="button" class="cx-copy-btn" data-action="cx-copy" data-i="${i}" aria-label="Copy reply">${cxIcon('copy', 14, '')}<span>Copy</span></button>` : '';
@@ -1109,7 +1113,7 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
-  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], sources: r.sources || [], figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
+  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], sources: r.sources || [], balanceChoices: r.balance_choices, figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
 async function cxSaveFeedback(message, rating, reason) {
@@ -1317,19 +1321,54 @@ async function cxTurnReadPage(rec, signal) {
   return false;
 }
 
+// A completed turn can outlive its event log. Resolve the exact reply through
+// authorized history, never by taking the most recent answer or resending the request.
+async function cxRecoverTurn(rec, signal) {
+  const turn = await api('/api/ai/turns/' + encodeURIComponent(rec.turn_id), {signal});
+  if (turn.turn_id !== rec.turn_id || turn.session_id !== rec.session_id) {
+    throw Object.assign(new Error('Conversation changed.'), {status: 404});
+  }
+  if (['cancelled', 'interrupted', 'failed'].includes(turn.status)) {
+    rec.status = turn.status;
+    return true;
+  }
+  if (turn.status !== 'done') return false;
+  const history = await api('/api/chat/history/' + encodeURIComponent(turn.session_id), {signal});
+  const message = history.messages.find(m => m.id === turn.reply_message_id && m.speaker === 'assistant' && !m.superseded);
+  if (!message || message.sources_hidden || rec.access) {
+    throw Object.assign(new Error('This answer is unavailable.'), {status: 404});
+  }
+  rec.reply = {
+    message_id: message.id, session_id: turn.session_id, reply: cleanStored(message.content),
+    links: message.links || [], sources: message.sources || [], figures: message.figures,
+    record_cards: message.record_cards, record_summary: message.record_summary, blocks: message.blocks || [],
+  };
+  if (history.messages.filter(m => m.speaker === 'assistant' && !m.superseded).at(-1)?.id === message.id) {
+    rec.reply.preview = history.card;
+    rec.reply.ask = history.ask || [];
+  }
+  rec.status = 'done';
+  return true;
+}
+
 // Follow a turn until it is over. A dropped connection just means "try again from the last event number".
 async function cxFollowTurn(rec, controller, session) {
   let live = typeof ReadableStream === 'function' && typeof TextDecoder === 'function';
   while (!controller.signal.aborted && session === state.session) {
     let over = false, pause = 0;
     try {
-      over = live ? await cxTurnReadStream(rec, controller.signal) : await cxTurnReadPage(rec, controller.signal);
+      const previous = rec.last_seq;
+      if (rec.stopping) over = await cxRecoverTurn(rec, controller.signal);
+      else {
+        over = live ? await cxTurnReadStream(rec, controller.signal) : await cxTurnReadPage(rec, controller.signal);
+        if (!over && previous === rec.last_seq) over = await cxRecoverTurn(rec, controller.signal);
+      }
       if (!over) pause = live ? 300 : CX_TURN_POLL_MS;
     } catch (err) {
       if (controller.signal.aborted) break;
       if ([401, 403, 404].includes(err.status)) throw new Error(err.status === 404 ? 'This reply is no longer available. Ask again.' : plainRequestError(err.status, ''));
       if (err.noStream) live = false;          // no live connection here: check every second or so instead
-      cxTurnStatusText('Connection lost. Reconnecting…');
+      cxTurnStatusText(rec.stopping ? 'Checking whether the reply was saved…' : 'Connection lost. Reconnecting…');
       pause = CX_TURN_POLL_MS;
     }
     if (over) return;
@@ -1886,6 +1925,15 @@ document.addEventListener('click', async e => {
         render(); refresh();
         notify('Draft discarded.');
       } catch (err) { b.disabled = false; notify(err.message, true); }
+      return;
+    }
+    if (a === 'cx-balance-company') {
+      const last = state.messages.at(-1);
+      const index = Number(b.closest('.cx-after')?.dataset.i);
+      if (index !== state.messages.length - 1 || state.thinking) return;
+      const choice = last?.balanceChoices?.[Number(b.dataset.index)];
+      if (choice && !state.draftText && !state.attachments.length) await sendChat(choice.request);
+      else if (choice) notify('Finish your current message before choosing a company.');
       return;
     }
     if (a === 'cx-answer') {

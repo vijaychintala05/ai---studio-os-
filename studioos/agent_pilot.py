@@ -265,14 +265,25 @@ def client_balance(db, user, args: dict, sink: dict) -> dict:
                        [n for _, n in matches])
         return {'error': 'I could not find that client among the ones you can see.'}
     project_id = args.get('project_id')
+    if project_id is not None:
+        from .access import can_access_project
+        from .db import Project
+        project = db.get(Project, project_id) if type(project_id) is int else None
+        if not project or project.deleted_at or not can_access_project(db, user, project_id):
+            return {'error': 'Choose an accessible project before checking the balance.'}
+        chat_sources.note(sink, 'project', project_id)
     choice = er.resolve_entity(db, user, project_id=project_id if type(project_id) is int else None,
                                hint=args.get('company') if isinstance(args.get('company'), str) else None)
     if not choice.resolved:
         if choice.reason == er.AMBIGUOUS_ENTITY:
+            sink['balance_choices'] = [{'label': name, 'request': f'What does {client[1]} owe {name}?'}
+                                       for _, name in choice.candidates]
             return _company_question(sink, choice)
         if choice.reason == 'none':
             return {'error': 'No company is set up in Books yet.'}
         return {'error': 'That company is not one you may use.'}
+    if project_id is not None and project.company_id and project.company_id != choice.entity_id:
+        return {'error': 'This project belongs to another company. Check the project and company together.'}
     try:
         statement = customer_statement(db, client[0], entity_id=choice.entity_id)
     except ValueError:

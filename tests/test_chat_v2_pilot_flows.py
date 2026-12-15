@@ -277,6 +277,7 @@ def test_balance_asks_which_company_when_there_are_two_and_never_guesses(admin, 
     told = _result_told(bodies[1])
     assert 'question' in told and 'balance_due' not in told               # no figure before the company is chosen
     assert out['questions'] == ['Which company is this for? Fictional Interiors Studio or Fictional Execution Pvt Ltd?']
+    assert [row['label'] for row in out['balance_choices']] == ['Fictional Interiors Studio', 'Fictional Execution Pvt Ltd']
 
 
 def test_balance_is_the_books_figure_for_the_chosen_company_only(admin, books, model, drafts, monkeypatch):  # noqa: F811

@@ -249,6 +249,11 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
+                if name == agent_pilot.CLIENT_BALANCE:
+                    # A model may repeat a company from an earlier turn. Only this message can select it.
+                    company = ' '.join(str(args.get('company') or '').casefold().split())
+                    if company and company not in ' '.join(message.casefold().split()):
+                        args.pop('company', None)
                 result = agent_pilot.run(name, args, db=db, user=user, ws=ws, sink=sink)
                 for block in agent_pilot.result_blocks(name, result):
                     if block not in sink.setdefault('blocks', []):

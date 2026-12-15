@@ -2230,6 +2230,8 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     if v2:
         if sink.get('sources'):
             db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
+        if sink.get('balance_choices'):
+            db.info['balance_choices'] = sink['balance_choices']
         extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
     proposals = sink.get('proposals') or []
     if not proposals:
@@ -2289,6 +2291,8 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if record_summary:obj['record_summary']=record_summary
     if blocks:obj['blocks']=blocks
     if drafts:obj['drafts']=drafts
+    if db.info.get('balance_choices'):
+        obj['balance_choices'] = db.info.pop('balance_choices')
     if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
@@ -2674,10 +2678,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     which = chat_converse.which_new_reply(v.message) if not session.pending else ''
     if which:
         return _preview_reply(db, session, which)
-    from . import agent_chat
+    from . import agent_chat, ai_turns
+    interactive = ai_turns.enabled() and agent_chat.agent_first(provider)
     if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
-            and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS
-            and not chat_converse.bare_create_intent(original.content)):   # "new supplier": the draft below asks
+            and msg.casefold() not in _OLD_FLOW_WORDS
+            and (interactive or (not session.pending and not chat_converse.bare_create_intent(original.content)))):   # "new supplier": the draft below asks
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
