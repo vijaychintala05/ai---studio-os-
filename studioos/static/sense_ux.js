@@ -271,6 +271,9 @@ function senseReviewRows(items) {
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
+    if (it.shared_review) {
+      return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
+    }
     const shown = it.display_values || {};
     // An id the server could not name ("bill 1", "paid through 3") means nothing to the reader, so it is left out.
     const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '' &&

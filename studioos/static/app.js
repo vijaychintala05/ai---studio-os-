@@ -165,7 +165,7 @@ function budgets() {
   (report?.truncated||report?.orders_truncated?'<p class="panel-body muted">This list shows only part of the project history. The totals include all posted entries.</p>':'')+'</section>'+
   (roleIn('APPROVER_ROLES')&&options?'<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Propose project budget</div><div class="panel-sub">Set or revise a project’s approved budget. Nothing changes until approved.</div></div></div><div class="panel-body"><form id="budgetProposeForm"><div class="g-form"><label class="g-field"><span>Project</span><select name="project_id" class="form-input" required>'+options+'</select></label><label class="g-field"><span>Approved budget (₹)</span><input name="amount_rupees" class="form-input" inputmode="decimal" required placeholder="e.g. 2500000"></label></div><div class="money-form-actions"><button class="btn btn-primary" type="submit">Propose budget change</button></div></form></div></section>':'');
 }
-function site(){const pick=state.sitePick||'';const names=[...new Set(state.site.map(s=>s.project).filter(Boolean))].sort();const day=s=>String(s.report_date||s.created_at||'');const rows=state.site.filter(s=>!pick||s.project===pick).sort((a,b)=>day(b).localeCompare(day(a))||b.id-a.id);const filter=names.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="sitePick" aria-label="Show reports for"><option value="">All projects</option>${names.map(n=>`<option value="${esc(n)}"${n===pick?' selected':''}>${esc(n)}</option>`).join('')}</select><span class="muted pl-count">${rows.length} report${rows.length===1?'':'s'}</span></div>`:'';return head('Site reports','What happened on site, newest first.','New site report','site')+(roleIn('SITE_EXPENSE_ROLES')?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+filter+`<section class="panel"><div class="panel-body">${rows.length?rows.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong>${siteNoteHtml(s.note)}</div><div class="activity-time">${s.report_date?esc(plDate(s.report_date)):time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section><div class="section-gap">${myPettyCashPanel()}</div>`;}
+function site(){const scope=state.scope?.project_id;const list=state.site.filter(report=>!scope||Number(report.project_id)===Number(scope));const pick=scope?'':state.sitePick||'';const names=[...new Set(list.map(s=>s.project).filter(Boolean))].sort();const day=s=>String(s.report_date||s.created_at||'');const rows=list.filter(s=>!pick||s.project===pick).sort((a,b)=>day(b).localeCompare(day(a))||b.id-a.id);const filter=names.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="sitePick" aria-label="Show reports for"><option value="">All projects</option>${names.map(n=>`<option value="${esc(n)}"${n===pick?' selected':''}>${esc(n)}</option>`).join('')}</select><span class="muted pl-count">${rows.length} report${rows.length===1?'':'s'}</span></div>`:'';return head('Site reports','What happened on site, newest first.','New site report','site')+(roleIn('SITE_EXPENSE_ROLES')?`<div class="mb-14"><button class="btn btn-secondary btn-sm" data-action="siteexpense">+ Site expense (up to ₹5,000)</button></div>`:'')+filter+`<section class="panel"><div class="panel-body">${rows.length?rows.map(s=>`<div class="activity-row" tabindex="-1" data-record-type="site_report" data-record-id="${Number(s.id)}"><div class="activity-symbol">▧</div><div><div class="activity-text"><strong>${esc(s.project)}</strong>${siteNoteHtml(s.note)}</div><div class="activity-time">${s.report_date?esc(plDate(s.report_date)):time(s.created_at)}</div></div></div>`).join(''):empty('▧','No site reports','Site engineers can start reporting project activities here.')}</div></section><div class="section-gap">${myPettyCashPanel()}</div>`;}
 document.addEventListener('change',e=>{if(e.target.id==='sitePick'){state.sitePick=e.target.value;render();}});
 function docCategorySelect(d){const list=state.docCategories.categories;return `<select class="form-input" data-doc-category="${Number(d.id)}" aria-label="Category for ${esc(d.name)}"><option value="">Uncategorized</option>${list.map(c=>`<option value="${esc(c)}"${c===d.category?' selected':''}>${esc(c)}</option>`).join('')}</select>`;}
 function documents(){const viewer=state.user?.role==='viewer';const pick=Number(state.docPick)||0;const named=(state.projects||[]).filter(p=>state.docs.some(d=>d.project_id===p.id));const shown=state.docs.filter(d=>!pick||d.project_id===pick);return head(viewer?'Project documents':'Documents',viewer?'Files indexed for your projects.':'Files found in the project folder on your NAS. StudioOS lists them and never changes them.','Scan NAS folder','index-nas')+(named.length>1?`<div class="pl-tools"><select class="form-input pl-filter" id="docPick" aria-label="Show files for"><option value="">All projects</option>${named.map(p=>`<option value="${Number(p.id)}"${p.id===pick?' selected':''}>${esc(p.name)}</option>`).join('')}</select><span class="muted pl-count">${shown.length} file${shown.length===1?'':'s'}</span></div>`:'')+`<div class="panel"><div class="panel-head"><div><div class="panel-title">Document index</div><div class="panel-sub">Click any document to open or download it. The original files stay in the project folder.</div></div>${viewer?'':pill(state.settings?.nas_configured?'Project folder connected':'Project folder not connected',state.settings?.nas_configured?'good':'warn')}</div>${shown.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Document</th><th>Category</th><th>Format</th><th>Relative path</th><th>Size</th><th>File</th></tr></thead><tbody>${shown.map(d=>`<tr tabindex="-1" data-record-type="document" data-record-id="${Number(d.id)}"><td><a class="cx-link" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener"><strong>${esc(d.name)}</strong></a></td><td>${isApprover()&&state.docCategories?.categories?docCategorySelect(d):pill(d.category||'Uncategorized',d.category?'ok':'gray')}</td><td>${pill(d.doc_type||'file','gray')}</td><td><span class="code">${esc(d.relative_path)}</span></td><td>${(d.size_bytes/1024).toFixed(0)} KB</td><td><a class="btn btn-secondary btn-sm" href="/api/documents/${Number(d.id)}/file" target="_blank" rel="noopener">Open</a></td></tr>`).join('')}</tbody></table></div>`:empty('▥','No documents yet',viewer?'Project files will appear here once shared.':'Ask the person who manages StudioOS to connect the project folder.')}</div>`;}
@@ -370,13 +370,18 @@ function changeFieldLabel(key){
   before_amount_paise:'Previous amount (₹)',gst_treatment:'GST treatment',gstin:'GSTIN',pan:'PAN',payment_terms_days:'Payment terms (days)',name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)'};
  return known[key]||key.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 }
-function formatProposedLines(lines){
- return lines.map(ln=>{
+function formatProposedLines(lines, names = []){
+ return lines.map((ln, index)=>{
   if(!ln||typeof ln!=='object')return String(ln);
   const parts=[];
+  const references = names[index] || {};
+  if(ln.side==='debit'||ln.side==='credit')parts.push(ln.side==='debit'?'Debit':'Credit');
   if(ln.description||ln.title)parts.push(String(ln.description||ln.title));
-  if(ln.quantity!=null&&ln.rate_paise!=null)parts.push(`${ln.quantity} × ${inr(ln.rate_paise/100)}`);
-  else if(ln.amount_paise!=null)parts.push(inr(ln.amount_paise/100));
+  const rate = ln.rate_paise ?? ln.unit_rate_paise;
+  if(ln.quantity!=null&&rate!=null)parts.push(`${ln.quantity} × ${paiseText(rate,{fixed:true})}`);
+  if(ln.amount_paise!=null)parts.push(paiseText(ln.amount_paise,{fixed:true}));
+  if(ln.sac_hsn)parts.push(`SAC/HSN ${ln.sac_hsn}`);
+  parts.push(...Object.values(references));
   if(ln.tax_rate_bps!=null)parts.push(`GST ${(ln.tax_rate_bps/100).toFixed(ln.tax_rate_bps%100?2:0)}%`);
   return parts.length?parts.join(' · '):plainStructuredValue(ln);
  }).join('; ');
@@ -388,6 +393,8 @@ function reviewValue(type,key,value){
   return choices.find(([code])=>code===value)?.[1]??value;
  }
  if(type==='create_task'||type==='update_task'){
+  if(key==='review_stage')return tpStageWords(value);
+  if(key==='review_history'&&Array.isArray(value))return value.map(event=>[({submitted:'Submitted for review',approve:'Review approved',request_changes:'Changes requested'})[event.action]||'Review updated',event.actor,event.at?time(event.at):'',event.note].filter(Boolean).join(' · ')).join('; ');
   if(key==='status' && TP_KANBAN_COLUMNS.some(c=>c.key===value))return tpStatusWord(value);
   if(key==='visibility' && Object.hasOwn(TP_VISIBILITY_WORDS,value))return TP_VISIBILITY_WORDS[value];
   if(key==='review_requirement' && value==='none')return 'No review required';
@@ -404,10 +411,13 @@ function reviewValue(type,key,value){
 }
 
 function reviewLabel(item,key){
+ if(key==='contract_value_paise')return 'Contract value (₹)';
  if((item.item_type==='create_task'||item.item_type==='update_task') && key==='title')return 'Task title';
  if(item.display_values?.[key]){
   if(key==='invoice_id')return 'Invoice number';
   if(key==='quote_id')return 'Quote number';
+  if(key==='bill_id')return 'Bill number';
+  if(key==='user_id')return 'Person';
  }
  return changeFieldLabel(key);
 }
@@ -418,15 +428,25 @@ function proposedValues(item, data){
   const details=Object.entries(data.custom).map(([key,value])=>`<dt>${esc(item.person_fields?.[key]||changeFieldLabel(key))}</dt><dd>${esc(value)}</dd>`).join('');
   return `<dl class="change-values"><dt>Person</dt><dd>${esc(person)}</dd>${details}</dl>`;
  }
- const entries=Object.entries(data||{}).filter(([key])=>!IMMUTABLE_ITEM_KEYS.has(key)||key==='receipt_intake_id');
+ const current = data === item.after;
+ const shownData = current && item.shared_review ? {...data, ...item.review_details} : (data || {});
+ const entries=Object.entries(shownData).filter(([key, value])=>{
+  if(key==='receipt_intake_id')return true;
+  if(current&&item.item_type==='update_task'&&data?.review_history?.at(-1)?.evidence&&['links','attachments'].includes(key))return false;
+  if(IMMUTABLE_ITEM_KEYS.has(key))return false;
+  if(!current||!item.shared_review)return true;
+  if(['leave_id','entry_id','source'].includes(key)&&['leave_cancel','time_submit'].includes(item.item_type))return false;
+  return value!=null && value!=='' && (!/_id$/.test(key)||item.display_values?.[key]!=null||typeof value==='string');
+ });
  return entries.length?'<dl class="change-values">'+entries.map(([key,value])=>{
   if(key==='client' && !value && data.client_id)return '';
   let shown=item.display_values?.[key]??friendlyValue(key,value,item.item_type);
   if(shown===null||shown===undefined){
    if(typeof value==='boolean')shown=value?'Yes':'No';
-   else if(key.endsWith('_paise')&&Number.isInteger(value))shown=inr(value/100);
+   else if(key.endsWith('_paise')&&Number.isInteger(value))shown=paiseText(value,{fixed:true});
+   else if(key==='minutes'&&Number.isInteger(value)&&item.item_type==='time_submit')shown=twMins(value);
    else if(key.endsWith('_bps')&&Number.isInteger(value))shown=(value/100).toFixed(value%100?2:0)+'%';
-   else if(key==='lines'&&Array.isArray(value))shown=formatProposedLines(value);
+   else if(key==='lines'&&Array.isArray(value))shown=formatProposedLines(value,current?item.line_names:undefined);
    else shown=reviewValue(item.item_type,key,value);
   }
   if(key==='receipt_intake_id'&&Number.isSafeInteger(value)&&value>0){
@@ -484,7 +504,7 @@ function ticketDetail(t){
  ${i.status==='rejected'&&i.note?`<p>Rejected: ${esc(i.note)}</p>`:''}
  ${i.item_type === 'update_task' ? submissionEvidence(i.after?.review_history?.at(-1)) : ''}
  ${proposedValues(i,i.after)}${approvalFiles(i)}<details><summary>Advanced</summary><h4>Before</h4>${proposedValues(i,i.before)}<h4>After and source details</h4>${evidenceGrid(i)}</details>
- ${(i.flags||[]).map(f=>`<p class="preview-flag">${esc(plainChangeCopy(f.replaceAll('_',' ')))}</p>`).join('')}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
+ ${approvalWarnings(i)}<div class="approval-buttons">${buttons(i)}</div></div>`).join('')}
  ${oneStep?`<div class="change-approval">${checks}<button class="btn btn-primary" data-action="approve-save-change" data-id="${t.id}">${pending.length>1?"Approve and save all":"Approve and save"}</button></div>`:''}
  ${active&&t.can_approve!==true&&pending.length>0?`<p class="muted">${esc(t.reason||'An authorized reviewer needs to review this change.')}</p>`:''}
  ${canSave?`<button class="btn btn-primary" data-action="commit-ticket" data-id="${t.id}" ${reviewStatus==='rejected'?'data-record-review="true"':''}>${reviewStatus==='rejected'?'Save review':'Save approved changes'}</button>`:''}
@@ -493,6 +513,9 @@ function ticketDetail(t){
  </div></section>`;
 }
 
+function approvalWarnings(item){
+ return (item.flags||[]).map(flag=>`<p class="preview-flag">${esc(plainChangeCopy(flag.replaceAll('_',' ')))}</p>`).join('');
+}
 function approvalFiles(c){
  const links=(c.attachments||[]).map(file=>{
   const path=`/api/expense-images/${Number(file.id)}`+(file.ticket_id?`?ticket_id=${Number(file.ticket_id)}`:'');
@@ -646,7 +669,7 @@ window.addEventListener('popstate',()=>{
  if(!state.user&&$('loginLayer').classList.contains('hidden'))showLogin();
 });
 function render(){try{updateIdentity();const views={overview,assistant,tickets,newtypes:newTypesView,universal:universalView,ledger:ledgerView,projects,tasks,budget:budgets,site,documents,activity,settings,approvals,team,agents,account,safety:safetyView};if(state.mustSetup2fa)state.view='account';$('mainContent').innerHTML=(views[state.view]||overview)();$('breadcrumb').textContent=({overview:'Overview',assistant:'Chat',tickets:'Change requests',newtypes:'New Data Inbox',universal:'Universal Types',ledger:'Accounting Ledger',projects:'Projects',tasks:'Tasks',budget:'Budgets & Costs',site:'Site reports',documents:'Documents',activity:'Activity Log',settings:'AI Providers',approvals:'Approvals',team:'Team & Roles',agents:'Agents & Hooks',account:'My account',safety:'Data safety'})[state.view];document.querySelectorAll('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.view===state.view));if(state.view==='assistant'){const m=$('chatMessages');if(m)m.scrollTop=m.scrollHeight;}}catch(err){console.error('StudioOS render error',err);const mc=$('mainContent');if(mc)mc.innerHTML=`<section class="panel v-pad"><strong>This screen ran into a problem.</strong><p class="muted">${esc(err?.message||'Unexpected error')}</p><button type="button" class="btn btn-primary" data-view="home">Go to Home</button></section>`;}}
-function switchView(v){state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if(v==='tickets'&&state.user)return refresh();}
+function switchView(v){state.view=v;document.body.classList.toggle('chat-mode',v==='assistant');render();$('sidebar').classList.remove('open');window.scrollTo(0,0);if(VIEW_DATA[v]&&state.user)return refresh();if((v==='tickets'||v==='tasks')&&state.user)return refresh();}
 function optionsHtml(){return state.projects.length?state.projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(''):'<option disabled>No projects — create one first</option>';}
 function amountEcho(text){const t=String(text||'').trim().replace(/^(?:₹|rs\.?|inr)\s*/i,'');if(!/^[0-9][0-9,]*(\.[0-9]{1,2})?$/.test(t))return '';const whole=t.split('.')[0];if(whole.includes(',')&&!/^(?:[0-9]{1,2}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(whole))return 'Check the commas, e.g. 1,25,000';const n=Number(t.replace(/,/g,''));if(!isFinite(n)||n<=0)return '';const words=n>=1e7?' ('+(n/1e7).toLocaleString('en-IN',{maximumFractionDigits:2})+' crore)':n>=1e5?' ('+(n/1e5).toLocaleString('en-IN',{maximumFractionDigits:2})+' lakh)':'';return inr(n)+words;}   // says the amount back as you type
 const field=(label,name,type='text',placeholder='',required=true)=>`<div class="field"><label for="f-${name}">${label}</label><${type==='textarea'?'textarea':'input'} class="form-input" id="f-${name}" name="${name}" ${type==='amount'?'type="text" inputmode="decimal" autocomplete="off"':type!=='textarea'?`type="${type}"`:''} ${required?'required':''} placeholder="${esc(placeholder)}" ${type==='number'?'step="0.01" min="0"':''}>${type==='textarea'?'</textarea>':''}${type==='amount'?`<small class="muted amount-echo" data-amount-for="${name}" aria-live="polite"></small>`:''}</div>`;
@@ -715,29 +738,111 @@ function itemFieldPlan(after){   // how each field of a proposed item is edited;
   let kind='text';if(IMMUTABLE_ITEM_KEYS.has(k))kind='readonly';else if(k.endsWith('_paise'))kind='amount';else if(k==='project'||k==='project_id')kind='project';else if(k==='cost_id')kind='cost';else if(k==='assignee')kind='person';else if(/(^|_)date$/.test(k))kind='date';else if(['no_vendor','personal_payment'].includes(k))kind='boolean';else if(['vendor_id','receipt_id','paid_through_id'].includes(k))kind='optional-number';else if(typeof v==='number')kind='number';
   fields.push({key:k,kind,value:v});}
  return fields;}
+// Financial drafts use typed line controls. Fields with no valid choices keep their saved value.
+async function sharedReviewPlan(item) {
+ const data = item.after || {};
+ if (typeof item.item_type !== 'string') return null;
+ const financial = item.shared_review && /^(finance_|sales_)/.test(item.item_type);
+ const leave = item.item_type==='people_leave_request';
+ if (!financial && !leave) return itemFieldPlan(data);
+ const accountFields = new Set(['account_id','paid_through_id','expense_account_id','income_account_id','from_account_id','to_account_id']);
+ const bankFields = new Set(['paid_through_id','from_account_id','to_account_id']);
+ const [journal, bill, due, personLeave] = await Promise.all([
+  financial && roleIn('MONEY_WRITE_ROLES') ? api('/api/books/journal-options').catch(()=>null) : null,
+  item.item_type==='finance_direct_bill' && roleIn('MONEY_WRITE_ROLES') ? api('/api/books/bill-options').catch(()=>null) : null,
+  financial && data.bill_id!=null && roleIn('MONEY_WRITE_ROLES') ? api('/api/books/bills-due').catch(()=>null) : null,
+  leave ? api('/api/people/'+Number(data.user_id)+'/leave?year='+encodeURIComponent(String(data.from_date||localTodayIso()).slice(0,4))).catch(()=>null) : null,
+ ]);
+ const bills = [...(due?.overdue||[]),...(due?.due_this_week||[]),...(due?.due_later||[])];
+ const currentBill = bills.find(row=>row.bill_id===data.bill_id && row.kind==='direct_bill');
+ const entity = data.entity_id ?? currentBill?.entity_id;
+ const optionsFor = (key, value, line) => {
+  const names = line===null ? item.display_values : item.line_names?.[line];
+  if(key==='bill_id' && /^finance_(?:direct_bill_)?payment$/.test(item.item_type)){
+   return bills.filter(row=>row.kind===(item.item_type==='finance_direct_bill_payment'?'direct_bill':'po_bill')
+    && row.entity_id===(entity??row.entity_id) && (row.available_payment_paise>0||row.bill_id===value))
+    .map(row=>[row.bill_id,`${row.supplier_name} · ${row.invoice_number}`]);
+  }
+  if(!accountFields.has(key))return null;
+  return (key==='account_id' && bill ? bill.accounts : journal?.accounts || []).filter(a=>a.entity_id===entity
+   && (bankFields.has(key) ? ['bank','cash'].includes(a.kind) : key==='income_account_id' ? a.kind==='income'
+       : key==='expense_account_id' ? ['expense','cost_of_goods_sold'].includes(a.kind) : !a.control))
+   .map(a=>[a.id,names?.[key]&&a.id===value?names[key]:a.name]);
+ };
+ const plan = [];
+ const add = (entries, line=null)=>{
+  for(const [key,value] of Object.entries(entries)){
+   const k=line===null?key:`lines.${line}.${key}`;
+   const label=(line===null?'':`Line ${line+1} · `)+reviewLabel(item,key);
+   const shown=(line===null?item.display_values:item.line_names?.[line])?.[key];
+   const options=optionsFor(key,value,line);
+   if(key==='custom'&&value&&typeof value==='object'&&!Array.isArray(value)){plan.push(...itemFieldPlan({custom:value}));continue;}
+   if(['idempotency_key','request_key'].includes(key))plan.push({key:k,kind:'hidden',value});
+   else if(key==='tax_rate_bps')plan.push({key:k,kind:'choice',value,options:gstRatesBps().map(b=>[b,b/100+'%']),label,numericChoice:true});
+   else if(key==='side'&&line!==null)plan.push({key:k,kind:'choice',value,options:[['debit','Debit'],['credit','Credit']],label});
+   else if(leave && key==='half_day')plan.push({key:k,kind:'choice',value,options:Object.entries(PE_HALVES),emptyLabel:'Full days',label,nullWhenEmpty:true});
+   else if(leave && key==='leave_type' && personLeave?.leave_types?.length)plan.push({key:k,kind:'choice',value,options:[...new Set([value,...personLeave.leave_types])],label});
+   else if(leave && key==='user_id')plan.push({key:k,kind:'readonly',value,display:item.review_details?.user_id||'Person',label:'Person'});
+   else if(options?.length){
+    const list=options.some(pair=>pair[0]===value)||value==null?options:[[value,shown||'Saved selection'],...options];
+    plan.push({key:k,kind:'choice',value,options:list,label,numericChoice:true});
+   }else if((financial && key.endsWith('_id') && key!=='project_id') || (typeof value==='object' && value!==null)){
+    plan.push({key:k,kind:'readonly',value,display:shown||(value==null?'—':Array.isArray(value)?`${value.length} saved`:'Saved selection'),label});
+   }else {
+    const field=itemFieldPlan({[key]:value})?.[0];
+    if(field)plan.push({...field,key:k,label,kind:key==='quantity'?'decimal':field.kind,emptyOriginal:value});
+   }
+  }
+ };
+ add(Object.fromEntries(Object.entries(data).filter(([key])=>key!=='lines')));
+ if(Array.isArray(data.lines))data.lines.forEach((line,i)=>add(line,i));
+ // An absent half-day field means full days and can still be edited.
+ if(leave && !Object.hasOwn(data,'half_day'))add({half_day:null});
+ return plan;
+}
 function itemEditorMarkup(plan){const sel=(k,label,options,chosen)=>`<div class="field"><label for="ie-${esc(k)}">${esc(label)}</label><select class="form-input" id="ie-${esc(k)}" name="${esc(k)}">${options.map(([val,text])=>`<option value="${esc(val)}" ${String(val)===String(chosen)?'selected':''}>${esc(text)}</option>`).join('')}</select></div>`;
  const entity=state.itemEdit?.entity;const words=k=>k.replace(/_paise$/,'').replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  const label=k=>(entity&&fieldMeta(entity,k)?.label)||words(k);   // a project, task or person field is named by the registry
  return plan.map(f=>{const k=f.key,v=f.value;
-  if(f.kind==='readonly')return `<div class="field"><label>${esc(label(k))}</label><div class="muted">${esc(f.display||v)} (cannot be changed here)</div></div>`;
+  const fieldLabel=f.label||label(k);
+  if(f.kind==='hidden')return '';
+  if(f.kind==='decimal')return `<label class="field"><span>${esc(fieldLabel)}</span><input class="form-input" name="${esc(k)}" inputmode="decimal" value="${esc(v??'')}"></label>`;
+  if(f.kind==='readonly')return `<div class="field"><label>${esc(fieldLabel)}</label><div class="muted">${esc(f.display??v)} (cannot be changed here)</div></div>`;
   if(f.contactField&&typeof contactControlHtml==='function')return `<div class="field"><label for="ie-${esc(k)}">${esc(contactFieldLabel(f.contactField,{[k]:v}))}</label>${contactControlHtml(f.contactField,{[k]:v},'ie-'+k)}</div>`;   // a client or supplier: the same labels, choices and limits as its forms (books.js)
   if(f.formField && ['text','date','choice'].includes(f.kind)){
    const control=regControl(f.formField,'ie-'+k,v,k);
    if(control)return `<div class="field"><label for="ie-${esc(k)}">${esc(f.formField.label)}</label>${control}</div>`;
   }
-  if(f.kind==='amount')return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))} (₹)</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" inputmode="decimal" autocomplete="off" value="${v?esc(String(v/100)):''}"><small class="muted amount-echo" data-amount-for="${esc(k)}" aria-live="polite">${v?esc(amountEcho(String(v/100))):''}</small></div>`;
-  if(f.kind==='project'){const projects=(state.projects||[]),byName=typeof v==='string',known=projects.some(p=>byName?p.name===v:Number(p.id)===Number(v));const opts=projects.map(p=>[byName?p.name:p.id,p.name]);if(!known&&v!==''&&v!=null)opts.unshift([v,'(current) '+v]);if(v===null)opts.unshift(['','No project']);return sel(k,label(k),opts,v??'');}
+  if(f.kind==='amount')return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel.replace(/ \(₹\)$/,''))} (₹)</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" inputmode="decimal" autocomplete="off" value="${v?esc(String(v/100)):''}"><small class="muted amount-echo" data-amount-for="${esc(k)}" aria-live="polite">${v?esc(amountEcho(String(v/100))):''}</small><small class="muted">Enter rupees with up to two decimal places, such as 999.50.</small></div>`;
+  if(f.kind==='project'){const projects=(state.projects||[]),byName=typeof v==='string',known=projects.some(p=>byName?p.name===v:Number(p.id)===Number(v));const opts=projects.map(p=>[byName?p.name:p.id,p.name]);if(!known&&v!==''&&v!=null)opts.unshift([v,'(current) '+v]);if(v===null)opts.unshift(['','No project']);return sel(k,fieldLabel,opts,v??'');}
   if(f.kind==='cost')return sel(k,'Related expense or purchase',(state.costs||[]).map(c=>[c.id,'#'+c.id+' – '+c.title+(c.project?' ('+c.project+')':'')]),v);
-  if(f.kind==='person'){const people=peopleChoices();if(!people.length)return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;if(v&&!people.some(x=>x[0]===v))people.unshift([v,'(current) '+v]);return sel(k,label(k),[['','Not assigned yet'],...people],v);}
-  if(f.kind==='date')return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="date" value="${esc(v)}"></div>`;
+  if(f.kind==='person'){const people=peopleChoices();if(!people.length)return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel)}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;if(v&&!people.some(x=>x[0]===v))people.unshift([v,'(current) '+v]);return sel(k,label(k),[['','Not assigned yet'],...people],v);}
+  if(f.kind==='date')return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel)}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="date" value="${esc(v)}"></div>`;
   if(f.kind==='boolean')return sel(k,changeFieldLabel(k),[['true','Yes'],['false','No']],v);
-  if(f.kind==='choice')return sel(k,(f.label||label(k))+(f.required?' *':''),[['','Choose…'],...f.options.map(o=>Array.isArray(o)?o:[o,o])],v??'');
-  if(f.kind==='number'||f.kind==='optional-number')return `<div class="field"><label for="ie-${esc(k)}">${esc(changeFieldLabel(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="number" step="1" min="0" value="${esc(v??'')}"></div>`;
-  return `<div class="field"><label for="ie-${esc(k)}">${esc(label(k))}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;}).join('');}
+  if(f.kind==='choice')return sel(k,(f.label||label(k))+(f.required?' *':''),[['',f.emptyLabel||'Choose…'],...f.options.map(o=>Array.isArray(o)?o:[o,o])],v??'');
+  if(f.kind==='number'||f.kind==='optional-number')return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel)}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="number" step="1" min="0" value="${esc(v??'')}"></div>`;
+  return `<div class="field"><label for="ie-${esc(k)}">${esc(fieldLabel)}</label><input class="form-input" id="ie-${esc(k)}" name="${esc(k)}" type="text" value="${esc(v)}"></div>`;}).join('');}
 function collectItemEdit(plan,values){const after={};for(const f of plan){const k=f.key,raw=values[k];
+  if(k.startsWith('lines.')){
+   const [,line,key]=k.split('.');
+   const lines=after.lines??=[];
+   lines[line]??={};
+   Object.assign(lines[line],collectItemEdit([{...f,key}],{[key]:raw}));
+   continue;
+  }
+  if(f.kind==='hidden'){after[k]=f.value;continue;}
+  if(f.numericChoice){after[k]=raw===''?null:Number(raw);continue;}
+  if(f.nullWhenEmpty){after[k]=raw||null;continue;}
+  if(f.kind==='decimal'){
+   if(raw===''&&f.value==null){after[k]=f.value;continue;}
+   const value=Number(raw);
+   if(!/^\d+(?:\.\d{1,3})?$/.test(raw)||value<=0)throw new Error('Enter a quantity above zero with up to three decimal places.');
+   after[k]=value;continue;
+  }
+  if(raw===''&&f.emptyOriginal===null){after[k]=null;continue;}
   if(k.startsWith('custom.')){(after.custom??={})[k.slice(7)]=String(raw??'');continue;}
   if(f.kind==='readonly'){after[k]=f.value;continue;}
-  if(f.kind==='amount'){const paise=rupeesToPaise(raw);if(paise===null)throw new Error('Enter the amount like 5,000 or 1,25,000.');after[k]=paise;continue;}
+  if(f.kind==='amount'){const paise=rupeesToPaise(raw);if(paise===null)throw new Error('Enter the amount in rupees with up to two decimal places, such as 999.50.');after[k]=paise;continue;}
   if(f.kind==='project'){if(typeof f.value==='string'){after[k]=String(raw);}else{after[k]=raw===''?null:Number(raw);}continue;}
   if(f.kind==='cost'){after[k]=Number(raw);continue;}
   if(f.kind==='boolean'){after[k]=raw==='true';continue;}
@@ -745,8 +850,8 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(f.kind==='number'||f.kind==='optional-number'){const t=String(raw==null?'':raw).trim();if(!t&&f.kind==='optional-number'){after[k]=null;continue;}if(!/^[0-9]+$/.test(t))throw new Error('This field expects a whole number.');after[k]=Number(t);continue;}
   after[k]=raw==null?'':String(raw);}
  return after;}
-function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
- $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
+function openItemEditor(item,plan){if(plan&&typeof withRequiredFields==='function')plan=withRequiredFields(item,plan);if(plan&&typeof withContactFields==='function')plan=withContactFields(item,plan);const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type='ticket-item';d.dataset.target=String(Number(item.id));state.itemEdit={id:item.id,plan,ticketId:state.ticketDetail?.id,entity:({create_project:'project',update_project:'project',create_task:'task',update_task:'task'})[item.item_type]};
+ $('modalTitle').textContent='Edit proposed item';$('modalFields').innerHTML=`<div class="form-grid">${itemEditorMarkup(plan)}</div><p class="notice fail" id="ticketEditError" role="alert" tabindex="-1" hidden></p><p class="muted">After you save, the item has to be approved again.</p>`;$('saveEntry').textContent='Save changes';$('saveEntry').disabled=false;d.showModal();}
 function failedKeys(results,keys){return results.map((r,i)=>r.status==='rejected'?keys[i]:null).filter(Boolean);}   // which requests did not come back
 function refreshBanner(){if(!(state.refreshFailed||[]).length)return '';return `<div class="notice fail" id="refreshBanner"><span>Some information could not be refreshed, so what you see may be out of date.</span><button class="btn btn-secondary btn-sm" data-action="retry-refresh">Try again</button></div>`;}
 function formRequestKey(){
@@ -913,6 +1018,7 @@ async function modal(type, opts={}){
   catch(error){if(state.session===session)notify(error.message,true);return;}
   if(state.session!==session)return;
  }
+ if((type==='site'||type==='siteexpense')&&!state.projects.length&&!isApprover()){notify('Ask your manager to assign you to the project first.',true);switchView('projects');return;}
  if(type==='task'&&typeof openTaskPanel==='function'){await openTaskPanel(opts);return;}
  if(type==='project'&&typeof openProjectPanel==='function'){await openProjectPanel(opts);return;}
  if(type==='index-nas'){scanNas(opts.button);return;}if(!['project','task','site','user','siteexpense'].includes(type))return;if(type==='project'&&!state.projectFormOptions){notify('Company and client choices are unavailable. Refresh and try again.',true);return;}if(type==='project'&&!state.projectFormOptions.companies.length){notify(isAdmin()?'Set up your company first.':'Ask the owner to set up the company first.',true);if(isAdmin()){switchView('ledger');document.querySelector('[data-u="setup-finance"]')?.click();}return;}if(!['project','user','task'].includes(type)&&!state.projects.length){notify('Create a project first.',true);switchView('projects');return;}const d=$('entryDialog');d.classList.remove('tp-dialog','pp-dialog');d.dataset.type=type;d.dataset.requestKey=formRequestKey();$('saveEntry').disabled=false;$('modalTitle').textContent=({project:'New project',task:'New task',site:'New site report',siteexpense:'Site expense',user:'Add person'})[type];$('modalFields').innerHTML=`<div class="form-grid">${formMarkup(type)}</div>`;if(typeof applyCreateRequirements==='function')applyCreateRequirements(type,$('entryForm'));$('saveEntry').textContent=type==='site'?'Save site report':(type==='user'?'Save entry':'Send for approval');d.showModal();const restored=restoreEntryDraft(d);if(restored)showDraftRestoredBar();if(type==='site'){let draft=readSiteDraft(window.localStorage,state.user?.username);if(draft&&opts&&opts.projectId&&draft.project_id&&String(draft.project_id)!==String(opts.projectId)){draft=null;notify('You have an unsent site report for another project. Writing one here will replace that draft.');}if(draft){for(const [k,v] of Object.entries(draft)){const el=$('entryForm').elements[k];if(el&&el.type!=='file')el.value=v;}showDraftRestoredBar();notify('Your unsent site report draft was restored.');}}
@@ -976,11 +1082,16 @@ async function submitModal(e){e.preventDefault();const d=$('entryDialog'),type=d
   values.personal_payment=values.site_payment==='personal';delete values.site_payment;
   values.vendor_id=Number(values.vendor_id)||null;values.receipt_id=Number(values.receipt_id)||null;
  }
- if(type==='ticket-item'){const btn=$('saveEntry');if(btn.disabled)return;const edit=state.itemEdit;try{const after=collectItemEdit(edit.plan,values);btn.disabled=true;await api('/api/tickets/items/'+Number(edit.id),{method:'PATCH',body:JSON.stringify({after,note:'Edited in ticket review'})});d.close();state.ticketDetail=await api('/api/tickets/'+Number(edit.ticketId));await refresh();notify('Item updated. It needs approving again.');}catch(err){notify(err.message,true);}finally{btn.disabled=false;}return;}
+ if(type==='ticket-item'){const btn=$('saveEntry');if(btn.disabled)return;const edit=state.itemEdit;const error=$('ticketEditError');error.hidden=true;try{const after=collectItemEdit(edit.plan,values);btn.disabled=true;await api('/api/tickets/items/'+Number(edit.id),{method:'PATCH',body:JSON.stringify({after,note:'Edited in ticket review'})});d.close();state.ticketDetail=await api('/api/tickets/'+Number(edit.ticketId));await refresh();notify('Item updated. It needs approving again.');}catch(err){error.textContent=err.message;error.hidden=false;error.focus();}finally{btn.disabled=false;}return;}
  if(type==='members'||type==='reset-password'){try{
    if(type==='members'){const ids=new FormData(form).getAll('user_ids').map(Number);await api('/api/projects/'+Number(d.dataset.target)+'/members',{method:'PUT',body:JSON.stringify({user_ids:ids})});notify('Project people updated.');}
    else{await api('/api/users/'+Number(d.dataset.target)+'/reset-password',{method:'POST',body:JSON.stringify({new_password:values.new_password})});notify('Password reset. They have been signed out everywhere.');}
-   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;if(type==='site'||type==='task')values.direct_save=true;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.direct_saved?(type==='site'?'Site report saved.':'Task saved.'):saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();}catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}}
+   d.close();await refresh();}catch(err){notify(err.message,true);}return;}const map={project:'/api/projects',task:'/api/tasks',site:'/api/site-reports',siteexpense:'/api/site-expenses',user:'/api/users'};if(type==='site'){values.note=composeSiteReport(values);for(const k of ['work_done','people_on_site','materials','issues','tomorrow'])delete values[k];}for(let k of ['project_id','cost_id'])if(values[k])values[k]=Number(values[k]);if(['project','task','user'].includes(type)&&typeof regCollect==='function')regCollect(type,values);if(!d.dataset.requestKey)d.dataset.requestKey=formRequestKey();if(type!=='user')values.request_key=d.dataset.requestKey;if(type==='site'||type==='task')values.direct_save=true;const saveButton=$('saveEntry');if(saveButton.disabled)return;saveButton.disabled=true;saveButton.dataset.label=saveButton.textContent;saveButton.textContent='Saving…';saveButton.setAttribute('aria-busy','true');try{if(type==='siteexpense'&&values.ledger===true)await prepareSitePhoto(form,values);const saved=await api(map[type],{method:'POST',body:JSON.stringify(values)});d.close();if(saved.enrolment_link&&typeof passkeyLinkDialog==='function')passkeyLinkDialog(saved.display_name,saved.enrolment_link,saved.enrolment_expires_at,false);clearEntryDraft(type);if(type==='site')clearSiteDraft(window.localStorage,state.user?.username);notify(saved.direct_saved?(type==='site'?'Site report saved.':'Task saved.'):saved.ticket_id?(type==='user'?'Staff account created. Extra details were sent for approval.':draftSentMessage())+newClientMessage(saved)+(saved.budget_reminder?' '+saved.budget_reminder:''):'Entry saved successfully.');await refresh();
+ if(type==='site' && saved.direct_saved && state.view==='project' && state.pp?.id===values.project_id){
+  try{if(await ppLoad(values.project_id))render();}
+  catch(err){notify('The report was saved. Refresh the project to see it.',true);}
+ }
+ }catch(err){notify(err.message,true);}finally{saveButton.disabled=false;saveButton.textContent=saveButton.dataset.label||saveButton.textContent;saveButton.removeAttribute('aria-busy');}}
 async function scanNas(btn){return withBusyButton(btn,'Scanning…',async()=>{try{const r=await api('/api/documents/index-nas',{method:'POST'});notify(`Scanned NAS metadata. ${r.added} new documents indexed.`);await refresh();}catch(err){notify(err.message,true);}});}
 async function encodeFile(file){
  const buf=await file.arrayBuffer();const bytes=new Uint8Array(buf);
@@ -1159,7 +1270,11 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
    let itemId=b.dataset.id;
    if(a==='edit-ticket-item'){
     let item=state.ticketDetail?.items?.find(x=>String(x.id)===String(itemId));
-    const plan=itemFieldPlan(item?.after);if(plan){openItemEditor(item,plan);return;}
+    if(!item)return;
+    const session=state.session, ticketId=state.ticketDetail?.id;
+    const plan=await sharedReviewPlan(item);
+    if(session!==state.session||ticketId!==state.ticketDetail?.id)return;
+    if(plan){openItemEditor(item,plan);return;}
     const raw=await askText('Edit proposed values. The change will need approval again.',JSON.stringify(item?.after||{},null,2),'Save changes');
     if(raw===null)return;
     let after=JSON.parse(raw);
@@ -1263,6 +1378,10 @@ if(e.target.id==='agentReviewForm'){e.preventDefault();const idea=$('agentReview
 document.addEventListener('keydown',e=>{if(e.target.id==='chatInput'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!window.matchMedia('(max-width: 700px)').matches){e.preventDefault();sendChat(e.target.value);}});
 $('entryForm').addEventListener('submit',submitModal);
 $('closeModal').addEventListener('click',()=>$('entryDialog').close());
+$('entryDialog').addEventListener('close',()=>{
+ const error=$('ticketEditError');
+ if(error){error.textContent='';error.hidden=true;}
+});
 function hasUnsentSiteDraft(){
  // A restored expense can have receipt details before its options finish loading.
  if($('entryDraftBar')&&$('siteExpensePayment')&&!$('se-photo'))return true;

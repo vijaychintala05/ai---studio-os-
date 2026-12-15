@@ -35,6 +35,7 @@ function homeWidget(w) {
 
 function siteQuickActions() {
   if (state.user?.role !== 'site_engineer') return '';
+  if (!(state.projects || []).length) return '<p class="notice">Ask your manager to assign you to a project before logging site work.</p>';
   return `<section class="site-quick-actions" aria-label="Site actions">
     <button type="button" class="btn btn-primary" data-action="site">Log site report</button>
     <button type="button" class="btn btn-secondary" data-action="siteexpense">Record expense</button>
@@ -67,6 +68,7 @@ function homeView() {
     return head('Home', 'What needs you today.') + siteQuickActions() + senseHomeQuickStrip() + '<div class="loading">Loading…</div>';
   }
   const d = state.home.data;
+  const widgets = d.widgets.filter(w => w.key !== 'site_report_today' || (state.projects || []).length > 0);
   const sub = d.role === 'viewer' ? `${esc(homeDate(d.date))} · Your project workspace.` : `${esc(homeDate(d.date))} · What needs you today.`;
   const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d.role) && state.myworkBrief
     ? mwBriefCard(state.myworkBrief, {compact: true}) : '';
@@ -75,7 +77,7 @@ function homeView() {
     siteQuickActions() +
     senseHomeQuickStrip() +
     (d.owed_to_you_paise ? `<p class="muted">Owed to you <strong>${esc(homeRs(d.owed_to_you_paise))}</strong></p>` : '') +
-    (d.widgets.length ? `<div class="home-grid">${d.widgets.map(homeWidget).join('')}</div>` : empty('⌂', "You're all caught up", 'Nothing is waiting for you.'));
+    (widgets.length ? `<div class="home-grid">${widgets.map(homeWidget).join('')}</div>` : empty('⌂', "You're all caught up", 'Nothing is waiting for you.'));
 }
 
 const _homeRender = render;

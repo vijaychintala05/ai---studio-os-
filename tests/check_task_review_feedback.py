@@ -37,6 +37,8 @@ def test_request_changes_feedback(admin, browser, width):
         drawer.get_by_placeholder('Paste evidence link', exact=False).fill('https://example.test/fictional-plan')
         with screen.page.expect_response(lambda r: r.url.endswith(f'/tasks/{chosen}/submit-review')) as submission:
             drawer.get_by_role('button', name='Submit for review').tap()
+        expect(drawer.get_by_role('status').filter(has_text='Waiting for someone')).to_be_visible()
+        expect(drawer.get_by_role('button', name='Submit for review')).to_have_count(0)
         approve(submission.value)
 
         with browser.new_context(**phone) as reviewer_context:
@@ -60,6 +62,8 @@ def test_request_changes_feedback(admin, browser, width):
             assert decision.value.ok and decision.value.json()['applied'] is True
             assert staff.get(f'/api/tasks/{chosen}').json()['status'] == 'in_progress'
             assert len(decisions) == 1
+            expect(drawer.locator('.tp-drawer-hero .tp-status-pill')).to_have_text('In progress', ignore_case=True)
+            expect(request).to_have_count(0)
 
         screen.page.reload()
         drawer = open_task(screen)

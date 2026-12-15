@@ -68,6 +68,8 @@ OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray',
 
 def _my_requests(db, user):
     """The person's own recent change requests with the outcome each one reached, newest first."""
+    from .chat_ux import ITEM_TITLES
+
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=14)
     tickets = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id, ApprovalTicket.created_at >= cutoff)
                          .order_by(ApprovalTicket.id.desc()).limit(30)).all()
@@ -75,7 +77,11 @@ def _my_requests(db, user):
     for t in tickets:
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id).order_by(ApprovalTicketItem.id)).all()
         outcome = ticket_outcome(t, items)
-        rows.append({'label': f"Change request #{t.id}: {(t.summary or 'no summary')[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
+        summary = (t.summary or '').split(' {', 1)[0].splitlines()
+        label = summary[0].strip() if summary else ''
+        if not label or label.startswith('Typed form reviewed as a draft'):
+            label = ITEM_TITLES.get(items[0].item_type, 'Submitted from a form') if items else 'Submitted from a form'
+        rows.append({'label': f"Change request #{t.id}: {label[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
                      'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
     return _review_decisions(db, user, cutoff) + rows
 

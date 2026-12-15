@@ -677,7 +677,7 @@ async function openTaskDetailDrawer(taskId) {
       <small class="muted">${esc(tpStageWords(r.stage))} · ${esc(r.actor || '')} · ${esc(time(r.at))}</small>
       ${r.note ? `<div class="tp-comment-body">${esc(r.note)}</div>` : ''}
     </div>`).join('');
-    const canSubmitReview = !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review';   // nothing to review on finished or cancelled work
+    const canSubmitReview = !(t.is_closed ?? t.status === 'done') && t.status !== 'in_review' && !t.review_waiting_for_registration;   // nothing to review on finished or cancelled work
     // F9: the person who sent the work for review does not get the decision buttons.
     const lastSubmission = (t.review_history || []).findLast(entry => entry.action === 'submitted');
     const submittedByMe = !!lastSubmission && (lastSubmission.actor_id != null
@@ -763,6 +763,7 @@ async function openTaskDetailDrawer(taskId) {
           </div>
         </div>
       </div>` : ''}
+      ${t.review_waiting_for_registration ? '<p class="notice" role="status">Submitted. Waiting for someone to review the change request in Inbox.</p>' : ''}
       ${canDecideReview ? submissionEvidence((t.review_history || []).findLast(entry => entry.action === 'submitted')) : ''}
       ${canDecideReview ? `<div class="tp-section"><div class="tp-section-title">Review decision (${esc(tpStageWords(t.review_stage || 'internal_pending'))})</div>
         <div class="row-actions">
@@ -863,15 +864,25 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const act = b.dataset.tpAction;
   if (act === 'submit-review') {
+    if (b.disabled) return;
+    b.disabled = true;
+    const taskId = Number(b.dataset.id);
     const body = {note: 'Submitted for review', ...tpReviewEvidence()};
     try {
-      const res = await api(`/api/tasks/${Number(b.dataset.id)}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
+      const res = await api(`/api/tasks/${taskId}/submit-review`, {method: 'POST', body: JSON.stringify(body)});
       notify(`Sent for review. Track it in Inbox under Change requests (#${res.ticket_id}).`);
+      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'task-detail' &&
+          tpState.activeTaskId === taskId && b.isConnected) await openTaskDetailDrawer(taskId);
       await refresh();
     } catch (err) { notify(err.message, true); }
+    finally { if (b.isConnected) b.disabled = false; }
     return;
   }
   if (act === 'review-approve' || act === 'review-changes') {
+    if (b.disabled) return;
+    const taskId = Number(b.dataset.id);
+    const actions = [...b.parentElement.querySelectorAll('[data-tp-action]')];
+    actions.forEach(button => { button.disabled = true; });
     try {
       const decision = act === 'review-approve' ? 'approve' : 'request_changes';
       const body = {decision};
@@ -880,10 +891,13 @@ document.addEventListener('click', async e => {
         if (note === null) return;
         body.note = note.trim();
       }
-      const res = await api(`/api/tasks/${Number(b.dataset.id)}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
+      const res = await api(`/api/tasks/${taskId}/review-decision`, {method: 'POST', body: JSON.stringify(body)});
       notify(res.applied ? (decision === 'request_changes' ? 'Changes requested. The task was returned.' : 'Review approved. The task is updated.') : `Decision sent for approval. Track it in Inbox under Change requests (#${res.ticket_id}).`);
+      if (res.applied && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'task-detail' &&
+          tpState.activeTaskId === taskId && b.isConnected) await openTaskDetailDrawer(taskId);
       await refresh();
     } catch (err) { notify(err.message, true); }
+    finally { actions.forEach(button => { button.disabled = false; }); }
     return;
   }
   const d = tpState.draft;

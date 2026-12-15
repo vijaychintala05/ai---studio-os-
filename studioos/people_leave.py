@@ -610,7 +610,7 @@ def team_calendar(db, viewer, month):
                         .order_by(LeaveRequest.from_date, LeaveRequest.id)):
         mine = r.user_id == viewer.id
         out.append({'user_id': r.user_id, 'name': names.get(r.user_id, ''), 'from_date': r.from_date, 'to_date': r.to_date,
-                    'state': 'approved', 'leave_type': (r.leave_type or 'Leave') if mine or sees_all else 'On leave'})
+                    'state': 'approved', 'half_day': r.half_day, 'leave_type': (r.leave_type or 'Leave') if mine or sees_all else 'On leave'})
     for item, ticket in waiting(db):
         d = item.after_data
         if str(d.get('to_date', '')) < first.isoformat() or str(d.get('from_date', '')) > last.isoformat():
@@ -619,7 +619,7 @@ def team_calendar(db, viewer, month):
         if not (mine or sees_all):
             continue
         out.append({'user_id': d.get('user_id'), 'name': names.get(d.get('user_id'), ''), 'from_date': d['from_date'],
-                    'to_date': d['to_date'], 'state': 'waiting', 'leave_type': d.get('leave_type'), 'ticket_id': ticket.id})
+                    'to_date': d['to_date'], 'state': 'waiting', 'half_day': d.get('half_day'), 'leave_type': d.get('leave_type'), 'ticket_id': ticket.id})
     out.sort(key=lambda r: (r['from_date'], r['name'].casefold()))
     return out
 
