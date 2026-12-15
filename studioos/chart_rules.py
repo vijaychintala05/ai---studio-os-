@@ -8,7 +8,7 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from .db import GLAccount, GLAccountProfile
@@ -98,7 +98,8 @@ def name_key(name: str) -> str:
 
 # Every column a profile row carries except its identity and time stamp. next_profile copies all of these.
 PROFILE_COPY_FIELDS = ('parent_id', 'is_group', 'nature', 'account_type', 'description', 'is_active',
-                       'child_kind', 'aliases', 'party_id', 'standard_key', 'name', 'display_code', 'system_key', 'gl_kind')
+                       'child_kind', 'aliases', 'party_id', 'standard_key', 'name', 'display_code', 'system_key', 'gl_kind',
+                       'masked_identifier', 'posting_allowed')
 
 
 def latest_profile(db: Session, account_id: int) -> GLAccountProfile | None:
@@ -108,13 +109,34 @@ def latest_profile(db: Session, account_id: int) -> GLAccountProfile | None:
 
 def account_is_postable(db: Session, account: GLAccount | None) -> bool:
     """True when new money may be posted to this account."""
-    if account is None or not account.active or not account.posting_allowed:
+    if account is None or not account.active:
         return False
     db = db or object_session(account)     # callers without a session at hand pass None
     prof = latest_profile(db, account.id)
+    if not posting_allowed(account, prof):
+        return False
     if prof is None:
         return True
     return bool(prof.is_active is None or prof.is_active) and not prof.is_group
+
+
+def posting_allowed(account: GLAccount, prof: GLAccountProfile | None) -> bool:
+    """The account row's setting, unless a later profile row changed it (an account opened as a group that is
+    no longer one: the account row itself is never edited)."""
+    if prof is not None and prof.posting_allowed is not None:
+        return bool(prof.posting_allowed)
+    return bool(account.posting_allowed)
+
+
+def bank_mask(db: Session, bank) -> str:
+    """A registered bank's masked number: the newest one set on its account, else the one it was opened with."""
+    return newer_mask(db, bank.gl_account_id) or bank.masked_identifier or ''
+
+
+def newer_mask(db: Session, account_id: int) -> str | None:
+    """The masked bank number set on the account after it was opened, if one was."""
+    prof = latest_profile(db, account_id)
+    return prof.masked_identifier if prof is not None and prof.masked_identifier else None
 
 
 def postable_clause():
@@ -123,8 +145,9 @@ def postable_clause():
               .scalar_subquery())
     blocked = select(GLAccountProfile.id).where(
         GLAccountProfile.id == newest,
-        (GLAccountProfile.is_active.is_(False)) | (GLAccountProfile.is_group.is_(True)))
-    return and_(GLAccount.active.is_(True), GLAccount.posting_allowed.is_(True), ~blocked.exists())
+        (GLAccountProfile.is_active.is_(False)) | (GLAccountProfile.is_group.is_(True)) | (GLAccountProfile.posting_allowed.is_(False)))
+    reopened = select(GLAccountProfile.id).where(GLAccountProfile.id == newest, GLAccountProfile.posting_allowed.is_(True))
+    return and_(GLAccount.active.is_(True), or_(GLAccount.posting_allowed.is_(True), reopened.exists()), ~blocked.exists())
 
 
 def next_profile(prev: GLAccountProfile | None, *, account_id: int, ticket_id: int, **changes) -> GLAccountProfile:

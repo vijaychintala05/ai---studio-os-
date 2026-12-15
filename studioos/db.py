@@ -1802,6 +1802,10 @@ class SalesQuoteLine(Base):
     rate_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('rate_paise > 0', name='ck_quote_line_rate'))
     tax_rate_bps: Mapped[int] = mapped_column(Integer, default=1800)
     line_total_paise: Mapped[int] = mapped_column(BigInteger, CheckConstraint('line_total_paise > 0', name='ck_quote_line_tot'))
+    # v102: a discount on the line, in basis points (12.5% is 1250), with the rate before it. rate_paise stays the rate
+    # after the discount, so totals, invoices and older readers are unchanged. Both empty when the line has no discount.
+    discount_bps: Mapped[int | None] = mapped_column(Integer, CheckConstraint('discount_bps > 0 AND discount_bps < 10000', name='ck_quote_line_disc'), nullable=True)
+    list_rate_paise: Mapped[int | None] = mapped_column(BigInteger, CheckConstraint('list_rate_paise > 0', name='ck_quote_line_list_rate'), nullable=True)
 
 
 class SalesQuoteAcceptance(Base):
@@ -2304,6 +2308,10 @@ class GLAccountProfile(Base):
     display_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
     system_key: Mapped[str] = mapped_column(String(60), default='')
     gl_kind: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    # v102: a changed masked bank number (registered_banks is never edited), and posting allowed again for an
+    # account opened as a group that is no longer one (gl_accounts is never edited). NULL means "as the account row says".
+    masked_identifier: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    posting_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     ticket_id: Mapped[int] = mapped_column(ForeignKey('approval_tickets.id'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
