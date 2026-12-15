@@ -18,7 +18,7 @@ from . import rhythm
 from . import rhythm_core
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .access import task_visible, visible_project_ids
-from .books_routes import BOOKS_ROLES, bank_balance_rows, bill_rows, unmatched_payment_totals
+from .books_routes import BOOKS_ROLES, bank_balance_rows, cash_balance_rows, bill_rows, unmatched_payment_totals
 from .db import (ApprovalTicket, ApprovalTicketItem, FlexibleRecord, Project, SiteReport, Task, User)
 from .deps import get_db
 from .security import MONEY_ITEM_TYPES, current_user
@@ -109,8 +109,8 @@ def _review_decisions(db, user, cutoff):
 
 
 def _cash(db):
-    banks = bank_balance_rows(db).all()
-    return sum(int(row.balance_paise) for row in banks), bool(banks)
+    rows = [*bank_balance_rows(db).all(), *cash_balance_rows(db).all()]
+    return sum(int(row.balance_paise) for row in rows), bool(rows)
 
 
 def _snags(db, allowed, owner_names=None):
@@ -178,7 +178,7 @@ def build(db, user, today):
         out['money_waiting'] = lambda: metric('money_waiting', 'Money waiting for approval', n, 'Books entries', 'warn' if n else 'good', 'tickets')
     if user.role in BOOKS_ROLES:
         cash, has = _cash(db)
-        out['cash_bank'] = lambda: metric('cash_bank', 'Cash and bank', cash, 'From the ledger' if has else 'No bank account registered', '', 'books')
+        out['cash_bank'] = lambda: metric('cash_bank', 'Cash and bank', cash, 'From the ledger' if has else 'No bank or cash account yet', '', 'books')
         owed = {}
         for r in bill_rows(db, today):
             if r['owed_paise'] > 0:
