@@ -132,3 +132,12 @@ def test_bills_bank_lines_and_budgets(admin):
         assert B.budgets_passed(db, TODAY) == 0
     assert 'budget' in {k for k, *_ in sent()}
     titles_are_safe()
+
+
+def test_approved_notice_text_has_no_raw_field_dump():
+    from studioos.business_notices import plain_summary
+    raw = 'New vendor Test Interiors drafted in Books\n{"account_name": "", "bank_ifsc": "", "email": ""}'
+    assert plain_summary(raw) == 'New vendor Test Interiors drafted in Books'
+    assert plain_summary('Vendor X "bank_ifsc": "", "email": ""') == 'Vendor X'
+    assert plain_summary(None) == ''
+    assert len(plain_summary('word ' * 100)) <= 120

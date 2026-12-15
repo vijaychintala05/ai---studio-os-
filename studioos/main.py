@@ -2188,7 +2188,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        return ('I could not answer that from your records just now. Try asking in fewer words. No record changed.', [], None)
+        return ('I could not answer that just now. Please try again, or tap one of the shortcuts below. No record changed.', [], None)
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         return (f'{friendly_ai_error(error)} No record changed.', [], None)
     proposals = sink.get('proposals') or []
