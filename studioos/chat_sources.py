@@ -141,6 +141,8 @@ def _label(db, row) -> str:
         return 'Your projects'
     if row.resource_kind == 'finance':
         return 'Finance: ' + (row.resource_key or 'records').replace('_', ' ')
+    if row.resource_kind == 'sop':
+        return 'SOP: ' + (row.resource_key or 'record')
     return (row.resource_kind + (': ' + row.resource_key if row.resource_key else '')).capitalize()
 
 

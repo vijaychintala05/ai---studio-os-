@@ -145,8 +145,10 @@ def strip_internal(tools: list[dict]) -> list[dict]:
     return [{k: v for k, v in tool.items() if not k.startswith('_')} for tool in tools]
 
 
-def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None) -> dict:
-    """Validate a proposed draft. Returns data for the model; the validated proposal goes to ``sink``."""
+def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None, *, db=None) -> dict:
+    """Validate a proposed draft. Returns data for the model; the validated proposal goes to ``sink``.
+
+    With ``db`` (the chat always passes it) an expense is first checked for its company (agent_pilot)."""
     if (not structured.enabled() or key not in structured.OPERATIONS or not structured.available_for(key, user)
             or not _action_allowed(key, user)):
         return {'error': 'That action is not available to you.'}
@@ -158,6 +160,11 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         kind, payload, _, _ = structured.prepare(key, details, source_id, agent=True)
     except ValueError as error:
         return {'error': str(error)}
+    if db is not None and kind == 'finance_expense':
+        from . import agent_pilot
+        problem = agent_pilot.expense_company_problem(db, user, payload, sink)
+        if problem:
+            return problem
     if sink is not None:
         proposals = sink.setdefault('proposals', [])
         if any(p['kind'] == kind and p['payload'] == payload for p in proposals):
@@ -194,6 +201,11 @@ def run_action(db, user, args: dict, source_id, sink: dict | None = None) -> dic
         return {'error': 'That action is not available to you.'}
     if not isinstance(fields, dict):
         return {'error': 'Give the details as fields.'}
+    if key == 'site_expense_draft':
+        from . import agent_pilot       # the company is chosen (or asked for) before anything is drafted
+        problem = agent_pilot.expense_company_problem(db, user, {'project_id': fields.get('project_id')}, sink)
+        if problem:
+            return problem
     result = run_ai_action(db, user, key, fields, source_id)   # unique per message: drafts key on it
     if isinstance(result, dict):
         return {'reply': result.get('text') or 'That could not be drafted. Nothing was saved.'}

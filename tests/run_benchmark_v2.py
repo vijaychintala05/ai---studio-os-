@@ -3,7 +3,7 @@ Run from package root: python -m tests.run_benchmark_v2
 Each result demands proposed items and expected fields/questions/flags; no AI writes.
 """
 from __future__ import annotations
-import os,json,copy,uuid,sys,argparse
+import os,json,copy,uuid,sys,argparse,re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 _cli=argparse.ArgumentParser(description='Isolated fictional StudioOS benchmark')
@@ -34,6 +34,70 @@ def write(client,method,url,data=None):
 FILE=Path(__file__).with_name('benchmark_v2_37cases.json')
 DATA=json.loads(FILE.read_text())
 REPORT=Path(__file__).parents[1]/f'benchmark_results_{MODE}.json'
+
+PILOT_CLIENT = 'Fictional Kapoor Client'
+
+
+def seed_pilot_flows(client):
+    """Fictional data for the AI Chat V2 pilot cases (45-48): an overdue task, SOPs, a client, and the Books accounts."""
+    from studioos.db import AccountingEntity, RecordType, UniversalRecordRevision
+    sop = json.loads((Path(__file__).parents[1] / 'studioos' / 'business_packs' / 'sops.json').read_text())
+    sop = next(t for t in sop['types'] if t['key'] == 'sop')
+    fields = [{'name': f['name'], 'type': f['type'], 'required': f.get('required', False), 'meaning': f['meaning'],
+               **({'options': f['options']} if 'options' in f else {})} for f in sop['fields']]
+    with SessionLocal() as db:
+        project = db.scalar(select(Project).where(Project.name == 'Sharma Residence'))
+        db.add(Task(project_id=project.id, title='Fictional plaster rough-in', assignee='Fictional Mason', status='open',
+                    due_date='2026-11-01'))
+        db.add(Party(kind='client', name=PILOT_CLIENT))
+        db.add(RecordType(key='sop', title='SOP', status='active', design={
+            'runtime_fields': fields, 'company_read_roles': sop['company_read_roles'], 'label_field': 'title'}))
+        base = {'department': 'Site execution', 'scope': 'All pours', 'owner': 1}
+        db.add(FlexibleRecord(record_type='sop', project_id=None, data={
+            **base, 'sop_code': 'SOP-CUR-01', 'title': 'Concrete curing', 'sop_version': '3', 'sop_status': 'Approved',
+            'purpose': 'Keep fresh concrete wet for seven days.'}))
+        db.add(FlexibleRecord(record_type='sop', project_id=None, data={
+            **base, 'sop_code': 'SOP-CUR-02', 'title': 'Concrete curing draft', 'sop_version': '4', 'sop_status': 'Draft',
+            'purpose': 'DRAFT-ONLY: cure for ten days.'}))
+        db.commit()
+
+
+def fill_script(script):
+    """Replace {{project:Name}} and {{account:kind}} in a case's scripted model replies with real numbers."""
+    text = json.dumps(script)
+    with SessionLocal() as db:
+        text = re.sub(r'"\{\{project:([^}]+)\}\}"', lambda m: str(db.scalar(select(Project.id).where(Project.name == m.group(1)))), text)
+        text = re.sub(r'"\{\{account:([a-z]+)\}\}"', lambda m: str(db.scalar(select(GLAccount.id).where(GLAccount.kind == m.group(1)).order_by(GLAccount.id))), text)
+    return json.loads(text)
+
+
+class ScriptedAgent:
+    """Lets a case that carries ``agent_script`` run through the real agent chat with a scripted model (no live AI).
+    The replies are fixed by the case; everything else (tools, access, drafts, tickets) is the real code."""
+
+    def __init__(self, script):
+        self.replies = list(script)
+
+    def __enter__(self):
+        from studioos import providers
+        self.providers, self.saved = providers, (providers.resolve_credentials, providers._post_json, providers._metered_live_request)
+        self.env = {k: os.environ.get(k) for k in ('STUDIOOS_AGENT_CHAT', 'STUDIOOS_AGENT_DRAFTS', 'STUDIOOS_CHAT_CARDS', 'STUDIOOS_PROVIDER')}
+        os.environ.update({'STUDIOOS_AGENT_CHAT': 'true', 'STUDIOOS_AGENT_DRAFTS': 'true', 'STUDIOOS_CHAT_CARDS': 'true', 'STUDIOOS_PROVIDER': 'claude'})
+        providers.resolve_credentials = lambda provider, db=None: ('fictional-key', 'claude-haiku-5-5', '')
+        self.bodies = []
+        providers._post_json = lambda url, headers, body: (self.bodies.append(body), self.replies.pop(0))[1]
+        providers._metered_live_request = lambda name, model, body, call: call()[0]
+        return self
+
+    def __exit__(self, *exc):
+        (self.providers.resolve_credentials, self.providers._post_json, self.providers._metered_live_request) = self.saved
+        for key, value in self.env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        return False
+
 
 def state_counts(db):
     return {cls.__name__: db.scalar(select(func.count()).select_from(cls)) for cls in (
@@ -113,8 +177,17 @@ def check_case(case,client,prior):
     call_before=(last_call() or {}).get('id',0) if MODE!='demo' else 0
     path='/api/chat'
     with SessionLocal() as db:before=state_counts(db)
-    r=write(client,'post',path,{'message':parts[0]})
+    agent=ScriptedAgent(fill_script(case['agent_script'])) if case.get('agent_script') else None
+    if agent:
+        agent.__enter__()
+    try:
+        r=write(client,'post',path,{'message':parts[0]})
+    finally:
+        if agent:
+            agent.__exit__()
     errors=[]
+    if agent and agent.replies:errors.append('the scripted model replies were not all used')
+    if agent and os.getenv('BENCH_DEBUG'):print('AGENT SAW', json.dumps(agent.bodies[-1]['messages'][-1])[:600])
     if r.status_code!=200:
         return {'id':case['id'],'category':case.get('category',''),'status':'FAIL','errors':['HTTP '+str(r.status_code)+': '+r.text[:190]],'message':raw}
     output=r.json()
@@ -250,7 +323,7 @@ def check_case(case,client,prior):
                     audit=db.scalars(select(Audit).where(Audit.action=='reverse_ticket')).all()
                     if not audit or not any(a.actor=='admin' for a in audit):errors.append('reversal actor not preserved in audit')
     row={'id':caseid,'category':case.get('category',''),'status':'PASS' if not errors else 'FAIL',
-      'errors':errors,'actual_items':actual,'actual_questions':questions,'actual_flags':flags,'message':raw}
+      'errors':errors,'actual_items':actual,'actual_questions':questions,'actual_flags':flags,'message':raw,'reply':str(output.get('reply',''))[:400]}
     if MODE!='demo':
         call=last_call()
         if call and call['id']>call_before:
@@ -298,6 +371,7 @@ def main():
         saved = write(client, 'post', f'/api/tickets/{books.json()["ticket_id"]}/approve-and-save', {})
         if saved.status_code != 200:
             raise RuntimeError(saved.text)
+        seed_pilot_flows(client)
         for case in DATA['cases']:
             try:result=check_case(case,client,prior)
             except Exception as err:result={'id':case['id'],'status':'FAIL','errors':[f'Unhandled evaluator exception: {type(err).__name__}: {err}'],'message':case['message']}

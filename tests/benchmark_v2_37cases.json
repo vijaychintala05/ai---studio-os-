@@ -929,6 +929,174 @@
         "flags": []
       },
       "category": "chat_action"
+    },
+    {
+      "id": 45,
+      "message": "Why is Sharma Residence late?",
+      "category": "pilot_explain_delay",
+      "agent_script": [
+        {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "t1",
+              "name": "explain_delay",
+              "input": {
+                "project": "Sharma Residence"
+              }
+            }
+          ]
+        },
+        {
+          "content": [
+            {
+              "type": "text",
+              "text": "Sharma Residence is delayed: Fictional plaster rough-in is 12 days overdue."
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "items": [],
+        "ask": [],
+        "flags": [],
+        "reply_contains": [
+          "plaster rough-in"
+        ]
+      }
+    },
+    {
+      "id": 46,
+      "message": "How long do we keep concrete wet after a pour?",
+      "category": "pilot_cite_sop",
+      "agent_script": [
+        {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "t1",
+              "name": "find_sop",
+              "input": {
+                "query": "concrete curing"
+              }
+            }
+          ]
+        },
+        {
+          "content": [
+            {
+              "type": "text",
+              "text": "Per SOP-CUR-01 Concrete curing (version 3), keep fresh concrete wet for seven days."
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "items": [],
+        "ask": [],
+        "flags": [],
+        "reply_contains": [
+          "SOP-CUR-01",
+          "version 3"
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "message": "What does Fictional Kapoor Client owe?",
+      "category": "pilot_client_balance",
+      "agent_script": [
+        {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "t1",
+              "name": "client_balance",
+              "input": {
+                "client": "Fictional Kapoor Client"
+              }
+            }
+          ]
+        },
+        {
+          "content": [
+            {
+              "type": "text",
+              "text": "Fictional Kapoor Client owes Fictional Benchmark Company nothing right now."
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "items": [],
+        "ask": [],
+        "flags": [],
+        "reply_contains": [
+          "owes Fictional Benchmark Company"
+        ]
+      }
+    },
+    {
+      "id": 48,
+      "message": "add an expense of 2,500 for cement at Sharma Residence",
+      "category": "pilot_expense_draft",
+      "agent_script": [
+        {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "o1",
+              "name": "open_form",
+              "input": {
+                "forms": [
+                  "costs_and_payments"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "p1",
+              "name": "propose_costs_and_payments",
+              "input": {
+                "amount_paise": 250000,
+                "project_id": "{{project:Sharma Residence}}",
+                "date": "2026-11-13",
+                "note": "cement",
+                "paid_through_id": "{{account:bank}}",
+                "expense_account_id": "{{account:expense}}",
+                "suggested_vendor_name": "Fictional Cement Dealer"
+              }
+            }
+          ]
+        },
+        {
+          "content": [
+            {
+              "type": "text",
+              "text": "Your expense for cement is ready for you to check and approve."
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "items": [
+          {
+            "type": "finance_expense",
+            "amount": 2500,
+            "project": "Sharma Residence"
+          }
+        ],
+        "ask": [],
+        "flags": [],
+        "reply_contains": [
+          "Draft number",
+          "Nothing is saved until a person approves it"
+        ]
+      }
     }
   ],
   "contract_versions": [

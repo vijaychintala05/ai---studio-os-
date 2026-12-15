@@ -2181,10 +2181,11 @@ def agent_drafts_action_keys():
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
-    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one.
+    Returns (text, blocks, item, extra). ``item`` is the pending proposal shown with the Approve card, if the agent made one;
+    ``extra`` holds ``questions`` (the question card) and ``drafts`` (the draft id and version of each proposal).
     With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
     extraction path: the same person, the same session, and only while their project access is unchanged."""
-    from . import agent_chat
+    from . import agent_chat, agent_pilot
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
     key, model, _ = resolve_credentials(provider)
@@ -2213,25 +2214,46 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     except AgentError:
         return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
-        return (f'{friendly_ai_error(error)} No record changed.', [], None)
+        return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
     if sink.get('sources'):
         db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
+    extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
     proposals = sink.get('proposals') or []
     if not proposals:
-        return text, blocks, None
+        return agent_pilot.without_false_claim(text, False), blocks, None, extra
     try:
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
-            item = None
-            for proposal in proposals:
-                item = _agent_draft_item(db, user, session, original_id, proposal, provider)
-        return text, blocks, item
+            items = [_agent_draft_item(db, user, session, original_id, proposal, provider) for proposal in proposals]
+            drafts = _register_agent_drafts(db, user, items)
+        extra['drafts'] = drafts
+        return text + agent_pilot.draft_line(drafts), blocks, items[-1], extra
     except HTTPException as error:
-        return (f'{error.detail} No record changed.', blocks, None)
+        return (f'{error.detail} No record changed.', blocks, None, extra)
     except ValueError as error:
-        return (f'{error} No record changed.', blocks, None)
+        return (f'{error} No record changed.', blocks, None, extra)
 
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None, blocks=None):
+def _register_agent_drafts(db, user, items):
+    """Give every drafted ticket item a draft id and version 1 (AI Chat V2, PR5), so the reply can name a real draft.
+
+    The draft belongs to the V2 turn that is running, when there is one (a retried turn then finds the same draft
+    instead of making a second). A draft that cannot be registered fails the whole step, so the reply never claims a
+    draft number that does not exist."""
+    from . import ai_usage, ai_drafts_store
+    from .ai_turn_models import AiTurn
+    context = ai_usage.current_context()
+    turn_id = context.turn_id if context is not None and db.get(AiTurn, context.turn_id or '') is not None else None
+    drafts = []
+    for index, item in enumerate(items):
+        try:
+            draft = ai_drafts_store.register_draft(db, user, item, turn_id=turn_id, op_index=index)
+        except ai_drafts_store.DraftError as error:
+            raise ValueError(error.message) from None
+        drafts.append({'draft_id': draft.id, 'version': draft.version, 'kind': draft.kind})
+    return drafts
+
+
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None, blocks=None, drafts=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -2248,6 +2270,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if record_cards:obj['record_cards']=record_cards
     if record_summary:obj['record_summary']=record_summary
     if blocks:obj['blocks']=blocks
+    if drafts:obj['drafts']=drafts
     if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
@@ -2634,8 +2657,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
         if agent_reply is not None:
-            agent_text, agent_blocks, agent_item = agent_reply
-            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
+            agent_text, agent_blocks, agent_item, agent_extra = agent_reply
+            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
@@ -2993,8 +3016,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if agent_chat.enabled(provider, msg) and not v.attachment_ids:
                 agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
                 if agent_reply is not None:
-                    agent_text, agent_blocks, agent_item = agent_reply
-                    return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
+                    agent_text, agent_blocks, agent_item, agent_extra = agent_reply
+                    return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
             ontology = build_ai_context(db, user, allowed)
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
             stream_options = {}
