@@ -443,7 +443,8 @@ def _compile_view_create_payload(payload, source_id):
         item['filter'] = {'and': filters}
     spec = {
         'spec_version': 1,
-        'id': f'chat.{slug}.{str(source_id)[-6:]}',
+        # the last 24 characters hold a whole message id; 5+28+1+24 fits the 60-character spec id limit
+        'id': f'chat.{slug}.{str(source_id)[-24:]}',
         'name': name[:80],
         'primitive': look,
         'source': {'items': [item]},

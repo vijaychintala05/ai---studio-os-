@@ -2185,7 +2185,10 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
     sink = {}
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
-                                         sink=sink, source_id=uuid.uuid4().hex, message_id=original_id,
+                                         # One stable id per user message (the 'm' keeps it apart from the older path's bare numbers).
+                                         # Every message gets a new id, so this does not make a retried send safe; it only keeps the
+                                         # two tries inside one turn (here and at the fallback call) on the same draft keys.
+                                         sink=sink, source_id=f'm{original_id}', message_id=original_id,
                                          history=history)
     except AgentError:
         return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
