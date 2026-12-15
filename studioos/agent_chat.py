@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from . import agent_drafts, agent_loop, agent_reports, agent_tools, data_workspace
 from .agent_providers import ADAPTERS
@@ -40,6 +41,9 @@ Rules:
 SYSTEM_DRAFTS = SYSTEM.replace(
     "- Never suggest you changed, saved or approved anything. You only answer questions here.",
     """- To change something, first open the right form with open_form, in the same turn as the lookups you need. Its propose_ tool is then yours to call with the details. A request with several steps may be proposed together (at most five); they are approved on one card.
+- When you have every detail the form needs, call its propose_ tool at once. Do not ask the person to confirm first:
+  the card the proposal makes is the confirmation, and nothing is saved until they approve it there. Ask only for a
+  detail that is missing, one short question at a time.
 - Proposals are never saved by themselves. Say it is ready for the person to check and approve on the card below.
 - New or changed clients, suppliers (vendors) and projects have forms too: open_form lists them. When the person asks
   for a form ("open the vendor form", "new supplier"), open it and ask for the details it still needs, one short
@@ -165,6 +169,35 @@ def _client_names(db, user) -> list[str]:
     return [p.name for p in rows if ids is None or p.id in ids]
 
 
+# Wording that tells the person a draft exists and waits for them. Said with no proposal behind it, it is false.
+_CLAIMS_A_DRAFT = re.compile(
+    r"(?:here(?:'|’)?s (?:the|your|a) draft|(?:i(?:'|’)?ve|i have) (?:drafted|prepared|opened the \w+ form and drafted)|"
+    r"(?:is|are|it(?:'|’)?s) ready (?:for you )?to (?:review|approve|check|confirm)|ready for you to (?:review|approve|check|confirm)|"
+    r"(?:review|check) and (?:approve|confirm)|(?:approve|confirm) (?:it|this|them) (?:on|in|below|using) the (?:card|form)|"
+    r"\b(?:has|have) been drafted\b|^\W*drafted\b|\bcard below\b|\bon the card\b)", re.I | re.M)
+DRAFTED_TEXT = 'I have drafted that for you. Please check the card below and approve it. Nothing is saved until you do.'
+NO_DRAFT_MADE = ("I have not drafted anything yet, so there is nothing to approve. Tell me the details again, or say "
+                 "\"new supplier\" (or the name of the form), and I will draft it for you to check. No record changed.")
+
+
+def claims_a_draft_without_one(text: str, sink: dict) -> bool:
+    """True when the reply says a draft is ready but the turn made no proposal (the model skipped the propose tool)."""
+    return bool(_CLAIMS_A_DRAFT.search(text or '')) and not (sink or {}).get('proposals')
+
+
+def role_note(user, has_forms: bool) -> str:
+    """Tell the model what this person's role can change in chat, so it refuses at once instead of collecting details
+    for something the screens would also refuse (a viewer asked for a supplier, a site engineer for a payment)."""
+    role = str(getattr(user, 'role', '') or 'unknown').replace('_', ' ')
+    if not has_forms:
+        return (f"\n- This person's role is {role}. Nothing can be changed from chat for this role. If they ask to add, "
+                "change, delete, pay or approve anything, say in one sentence that their role cannot do that and that a "
+                "manager or the owner can. Do not ask them for details and do not offer to do it.")
+    return (f"\n- This person's role is {role}. Offer only what open_form lists for them. For anything that is not in that "
+            "list, say in one sentence that their role cannot do it in chat and who can (a manager or the owner), instead "
+            "of asking for details or promising to do it. Never say you can do something you have no form for.")
+
+
 def answer(db, user, message: str, provider: str, *, model: str, key: str, post, max_tokens: int = 1200,
            sink: dict | None = None, source_id: str = '', message_id: int = 0, history: dict | None = None):
     """Return ``(reply_text, blocks)``. ``post(url, headers, body)`` sends one metered request (see providers).
@@ -196,7 +229,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
-            system = SYSTEM_DRAFTS
+            system = SYSTEM_DRAFTS + role_note(user, bool(forms or action))
             max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
 
         def execute(name, args):
@@ -222,7 +255,11 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
-            execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds)
+            execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,
+            extra_round_after=agent_drafts.OPEN_FORM if drafts_enabled() else None,
+            closing_prefix=agent_drafts.PREFIX if drafts_enabled() else None, closing_text=DRAFTED_TEXT)
+        if drafts_enabled() and claims_a_draft_without_one(text, sink):
+            text = NO_DRAFT_MADE        # never tell the person something is waiting for them when it is not
         return masker.unmask(text), sink.get('blocks', [])
     finally:
         ws.close()

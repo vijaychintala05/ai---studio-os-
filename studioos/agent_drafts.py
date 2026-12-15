@@ -158,6 +158,8 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         kind, payload, _, _ = structured.prepare(key, details, source_id, agent=True)
     except ValueError as error:
         return {'error': str(error)}
+    if kind in ('people_leave_request', 'people_attendance_fix') and 'user_id' not in payload:
+        payload['user_id'] = user.id       # "I need leave" means the asker, as on the screen (people_routes: v.user_id or user.id)
     if sink is not None:
         proposals = sink.setdefault('proposals', [])
         if any(p['kind'] == kind and p['payload'] == payload for p in proposals):

@@ -177,7 +177,7 @@ class HttpTransport:
         else:
             raise GatewayRefused('error', 'Unknown provider')
         req = request.Request(url, data=json.dumps(body).encode(), method='POST',
-                              headers={'Content-Type': 'application/json', **headers})
+                              headers={'Content-Type': 'application/json', 'User-Agent': 'StudioOS', **headers})
         import time
         last_err = None
         for attempt in range(3):

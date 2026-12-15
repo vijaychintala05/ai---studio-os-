@@ -86,6 +86,12 @@ OPERATIONS = {
         'create_project': (__name__, 'ProjectCreateChatIn', 'create_project'),
         'update_project': (__name__, 'ProjectUpdateChatIn', 'update_project'),
     },
+    # People tab: the same three drafts the screen makes (people_routes ask_leave / cancel_leave / fix_attendance).
+    'people_leave_draft': {
+        'request_leave': (__name__, 'LeaveRequestChatIn', 'people_leave_request'),
+        'cancel_leave': (__name__, 'LeaveCancelChatIn', 'leave_cancel'),
+        'fix_attendance': (__name__, 'AttendanceFixChatIn', 'people_attendance_fix'),
+    },
     'viewspecs_and_dashboards': {
         'create_view': (__name__, 'ViewCreateChatIn', 'view_create'),
         'change_view': (None, None, 'view_change'),
@@ -239,6 +245,10 @@ def prepare(key, fields, source_id, *, agent=False):
                                      'and starts with 6, 7, 8 or 9. What is the number?') from None
         if kind.startswith('update_') and set(payload) == {'id'}:
             raise ValueError('What should change? Nothing was saved.')
+    if kind == 'leave_cancel':
+        payload = {'leave_id': payload['leave_id'], 'source': 'leave_requests'}      # what the screen sends
+    if kind in ('people_leave_request', 'people_attendance_fix'):
+        payload = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.items() if v not in (None, '')}
     if kind in IDEMPOTENT:
         payload['idempotency_key'] = f'chat-draft:{source_id}'
     if kind == 'finance_expense':
@@ -258,6 +268,27 @@ class TaskCommentChatIn(BaseModel):
     task_id: int = Field(gt=0)
     project_id: int = Field(gt=0)
     note: str = Field(min_length=1, max_length=1000)
+
+
+class LeaveRequestChatIn(BaseModel):
+    """Ask for leave. Leave out user_id to ask for yourself; a manager may ask for someone else."""
+    leave_type: str = Field(min_length=2, max_length=40)
+    from_date: str = Field(min_length=10, max_length=10)
+    to_date: str = Field(min_length=10, max_length=10)
+    reason: str | None = Field(default=None, max_length=300)
+    half_day: str | None = Field(default=None, max_length=20)
+    user_id: int | None = Field(default=None, gt=0)
+
+
+class LeaveCancelChatIn(BaseModel):
+    leave_id: int = Field(gt=0)
+
+
+class AttendanceFixChatIn(BaseModel):
+    date: str = Field(min_length=10, max_length=10)
+    status: str = Field(min_length=3, max_length=30)
+    note: str | None = Field(default=None, max_length=300)
+    user_id: int | None = Field(default=None, gt=0)
 
 
 class TaskCreateChatIn(BaseModel):

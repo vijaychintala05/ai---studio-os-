@@ -32,7 +32,7 @@ _BY_SCREEN = {
     'projects': ('work_hub', 'books_project_accounting', 'projects_and_tasks_read', 'project_budget_and_rates',
                  'purchase_and_boq_read', 'project_and_work_manage', 'project_members_admin', 'portal_staff_actions'),
     'tasks': ('time_workload_read',),
-    'mytime': ('time_and_status_propose', 'timer_and_work_propose'),
+    'mytime': ('time_and_status_propose', 'timer_and_work_propose', 'people_leave_draft'),
     'myclaims': ('my_petty_cash_and_claims',),
     'site': ('site_expense_draft',),
     'tickets': ('tickets_and_approvals_read', 'approvals_manager_review', 'viewspecs_and_dashboards', 'records_and_views_read'),

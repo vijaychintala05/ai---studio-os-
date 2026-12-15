@@ -14,6 +14,11 @@ MAX_CALLS_PER_ROUND = 4
 MAX_ROUNDS = 4
 # With drafts on, opening a form takes one round of its own (agent_drafts.open_form_tool), so one more is allowed.
 MAX_ROUNDS_WITH_FORMS = 5
+# Sent with the last request of a turn, when tools are switched off. Some models (gpt-oss on Groq) call a tool anyway and the
+# provider then answers HTTP 400 "Tool choice is none, but model called a tool"; saying so in words stops that.
+LAST_ROUND_NOTE = ("\n\nThis is your last request for this message: tools are now switched off. Do not call any tool. "
+                   "Answer in words from what the tools already returned. If something is still missing, say exactly what "
+                   "and ask the person for it.")
 LIMIT_REPLY = ('I reached the limit of lookups for one question. Try asking about one project, one person or one '
                'month at a time.')
 
@@ -22,27 +27,65 @@ class AgentError(RuntimeError):
     pass
 
 
-def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS):
+def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS,
+        extra_round_after=None, closing_prefix=None, closing_text=''):
     """Return the model's final text. ``execute(name, args) -> str`` must never raise. ``post(url, headers, body)``
     sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it).
 
-    ``tools`` is read again for every request, so ``execute`` may add to it during the turn (a form the agent opens)."""
+    ``tools`` is read again for every request, so ``execute`` may add to it during the turn (a form the agent opens).
+
+    ``extra_round_after`` names a tool (``open_form``). If the model has just called it when the last round arrives, one
+    more round is granted so the model can use what it opened: otherwise it asks for the form on the last-but-one round,
+    is then forbidden to call the proposal tool and either errors (Groq: HTTP 400 "Tool choice is none") or says a
+    draft is ready when none exists.
+
+    ``closing_prefix`` / ``closing_text``: on the last request only tools whose name starts with the prefix (the
+    ``propose_`` tools) stay callable, for models whose adapter sets ``closing_proposals`` (OpenAI and Groq). Without
+    this, gpt-oss still asks for the proposal on the last request, which is switched off, and Groq refuses the whole
+    request (HTTP 400). If it does propose, the proposal is run and ``closing_text`` is the reply, with no further
+    request."""
     url = adapter.url.format(model=model)
     headers = adapter.headers(key)
     messages = adapter.start(question)
-    for round_number in range(max_rounds):
+    round_number = 0
+    opened_last_round = False
+    while round_number < max_rounds:
         last_round = round_number == max_rounds - 1
-        body = adapter.request(model, system, messages, tools, max_tokens, allow_calls=not last_round)
+        if last_round and opened_last_round and extra_round_after:
+            max_rounds += 1             # once: the next round is the last, and it ends the turn
+            last_round = False
+            opened_last_round = False
+            extra_round_after = None    # a form opened at any earlier round counts: the model may not have proposed yet
+        closing = ([t for t in tools if t['name'].startswith(closing_prefix)]
+                   if last_round and closing_prefix and getattr(adapter, 'closing_proposals', False) else [])
+        if closing:
+            body = adapter.request(model, system + LAST_ROUND_NOTE.replace('Do not call any tool.', 'Only a propose_ tool may be called.'),
+                                   messages, closing, max_tokens, allow_calls=True)
+        else:
+            body = adapter.request(model, system + (LAST_ROUND_NOTE if last_round else ''), messages, tools, max_tokens,
+                                   allow_calls=not last_round)
         try:
             turn = adapter.parse(post(url, headers, body))
         except ReplyError as error:
             raise AgentError(str(error)) from None
+        except RuntimeError as error:
+            if last_round and 'HTTP 400' in str(error):
+                return LIMIT_REPLY      # the model insisted on another lookup after tools were switched off; say so plainly
+            raise
         if not turn.calls:
             if not turn.text.strip():
                 raise AgentError('The AI did not return an answer.')
             return turn.text.strip()
+        if last_round and closing:
+            ran = [call for call in turn.calls[:MAX_CALLS_PER_ROUND] if call.name.startswith(closing_prefix)]
+            for call in ran:
+                _safe(execute, call.name, call.args)
+            if ran:
+                return closing_text
         if last_round:
             break
+        opened_last_round = opened_last_round or (bool(extra_round_after) and any(call.name == extra_round_after for call in turn.calls))
+        round_number += 1
         results = []
         for number, call in enumerate(turn.calls):
             if number < MAX_CALLS_PER_ROUND:

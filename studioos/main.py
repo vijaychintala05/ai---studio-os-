@@ -2137,6 +2137,9 @@ def review_agent(v:AgentReviewIn,user:User=Depends(permit('admin','manager')),db
 _OLD_FLOW_WORDS = frozenset({'cancel', 'discard', 'stop', 'confirm', 'yes', 'approve', 'save'})   # the older draft flow owns these
 
 
+PEOPLE_DRAFT_KINDS = frozenset({'people_leave_request', 'people_attendance_fix', 'leave_cancel'})
+
+
 def _agent_draft_item(db, user, session, original_id, proposal, provider):
     """Make the one pending ticket for an agent proposal, with the same access checks as any other proposal."""
     kind, data = proposal['kind'], proposal['payload']
@@ -2148,8 +2151,12 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
-    if proposal.get('key') in agent_drafts_action_keys():
-        validate_item(db, item)              # the same check the older chat makes for these drafts
+    if proposal.get('key') in agent_drafts_action_keys() or kind in PEOPLE_DRAFT_KINDS:
+        try:
+            validate_item(db, item)          # the same check the older chat and the People screen make at draft time
+        except ValueError:
+            db.rollback()                    # a refused draft leaves no ticket behind, as on the screen (_manual_draft)
+            raise
     return item
 
 
