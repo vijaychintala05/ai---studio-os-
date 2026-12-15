@@ -190,28 +190,28 @@ def test_an_sop_is_cited_from_the_approved_record_with_title_and_revision(admin,
     assert 'keep fresh concrete wet for seven days' in told.lower() or 'Keep fresh concrete wet' in told
     assert 'SOP-CUR-01 Concrete curing v3 rev 2' in told
     assert 'DRAFT-ONLY' not in told and 'cure for ten days' not in told         # Approved only by default
-    assert ('sop', ids[0], 'SOP-CUR-01 Concrete curing v3 rev 2') in _sources(out['session_id'])
+    assert ('sop', ids[0], 'rev:2') in _sources(out['session_id'])
     assert _counts() == before
 
 
-def test_other_statuses_are_read_only_when_the_person_asks_and_are_marked(admin, world, model, drafts):  # noqa: F811
+def test_the_model_cannot_request_unapproved_procedure_content(admin, world, model, drafts):  # noqa: F811
     ids = _add_sops()
     replies, bodies = model
     replies.append(_call('find_sop', {'query': 'concrete curing', 'statuses': ['Draft']}))
-    replies.append(_text('The draft SOP says ten days; it is not approved yet.'))
+    replies.append(_text('Open the SOP screen to review unpublished procedures.'))
     _ask(admin, 'What does the draft curing SOP say?')
     told = _result_told(bodies[1])
-    assert 'DRAFT-ONLY' in told and 'not Approved' in told and 'Keep fresh concrete wet' not in told
+    assert 'DRAFT-ONLY' not in told and 'Open the SOP screen' in told and 'Keep fresh concrete wet' not in told
 
 
 def test_when_only_an_unapproved_sop_matches_its_content_is_not_given(admin, world, model, drafts):  # noqa: F811
     _add_sops()
     replies, bodies = model
     replies.append(_call('find_sop', {'query': 'scaffold'}))
-    replies.append(_text('There is a scaffold SOP but it is still in review. Do you want me to read it?'))
+    replies.append(_text('No current approved SOP matches.'))
     _ask(admin, 'What is our scaffold procedure?')
     told = _result_told(bodies[1])
-    assert 'In review' in told and 'REVIEW-ONLY' not in told and '"found": 0' in told
+    assert 'In review' not in told and 'REVIEW-ONLY' not in told and '"found": 0' in told
 
 
 def test_an_sop_a_role_may_not_read_is_not_found(admin, world, model, drafts):  # noqa: F811
@@ -607,3 +607,83 @@ def test_with_v2_off_a_reply_that_sounds_like_a_draft_is_left_alone(admin, one_c
     replies.append(_text('Your expense draft is ready for you to approve on the card.'))
     out = _ask(admin, 'add an expense of 2,500 for cement')
     assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
+
+
+def test_generic_query_cannot_read_unapproved_or_future_sops(admin, world):  # noqa: F811
+    from studioos import data_workspace
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        future = db.get(FlexibleRecord, ids[1])
+        future.data = {**future.data, 'sop_status': 'Approved',
+                       'effective_date': (local_today() + timedelta(days=1)).isoformat()}
+        db.commit()
+        ws = data_workspace.build(db, user, approved_sops_only=True)
+        try:
+            rows = data_workspace.query(ws, 'SELECT id, purpose FROM record_sop')['rows']
+            assert [row[0] for row in rows] == [ids[0]]
+            assert ws.sop_revisions == {ids[0]: 2}
+        finally:
+            ws.close()
+
+
+def test_sop_sources_recheck_current_record_and_revision(admin, world):  # noqa: F811
+    from studioos import chat_sources
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        session = ChatSession(id='sop-source-test', user_id=user.id)
+        db.add(session)
+        db.flush()
+        reply = ChatMessage(session_id=session.id, user_id=user.id, speaker='assistant', content='Fictional approved procedure')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('sop', ids[0], 'rev:2')})
+        db.commit()
+        assert chat_sources.hidden_message_ids(db, user, session.id) == set()
+        record = db.get(FlexibleRecord, ids[0])
+        record.data = {**record.data, 'sop_status': 'Retired'}
+        db.commit()
+        assert chat_sources.hidden_message_ids(db, user, session.id) == {reply.id}
+        assert chat_sources.visible_sources(db, user, reply.id) == []
+        assert db.get(ChatMessage, reply.id).content == 'Fictional approved procedure'
+
+
+def test_sop_generic_query_records_sources_for_aggregates(admin, world):  # noqa: F811
+    from studioos import chat_sources, data_workspace
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        ws = data_workspace.build(db, user, approved_sops_only=True)
+        try:
+            args = {'sql': 'SELECT count(*) FROM record_sop'}
+            sink = {}
+            chat_sources.note_tool(sink, ws, 'query', args, data_workspace.query(ws, args['sql']))
+            assert ('sop', ids[0], 'rev:2') in sink['sources']
+            assert all(source[1] != ids[1] for source in sink['sources'])
+        finally:
+            ws.close()
+
+
+def test_sop_source_revocation_is_enforced_on_turn_replay(admin, world):  # noqa: F811
+    from studioos import ai_turns, chat_sources
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        turn, _ = ai_turns.create_turn(db, user, {'message': 'Explain concrete curing'}, 'sop-replay-test')
+        reply = ChatMessage(session_id=turn.session_id, user_id=user.id, speaker='assistant',
+                            content='Fictional procedure text')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('sop', ids[0], 'rev:2')})
+        turn.reply_message_id = reply.id
+        ai_turns.emit(db, turn.id, 'text_final', {'reply': {'message_id': reply.id, 'text': reply.content}},
+                      ai_turns.current_scope(db, user))
+        db.commit()
+        assert 'Fictional procedure text' in str(ai_turns.events_after(db, user, turn))
+        record = db.get(FlexibleRecord, ids[0])
+        record.data = {**record.data, 'sop_status': 'Retired'}
+        db.commit()
+        events = ai_turns.events_after(db, user, turn)
+        assert 'Fictional procedure text' not in str(events)
+        assert any(event['kind'] == 'access_changed' for event in events)

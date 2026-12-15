@@ -54,7 +54,7 @@ SYSTEM_DRAFTS = SYSTEM.replace(
 
 # AI Chat V2 only: the extra rules for the pilot tools. With V2 off the prompt is exactly the old text above.
 _V2_RULES = (
-'- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Only Approved SOPs unless the person asks for others.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
+'- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Use current approved SOPs only. For draft procedures direct the person to the SOP screen.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
 )
 _V2_DRAFT_RULES = (
 '- An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.\n- Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one.\n'
@@ -199,7 +199,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
     ``sink`` receives the person-facing side of the turn: ``blocks`` and, when drafts are on, ``proposals``."""
     adapter = ADAPTERS[provider]
-    ws = data_workspace.build(db, user)
+    from . import ai_turns
+    v2 = ai_turns.enabled()
+    ws = data_workspace.build(db, user, approved_sops_only=True) if v2 else data_workspace.build(db, user)
     sink = sink if sink is not None else {}
     try:
         masker = Masker(_client_names(db, user))
@@ -209,8 +211,6 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
-        from . import ai_turns
-        v2 = ai_turns.enabled()         # the pilot tools and the reserved round exist only with AI Chat V2
         if v2:
             tools.extend(agent_pilot.tools_for(user, ws))
         system = system_prompt(drafts=drafts_enabled(), v2=v2)

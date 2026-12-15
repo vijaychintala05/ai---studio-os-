@@ -5,7 +5,7 @@ In plain words, what the assistant can now do, and what each piece here guarante
 1. Explain a delay (``explain_delay``): reads a project's real tasks and task links with the SAME rules the daily
    summary uses (``rhythm_core``). Read only. The project is recorded as a source of the answer.
 2. Cite an SOP (``find_sop``): reads the SOP records the person may see (the AI's private copy, so role and project
-   access already apply). Only Approved SOPs unless the person asked for other statuses. The answer names the SOP's
+   access already apply). Only effective Approved SOPs. Editorial review stays on the SOP screen. The answer names the SOP's
    code, title, version and revision, and that is recorded as the source.
 3. Show a client balance (``client_balance``): the figure comes from ``sales_receipts.customer_statement``, the same
    function the Books client statement screen uses. Which company it is for comes from
@@ -31,7 +31,6 @@ FIND_SOP = 'find_sop'
 CLIENT_BALANCE = 'client_balance'
 READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE)
 MAX_LISTED = 10
-SOP_STATUSES = ('Draft', 'In review', 'Approved', 'Retired')
 SOP_TEXT_FIELDS = ('purpose', 'scope', 'responsibilities', 'definitions', 'records_kept', 'references_text')
 MAX_SOP_TEXT = 700
 MAX_SOPS = 3
@@ -45,12 +44,10 @@ TOOL_DEFS = {
             'project': {'type': 'string', 'description': 'The project name or number.'}}}},
     FIND_SOP: {
         'name': FIND_SOP,
-        'description': ('Look up a standard operating procedure (SOP). Only Approved SOPs are returned unless the person '
-                        'asked for others (then pass statuses). Quote the SOP code, title and version as the source.'),
+        'description': ('Look up an effective approved SOP. For editorial review use the SOP screen. '
+                        'Quote the SOP code, title and version as the source.'),
         'parameters': {'type': 'object', 'required': ['query'], 'properties': {
-            'query': {'type': 'string', 'description': 'Words from the SOP title, purpose or scope.'},
-            'statuses': {'type': 'array', 'items': {'type': 'string', 'enum': list(SOP_STATUSES)},
-                         'description': 'Only when the person asked for non-approved ones. Default: Approved only.'}}}},
+            'query': {'type': 'string', 'description': 'Words from the SOP title, purpose or scope.'}}}},
     CLIENT_BALANCE: {
         'name': CLIENT_BALANCE,
         'description': ('What a client owes one company, from the Books client statement. The company is needed: if it '
@@ -170,13 +167,12 @@ def explain_delay(db, user, args: dict, sink: dict) -> dict:
 # ---- 2. cite an SOP -----------------------------------------------------------------------------------------------
 
 def find_sop(db, ws, args: dict, sink: dict) -> dict:
-    from .db import UniversalRecordRevision
-    from sqlalchemy import func
-
     if 'record_sop' not in ws.tables:
         return {'error': 'SOPs are not available to you.'}
     asked = args.get('statuses')
-    statuses = [s for s in (asked if isinstance(asked, list) else []) if s in SOP_STATUSES] or ['Approved']
+    statuses = ['Approved']
+    if asked and asked != statuses:
+        return {'found': 0, 'note': 'Open the SOP screen to review unpublished or retired procedures.'}
     columns = list(ws.tables['record_sop'])
     rows = [dict(zip(columns, r)) for r in ws.conn.execute('SELECT * FROM "record_sop"').fetchall()]
     words = [w for w in re.findall(r'[a-z0-9]+', str(args.get('query') or '').casefold()) if len(w) > 2]
@@ -187,30 +183,24 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
 
     matching = [(hits(r), r) for r in rows] if words else [(1, r) for r in rows]
     matching = [(h, r) for h, r in matching if h > 0]
-    found = [r for _, r in sorted(matching, key=lambda x: (-x[0], x[1]['id'])) if r.get('sop_status') in statuses]
-    others = sorted({str(r.get('sop_status')) for _, r in matching if r.get('sop_status') not in statuses})
+    found = [r for _, r in sorted(matching, key=lambda x: (-x[0], x[1]['id'])) if chat_sources.approved_sop(r)]
     if not found:
-        out = {'found': 0, 'looked_for_statuses': statuses}
-        if others:      # say that they exist (never what they say), so the person can ask for them on purpose
-            out['note'] = ('No SOP with that status matches, but a match exists with status ' + ', '.join(others) +
-                           '. Tell the person, and read it only if they ask for that status.')
-        else:
-            out['note'] = 'No SOP matches. Say so; do not answer from memory.'
-        return out
+        return {'found': 0, 'looked_for_statuses': statuses,
+                'note': 'No current approved SOP matches. Say so; do not answer from memory.'}
     results = []
     for row in found[:MAX_SOPS]:
-        revision = db.scalar(select(func.max(UniversalRecordRevision.version)).where(
-            UniversalRecordRevision.record_id == row['id'])) or 1
+        revision = getattr(ws, 'sop_revisions', {}).get(row['id'])
+        if revision is None:
+            # A V2 procedure answer needs a revision captured with its approved snapshot.
+            continue
         label = f"{row.get('sop_code') or 'SOP'} {row.get('title') or ''} v{row.get('sop_version') or '?'} rev {revision}"
-        chat_sources.note(sink, 'sop', int(row['id']), label.strip())
+        chat_sources.note(sink, 'sop', int(row['id']), f'rev:{revision}')
         entry = {'source': label.strip(), 'sop_code': row.get('sop_code'), 'title': row.get('title'),
                  'version': row.get('sop_version'), 'revision': int(revision), 'status': row.get('sop_status'),
                  'next_review_date': row.get('next_review_date')}
         for field in SOP_TEXT_FIELDS:
             if row.get(field):
                 entry[field] = str(row[field])[:MAX_SOP_TEXT]
-        if row.get('sop_status') != 'Approved':
-            entry['warning'] = f"This SOP is {row.get('sop_status')}, not Approved. Say so."
         results.append(entry)
     return {'found': len(found), 'shown': len(results), 'sops': results,
             'instruction': 'Answer only from these records and name the source (code, title, version) in the answer.'}
