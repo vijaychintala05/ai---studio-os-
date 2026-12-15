@@ -47,6 +47,14 @@ def test_at_most_five_places_in_the_left_menu(role):
     assert 1 <= len(ids) <= 7, ids   # People (phase 1) is the seventh place for the owner and managers
 
 
+def test_every_menu_section_has_a_button_in_the_page():
+    # nav.js only shows or hides buttons that already exist, so a section without one never appears.
+    sections = re.findall(r"^  \{id: '([a-z]+)', label:", NAV, re.M)
+    buttons = re.findall(r'<button[^>]*data-section="([a-z]+)"', HTML)
+    assert 'people' in sections
+    assert buttons == sections
+
+
 @needs_node
 def test_places_by_role():
     def ids(role):
@@ -142,7 +150,7 @@ def test_the_page_has_no_show_more_and_no_shouting_labels():
     for old in ('navMoreBtn', 'nav-more', 'Show more', 'WORKSPACE', 'FIRM OPERATING SYSTEM', 'nav-section'):
         assert old not in HTML, old
     assert 'navMoreBtn' not in APP and 'nav-more' not in INTERACTION
-    assert HTML.count('data-section=') == 6 and 'aria-label="Main menu"' in HTML
+    assert HTML.count('data-section=') == 7 and 'aria-label="Main menu"' in HTML
 
 
 def test_the_menu_keeps_the_ids_other_screens_use():
