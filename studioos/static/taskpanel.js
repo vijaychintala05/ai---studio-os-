@@ -1418,15 +1418,16 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
 
   const bar = tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInScope: scoped.length, shownCount: list.length, filter: f});
   if (!list.length) {
+    const readOnly = state.user?.role === 'viewer';
     const emptyMsg = tpHasActiveFilters(f)
       ? empty('☑', 'No tasks match your filters', 'Try clearing one or more filters above.')
       : (context === 'global' && scope === 'personal'
-        ? empty('☑', 'No personal tasks yet', 'Create a personal non-project task with "+ New task".')
+        ? empty('☑', 'No personal tasks yet', readOnly ? 'Personal tasks are unavailable with read-only access.' : 'Create a personal non-project task with "+ New task".')
         : (context === 'project'
           ? empty('☑', 'No tasks yet', 'Tasks added to this project appear here.')
           : (state.ovFilterActive && state.ovTotalTasks > 0
             ? empty('☑', 'No tasks match your current filters', 'Clear or adjust your filters to see all tasks.')
-            : empty('☑', 'No tasks yet', 'Create a project task or personal task manually, or by talking to AI.'))));
+            : empty('☑', 'No tasks yet', readOnly ? 'Tasks from projects you can view will appear here.' : 'Create a project task or personal task manually, or by talking to AI.'))));
     return bar + emptyMsg;
   }
 

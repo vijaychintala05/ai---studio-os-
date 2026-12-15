@@ -1,17 +1,17 @@
 'use strict';
-/* StudioOS phone shell (App Flows map): five tabs at the bottom of the screen on a phone: Home, Inbox, Capture, Projects and Me.
+/* StudioOS phone shell (App Flows map): role-specific tabs at the bottom of the screen on a phone: Home, Inbox, Capture, Projects and Me.
    Accounts has Books in place of Projects. Each tab opens a screen that already exists; Home depends on the role. Tapping the tab you
    are on goes back to that tab's top screen. The desktop sidebar is unchanged and the bar is hidden above phone width (shell.css).
    Loaded after app.js and the screen modules. No inline styles (strict CSP). */
 
 const SHELL_HOME = {site_engineer: 'home', architect: 'home', manager: 'home', admin: 'home', accounts: 'home', viewer: 'home'};   // the Home screen builds each role's own widgets
 
-function shellTabs(role) {
+function shellTabs(role, menu) {
   const home = SHELL_HOME[role] || 'overview';
   const tabs = [
     {key: 'home', label: 'Home', icon: 'home', top: home, views: ['home', 'today', 'overview', 'insights']},
     {key: 'inbox', label: 'Inbox', icon: 'inbox', top: 'tickets', views: ['tickets', 'approvals', 'inbox', 'newtypes']},
-    {key: 'capture', label: 'Capture', icon: 'capture', top: 'assistant', views: ['assistant']},
+    {key: 'capture', label: role === 'viewer' ? 'Ask' : 'Capture', icon: 'capture', top: 'assistant', views: ['assistant']},
   ];
   if (role === 'accounts') {
     tabs.push({key: 'books', label: 'Books', icon: 'books', top: 'books', views: ['books', 'sales', 'receipts', 'reports', 'taxtools', 'party', 'ledger', 'chart', 'budget', 'activity']});
@@ -19,7 +19,7 @@ function shellTabs(role) {
     tabs.push({key: 'projects', label: 'Projects', icon: 'projects', top: 'projects', views: ['projects', 'project', 'planbudget', 'tasks', 'work', 'site', 'documents', 'recycle', 'savedviews']});
   }
   tabs.push({key: 'me', label: 'Me', icon: 'me', top: 'me', views: ['me', 'account', 'mytime', 'settings', 'team', 'agents', 'aireader', 'restructure', 'selfcheck', 'safety', 'universal']});
-  return tabs;
+  return menu && !menu.includes('tickets') ? tabs.filter(t => t.key !== 'inbox') : tabs;
 }
 
 function shellActive(tabs, view) {
@@ -38,7 +38,7 @@ function shellRefresh() {
     bar.setAttribute('aria-label', 'Main tabs');
     document.body.appendChild(bar);
   }
-  const tabs = shellTabs(role);
+  const tabs = shellTabs(role, navMenu());
   const active = shellActive(tabs, state.view);
   bar.hidden = false;
   bar.innerHTML = tabs.map(t => {
@@ -54,7 +54,7 @@ function shellRefresh() {
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-shell-tab]');
   if (!b || !state.user) return;
-  const tabs = shellTabs(state.user.role);
+  const tabs = shellTabs(state.user.role, navMenu());
   const tab = tabs.find(t => t.key === b.dataset.shellTab);
   if (!tab) return;
   if (tab.key === 'inbox') {

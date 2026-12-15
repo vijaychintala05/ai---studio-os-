@@ -77,6 +77,35 @@ def check(browser, url, password):
     viewer.get_by_text("No projects yet", exact=True).wait_for()
     expect(viewer.get_by_text("New project", exact=True)).not_to_be_visible()
     expect(viewer.get_by_text("Create your first project to begin.")).not_to_be_visible()
+    tabs = viewer.locator("#tabBar")
+    if tabs.get_by_text("Inbox", exact=True).count():
+        failures.append("Viewer has an Inbox shortcut outside the role menu")
+    if tabs.get_by_text("Capture", exact=True).count():
+        failures.append("Viewer is offered Capture despite read-only chat")
+    viewer.locator("button:visible").filter(has_text="Tasks").first.click()
+    viewer.get_by_text("No tasks yet", exact=True).wait_for()
+    if viewer.get_by_text("Create a project task", exact=False).is_visible():
+        failures.append("Read-only task list suggests creating a task")
+    viewer.locator("button:visible").filter(has_text="Personal").first.click()
+    viewer.get_by_text("No personal tasks yet", exact=True).wait_for()
+    if viewer.get_by_text("Create a personal non-project task", exact=False).is_visible():
+        failures.append("Viewer is directed to a missing New task button")
+
+    # Render the real expense drawer with one fictional row, without posting money.
+    page.set_viewport_size({"width": 360, "height": 800})
+    page.evaluate("""() => openSenseDrawer('Expenses', '', bkExpensesHtml({
+        expenses: [{id: 1, date: '2026-12-15', vendor: 'Test Lime Traders',
+                    paid_through: '1000 Sample Bank', amount_paise: 45000,
+                    project: 'Orchard Loft', can_reverse: true}]
+    }), '', 'expenses')""")
+    row = page.locator("[data-bk-exp-row]")
+    row.wait_for()
+    if row.locator("td").first.evaluate("""cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return range.getClientRects().length > 1
+    }"""):
+        failures.append("Expense date breaks across lines on phones")
     assert not failures, failures
 
 

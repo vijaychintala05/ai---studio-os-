@@ -740,8 +740,8 @@ function bkExpensesHtml(d) {
     const tags = (billing[x.billing] || '') + (x.staff_claim ? ' <span class="tag">Staff claim</span>' : '');
     const find = [x.date, x.vendor, x.note, x.project, x.category, x.reference_number, x.company, x.paid_through]
       .filter(Boolean).join(' ').toLowerCase();
-    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td>${esc(bkDay(x.date))}</td><td>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</td>` +
-      `<td>${esc(x.paid_through)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
+    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td data-label="Date">${esc(bkDay(x.date))}</td><td data-label="Paid to"><div>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</div></td>` +
+      `<td data-label="Paid through">${esc(x.paid_through)}</td><td data-label="Amount" class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
   }).join('');
   const total = rows.reduce((sum, x) => sum + Number(x.amount_paise || 0), 0);
   // The list holds the latest 200; say so rather than let an older expense look missing.
@@ -750,7 +750,7 @@ function bkExpensesHtml(d) {
   return `${editing ? bkExpenseEditHtml(editing) : ''}<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
     `<input type="search" id="bkExpSearch" class="form-input" data-bk-exp-search autocomplete="off">` +
     `<p class="muted" data-bk-exp-summary aria-live="polite">${rows.length} expense${rows.length === 1 ? '' : 's'} · Total ${esc(bkRs(total))}</p>` +
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
+    `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
     `<p class="muted" data-bk-exp-none hidden>No expenses match.</p>${more}</div>`;
 }
 
