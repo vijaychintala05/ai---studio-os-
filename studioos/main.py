@@ -4537,10 +4537,6 @@ def schema_suggestions(user:User=Depends(permit('admin','manager')),db:Session=D
 # v0.9.3: AI connector (MCP) endpoint and connector keys. Off unless STUDIOOS_MCP_ENABLED=true.
 from .mcp_routes import router as mcp_router
 app.include_router(mcp_router)
-from .ai_turn_routes import router as ai_turn_router
-app.include_router(ai_turn_router)
-from .ai_draft_routes import router as ai_draft_router
-app.include_router(ai_draft_router)
 
 # Client portal routers go last so the registration order of every existing route stays as reviewed.
 from .client_portal_routes import router as client_portal_router
@@ -4565,3 +4561,8 @@ from .client_passkey_routes import router as client_passkey_router
 app.include_router(client_passkey_router)
 from .studio_facts import router as studio_facts_router   # one place for the shared values screens use
 app.include_router(studio_facts_router)
+# AI Chat V2 routes go last so every older route keeps its place in the order (tests/test_api_surface_snapshot.py).
+from .ai_turn_routes import router as ai_turn_router
+app.include_router(ai_turn_router)
+from .ai_draft_routes import router as ai_draft_router
+app.include_router(ai_draft_router)
