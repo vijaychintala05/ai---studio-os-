@@ -17,6 +17,10 @@
   "POST /api/payments/{payment_id}/approve": "Retired old money tracker: payments are approved through Books change requests.",
   "POST /api/payments/{payment_id}/reject": "Retired old money tracker: payments are reviewed through Books change requests.",
   "POST /api/payments/{payment_id}/reverse": "Retired old money tracker: payment reversals are recorded in Books.",
-  "POST /api/books/opening-balances/csv": "The opening-balance screen gets its file upload in plan step 11; remove this line then."
+  "POST /api/books/opening-balances/csv": "The opening-balance screen gets its file upload in plan step 11; remove this line then.",
+  "GET /api/ai/drafts/{draft_id}": "AI Chat V2 draft route: the chat draft card that calls it comes in a later step. Off unless STUDIOOS_CHAT_V2 is true.",
+  "POST /api/ai/drafts/{draft_id}/edit": "AI Chat V2 draft route: the chat draft card that calls it comes in a later step. Off unless STUDIOOS_CHAT_V2 is true.",
+  "GET /api/ai/drafts/{draft_id}/receipt": "AI Chat V2 draft route: the chat draft card that calls it comes in a later step. Off unless STUDIOOS_CHAT_V2 is true.",
+  "POST /api/ai/drafts/{draft_id}/approve": "AI Chat V2: approving from chat is an owner decision still pending; the route is off unless STUDIOOS_CHAT_APPROVE is true."
  }
 }

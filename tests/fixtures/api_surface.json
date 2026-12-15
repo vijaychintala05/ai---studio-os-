@@ -590,7 +590,16 @@
   "POST /portal-api/passkey/enrol/info",
   "POST /portal-api/passkey/enrol/options",
   "POST /portal-api/passkey/enrol/verify",
-  "GET /api/studio-facts"
+  "GET /api/studio-facts",
+  "GET /api/ai/config",
+  "POST /api/ai/turns",
+  "GET /api/ai/turns/{turn_id}",
+  "POST /api/ai/turns/{turn_id}/cancel",
+  "GET /api/ai/turns/{turn_id}/events",
+  "GET /api/ai/drafts/{draft_id}",
+  "POST /api/ai/drafts/{draft_id}/edit",
+  "POST /api/ai/drafts/{draft_id}/approve",
+  "GET /api/ai/drafts/{draft_id}/receipt"
  ],
  "reviewed_open_routes": [
   "DELETE GET PATCH PUT /mcp",
@@ -634,7 +643,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 568,
+ "route_count": 577,
  "routes": [
   {
    "dependencies": [],
@@ -725,6 +734,65 @@
   },
   {
    "dependencies": [
+    "current_user"
+   ],
+   "handler": "chat_config",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/ai/config",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "read_draft",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/ai/drafts/{draft_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "approve_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/ai/drafts/{draft_id}/approve",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "edit_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/ai/drafts/{draft_id}/edit",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "read_receipt",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/ai/drafts/{draft_id}/receipt",
+   "status_code": null
+  },
+  {
+   "dependencies": [
     "_db",
     "current_user",
     "permit.<locals>.authorize[('admin',)]"
@@ -760,6 +828,53 @@
     "PUT"
    ],
    "path": "/api/ai/settings",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "send_turn",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/ai/turns",
+   "status_code": 202
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "read_turn",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/ai/turns/{turn_id}",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db"
+   ],
+   "handler": "cancel_turn",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/ai/turns/{turn_id}/cancel",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user"
+   ],
+   "handler": "read_events",
+   "methods": [
+    "GET"
+   ],
+   "path": "/api/ai/turns/{turn_id}/events",
    "status_code": null
   },
   {

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 
-from . import agent_drafts, agent_loop, agent_reports, agent_tools, data_workspace
+from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools, data_workspace
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
 
@@ -50,6 +50,26 @@ SYSTEM_DRAFTS = SYSTEM.replace(
   happened on site), propose it as a project note so it is kept, instead of only replying. A remark about one task
   is a task comment. Work to be done is a new task.
 - Never say something was saved, posted or approved.""")
+
+
+# AI Chat V2 only: the extra rules for the pilot tools. With V2 off the prompt is exactly the old text above.
+_V2_RULES = (
+'- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Only Approved SOPs unless the person asks for others.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
+)
+_V2_DRAFT_RULES = (
+'- An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.\n- Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one.\n'
+)
+_SHORT = "- Keep answers short, in plain English, with a small table when it helps."
+_NEVER = "- Never say something was saved, posted or approved."
+SYSTEM_V2 = SYSTEM.replace(_SHORT, _V2_RULES + _SHORT)
+SYSTEM_DRAFTS_V2 = SYSTEM_DRAFTS.replace(_SHORT, _V2_RULES + _SHORT).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
+
+
+def system_prompt(*, drafts: bool, v2: bool) -> str:
+    """The instructions for the agent. Only AI Chat V2 gets the pilot lines (explain_delay, find_sop, client_balance...)."""
+    if v2:
+        return SYSTEM_DRAFTS_V2 if drafts else SYSTEM_V2
+    return SYSTEM_DRAFTS if drafts else SYSTEM
 
 
 def _switch(key: str, env: str) -> bool:
@@ -155,6 +175,11 @@ def restore_args(masker, args, field=''):
     return restored, ''
 
 
+def _is_proposal_tool(name: str) -> bool:
+    """The tools that may still run in the round kept for the proposal (see agent_loop)."""
+    return name.startswith(agent_drafts.PREFIX) or name == agent_drafts.ACTION_TOOL
+
+
 def _client_names(db, user) -> list[str]:
     from .party_access import visible_party_ids
     from .db import Party
@@ -181,12 +206,17 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         question = with_history(masker, message, history)
         base = agent_tools.executor(ws, masker, sink)
         tools = list(agent_tools.TOOLS)
-        system = SYSTEM
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
+        from . import ai_turns
+        v2 = ai_turns.enabled()         # the pilot tools and the reserved round exist only with AI Chat V2
+        if v2:
+            tools.extend(agent_pilot.tools_for(user, ws))
+        system = system_prompt(drafts=drafts_enabled(), v2=v2)
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS
+        reserve = None
         if drafts_enabled():
             # Only a short list of forms goes in the first request; a form's full fields are added once the agent
             # opens it (agent_drafts.open_form_tool), so every request stays well under the prompt size limit.
@@ -196,10 +226,16 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
-            system = SYSTEM_DRAFTS
-            max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
+            max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS if v2 else agent_loop.MAX_ROUNDS_WITH_FORMS
+            reserve = _is_proposal_tool if v2 else None
 
         def execute(name, args):
+            if v2 and name in agent_pilot.READ_TOOLS:
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                result = agent_pilot.run(name, args, db=db, user=user, ws=ws, sink=sink)
+                return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
             if name == agent_drafts.OPEN_FORM:
                 return json.dumps(agent_drafts.open_forms(args, forms, tools))
             if name == agent_reports.TOOL:
@@ -207,6 +243,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 if problem:
                     return json.dumps({'error': problem})
                 result = agent_reports.run(db, user, args, message_id)
+                from . import chat_sources
+                if v2:
+                    chat_sources.note(sink, 'finance', 0, 'books_report')
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False)
             if name == agent_drafts.ACTION_TOOL and drafts_enabled():
                 args, problem = restore_args(masker, args)
@@ -217,12 +256,14 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
-                return json.dumps(agent_drafts.propose(name[len(agent_drafts.PREFIX):], args, user, source_id, sink))
+                proposed = agent_drafts.propose(name[len(agent_drafts.PREFIX):], args, user, source_id, sink, db=db)
+                return json.dumps(proposed, ensure_ascii=False) if v2 else json.dumps(proposed)
             return base(name, args)
 
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
-            execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds)
+            execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,
+            reserve=reserve)
         return masker.unmask(text), sink.get('blocks', [])
     finally:
         ws.close()

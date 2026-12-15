@@ -80,9 +80,12 @@ async def lifespan(_app):
     # v0.15.0: the server-side scheduler (daily rules, e-mail, summaries, weekly suggestions).
     from .improve_wiring import start_scheduler, stop_scheduler
     start_scheduler()
+    from . import turn_worker
+    turn_worker.start()          # AI Chat V2 turns; does nothing unless STUDIOOS_CHAT_V2=true
     try:
         yield
     finally:
+        turn_worker.stop()
         stop_scheduler()
 
 APP_VERSION="0.33.0"
@@ -345,15 +348,7 @@ class SiteIn(BaseModel):
     request_key: str | None = Field(default=None,min_length=12,max_length=100)
     direct_save: bool = False
 
-class ChatIn(BaseModel):
-    message: str = Field(min_length=1,max_length=5000)
-    session_id: str | None = Field(default="",max_length=70)
-    project_id: int | None = None   # the project the person is looking at: the chat starts narrowed to it (scope strip)
-    active_task_id: int | None = None   # optional task open in the Details drawer so chat knows which task is being discussed
-    attachment_ids: list[StrictInt] = Field(default_factory=list, max_length=5)
-    revision: Literal['edit', 'regenerate'] | None = None
-    revise_reply_id: int | None = Field(default=None, gt=0)
-    card_protocol: Literal['studioos', 'a2ui-v0.9.1'] = 'studioos'
+from .chat_models import ChatIn      # one definition of what a chat message may hold (also used by the V2 turn route)
 
 class ProviderIn(BaseModel):
     provider: str
@@ -1873,6 +1868,14 @@ def finish_chat(db,session,reply:dict):
     db.add(message)
     db.flush()
     reply['message_id'] = message.id
+    pending_sources = db.info.pop('reply_sources', None)      # set only by the agent path, for this one reply
+    if pending_sources:
+        from . import chat_sources
+        try:
+            owner = db.get(User, session.user_id)
+            chat_sources.record_sources(db, message.id, pending_sources, chat_sources.current_scope(db, owner))
+        except Exception:
+            pass          # a missing source list must never break the reply
     if approval_id:
         review = chat_card_actions.issue_approval(db, db.get(User, session.user_id), message.id, approval_id)
         if review:
@@ -2045,9 +2048,25 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     query_cards = {}
     query_summaries = {}
 
+    from . import ai_turns, chat_sources
+    source_info, source_hidden = {}, set()
+    if ai_turns.enabled():          # reply sources exist only with AI Chat V2; with it off, history is exactly as before
+        try:
+            with db.begin_nested():     # a savepoint, so a failing query cannot leave the PostgreSQL transaction unusable (a 500)
+                source_info = chat_sources.session_sources(db, user, session_id)
+                source_hidden = chat_sources.hidden_message_ids(db, user, session_id, source_info) if source_info else set()
+        except Exception:           # fail closed: if the check breaks, every reply that has recorded sources is hidden
+            from .ai_turn_models import ChatMessageSource
+            source_info = {}
+            source_hidden = set(db.scalars(select(ChatMessageSource.message_id).join(
+                ChatMessage, ChatMessage.id == ChatMessageSource.message_id).where(ChatMessage.session_id == session_id)))
+
     def visible_content(message):
         if message.speaker != 'assistant':
             return message.content, []
+        if message.id in source_hidden:       # the stored row is untouched; only what this person is shown changes
+            unavailable_sources.add(message.id)
+            return chat_sources.HIDDEN_NOTICE, []
         text, links = split_links(message.content)
         text, action_marker, saved_action_scope = text.partition(ACTION_SCOPE_MARK)
         if action_marker and saved_action_scope != query_scope:
@@ -2104,7 +2123,9 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
                          'content':rendered[m.id][0], 'links':rendered[m.id][1],
                          'created_at':m.created_at.isoformat(),
                          'feedback':feedback.get(m.id),
-                         'figures':figures.get(m.id),
+                         'figures':None if m.id in source_hidden else figures.get(m.id),
+                         **({'sources': source_info[m.id]['labels']} if m.id in source_info and m.id not in source_hidden and source_info[m.id]['labels'] else {}),
+                         **({'sources_hidden': True} if m.id in source_hidden else {}),
                          **({'blocks': blocks_by_message[m.id][0]} if blocks_by_message[m.id][0] else {}),
                          **({'blocks_unavailable': True} if blocks_by_message[m.id][1] else {}),
                          **({'record_cards': query_cards[m.id]} if query_cards.get(m.id) else {}),
@@ -2161,10 +2182,11 @@ def agent_drafts_action_keys():
 def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=None):
     """Answer with the agent (STUDIOOS_AGENT_CHAT=true). None when no key is set or the agent gave no usable answer, so the caller falls back.
 
-    Returns (text, blocks, item). ``item`` is the pending proposal shown with the Approve card, if the agent made one.
+    Returns (text, blocks, item, extra). ``item`` is the pending proposal shown with the Approve card, if the agent made one;
+    ``extra`` holds ``questions`` (the question card) and ``drafts`` (the draft id and version of each proposal).
     With ``memory_scope`` the agent also sees this conversation's recent turns, under the same rules as the
     extraction path: the same person, the same session, and only while their project access is unchanged."""
-    from . import agent_chat
+    from . import agent_chat, agent_pilot, ai_turns
     from .agent_loop import AgentError
     from .providers import _metered_live_request, _post_json, _provider_usage, friendly_ai_error, resolve_credentials
     key, model, _ = resolve_credentials(provider)
@@ -2183,33 +2205,64 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         history = context_for_model(db, session, user.id, memory_scope,
                                     exclude=(original_id, *db.info.get('chat_revision', ())))
     sink = {}
+    v2 = ai_turns.enabled()         # everything added by AI Chat V2 stays off while it is off
     try:
         text, blocks = agent_chat.answer(db, user, msg, provider, model=model, key=key, post=post,
-                                         # One stable id per user message (the 'm' keeps it apart from the older path's bare numbers).
-                                         # Every message gets a new id, so this does not make a retried send safe; it only keeps the
-                                         # two tries inside one turn (here and at the fallback call) on the same draft keys.
-                                         sink=sink, source_id=f'm{original_id}', message_id=original_id,
+                                         # With V2: one stable id per user message (the 'm' keeps it apart from the older path's
+                                         # bare numbers), so the two tries inside one turn (here and at the fallback call) share
+                                         # draft keys. Without V2 the id is new each time, as before.
+                                         sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
         return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
-        return (f'{friendly_ai_error(error)} No record changed.', [], None)
+        return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
+    extra = {}
+    if v2:
+        if sink.get('sources'):
+            db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
+        extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
     proposals = sink.get('proposals') or []
     if not proposals:
-        return text, blocks, None
+        return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
     try:
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
-            item = None
-            for proposal in proposals:
-                item = _agent_draft_item(db, user, session, original_id, proposal, provider)
-        return text, blocks, item
+            if not v2:
+                item = None
+                for proposal in proposals:
+                    item = _agent_draft_item(db, user, session, original_id, proposal, provider)
+                return text, blocks, item, extra
+            items = [_agent_draft_item(db, user, session, original_id, proposal, provider) for proposal in proposals]
+            drafts = _register_agent_drafts(db, user, items)
+        extra['drafts'] = drafts
+        return text + agent_pilot.draft_line(drafts), blocks, items[-1], extra
     except HTTPException as error:
-        return (f'{error.detail} No record changed.', blocks, None)
+        return (f'{error.detail} No record changed.', blocks, None, extra)
     except ValueError as error:
-        return (f'{error} No record changed.', blocks, None)
+        return (f'{error} No record changed.', blocks, None, extra)
 
 
-def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None, blocks=None):
+def _register_agent_drafts(db, user, items):
+    """Give every drafted ticket item a draft id and version 1 (AI Chat V2, PR5), so the reply can name a real draft.
+
+    The draft belongs to the V2 turn that is running, when there is one (a retried turn then finds the same draft
+    instead of making a second). A draft that cannot be registered fails the whole step, so the reply never claims a
+    draft number that does not exist."""
+    from . import ai_usage, ai_drafts_store
+    from .ai_turn_models import AiTurn
+    context = ai_usage.current_context()
+    turn_id = context.turn_id if context is not None and db.get(AiTurn, context.turn_id or '') is not None else None
+    drafts = []
+    for index, item in enumerate(items):
+        try:
+            draft = ai_drafts_store.register_draft(db, user, item, turn_id=turn_id, op_index=index)
+        except ai_drafts_store.DraftError as error:
+            raise ValueError(error.message) from None
+        drafts.append({'draft_id': draft.id, 'version': draft.version, 'kind': draft.kind})
+    return drafts
+
+
+def _preview_reply(db, session, text, *, item=None, pending=False, question=None, questions=None, links=None, figures=None, query_scope=None, action_scope=None, record_cards=None, record_summary=None, approval_id=None, blocks=None, drafts=None):
     ticket=db.scalar(select(ApprovalTicket).where(ApprovalTicket.session_id==session.id))
     obj={'session_id':session.id,'reply':text,'pending':pending,'changed':False}
     asked=[question] if question else []
@@ -2226,6 +2279,7 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if record_cards:obj['record_cards']=record_cards
     if record_summary:obj['record_summary']=record_summary
     if blocks:obj['blocks']=blocks
+    if drafts:obj['drafts']=drafts
     if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
@@ -2612,8 +2666,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
         if agent_reply is not None:
-            agent_text, agent_blocks, agent_item = agent_reply
-            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
+            agent_text, agent_blocks, agent_item, agent_extra = agent_reply
+            return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
     from .chat_actions import is_action_message
     if (isinstance(pending_read, dict) and pending_read.get('intent') in {
             'chat_books_company', 'chat_ledger_company', 'chat_ledger_party', 'chat_ledger_project',
@@ -2971,8 +3025,8 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
             if agent_chat.enabled(provider, msg) and not v.attachment_ids:
                 agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
                 if agent_reply is not None:
-                    agent_text, agent_blocks, agent_item = agent_reply
-                    return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item)
+                    agent_text, agent_blocks, agent_item, agent_extra = agent_reply
+                    return _preview_reply(db, session, agent_text, blocks=agent_blocks, item=agent_item, **agent_extra)
             ontology = build_ai_context(db, user, allowed)
             records = chat_converse.records_for(db, user, allowed) if provider != 'demo' and chat_converse.enabled() else None
             stream_options = {}
@@ -4515,3 +4569,8 @@ from .client_passkey_routes import router as client_passkey_router
 app.include_router(client_passkey_router)
 from .studio_facts import router as studio_facts_router   # one place for the shared values screens use
 app.include_router(studio_facts_router)
+# AI Chat V2 routes go last so every older route keeps its place in the order (tests/test_api_surface_snapshot.py).
+from .ai_turn_routes import router as ai_turn_router
+app.include_router(ai_turn_router)
+from .ai_draft_routes import router as ai_draft_router
+app.include_router(ai_draft_router)

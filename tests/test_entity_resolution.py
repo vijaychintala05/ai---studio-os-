@@ -157,12 +157,22 @@ def _answer_recorder(monkeypatch):
 
 
 def test_agent_source_id_is_stable_for_a_message_and_differs_between_messages(monkeypatch):
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
     seen, main = _answer_recorder(monkeypatch)
     user = SimpleNamespace(id=1, role='admin')
     assert main._agent_reply(None, user, 'hello', 'claude', None, 41) is None
     assert main._agent_reply(None, user, 'hello', 'claude', None, 41) is None
     assert main._agent_reply(None, user, 'hello', 'claude', None, 42) is None
     assert seen == ['m41', 'm41', 'm42']
+
+
+def test_with_v2_off_the_agent_source_id_is_new_each_time_as_before(monkeypatch):
+    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+    seen, main = _answer_recorder(monkeypatch)
+    user = SimpleNamespace(id=1, role='admin')
+    assert main._agent_reply(None, user, 'hello', 'claude', None, 41) is None
+    assert main._agent_reply(None, user, 'hello', 'claude', None, 41) is None
+    assert len(seen) == 2 and seen[0] != seen[1] and not seen[0].startswith('m')
 
 
 def _view_id(source_id):

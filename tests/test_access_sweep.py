@@ -40,7 +40,7 @@ READ_QUERY = {
 ABSENT_PARAMETERS = dict.fromkeys((
     'account_id', 'action_id', 'bank_id', 'bill_id', 'chart_index', 'inbox_id',
     'invoice_id', 'issue_id', 'item_id', 'manual_journal_id', 'supplier_id', 'note_id', 'obj_id', 'payment_id', 'person_id', 'photo_id', 'po_id', 'quote_id', 'receipt_id', 'task_id', 'ticket_id',
-    'version',
+    'version', 'draft_id', 'turn_id',
 ), MISSING)
 
 

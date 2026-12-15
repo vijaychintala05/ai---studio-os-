@@ -1,0 +1,360 @@
+"""The four pilot flows of AI Chat V2 (PR8), as small tools and checks for the existing agent chat.
+
+In plain words, what the assistant can now do, and what each piece here guarantees:
+
+1. Explain a delay (``explain_delay``): reads a project's real tasks and task links with the SAME rules the daily
+   summary uses (``rhythm_core``). Read only. The project is recorded as a source of the answer.
+2. Cite an SOP (``find_sop``): reads the SOP records the person may see (the AI's private copy, so role and project
+   access already apply). Only Approved SOPs unless the person asked for other statuses. The answer names the SOP's
+   code, title, version and revision, and that is recorded as the source.
+3. Show a client balance (``client_balance``): the figure comes from ``sales_receipts.customer_statement``, the same
+   function the Books client statement screen uses. Which company it is for comes from
+   ``entity_resolution.resolve_entity``; if that cannot decide, the person is asked (a question card), never guessed.
+4. Prepare an expense draft: drafting itself stays in ``agent_drafts`` (the same checks as the older chat and the
+   forms). ``expense_company_problem`` adds the company rule in front of it, so Design and Execution books never mix.
+
+Nothing here writes a business table. A question for the person goes in ``sink['questions']``; the chat shows it on the
+question card, and the model is told to ask it in plain words.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from sqlalchemy import select
+
+from . import chat_sources, entity_resolution as er
+from .money_format import inr
+
+EXPLAIN_DELAY = 'explain_delay'
+FIND_SOP = 'find_sop'
+CLIENT_BALANCE = 'client_balance'
+READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE)
+MAX_LISTED = 10
+SOP_STATUSES = ('Draft', 'In review', 'Approved', 'Retired')
+SOP_TEXT_FIELDS = ('purpose', 'scope', 'responsibilities', 'definitions', 'records_kept', 'references_text')
+MAX_SOP_TEXT = 700
+MAX_SOPS = 3
+
+TOOL_DEFS = {
+    EXPLAIN_DELAY: {
+        'name': EXPLAIN_DELAY,
+        'description': ('Why is a project late, from its real tasks: overdue tasks, tasks waiting on an earlier task, '
+                        'and what is still open. Read only. Use this for "why is X late / behind / delayed".'),
+        'parameters': {'type': 'object', 'required': ['project'], 'properties': {
+            'project': {'type': 'string', 'description': 'The project name or number.'}}}},
+    FIND_SOP: {
+        'name': FIND_SOP,
+        'description': ('Look up a standard operating procedure (SOP). Only Approved SOPs are returned unless the person '
+                        'asked for others (then pass statuses). Quote the SOP code, title and version as the source.'),
+        'parameters': {'type': 'object', 'required': ['query'], 'properties': {
+            'query': {'type': 'string', 'description': 'Words from the SOP title, purpose or scope.'},
+            'statuses': {'type': 'array', 'items': {'type': 'string', 'enum': list(SOP_STATUSES)},
+                         'description': 'Only when the person asked for non-approved ones. Default: Approved only.'}}}},
+    CLIENT_BALANCE: {
+        'name': CLIENT_BALANCE,
+        'description': ('What a client owes one company, from the Books client statement. The company is needed: if it '
+                        'is not clear this returns a question, which you must ask the person in plain words. Never pick '
+                        'a company yourself.'),
+        'parameters': {'type': 'object', 'required': ['client'], 'properties': {
+            'client': {'type': 'string', 'description': 'The client name or party number.'},
+            'company': {'type': 'string', 'description': 'The company name, only if the person named it.'},
+            'project_id': {'type': 'integer', 'description': 'A project number, if the person named a project.'}}}},
+}
+
+
+def tools_for(user, ws) -> list[dict]:
+    """The pilot read tools this person may use (a tool they could never use is not offered)."""
+    from .security import FINANCE_READ
+    out = [TOOL_DEFS[EXPLAIN_DELAY]]
+    if 'record_sop' in ws.tables:
+        out.append(TOOL_DEFS[FIND_SOP])
+    if user is not None and user.role in FINANCE_READ:
+        out.append(TOOL_DEFS[CLIENT_BALANCE])
+    return out
+
+
+def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
+    """Run one pilot read tool. Returns data for the model. Never changes anything."""
+    args = args if isinstance(args, dict) else {}
+    if name == EXPLAIN_DELAY:
+        return explain_delay(db, user, args, sink)
+    if name == FIND_SOP:
+        return find_sop(db, ws, args, sink)
+    if name == CLIENT_BALANCE:
+        return client_balance(db, user, args, sink)
+    return {'error': 'There is no lookup called that.'}
+
+
+def ask(sink: dict, question: str, choices=()) -> dict:
+    """A question the person must answer. Kept for the question card; the model gets it as data to pass on."""
+    questions = sink.setdefault('questions', [])
+    if question not in questions:
+        questions.append(question)
+    return {'question': question, 'choices': [str(c) for c in choices][:20],
+            'instruction': 'Ask the person exactly this, in plain words, and wait. Do not guess the answer.'}
+
+
+def _pick(rows, text):
+    """One row from ``rows`` ((id, name) pairs) for what the person typed: a number, an exact name, or a name that
+    contains the words. Returns (row or None, matches)."""
+    wanted = ' '.join(str(text or '').split()).casefold()
+    if not wanted:
+        return None, []
+    if wanted.isdigit():
+        found = [r for r in rows if r[0] == int(wanted)]
+        if found:
+            return found[0], found
+    exact = [r for r in rows if ' '.join(r[1].split()).casefold() == wanted]
+    if len(exact) == 1:
+        return exact[0], exact
+    loose = exact or [r for r in rows if wanted in r[1].casefold()]
+    return (loose[0] if len(loose) == 1 else None), loose
+
+
+# ---- 1. explain a delay -------------------------------------------------------------------------------------------
+
+def explain_delay(db, user, args: dict, sink: dict) -> dict:
+    from . import rhythm_core as core
+    from .access import task_visible, visible_project_ids
+    from .chart_of_accounts import local_today
+    from .db import Project, Task
+    from .project_budget import is_closed_stage
+    from .work_rules import active_links
+
+    allowed = visible_project_ids(db, user)
+    query = select(Project.id, Project.name).where(Project.deleted_at.is_(None)).order_by(Project.name)
+    if allowed is not None:
+        query = query.where(Project.id.in_(allowed or {-1}))
+    projects = [(int(i), str(n)) for i, n in db.execute(query)]
+    project, matches = _pick(projects, args.get('project'))
+    if project is None:
+        if matches:
+            return ask(sink, 'Which project do you mean? ' + ', '.join(n for _, n in matches[:MAX_LISTED]),
+                       [n for _, n in matches])
+        return {'error': 'I could not find that project among the ones you can see.'}
+    project_id, name = project
+    today = local_today()
+    row = db.get(Project, project_id)
+    tasks = [t for t in db.scalars(select(Task).where(Task.project_id == project_id, Task.deleted_at.is_(None)))
+             if task_visible(user, allowed, t)]
+    chat_sources.note(sink, 'project', project_id)
+    if is_closed_stage(row.stage):
+        return {'project': name, 'stage': row.stage, 'as_of': today.isoformat(),
+                'answer': f'{name} is in the stage "{row.stage}", which is finished, so nothing is late.'}
+    plain = [{'id': t.id, 'title': t.title, 'due': t.due_date, 'status': t.status} for t in tasks]
+    links = active_links(db, {t['id'] for t in plain})
+    status_of = {t['id']: t['status'] for t in plain}
+    titles = {t['id']: t['title'] for t in plain}
+    health = core.project_health(plain, links, today)
+    open_tasks = [t for t in tasks if t.status not in core.CLOSED]
+    overdue, waiting = [], []
+    for task in open_tasks:
+        due = core._date(task.due_date)
+        if due and due < today:
+            overdue.append({'task': task.title, 'due': task.due_date, 'days_late': (today - due).days,
+                            'assignee': task.assignee or 'nobody assigned', 'progress_percent': task.progress or 0})
+        blockers = core.open_blockers(task.id, links, status_of)
+        if blockers:
+            waiting.append({'task': task.title, 'due': task.due_date or 'no date',
+                            'waiting_for': [titles.get(b, 'an earlier task') for b in blockers]})
+    overdue.sort(key=lambda r: -r['days_late'])
+    return {'project': name, 'stage': row.stage, 'as_of': today.isoformat(),
+            'verdict': core.LABELS[health['status']],
+            'open_tasks': len(open_tasks), 'overdue_count': len(overdue),
+            'overdue_tasks': overdue[:MAX_LISTED], 'waiting_on_earlier_tasks': waiting[:MAX_LISTED],
+            'how_measured': ('A task is overdue when it is not finished and its due date is before today. A task is '
+                             'waiting when an earlier task it depends on is not finished.')}
+
+
+# ---- 2. cite an SOP -----------------------------------------------------------------------------------------------
+
+def find_sop(db, ws, args: dict, sink: dict) -> dict:
+    from .db import UniversalRecordRevision
+    from sqlalchemy import func
+
+    if 'record_sop' not in ws.tables:
+        return {'error': 'SOPs are not available to you.'}
+    asked = args.get('statuses')
+    statuses = [s for s in (asked if isinstance(asked, list) else []) if s in SOP_STATUSES] or ['Approved']
+    columns = list(ws.tables['record_sop'])
+    rows = [dict(zip(columns, r)) for r in ws.conn.execute('SELECT * FROM "record_sop"').fetchall()]
+    words = [w for w in re.findall(r'[a-z0-9]+', str(args.get('query') or '').casefold()) if len(w) > 2]
+
+    def hits(row):
+        haystack = ' '.join(str(row.get(f) or '') for f in ('sop_code', 'title', 'department', 'purpose', 'scope')).casefold()
+        return sum(1 for w in words if w in haystack)
+
+    matching = [(hits(r), r) for r in rows] if words else [(1, r) for r in rows]
+    matching = [(h, r) for h, r in matching if h > 0]
+    found = [r for _, r in sorted(matching, key=lambda x: (-x[0], x[1]['id'])) if r.get('sop_status') in statuses]
+    others = sorted({str(r.get('sop_status')) for _, r in matching if r.get('sop_status') not in statuses})
+    if not found:
+        out = {'found': 0, 'looked_for_statuses': statuses}
+        if others:      # say that they exist (never what they say), so the person can ask for them on purpose
+            out['note'] = ('No SOP with that status matches, but a match exists with status ' + ', '.join(others) +
+                           '. Tell the person, and read it only if they ask for that status.')
+        else:
+            out['note'] = 'No SOP matches. Say so; do not answer from memory.'
+        return out
+    results = []
+    for row in found[:MAX_SOPS]:
+        revision = db.scalar(select(func.max(UniversalRecordRevision.version)).where(
+            UniversalRecordRevision.record_id == row['id'])) or 1
+        label = f"{row.get('sop_code') or 'SOP'} {row.get('title') or ''} v{row.get('sop_version') or '?'} rev {revision}"
+        chat_sources.note(sink, 'sop', int(row['id']), label.strip())
+        entry = {'source': label.strip(), 'sop_code': row.get('sop_code'), 'title': row.get('title'),
+                 'version': row.get('sop_version'), 'revision': int(revision), 'status': row.get('sop_status'),
+                 'next_review_date': row.get('next_review_date')}
+        for field in SOP_TEXT_FIELDS:
+            if row.get(field):
+                entry[field] = str(row[field])[:MAX_SOP_TEXT]
+        if row.get('sop_status') != 'Approved':
+            entry['warning'] = f"This SOP is {row.get('sop_status')}, not Approved. Say so."
+        results.append(entry)
+    return {'found': len(found), 'shown': len(results), 'sops': results,
+            'instruction': 'Answer only from these records and name the source (code, title, version) in the answer.'}
+
+
+# ---- 3. show a client balance -------------------------------------------------------------------------------------
+
+def _company_question(sink, resolution) -> dict:
+    names = [n for _, n in resolution.candidates]
+    return ask(sink, 'Which company is this for? ' + ' or '.join(names) + '?', names)
+
+
+def client_balance(db, user, args: dict, sink: dict) -> dict:
+    from .db import AccountingEntity, Party
+    from .party_access import visible_party_ids
+    from .project_links import CLIENT_KINDS
+    from .sales_receipts import customer_statement
+    from .security import FINANCE_READ
+
+    if user is None or user.role not in FINANCE_READ:       # the same list the Books statement route uses
+        return {'error': 'Your role does not include client balances. Ask accounts or the Admin.'}
+    visible = visible_party_ids(db, user)
+    query = select(Party.id, Party.name).where(Party.kind.in_(CLIENT_KINDS), Party.deleted_at.is_(None)).order_by(Party.name)
+    if visible is not None:
+        query = query.where(Party.id.in_(visible or {-1}))
+    clients = [(int(i), str(n)) for i, n in db.execute(query)]
+    client, matches = _pick(clients, args.get('client'))
+    if client is None:
+        if matches:
+            return ask(sink, 'Which client do you mean? ' + ', '.join(n for _, n in matches[:MAX_LISTED]),
+                       [n for _, n in matches])
+        return {'error': 'I could not find that client among the ones you can see.'}
+    project_id = args.get('project_id')
+    choice = er.resolve_entity(db, user, project_id=project_id if type(project_id) is int else None,
+                               hint=args.get('company') if isinstance(args.get('company'), str) else None)
+    if not choice.resolved:
+        if choice.reason == er.AMBIGUOUS_ENTITY:
+            return _company_question(sink, choice)
+        if choice.reason == 'none':
+            return {'error': 'No company is set up in Books yet.'}
+        return {'error': 'That company is not one you may use.'}
+    try:
+        statement = customer_statement(db, client[0], entity_id=choice.entity_id)
+    except ValueError:
+        return {'error': 'I could not find that client.'}
+    company = db.get(AccountingEntity, choice.entity_id).name
+    chat_sources.note(sink, 'finance', 0, 'client_statement')
+    open_invoices = [{'invoice': i['invoice_number'], 'due_date': i['due_date'], 'owed': inr(i['owed_paise'])}
+                     for i in statement['invoices'] if i['owed_paise'] > 0 and not i['reversed']]
+    return {'client': client[1], 'company': company,
+            'balance_due': inr(statement['balance_due_paise']),
+            'billed_and_unpaid': inr(statement['receivable_paise']),
+            'unused_advance_held': inr(statement['unallocated_advance_paise']),
+            'unapplied_credit': inr(statement['unapplied_credit_paise']),
+            'open_invoices': open_invoices[:MAX_LISTED],
+            'how_measured': ('Posted invoices less receipts, applied advances and credit notes, for this company only. '
+                             'Advances not yet applied to an invoice are shown separately.')}
+
+
+# ---- 4. expense drafts: the company rule --------------------------------------------------------------------------
+
+def expense_company_problem(db, user, payload: dict, sink: dict | None = None, *, accounts_chosen: bool = True,
+                            can_answer: bool = True) -> dict | None:
+    """None when the expense's company is clear and consistent; otherwise what to tell the model.
+
+    A project that has a company keeps its costs in that company: accounts of another company are refused (Design and
+    Execution books stay apart). When the project has no company and the firm has several, the person is asked.
+
+    ``can_answer`` is False for a site expense: its form has no company field (or accounts) to carry an answer, so asking
+    would loop for ever. The person is told plainly to set the project's company first, and nothing is asked."""
+    from .db import GLAccount
+    sink = sink if sink is not None else {}
+    project_id = payload.get('project_id')
+    accounts = [payload.get(k) for k in ('paid_through_id', 'expense_account_id') if type(payload.get(k)) is int]
+    account_companies = set(db.scalars(select(GLAccount.entity_id).where(GLAccount.id.in_(accounts or [-1]))))
+    if len(account_companies) > 1:
+        return {'error': 'Those accounts belong to different companies. One expense belongs to one company; pick '
+                         'accounts from the same company.'}
+    by_project = er.resolve_entity(db, user, project_id=project_id if type(project_id) is int else None)
+    if account_companies:
+        chosen = next(iter(account_companies))
+        if by_project.reason == 'project' and by_project.entity_id != chosen:
+            names = dict(by_project.candidates)
+            return {'error': (f"This project's books are kept in {names.get(by_project.entity_id, 'its own company')}, "
+                              f"but those accounts belong to {names.get(chosen, 'another company')}. Company books "
+                              'stay separate. Use accounts of the project\'s company.')}
+        if by_project.reason == 'not_allowed':
+            return {'error': 'That project\'s company is not one you may use.'}
+        return None
+    if by_project.resolved:
+        return None
+    if by_project.reason == er.AMBIGUOUS_ENTITY:
+        if not can_answer:
+            names = ' and '.join(n for _, n in by_project.candidates)
+            return {'error': ('This project has no company yet, and the firm keeps books for more than one (' + names + '), '
+                              'so a site expense cannot be drafted for it. Do not ask the person which company. Tell them '
+                              'plainly to open the project and choose its company first (the Admin or accounts can do this), '
+                              'then ask for the expense again.')}
+        return _company_question(sink, by_project)
+    if by_project.reason == 'none':
+        return {'error': 'No company is set up in Books yet.'}
+    return {'error': 'That project\'s company is not one you may use.'}
+
+
+# ---- never claim a draft that does not exist ----------------------------------------------------------------------
+
+# Wording in which the model says IT made or sent a draft (first person, or "ready for you to approve"). It is the SERVER
+# that decides whether one exists: when this reply has no draft id, such a sentence is followed by the plain note below.
+# Questions and facts that merely use the words approval, approved, added, created or draft ("How many bills are waiting
+# for approval?", "Was INV-12 approved?", "Which company should this expense draft go to?") are NOT claims.
+_MADE = r"(?:drafted|prepared|created|made|raised|submitted|sent|put\s+together|set\s+up)"
+_CLAIM = re.compile(
+    rf"\bI(?:\s+have|\s*'ve|\s+just|\s+now)?\s+(?:just\s+|now\s+)?{_MADE}\b[^.!?\n]{{0,60}}\b(?:draft|proposal|expense|approval)\b"
+    r"|\bI(?:\s+have|\s*'ve)\s+drafted\b"
+    r"|\b(?:has|have)\s+been\s+(?:added|created|drafted|submitted|sent|raised)\b[^.!?\n]{0,40}\b(?:for\s+)?approval\b"
+    r"|\bsent\s+(?:it\s+|them\s+)?(?:for|to)\s+(?:your\s+)?approval\b"
+    r"|\bready\s+(?:for\s+you\s+)?to\s+(?:check\s+and\s+)?approve\b"
+    r"|\bready\s+for\s+(?:your\s+)?approval\b"
+    r"|\b(?:draft|proposal)\b[^.!?\n]{0,30}\bis\s+ready\b", re.I)
+NO_DRAFT_NOTE = 'No draft was made from this reply, so nothing was saved.'
+_OLD_NOTE = 'No draft was actually made, so nothing is waiting for approval and nothing was saved.'
+
+
+def without_false_claim(text: str, drafts_made: bool, drafts_on: bool = True) -> str:
+    """If the reply says the assistant made or sent a draft but no draft id exists in this reply, say plainly that none
+    was made. The wording of the model is never trusted; only the server's draft ids are. Only when drafts are switched
+    on (otherwise no reply could be a draft claim)."""
+    if not drafts_on or drafts_made or not text or NO_DRAFT_NOTE in text or _OLD_NOTE in text or not _CLAIM.search(text):
+        return text
+    return text.rstrip() + '\n\n' + NO_DRAFT_NOTE
+
+
+def short_code(draft_id: str) -> str:
+    return str(draft_id).replace('-', '')[:6].upper()
+
+
+def draft_line(drafts: list[dict]) -> str:
+    """The plain sentence that tells the person a real draft exists. The full draft id stays in the reply's ``drafts``
+    field (for the screen); the person only sees a short code they could quote."""
+    if not drafts:
+        return ''
+    lines = [f"Draft ready for your approval (code {short_code(d['draft_id'])}, version {d['version']})" for d in drafts]
+    return '\n\n' + '\n'.join(lines) + '\nNothing is saved until a person approves it.'
+
+
+def to_json(result: dict) -> str:
+    return json.dumps(result, ensure_ascii=False, default=str)
