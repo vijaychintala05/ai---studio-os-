@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 102
+LATEST_VERSION = 103
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -126,6 +126,18 @@ BILL_LINE_ITEM_COLUMNS = {
     'quantity_milli': 'BIGINT CONSTRAINT ck_bill_line_qty_milli CHECK (quantity_milli > 0)',
 }
 
+# v102: a quote line keeps its discount and the rate before it (the saved rate stays the rate after the discount).
+QUOTE_LINE_DISCOUNT_COLUMNS = {
+    'discount_bps': 'INTEGER CONSTRAINT ck_quote_line_disc CHECK (discount_bps > 0 AND discount_bps < 10000)',
+    'list_rate_paise': 'BIGINT CONSTRAINT ck_quote_line_list_rate CHECK (list_rate_paise > 0)',
+}
+# v102: an account's profile row can carry a changed masked bank number and whether it takes postings once it is no
+# longer a group (gl_accounts and registered_banks are never edited, so the newest profile row says what changed).
+ACCOUNT_PROFILE_COLUMNS = {
+    'masked_identifier': 'VARCHAR(40)',
+    'posting_allowed': 'BOOLEAN',
+}
+
 FORM_FIELD_COLUMNS = {
     'projects': {
         'project_code': 'VARCHAR(40)', 'project_type': 'VARCHAR(60)', 'manager': 'VARCHAR(150)',
@@ -191,6 +203,8 @@ def _apply_migrations(engine, connection=None):
     needed_columns.setdefault('projects', set()).update(PROGRESSIVE_PROJECT_COLUMNS)
     needed_columns.setdefault('finance_po_lines', set()).add('boq_item_id')
     needed_columns.setdefault('finance_direct_bill_lines', set()).update(BILL_LINE_ITEM_COLUMNS)
+    needed_columns.setdefault('sales_quote_lines', set()).update(QUOTE_LINE_DISCOUNT_COLUMNS)
+    needed_columns.setdefault('gl_account_profiles', set()).update(ACCOUNT_PROFILE_COLUMNS)
     needed_columns.setdefault('finance_bank_rules', set()).add('suggested_project_id')
     missing_columns={t:cols-{x['name'] for x in inspector.get_columns(t)}
                      for t,cols in needed_columns.items() if t in existing}
@@ -640,10 +654,19 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
-        # v102: AI chat V2 working state (five new tables from create_all: ai_turns, ai_turn_events, ai_drafts, ai_draft_versions,
+        # v103: AI chat V2 working state (five new tables from create_all: ai_turns, ai_turn_events, ai_drafts, ai_draft_versions,
         # chat_message_sources). Additive only; no existing table or row is changed, and none of them holds business state.
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
-                          "SELECT 102, 'AI chat V2: stored turns and events, versioned drafts, reply sources', CURRENT_TIMESTAMP "
+                          "SELECT 103, 'AI chat V2: stored turns and events, versioned drafts, reply sources', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=103)"))
+        # v102: a quote line keeps its discount and the rate before it. Two nullable columns; no row is changed.
+        for column, spec in QUOTE_LINE_DISCOUNT_COLUMNS.items():
+            add_column('sales_quote_lines', column, spec)
+        # Also two nullable columns on account profile rows: a changed masked bank number, and posting allowed again.
+        for column, spec in ACCOUNT_PROFILE_COLUMNS.items():
+            add_column('gl_account_profiles', column, spec)
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 102, 'Quote line discounts; account profiles keep a changed bank number and group setting', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=102)"))
         # v101: the item and material list (one new append-only table from create_all) and two nullable columns on supplier
         # bill lines: the item, and the quantity in thousandths. Additive only; no row is changed.

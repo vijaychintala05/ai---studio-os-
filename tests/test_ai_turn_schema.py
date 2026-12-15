@@ -1,4 +1,4 @@
-"""Schema v102: the AI chat V2 working tables (fictional data only). Additive, upgraded equals fresh, constraints hold."""
+"""Schema v103: the AI chat V2 working tables (fictional data only). Additive, upgraded equals fresh, constraints hold."""
 import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
@@ -44,12 +44,12 @@ def test_upgrade_from_v101_matches_a_fresh_database_and_changes_nothing_else(tmp
     assert not NEW_TABLES & set(before)
     apply_migrations(old)
     with old.connect() as conn:
-        assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 102
-        assert conn.scalar(text('SELECT COUNT(*) FROM schema_migrations WHERE version = 102')) == 1
+        assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 103
+        assert conn.scalar(text('SELECT COUNT(*) FROM schema_migrations WHERE version = 103')) == 1
     assert set(inspect(old).get_table_names()) == set(inspect(fresh).get_table_names())
     assert _shape(old, NEW_TABLES) == _shape(fresh, NEW_TABLES)
     # No older table gained, lost or changed a column. (Indexes are not compared: the older steps of apply_migrations
-    # add some indexes on every run, which is not part of v102.)
+    # add some indexes on every run, which is not part of v103.)
     assert {t: c for t, c in _columns(old).items() if t in before} == before
 
 
@@ -58,7 +58,7 @@ def test_applying_the_migration_twice_is_harmless(tmp_path):
     apply_migrations(engine)
     apply_migrations(engine)
     with engine.connect() as conn:
-        assert conn.scalar(text('SELECT COUNT(*) FROM schema_migrations WHERE version = 102')) == 1
+        assert conn.scalar(text('SELECT COUNT(*) FROM schema_migrations WHERE version = 103')) == 1
 
 
 @pytest.fixture
@@ -204,7 +204,7 @@ def test_postgres_upgrade_from_v101_matches_fresh(pg):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) VALUES (101, 'v101', CURRENT_TIMESTAMP)"))
     apply_migrations(pg)
     with pg.connect() as conn:
-        assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 102
+        assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 103
     assert _shape(pg, NEW_TABLES) == fresh
     assert {t: c for t, c in _columns(pg).items() if t not in NEW_TABLES} == older
 

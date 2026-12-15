@@ -1,4 +1,4 @@
-"""AI chat V2 tables (schema v102), all new and additive. See CHAT_V2_PLAN.md.
+"""AI chat V2 tables (schema v103), all new and additive. See CHAT_V2_PLAN.md.
 
 None of these tables holds business state, so none is in ``_TRACKED``. A business record is still created only by committing
 an approved ticket item. They hold the chat's own working state:

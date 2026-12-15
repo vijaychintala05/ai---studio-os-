@@ -528,6 +528,11 @@ def fill(db: Session, item: dict) -> None:
             fields.append({'key': 'account_type', 'label': 'Account type', 'display': after['account_type'], 'raw': after['account_type'], 'marker': 'sourced', 'locked': True})
         if 'is_active' in after:
             fields.append({'key': 'is_active', 'label': 'Status', 'display': 'Active' if after['is_active'] else 'Archived', 'raw': after['is_active'], 'marker': 'sourced', 'locked': True})
+        if after.get('masked_identifier') is not None:
+            fields.append({'key': 'masked_identifier', 'label': 'Masked bank number', 'display': after['masked_identifier'], 'raw': after['masked_identifier'], 'marker': 'sourced', 'locked': True})
+        if type(after.get('is_group')) is bool:
+            fields.append({'key': 'is_group', 'label': 'Group only', 'display': 'Yes, it only groups other accounts' if after['is_group'] else 'No, entries are posted to it',
+                           'raw': after['is_group'], 'marker': 'sourced', 'locked': True})
         item['fields'] = fields
         _problems(db, item)
         return

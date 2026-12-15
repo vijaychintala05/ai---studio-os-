@@ -4358,6 +4358,14 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
             validate_payment(db, v.after, submitter(db, item))
         except ValueError as ex:
             raise HTTPException(422, str(ex)) from ex
+    from . import people_rules
+    if item.item_type in people_rules.PEOPLE_TYPES:
+        # A changed people request meets the same rules as a new one (leave dates, balances, overlaps).
+        if item.item_type==people_rules.LEAVE_REQUEST_TYPE and v.after.get('user_id')!=(item.after_data or {}).get('user_id'):
+            raise HTTPException(422,'Keep the person the leave is for. Ask for leave again to choose someone else.')
+        from types import SimpleNamespace
+        try:people_rules.validate(db,SimpleNamespace(id=item.id,ticket_id=item.ticket_id,item_type=item.item_type,after_data=dict(v.after)))
+        except ValueError as ex:raise HTTPException(422,str(ex)) from None
     if item.item_type=='metadata_import':
         from . import native_imports as N, intake_wiring as W
         old=item.after_data or {}

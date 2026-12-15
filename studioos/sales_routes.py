@@ -256,6 +256,8 @@ class QuoteLineIn(BaseModel):
     quantity: int | float = Field(gt=0)   # up to three decimals, such as 2.5 sqft (v88)
     rate_paise: int = Field(gt=0)
     tax_rate_bps: int = Field(default=DEFAULT_GST_RATE_BPS, ge=0, le=2800)
+    discount_bps: int | None = Field(default=None, ge=1, le=9999)   # v102: kept with the rate before it
+    list_rate_paise: int | None = Field(default=None, gt=0)
 
 
 class QuoteIn(BaseModel):
@@ -317,6 +319,7 @@ def list_quotes(entity_id: int | None = None, user: User = Depends(permit(*FINAN
             'note': q.note,
             'lines': [{'description': l.description, 'sac_hsn': l.sac_hsn, 'quantity': qty_number(line_milli(l)),
                        'rate_paise': l.rate_paise, 'tax_rate_bps': l.tax_rate_bps,
+                       'discount_bps': l.discount_bps, 'list_rate_paise': l.list_rate_paise,
                        'line_total_paise': l.line_total_paise} for l in lines],
         })
     return {'quotes': out}
