@@ -27,6 +27,21 @@ def _iso(val: str, label: str) -> str:
     return iso_day(val, label)
 
 
+def _line_discount(ln: dict, rate: int, idx: int) -> tuple[int | None, int | None]:
+    """A line's discount (basis points) and its rate before the discount, or (None, None) for a line without one.
+    The saved rate is the rate after the discount, rounded to the paisa, so the two must agree."""
+    raw_disc, raw_list = ln.get('discount_bps'), ln.get('list_rate_paise')
+    if raw_disc in (None, '', 0) and raw_list in (None, ''):
+        return None, None
+    disc = whole_number(raw_disc, f'Line {idx}: discount (basis points)')
+    list_rate = whole_number(raw_list, f'Line {idx}: rate before discount (paise)')
+    if not 0 < disc < 10000:
+        raise ValueError(f'Line {idx}: a discount is more than 0% and less than 100%.')
+    if list_rate <= 0 or (list_rate * (10000 - disc) + 5000) // 10000 != rate:
+        raise ValueError(f'Line {idx}: the rate after discount does not match the rate and discount. Check the line.')
+    return disc, list_rate
+
+
 def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
     if typ == 'sales_quote':
         ent_id = int(d.get('entity_id') or 0)
@@ -76,6 +91,7 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 raise ValueError(f'Line {idx}: quantity and rate must be positive.')
             from .tax_engine import check_gst_rate
             check_gst_rate(bps, f'Line {idx}: GST rate')   # the one rate list, as bills and expenses use
+            disc, list_rate = _line_discount(ln, rate, idx)
             base_amt = line_amount(milli, rate)
             if base_amt <= 0:
                 raise ValueError(f'Line {idx}: quantity times rate comes to less than one paisa.')
@@ -90,6 +106,8 @@ def validate(db: Session, typ: str, d: dict, actor=None) -> dict:
                 'rate_paise': rate,
                 'tax_rate_bps': bps,
                 'line_total_paise': base_amt + tax_amt,
+                'discount_bps': disc,
+                'list_rate_paise': list_rate,
             })
         return {
             'entity_id': ent_id,
