@@ -2176,7 +2176,8 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
-    if proposal.get('key') in agent_drafts_action_keys():
+    from .people_rules import LEAVE_REQUEST_TYPE
+    if proposal.get('key') in agent_drafts_action_keys() or kind in ('sales_receipt', LEAVE_REQUEST_TYPE):
         validate_item(db, item)              # the same check the older chat makes for these drafts
     return item
 

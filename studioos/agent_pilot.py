@@ -29,13 +29,19 @@ from .money_format import inr
 EXPLAIN_DELAY = 'explain_delay'
 FIND_SOP = 'find_sop'
 CLIENT_BALANCE = 'client_balance'
-READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE)
+APPROVED_LEAVE = 'approved_leave'
+READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE, APPROVED_LEAVE)
 MAX_LISTED = 10
 SOP_TEXT_FIELDS = ('purpose', 'scope', 'responsibilities', 'definitions', 'records_kept', 'references_text')
 MAX_SOP_TEXT = 700
 MAX_SOPS = 3
 
 TOOL_DEFS = {
+    APPROVED_LEAVE: {
+        'name': APPROVED_LEAVE,
+        'description': 'Read who is on approved leave in one month from the People calendar. Never infer why.',
+        'parameters': {'type': 'object', 'properties': {
+            'month': {'type': 'string', 'description': 'Month as YYYY-MM, or omit for the studio current month.'}}}},
     EXPLAIN_DELAY: {
         'name': EXPLAIN_DELAY,
         'description': ('Why is a project late, from its real tasks: overdue tasks, tasks waiting on an earlier task, '
@@ -63,7 +69,7 @@ TOOL_DEFS = {
 def tools_for(user, ws) -> list[dict]:
     """The pilot read tools this person may use (a tool they could never use is not offered)."""
     from .security import FINANCE_READ
-    out = [TOOL_DEFS[EXPLAIN_DELAY]]
+    out = [TOOL_DEFS[EXPLAIN_DELAY], TOOL_DEFS[APPROVED_LEAVE]]
     if 'record_sop' in ws.tables:
         out.append(TOOL_DEFS[FIND_SOP])
     if user is not None and user.role in FINANCE_READ:
@@ -76,6 +82,10 @@ def result_blocks(name, result):
     from .agent_blocks import table
     from .chart_of_accounts import local_today
 
+    if name == APPROVED_LEAVE and result.get('leave'):
+        return [table({'columns': ['Person', 'From', 'To'],
+                       'rows': [[r['name'], r['from_date'], r['to_date']] for r in result['leave']],
+                       'truncated': result['truncated']}, f"Approved leave · {result['month']}")]
     if name == CLIENT_BALANCE and 'balance_due' in result:
         return [table({'columns': ['Client', 'Balance due', 'Unused advance', 'Unapplied credit'],
                        'rows': [[result['client'], result['balance_due'], result['unused_advance_held'],
@@ -104,6 +114,8 @@ def result_blocks(name, result):
 def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     """Run one pilot read tool. Returns data for the model. Never changes anything."""
     args = args if isinstance(args, dict) else {}
+    if name == APPROVED_LEAVE:
+        return approved_leave(db, user, args, sink)
     if name == EXPLAIN_DELAY:
         return explain_delay(db, user, args, sink)
     if name == FIND_SOP:
@@ -111,6 +123,25 @@ def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     if name == CLIENT_BALANCE:
         return client_balance(db, user, args, sink)
     return {'error': 'There is no lookup called that.'}
+
+
+def approved_leave(db, user, args, sink):
+    """Use the People screen's role filtering. Reasons and pending requests stay out of chat."""
+    from fastapi import HTTPException
+    from .people_routes import team_leave
+    from .roles import PEOPLE_DIRECTORY_ROLES
+
+    if user is None:
+        return {'error': 'Sign in to see approved leave.'}
+    try:
+        calendar = team_leave(month=args.get('month'), user=user, db=db)
+    except HTTPException:
+        return {'error': 'Enter a month in YYYY-MM format.'}
+    rows = [{key: row[key] for key in ('name', 'from_date', 'to_date')}
+            for row in calendar['leave'] if row['state'] == 'approved']
+    scope = 'team' if user.role in PEOPLE_DIRECTORY_ROLES else 'own'
+    chat_sources.note(sink, 'scope', user.id, f'approved_leave:{scope}')
+    return {'month': calendar['month'], 'leave': rows[:MAX_LISTED], 'truncated': len(rows) > MAX_LISTED}
 
 
 def ask(sink: dict, question: str, choices=()) -> dict:

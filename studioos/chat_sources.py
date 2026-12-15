@@ -150,6 +150,10 @@ def _visible(db, user, row, ctx: dict) -> bool:
     from .access import can_access_project, sees_all_projects
     from .db import Project
     from .roles import MONEY_READ_ROLES
+    if row.resource_kind == 'scope' and row.resource_key.startswith('approved_leave:'):
+        from .roles import PEOPLE_DIRECTORY_ROLES
+        return bool(user.id == row.resource_id and
+                    (row.resource_key == 'approved_leave:own' or user.role in PEOPLE_DIRECTORY_ROLES))
     if row.resource_kind == 'project':
         if row.resource_id > 0:
             project = db.get(Project, row.resource_id)
@@ -191,6 +195,8 @@ def _visible(db, user, row, ctx: dict) -> bool:
 
 
 def _label(db, row) -> str:
+    if row.resource_kind == 'scope' and row.resource_key.startswith('approved_leave:'):
+        return 'People calendar · approved leave'
     from .db import Project
     if row.resource_kind == 'project':
         if row.resource_id > 0:

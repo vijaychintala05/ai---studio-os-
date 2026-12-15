@@ -25,6 +25,7 @@ from studioos.work_models import TaskLink
 from tests.conftest import write
 from tests.test_agent_chat_wiring import _tickets
 from tests.test_agent_work_notes import _lake_house, _login, _text, drafts, model  # noqa: F401  (fixtures)
+from tests.test_people_leave import team  # noqa: F401
 from tests.test_data_workspace import world  # noqa: F401  (fixture and fictional data)
 
 @pytest.fixture(autouse=True)
@@ -692,3 +693,84 @@ def test_sop_source_revocation_is_enforced_on_turn_replay(admin, world):  # noqa
         events = ai_turns.events_after(db, user, turn)
         assert 'Fictional procedure text' not in str(events)
         assert any(event['kind'] == 'access_changed' for event in events)
+
+
+def test_ask_studio_task_subtasks_use_the_normal_approval_path(admin, late_lake_house, model, drafts):
+    from studioos.work_models import TaskStructure
+
+    replies, bodies = model
+    replies.extend([
+        _call('open_form', {'forms': ['timer_and_work_propose']}),
+        _call('propose_timer_and_work_propose',
+              {'operation': 'create_task', 'project_id': late_lake_house,
+               'title': 'Fictional finish checklist', 'subtasks': ['Fictional check skirting']}),
+        _text('The task is ready for review.'),
+    ])
+    out = _ask(admin, 'Prepare a finish checklist task with a subtask to check skirting.')
+    assert out['drafts']
+    assert 'Fictional check skirting' in json.dumps(out['preview']['items'][0]['after']['subtasks'])
+    with SessionLocal() as db:
+        assert db.scalar(select(Task.id).where(Task.title == 'Fictional finish checklist')) is None
+    result = write(admin, 'post', f"/api/tickets/{out['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert result.status_code == 200, result.text
+    with SessionLocal() as db:
+        parent = db.scalar(select(Task).where(Task.title == 'Fictional finish checklist'))
+        child = db.scalar(select(Task).where(Task.title == 'Fictional check skirting'))
+        assert child.project_id == parent.project_id == late_lake_house
+        assert db.get(TaskStructure, child.id).parent_task_id == parent.id
+
+
+def test_leave_draft_is_bound_to_the_signed_in_employee_and_calendar_matches_people(admin, model, drafts, team):
+    from studioos.work_mgmt_models import LeaveRequest
+    from tests.test_people_leave import Y, decide, monday
+
+    replies, _ = model
+    day = monday(Y, 3).isoformat()
+    args = {'leave_type': 'Casual', 'from_date': day, 'to_date': day, 'reason': 'Fictional private reason'}
+    replies.extend([_call('open_form', {'forms': ['request_own_leave']}),
+                    _call('propose_request_own_leave', args), _text('The leave request is ready for review.')])
+    out = _ask(team['site'], 'Draft one day of casual leave for me.')
+    assert out['drafts'] and out['preview']['items'][0]['after']['user_id'] == team['site_id']
+    with SessionLocal() as db:
+        assert db.scalar(select(LeaveRequest.id).where(LeaveRequest.user_id == team['site_id'])) is None
+    assert decide(team['site'], out['ticket_id']).status_code == 403
+    assert decide(team['manager'], out['ticket_id']).status_code == 200
+    month = day[:7]
+    approved = [row for row in admin.get('/api/people/leave', params={'month': month}).json()['leave']
+                if row['state'] == 'approved']
+    replies.extend([_call('approved_leave', {'month': month}), _text('Here is the approved leave calendar.')])
+    calendar = _ask(admin, 'Who is on approved leave in this month?')
+    assert calendar['blocks'][0]['rows'] == [[r['name'], r['from_date'], r['to_date']] for r in approved]
+    assert 'Fictional private reason' not in json.dumps(calendar)
+    from studioos.agent_drafts import propose
+    with SessionLocal() as db:
+        employee = db.get(User, team['site_id'])
+        assert 'error' in propose('request_own_leave', {**args, 'user_id': team['manager_id']},
+                                  employee, 'fictional-denied', {}, db=db)
+
+
+def test_client_receipt_tool_matches_the_screen_fields_and_permissions(admin, books, drafts):
+    from studioos.agent_drafts import propose, tools_for
+    from studioos.sales_receipts import invoice_outstanding
+    from studioos.sales_routes import SalesReceiptIn
+    from types import SimpleNamespace
+
+    with SessionLocal() as db:
+        actor = db.scalar(select(User).where(User.username == 'admin'))
+        invoice = db.scalar(select(SalesInvoice).where(SalesInvoice.invoice_number == 'INV-PILOT-1'))
+        bank = db.scalar(select(GLAccount).where(GLAccount.entity_id == books['design'], GLAccount.kind == 'bank').limit(1))
+        fields = {'invoice_id': invoice.id, 'deposit_account_id': bank.id, 'amount_paise': 12_345,
+                  'receipt_date': invoice.invoice_date, 'reference': 'Fictional receipt parity'}
+        sink = {}
+        result = propose('record_client_receipt', fields, actor, 'fictional-receipt', sink, db=db)
+        assert result.get('status'), result
+        payload = sink['proposals'][0]['payload']
+        assert {k: v for k, v in payload.items() if k != 'idempotency_key'} == SalesReceiptIn(**fields).model_dump(exclude={'request_key'})
+        owed = invoice_outstanding(db, invoice.id)
+        assert owed == 68_000
+        oversized = propose('record_client_receipt', {**fields, 'amount_paise': owed + 1}, actor,
+                            'fictional-too-high', {}, db=db)
+        assert 'error' in oversized
+        viewer = SimpleNamespace(role='viewer')
+        assert not {'propose_record_client_receipt', 'propose_request_own_leave'} & {t['name'] for t in tools_for(viewer)}
+        assert 'error' in propose('record_client_receipt', fields, viewer, 'fictional-denied', {}, db=db)

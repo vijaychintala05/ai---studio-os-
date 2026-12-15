@@ -72,7 +72,7 @@ Write, rewrite, translate or brainstorm directly. Do not look up data for ordina
 A new topic leaves unfinished drafts alone. Use history to resolve references only. Ask which draft when several fit.
 For StudioOS facts, figures, dates and procedures use authorized results from this turn only. If empty or unavailable,
 say what could not be verified. Label general advice. Lead with the conclusion, then scope and evidence.
-For a data query use describe_data first, then query.
+For approved leave use approved_leave. To draft personal leave open request_own_leave.\nFor a data query use describe_data first, then query.
 """ + rules.replace(_SHORT, _V2_RULES + '- Keep replies concise. Use a table when it helps.')
 
 
