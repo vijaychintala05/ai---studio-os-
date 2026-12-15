@@ -636,7 +636,8 @@
 
 .tp-kanban {
   display: grid;
-  grid-template-columns: repeat(5, minmax(220px, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 1fr);
   gap: 12px;
   padding: 14px;
   overflow-x: auto;

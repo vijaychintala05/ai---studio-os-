@@ -1036,7 +1036,18 @@ const TP_VIEW_ICONS = {
   timeline: '<svg class="tp-view-icon" viewBox="0 0 16 16" aria-hidden="true"><line x1="2" y1="4" x2="9" y2="4"/><line x1="5" y1="8" x2="14" y2="8"/><line x1="3" y1="12" x2="11" y2="12"/></svg>',
 };
 
-const TP_PRIO_RANK = {Critical: 0, High: 1, Urgent: 1, Medium: 2, Low: 3};
+// These are real statuses for filtering and display, not available status transitions.
+const TP_NON_COMPLETION = [{key: 'closed', label: 'Closed'}, {key: 'cancelled', label: 'Cancelled'}];
+const TP_STATUS_FILTERS = [...TP_KANBAN_COLUMNS, ...TP_NON_COMPLETION];
+const TP_PRIO_RANK = {critical: 0, high: 1, medium: 2, low: 3};
+function tpFilterPriority(raw) {
+  const value = String(raw || 'Medium').toLowerCase();
+  return value === 'urgent' ? 'critical' : value; // old name for Critical, still present in saved records
+}
+function tpFilterStatus(raw) {
+  const value = String(raw || '').toLowerCase();
+  return TP_NON_COMPLETION.some(s => s.key === value) ? value : tpNormStatus(value);
+}
 
 function tpApplyInlineFilters(list, f, context) {
   const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean).map(s => String(s).toLowerCase()));
@@ -1065,10 +1076,10 @@ function tpApplyInlineFilters(list, f, context) {
     }
   }
   if (f.status && f.status !== 'all') {
-    out = out.filter(t => tpNormStatus(t.status) === f.status);
+    out = out.filter(t => tpFilterStatus(t.status) === f.status);
   }
   if (f.priority && f.priority !== 'all') {
-    out = out.filter(t => String(t.priority || 'Medium').toLowerCase() === f.priority.toLowerCase());
+    out = out.filter(t => tpFilterPriority(t.priority) === tpFilterPriority(f.priority));
   }
   if (f.taskType && f.taskType !== 'all') {
     out = out.filter(t => String(t.task_type || 'general').toLowerCase() === f.taskType.toLowerCase());
@@ -1089,7 +1100,7 @@ function tpApplyInlineFilters(list, f, context) {
   if (f.sort === 'start') {
     out.sort((a, b) => (a.start_date || '9999-99-99').localeCompare(b.start_date || '9999-99-99'));
   } else if (f.sort === 'priority') {
-    out.sort((a, b) => (TP_PRIO_RANK[a.priority || 'Medium'] ?? 2) - (TP_PRIO_RANK[b.priority || 'Medium'] ?? 2));
+    out.sort((a, b) => (TP_PRIO_RANK[tpFilterPriority(a.priority)] ?? 2) - (TP_PRIO_RANK[tpFilterPriority(b.priority)] ?? 2));
   } else if (f.sort === 'newest') {
     out.sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
   } else {
@@ -1270,7 +1281,7 @@ function tpRenderTaskViewBar({context, view, scope, projectId, counts, totalInSc
           </select>
           <select class="tp-filter-select ${f.status !== 'all' ? tpStatusToneClass(f.status) : ''}" aria-label="Filter by status" data-tp-flt="status" data-tp-ctx="${context}">
             <option value="all"${f.status === 'all' ? ' selected' : ''}>All statuses</option>
-            ${TP_KANBAN_COLUMNS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
+            ${TP_STATUS_FILTERS.map(c => `<option class="tp-opt-${c.key}" value="${c.key}"${f.status === c.key ? ' selected' : ''}>● ${esc(c.label)}</option>`).join('')}
           </select>
           <select class="tp-filter-select ${f.priority !== 'all' ? tpPriorityToneClass(f.priority) : ''}" aria-label="Filter by priority" data-tp-flt="priority" data-tp-ctx="${context}">
             <option value="all"${f.priority === 'all' ? ' selected' : ''}>All priorities</option>
@@ -1446,8 +1457,9 @@ function tpRenderTaskViews(rawList, {context = 'global', projectId = null, canAc
   }
 
   if (view === 'kanban') {
-    const cols = TP_KANBAN_COLUMNS.map(col => {
-      const items = list.filter(t => tpNormStatus(t.status) === col.key);
+    const statuses = new Set(list.map(t => tpFilterStatus(t.status)));
+    const cols = [...TP_KANBAN_COLUMNS, ...TP_NON_COMPLETION.filter(s => statuses.has(s.key))].map(col => {
+      const items = list.filter(t => tpFilterStatus(t.status) === col.key);
       return `<div class="tp-kanban-col" data-kanban-col="${col.key}">
         <div class="tp-kanban-head"><span>${esc(col.label)}</span><span class="tp-kanban-count">${items.length}</span></div>
         ${items.length
