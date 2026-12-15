@@ -268,7 +268,6 @@ function ppView() {
   const client = p.client_name ? (p.client_id && roleIn('CONTACT_ROLES', d.as_role || state.user?.role)
     ? '<button type="button" class="cx-link" data-bk="party" data-id="'+Number(p.client_id)+'">'+esc(p.client_name)+'</button>'
     : esc(p.client_name)) : '';
-  const canEdit = !d.as_role && roleIn('PROJECT_MANAGE_ROLES') && state.projectFormOptions?.companies.length;
   const canEditDetails = !d.as_role && roleIn('PROJECT_MANAGE_ROLES');
   const may = roles => !d.as_role && roles.includes(state.user?.role);
   const actions = (d.sections.includes('tasks') && may(['admin', 'manager', 'architect', 'site_engineer']) ? '<button type="button" class="btn btn-primary" data-pp="add-task">Add task</button>' : '') +
@@ -279,21 +278,8 @@ function ppView() {
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
     `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
     `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
-    `<div class="pp-edit">${canEdit ? '<button type="button" class="pp-back" data-pp="links">Change company or client</button>' : ''}` +
-    `${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit location, budget or contract value</button>' : ''}</div></div></div>`;
-  const editor = canEdit && state.pp.editLinks ? '<section class="panel section-gap"><form class="panel-body" id="ppLinksForm"><div class="form-grid">'+
-    projectOwnerFields(state.projectFormOptions, p)+'</div><div class="row-actions"><button type="submit" class="btn btn-primary">Send for approval</button>'+
-    '<button type="button" class="btn btn-secondary" data-pp="links-cancel">Cancel</button></div></form></section>' : '';
-  const rupees = paise => paise != null ? (Number(paise) / 100).toFixed(2) : '';
-  const curBudget = rupees(d.data?.money?.approved_budget_paise);
-  const curContract = rupees(d.data?.money?.contract_value_paise);
-  const detailsEditor = canEditDetails && state.pp.editDetails ? '<section class="panel section-gap"><form class="panel-body" id="ppDetailsForm"><div class="form-grid">'+
-    '<label class="g-field"><span>Location</span><input name="location" class="form-input" maxlength="200" value="'+esc(p.location || '')+'" data-was="'+esc(p.location || '')+'" placeholder="City or site address"></label>'+
-    (d.data?.money ? '<label class="g-field"><span>Approved budget (₹)</span><input name="budget" class="form-input" inputmode="decimal" value="'+esc(curBudget)+'" data-was="'+esc(curBudget)+'" placeholder="Not decided yet"></label>'+
-    '<label class="g-field"><span>Client contract value (₹)</span><input name="contract_value" class="form-input" inputmode="decimal" value="'+esc(curContract)+'" data-was="'+esc(curContract)+'" placeholder="Not decided yet"></label>' : '')+
-    '</div><div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>'+
-    '<button type="button" class="btn btn-secondary" data-pp="details-cancel">Cancel</button></div></form></section>' : '';
-  return top + editor + detailsEditor + tabBar + bodyPanel;
+    `<div class="pp-edit">${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</div></div></div>`;
+  return top + tabBar + bodyPanel;
 }
 
 const _ppRender = render;
@@ -311,8 +297,6 @@ render = function () {
 function openProject(id, tab = 'overview') {
   ppSelect(Number(id));
   state.pp.tab = tab;
-  state.pp.editLinks = false;
-  state.pp.editDetails = false;
   state.pp.contactEdit = null;
   switchView('project');
 }
@@ -327,15 +311,9 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-pp]');
   if (!b) return;
   if (b.dataset.pp === 'all') { ppSelect(null); switchView('projects'); }
-  if (b.dataset.pp === 'links' || b.dataset.pp === 'links-cancel') {
-    state.pp.editLinks = b.dataset.pp === 'links';
-    render();
-    document.querySelector(state.pp.editLinks ? '#ppLinksForm select' : '[data-pp="links"]')?.focus();
-  }
-  if (b.dataset.pp === 'edit-details' || b.dataset.pp === 'details-cancel') {
-    state.pp.editDetails = b.dataset.pp === 'edit-details';
-    render();
-    document.querySelector(state.pp.editDetails ? '#ppDetailsForm input' : '[data-pp="edit-details"]')?.focus();
+  if (b.dataset.pp === 'edit-details' && state.pp.data?.project && typeof openProjectPanel === 'function') {
+    // The New project panel, filled with what is saved: Edit shows every field New project asks for.
+    openProjectPanel({edit: state.pp.data.project});
   }
   if (b.dataset.pp === 'contact-add' || b.dataset.pp === 'contact-remove' || b.dataset.pp === 'contact-cancel') {
     const linkId = Number(b.dataset.link || 0);
@@ -389,69 +367,6 @@ document.addEventListener('submit', async e => {
       })});
       if (state.pp.id === projectId) { state.pp.contactEdit = null; render(); }
       notify(`Change request #${ticket.ticket_id} for the project contacts sent for approval. Track it in Inbox under Change requests.`);
-    } catch (error) { notify(error.message, true); }
-    finally { if (button) button.disabled = false; }
-    return;
-  }
-  if (e.target.id === 'ppDetailsForm' && state.pp.id) {
-    e.preventDefault();
-    const button = e.submitter;
-    if (button?.disabled) return;
-    if (button) button.disabled = true;
-    const projectId = state.pp.id;
-    const values = Object.fromEntries(new FormData(e.target));
-    const data = {id: projectId};
-    // Only what was changed is sent, so a request never asks someone to approve a change that changes nothing.
-    const location = String(values.location || '').trim();
-    if (location !== String(e.target.elements.location?.dataset.was || '').trim()) data.location = location;
-    // Budget and contract value are two different numbers; each is sent only when it was changed.
-    const amounts = [['budget', 'amount_paise', 'budget'], ['contract_value', 'contract_value_paise', 'client contract value']];
-    for (const [field, key, words] of amounts) {
-      const input = e.target.elements[field];
-      if (!input) continue;
-      const raw = String(input.value || '').replace(/,/g, '').trim();
-      if (raw === String(input.dataset.was || '')) continue;
-      const paise = raw === '' ? null : Math.round(Number(raw) * 100);
-      if (paise !== null && (!Number.isFinite(paise) || paise < 0)) {
-        if (button) button.disabled = false;
-        notify(`Enter a valid ${words} in rupees.`, true);
-        return;
-      }
-      data[key] = paise;
-      if (key === 'contract_value_paise' && (paise === null || !input.dataset.was)) data.contract_status = paise === null ? 'not_decided' : 'estimated';
-    }
-    if (Object.keys(data).length === 1) {
-      if (button) button.disabled = false;
-      notify('Nothing was changed, so nothing was sent.');
-      return;
-    }
-    try {
-      await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({
-        kind: 'update_project', data,
-        evidence: 'Project location, budget or contract value updated on the project page',
-      })});
-      if (state.pp.id === projectId) state.pp.editDetails = false;
-      await refresh();
-      notify(typeof draftSentMessage === 'function' ? draftSentMessage() : 'Project change sent for approval.');
-    } catch (error) { notify(error.message, true); }
-    finally { if (button) button.disabled = false; }
-    return;
-  }
-  if (e.target.id === 'ppLinksForm' && state.pp.id) {
-    e.preventDefault();
-    const button = e.submitter;
-    if (button?.disabled) return;
-    if (button) button.disabled = true;
-    const projectId = state.pp.id;
-    const values = Object.fromEntries(new FormData(e.target));
-    try {
-      await api('/api/tickets/proposals', {method: 'POST', body: JSON.stringify({
-        kind: 'update_project', data: {id: projectId, ...projectLinkValues(values)},
-        evidence: 'Company and client selected on the project page',
-      })});
-      if (state.pp.id === projectId) state.pp.editLinks = false;
-      await refresh();
-      notify('Project change sent for approval.');
     } catch (error) { notify(error.message, true); }
     finally { if (button) button.disabled = false; }
     return;

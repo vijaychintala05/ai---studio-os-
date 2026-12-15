@@ -86,7 +86,10 @@ function bkHomeView() {
   }
   const h = state.bk.home;
   const cards = h.companies.map(c => {
-    const totalBankPaise = (c.banks || []).reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
+    const cash = c.cash || [];
+    const accountCount = c.banks.length + cash.length;
+    const totalBankPaise = [...c.banks, ...cash].reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
+    const cashRows = cash.map(a => `<tr><td>${esc(a.name)} <span class="muted">Cash</span></td><td class="num">${esc(bkRs(a.balance_paise))}</td></tr>`).join('');
     const banks = c.banks.map(b => `<tr><td>${esc(b.name)} <span class="muted">${esc(b.masked)}</span></td><td class="num">${esc(bkRs(b.balance_paise))}</td></tr>`).join('');
     const owed = c.owed_by_supplier.map(s => `<tr><td><button type="button" class="cx-link" data-bk="party" data-id="${Number(s.party_id)}">${esc(s.name || 'Supplier ' + s.party_id)}</button></td><td class="num">${esc(bkRs(s.owed_paise))}</td></tr>`).join('');
     const unmatchedCount = Number(c.unmatched_payments?.count || 0);
@@ -96,7 +99,7 @@ function bkHomeView() {
       : '<span class="muted">none yet</span>';
     return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} owed to suppliers</div></div></div><div class="panel-body">` +
       `<div class="sense-kpi-grid">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${c.banks.length} account${c.banks.length === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Posted expenses</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Approved &amp; posted</div></div>` +
@@ -104,7 +107,7 @@ function bkHomeView() {
       `</div>` +
       `<div class="w-sub">What you owe suppliers, by due date</div>${bkAgeing(c.ageing)}` +
       `<div class="money-split-grid">` +
-      `<div class="money-split-col"><div class="w-sub">Bank accounts</div>${banks ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}</tbody></table></div>` : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
+      `<div class="money-split-col"><div class="w-sub">Bank and cash accounts</div>${banks || cashRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}${cashRows}</tbody></table></div>` : ''}${banks ? '' : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
       `<div class="money-split-col"><div class="w-sub">Owed, by supplier</div>${owed ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Owed</th></tr></thead><tbody>${owed}</tbody></table></div>` : '<p class="muted">Nothing owed.</p>'}</div>` +
       `</div>` +
       bkCompanyProjects(c.projects) +
@@ -225,22 +228,105 @@ function bkBillsDueHtml() {
 
 const bkAddDays = addDaysIso;
 
+/* One definition of a supplier's or client's details. New supplier, New client and Edit details all draw from it, so
+   Edit details always shows every field the create panel asked for, filled with what was saved, and the two cannot
+   drift apart again. */
+const PARTY_GST_TREATMENTS = {
+  vendor: [['unregistered', 'Unregistered Business'], ['registered_regular', 'Registered — Regular'],
+           ['registered_composition', 'Registered — Composition'], ['overseas', 'Overseas']],
+  client: [['unregistered', 'Unregistered / Individual'], ['registered_regular', 'Registered — Regular'],
+           ['registered_composition', 'Registered — Composition'], ['overseas', 'Overseas'], ['consumer', 'Consumer']],
+};
+
+function partyFields(kind) {
+  const supplier = kind === 'vendor';
+  return [
+    {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
+     placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
+    {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
+    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric"', placeholder: '9876543210'},
+    {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
+    ...(supplier ? [{name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: 'Tiles, Carpentry, Electrical'}] : []),
+    {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
+    ...(supplier ? [{name: 'default_tds_section', label: 'Default TDS section', type: 'tds'}] : []),
+    {name: 'billing_address', label: 'Billing address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
+    ...(supplier ? [{name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11"', placeholder: 'HDFC0001234'},
+                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40"', placeholder: 'XXXX1234'}] : []),
+  ];
+}
+
+// One supplier or client field's control. ``editing`` is true when ``saved`` is a saved record's value: a GST
+// treatment that was never set then stays "Not set" until someone picks one, instead of quietly becoming Unregistered.
+function partyControlHtml(kind, f, saved, editing = false, id = '') {
+  const idAttr = id ? ` id="${esc(id)}"` : '';
+  if (f.type === 'gst') {
+    const options = PARTY_GST_TREATMENTS[kind === 'vendor' ? 'vendor' : 'client'].slice();
+    if (saved && !options.some(([key]) => key === saved)) options.push([saved, String(saved).replace(/_/g, ' ')]);
+    const unset = editing && !saved;
+    const chosen = saved || (unset ? '' : 'unregistered');
+    return `<select name="gst_treatment" class="form-input"${idAttr}${unset ? '' : ' required'}>${unset ? '<option value="" selected>Not set</option>' : ''}${options.map(([key, label]) =>
+      `<option value="${esc(key)}"${key === chosen ? ' selected' : ''}>${esc(label)}</option>`).join('')}</select>`;
+  }
+  if (f.type === 'tds') {
+    const opts = typeof tdsSectionOptions === 'function' ? tdsSectionOptions(String(saved), false) : '<option value="">None</option>';
+    const known = typeof tdsSectionOptions !== 'function' || !saved || opts.includes(`value="${esc(saved)}"`);
+    return `<select name="default_tds_section" class="form-input"${idAttr}>${opts}${known ? '' : `<option value="${esc(saved)}" selected>${esc(saved)}</option>`}</select>`;
+  }
+  return `<input name="${f.name}" class="form-input"${idAttr}${f.attrs || ''} value="${esc(saved)}"${f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : ''}>`;
+}
+
+// The fields of a supplier (kind 'vendor') or client form. ``values`` is the saved record when editing; a new record
+// gets the default payment terms.
+function partyFieldsHtml(kind, values = null) {
+  const v = values || {payment_terms_days: typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30};
+  return partyFields(kind).map(f =>
+    `<label class="g-field"><span>${esc(f.label)}</span>${partyControlHtml(kind, f, v[f.name] ?? '', Boolean(values))}</label>`).join('');
+}
+
+// The Inbox draft editor: a new or changed client or supplier draft is edited with the same labels, choices and limits
+// as the client and supplier forms (partyFields), not raw key names and free text.
+const PARTY_DRAFT_KINDS = {create_client: 'client', update_client: 'client', create_vendor: 'vendor', update_vendor: 'vendor'};
+function withContactFields(item, plan) {
+  const kind = PARTY_DRAFT_KINDS[item?.item_type];
+  if (!kind) return plan;
+  const fields = partyFields(kind);
+  return plan.map(entry => {
+    const field = fields.find(f => f.name === entry.key);
+    return field && entry.kind !== 'readonly' ? {...entry, contactField: {...field, kind}} : entry;
+  });
+}
+function contactFieldLabel(field) {
+  return field.label;
+}
+function contactControlHtml(field, values, id) {
+  const saved = values[field.name] ?? '';
+  return partyControlHtml(field.kind, field, saved, true, id);
+}
+
+// What a filled supplier or client form says, in the shape the server takes.
+function partyFormValues(form, kind) {
+  const out = {};
+  for (const f of partyFields(kind)) {
+    const el = form.elements.namedItem(f.name);
+    if (!el) continue;
+    if (f.type === 'number') out[f.name] = el.value === '' ? null : Number(el.value);
+    else out[f.name] = f.type === 'gst' || f.type === 'tds' ? el.value : String(el.value).trim();
+  }
+  return out;
+}
+
+// The server's rule, said before sending: a GST-registered supplier or client needs its GSTIN.
+function partyGstinMissing(values) {
+  return String(values.gst_treatment || '').startsWith('registered') && !String(values.gstin || '').trim()
+    ? 'GSTIN is mandatory for a GST-registered supplier or client. Enter it, or choose another GST treatment.' : '';
+}
+
 function bkVendorFormHtml() {
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New supplier</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
-    `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` +
-    `<label class="g-field"><span>Supplier name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sri Ram Traders"></label>` +
-    `<label class="g-field"><span>GST treatment *</span><select name="gst_treatment" class="form-input" required><option value="unregistered">Unregistered Business</option><option value="registered_regular">Registered — Regular</option><option value="registered_composition">Registered — Composition</option><option value="overseas">Overseas</option></select></label>` +
-    `<label class="g-field"><span>GSTIN (mandatory if registered)</span><input name="gstin" class="form-input" maxlength="15" placeholder="29ABCDE1234F1Z5"></label>` +
-    `<label class="g-field"><span>PAN</span><input name="pan" class="form-input" maxlength="10" placeholder="ABCDE1234F"></label>` +
-    `<label class="g-field"><span>State code (2-digit)</span><input name="state_code" class="form-input" maxlength="2" placeholder="29"></label>` +
-    `<label class="g-field"><span>Phone (10 digits)</span><input name="phone" class="form-input" maxlength="10" placeholder="9876543210"></label>` +
-    `<label class="g-field"><span>Email</span><input name="email" type="email" class="form-input" maxlength="120" placeholder="accounts@vendor.example"></label>` +
-    `<label class="g-field"><span>Trade / category</span><input name="trade" class="form-input" maxlength="120" placeholder="Tiles, Carpentry, Electrical"></label>` +
-    `<label class="g-field"><span>Payment terms (days)</span><input name="payment_terms_days" type="number" class="form-input" min="0" max="365" value="${(typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)}"></label>` +
-    `<label class="g-field"><span>Default TDS section</span><select name="default_tds_section" class="form-input">${tdsSectionOptions('', false)}</select></label>` +
-    `<label class="g-field"><span>Billing address</span><input name="billing_address" class="form-input" maxlength="300" placeholder="Street, City, State"></label>` +
-    `<label class="g-field"><span>Bank IFSC</span><input name="bank_ifsc" class="form-input" maxlength="11" placeholder="HDFC0001234"></label>` +
-    `<label class="g-field"><span>Bank account (masked)</span><input name="bank_masked_number" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
+    `<form id="bkVendorForm" data-request-key="${esc(formRequestKey())}"><div class="g-form">` + partyFieldsHtml('vendor') +
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send supplier for approval</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
@@ -330,6 +416,13 @@ async function bkShowGstTreatment(form) {
   } catch (e) { note.textContent = ''; }
 }
 
+/* An item's fields: the same name and unit, labels and limits wherever an item is added or changed (the bill form and
+   Reports, Item list). The server's limit is item_list.clean_name: 2 to 120 characters. */
+function bkItemFieldsHtml(units, item = {}, prefix = '') {
+  return `<label class="g-field"><span>Item name</span><input name="${prefix}name" class="form-input" minlength="2" maxlength="120" placeholder="e.g. 18mm BWP plywood" value="${esc(item.name || '')}"></label>` +
+    `<label class="g-field"><span>Unit</span><select name="${prefix}unit" class="form-input">${(units || []).map(u => `<option value="${esc(u)}"${u === item.unit ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select></label>`;
+}
+
 function bkBillFormHtml() {
   const opts = state.bk.billOpts;
   if (!opts) return '<section class="panel section-gap"><div class="panel-body"><div class="loading">Loading bill form…</div></div></section>';
@@ -362,8 +455,7 @@ function bkBillFormHtml() {
     `<div class="file-previews" aria-live="polite">${typeof filePreviewsHtml === 'function' ? filePreviewsHtml() : ''}</div><small class="muted">Up to 5 photos (JPG or PNG) or PDFs, 8 MB each.</small></div>` +
     `<div class="w-sub">Bill lines</div><div id="bkBillLines">${bkBillLineRow(opts, entId)}</div>` +
     `<details class="bk-new-item"><summary>Item not on the list? Add it</summary><div class="g-form">` +
-    `<label class="g-field"><span>Item name</span><input name="new_item_name" class="form-input" maxlength="120" placeholder="e.g. 18mm BWP plywood"></label>` +
-    `<label class="g-field"><span>Unit</span><select name="new_item_unit" class="form-input">${(opts.units || []).map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('')}</select></label>` +
+    bkItemFieldsHtml(opts.units, {}, 'new_item_') +
     `<div class="g-field"><span>&nbsp;</span><button type="button" class="btn btn-secondary btn-sm" data-bk="new-item">Send for approval</button></div></div>` +
     `<small class="muted">It joins the item list once approved, so every bill names it the same way.</small></details>` +
     ((opts.items || []).length ? `<details class="bk-item-costs"><summary>Compare an item's cost by project</summary>` +
@@ -632,6 +724,7 @@ function bkProposeEntryReversal(kind, id, reason) {
 
 /* Recorded expenses, like Zoho's Expenses list: reverse a wrong one or correct its amount; both drafts go for approval. */
 function bkExpensesHtml(d) {
+  if (state.bk) state.bk.expenses = d;
   const rows = d?.expenses || [];
   if (!rows.length) return '<p class="muted">No expenses recorded yet.</p>';
   const canWrite = BK_WRITE_ROLES.includes(state.user?.role);
@@ -640,7 +733,7 @@ function bkExpensesHtml(d) {
   const body = rows.map(x => {
     const ref = `${x.vendor || x.note || 'expense'} on ${x.date}`;
     const btn = (act, label) => `<button type="button" class="btn btn-secondary btn-sm" data-bk-expense-action="${act}" data-id="${Number(x.id)}" data-paise="${Number(x.amount_paise)}" data-ref="${esc(ref)}">${label}</button>`;
-    const actions = !canWrite ? '' : x.can_reverse ? `<div class="money-row-actions">${btn('amount', 'Change amount')}${btn('reverse', 'Reverse')}</div>`
+    const actions = !canWrite ? '' : x.can_reverse ? `<div class="money-row-actions">${btn('edit', 'Change')}${btn('reverse', 'Reverse')}</div>`
       : `<span class="muted">${esc(x.blocked_reason)}</span>`;
     const sub = [x.note, x.project, x.category, x.reference_number ? `Ref ${x.reference_number}` : '', manyCompanies ? x.company : '']
       .filter(Boolean).map(esc).join(' · ');
@@ -653,7 +746,8 @@ function bkExpensesHtml(d) {
   const total = rows.reduce((sum, x) => sum + Number(x.amount_paise || 0), 0);
   // The list holds the latest 200; say so rather than let an older expense look missing.
   const more = d.truncated ? `<p class="muted">Showing the latest ${rows.length} expenses. Older ones are in the reports.</p>` : '';
-  return `<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
+  const editing = canWrite ? rows.find(x => x.id === Number(state.bk?.expenseEditId) && x.can_reverse) : null;
+  return `${editing ? bkExpenseEditHtml(editing) : ''}<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
     `<input type="search" id="bkExpSearch" class="form-input" data-bk-exp-search autocomplete="off">` +
     `<p class="muted" data-bk-exp-summary aria-live="polite">${rows.length} expense${rows.length === 1 ? '' : 's'} · Total ${esc(bkRs(total))}</p>` +
     `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
@@ -765,6 +859,130 @@ function bkFilterPaymentsMade(root) {
   });
   const none = root.querySelector('#bkPaidNone');
   if (none) none.hidden = shown > 0;
+}
+
+/* Changing a recorded expense: the fields of New expense (same labels), filled with what was posted. The old entry is
+   reversed and a corrected one posted once approved, so only what changed is sent, with the reason. */
+// The Record expense form's own choices (accounts, suppliers, customers, paying accounts) for one company.
+function bkExpenseEditOpts(entityId) {
+  const r = state.bk.expenseOpts?.[Number(entityId)];
+  return r ? (r.recipes || []).find(x => x.key === 'expense') || null : null;
+}
+
+function bkExpenseEditHtml(x) {
+  const o = state.bk.billOpts;
+  const r = bkExpenseEditOpts(x.entity_id);
+  const head = `<section class="panel money-inline-panel section-gap" data-bk-exp-edit><div class="panel-head"><div><div class="panel-title">Change this expense</div>` +
+    `<div class="muted">${esc(x.vendor || x.note || 'Expense')} on ${esc(bkDay(x.date))}. Once approved, the old entry is reversed and the corrected one posted.</div></div>` +
+    '<button type="button" class="btn btn-secondary btn-sm" data-bk-exp-edit-cancel>Close</button></div><div class="panel-body">';
+  if (!o || !r) return head + '<div class="loading">Loading the form…</div></div></section>';
+  const opt = (value, label, chosen) => `<option value="${esc(value)}"${String(value) === String(chosen ?? '') ? ' selected' : ''}>${esc(label)}</option>`;
+  const has = (list, id) => (list || []).some(a => Number(a.id) === Number(id));
+  // The same lists, labels and limits as Record expense; a choice no longer offered there stays shown as it is.
+  const groups = new Map();
+  for (const a of r.items || []) {
+    const g = a.account_type_label || 'Other';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(opt(a.id, (a.code ? a.code + ' · ' : '') + a.name, x.expense_account_id));
+  }
+  const accounts = (has(r.items, x.expense_account_id) ? '' : opt(x.expense_account_id, 'The account it was posted to', x.expense_account_id)) +
+    [...groups.entries()].map(([g, list]) => `<optgroup label="${esc(g)}">${list.join('')}</optgroup>`).join('');
+  const vendorNow = x.vendor_id ? x.vendor_id : 'none';
+  const vendors = '<option value="">Select a supplier</option>' + (has(r.parties, x.vendor_id) || !x.vendor_id ? '' : opt(x.vendor_id, x.vendor || 'Its supplier', vendorNow)) +
+    (r.parties || []).map(v => opt(v.id, v.name, vendorNow)).join('') + opt('none', 'No supplier', vendorNow);
+  const staffClaim = Boolean(x.staff_claim);
+  const paid = staffClaim ? opt('', 'Paid by a staff member (a claim)', '') :
+    '<option value="">Select an account</option>' + (has(r.paid_through, x.paid_through_id) ? '' : opt(x.paid_through_id, x.paid_through || 'Its paying account', x.paid_through_id)) +
+    (r.paid_through || []).map(a => opt(a.id, a.name, x.paid_through_id)).join('');
+  const customers = '<option value="">Select a customer</option>' + (has(r.customers, x.customer_id) || !x.customer_id ? '' : opt(x.customer_id, 'Its customer', x.customer_id)) +
+    (r.customers || []).map(c => opt(c.id, c.name, x.customer_id)).join('');
+  const projects = (o.projects || []).filter(pr => Number(pr.company_id) === Number(x.entity_id));
+  const knownProject = !x.project_id || projects.some(pr => Number(pr.id) === Number(x.project_id));
+  const field = (label, control) => `<label class="g-field"><span>${label}</span>${control}</label>`;
+  return head + `<form id="bkExpenseEditForm" data-id="${Number(x.id)}"><div class="g-form">` +
+    field('Date *', `<input type="date" name="date" class="form-input" required value="${esc(x.date)}">`) +
+    field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${accounts}</select>`) +
+    field('Amount *', `<input name="amount" class="form-input" required inputmode="decimal" value="${(Number(x.amount_paise) / 100).toFixed(2)}">`) +
+    field('Paid Through *', `<select name="paid_through_id" class="form-input"${staffClaim ? ' disabled' : ' required'}>${paid}</select>`) +
+    field('Supplier *', `<select name="vendor_id" class="form-input" required>${vendors}</select>`) +
+    field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
+    field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
+    field('Customer Name', `<select name="customer_id" class="form-input">${customers}</select>`) +
+    // A tick box, as on Record expense; it is sent only with a customer chosen.
+    `<label class="zx-inline"><input type="checkbox" name="billable" value="true"${x.billable_flag ? ' checked' : ''}> <span>Billable</span></label>` +
+    field('Project', `<select name="project_id" class="form-input"><option value="">Office / common costs</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
+    field('Notes', `<textarea name="note" class="form-input" rows="3" maxlength="400">${esc(x.note || '')}</textarea>`) +
+    field('Why *', '<input name="reason" class="form-input" required maxlength="400">') +
+    '</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send change for approval</button>' +
+    '<button type="button" class="btn btn-secondary" data-bk-exp-edit-cancel>Cancel</button></div></form></div></section>';
+}
+
+// Only what the Change form changed, as the correction draft's fields. Throws when nothing changed.
+function bkExpenseEditChanges(x, v) {
+  const amount = bkParsePaise(v.amount);
+  if (!amount) throw new Error('Enter an amount in rupees, like 1250.50.');
+  const reason = String(v.reason || '').trim();
+  if (!reason) throw new Error('Say why the expense is changing.');
+  const data = {expense_id: Number(x.id), before_amount_paise: Number(x.amount_paise), amount_paise: amount, reason};
+  const id = raw => (raw === '' || raw === undefined || raw === 'none' ? null : Number(raw));
+  if (v.date && v.date !== x.date) data.date = v.date;
+  if (v.vendor_id === '') throw new Error('Choose a supplier, or No supplier.');
+  const vendor = id(v.vendor_id);
+  if (vendor !== (x.vendor_id ?? null)) data.vendor_id = vendor;
+  const payee = String(v.no_vendor_name || '').trim();
+  if (vendor === null) {
+    if (payee.length < 2) throw new Error('Say who was paid when you choose No supplier.');
+    if (payee !== String(x.no_vendor_name || '')) data.no_vendor_name = payee;
+  } else if (payee && payee !== String(x.no_vendor_name || '')) {
+    throw new Error('Who was paid is only for No supplier. Clear it, or choose No supplier.');
+  }
+  if (v.paid_through_id !== undefined && !x.staff_claim && id(v.paid_through_id) !== (x.paid_through_id ?? null)) data.paid_through_id = id(v.paid_through_id);
+  if (id(v.expense_account_id) !== (x.expense_account_id ?? null)) data.expense_account_id = id(v.expense_account_id);
+  if (id(v.customer_id) !== (x.customer_id ?? null)) data.customer_id = id(v.customer_id);
+  const billable = v.billable === 'true' || v.billable === true || v.billable === '1';
+  if (billable && id(v.customer_id) === null) throw new Error('Choose a customer to make this expense billable.');
+  if (billable !== Boolean(x.billable_flag)) data.billable = billable;
+  if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
+  const ref = String(v.reference_number || '').trim();
+  if (ref !== String(x.reference_number || '')) data.reference_number = ref;
+  const note = String(v.note || '').trim();
+  if (note !== String(x.note || '')) data.note = note;
+  if (Object.keys(data).length === 4 && amount === Number(x.amount_paise)) throw new Error('Nothing is changed yet. Change a field first.');
+  return data;
+}
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest?.('#bkExpenseEditForm');
+  if (!form) return;
+  e.preventDefault();
+  const x = (state.bk.expenses?.expenses || []).find(r => r.id === Number(form.dataset.id));
+  if (!x) return;
+  // A tick box counts only when ticked (its value is there either way).
+  const v = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.type === 'checkbox' ? (el.checked ? el.value : '') : el.value]));
+  const button = form.querySelector('button[type="submit"]');
+  try {
+    const data = bkExpenseEditChanges(x, v);
+    if (button) button.disabled = true;
+    const res = await bkProposeExpenseChange('finance_correct_expense', data);
+    state.bk.expenseEditId = null;
+    notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
+    bkRedrawExpenses();
+  } catch (err) {
+    notify(err.message, true);
+    if (button) button.disabled = false;
+  }
+});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('[data-bk-exp-edit-cancel]')) return;
+  state.bk.expenseEditId = null;
+  bkRedrawExpenses();
+});
+
+// The expenses list lives in a drawer that render() does not draw, so it is drawn again in place.
+function bkRedrawExpenses() {
+  const box = document.querySelector('[data-bk-exp-list]')?.parentElement;
+  if (box && state.bk.expenses) box.innerHTML = bkExpensesHtml(state.bk.expenses);
 }
 
 function bkProposeExpenseChange(kind, data) {
@@ -1124,19 +1342,8 @@ function bkPartyView() {
       `<button type="button" class="btn btn-secondary btn-sm" data-bk="open-vendor-credit" data-vendor="${Number(p.id)}">Supplier credit</button>` +
       (hasOpenBills ? `<button type="button" class="btn btn-accent btn-sm" data-bk="party-pay-bills" data-vendor="${Number(p.id)}" data-vendor-name="${esc(p.name)}">Pay open bills (${openBillCount})</button>` : '') + `</div>` : '') +
     `</div>`;
-  const metaItems = [
-    ['Type', p.kind],
-    p.trade ? ['Trade', p.trade] : null,
-    p.phone ? ['Phone', p.phone] : null,
-    p.email ? ['Email', p.email] : null,
-    p.gst_treatment ? ['GST treatment', String(p.gst_treatment).replace(/_/g, ' ')] : null,
-    p.gstin ? ['GSTIN', p.gstin] : null,
-    p.pan ? ['PAN', p.pan] : null,
-    p.payment_terms_days != null ? ['Payment terms', `${Number(p.payment_terms_days)} days`] : null,
-    p.default_tds_section ? ['Default TDS', p.default_tds_section] : null,
-    p.billing_address ? ['Address', p.billing_address] : null,
-    (p.bank_ifsc || p.bank_masked_number) ? ['Bank', [p.bank_ifsc, p.bank_masked_number].filter(Boolean).join(' · ')] : null,
-  ].filter(Boolean).map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+  const metaItems = [['Type', {vendor: 'Supplier', client: 'Client'}[p.kind] || p.kind], ...bkPartyDetails(p)]
+    .map(([k, v]) => `<div class="money-meta-item"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
   const isClient = p.kind === 'client' || Boolean(d.client_statement);
   const cs = d.client_statement;
   const clientSection = isClient && d.amounts
@@ -1196,22 +1403,34 @@ function bkSupplierAccount(acc) {
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
 function bkMayEditParty() { return roleIn('MONEY_READ_ROLES'); }
 
+// What the contact page lists: every field the New and Edit forms collect, with the same labels, shown as read.
+function bkPartyDetails(p) {
+  const kind = p.kind === 'vendor' ? 'vendor' : 'client';
+  const gst = Object.fromEntries(PARTY_GST_TREATMENTS[kind]);
+  return partyFields(kind).filter(f => f.name !== 'name').map(f => {
+    const raw = p[f.name];
+    if ((raw == null || raw === '') && f.name === 'gst_treatment') return [f.label.replace(/\s*\*$/, ''), 'Not set'];
+    if (raw == null || raw === '') return null;
+    const shown = f.name === 'gst_treatment' ? (gst[raw] || String(raw).replace(/_/g, ' '))
+      : f.name === 'payment_terms_days' ? `${Number(raw)} days` : String(raw);
+    return [f.label.replace(/\s*\*$/, ''), shown];
+  }).filter(Boolean);
+}
+
+// Only what the Edit details form changed. A field left as it was is not sent, so "Not set" stays not set; cleared
+// payment terms are sent as null, which the server reads as "the usual terms".
+function bkPartyEditChanges(values, saved) {
+  const out = {};
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== (saved[name] ?? (name === 'payment_terms_days' ? null : ''))) out[name] = value;
+  }
+  return out;
+}
+
 function bkPartyEditForm(p) {
-  const client = p.kind !== 'vendor';
-  const field = (name, label, value, extra = '') =>
-    `<label class="g-field"><span>${label}</span><input name="${name}" class="form-input" value="${esc(value ?? '')}"${extra}></label>`;
-  const treatments = ['unregistered', 'registered_regular', 'registered_composition', 'consumer', 'overseas'];
-  const gst = `<label class="g-field"><span>GST treatment</span><select name="gst_treatment" class="form-input">${treatments.map(t =>
-    `<option value="${t}"${t === p.gst_treatment ? ' selected' : ''}>${esc(t.replace(/_/g, ' '))}</option>`).join('')}</select></label>`;
-  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="form-grid">` +
-    field('name', 'Name', p.name, ' required minlength="2" maxlength="200"') + field('phone', 'Phone', p.phone, ' inputmode="tel" maxlength="20"') +
-    field('email', 'Email', p.email, ' type="email" maxlength="120"') + gst + field('gstin', 'GSTIN', p.gstin, ' maxlength="15"') +
-    field('pan', 'PAN', p.pan, ' maxlength="10"') + field('state_code', 'GST state code', p.state_code, ' maxlength="2" inputmode="numeric"') +
-    field('billing_address', 'Address', p.billing_address, ' maxlength="300"') +
-    field('payment_terms_days', 'Payment terms (days)', p.payment_terms_days, ' type="number" min="0" max="365"') +
-    (client ? '' : field('default_tds_section', 'Default TDS section', p.default_tds_section, ' maxlength="16"') +
-      field('bank_ifsc', 'Bank IFSC', p.bank_ifsc, ' maxlength="11"') + field('bank_masked_number', 'Bank account (last digits only)', p.bank_masked_number, ' maxlength="40"')) +
-    `</div>${client ? '<p class="muted">A new name or phone also shows on this client’s projects once approved.</p>' : ''}` +
+  const kind = p.kind === 'vendor' ? 'vendor' : 'client';
+  return `<form id="bkPartyEditForm" data-party="${Number(p.id)}"><div class="g-form">` + partyFieldsHtml(kind, p) +
+    `</div>${kind === 'client' ? '<p class="muted">A new name or phone also shows on this client’s projects once approved.</p>' : ''}` +
     '<div class="row-actions section-gap"><button type="submit" class="btn btn-primary">Send for approval</button>' +
     '<button type="button" class="btn btn-secondary" data-bk="party-edit-cancel">Cancel</button></div></form>';
 }
@@ -1231,10 +1450,10 @@ document.addEventListener('submit', async e => {
   if (!p) return;
   const body = {request_key: form.dataset.requestKey || formRequestKey()};
   form.dataset.requestKey = body.request_key;
-  for (const input of form.querySelectorAll('input, select')) {
-    const value = input.name === 'payment_terms_days' ? (input.value === '' ? null : Number(input.value)) : String(input.value).trim();
-    if (value !== (p[input.name] ?? (input.name === 'payment_terms_days' ? null : ''))) body[input.name] = value;
-  }
+  const values = partyFormValues(form, p.kind === 'vendor' ? 'vendor' : 'client');
+  const gstError = partyGstinMissing(values);
+  if (gstError) { notify(gstError, true); return; }
+  Object.assign(body, bkPartyEditChanges(values, p));
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   try {
@@ -1352,29 +1571,29 @@ document.addEventListener('click', e => {
   }
   const expenseAction = e.target.closest('[data-bk-expense-action]');
   if (expenseAction && !expenseAction.disabled) {
-    const id = Number(expenseAction.dataset.id), before = Number(expenseAction.dataset.paise);
+    const id = Number(expenseAction.dataset.id);
     const ref = expenseAction.dataset.ref || 'this expense';
     (async () => {
-      let data, kind;
-      if (expenseAction.dataset.bkExpenseAction === 'amount') {
-        const raw = await askText(`What should the amount for ${ref} be, in rupees? The old entry is reversed and a corrected one is drafted for approval.`, (before / 100).toFixed(2), 'Next');
-        if (typeof raw !== 'string') return;
-        const amount = bkParsePaise(raw);
-        if (!amount) { notify('Enter an amount in rupees, like 1250.50.', true); return; }
-        if (amount === before) { notify('That is the same amount.', true); return; }
-        const reason = await askText(`Why change ${ref}?`, '', 'Draft correction');
-        if (!reason || !String(reason).trim()) return;
-        kind = 'finance_correct_expense';
-        data = {expense_id: id, before_amount_paise: before, amount_paise: amount, reason: String(reason).trim()};
-      } else {
-        const reason = await askText(`Why reverse ${ref}? A reversing entry is drafted for approval; the expense and its reversal stay in the ledger history.`, '', 'Draft reversal');
-        if (!reason || !String(reason).trim()) return;
-        kind = 'finance_reverse_expense';
-        data = {expense_id: id, reason: String(reason).trim()};
+      if (expenseAction.dataset.bkExpenseAction === 'edit') {
+        state.bk.expenseEditId = id;
+        if (!state.bk.billOpts) {
+          api('/api/books/bill-options').then(r => { state.bk.billOpts = r; bkRedrawExpenses(); }).catch(err => notify(err.message, true));
+        }
+        const row = (state.bk.expenses?.expenses || []).find(r => r.id === id);
+        if (row && !bkExpenseEditOpts(row.entity_id)) {
+          api('/api/finance-ledger/entry-form/' + Number(row.entity_id))
+            .then(r => { state.bk.expenseOpts = {...(state.bk.expenseOpts || {}), [Number(row.entity_id)]: r}; bkRedrawExpenses(); })
+            .catch(err => notify(err.message, true));
+        }
+        bkRedrawExpenses();
+        document.querySelector('[data-bk-exp-edit]')?.scrollIntoView?.({block: 'start'});
+        return;
       }
+      const reason = await askText(`Why reverse ${ref}? A reversing entry is drafted for approval; the expense and its reversal stay in the ledger history.`, '', 'Draft reversal');
+      if (!reason || !String(reason).trim()) return;
       expenseAction.disabled = true;
       try {
-        const res = await bkProposeExpenseChange(kind, data);
+        const res = await bkProposeExpenseChange('finance_reverse_expense', {expense_id: id, reason: String(reason).trim()});
         notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Ticket #${res.ticket_id} sent for approval.`);
       } catch (err) {
         notify(err.message, true);
@@ -1826,25 +2045,16 @@ document.addEventListener('submit', async e => {
   const vForm = e.target.closest('#bkVendorForm');
   if (vForm) {
     e.preventDefault();
+    const gstError = typeof partyGstinMissing === 'function' ? partyGstinMissing(partyFormValues(vForm, 'vendor')) : '';
+    if (gstError) { notify(gstError, true); return; }
     const btn = vForm.querySelector('button[type="submit"]');
     if (btn) btn.disabled = true;
     try {
       const res = await api('/api/books/vendors', {
         method: 'POST',
         body: JSON.stringify({
-          name: vForm.name.value.trim(),
-          gst_treatment: vForm.gst_treatment.value,
-          gstin: vForm.gstin.value.trim(),
-          pan: vForm.pan.value.trim(),
-          state_code: vForm.state_code.value.trim(),
-          phone: vForm.phone.value.trim(),
-          email: vForm.email.value.trim(),
-          trade: vForm.trade.value.trim(),
+          ...partyFormValues(vForm, 'vendor'),
           payment_terms_days: Number(vForm.payment_terms_days.value || (typeof defaultTermsDays === 'function' ? defaultTermsDays() : 30)),
-          default_tds_section: vForm.default_tds_section.value,
-          billing_address: vForm.billing_address.value.trim(),
-          bank_ifsc: vForm.bank_ifsc.value.trim(),
-          bank_masked_number: vForm.bank_masked_number.value.trim(),
           request_key: vForm.dataset.requestKey || formRequestKey(),
         }),
       });

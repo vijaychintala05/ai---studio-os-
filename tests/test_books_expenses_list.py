@@ -73,7 +73,7 @@ process.stdout.write(JSON.stringify({html, viewer: bkExpensesHtml({expenses: row
     out = json.loads(subprocess.run(['node', '-'], input=script, text=True, capture_output=True, check=True).stdout)
     html = out['html']
     assert 'Fictional Paints' in html and 'Primer' in html and 'Fictional Villa' in html
-    assert html.count('data-bk-expense-action="reverse"') == 1 and html.count('data-bk-expense-action="amount"') == 1
+    assert html.count('data-bk-expense-action="reverse"') == 1 and html.count('data-bk-expense-action="edit"') == 1
     assert 'data-id="3"' in html and 'data-paise="12345"' in html
     assert 'Undo the staff payback first.' in html
     assert 'data-bk-expense-action' not in out['viewer']

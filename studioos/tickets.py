@@ -73,13 +73,13 @@ ALLOWED_FIELDS={
  task_controls.TASK_TEMPLATE_CREATE_TYPE: {'name','stage','task_type','title','description','priority','review_requirement','checklist','due_offset_days'},
  task_controls.TASK_TEMPLATE_DELETE_TYPE: {'template_id','id'},
  'create_project':set(form_field_defs.ticket_keys('project')),   # the form's fields plus the ticket-only keys, from the one registry
- 'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','service_type','cost_centre','contract_value_paise','contract_status','budget_status','project_type','manager','end_date','description'},
+ 'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','service_type','cost_centre','contract_value_paise','contract_status','budget_status','project_type','manager','end_date','description','custom'},
  'create_client':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'create_task':set(form_field_defs.ticket_keys('task')) | task_panel.EXTRA_TASK_TICKET_FIELDS,
- 'update_task':{'id','project','title','assignee','due_date','progress','status','add_time_minutes'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'update_task':{'id','project','title','assignee','due_date','progress','status','add_time_minutes','custom'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'task_comment':{'id','project','note'},
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
  'update_cost':{'id','project','kind','title','vendor','amount_paise'},
@@ -730,6 +730,8 @@ def validate_item(db:Session,item):
         if kind=='update_task':
             from .work_rules import check_task_update
             check_task_update(db,d)   # v0.17: a hard dependency that is still open blocks closing
+        if 'custom' in d and kind in form_fields.UPDATE_TICKET_FORMS:
+            form_fields.checked_custom_update(db, form_fields.UPDATE_TICKET_FORMS[kind], d['custom'])
     if kind in ('create_project','update_project'):
         if kind == 'create_project':
             form_fields.details(d, form_fields.PROJECT_FIELDS)
@@ -987,7 +989,7 @@ def apply_item(db:Session,item,actor):
         if not obj or obj.deleted_at:raise ValueError('Project no longer exists')
         before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
-            if k in ('id','amount_paise'):continue
+            if k in ('id','amount_paise','custom'):continue
             setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else clean_phone(v) if k=='client_phone' else v)
         if 'amount_paise' in d:
             # One budget: the approved figure, the legacy column and the Work project budget move together
@@ -1087,7 +1089,7 @@ def apply_item(db:Session,item,actor):
         if not obj or obj.deleted_at:raise ValueError('Task no longer exists')
         was_done = obj.status in CLOSED_TASK_STATUSES
         clean = task_panel.validate_task_data(db, d, is_update=True, existing_task=obj)
-        non_columns = {'id', 'project', 'stage_id', 'subtasks', 'dependencies', 'add_time_minutes'}
+        non_columns = {'id', 'project', 'stage_id', 'subtasks', 'dependencies', 'add_time_minutes', 'custom'}
         for k,v in d.items():
             if k in non_columns:continue
             if k in ('start_date', 'due_date', 'task_type', 'visibility', 'priority',
@@ -1205,6 +1207,8 @@ def apply_item(db:Session,item,actor):
       'propose_data_type':'schema_design'}[typ]
     if form := form_fields.TICKET_FORMS.get(typ):
         form_fields.save_custom_values(db, form, obj.id, form_fields.checked_custom_values(db, form, d))
+    elif (form := form_fields.UPDATE_TICKET_FORMS.get(typ)) and 'custom' in d:
+        form_fields.update_custom_values(db, form, obj.id, form_fields.checked_custom_update(db, form, d['custom']))
     if typ.startswith('create_') or typ in ('record_cost','record_payment','task_comment','site_update','generic_record','suggest_schema','propose_data_type'):
         db.add(TicketRecordLink(ticket_id=item.ticket_id,item_id=item.id,entity_type=entity,entity_id=obj.id))
     db.add(TicketRecordEvent(ticket_id=item.ticket_id,item_id=item.id,entity_type=entity,entity_id=obj.id,

@@ -50,7 +50,7 @@ def executor(ws, masker, sink=None):
     sink = sink if sink is not None else {}
 
     def run(name, args):
-        args = {k: masker.unmask(v) if isinstance(v, str) else v for k, v in (args or {}).items()}
+        args = masker.unmask(args or {})   # placeholders at any depth get their real words back
         if name == 'describe_data':
             names = args.get('tables', [])
             if not isinstance(names, list) or len(names) > 4 or any(not isinstance(n, str) for n in names):

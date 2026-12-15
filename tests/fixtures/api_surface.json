@@ -257,6 +257,7 @@
   "POST /api/books/tax/settings",
   "GET /api/books/reports/run",
   "GET /api/books/reports/run.pdf",
+  "POST /api/books/entry-split",
   "POST /api/books/expenses/split",
   "POST /api/books/expenses/import",
   "GET /api/books/expenses/inbox-matches",
@@ -633,7 +634,7 @@
   "POST /portal-api/passkey/login/options",
   "POST /portal-api/passkey/login/verify"
  ],
- "route_count": 567,
+ "route_count": 568,
  "routes": [
   {
    "dependencies": [],
@@ -1652,6 +1653,19 @@
     "GET"
    ],
    "path": "/api/books/deposits/pending",
+   "status_code": null
+  },
+  {
+   "dependencies": [
+    "current_user",
+    "get_db",
+    "permit.<locals>.authorize[('admin', 'manager', 'accounts')]"
+   ],
+   "handler": "split_payment_draft",
+   "methods": [
+    "POST"
+   ],
+   "path": "/api/books/entry-split",
    "status_code": null
   },
   {

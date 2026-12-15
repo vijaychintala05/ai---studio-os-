@@ -99,7 +99,7 @@ function peJobForm(p, d, choices) {
     gkSelect('Reports to', 'manager_id', managers, p.manager_id || '') +
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
-    gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric"', 'text', d.daily_minutes ?? '') +
+    gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
     gkInput('Why (optional)', 'reason', 'maxlength="300"'),
     'Draft job change', `data-id="${Number(p.id)}"`);
 }
@@ -107,6 +107,12 @@ function peJobForm(p, d, choices) {
 function peDetailsForm(p, d, choices) {
   const ec = d.emergency_contact || {};
   return gkForm('details',
+    // The name, email, phone and joining date the New person form asks for, filled with what was saved.
+    // The username they sign in with is not changed here.
+    gkInput('Display name', 'display_name', 'maxlength="150"', 'text', p.display_name || '') +
+    gkInput('Email', 'email', 'maxlength="200"', 'email', p.email || '') +
+    gkInput('Phone', 'phone', 'maxlength="20" inputmode="tel"', 'tel', p.phone || '') +
+    gkInput('Joining date', 'joining_date', '', 'date', p.joining_date || '') +
     gkInput('Employee code', 'employee_code', 'maxlength="30"', 'text', p.employee_code) +
     gkSelect('Employment type', 'employment_type', [['', 'Not set'], ...(choices.employment_types || []).map(t => [t.code, t.name])], p.employment_type) +
     gkSelect('Status', 'status', (choices.statuses || []).map(s => [s.code, s.name]), p.status) +
@@ -184,6 +190,13 @@ function peNumberOrNull(raw, what) {
   return n;
 }
 
+/* Working time a day, checked here with the server's own limits, so the change is not drafted only to be refused. */
+function peDailyMinutes(raw) {
+  const n = peNumberOrNull(raw, 'Working time a day');
+  if (n !== null && (n < 60 || n > 1440)) throw new Error('Working time a day is a whole number of minutes from 60 to 1440, or left empty for the firm setting.');
+  return n;
+}
+
 gkScreen('person', {
   title: 'Person', roles: ['admin', 'manager', 'architect', 'site_engineer', 'accounts', 'viewer'], view: pePersonView,
   click: {
@@ -201,15 +214,21 @@ gkScreen('person', {
     },
     job: async form => {
       const v = gkValues(form);
+      // One job change a day per person (the job history keeps one row a day): say so before drafting.
+      const jobs = state.gk.data[`pe:person:${Number(form.dataset.id)}`]?.value?.jobs || [];
+      if (v.effective_from && jobs.some(j => j.effective_from === v.effective_from)) {
+        throw new Error('A job change on that date already exists for this person. Choose another date for this change.');
+      }
       await pePropose('person_job_change', {
         user_id: Number(form.dataset.id), effective_from: v.effective_from, designation: v.designation || '', department: v.department || '',
         manager_id: v.manager_id ? Number(v.manager_id) : null, work_state: v.work_state || null, work_location: v.work_location || '',
-        daily_minutes: peNumberOrNull(v.daily_minutes, 'Working time a day'), reason: v.reason || ''});
+        daily_minutes: peDailyMinutes(v.daily_minutes), reason: v.reason || ''});
     },
     details: async form => {
       const v = gkValues(form);
       await pePropose('person_profile_set', {
-        user_id: Number(form.dataset.id), employee_code: v.employee_code || null, employment_type: v.employment_type || null,
+        user_id: Number(form.dataset.id), display_name: v.display_name || '', email: v.email || '', phone: v.phone || '',
+        joining_date: v.joining_date || '', employee_code: v.employee_code || null, employment_type: v.employment_type || null,
         status: v.status, last_working_day: v.last_working_day || null,
         emergency_contact_name: v.emergency_contact_name || '', emergency_contact_phone: v.emergency_contact_phone || ''});
     },

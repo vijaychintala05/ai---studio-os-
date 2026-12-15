@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .chart_of_accounts import local_date as _firm_date   # stored UTC times read as the firm's day
 from . import rhythm_core as core
+from . import form_fields
 from .access import can_access_project, visible_project_ids
 from .db import Document, FlexibleRecord, Project, ProjectMember, SiteReport, Task, User
 from .deps import get_db
@@ -163,6 +164,7 @@ def project_page(project_id: int, as_role: str | None = None, user: User = Depen
         'project_type': p.project_type or '', 'service_type': p.service_type or '',
         'manager': p.manager or '', 'start_date': p.start_date or '', 'end_date': p.end_date or '',
         'description': p.description or '',
+        'custom': form_fields.custom_values(db, 'project', [p.id]).get(p.id, []),   # the owner's extra fields, one reader
         'pending_setup': setup_items,
         **links[project_id],
     }

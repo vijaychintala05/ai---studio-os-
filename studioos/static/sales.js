@@ -440,6 +440,9 @@ function salesForm(book) {
   if (['quote', 'revise', 'invoice'].includes(type)) {
     const invoice = type === 'invoice';
     const linked = invoice && Boolean(quote);
+    // A revision is a new version of the same quote: its client and project stay as they are, and it starts on its date.
+    const revising = type === 'revise' && Boolean(quote);
+    const locked = linked || revising;
     const chosenClientId = quote?.client_id ?? cloneQuote?.client_id ?? copy?.client_id ?? book.clientId;
     const chosenClient = options.clients.find(c => Number(c.id) === Number(chosenClientId));
     const clientTerms = salesClientTerms(chosenClient);
@@ -451,17 +454,19 @@ function salesForm(book) {
       || (chosenClient?.state_code && SALES_STATES[chosenClient.state_code] ? chosenClient.state_code : null)
       || company.state_code;
     const defaultNumber = invoice ? (nextNums.invoice || '') : (type === 'revise' ? quote?.quote_number : (nextNums.quote || ''));
-    fields = client(chosenClientId, linked) + project(quote?.project_id ?? cloneQuote?.project_id ?? copy?.project_id, linked) +
+    fields = client(chosenClientId, locked) + project(quote?.project_id ?? cloneQuote?.project_id ?? copy?.project_id, locked) +
       salesInput('number', invoice ? 'Invoice number' : 'Quote number', defaultNumber, 'text',
         ' required maxlength="80"' + (type === 'revise' ? ' readonly' : '')) +
       // An invoice from a quote can't be dated before the client accepted it (the server refuses it too).
-      salesInput('date', invoice ? 'Invoice date' : 'Quote date', today, 'date',
+      salesInput('date', invoice ? 'Invoice date' : 'Quote date', revising ? (quote.quote_date || today) : today, 'date',
         ' required' + (linked && quote.accepted_date ? ` min="${esc(quote.accepted_date)}"` : '')) +
       termsSelect +
       salesInput('until', invoice ? 'Due date' : 'Valid until', defaultDue, 'date');
     if (invoice) {
-      const stateOptions = Object.entries(SALES_STATES).sort((a, b) => a[1].localeCompare(b[1]))
-        .map(([code, name]) => salesOption(code, `${name} (${code})`, initialSiteState)).join('');
+      // With no state known (no client state, no company state), the person chooses: a wrong state charges the wrong GST.
+      const stateOptions = salesOption('', 'Choose a state', initialSiteState || '') +
+        Object.entries(SALES_STATES).sort((a, b) => a[1].localeCompare(b[1]))
+          .map(([code, name]) => salesOption(code, `${name} (${code})`, initialSiteState)).join('');
       fields += salesSelect('site_state', 'Site state', stateOptions);
       if (!company.state_code) fields += '<p class="muted" data-sales-state-missing>Set the company\u2019s GST state in Tax &amp; Recurring first. StudioOS needs it to charge CGST + SGST or IGST, and no longer assumes one.</p>';
     }
@@ -646,7 +651,9 @@ function salesPreview(form, book) {
       if (Number.isSafeInteger(qty) && Number.isSafeInteger(rate) && rate >= 1 && Number.isInteger(gst)) {
         const sub = salesLineBase(qty, rate);
         const tax = (sub * BigInt(gst) + 5000n) / 10000n;
-        out.textContent = `Line total: ${salesMoney(Number(sub + tax))}`;
+        // A discount is taken off the rate: the quote keeps the rate after discount, which is what reopening shows.
+        const off = rate !== rawRate ? `Rate after discount ${salesMoney(rate)} (saved as the rate) · ` : '';
+        out.textContent = `${off}Line total: ${salesMoney(Number(sub + tax))}`;
       } else {
         out.textContent = '';
       }
@@ -861,6 +868,10 @@ function salesDraft(form, book) {
     (book.options.clients || []).find(row => row.id === client) || null);
   const key = form.dataset.key;
   if (type === 'accept') return [`quotes/${book.form.id}/accept`, {accepted_date: date, note: value('note'), request_key: key}];
+  if (type === 'revise') {   // a revision keeps the quote's own client and project
+    const revised = book.quotes.find(row => row.id === book.form.id);
+    if (revised) Object.assign(shared, {client_id: revised.client_id, project_id: revised.project_id ?? null});
+  }
   if (type === 'quote' || type === 'revise') return ['quotes', {...shared, quote_number: value('number'),
     quote_date: date, valid_until: value('until'), lines: salesReadLines(form), note: value('note'), request_key: key}];
   if (type === 'invoice') {

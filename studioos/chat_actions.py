@@ -264,6 +264,16 @@ def _load_draft_model(key: str):
     return getattr(mod, spec[1], None)
 
 
+def _type_name(ann) -> str:
+    """'int', or 'Optional[int]' for ``int | None`` and ``Optional[int]`` (both once read as plain text)."""
+    import typing
+    args = typing.get_args(ann)
+    if args and type(None) in args and len(args) == 2:
+        inner = next(a for a in args if a is not type(None))
+        return f'Optional[{_type_name(inner)}]'
+    return getattr(ann, '__name__', None) or str(ann).replace('typing.', '')
+
+
 def action_fields_schema(model_cls) -> list[dict]:
     """Compact list of {name, type, required} from a Pydantic v2 request model."""
     if model_cls is None or not hasattr(model_cls, 'model_fields'):
@@ -273,7 +283,7 @@ def action_fields_schema(model_cls) -> list[dict]:
         if name in _SKIP_SCHEMA_FIELDS:
             continue
         ann = info.annotation
-        tname = getattr(ann, '__name__', None) or str(ann).replace('typing.', '')
+        tname = _type_name(ann)
         out.append({'name': name, 'type': tname, 'required': bool(info.is_required())})
     return out
 

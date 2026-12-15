@@ -186,7 +186,7 @@ def test_registry_fields_are_not_drawn_by_hand_with_g_field():
     assert "fieldLabel('project', 'name'))} *" not in quick       # no hand-typed star
 
 
-ALLOWED_G_FIELD = {'app.js': 7, 'attachments.js': 1, 'bankfeed.js': 11, 'books.js': 71, 'books_more.js': 60, 'chart.js': 9, 'chart_tools.js': 11, 'chat.js': 1, 'custom_views_dashboards.js': 4, 'docpreview.js': 9, 'gapkit.js': 2, 'graph.js': 4, 'moretools.js': 1, 'pdflook.js': 4, 'people.js': 2, 'period.js': 1, 'projectpage.js': 6, 'quickadd.js': 3, 'reports.js': 28, 'sales.js': 2, 'sense_ux.js': 16, 'taxrules.js': 1, 'tryout.js': 1, 'universal.js': 1, 'workflow_builder.js': 2}
+ALLOWED_G_FIELD = {'account_fields.js': 14, 'app.js': 7, 'attachments.js': 1, 'bankfeed.js': 11, 'books.js': 71, 'books_more.js': 60, 'chart.js': 9, 'chart_tools.js': 11, 'chat.js': 1, 'custom_views_dashboards.js': 4, 'docpreview.js': 9, 'gapkit.js': 2, 'graph.js': 4, 'moretools.js': 1, 'pdflook.js': 4, 'people.js': 2, 'period.js': 1, 'projectpage.js': 6, 'quickadd.js': 3, 'reports.js': 28, 'sales.js': 2, 'sense_ux.js': 16, 'taxrules.js': 1, 'tryout.js': 1, 'universal.js': 1, 'workflow_builder.js': 2}
 
 
 def test_g_field_does_not_spread():

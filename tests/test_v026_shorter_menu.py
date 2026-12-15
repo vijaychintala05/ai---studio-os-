@@ -8,8 +8,8 @@ HTML = pathlib.Path('studioos/static/index.html').read_text()
 NAV = pathlib.Path('studioos/static/nav.js').read_text()
 
 
-def test_the_menu_has_five_places_and_no_show_more_button():
-    assert HTML.count('data-section=') == 6
+def test_the_menu_has_seven_places_and_no_show_more_button():
+    assert HTML.count('data-section=') == 7
     assert 'navMoreBtn' not in HTML and 'Show more' not in HTML
 
 

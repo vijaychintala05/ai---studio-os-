@@ -152,13 +152,17 @@ function zohoExpenseView(m, v, r) {
     `<button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form>`;
 }
 
+const SPLIT_RECIPES=['vendor_payment','client_receipt'];
+
 function moneyEntryView() {
   const m=state.moneyEntry,v=m.values,r=m.options.recipes.find(x=>x.key===v.recipe);
   if(r.key==='expense')return zohoExpenseView(m,v,r);
   const sel=(name,label,options,value,required=false)=>`<div class="field"><label>${label}<select class="form-input" name="${name}" ${required?'required':''}>${options.map(([id,title])=>`<option value="${esc(id)}" ${String(id)===String(value)?'selected':''}>${esc(title)}</option>`).join('')}</select></label></div>`;
   const input=(name,label,type='text',required=false)=>`<div class="field"><label>${label}<input class="form-input" name="${name}" type="${type}" value="${esc(v[name]||'')}" ${required?'required':''}></label></div>`;
   const tax=['purchase','client_invoice'].includes(r.key);
-  const settlements=r.key==='client_invoice'?[['credit','On credit']]:[['bank','Bank / UPI'],['cash','Cash']].concat(r.key==='purchase'?[['credit','On credit']]:[]);
+  const settlements=r.key==='client_invoice'?[['credit','On credit']]:[['bank','Bank / UPI'],['cash','Cash']].concat(r.key==='purchase'?[['credit','On credit']]:[]).concat(SPLIT_RECIPES.includes(r.key)?[['split','Part bank, part cash']]:[]);
+  const how=settlements.some(([id])=>id===v.settlement)?v.settlement:settlements[0][0];
+  const cashBox=`<label class="field"><span>Cash account</span><input class="form-input" value="${esc(m.options.cash_account||'Cash')}" readonly></label>`;
   return head('New money entry','Opens an approval ticket. Books change only after a person reviews and approves it.')+`<section class="panel"><form class="panel-body" id="moneyEntryForm"><div class="form-grid">
     ${sel('recipe','What happened',m.options.recipes.map(x=>[x.key,x.title]),r.key)}
     ${sel('project_id','Project',[['','Office / common costs'],...(state.projects||[]).filter(p=>p.company_id).map(p=>[p.id,p.name])],v.project_id)}
@@ -168,7 +172,10 @@ function moneyEntryView() {
     ${r.items.length?`<div class="field"><label>Material, service or income category<select class="form-input" name="item_id" required><option value="">Choose…</option>${moneyOptions(r.items,v.item_id)}</select></label></div>${input('description','Description (optional)')}`:''}
     ${r.parties.length?`<div class="field"><label>${r.key==='purchase'||r.key==='vendor_payment'?'Supplier / contractor':'Client'}<select class="form-input" name="party_id" required><option value="">Choose…</option>${moneyOptions(r.parties,v.party_id)}</select></label></div>`:input('party','Payee (optional)')}
     ${sel('settlement','Payment',settlements,v.settlement)}
-    <div class="field"><label>Bank account<select class="form-input" name="bank_id">${moneyOptions(r.banks,v.bank_id)}</select></label></div>
+    ${how==='bank'||how==='split'?`<div class="field"><label>Bank account<select class="form-input" name="bank_id">${moneyOptions(r.banks,v.bank_id)}</select></label></div>`:''}
+    ${how==='split'?input('bank_part','From bank (₹)','text',true):''}
+    ${how==='cash'||how==='split'?cashBox:''}
+    ${how==='split'?input('cash_part','From cash (₹)','text',true):''}
     ${tax?sel('gst_rate','GST rate',ZX_NO_RATES().map(b=>[String(b/100),b===0?'No GST':`${b/100}%`]),v.gst_rate)+sel('gst_mode','GST included or added',[['none','No GST'],['extra','Add GST to amount'],['included','Amount includes GST']],v.gst_mode)+sel('gst_type','GST location',[['intra','Within state (CGST + SGST)'],['inter','Other state (IGST)']],v.gst_type):''}`}
     </div><div class="g-actions"><button class="btn btn-primary" type="submit">Propose entry</button><button class="btn btn-secondary" type="button" data-money="cancel">Cancel</button></div></form></section>`;
 }
@@ -253,7 +260,7 @@ function moneyRenderKeepFocus(target){
   if(next&&typeof next.focus==='function')next.focus();
 }
 document.addEventListener('change',e=>{
-  if(!e.target.closest('#moneyEntryForm')||!['recipe','gst_rate','project_id','vendor_id','category_id','expense_account_id','customer_id','billable','tax_bps'].includes(e.target.name))return;
+  if(!e.target.closest('#moneyEntryForm')||!['recipe','settlement','gst_rate','project_id','vendor_id','category_id','expense_account_id','customer_id','billable','tax_bps'].includes(e.target.name))return;
   const m=state.moneyEntry;
   const v=Object.fromEntries(new FormData(e.target.form));
   if(e.target.name==='project_id'){
@@ -285,10 +292,10 @@ document.addEventListener('submit',async e=>{
   try {
     const direct=r.key==='expense';
     const receipts=direct&&typeof formReceiptIds==='function'?formReceiptIds(e.target):[];
-    const data=direct?directExpenseData(v,m.idempotencyKey,receipts):recipeEntryData(v,r,m.idempotencyKey,m.options.entity_id);
-    const draft=await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({
+    const data=direct?directExpenseData(v,m.idempotencyKey,receipts):v.settlement==='split'&&SPLIT_RECIPES.includes(r.key)?null:recipeEntryData(v,r,m.idempotencyKey,m.options.entity_id);
+    const draft=data?await api('/api/finance-ledger/proposals',{method:'POST',body:JSON.stringify({
       kind:direct?'finance_expense':'finance_text_entry',data,evidence:'Money form completed by a person',
-    })});
+    })}):await api('/api/books/entry-split',{method:'POST',body:JSON.stringify({entries:splitEntries(v,r,m.idempotencyKey,m.options.entity_id)})});
     const another=Boolean(e.submitter?.dataset.next);
     state.moneyEntry=null;state.coa=null;if(state.moneyReturn){state.view=state.moneyReturn;state.moneyReturn=null;}render();notify('Ticket #'+draft.ticket_id+' opened. Review it before posting.');
     if(another){await openBooksExpense();}
@@ -318,6 +325,15 @@ function directExpenseData(values,requestKey,receipts=[]) {
     ...(itemised?{lines:itemised.lines,tax_mode:itemised.mode,...(itemised.place?{place_of_supply:itemised.place}:{})}:{}),
     personal_payment:values.paid_through_id==='personal',
     project_id:Number(values.project_id)||null,receipt_id:Number(values.receipt_id)||null,note:values.note,request_key:requestKey};
+}
+
+/* One payment made partly from the bank and partly in cash: two ordinary entries, sent for approval together. */
+function splitEntries(v,r,requestKey,companyId) {
+  const total=rupeesToPaise(v.amount),bank=rupeesToPaise(v.bank_part),cash=rupeesToPaise(v.cash_part);
+  if(!bank||!cash)throw new Error('Enter both amounts: how much from the bank and how much in cash.');
+  if(bank+cash!==total)throw new Error('The bank and cash amounts must add up to the amount.');
+  return [['bank',v.bank_part],['cash',v.cash_part]].map(([settlement,amount])=>
+    recipeEntryData({...v,amount,settlement},r,requestKey+':'+settlement,companyId));
 }
 
 function recipeEntryData(v,r,requestKey,companyId=state.coaEntity) {

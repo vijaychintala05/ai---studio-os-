@@ -64,6 +64,18 @@ def bank_balance_rows(db):
     return db.execute(query)
 
 
+def cash_balance_rows(db):
+    """Each cash account (cash on hand and petty cash) with its balance from posted journals, like bank_balance_rows."""
+    net = case((GLJournal.id.is_(None), 0), (GLLine.side == 'debit', GLLine.amount_paise), else_=-GLLine.amount_paise)
+    query = (select(GLAccount.entity_id, GLAccount.id, GLAccount.name, func.coalesce(func.sum(net), 0).label('balance_paise'))
+             .select_from(GLAccount).outerjoin(GLLine, GLLine.account_id == GLAccount.id)
+             .outerjoin(GLJournal, and_(GLJournal.id == GLLine.journal_id, GLJournal.entity_id == GLAccount.entity_id,
+                                        GLJournal.status == 'posted'))
+             .where(GLAccount.kind == 'cash')
+             .group_by(GLAccount.entity_id, GLAccount.id, GLAccount.name).order_by(GLAccount.entity_id, GLAccount.id))
+    return db.execute(query)
+
+
 def _reversed(journal_id):
     return select(FinanceReversal.id).where(FinanceReversal.original_journal_id == journal_id).exists()
 
@@ -302,6 +314,9 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
         # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
         banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
                                  'gl_account_id': gl_account_id})
+    cash = defaultdict(list)
+    for entity_id, account_id, name, balance in cash_balance_rows(db):
+        cash[entity_id].append({'gl_account_id': account_id, 'name': name, 'balance_paise': int(balance)})
     from .sales_receipts import open_invoice_balances
     receivable = defaultdict(lambda: [0, 0])
     for inv, owed in open_invoice_balances(db):
@@ -319,7 +334,7 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
         companies.append({'entity_id': ent.id, 'name': ent.name, 'payable_paise': sum(r['owed_paise'] for r in rows), 'open_bills': sum(1 for r in rows if r['owed_paise'] > 0),
                           'receivable_paise': receivable[ent.id][0], 'open_invoices': receivable[ent.id][1],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
-                          'ageing': ageing(rows), 'banks': banks[ent.id], 'closed_months': list(closed),
+                          'ageing': ageing(rows), 'banks': banks[ent.id], 'cash': cash[ent.id], 'closed_months': list(closed),
                           'unmatched_payments': unmatched_payment_totals(db, ent.id),
                           'owed_by_supplier': sorted(({'party_id': k, 'name': names.get(k, ''), 'owed_paise': v} for k, v in by_supplier.items()), key=lambda x: -x['owed_paise'])[:10]})
     return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}
@@ -842,8 +857,9 @@ def journal_options(user: User = Depends(permit(*FINANCE_WRITE)), db: Session = 
     parties = [{'id': p.id, 'name': p.name, 'kind': p.kind}
                for p in db.scalars(select(Party).where(Party.deleted_at.is_(None), Party.kind.in_(('vendor', *CLIENT_KINDS)))
                                    .order_by(Party.name))]
+    from .chart_of_accounts import account_type_choices   # the New account form offers the same types as the chart
     return {'companies': companies, 'accounts': accounts, 'projects': projects, 'parties': parties,
-            'today': _today().isoformat()}
+            'account_types': account_type_choices(), 'today': _today().isoformat()}
 
 
 @router.post('/transfers')
@@ -977,6 +993,9 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
                     'paid_through': paid_name, 'staff_claim': paid_kind in ('payable', 'liability'),
                     'amount_paise': r.amount_paise, 'tax_paise': r.tax_paise or 0,
                     'reference_number': r.reference_number or '', 'billing': billing,
+                    'vendor_id': r.vendor_id, 'expense_account_id': r.expense_account_id, 'project_id': r.project_id,
+                    'no_vendor_name': r.no_vendor_name or '', 'paid_through_id': r.paid_through_id,
+                    'customer_id': r.customer_id, 'billable_flag': bool(r.billable),
                     'submitted_by_id': r.submitted_by_id, 'submitted_by': people.get(r.submitted_by_id, ''),
                     'can_reverse': not blocked, 'blocked_reason': blocked})
     return {'expenses': out, 'truncated': truncated}
@@ -1716,6 +1735,28 @@ class ExpenseImportIn(BaseModel):
 class ExpenseBulkIn(BaseModel):
     expenses: list[dict] = Field(min_length=1, max_length=50)
     batch_key: str = Field(min_length=8, max_length=80)
+
+
+class EntrySplitIn(BaseModel):
+    entries: list[dict] = Field(min_length=2, max_length=2)
+
+
+@router.post('/entry-split')
+def split_payment_draft(v: EntrySplitIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One supplier payment or client receipt made partly by bank and partly in cash: two entries on one ticket."""
+    def shared(entry):
+        slots, accounts = entry.get('slots'), entry.get('accounts')
+        if not isinstance(slots, dict) or not isinstance(accounts, dict):
+            raise HTTPException(422, 'Open the form and try again.')
+        return ({k: x for k, x in entry.items() if k not in ('slots', 'accounts', 'idempotency_key')},
+                {k: x for k, x in slots.items() if k not in ('amount', 'settlement')},
+                {k: x for k, x in accounts.items() if k != 'bank'})
+    first, second = v.entries
+    if (shared(first) != shared(second) or first.get('recipe') not in ('vendor_payment', 'client_receipt')
+            or sorted(str(e['slots'].get('settlement')) for e in v.entries) != ['bank', 'cash']):
+        raise HTTPException(422, 'A split is one supplier payment or client receipt, part by bank and part in cash.')
+    t = _multi_item_ticket(db, user, 'finance_text_entry', v.entries, 'Payment split between bank and cash')
+    return {'ticket_id': t.id, 'status': t.status}
 
 
 @router.post('/expenses/split')
@@ -2855,7 +2896,15 @@ def edit_party_draft(party_id: int, v: PartyEditIn, user: User = Depends(permit(
     if not party or party.deleted_at:
         raise HTTPException(404, 'Contact not found')
     kind = 'update_client' if party.kind in CLIENT_KINDS else 'update_vendor'
-    changes = v.model_dump(exclude={'request_key'}, exclude_none=True)
+    # Only the fields that were sent. A field sent empty (null) was cleared on purpose: text becomes empty and payment
+    # terms go back to the usual terms, as when a contact is made without them. A name and GST treatment stay required.
+    changes = v.model_dump(exclude={'request_key'}, exclude_unset=True)
+    if 'name' in changes and changes['name'] is None:
+        raise HTTPException(422, 'Enter a name for this contact (at least 2 characters).')
+    if 'gst_treatment' in changes and changes['gst_treatment'] is None:
+        raise HTTPException(422, 'Choose a GST treatment for this contact.')
+    changes = {k: (DEFAULT_PAYMENT_TERMS_DAYS if k == 'payment_terms_days' else '') if val is None else val
+               for k, val in changes.items()}
     if kind == 'update_client':
         changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_ifsc', 'bank_masked_number')}
     changes = {k: val for k, val in changes.items() if getattr(party, k, None) != val}

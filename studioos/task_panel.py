@@ -950,7 +950,9 @@ def serialize_task_detail(db: Session, user: User, task: Task) -> dict | None:
     from . import task_controls
     prefix = task_controls.get_controls(db).get('task_code_prefix') or 'TSK'
     base['task_code'] = f'{prefix}-{task.id:04d}'
+    from . import form_fields
     base.update({
+        'custom': form_fields.custom_values(db, 'task', [task.id]).get(task.id, []),   # the same reader as the task list
         'created_by_id': task.created_by_id,
         'created_by': (creator.display_name or creator.username) if creator else '',
         'branch': task.branch or '',

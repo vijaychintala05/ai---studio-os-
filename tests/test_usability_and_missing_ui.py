@@ -133,10 +133,13 @@ def test_remaining_four_phase3_screens_are_wired():
     assert 'id="rpRecurringForm"' in reports_js
     assert "/api/books/recurring" in reports_js
 
-    # PRJ-06: Edit project location or contract value on project page
+    # PRJ-06: Edit project location or contract value on project page. Since Dec 2026 the button opens the New
+    # project panel filled with the saved project (one form for create and edit); it sends update_project with the
+    # location, budget (amount_paise) and contract value. tests/test_create_edit_panels_match.py runs it.
+    projectpanel_js = (STATIC / "projectpanel.js").read_text(encoding="utf-8")
     assert 'data-pp="edit-details"' in projectpage_js
-    assert 'id="ppDetailsForm"' in projectpage_js
-    assert "amount_paise" in projectpage_js
+    assert "openProjectPanel({edit:" in projectpage_js
+    assert "amount_paise" in projectpanel_js and "contract_value_paise" in projectpanel_js
 
     # PER-02: Period-close readiness checklist on Period close screen
     assert "function pcReadiness(" in period_js

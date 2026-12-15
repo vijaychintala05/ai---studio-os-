@@ -164,9 +164,11 @@ def test_a_budget_change_shows_the_same_on_every_screen(admin):
 def test_the_project_page_form_keeps_budget_and_contract_value_apart():
     from pathlib import Path
 
-    js = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'projectpage.js').read_text(encoding='utf-8')
-    assert 'Approved budget (₹)' in js and 'Client contract value (₹)' in js
-    assert "'contract_value_paise'" in js and 'approved_budget_paise' in js
+    # Since Dec 2026 the project page edits in the New project panel (projectpanel.js), filled with the saved project.
+    js = (Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'projectpanel.js').read_text(encoding='utf-8')
+    assert 'Approved budget (₹)' in js and 'Contract value (₹)' in js
+    assert 'data.contract_value_paise = contract' in js and 'approved_budget_paise' in js
+    assert 'data-pp-f="budget"' in js and 'data-pp-f="contract_value"' in js     # two separate boxes
     assert '<span>Contract value (₹)</span><input name="budget"' not in js
 
 

@@ -26,6 +26,7 @@ function ppResetProjectDraft(opts = {}) {
     name: pre.name || '',
     client_id: pre.client_id ? String(pre.client_id) : '',
     client_new: pre.client && !pre.client_id ? pre.client : '',
+    client_name: pre.client_name || '',
     client_phone: pre.client_phone || '',
     project_type: pre.project_type || 'Residential',
     service_type: pre.service_type || 'To be decided',
@@ -36,11 +37,45 @@ function ppResetProjectDraft(opts = {}) {
     start_date: pre.start_date || '',
     end_date: pre.end_date || '',
     contract_status: pre.contract_status || 'not_decided',
-    contract_value: pre.contract_value_paise ? String(pre.contract_value_paise / 100) : '',
+    contract_value: pre.contract_value_paise != null ? String(pre.contract_value_paise / 100) : '',
     company_id: pre.company_id ? String(pre.company_id) : (companies.length === 1 ? String(companies[0].id) : (companies[0] ? String(companies[0].id) : '')),
     project_code: pre.project_code || '',
     cost_centre: pre.cost_centre || '',
+    budget: pre.approved_budget_paise != null ? String(pre.approved_budget_paise / 100) : '',
+    // The owner's extra project fields: the project page sends [{name, value}], a chat draft sends {name: value}.
+    custom: Array.isArray(pre.custom)
+      ? Object.fromEntries(pre.custom.map(c => [c.name, String(c.value ?? '')]))
+      : (pre.custom && typeof pre.custom === 'object' ? {...pre.custom} : {}),
   };
+  // Editing: the same panel, filled with what is saved, so Edit shows every field New project asks for.
+  ppFormState.editId = opts.editId || null;
+  ppFormState.moneyShown = !opts.editId || 'contract_status' in pre;   // money fields only for those who may see money
+  ppFormState.original = opts.editId ? {...ppFormState.draft, custom: {...ppFormState.draft.custom}} : null;
+  ppFormState.editBudgetPaise = opts.editId ? (pre.approved_budget_paise ?? null) : null;
+}
+
+// A budget is typed by hand only when the owner's control allows it; otherwise it comes from an approved invoice.
+// One rule for the New and Edit panels, so they never disagree about where the budget comes from.
+function ppBudgetTyped() {
+  const controls = ppFormState.options?.controls || {};
+  return controls.budget_from_invoice_only === false;
+}
+
+// The owner's extra project fields (Settings → Forms), drawn the same way on New and Edit.
+function ppExtraFields() {
+  return typeof createFields === 'function' ? createFields('project').filter(f => f.custom) : [];
+}
+function ppExtraFieldsHtml(d) {
+  if (typeof regControl !== 'function') return '';
+  return ppExtraFields().map(f => `<div class="field"><label for="f-${esc(f.name)}">${esc(f.label)}${f.required ? ' <span class="req-star">*</span>' : ''}</label>${regControl(f, 'f-' + f.name, (d.custom || {})[f.name] || '', 'custom.' + f.name) || ''}</div>`).join('');
+}
+function ppCustomValues(d) {
+  return Object.fromEntries(ppExtraFields().map(f => [f.name, String((d.custom || {})[f.name] ?? '').trim()]));
+}
+function ppCheckRequiredExtras(d) {
+  const values = ppCustomValues(d);
+  const missing = ppExtraFields().filter(f => f.required && !values[f.name]).map(f => f.label);
+  if (missing.length) throw new Error('Fill in the required fields: ' + missing.join(', ') + '.');
 }
 
 // '25,00,000' or '2500000' -> '₹25,00,000' for reading; anything else is shown as typed.
@@ -65,6 +100,12 @@ function ppBudgetResult(form) {
   out.textContent = `The project budget will be ${inr(paise / 100)}.`;
 }
 
+// A choice list that always holds the saved value, so editing never quietly changes it to the first choice.
+function ppOptions(list, value) {
+  const all = value && !list.includes(value) ? [value, ...list] : list;
+  return all.map(t => `<option value="${esc(t)}"${t === value ? ' selected' : ''}>${esc(t)}</option>`).join('');
+}
+
 function ppRenderProjectPanel() {
   const d = ppFormState.draft;
   const o = ppFormState.options || {};
@@ -75,6 +116,7 @@ function ppRenderProjectPanel() {
   const clients = o.clients || [];
   const managers = o.managers || [];
   const companies = o.companies || [];
+  const editing = Boolean(ppFormState.editId);
   const preview = ppFormState.previewOpen ? `<div class="tp-preview-box">
     <strong>Project workspace preview</strong>
     <div class="tp-meta-grid">
@@ -88,7 +130,7 @@ function ppRenderProjectPanel() {
 
   return `<div class="pp-panel">
     <div class="tp-mode-bar">
-      <span class="muted">Start with just a project name. Scope, timeline, contract value, and invoice-derived budget can be added as the project evolves.</span>
+      <span class="muted">${editing ? 'Change any detail. Only what you change is sent for approval.' : 'Start with just a project name. Scope, timeline, contract value, and invoice-derived budget can be added as the project evolves.'}</span>
       <button type="button" class="btn btn-secondary btn-sm" data-pp-form="toggle-preview">${ppFormState.previewOpen ? 'Hide preview' : 'Preview'}</button>
     </div>
     ${preview}
@@ -105,8 +147,9 @@ function ppRenderProjectPanel() {
           <label for="ppClient">Client (optional)</label>
           <select class="form-input tp-select" id="ppClient" name="client_id" data-pp-f="client_id">
             <option value="">Assign later</option>
-            ${clients.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.client_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
-            <option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ New client</option>
+            ${(d.client_id && d.client_id !== '__new__' && !clients.some(c => String(c.id) === String(d.client_id))
+              ? [{id: d.client_id, name: d.client_name || 'Saved client'}, ...clients] : clients).map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.client_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+            ${editing ? '' : `<option value="__new__"${d.client_id === '__new__' ? ' selected' : ''}>+ Add new client…</option>`}
           </select>
         </div>
         ${d.client_id === '__new__' ? `<div class="field">
@@ -117,17 +160,17 @@ function ppRenderProjectPanel() {
         ${fieldRow('project', 'location', {id: 'ppLocation', maxlength: 200, placeholder: 'e.g. Guntur, Hyderabad', value: d.location, attrs: 'data-pp-f="location"'})}
       </div>
       <div class="tp-grid-3">
-        ${fieldRow('project', 'project_type', {id: 'ppPType', ctrlClass: 'tp-select', options: ptypes, blank: false, value: d.project_type, attrs: 'data-pp-f="project_type"'})}
+        ${fieldRow('project', 'project_type', {id: 'ppPType', kind: 'select', ctrlClass: 'tp-select', options: ptypes, blank: false, value: d.project_type, attrs: 'data-pp-f="project_type"'})}
         <div class="field">
           <label for="ppService">Service type</label>
           <select class="form-input tp-select" id="ppService" data-pp-f="service_type">
-            ${services.map(s => `<option value="${esc(s)}"${s === d.service_type ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            ${ppOptions(services, d.service_type)}
           </select>
         </div>
         <div class="field">
           <label for="ppStage">Project stage</label>
           <select class="form-input tp-select" id="ppStage" data-pp-f="stage">
-            ${stages.map(s => `<option value="${esc(s)}"${s === d.stage ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            ${ppOptions(stages, d.stage)}
           </select>
         </div>
       </div>
@@ -135,6 +178,7 @@ function ppRenderProjectPanel() {
         <label for="ppDesc">Project description</label>
         <textarea class="form-input" id="ppDesc" rows="2" maxlength="2000" placeholder="Initial requirements, scope notes, or brief (optional)" data-pp-f="description">${esc(d.description)}</textarea>
       </div>
+      ${ppExtraFieldsHtml(d)}
     </div>
 
     <!-- 02 · Team and timeline -->
@@ -144,14 +188,14 @@ function ppRenderProjectPanel() {
         <span class="muted">Optional — can be decided later</span>
       </div>
       <div class="tp-grid-3">
-        ${fieldRow('project', 'manager', {id: 'ppManager', placeholder: 'Assign later', value: d.manager, attrs: 'list="ppMgrList" data-pp-f="manager"', after: `<datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>`})}
+        ${fieldRow('project', 'manager', {id: 'ppManager', maxlength: 150, placeholder: 'Assign later', value: d.manager, attrs: 'list="ppMgrList" data-pp-f="manager"', after: `<datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>`})}
         ${fieldRow('project', 'start_date', {id: 'ppStart', value: d.start_date, attrs: 'data-pp-f="start_date"'})}
         ${fieldRow('project', 'end_date', {id: 'ppEnd', value: d.end_date, attrs: 'data-pp-f="end_date"'})}
       </div>
     </div>
 
     <!-- 03 · Financial setup -->
-    <div class="pp-step-card pp-step-finance">
+    ${ppFormState.moneyShown ? `<div class="pp-step-card pp-step-finance">
       <div class="pp-step-head">
         <span class="pp-step-badge">03 · Financial setup</span>
         <span class="muted">Budgets are derived from approved invoices</span>
@@ -168,26 +212,33 @@ function ppRenderProjectPanel() {
         <label for="ppContractVal">Contract value (₹)</label>
         <input class="form-input" id="ppContractVal" type="text" placeholder="e.g. 25,00,000" value="${esc(d.contract_value)}" data-pp-f="contract_value">
       </div>` : ''}
-      <div class="pp-info-banner">
+      ${editing && ppBudgetTyped() ? `<div class="field">
+        <label for="ppBudget">Approved budget (₹)</label>
+        <input class="form-input" id="ppBudget" type="text" inputmode="decimal" placeholder="Not decided yet" value="${esc(d.budget)}" data-pp-f="budget">
+      </div>` : editing ? `<div class="pp-info-banner">
+        <strong>Internal project budget: ${esc(ppFormState.editBudgetPaise != null ? inr(Number(ppFormState.editBudgetPaise) / 100) : 'Not decided yet')}</strong><br>
+        Budgets come from an approved Client Sales Invoice. <button type="button" class="link-btn" data-pp-derive-budget="${Number(ppFormState.editId)}">Derive budget from invoice</button>
+      </div>` : `<div class="pp-info-banner">
         <strong>Internal project budget: Not decided yet</strong><br>
         You can immediately log site measurements, design costs, and expenses—StudioOS will show a gentle reminder until you derive the project budget from an approved Client Sales Invoice.
-      </div>
-    </div>
+      </div>`}
+    </div>` : ''}
 
     <!-- Additional settings (collapsed) -->
     <details class="tp-advanced">
-      <summary>Additional settings <span class="muted">Company · Project ID (${esc(o.next_project_code || 'Auto')}) · Cost centre</span></summary>
+      <summary>Additional settings <span class="muted">Company · Project ID (${esc(editing ? (d.project_code || 'none') : (o.next_project_code || 'Auto'))}) · Cost centre</span></summary>
       <div class="tp-advanced-body">
         <div class="tp-grid-3">
           <div class="field">
             <label for="ppCompany">Company</label>
             <select class="form-input tp-select" id="ppCompany" data-pp-f="company_id">
-              ${companies.map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.company_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
+              ${(d.company_id && !companies.some(c => String(c.id) === String(d.company_id))
+                ? [{id: d.company_id, name: 'Saved company'}, ...companies] : companies).map(c => `<option value="${Number(c.id)}"${String(c.id) === String(d.company_id) ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label for="ppCode">Project ID (auto if blank)</label>
-            <input class="form-input" id="ppCode" type="text" maxlength="40" placeholder="${esc(o.next_project_code || 'PRJ-2026-001')}" value="${esc(d.project_code)}" data-pp-f="project_code">
+            <input class="form-input" id="ppCode" type="text" maxlength="40" placeholder="${esc(o.next_project_code || 'PRJ-2026-001')}" value="${esc(d.project_code)}" data-pp-f="project_code"${editing ? ' readonly title="A project ID stays the same once it is made."' : ''}>
           </div>
           <div class="field">
             <label for="ppCC">Cost centre (auto if blank)</label>
@@ -213,6 +264,7 @@ function ppSyncProjectPanel() {
 async function openProjectPanel(opts = {}) {
   try {
     await ppLoadFormOptions();
+    if (typeof loadCreateFormOptions === 'function') await loadCreateFormOptions().catch(() => null);   // the owner's extra fields
   } catch (err) {
     notify(err.message || 'Could not load project options.', true);
     return;
@@ -229,9 +281,15 @@ async function openProjectPanel(opts = {}) {
   dlg.classList.remove('tp-dialog');
   dlg.classList.add('pp-dialog');
   $('saveEntry').disabled = false;
-  $('modalTitle').textContent = 'New project';
+  if (opts.edit) {
+    dlg.dataset.editProjectId = String(Number(opts.edit.id));
+    $('modalTitle').textContent = `Edit project · ${opts.edit.name || ''}`;
+  } else {
+    delete dlg.dataset.editProjectId;
+    $('modalTitle').textContent = 'New project';
+  }
   $('saveEntry').textContent = 'Send for approval';
-  ppResetProjectDraft(opts);
+  ppResetProjectDraft(opts.edit ? {prefill: opts.edit, editId: Number(opts.edit.id)} : opts);
   $('modalFields').innerHTML = ppRenderProjectPanel();
   dlg.showModal();
 }
@@ -243,6 +301,7 @@ function ppBuildProjectPayload() {
   if (d.client_id === '__new__' && !d.client_new.trim()) throw new Error('Enter the new client\'s name, or choose Assign later.');
   if (d.client_id === '__new__' && d.client_phone.trim() && !/^[6-9]\d{9}$/.test(d.client_phone.trim())) throw new Error('Enter the client phone as a 10-digit mobile number, or leave it blank.');
   if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
+  ppCheckRequiredExtras(d);
   const payload = {
     name: d.name.trim(),
     stage: d.stage || 'Enquiry',
@@ -267,7 +326,45 @@ function ppBuildProjectPayload() {
     payload.client = d.client_new.trim();
     payload.client_phone = d.client_phone.trim();
   }
+  const custom = Object.fromEntries(Object.entries(ppCustomValues(d)).filter(([, v]) => v));
+  if (Object.keys(custom).length) payload.custom = custom;
   return payload;
+}
+
+// The change an Edit project panel asks for: only the fields that differ from what is saved, as an update_project draft.
+function ppRupeesToPaise(raw, words) {
+  const text = String(raw ?? '').replace(/[₹,\s]/g, '');
+  if (!text) return null;
+  const n = Number(text);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`Enter a valid ${words} in rupees.`);
+  return Math.round(n * 100);
+}
+
+function ppBuildProjectUpdate() {
+  const d = ppFormState.draft, was = ppFormState.original;
+  if (!d || !was || !ppFormState.editId) return null;
+  if (!d.name || d.name.trim().length < 2) throw new Error('Enter a project name (at least 2 characters).');
+  if (d.start_date && d.end_date && d.end_date < d.start_date) throw new Error('Target completion cannot be before expected start date.');
+  const data = {id: ppFormState.editId};
+  const text = key => String(d[key] ?? '').trim();
+  for (const key of ['name', 'stage', 'project_type', 'service_type', 'location', 'description', 'manager', 'start_date', 'end_date', 'cost_centre']) {
+    if (text(key) !== String(was[key] ?? '').trim()) data[key] = text(key);
+  }
+  if (String(d.company_id || '') !== String(was.company_id || '') && d.company_id) data.company_id = Number(d.company_id);
+  if (String(d.client_id || '') !== String(was.client_id || '')) data.client_id = d.client_id ? Number(d.client_id) : null;
+  if (ppFormState.moneyShown) {
+    const contract = d.contract_status === 'not_decided' ? null : ppRupeesToPaise(d.contract_value, 'client contract value');
+    const wasContract = was.contract_status === 'not_decided' ? null : ppRupeesToPaise(was.contract_value, 'client contract value');
+    if (d.contract_status !== was.contract_status) data.contract_status = d.contract_status;
+    if (contract !== wasContract) data.contract_value_paise = contract;
+    const budget = ppRupeesToPaise(d.budget, 'approved budget');
+    if (ppBudgetTyped() && budget !== ppRupeesToPaise(was.budget, 'approved budget')) data.amount_paise = budget;
+  }
+  ppCheckRequiredExtras(d);
+  const now = ppCustomValues(d), before = ppCustomValues(was);
+  const custom = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== before[k]));
+  if (Object.keys(custom).length) data.custom = custom;
+  return data;
 }
 
 /* ---------------- Derive Budget from Approved Invoice Drawer ---------------- */
@@ -358,6 +455,7 @@ document.addEventListener('input', e => {
   const el = e.target;
   if (!ppFormState.draft || !el.closest || !el.closest('.pp-panel')) return;
   if (el.dataset.ppF) ppFormState.draft[el.dataset.ppF] = el.value;
+  else if (String(el.name || '').startsWith('custom.')) ppFormState.draft.custom[el.name.slice('custom.'.length)] = el.value;
 });
 
 document.addEventListener('change', e => {
@@ -368,7 +466,7 @@ document.addEventListener('change', e => {
   if (el.dataset.ppF) {
     ppFormState.draft[el.dataset.ppF] = el.value;
     if (el.dataset.ppF === 'client_id') ppSyncProjectPanel();
-  }
+  } else if (String(el.name || '').startsWith('custom.')) ppFormState.draft.custom[el.name.slice('custom.'.length)] = el.value;
 });
 
 /* F5 (phone audit): from a project with no company, take the owner to the Books company setup form. */
@@ -405,7 +503,10 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest && e.target.closest('[data-pp-books-setup]')) { openBooksCompanySetup(); return; }
   const db = e.target.closest && e.target.closest('[data-pp-derive-budget]');
-  if (db) { openDeriveBudgetDrawer(Number(db.dataset.ppDeriveBudget)); return; }
+  if (db) {
+    if (db.closest('.pp-panel')) $('entryDialog')?.close?.();   // the edit panel steps aside for the budget drawer
+    openDeriveBudgetDrawer(Number(db.dataset.ppDeriveBudget)); return;
+  }
   const openProjFromChat = e.target.closest && e.target.closest('[data-action="cx-open-project-panel"]');
   if (openProjFromChat) {
     try { openProjectPanel({prefill: JSON.parse(openProjFromChat.dataset.prefill || '{}')}); }

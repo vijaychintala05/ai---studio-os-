@@ -55,19 +55,12 @@ function coaTree(chart) {
 }
 
 function coaNewAccountForm(ch) {
-  const types = (ch.account_types || []).map(t => `<option value="${esc(t.key)}">${esc(t.label)} (${esc(t.nature)})</option>`).join('');
-  const parents = '<option value="">None (place under default group)</option>' +
-    (ch.accounts || []).filter(a => a.active !== false).sort((a, b) => a.name.localeCompare(b.name))
-      .map(a => `<option value="${Number(a.id)}">${esc(a.name)} [${esc(a.account_type_label || a.nature)}]</option>`).join('');
+  // The same fields, labels and limits as New account in the + menu (account_fields.js).
+  const parents = (ch.accounts || []).filter(a => a.active !== false).sort((a, b) => a.name.localeCompare(b.name))
+    .map(a => ({id: a.id, label: `${a.name} [${a.account_type_label || a.nature}]`}));
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">New account or sub-account</div><div class="panel-sub">Opens an approval ticket. Choose a parent account to nest as a sub-account, or pick Bank / Credit Card / COGS.</div></div><button type="button" class="btn btn-secondary btn-sm" data-action="coa-toggle-form">Close</button></div><div class="panel-body">` +
     `<form id="coaNewAccountForm"><div class="g-form">` +
-    `<label class="g-field"><span>Account name</span><input name="name" class="form-input" required maxlength="180" placeholder="e.g. HDFC Current Account or Lighting Materials"></label>` +
-    `<label class="g-field"><span>Account type</span><select name="account_type" class="form-input" required>${types}</select></label>` +
-    `<label class="g-field"><span>Parent account (sub-account of)</span><select name="parent_id" class="form-input">${parents}</select></label>` +
-    `<label class="g-field"><span>Account code (optional)</span><input name="code" class="form-input" maxlength="30" placeholder="Auto-generated if blank"></label>` +
-    `<label class="g-field"><span>Masked bank number (if Bank)</span><input name="masked_identifier" class="form-input" maxlength="40" placeholder="XXXX1234"></label>` +
-    `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="300" placeholder="Short note"></label>` +
-    `<label class="g-field"><span>Non-postable group?</span><select name="is_group" class="form-input"><option value="false">No (posting account)</option><option value="true">Yes (parent group)</option></select></label>` +
+    accountCreateFieldsHtml({types: ch.account_types, parents, noneLabel: 'None (place under default group)'}) +
     `</div><div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button><button type="button" class="btn btn-secondary" data-action="coa-toggle-form">Cancel</button></div></form></div></section>`;
 }
 
@@ -157,6 +150,8 @@ document.addEventListener('submit', async e => {
   if (!f) return;
   e.preventDefault();
   try {
+    const codeProblem = accountCodeProblem(f.code.value, 'new');
+    if (codeProblem) throw new Error(codeProblem);
     const body = {
       entity_id: state.coaEntity,
       name: f.name.value.trim(),

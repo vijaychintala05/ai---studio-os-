@@ -21,7 +21,11 @@ EXPENSE_FIELDS = {
 }
 EXPENSE_EVENT = 'DIRECT_EXPENSE_POSTED'
 CORRECTION_REQUIRED = {'expense_id', 'before_amount_paise', 'amount_paise', 'reason'}
-CORRECTION_FIELDS = CORRECTION_REQUIRED | {'note'}
+# What a correction may change besides the amount and note: the rest of the expense's own create fields. Everything
+# else (tax, receipt, mark-up) is carried over from the posted expense.
+CORRECTION_CHANGES = ('date', 'vendor_id', 'no_vendor_name', 'paid_through_id', 'expense_account_id', 'project_id',
+                      'customer_id', 'billable', 'reference_number')
+CORRECTION_FIELDS = CORRECTION_REQUIRED | {'note'} | set(CORRECTION_CHANGES)
 ASK_EXPENSE_REQUEST_PREFIX = 'ask-expense:'
 DEFAULT_NO_VENDOR_LIMIT = 200_000
 
@@ -419,8 +423,12 @@ def correction_details(db, data, actor):
     if type(data['before_amount_paise']) is not int or original.amount_paise != data['before_amount_paise']:
         raise ValueError('The amount does not match the posted expense. Review the original again.')
     note = data.get('note', original.note)
-    if original.amount_paise == data['amount_paise'] and isinstance(note, str) and original.note == note.strip():
-        raise ValueError('Enter a different amount or note for the corrected expense.')
+    changes = {key: data[key] for key in CORRECTION_CHANGES if key in data and data[key] != getattr(original, key)}
+    if 'reference_number' in changes and (changes['reference_number'] or None) == (original.reference_number or None):
+        changes.pop('reference_number')
+    if (original.amount_paise == data['amount_paise'] and isinstance(note, str) and original.note == note.strip()
+            and not changes):
+        raise ValueError('Change the amount, date, supplier, paid through, account, customer, project, reference or note of the expense first.')
     replacement = {key: getattr(original, key) for key in (
         'date', 'vendor_id', 'no_vendor_name', 'category_id', 'paid_through_id', 'expense_account_id',
         'project_id', 'receipt_id', 'note', 'tax_mode', 'place_of_supply', 'billable',
@@ -428,8 +436,23 @@ def correction_details(db, data, actor):
     ) if hasattr(original, key) and getattr(original, key) is not None}
     paid_acct = db.get(GLAccount, original.paid_through_id) if original.paid_through_id else None
     if paid_acct is not None and paid_acct.kind in ('payable', 'liability'):
+        # A staff claim: the staff payable is the claim's own, not a paying account the form chooses.
+        if 'paid_through_id' in changes:
+            raise ValueError('A staff claim stays a staff claim. Reverse it and record the expense again to change who paid.')
+        replacement.pop('paid_through_id', None)
         replacement['personal_payment'] = True
-    replacement.update(no_vendor=original.vendor_id is None, amount_paise=data['amount_paise'], note=note,
+    if 'expense_account_id' in changes:
+        replacement.pop('category_id', None)   # a category names its own account; a new account leaves it
+    if 'vendor_id' in changes and 'no_vendor_name' not in changes:
+        replacement.pop('no_vendor_name', None)   # a supplier chosen now replaces the unregistered payee
+    for key, value in changes.items():
+        if value is None or value == '' or value is False:
+            replacement.pop(key, None)
+        else:
+            replacement[key] = value
+    if not replacement.get('billable'):
+        replacement.pop('markup_bps', None)   # a mark-up is only for a billable expense
+    replacement.update(no_vendor=replacement.get('vendor_id') is None, amount_paise=data['amount_paise'], note=note,
                        request_key=f"correct-expense:{original.id}:{data['amount_paise']}")
     validate(db, replacement, actor)
     return original, replacement

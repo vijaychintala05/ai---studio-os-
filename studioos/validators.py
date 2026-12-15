@@ -16,7 +16,7 @@ _PHONE_CHARS = re.compile(r'[^\d\s\-()+]')   # anything but digits, spaces, dash
 _EMAIL = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
 
 DAY_FORMAT_HELP = 'YYYY-MM-DD'
-PHONE_HELP = 'Enter a 10-digit mobile number, with or without +91.'
+PHONE_HELP = 'Enter a valid phone number: 10 digits, with or without +91.'
 EMAIL_HELP = 'Enter a valid email address.'
 
 

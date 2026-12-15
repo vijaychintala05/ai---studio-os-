@@ -90,11 +90,12 @@ def _detail(kind, value):
 
 
 @pytest.mark.parametrize('value, stored', (
-    ('+91 98765 43210', '9876543210'), ('9876543210', '9876543210'), ('+919876543210', '9876543210'),
-    ('98765-43210', '9876543210'), ('91 98765 43210', '9876543210'),
+    ('+91 98765 43210', '+91 98765 43210'), ('9876543210', '9876543210'), ('+919876543210', '+919876543210'),
+    ('98765-43210', '98765-43210'), ('91 98765 43210', '91 98765 43210'),
 ))
-def test_form_phone_takes_an_indian_mobile_and_stores_ten_digits(value, stored):
-    """Owner decision 2: 10 digits starting 6-9, optional +91. The project's client phone column is 10 characters wide."""
+def test_form_phone_takes_an_indian_mobile_and_keeps_it_as_typed(value, stored):
+    """Owner decision 2: 10 digits starting 6-9, optional +91, accepted. A person's phone is kept as typed (the People
+    screens show it that way); a project's client phone is cut to 10 digits when its ticket is applied (clean_phone)."""
     assert _detail('tel', value) == {'field': stored}
 
 

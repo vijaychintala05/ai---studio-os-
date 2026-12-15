@@ -80,7 +80,7 @@ def details(data, fields):
         elif kind == 'email':
             value = validators.email(value)
         elif kind == 'tel':
-            value = validators.phone(value, label)   # stored as the 10 digits, as the project's client phone column expects
+            validators.phone(value, label)   # checked here; a project's client phone is cut to its 10 digits when the ticket is applied (tickets.clean_phone), a person's phone is kept as typed
         out[key] = value
     return out
 
@@ -245,8 +245,46 @@ def custom_values(db, form, record_ids):
     for row in db.scalars(select(CustomFieldValue).where(
         CustomFieldValue.form == form, CustomFieldValue.record_id.in_(ids),
     ).order_by(CustomFieldValue.id)):
-        if row.field in labels and (row.value or '').strip():
-            saved.setdefault(row.record_id, {})[row.field] = row.value
-    return {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
-                        for name in labels if name in values]
-            for record_id, values in saved.items()}
+        if row.field in labels:   # a correction that emptied a value clears it
+            saved.setdefault(row.record_id, {})[row.field] = row.value or ''
+    out = {record_id: [{'name': name, 'label': labels[name], 'value': values[name]}
+                       for name in labels if (values.get(name) or '').strip()]
+           for record_id, values in saved.items()}
+    return {record_id: fields for record_id, fields in out.items() if fields}
+
+
+UPDATE_TICKET_FORMS = {'update_project': 'project', 'update_task': 'task'}
+
+
+def checked_custom_update(db, form, custom):
+    """Extra-field values sent with an edit, {name: text}. A blank clears that field; a required field cannot be cleared.
+
+    Only the fields sent are checked, so an edit that leaves the extra fields alone never asks for them."""
+    fields = {field['name']: field for field in form_specs(db)[form]['fields'] if field.get('custom')}
+    if not isinstance(custom, dict) or set(custom) - set(fields):
+        raise ValueError('Use only extra fields approved for this form.')
+    clean, missing = {}, []
+    for key, value in custom.items():
+        if not isinstance(value, str) or len(value) > 500:
+            raise ValueError('Extra field values must be text of at most 500 characters.')
+        clean[key] = value.strip()
+        if not clean[key] and fields[key]['required']:
+            missing.append(fields[key]['label'])
+    if missing:
+        raise ValueError('Fill in the required fields: ' + ', '.join(missing) + '.')
+    return clean
+
+
+def update_custom_values(db, form, record_id, values):
+    """Save an edit's extra-field values on the one row each field has; a blank value clears it."""
+    if not values:
+        return
+    saved = {row.field: row for row in db.scalars(select(CustomFieldValue).where(
+        CustomFieldValue.form == form, CustomFieldValue.record_id == record_id, CustomFieldValue.field.in_(values),
+    ))}
+    for key, value in values.items():
+        row = saved.get(key)
+        if row is not None:
+            row.value = value
+        elif value:
+            db.add(CustomFieldValue(form=form, record_id=record_id, field=key, value=value))

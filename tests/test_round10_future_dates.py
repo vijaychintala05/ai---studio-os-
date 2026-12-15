@@ -9,12 +9,17 @@ from tests.test_m2_bill_form import _setup_company_and_vendor
 from tests.test_m3_invoices import _setup_sales_accounts
 from tests.test_quote_accept_checks import _approve, _two_versions
 
-TOMORROW = (local_today() + timedelta(days=1)).isoformat()
+
+
+def _tomorrow():
+    # Worked out when the request is sent, not when the file is imported: a run that crosses midnight in India
+    # would otherwise send today's date as "tomorrow".
+    return (local_today() + timedelta(days=1)).isoformat()
 
 
 def test_quote_acceptance_cannot_be_in_the_future(admin):
     _entity_id, _base, v1 = _two_versions(admin)
-    r = write(admin, 'post', f'/api/sales/quotes/{v1}/accept', {'accepted_date': TOMORROW})
+    r = write(admin, 'post', f'/api/sales/quotes/{v1}/accept', {'accepted_date': _tomorrow()})
     assert r.status_code == 422 and 'future' in r.text, r.text
 
 
@@ -43,5 +48,5 @@ def test_advance_cannot_be_applied_in_the_future(admin):
     })).status_code == 200
     adv_id = admin.get(f'/api/sales/clients/{sa["client_id"]}/statement').json()['advances'][0]['id']
     r = write(admin, 'post', '/api/sales/advances/allocate', {
-        'advance_id': adv_id, 'invoice_id': inv_id, 'amount_paise': 40_000, 'allocation_date': TOMORROW})
+        'advance_id': adv_id, 'invoice_id': inv_id, 'amount_paise': 40_000, 'allocation_date': _tomorrow()})
     assert r.status_code == 422 and 'future' in r.text, r.text

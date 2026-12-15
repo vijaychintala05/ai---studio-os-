@@ -255,10 +255,46 @@ function bmExpensePanel() {
     `<h3>Copy an earlier expense</h3><div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Date</th><th scope="col">Supplier</th><th scope="col">Note</th><th scope="col">Amount</th><th></th></tr></thead><tbody>${recent || '<tr><td colspan="5">No expenses yet.</td></tr>'}</tbody></table></div>`);
 }
 
+/* The item and material list: add, change (name and unit, as on the bill form) and retire. Each is a change request. */
+function bmItemsPanel() {
+  const list = state.bm.itemList;
+  if (!list) return bmPanel('Item list', '', '<div class="loading">Loading…</div>');
+  const units = list.units || [];
+  const rows = (list.items || []).map(it => `<form class="g-form section-gap" data-bm-item-edit="${Number(it.id)}">` +
+    bkItemFieldsHtml(units, it) +
+    `<div class="money-form-actions"><button type="submit" class="btn btn-secondary btn-sm">Send change for approval</button>` +
+    `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-item-retire" data-id="${Number(it.id)}" data-name="${bmEsc(it.name)}">Retire</button></div></form>`).join('');
+  return bmPanel('Item list', 'One name and one unit per item, so every supplier bill names it the same way. A change keeps the same item (spelling, spaces or unit); a retired item stays on past bills.',
+    (rows || '<p class="muted">No items yet.</p>') +
+    `<form id="bmItemAddForm" class="section-gap"><h3>Add an item</h3><div class="g-form">${bkItemFieldsHtml(units)}</div>` +
+    '<div class="money-form-actions"><button type="submit" class="btn btn-primary">Send for approval</button></div></form>');
+}
+
+async function bmItemDraft(kind, data, text) {
+  bmTicket(await api('/api/finance-ledger/proposals', {method: 'POST', body: JSON.stringify({kind, data, evidence: 'Item list in Reports'})}), text);
+  state.bm.itemList = await api('/api/books/items');
+  render();
+}
+
+document.addEventListener('submit', async e => {
+  const f = e.target.closest?.('#bmItemAddForm, [data-bm-item-edit]');
+  if (!f) return;
+  e.preventDefault();
+  try {
+    const name = String(f.elements.name.value || '').trim(), unit = f.elements.unit.value;
+    if (name.length < 2) throw new Error('Give the item a name, like 18mm BWP plywood.');
+    if (f.id === 'bmItemAddForm') { await bmItemDraft('finance_item', {name, unit}, 'Approve it to add the item.'); return; }
+    const id = Number(f.dataset.bmItemEdit);
+    const was = (state.bm.itemList?.items || []).find(it => it.id === id) || {};
+    if (name === was.name && unit === was.unit) throw new Error('Nothing is changed yet. Change the name or the unit first.');
+    await bmItemDraft('finance_item', {item_id: id, name, unit}, 'Approve it to change the item.');
+  } catch (err) { notify(err.message, true); }
+});
+
 function bmToolbar() {
   const b = (k, l) => `<button type="button" class="btn btn-secondary btn-sm" data-action="bm-tool" data-tool="${k}" aria-pressed="${state.bm.tool === k}">${bmEsc(l)}</button>`;
   return '<div class="money-filter-row section-gap" role="group" aria-label="More Books tools"><div class="money-toolbar-group">' +
-    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + '</div></div>';
+    b('reports', 'More reports') + b('bank', 'Bank reconciliation') + b('tags', 'Reporting tags') + b('assets', 'Fixed assets') + b('expenses', 'Expense tools') + b('journals', 'Journal tools') + b('budgets', 'Yearly budgets') + b('gstr', 'GSTR-2B check') + b('items', 'Item list') + '</div></div>';
 }
 
 function bmToolPanel() {
@@ -271,6 +307,7 @@ function bmToolPanel() {
     case 'budgets': return bmBudgetPanel();
     case 'gstr': return bmGstrPanel();
     case 'expenses': return bmExpensePanel();
+    case 'items': return bmItemsPanel();
     default: return '';
   }
 }
@@ -331,6 +368,7 @@ async function bmLoad(tool) {
     b.jprev = null; b.jcsv = null;
   }
   if (tool === 'tags') b.tags = (await api(`/api/books/tags?entity_id=${ent}`)).tags;
+  if (tool === 'items') b.itemList = await api('/api/books/items');
   if (tool === 'assets') {
     b.assets = await api(`/api/books/fixed-assets?entity_id=${ent}`);
     const ch = await api(`/api/finance-ledger/chart/${ent}`);
@@ -386,6 +424,10 @@ document.addEventListener('click', async e => {
       p.set('columns', b.cols.filter(c => c.on).map(c => c.key).join(','));
       if (!p.get('columns')) { notify('Keep at least one column.', true); return; }
       b.query = p.toString(); b.result = await api('/api/books/reports/run?' + b.query); render(); return;
+    }
+    if (a === 'bm-item-retire') {
+      if (typeof askConfirm === 'function' && !(await askConfirm(`Retire ${el.dataset.name || 'this item'} from the item list? Past bills keep it.`, 'Draft retiring'))) return;
+      await bmItemDraft('finance_item_retire', {item_id: Number(el.dataset.id)}, 'Approve it to retire the item.'); return;
     }
     if (a === 'bm-cat-cancel') { b.cat = null; render(); return; }
     if (a === 'bm-approve-all') {
