@@ -21,7 +21,8 @@ import re
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy.orm import aliased
 from sqlalchemy.exc import IntegrityError
 
 from .ai_turn_models import AiTurn, AiTurnEvent
@@ -123,11 +124,32 @@ def emit(db, turn_id: str, kind: str, payload: dict, scope: str = '') -> int:
     return seq
 
 
+def _give_back_if_crowded(db, turn, owner: str) -> bool:
+    """After a claim is committed: if this person has another running turn, put this one back to 'queued' (conditional update,
+    only while it is still this worker's running turn) and return True."""
+    running = db.scalar(select(func.count()).select_from(AiTurn).where(AiTurn.user_id == turn.user_id, AiTurn.status == 'running'))
+    if running <= 1:
+        return False
+    db.execute(update(AiTurn).where(AiTurn.id == turn.id, AiTurn.status == 'running', AiTurn.lease_owner == owner)
+               .values(status='queued', lease_owner=None, lease_expires_at=None, started_at=None, attempt=AiTurn.attempt - 1)
+               .execution_options(synchronize_session=False))
+    db.commit()
+    return True
+
+
 def claim_next(db, owner: str):
     """Take the oldest queued turn, if its conversation and its person have nothing running. None when there is nothing to do.
 
     The claim is one conditional update, so two workers cannot take the same turn; the database also refuses a second running
-    turn in one conversation."""
+    turn in one conversation.
+
+    One person has one running turn. A unique index would need a schema change, so it is kept in two steps instead:
+    1. the claiming UPDATE itself says "and this person has no running turn" (NOT EXISTS). On SQLite writes take turns, so that is
+       enough. On PostgreSQL (read committed) two such updates for two conversations of one person can both pass, because
+       neither sees the other's uncommitted claim.
+    2. so, after the claim is committed, the worker looks again. If this person now has another running turn, the claim is given
+       back (the turn goes back to 'queued', untouched, to be taken on a later poll). When both see each other, both give back;
+       that is safe and rare, and one of them wins the next time. The worker never starts a turn before this check passes."""
     busy_sessions = select(AiTurn.session_id).where(AiTurn.status == 'running')
     busy_users = select(AiTurn.user_id).where(AiTurn.status == 'running')
     queued = db.scalars(select(AiTurn).where(AiTurn.status == 'queued', AiTurn.session_id.not_in(busy_sessions),
@@ -135,19 +157,27 @@ def claim_next(db, owner: str):
                         .order_by(AiTurn.created_at, AiTurn.id).limit(10)).all()
     for turn in queued:
         started = now()
+        other = aliased(AiTurn)
         try:
-            claimed = db.execute(update(AiTurn).where(AiTurn.id == turn.id, AiTurn.status == 'queued')
+            claimed = db.execute(update(AiTurn).where(
+                AiTurn.id == turn.id, AiTurn.status == 'queued',
+                ~exists().where(other.user_id == AiTurn.user_id, other.status == 'running'))
                                  .values(status='running', lease_owner=owner, lease_expires_at=started + timedelta(seconds=LEASE_SECONDS),
                                          started_at=started, attempt=AiTurn.attempt + 1)
                                  .execution_options(synchronize_session=False)).rowcount
-            if claimed == 1:
-                emit(db, turn.id, 'status', {'state': 'running'}, turn.access_scope)
-                db.commit()
-                db.refresh(turn)
-                return turn
-            db.rollback()
+            if claimed != 1:
+                db.rollback()
+                continue
+            db.commit()
         except IntegrityError:             # another worker started this conversation first
             db.rollback()
+            continue
+        if _give_back_if_crowded(db, turn, owner):     # step 2
+            continue
+        emit(db, turn.id, 'status', {'state': 'running'}, turn.access_scope)
+        db.commit()
+        db.refresh(turn)
+        return turn
     return None
 
 
@@ -162,14 +192,15 @@ def heartbeat(db, turn_id: str, owner: str) -> bool:
 
 def finish(db, turn_id: str, owner: str, *, status: str = 'done', reply_message_id: int | None = None,
            error_code: str | None = None, error_detail: str | None = None, message: str = '') -> bool:
-    """End a turn this worker owns. Cancelling during a run still ends as ``cancelled`` (what the run already wrote stays).
+    """End a turn this worker owns. Cancelling during a run still ends as ``cancelled`` (what the run already wrote stays),
+    except that a finished turn with a saved reply stays ``done``: a Stop that arrives after the reply was saved must not hide it.
 
     Returns False when the turn was already ended by someone else (the reaper), so the late result is dropped."""
     turn = db.scalar(select(AiTurn).where(AiTurn.id == turn_id).with_for_update())
     if turn is None or turn.status != 'running' or turn.lease_owner != owner:
         db.rollback()
         return False
-    if status == 'done' and turn.cancel_requested:
+    if status == 'done' and turn.cancel_requested and reply_message_id is None:
         status = 'cancelled'
     turn.status, turn.finished_at, turn.lease_owner, turn.lease_expires_at = status, now(), None, None
     turn.error_code, turn.error_detail = error_code, (error_detail or None) and error_detail[:1000]
@@ -185,15 +216,26 @@ def finish(db, turn_id: str, owner: str, *, status: str = 'done', reply_message_
 
 
 def reap_expired(db) -> int:
-    """A turn whose worker stopped renewing its lease is interrupted, never run again by itself."""
-    expired = db.scalars(select(AiTurn).where(AiTurn.status == 'running', AiTurn.lease_expires_at < now()).with_for_update()).all()
-    for turn in expired:
-        turn.status, turn.finished_at, turn.lease_owner, turn.lease_expires_at = 'interrupted', now(), None, None
-        turn.error_code = 'worker_lost'
-        emit(db, turn.id, 'error', {'code': 'worker_lost', 'message': 'This was interrupted. Send it again.'}, '')
-        emit(db, turn.id, 'done', {'status': 'interrupted', 'reply_message_id': turn.reply_message_id}, '')
-    db.commit()
-    return len(expired)
+    """A turn whose worker stopped renewing its lease is interrupted, never run again by itself.
+
+    Each turn is ended by its own conditional update (still running, lease still expired), so two reapers, or a reaper and
+    ``finish``, never both act on one turn; events are written only for the turns this call really changed."""
+    expired = db.scalars(select(AiTurn.id).where(AiTurn.status == 'running', AiTurn.lease_expires_at < now())).all()
+    changed = 0
+    for turn_id in expired:
+        moment = now()
+        did = db.execute(update(AiTurn).where(AiTurn.id == turn_id, AiTurn.status == 'running', AiTurn.lease_expires_at < moment)
+                         .values(status='interrupted', finished_at=moment, lease_owner=None, lease_expires_at=None,
+                                 error_code='worker_lost').execution_options(synchronize_session=False)).rowcount
+        if did != 1:
+            db.rollback()
+            continue
+        reply = db.scalar(select(AiTurn.reply_message_id).where(AiTurn.id == turn_id))
+        emit(db, turn_id, 'error', {'code': 'worker_lost', 'message': 'This was interrupted. Send it again.'}, '')
+        emit(db, turn_id, 'done', {'status': 'interrupted', 'reply_message_id': reply}, '')
+        db.commit()
+        changed += 1
+    return changed
 
 
 def cancel(db, user, turn_id: str) -> AiTurn:

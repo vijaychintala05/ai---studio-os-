@@ -182,8 +182,9 @@ def hidden_message_ids(db, user, session_id: str, info: dict | None = None) -> s
     every reply that has recorded sources is hidden rather than shown unchecked. ``info`` is an already computed
     ``session_sources`` result (so the history reads the sources once)."""
     try:
-        info = session_sources(db, user, session_id) if info is None else info
-        return {mid for mid, entry in info.items() if entry['hidden']}
+        with db.begin_nested():     # a savepoint: a failed query (on PostgreSQL it poisons the transaction) is undone, so the fallback can run
+            info = session_sources(db, user, session_id) if info is None else info
+            return {mid for mid, entry in info.items() if entry['hidden']}
     except Exception:
         log.warning('chat source check failed', exc_info=True)
         from .ai_turn_models import ChatMessageSource

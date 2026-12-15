@@ -16,6 +16,7 @@ import time
 import uuid
 
 from sqlalchemy import event, select
+from sqlalchemy.sql import func
 
 from . import ai_turns
 from .ai_turn_models import AiTurn
@@ -42,7 +43,8 @@ def worker_count() -> int:
 
 
 def max_seconds() -> float:
-    """The longest one turn may keep its lease. After this the heartbeat stops, so the reaper marks it interrupted."""
+    """How long the heartbeat keeps renewing one turn's lease. After this it stops, and the reaper marks the turn interrupted
+    once the lease runs out. So the real limit is about this value plus up to ``ai_turns.LEASE_SECONDS`` (90 s), not exactly it."""
     try:
         value = float(os.environ.get('STUDIOOS_TURN_MAX_SECONDS', '').strip() or 180)
     except ValueError:
@@ -62,10 +64,20 @@ def default_runner(db, user, turn):
     return main._complete_chat_turn(main.ChatIn(**request), user, db)
 
 
-def _reply_message_id(db, session_id: str, after_id: int) -> int | None:
+def _reply_message_id(db, session_id: str, after_id: int, reply=None) -> int | None:
+    """The message this turn's reply was saved as. The pipeline's own answer names it (``message_id``) and is trusted when it is
+    an assistant message of this conversation newer than ``after_id`` (the newest message when the turn started). Without it
+    (the pipeline failed after saving) the earliest assistant message after ``after_id`` is this turn's: one person has one
+    running turn, and a turn stores one reply."""
     from .db import ChatMessage
+    named = reply.get('message_id') if isinstance(reply, dict) else None
+    if isinstance(named, int):
+        found = db.scalar(select(ChatMessage.id).where(ChatMessage.id == named, ChatMessage.session_id == session_id,
+                                                       ChatMessage.id > after_id, ChatMessage.speaker == 'assistant'))
+        if found is not None:
+            return found
     return db.scalar(select(ChatMessage.id).where(ChatMessage.session_id == session_id, ChatMessage.id > after_id,
-                                                  ChatMessage.speaker == 'assistant').order_by(ChatMessage.id.desc()).limit(1))
+                                                  ChatMessage.speaker == 'assistant').order_by(ChatMessage.id.asc()).limit(1))
 
 
 def _plain_failure(error) -> str:
@@ -112,13 +124,14 @@ def _end(turn_id: str, owner: str, **kw) -> bool:
 
 def _commit_guard(turn_id: str, owner: str):
     """A ``before_commit`` check for the pipeline's session (the old stream.check()). Under a row lock on the turn it
-    confirms the turn is still running, still this worker's, and not cancelled. Otherwise it raises, which rolls the
+    confirms the turn is still running, still this worker's, not cancelled and its lease has not run out. Otherwise it raises, which rolls the
     commit back, so a stopped turn leaves no reply and no draft behind. The lock is held until the commit finishes, so a
     Stop arriving at that moment waits and cannot slip in half way."""
     def check(session):
-        row = session.execute(select(AiTurn.status, AiTurn.lease_owner, AiTurn.cancel_requested)
+        row = session.execute(select(AiTurn.status, AiTurn.lease_owner, AiTurn.cancel_requested,
+                                     (AiTurn.lease_expires_at < func.now()).label('expired'))
                               .where(AiTurn.id == turn_id).with_for_update()).first()
-        if row is None or row.status != 'running' or row.lease_owner != owner or row.cancel_requested:
+        if row is None or row.status != 'running' or row.lease_owner != owner or row.cancel_requested or row.expired:
             raise TurnStopped('The turn was stopped before this could be saved')
     return check
 
@@ -134,6 +147,17 @@ def _finish_saved(turn_id: str, owner: str, scope: str, reply_id: int, error) ->
         db.commit()
     return 'done' if _end(turn_id, owner, reply_message_id=reply_id, error_code=type(error).__name__[:40],
                           error_detail=str(error)) else 'skipped'
+
+
+def _finish_with_reply(turn_id: str, owner: str, scope: str, session_id: str, before: int, reply) -> str:
+    """Send the saved reply to the person and end the turn as done (even if a Stop arrived after the reply was saved)."""
+    with SessionLocal() as db:
+        reply_id = _reply_message_id(db, session_id, before, reply)
+        if not ai_turns.heartbeat(db, turn_id, owner):
+            return 'skipped'
+        ai_turns.emit(db, turn_id, 'text_final', {'reply': reply}, scope)
+        db.commit()
+    return 'done' if _end(turn_id, owner, reply_message_id=reply_id) else 'skipped'
 
 
 def run_turn(turn_id: str, owner: str, runner=None) -> str:
@@ -167,6 +191,7 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
         return 'failed'
     context = ai_usage.BillingContext(user.id, turn_id, 'chat', max(0, attempt - 1))
     stop_beat = _keep_alive(turn_id, owner)
+    reply = None
     try:
         with SessionLocal() as db:           # the pipeline's own session: it commits its own work
             work_user = db.get(User, user.id)
@@ -177,6 +202,10 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
             db.commit()
     except TurnStopped:       # stopped or interrupted: the commit was refused, so nothing was saved
         stop_beat()
+        if reply is not None:
+            # The pipeline had already finished and saved its reply; only the closing commit was refused (a Stop landed in
+            # between). The reply exists, so the turn ends as done with it, never as a bare "cancelled".
+            return _finish_with_reply(turn_id, owner, scope, session_id, before, reply)
         with SessionLocal() as db:
             cancelled_now = bool(db.scalar(select(AiTurn.cancel_requested).where(AiTurn.id == turn_id)))
         if cancelled_now:
@@ -194,13 +223,7 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
              error_detail=str(error), message=_plain_failure(error))
         return 'failed'
     stop_beat()
-    with SessionLocal() as db:
-        reply_id = _reply_message_id(db, session_id, before)
-        if not ai_turns.heartbeat(db, turn_id, owner):
-            return 'skipped'
-        ai_turns.emit(db, turn_id, 'text_final', {'reply': reply}, scope)
-        db.commit()
-    return 'done' if _end(turn_id, owner, reply_message_id=reply_id) else 'skipped'
+    return _finish_with_reply(turn_id, owner, scope, session_id, before, reply)
 
 
 def run_pending(owner: str | None = None, runner=None, limit: int = 20) -> int:

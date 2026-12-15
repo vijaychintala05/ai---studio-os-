@@ -307,17 +307,28 @@ def expense_company_problem(db, user, payload: dict, sink: dict | None = None, *
 
 # ---- never claim a draft that does not exist ----------------------------------------------------------------------
 
-# Any wording that sounds like a draft exists. It is the SERVER that decides whether one does: when this reply has no
-# draft id, a model sentence like "I have drafted it for your approval" is followed by the plain note below.
-_CLAIM = re.compile(r"\b(?:draft(?:s|ed|ing)?|approv(?:al|e|ed)|added|created|submitted|proposal|change request)\b"
-                    r"|\bsent for approval\b", re.I)
-NO_DRAFT_NOTE = 'No draft was actually made, so nothing is waiting for approval and nothing was saved.'
+# Wording in which the model says IT made or sent a draft (first person, or "ready for you to approve"). It is the SERVER
+# that decides whether one exists: when this reply has no draft id, such a sentence is followed by the plain note below.
+# Questions and facts that merely use the words approval, approved, added, created or draft ("How many bills are waiting
+# for approval?", "Was INV-12 approved?", "Which company should this expense draft go to?") are NOT claims.
+_MADE = r"(?:drafted|prepared|created|made|raised|submitted|sent|put\s+together|set\s+up)"
+_CLAIM = re.compile(
+    rf"\bI(?:\s+have|\s*'ve|\s+just|\s+now)?\s+(?:just\s+|now\s+)?{_MADE}\b[^.!?\n]{{0,60}}\b(?:draft|proposal|expense|approval)\b"
+    r"|\bI(?:\s+have|\s*'ve)\s+drafted\b"
+    r"|\b(?:has|have)\s+been\s+(?:added|created|drafted|submitted|sent|raised)\b[^.!?\n]{0,40}\b(?:for\s+)?approval\b"
+    r"|\bsent\s+(?:it\s+|them\s+)?(?:for|to)\s+(?:your\s+)?approval\b"
+    r"|\bready\s+(?:for\s+you\s+)?to\s+(?:check\s+and\s+)?approve\b"
+    r"|\bready\s+for\s+(?:your\s+)?approval\b"
+    r"|\b(?:draft|proposal)\b[^.!?\n]{0,30}\bis\s+ready\b", re.I)
+NO_DRAFT_NOTE = 'No draft was made from this reply, so nothing was saved.'
+_OLD_NOTE = 'No draft was actually made, so nothing is waiting for approval and nothing was saved.'
 
 
-def without_false_claim(text: str, drafts_made: bool) -> str:
-    """If the reply sounds as if something was drafted or sent for approval but no draft id exists in this reply, say
-    plainly that none was made. The wording of the model is never trusted; only the server's draft ids are."""
-    if drafts_made or not text or NO_DRAFT_NOTE in text or not _CLAIM.search(text):
+def without_false_claim(text: str, drafts_made: bool, drafts_on: bool = True) -> str:
+    """If the reply says the assistant made or sent a draft but no draft id exists in this reply, say plainly that none
+    was made. The wording of the model is never trusted; only the server's draft ids are. Only when drafts are switched
+    on (otherwise no reply could be a draft claim)."""
+    if not drafts_on or drafts_made or not text or NO_DRAFT_NOTE in text or _OLD_NOTE in text or not _CLAIM.search(text):
         return text
     return text.rstrip() + '\n\n' + NO_DRAFT_NOTE
 

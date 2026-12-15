@@ -2052,8 +2052,9 @@ def chat_history(session_id:str,user:User=Depends(current_user),db:Session=Depen
     source_info, source_hidden = {}, set()
     if ai_turns.enabled():          # reply sources exist only with AI Chat V2; with it off, history is exactly as before
         try:
-            source_info = chat_sources.session_sources(db, user, session_id)
-            source_hidden = chat_sources.hidden_message_ids(db, user, session_id, source_info) if source_info else set()
+            with db.begin_nested():     # a savepoint, so a failing query cannot leave the PostgreSQL transaction unusable (a 500)
+                source_info = chat_sources.session_sources(db, user, session_id)
+                source_hidden = chat_sources.hidden_message_ids(db, user, session_id, source_info) if source_info else set()
         except Exception:           # fail closed: if the check breaks, every reply that has recorded sources is hidden
             from .ai_turn_models import ChatMessageSource
             source_info = {}
@@ -2223,7 +2224,7 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
     proposals = sink.get('proposals') or []
     if not proposals:
-        return (agent_pilot.without_false_claim(text, False) if v2 else text), blocks, None, extra
+        return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
     try:
         with db.begin_nested():          # all or nothing: one failing step leaves no half-made ticket
             if not v2:

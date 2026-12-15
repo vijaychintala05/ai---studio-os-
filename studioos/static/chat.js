@@ -1130,12 +1130,29 @@ async function cxTurnStart(rec, controller) {
   }
 }
 
+// Stop: the screen stops waiting at once; the turn is then asked to stop and read back. A Stop that lands just after the reply
+// was saved ends the turn as done with that reply, so the saved reply is shown instead of "Reply stopped".
 async function cxTurnCancel() {
   const rec = state.chatTurn;
-  if (!rec) return;
+  if (!rec) return null;
   cxTurnClear();
-  if (!rec.turn_id) return;
-  try { await api(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/cancel`, {method: 'POST', body: '{}'}); } catch (e) { /* the turn then ends by itself */ }
+  if (!rec.turn_id) return null;
+  const url = `/api/ai/turns/${encodeURIComponent(rec.turn_id)}`;
+  let turn = null;
+  try { turn = await api(`${url}/cancel`, {method: 'POST', body: '{}'}); } catch (e) { return null; /* the turn then ends by itself */ }
+  for (let i = 0; i < 6 && turn && ['queued', 'running'].includes(turn.status); i++) {
+    await cxPause(500, null);
+    try { turn = await api(url); } catch (e) { return null; }
+  }
+  return turn && turn.reply_message_id && turn.status === 'done' ? turn : null;
+}
+
+async function cxStop() {
+  const controller = state.chatController, session = state.session;
+  const pending = cxTurnCancel();
+  controller?.abort();
+  const saved = await pending;
+  if (saved && session === state.session && saved.session_id) { try { await openSession(saved.session_id); } catch (e) { /* the reply shows when the conversation is opened */ } }
 }
 
 // Page load: a turn that was still going when the page closed is followed again; a finished one shows its reply once.
@@ -1459,7 +1476,7 @@ document.addEventListener('click', async e => {
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
-    if (a === 'cx-stop') { cxTurnCancel(); state.chatController?.abort(); return; }
+    if (a === 'cx-stop') { cxStop(); return; }
     if (a === 'cx-alerts') {
       state.alertsOpen = !state.alertsOpen;
       state.keepScroll = true;

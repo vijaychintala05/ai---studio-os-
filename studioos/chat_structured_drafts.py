@@ -1,4 +1,5 @@
 """Allowlisted chat drafts using the same input models as the manual forms."""
+import re
 from importlib import import_module
 from typing import Optional
 
@@ -421,6 +422,14 @@ class ViewCreateChatIn(BaseModel):
     date_field: str | None = None
 
 
+def _view_suffix(source_id) -> str:
+    """The end of a view id. A stable message id ("m" and digits, AI Chat V2) keeps 24 characters so the whole id
+    survives; any other id (the old chat's random ids) keeps the last 6 characters as it always did.
+    5+28+1+24 fits the 60-character spec id limit."""
+    text = str(source_id)
+    return text[-24:] if re.fullmatch(r'm\d+', text) else text[-6:]
+
+
 def _compile_view_create_payload(payload, source_id):
     scope = payload.get('scope') or 'user'
     if scope not in ('user', 'system'):
@@ -443,8 +452,7 @@ def _compile_view_create_payload(payload, source_id):
         item['filter'] = {'and': filters}
     spec = {
         'spec_version': 1,
-        # the last 24 characters hold a whole message id; 5+28+1+24 fits the 60-character spec id limit
-        'id': f'chat.{slug}.{str(source_id)[-24:]}',
+        'id': f'chat.{slug}.{_view_suffix(source_id)}',
         'name': name[:80],
         'primitive': look,
         'source': {'items': [item]},
