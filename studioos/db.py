@@ -2682,3 +2682,4 @@ from . import client_portal_models as _client_portal_models  # noqa: E402,F401  
 from . import work_mgmt_models as _work_mgmt_models  # noqa: E402,F401  (work management suite, schema v72)
 from . import passkey_models as _passkey_models  # noqa: E402,F401  (passkeys, schema v73)
 from . import people_models as _people_models  # noqa: E402,F401  (People tab, schema v89, v91 and v92)
+from . import ai_turn_models as _ai_turn_models  # noqa: E402,F401  (AI chat V2 turns, drafts and reply sources, schema v103)
