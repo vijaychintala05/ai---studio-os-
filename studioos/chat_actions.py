@@ -1060,7 +1060,8 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
     if key == 'record_client_receipt':
         return _validate_and_build_receipt_draft(db, user, fields, source_id)
     if key == 'request_own_leave':
-        return _reply('Open People to request leave.', [{'kind': 'screen', 'view': 'people', 'label': 'Open People'}])
+        from .chat_screens import fallback
+        return fallback(key, user)
     if structured.enabled() and key in structured.OPERATIONS:
         if not structured.available_for(key, user):
             return _no(action['label'].lower())
