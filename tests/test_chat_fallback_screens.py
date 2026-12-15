@@ -20,6 +20,10 @@ def test_fallback_offers_allowed_page_and_denial_has_no_finance_button():
     assert manager['links'] and manager['links'][0]['view'] == 'ledger'
     site = run_ai_action(None, SimpleNamespace(role='site_engineer'), 'ledger_reports', {'report': 'trial_balance'}, 1)
     assert not site['links']
+    leave = run_ai_action(None, SimpleNamespace(role='site_engineer'), 'request_own_leave', {}, 1)
+    assert leave['links'] == [{'kind': 'screen', 'view': 'leave', 'label': 'Open Leave'}]
+    viewer = run_ai_action(None, SimpleNamespace(role='viewer'), 'request_own_leave', {}, 1)
+    assert not viewer['links']
 
 
 def test_fallback_roles_follow_frontend_navigation():

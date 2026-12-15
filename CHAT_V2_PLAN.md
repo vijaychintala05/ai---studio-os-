@@ -1,8 +1,26 @@
 # AI Chat V2: plan, decisions and status
 
-> Status: planning plus PR1. Follows `AGENTS.md`: the AI proposes and a person approves, money is whole paise, access is per role and
+> Interactive implementation is in draft PR #374. Follows `AGENTS.md`: the AI proposes and a person approves, money is whole paise, access is per role and
 > per project, chat history is append-only, database changes are additive. This file builds on `CHAT_EVERYTHING_PLAN.md` (route
 > coverage), `CHAT_FIRST_PLAN.md` (governed reads and drafts) and `CHAT_PARITY.md` (what chat can do, by tab, from PR #369).
+
+## Interactive implementation in PR #374
+
+The existing turn, worker, approval ticket and usage services come from #370–372. The V2 switch controls
+the history rail, context inspector and permission-filtered action search. Search inserts editable text or
+opens a registered screen. It does not execute a draft or a posting. V2 ticket items send the displayed version
+when a person edits fields. Ticket validation, the edit and the new version share a transaction.
+The ticket screen handles approval. Leave the separate chat approval switch off during evaluation.
+
+The project, statement and procedure readers produce server-checked tables. If source recording fails, the
+turn must fail before unprotected prose is committed. Reopening a turn rechecks permissions. An expired event
+log resolves through the exact reply ID in authorized history. Stop waits for the terminal status.
+
+The pilot still requires independent sign-off on workflow coverage, live-provider results, device recovery,
+and role and amount parity. Reconcile the overlapping #369 work before using its workflow inventory.
+The browser checks in tests/check_agent_chat_metering_mobile.py cover widths 360, 390, 820 and 1280.
+Run node --test tests/chat_turn_resume.test.mjs for the replay cases. Keep the rollout disabled until the
+full acceptance evidence is available.
 
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the

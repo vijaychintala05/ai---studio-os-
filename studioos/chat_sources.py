@@ -16,7 +16,8 @@ Source kinds (``ai_turn_models.SOURCE_KINDS``):
               id = 0, key ``scope``: an answer built from all the projects the person could see at that moment
               (for example a count). It is checked with the saved access fingerprint, ``scope_hash``.
 * ``finance``  key = the money table or report used; needs a role that may read money.
-* ``sop``, ``scope``: kept as kinds for later; there is no per-record rule for them yet, so they are always visible.
+* ``sop``: an effective, approved procedure and the recorded revision, rechecked on every read.
+* ``scope``: reserved for future sources.
 """
 from __future__ import annotations
 
@@ -38,6 +39,32 @@ def note(sink: dict, kind: str, resource_id: int = 0, key: str = '') -> None:
     sink.setdefault('sources', set()).add((kind, int(resource_id or 0), str(key or '')[:60]))
 
 
+def approved_sop(data) -> bool:
+    """One publication rule for the V2 procedure lookup and its stored sources."""
+    from .chart_of_accounts import local_today
+    from .validators import day_or_none
+    data = data or {}
+    if data.get('sop_status') != 'Approved':
+        return False
+    effective = data.get('effective_date')
+    if not effective:
+        return True
+    day = day_or_none(effective)
+    return day is not None and day <= local_today()
+
+
+def sop_revisions(db, ids) -> dict:
+    from sqlalchemy import func
+    from .db import UniversalRecordRevision
+    ids = list(ids)
+    if not ids:
+        return {}
+    versions = dict(db.execute(select(UniversalRecordRevision.record_id, func.max(UniversalRecordRevision.version))
+                               .where(UniversalRecordRevision.record_id.in_(ids))
+                               .group_by(UniversalRecordRevision.record_id)).all())
+    return {i: versions.get(i) or 1 for i in ids}
+
+
 def note_tool(sink: dict, ws, name: str, args: dict, payload: dict) -> None:
     """Record what one lookup touched. Never raises: a problem here is only a missing source, not a broken answer."""
     try:
@@ -49,6 +76,11 @@ def note_tool(sink: dict, ws, name: str, args: dict, payload: dict) -> None:
         tables &= set(ws.tables)
         if not tables:
             return
+        if 'record_sop' in tables:
+            # Aggregates and joins can omit record IDs. Retain every contributing candidate
+            # from the approved workspace rather than trusting the model's SELECT columns.
+            for record_id, revision in getattr(ws, 'sop_revisions', {}).items():
+                note(sink, 'sop', record_id, f'rev:{revision}')
         specs = _specs()
         for table in sorted(tables):
             if specs.get(table) == 'finance':
@@ -118,6 +150,10 @@ def _visible(db, user, row, ctx: dict) -> bool:
     from .access import can_access_project, sees_all_projects
     from .db import Project
     from .roles import MONEY_READ_ROLES
+    if row.resource_kind == 'scope' and row.resource_key.startswith('approved_leave:'):
+        from .roles import PEOPLE_DIRECTORY_ROLES
+        return bool(user.id == row.resource_id and
+                    (row.resource_key == 'approved_leave:own' or user.role in PEOPLE_DIRECTORY_ROLES))
     if row.resource_kind == 'project':
         if row.resource_id > 0:
             project = db.get(Project, row.resource_id)
@@ -128,11 +164,39 @@ def _visible(db, user, row, ctx: dict) -> bool:
             ctx['scope'] = current_scope(db, user)
         return bool(row.scope_hash) and row.scope_hash == ctx['scope']
     if row.resource_kind == 'finance':
-        return getattr(user, 'role', None) in MONEY_READ_ROLES
+        if getattr(user, 'role', None) not in MONEY_READ_ROLES:
+            return False
+        if row.resource_key.startswith('client_statement:'):
+            from .db import AccountingEntity, Party
+            from .party_access import visible_party_ids
+            from .project_links import CLIENT_KINDS
+            from .security import FINANCE_READ
+            company = row.resource_key.partition(':')[2]
+            if user.role not in FINANCE_READ or not company.isdecimal() or not db.get(AccountingEntity, int(company)):
+                return False
+            visible = visible_party_ids(db, user)
+            party = db.get(Party, row.resource_id)
+            return bool(party and not party.deleted_at and party.kind in CLIENT_KINDS
+                        and (visible is None or party.id in visible))
+        return True
+    if row.resource_kind == 'sop':
+        from .db import FlexibleRecord, RecordType
+        from .universal_engine import can_read_record
+        record = db.get(FlexibleRecord, row.resource_id)
+        record_type = db.get(RecordType, 'sop')
+        if not (record and record.record_type == 'sop' and record_type and record_type.status == 'active'
+                and can_read_record(db, user, record_type, record) and approved_sop(record.data)):
+            return False
+        # Old replies stored a human-readable label ending in "rev N". A truncated or
+        # unknown revision cannot establish that this answer is still about the approved text.
+        match = re.fullmatch(r'(?:rev:|.* rev )(\d+)', row.resource_key or '')
+        return bool(match and int(match.group(1)) == sop_revisions(db, [record.id])[record.id])
     return True
 
 
 def _label(db, row) -> str:
+    if row.resource_kind == 'scope' and row.resource_key.startswith('approved_leave:'):
+        return 'People calendar · approved leave'
     from .db import Project
     if row.resource_kind == 'project':
         if row.resource_id > 0:
@@ -140,9 +204,16 @@ def _label(db, row) -> str:
             return f'Project: {project.name}' if project else 'Project'
         return 'Your projects'
     if row.resource_kind == 'finance':
+        if row.resource_key.startswith('client_statement:'):
+            from .db import AccountingEntity
+            company = db.get(AccountingEntity, int(row.resource_key.partition(':')[2]))
+            return f'Client statement · {company.name}'
         return 'Finance: ' + (row.resource_key or 'records').replace('_', ' ')
     if row.resource_kind == 'sop':
-        return 'SOP: ' + (row.resource_key or 'record')
+        from .db import FlexibleRecord
+        record = db.get(FlexibleRecord, row.resource_id)
+        data = (record.data or {}) if record else {}
+        return f"SOP: {data.get('sop_code') or 'SOP'} {data.get('title') or ''} v{data.get('sop_version') or '?'} rev {sop_revisions(db, [record.id])[record.id]}".strip()
     return (row.resource_kind + (': ' + row.resource_key if row.resource_key else '')).capitalize()
 
 

@@ -285,9 +285,15 @@ def events_after(db, user, turn: AiTurn, after_seq: int = 0, limit: int = MAX_EV
     rows = db.scalars(select(AiTurnEvent).where(AiTurnEvent.turn_id == turn.id, AiTurnEvent.seq > max(0, after_seq))
                       .order_by(AiTurnEvent.seq).limit(max(1, min(limit, MAX_EVENT_PAGE)))).all()
     scope = current_scope(db, user)
+    from .chat_sources import hidden_message_ids
+    hidden = hidden_message_ids(db, user, turn.session_id) if turn.session_id else set()
     out: list[dict] = []
     for row in rows:
-        withheld = row.kind in PROTECTED_KINDS and row.scope and row.scope != scope
+        reply = (row.payload or {}).get('reply')
+        reply_id = reply.get('message_id') if isinstance(reply, dict) else None
+        withheld = row.kind in PROTECTED_KINDS and (
+            (row.scope and row.scope != scope) or turn.reply_message_id in hidden or reply_id in hidden
+        )
         if withheld:
             if out and out[-1]['kind'] == 'access_changed':
                 out[-1]['seq'] = row.seq

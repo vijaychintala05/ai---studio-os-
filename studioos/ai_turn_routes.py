@@ -28,9 +28,23 @@ def _on() -> None:
 
 
 @router.get('/api/ai/config')
-def chat_config(user: User = Depends(current_user)):
+def chat_config(user: User = Depends(current_user), discover: bool = False):
     """Lets the page ask, without an error, whether the new chat is switched on. Always 200 for a signed-in person."""
-    return {'v2': ai_turns.enabled()}
+    enabled = ai_turns.enabled()
+    if not enabled or not discover:
+        return {'v2': enabled}
+    from .chat_actions import actions_for, legacy_for, screens_for
+    from .chat_capabilities import CAPABILITIES
+    actions = [{'key': action['key'], 'label': action['label'], 'kind': action['kind'],
+                'about': action['about'], 'prompt': action['example'] or action['label']}
+               for action in actions_for(user)]
+    allowed = {action['key'] for action in actions}
+    reports = [{'label': data['phrase'], 'kind': 'read', 'prompt': data['examples'][0],
+                **({'view': data['view']} if data['status'] == 'page' else {})}
+               for (key, _), data in CAPABILITIES.items()
+               if key in allowed and user.role in data['roles'] and data['status'] in ('chat', 'page')]
+    return {'v2': True, 'actions': actions + reports, 'screens': screens_for(user),
+            'legacy': legacy_for(user)}
 
 
 class TurnIn(ChatIn):
