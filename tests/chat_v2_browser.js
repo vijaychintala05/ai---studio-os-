@@ -96,11 +96,17 @@ async function replyCount(page, text) { return page.locator('.cx-msg.ai .cx-text
     return route.fallback();
   });
   failNext = 1;
+  // Stop above can leave the saved reply on screen (that is correct when the answer was already saved),
+  // so count replies relative to now instead of assuming an exact number.
+  // The stopped turn may still finish on the server a moment later; let it settle before counting.
+  await page.waitForFunction(() => !document.querySelector('.cx-msg.ai.thinking'), null, { timeout: 15000 });
+  await sleep(4000);
+  const repliesBefore = await page.locator('.cx-msg.ai:not(.thinking)').count();
   await page.fill('#chatInput', 'What is on my plate after that?');
   await page.click('#chatSend');
-  await page.waitForFunction(() => document.querySelectorAll('.cx-msg.ai:not(.thinking)').length === 4, null, { timeout: 30000 });
-  check(attempts.length === 2 && attempts[0] === attempts[1], 'a 503 while sending was retried with the same request id');
-  check((await page.locator('.cx-msg.ai:not(.thinking)').count()) === 4, 'one reply after the retried send');
+  await page.waitForFunction(n => document.querySelectorAll('.cx-msg.ai:not(.thinking)').length === n + 1, repliesBefore, { timeout: 30000 });
+  check(attempts.length === 2 && attempts[0] === attempts[1], 'a 503 while sending was retried with the same request id (attempts: ' + JSON.stringify(attempts) + ')');
+  check((await page.locator('.cx-msg.ai:not(.thinking)').count()) === repliesBefore + 1, 'one reply after the retried send');
 
   // 6. A stored turn that belongs to someone else is dropped, never followed.
   await page.evaluate(() => sessionStorage.setItem('studioos-chat-turn', JSON.stringify({
