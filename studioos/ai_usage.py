@@ -27,17 +27,33 @@ _CONTEXT: contextvars.ContextVar = contextvars.ContextVar('studioos_ai_billing',
 
 
 @contextmanager
+def use_context(ctx):
+    """Restore a stored billing context (a worker thread that picks up a stored turn does this: a context does not cross threads)."""
+    if not isinstance(ctx, BillingContext):
+        raise TypeError('A billing context is required')
+    token = _CONTEXT.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _CONTEXT.reset(token)
+
+
+@contextmanager
 def billing_context(user_id=None, turn_id=None, purpose='', attempt=0):
     """Name the person (and turn) every model call inside the block is for, so the per-person and per-turn limits can apply.
 
-    Each model call, each lookup round and each retry is reserved on its own and carries this context."""
+    Each model call, each lookup round and each retry is reserved on its own and carries this context. The turn id must be made
+    by the server and be unique to one turn: a turn id that repeats stays limited for good."""
     if user_id is not None and (type(user_id) is not int or user_id <= 0):
         raise ValueError('A billing context needs a real user id or none')
-    token = _CONTEXT.set(BillingContext(user_id, str(turn_id)[:64] if turn_id else None, str(purpose)[:40], int(attempt)))
-    try:
-        yield
-    finally:
-        _CONTEXT.reset(token)
+    with use_context(BillingContext(user_id, str(turn_id)[:64] if turn_id else None, str(purpose)[:40], int(attempt))) as ctx:
+        yield ctx
+
+
+def require_context():
+    """Chat entry points call this first: a chat turn that does not say who it is for never reaches a model."""
+    if _CONTEXT.get() is None:
+        raise RuntimeError('This chat request did not say who it is for; no model call was made.')
 
 
 def current_context():
@@ -68,11 +84,22 @@ _SCHEMA='''CREATE TABLE IF NOT EXISTS ai_calls (
 
 
 RAW_OUTPUT_DAYS = 30
+_LAST_PURGE = {}      # ledger path -> when its old provider output was last dropped (once a day while the server runs)
 
 
 def _raw_output_cutoff():
     from datetime import timedelta
     return (datetime.now(timezone.utc) - timedelta(days=RAW_OUTPUT_DAYS)).isoformat()
+
+
+def _purge_old_output_if_due(db):
+    """Drop provider output kept for the benchmark once it is older than RAW_OUTPUT_DAYS; at most once a day per ledger."""
+    key = usage_path()
+    now_ = time.monotonic()
+    if now_ - _LAST_PURGE.get(key, -1e9) < 86400:
+        return
+    _LAST_PURGE[key] = now_
+    db.execute("UPDATE ai_calls SET raw_output=NULL WHERE raw_output IS NOT NULL AND created_at<?", (_raw_output_cutoff(),))
 
 
 def _initialise(p):
@@ -304,6 +331,7 @@ def _reserve_row(provider, model, reserve_micro, limits, ctx=None):
                             'VALUES (?,?,?,?,?,?,?,?,?,?)',
                             (day, provider, model, reserve_micro, 'reserved', created, ctx.user_id, ctx.turn_id, ctx.purpose, ctx.attempt))
         callid = cursor.lastrowid
+        _purge_old_output_if_due(db)
         db.commit()
         return callid
     except BaseException:

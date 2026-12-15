@@ -210,17 +210,141 @@ def test_stored_provider_output_is_dropped_after_thirty_days_and_hidden_outside_
     assert ai_usage.last_call()['raw_output'] == 'fictional recent output'
 
 
-def test_the_chat_endpoint_names_the_person_for_every_model_call(admin, monkeypatch):
+def _spy_that_reserves(monkeypatch, seen):
+    """Stand in for the chat turn and make a real reservation from inside it, as a model call would."""
     from studioos import main
-    seen = []
 
     def spy(v, user, db, stream=None):
         seen.append(ai_usage.current_context())
+        reserve()
         return {'reply': 'fictional', 'session_id': 's'}
 
     monkeypatch.setattr(main, '_complete_chat_turn', spy)
-    me = admin.get('/api/auth/me').json()['user']['id']
+
+
+def test_chat_endpoint_attributes_every_reservation_to_the_person_and_a_fresh_turn(admin, ledger, monkeypatch):
     from tests.conftest import write
+    seen = []
+    _spy_that_reserves(monkeypatch, seen)
+    me = admin.get('/api/auth/me').json()['user']['id']
     write(admin, 'post', '/api/chat', {'message': 'hello'})
-    assert seen and seen[0].user_id == me and seen[0].purpose == 'chat'
-    assert ai_usage.current_context() is None                           # nothing leaks out of the request
+    write(admin, 'post', '/api/chat', {'message': 'hello again'})
+    first, second = rows(ledger)
+    assert first[0] == second[0] == me and first[2] == second[2] == 'chat'
+    assert len(first[1]) == 32 and first[1] != second[1]                 # a server-made id, new for every turn
+    assert ai_usage.current_context() is None
+
+
+def test_the_turn_limit_applies_to_a_real_chat_turn(admin, ledger, monkeypatch):
+    """The turn limit is live in chat: one turn's lookup rounds stop at the limit, the next turn starts fresh."""
+    from studioos import main
+    from tests.conftest import write
+    monkeypatch.setenv('STUDIOOS_TURN_USD_CAP', '0.005')
+    outcomes = []
+
+    def three_rounds(v, user, db, stream=None):
+        for _ in range(3):
+            try:
+                reserve()
+                outcomes.append('ok')
+            except RuntimeError:
+                outcomes.append('blocked')
+        return {'reply': 'fictional', 'session_id': 's'}
+
+    monkeypatch.setattr(main, '_complete_chat_turn', three_rounds)
+    write(admin, 'post', '/api/chat', {'message': 'one'})
+    write(admin, 'post', '/api/chat', {'message': 'two'})
+    assert outcomes == ['ok', 'ok', 'blocked', 'ok', 'ok', 'blocked']
+
+
+def test_streamed_chat_names_the_person_on_the_worker_thread(admin, ledger, monkeypatch):
+    from tests.conftest import write
+    seen = []
+    _spy_that_reserves(monkeypatch, seen)
+    me = admin.get('/api/auth/me').json()['user']['id']
+    admin.post('/api/chat/stream', json={'message': 'hello'}, headers={'X-CSRF-Token': admin.cookies.get('studioos_csrf', '')})
+    got = rows(ledger)
+    assert got and got[0][0] == me and got[0][2] == 'chat' and len(got[0][1]) == 32
+
+
+def test_a_chat_turn_that_does_not_say_who_it_is_for_never_starts():
+    from studioos import main
+    from types import SimpleNamespace
+    with pytest.raises(RuntimeError, match='did not say who it is for'):
+        main._chat_turn(SimpleNamespace(message='hi', attachment_ids=[], session_id=''), SimpleNamespace(id=1, role='admin'), None)
+
+
+def test_the_connector_chat_names_the_person(admin, ledger, monkeypatch):
+    from studioos import main
+    from tests.test_v093_mcp_app import call, key, on
+    on(monkeypatch)
+    me = admin.get('/api/auth/me').json()['user']['id']
+
+    def spy(v, user, db, stream=None):
+        reserve()
+        return {'reply': 'fictional', 'session_id': v.session_id}
+
+    monkeypatch.setattr(main, '_chat_turn', spy)
+    token = key(admin, scope='read_draft').json()['token']
+    call(admin, token, 'create_draft', {'message': 'Log expense 100 for fictional supplier'})
+    got = rows(ledger)
+    assert got and got[0][0] == me and got[0][2] == 'mcp' and len(got[0][1]) == 32
+
+
+def test_a_restored_context_works_on_another_thread():
+    """A worker that picks up a stored turn restores its context itself: contexts do not cross threads on their own."""
+    ctx = ai_usage.BillingContext(user_id=9, turn_id='stored-turn', purpose='chat', attempt=1)
+    seen = {}
+
+    def worker():
+        seen['before'] = ai_usage.current_context()
+        with ai_usage.use_context(ctx):
+            seen['inside'] = ai_usage.current_context()
+        seen['after'] = ai_usage.current_context()
+
+    with ai_usage.billing_context(user_id=1):
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join()
+    assert seen['before'] is None and seen['inside'] == ctx and seen['after'] is None
+
+
+def test_a_live_call_stores_no_provider_output(ledger, monkeypatch):
+    from studioos import providers
+    monkeypatch.setenv('STUDIOOS_ALLOW_LIVE_AI', 'true')
+    monkeypatch.setenv('STUDIOOS_ENV', 'test')
+    body = {'max_tokens': 1000, 'messages': [{'role': 'user', 'content': 'fictional question'}]}
+    with ai_usage.billing_context(user_id=7, purpose='chat'):
+        got = providers._metered_live_request('claude', 'fictional-review', body, lambda: ('fictional answer text', (100, 20)))
+    assert got == 'fictional answer text'
+    with sqlite3.connect(ledger) as db:
+        assert db.execute('SELECT raw_output, status FROM ai_calls').fetchall() == [('', 'settled')]
+
+
+def test_old_provider_output_is_dropped_daily_while_the_server_runs(ledger):
+    with ai_usage.billing_context(user_id=7):
+        reserve()                                                          # the first reservation does the day's clean-up
+    old = (datetime.now(timezone.utc) - timedelta(days=40)).isoformat()
+    with sqlite3.connect(ledger) as db:
+        db.execute("INSERT INTO ai_calls (day,provider,model,reserved_micro,status,raw_output,created_at) VALUES ('2026-01-01','claude','m',1,'settled','fictional old output',?)", (old,))
+    with ai_usage.billing_context(user_id=7):
+        reserve()                                                          # the same day: no second clean-up
+    with sqlite3.connect(ledger) as db:
+        assert db.execute("SELECT raw_output FROM ai_calls WHERE day='2026-01-01'").fetchone()[0] == 'fictional old output'
+    ai_usage._LAST_PURGE.clear()                                            # a day later
+    with ai_usage.billing_context(user_id=7):
+        reserve()
+    with sqlite3.connect(ledger) as db:
+        assert db.execute("SELECT raw_output FROM ai_calls WHERE day='2026-01-01'").fetchone()[0] is None
+
+
+@pytest.mark.parametrize('message, expected', [
+    ('Your daily AI allowance is used up; no model call was made. Try again tomorrow or ask the Admin.', 'daily AI allowance is used up'),
+    ('This request reached its AI spending limit; no further model call was made.', 'used up its AI spending limit'),
+    ('STUDIOOS_USER_DAILY_USD_CAP must be a positive finite number of US dollars, or left empty for no limit', 'not set up correctly'),
+    ('This AI call did not say who it is for; no model call was made.', 'not set up correctly'),
+])
+def test_people_see_plain_words_for_the_new_limits(message, expected):
+    from studioos.providers import friendly_ai_error
+    said = friendly_ai_error(RuntimeError(message))
+    assert expected in said and 'STUDIOOS_' not in said
