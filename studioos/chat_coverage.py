@@ -88,6 +88,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- never: not for chat ---------------------------------------------------------------------------------------
     (r'^GET /$', NEVER, 'The app page itself.'),
     (r'^GET /(health|sw\.js|manifest\.webmanifest)$', NEVER, 'Health check, offline helper and install details for the browser.'),
+    (r'^\w+ /api/ai/(turns|drafts|config)', NEVER, 'The chat\'s own delivery routes (AI Chat V2): they carry the conversation itself, so they are not something to ask the chat to do.'),
     (r'^\w+ /mcp$', NEVER, 'The external AI connector has its own sign-in (a later decision in the plan).'),
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),

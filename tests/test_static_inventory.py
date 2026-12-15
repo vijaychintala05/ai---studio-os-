@@ -25,6 +25,7 @@ PYTHON_EXCEPTIONS = {
     'legacy_money': 'Historical tracker actions retained after cutover.',
     'legacy_payables': 'Historical supplier-balance migration retained after cutover.',
     'work_template_turnkey': 'Standalone template data published through an approval ticket.',
+    'entity_resolution': 'Chat V2 company resolver, built and tested ahead of its callers; the pilot flows (PR8) wire it in and this entry must then be removed.',
     'ontology_tables': 'Maintenance command (python -m studioos.ontology_tables --write) that refreshes the table index of ONTOLOGY.md; checked by tests/test_ontology_map.py.',
 }
 # Assets loaded by a mechanism other than a page tag need an explicit reason.
