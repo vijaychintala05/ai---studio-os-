@@ -141,3 +141,17 @@ def test_approved_notice_text_has_no_raw_field_dump():
     assert plain_summary('Vendor X "bank_ifsc": "", "email": ""') == 'Vendor X'
     assert plain_summary(None) == ''
     assert len(plain_summary('word ' * 100)) <= 120
+
+
+def test_whats_pending_falls_back_when_the_agent_fails(monkeypatch):
+    from studioos import agent_chat, main, providers
+    from studioos.agent_loop import AgentError
+    from studioos.providers import offline_parse
+    monkeypatch.setattr(providers, 'resolve_credentials', lambda provider: ('fake-key', 'fake-model', None))
+    def boom(*args, **kwargs):
+        raise AgentError('The AI did not return an answer.')
+    monkeypatch.setattr(agent_chat, 'answer', boom)
+    # No error text is shown: the caller gets None and uses the built-in readers.
+    assert main._agent_reply(None, None, "What's pending?", 'openai', None, 1) is None
+    parsed = offline_parse("What's pending?", [])
+    assert parsed['intent'] == 'query_tasks' and parsed['data']['with_approvals'] is True

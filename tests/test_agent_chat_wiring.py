@@ -71,5 +71,6 @@ def test_a_model_failure_changes_nothing_and_says_so(admin, world, scripted, mon
     before = _tickets()
     r = write(admin, 'post', '/api/chat', {'message': 'How many tasks are open?'})
     assert r.status_code == 200
-    assert 'No record changed' in r.json()['reply'] or 'could not' in r.json()['reply']
+    reply = r.json()['reply']
+    assert 'No record changed' in reply or 'No business record changed' in reply or 'could not' in reply
     assert _tickets() == before

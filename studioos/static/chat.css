@@ -1030,3 +1030,15 @@
 .cx-block-bar li { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 8px; align-items: center; }
 .cx-block-bar meter { width: 100%; height: 14px; }
 .cx-block-value { font-variant-numeric: tabular-nums; }
+
+/* Phones: icon-only bar buttons leave room for the "TEST COPY" tag; the voice row shrinks to one tidy line. */
+@media (max-width: 480px) {
+  .cx-bar .cx-icon-btn > span { display: none; }
+  .cx-bar .cx-icon-btn { min-width: 44px; padding: 0 10px; justify-content: center; }
+  .cx-bar .cx-bar-title { overflow: visible; text-overflow: clip; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cx-voice { flex-wrap: nowrap; gap: 6px; margin-top: 4px; }
+  .cx-voice label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .cx-voice .form-input { flex: 0 0 auto; min-height: 36px; max-width: 110px; }
+  .cx-voice .btn { flex: 1 1 auto; min-height: 36px; white-space: nowrap; }
+  .cx-voice [role="status"] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
