@@ -43,8 +43,8 @@ Estimate: 14 weeks or more with one engineer (10 is the best case). It is an evo
 3. **Old replies and access.** New `chat_message_sources` records which project, finance area or SOP a reply read. A reply is
    shown only while every source is still visible. Replies with no record show only while the session scope matches. The hash chain
    is never edited.
-4. **Drafts.** New `ai_drafts` (`UNIQUE(turn_id, op_index)`: one draft per operation) and `ai_draft_versions` (payload and
-   fingerprint per version). Editing needs `expected_version` and returns a diff. Approval names the reviewed version and maps to
+4. **Drafts.** New `ai_drafts` (`UNIQUE(turn_id, op_index)`: one draft per operation; also holds `approved_version` and the
+   posting `result` a retry returns) and `ai_draft_versions` (payload and fingerprint per version). Editing needs `expected_version` and returns a diff. Approval names the reviewed version and maps to
    the existing fingerprint check. Draft ids may sit on the session's one ticket.
 5. **Accounting company.** One resolver (`studioos/entity_resolution.py`, done in PR1): explicit choice, then the project's company,
    then the only company, otherwise `AMBIGUOUS_ENTITY` with the choices. A choice outside the person's companies is refused, never
@@ -109,6 +109,9 @@ merge with PR1 is clean. **PR #369 should merge before PR4**; after that the lat
    about 100 requests a day).
 
 ## 8. Status
+- PR2 (schema v102, five new tables) is committed on the same branch. It needs the owner's yes before merge (it changes `db.py`).
+  Database CHECK lists were left out on purpose (a list that grows cannot be changed on an upgraded database); status and kind
+  values are checked in code. Tested on SQLite and on a disposable PostgreSQL 16 (upgrade from v101 equals fresh).
 - PR1 is committed on `claude/adoring-lamport-8aqki0`; the targeted tests and the 44-case benchmark pass. Not yet run: the full
   suite to completion, PostgreSQL 16, the browser tests.
 - No pull request is open for this work.

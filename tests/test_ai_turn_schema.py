@@ -19,6 +19,7 @@ def _shape(engine, tables):
             'unique': sorted(tuple(u['column_names']) for u in insp.get_unique_constraints(table)),
             'indexes': sorted((tuple(i['column_names']), bool(i['unique'])) for i in insp.get_indexes(table)),
             'fks': sorted((tuple(f['constrained_columns']), f['referred_table']) for f in insp.get_foreign_keys(table)),
+            'checks': sorted((c['name'], ' '.join(str(c['sqltext']).split())) for c in insp.get_check_constraints(table)),
         }
     return shape
 
@@ -85,9 +86,24 @@ def test_the_same_request_id_cannot_make_two_turns_for_one_person(conn):
     _turn(conn, turn_id='t4', request='req-2')          # the same person's next request is a new turn
 
 
-def test_a_turn_status_must_be_known(conn):
+def test_only_one_turn_per_conversation_can_be_running(conn):
+    _turn(conn, turn_id='r1', request='a', status='running')
     with pytest.raises(IntegrityError):
-        _turn(conn, status='finished-ish')
+        _turn(conn, turn_id='r2', request='b', status='running')       # two workers starting the same conversation
+    _turn(conn, turn_id='q1', request='c', status='queued')            # waiting turns may queue behind it
+    _turn(conn, turn_id='q2', request='d', status='queued')
+    conn.execute(text("UPDATE ai_turns SET status = 'done' WHERE id = 'r1'"))
+    conn.execute(text("UPDATE ai_turns SET status = 'running' WHERE id = 'q1'"))   # the next one may start once it is finished
+
+
+def test_status_and_kind_lists_are_checked_in_code_not_by_the_database():
+    """A database CHECK on a list that will grow cannot be changed on an upgraded database, so none is used (see the module notes)."""
+    from studioos import ai_turn_models as m
+    assert set(m.TURN_STATUSES) >= {'queued', 'running', 'done', 'failed', 'cancelled', 'interrupted'}
+    assert {'text_final', 'draft', 'access_changed', 'done'} <= set(m.EVENT_KINDS)
+    names = {c.name for t in (m.AiTurn, m.AiTurnEvent, m.AiDraft, m.AiDraftVersion, m.ChatMessageSource)
+             for c in t.__table__.constraints if c.name}
+    assert not {n for n in names if n in ('ck_ai_turn_status', 'ck_ai_turn_event_kind', 'ck_ai_draft_status', 'ck_chat_source_kind')}
 
 
 def _event(conn, turn_id, seq, kind='status'):
@@ -103,8 +119,6 @@ def test_turn_events_are_numbered_once_each_from_one(conn):
         _event(conn, 't1', 2)                           # the same number twice
     with pytest.raises(IntegrityError):
         _event(conn, 't1', 0)                           # numbering starts at 1
-    with pytest.raises(IntegrityError):
-        _event(conn, 't1', 3, kind='made-up')
     _turn(conn, turn_id='t2', request='req-2')
     _event(conn, 't2', 1)                               # another turn has its own numbering
 
@@ -127,12 +141,10 @@ def test_one_draft_per_operation_of_a_turn(conn):
     _draft(conn, 'd6', None, 0)
 
 
-def test_draft_version_and_status_rules(conn):
+def test_draft_version_starts_at_one(conn):
     _turn(conn)
     with pytest.raises(IntegrityError):
         _draft(conn, 'd1', 't1', 0, version=0)
-    with pytest.raises(IntegrityError):
-        _draft(conn, 'd2', 't1', 1, status='maybe')
 
 
 def test_each_draft_version_is_stored_once(conn):
@@ -148,18 +160,20 @@ def test_each_draft_version_is_stored_once(conn):
         conn.execute(ins, {'v': 0})
 
 
-def test_a_reply_source_is_recorded_once_and_must_be_a_known_kind(conn):
-    ins = text("INSERT INTO chat_message_sources (message_id, resource_kind, resource_id, scope_hash) VALUES (7, :k, :r, '')")
-    conn.execute(ins, {'k': 'project', 'r': 3})
-    conn.execute(ins, {'k': 'project', 'r': 4})
-    conn.execute(ins, {'k': 'scope', 'r': 0})
+def test_a_reply_source_is_recorded_once(conn):
+    ins = text("INSERT INTO chat_message_sources (message_id, resource_kind, resource_id, resource_key, scope_hash) "
+               "VALUES (7, :k, :r, :key, '')")
+    conn.execute(ins, {'k': 'project', 'r': 3, 'key': ''})
+    conn.execute(ins, {'k': 'project', 'r': 4, 'key': ''})
+    conn.execute(ins, {'k': 'finance', 'r': 0, 'key': 'bank'})        # a resource with a name instead of a number
+    conn.execute(ins, {'k': 'finance', 'r': 0, 'key': 'payroll'})
     with pytest.raises(IntegrityError):
-        conn.execute(ins, {'k': 'project', 'r': 3})
+        conn.execute(ins, {'k': 'project', 'r': 3, 'key': ''})
     with pytest.raises(IntegrityError):
-        conn.execute(ins, {'k': 'secrets', 'r': 1})
+        conn.execute(ins, {'k': 'finance', 'r': 0, 'key': 'bank'})
 
 
-def test_the_new_tables_hold_no_business_state(admin):
+def test_the_new_tables_hold_no_business_state():
     """They are working state, not business records: not in the write-guard list, and the guard test lists them as operational."""
     from studioos import db as models
     tracked = {e if isinstance(e, str) else e.__tablename__ for e in models._TRACKED}
@@ -209,11 +223,14 @@ def test_postgres_rules_hold_with_real_parent_rows(pg):
     with pg.connect() as conn:
         conn.execute(turn, {'i': 'p1', 'u': uid, 'r': 'req-1', 's': 'queued'})
         conn.commit()
-        for params in ({'i': 'p2', 'u': uid, 'r': 'req-1', 's': 'queued'},      # a retried send
-                       {'i': 'p3', 'u': uid, 'r': 'req-2', 's': 'finished-ish'}):  # an unknown status
-            with pytest.raises(IntegrityError):
-                conn.execute(turn, params)
-            conn.rollback()
+        with pytest.raises(IntegrityError):                                   # a retried send
+            conn.execute(turn, {'i': 'p2', 'u': uid, 'r': 'req-1', 's': 'queued'})
+        conn.rollback()
+        conn.execute(turn, {'i': 'p3', 'u': uid, 'r': 'req-3', 's': 'running'})
+        conn.commit()
+        with pytest.raises(IntegrityError):                                   # a second running turn in the same conversation
+            conn.execute(turn, {'i': 'p4', 'u': uid, 'r': 'req-4', 's': 'running'})
+        conn.rollback()
         ev = text("INSERT INTO ai_turn_events (turn_id, seq, kind, payload, scope, created_at) "
                   "VALUES ('p1', :s, 'status', '{}', '', CURRENT_TIMESTAMP)")
         conn.execute(ev, {'s': 1})
@@ -228,4 +245,11 @@ def test_postgres_rules_hold_with_real_parent_rows(pg):
         conn.commit()
         with pytest.raises(IntegrityError):                                   # one draft per operation of a turn
             conn.execute(draft, {'i': 'pd2', 'o': 0, 'u': uid})
+        conn.rollback()
+        ver = text("INSERT INTO ai_draft_versions (draft_id, version, payload, fingerprint, created_at) "
+                   "VALUES ('pd1', :v, '{}', 'f', CURRENT_TIMESTAMP)")
+        conn.execute(ver, {'v': 1})
+        conn.commit()
+        with pytest.raises(IntegrityError):                                   # each version once
+            conn.execute(ver, {'v': 1})
         conn.rollback()
