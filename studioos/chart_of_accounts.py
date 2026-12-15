@@ -27,7 +27,7 @@ from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLin
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
                  ApprovalTicketItem, Party, Project, add_audit, FinanceChartSettings, FinanceDefaultAccount)
 from . import finance_text as T
-from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, name_key, next_profile, latest_profile, purpose_is_locked
+from .chart_rules import ACCOUNT_PURPOSES, ACCOUNT_TYPES, name_key, next_profile, latest_profile, purpose_is_locked, posting_allowed, bank_mask
 
 NO_CHILD_TYPES = ('bank', 'credit_card')   # accounts that stay leaves (plan 5.F)
 PENDING_ITEM_STATES = ('pending', 'confirmed', 'draft')
@@ -54,7 +54,7 @@ CHART_FIELDS = {
     'finance_open_account': {'entity_id', 'name', 'parent_id', 'account_type', 'code', 'display_code', 'description', 'is_group', 'aliases', 'why'},
     'finance_open_bank_account': {'entity_id', 'name', 'code', 'masked_identifier', 'parent_id', 'description', 'kind'},
     'finance_update_account': {'entity_id', 'account_id', 'parent_id', 'account_type', 'description', 'is_active', 'why',
-                               'name', 'display_code', 'aliases_add', 'aliases_remove'},
+                               'name', 'display_code', 'aliases_add', 'aliases_remove', 'masked_identifier', 'is_group'},
     'finance_text_entry': {'entity_id', 'recipe', 'slots', 'accounts', 'project_id', 'idempotency_key'},
     'finance_reverse_text_entry': {'entry_id', 'reason'},
 }
@@ -227,7 +227,7 @@ def _chart_snapshot(db: Session, entity_id: int):
         prof_active = True if p is None or p.is_active is None else bool(p.is_active)
         is_active = bool(a.active and prof_active)
         rows[a.id] = {'id': a.id, 'code': a.code, 'name': (p.name if p and p.name else a.name), 'kind': a.kind, 'active': is_active,
-                      'postable': bool(a.posting_allowed and is_active and not (p and p.is_group)),
+                      'postable': bool(posting_allowed(a, p) and is_active and not (p and p.is_group)),
                       'parent': p.parent_id if p else None, 'is_group': bool(p and p.is_group),
                       'nature': p.nature if p else KIND_NATURE.get(a.kind, 'asset'),
                       'account_type': (p.account_type or '') if p else '',
@@ -265,7 +265,8 @@ def _banks(db: Session, entity_id: int, rows: dict) -> list[dict]:
     for b in db.scalars(select(RegisteredBank).where(RegisteredBank.entity_id == entity_id).order_by(RegisteredBank.id)).all():
         r = rows.get(b.gl_account_id)
         if r and r['postable'] and r['kind'] == 'bank':
-            out.append({'id': r['id'], 'name': b.display_name, 'aliases': [b.masked_identifier] if b.masked_identifier else []})
+            mask = bank_mask(db, b)
+            out.append({'id': r['id'], 'name': b.display_name, 'aliases': [mask] if mask else []})
     return out
 
 
@@ -707,11 +708,7 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
         if _same_name(rows, name) or db.scalar(select(RegisteredBank.id).where(
                 RegisteredBank.entity_id == d['entity_id'], func.lower(RegisteredBank.display_name) == name.strip().casefold())):
             raise ValueError(f'A bank account named "{name.strip()}" already exists')
-        mask = str(d.get('masked_identifier') or '').strip()
-        if not 2 <= len(mask) <= 40:
-            raise ValueError('Enter a masked bank identifier (for example XXXX1234)')
-        if len(mask) > 4 and mask.isdigit():
-            raise ValueError('Do not store full bank account numbers; use a masked identifier like XXXX1234')
+        _check_mask(d.get('masked_identifier'))
         code = d.get('code')
         if code is not None and code != '':
             if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9_-]{2,30}', code.strip()):
@@ -799,6 +796,12 @@ def validate(db: Session, typ: str, d: dict, ticket_id: int | None = None, actor
             clash = _same_name(rows, extra, exclude=row['id'])
             if clash:
                 raise ValueError(f'"{extra.strip()}" is already a name of the account "{clash["name"]}"')
+        if d.get('masked_identifier') is not None:
+            if db.scalar(select(RegisteredBank.id).where(RegisteredBank.gl_account_id == row['id'])) is None:
+                raise ValueError('Only a bank or card account has a masked bank number')
+            _check_mask(d['masked_identifier'])
+        if 'is_group' in d and d['is_group'] is not None:
+            _check_group_change(db, d['entity_id'], rows, row, d['is_group'])
         if 'is_active' in d and d['is_active'] is False:
             from .db import AccountingPolicy
             pol = db.scalar(select(AccountingPolicy).where(AccountingPolicy.entity_id == d['entity_id']))
@@ -916,6 +919,38 @@ def _check_open_day(db: Session, entity_id: int, day, label: str) -> None:
 def next_profile_for_update(db: Session, account_id: int, ticket_id: int, **changes):
     """A new profile row for an account: everything from its newest row, then ``changes`` (an approved ticket's doing)."""
     return next_profile(latest_profile(db, account_id), account_id=account_id, ticket_id=ticket_id, **changes)
+
+
+def _check_mask(value) -> str:
+    """The same rule for a masked bank number when a bank account is opened and when it is changed."""
+    mask = str(value or '').strip()
+    if not 2 <= len(mask) <= 40:
+        raise ValueError('Enter a masked bank identifier (for example XXXX1234)')
+    if len(mask) > 4 and mask.isdigit():
+        raise ValueError('Do not store full bank account numbers; use a masked identifier like XXXX1234')
+    return mask
+
+
+def _check_group_change(db: Session, entity_id: int, rows: dict, row: dict, is_group) -> None:
+    """An account can become group-only, or stop being one, only while nothing depends on what it is now."""
+    if type(is_group) is not bool:
+        raise ValueError('Group only is yes or no')
+    if is_group == row['is_group']:
+        return
+    if row['locked']:
+        raise ValueError(f'"{row["name"]}" is a system account; it stays as it is.')
+    if db.scalar(select(RegisteredBank.id).where(RegisteredBank.gl_account_id == row['id'])) is not None:
+        raise ValueError('A bank or card account takes entries, so it cannot be group-only')
+    if is_group:
+        if _posted_line_count(db, row['id']):
+            raise ValueError('This account already has entries, so it cannot become group-only. Open a group and move '
+                             'this account under it instead.')
+        from .chart_usage import where_used, blockers_text
+        blocked = [r for r in where_used(db, entity_id, row['id'], rows) if r['key'] not in ('balance', 'sub_accounts', 'pending_ticket')]
+        if blocked:
+            raise ValueError(f'"{row["name"]}" cannot become group-only yet: {blockers_text(blocked)}.')
+    elif any(c['parent'] == row['id'] for c in rows.values()):
+        raise ValueError('This group has sub-accounts, so it stays a group. Move them out first.')
 
 
 def _posted_line_count(db: Session, account_id: int) -> int:
@@ -1100,7 +1135,19 @@ def apply(db: Session, item, actor: str) -> dict:
             changes['name'] = ' '.join(d['name'].split())
         if d.get('display_code') is not None:
             changes['display_code'] = d['display_code'].strip() or None
-        prof = next_profile(prev, account_id=cur['id'], ticket_id=item.ticket_id, parent_id=new_parent, is_group=cur['is_group'],
+        if d.get('masked_identifier') is not None:
+            bank = db.scalar(select(RegisteredBank).where(RegisteredBank.gl_account_id == cur['id']))
+            old_mask, mask = bank_mask(db, bank), _check_mask(d['masked_identifier'])
+            changes['masked_identifier'] = mask
+            aliases = [x for x in aliases if name_key(x) != name_key(old_mask)]
+            if name_key(mask) not in {name_key(x) for x in aliases}:
+                aliases.append(mask)
+        new_group = d['is_group'] if type(d.get('is_group')) is bool else cur['is_group']
+        if new_group != cur['is_group']:
+            _check_group_change(db, d['entity_id'], rows, cur, new_group)
+            if not new_group:
+                changes['posting_allowed'] = True    # an account opened as a group (the account row says no postings)
+        prof = next_profile(prev, account_id=cur['id'], ticket_id=item.ticket_id, parent_id=new_parent, is_group=new_group,
                             nature=cur['nature'], account_type=new_type, description=new_desc, is_active=new_active,
                             child_kind=cur['child_kind'], aliases=aliases, party_id=cur['party_id'], **changes)
         db.add(prof)
@@ -1262,11 +1309,15 @@ def chart_report(db: Session, entity_id: int) -> dict:
             rolled[parent] = (pd + d, pc + c)
             parent = rows.get(parent, {}).get('parent')
     out = []
+    banks = {b.gl_account_id: b for b in db.scalars(select(RegisteredBank).where(RegisteredBank.entity_id == entity_id))}
     for r in rows.values():
         d, c = rolled.get(r['id'], (0, 0))
         net = d - c
         at = r.get('account_type') or ''
+        bank = banks.get(r['id'])
         out.append({**{k: r[k] for k in ('id', 'code', 'name', 'kind', 'parent', 'is_group', 'nature', 'postable', 'active', 'account_type', 'description', 'system_key', 'locked', 'display_code')},
+                    'is_bank': bank is not None, 'masked_identifier': bank_mask(db, bank) if bank is not None else '',
+                    'has_sub_accounts': any(x['parent'] == r['id'] for x in rows.values()),
                     'account_type_label': ZOHO_ACCOUNT_TYPES[at][2] if at in ZOHO_ACCOUNT_TYPES else at.replace('_', ' ').title(),
                     'debit_paise': d, 'credit_paise': c, 'balance_paise': abs(net), 'side': 'Dr' if net > 0 else 'Cr' if net < 0 else ''})
     by_nature = {}

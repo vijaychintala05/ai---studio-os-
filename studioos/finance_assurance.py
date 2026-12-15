@@ -307,7 +307,8 @@ def ledger_integrity(db: Session, entity_id: int) -> dict:
         gl=db.get(GLAccount,bank.gl_account_id)
         if gl is None or gl.entity_id!=entity_id or gl.kind!='bank':
             problem('INVALID_BANK_MAPPING','Bank mapping is not an eligible same-entity bank GL account',bank_id=bank.id)
-        banks.append({'bank_id':bank.id,'masked_identifier':bank.masked_identifier,
+        from .chart_rules import bank_mask
+        banks.append({'bank_id':bank.id,'masked_identifier':bank_mask(db,bank),
                       'bank_book_signed_debit_paise':account_net[bank.gl_account_id],
                       'statement_reconciliation_is_separate':True})
     total_debit=sum(l.amount_paise for l,a,j in lines if l.side=='debit' and type(l.amount_paise) is int)

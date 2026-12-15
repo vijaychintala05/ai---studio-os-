@@ -61,9 +61,28 @@ function accountEditFieldsHtml(account, opts = {}) {
     `<label class="g-field"><span>Sub-account of (optional)</span><select name="parent_id" class="form-input"${fixed}>${accountParentOptions(parents, a.parent ?? '', opts.noneLabel)}</select></label>` +
     `<label class="g-field"><span>Account code (optional)</span><input name="display_code" class="form-input" maxlength="${L.code}" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,29}" title="1 to 30 letters, digits, dots, dashes or underscores" value="${esc(a.display_code || a.code || '')}"></label>` +
     `<label class="g-field"><span>Description (optional)</span><input name="description" class="form-input" maxlength="${L.description}" value="${esc(a.description || '')}"></label>` +
+    (a.is_bank ? `<label class="g-field"><span>Masked bank number</span><input name="masked_identifier" class="form-input" maxlength="${L.masked_identifier}" placeholder="XXXX1234" value="${esc(a.masked_identifier || '')}"></label>` : '') +
+    accountGroupFieldHtml(a) +
     `<label class="g-field"><span>State</span><select name="is_active" class="form-input"${fixed}><option value="true"${a.active !== false ? ' selected' : ''}>Active</option><option value="false"${a.active === false ? ' selected' : ''}>Archived</option></select></label>` +
     (!a.locked && accountHasEntries(a) ? '<p class="muted" data-account-has-entries>This account has entries, so its type stays as it is. To use another type, open a new account and move the entries.</p>' : '') +
     (a.locked ? '<p class="muted" data-account-locked>This is a system account. Its name, code and description can change; its type, its place in the chart and its state stay as they are.</p>' : '');
+}
+
+/* Group only can change while nothing depends on it: not for a system or bank account, not once entries are posted to
+   it, and a group with sub-accounts stays a group. The server checks the same. */
+function accountGroupFixedWhy(a) {
+  if (a.locked) return 'This is a system account, so it stays as it is.';
+  if (a.is_bank) return 'A bank or card account takes entries, so it is never group-only.';
+  if (!a.is_group && (Number(a.debit_paise) > 0 || Number(a.credit_paise) > 0)) return 'This account has entries, so it cannot become group-only.';
+  if (a.is_group && a.has_sub_accounts) return 'This group has sub-accounts, so it stays a group. Move them out first.';
+  return '';
+}
+
+function accountGroupFieldHtml(a) {
+  const why = accountGroupFixedWhy(a);
+  return `<label class="g-field"><span>Group only (no entries)?</span><select name="is_group" class="form-input"${why ? ' disabled' : ''}>` +
+    `<option value="false"${a.is_group ? '' : ' selected'}>No, entries are posted to it</option><option value="true"${a.is_group ? ' selected' : ''}>Yes, it only groups other accounts</option></select></label>` +
+    (why ? `<p class="muted" data-account-group-fixed>${esc(why)}</p>` : '');
 }
 
 /* Only what was changed on the edit form, in the server's field names. An emptied description is sent as empty, so it
@@ -82,6 +101,14 @@ function accountEditChanges(account, values) {
   }
   const desc = text('description');
   if (desc !== undefined && desc !== String(a.description || '')) out.description = desc;
+  const mask = text('masked_identifier');
+  if (a.is_bank && mask !== undefined && mask !== String(a.masked_identifier || '')) {
+    if (mask.length < 2) throw new Error('Enter a masked bank number (for example XXXX1234).');
+    if (mask.length > 4 && /^[0-9]+$/.test(mask)) throw new Error('Do not store full bank account numbers; use a masked number like XXXX1234.');
+    out.masked_identifier = mask;
+  }
+  const group = text('is_group');
+  if (group && !accountGroupFixedWhy(a) && (group === 'true') !== Boolean(a.is_group)) out.is_group = group === 'true';
   if (!a.locked) {
     const type = text('account_type');
     if (type && type !== String(a.account_type || '') && !accountHasEntries(a)) out.account_type = type;

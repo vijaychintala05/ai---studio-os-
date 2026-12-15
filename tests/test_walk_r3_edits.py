@@ -51,7 +51,7 @@ const ctx = vm.createContext({esc: s => String(s ?? '').replace(/&/g, '&amp;').r
       parties: [{id: 11, name: 'Fictional Paints'}, {id: 12, name: 'Fictional Tiles'}],
       customers: [{id: 41, name: 'Fictional Client'}],
       paid_through: [{id: 51, name: 'Fictional Cash'}, {id: 52, name: 'Fictional Bank'}]}]}}}}});
-for (const f of ['bkParsePaise', 'bkExpenseEditOpts', 'bkExpenseEditHtml', 'bkExpenseEditChanges', 'bkExpensesHtml']) vm.runInContext(pick(f), ctx);
+for (const f of ['bkParsePaise', 'bkExpenseEditOpts', 'bkExpenseTaxField', 'bkExpenseEditHtml', 'bkExpenseEditChanges', 'bkExpensesHtml']) vm.runInContext(pick(f), ctx);
 const row = {id: 3, entity_id: 1, date: '2026-11-30', vendor: 'Fictional Paints', vendor_id: 11, note: 'Primer', project: 'Fictional Villa',
   project_id: 31, expense_account_id: 21, paid_through: 'Fictional Cash', paid_through_id: 51, amount_paise: 12345,
   reference_number: 'INV-1', customer_id: null, billable_flag: false, no_vendor_name: '', can_reverse: true};

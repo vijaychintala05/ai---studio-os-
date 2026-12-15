@@ -19,14 +19,14 @@ from sqlalchemy.orm import Session, aliased
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
 from .books_details import DEFAULT_PAYMENT_TERMS_DAYS   # Net 30 for a new client or supplier
-from .chart_rules import postable_clause
+from .chart_rules import newer_mask, postable_clause
 from .tax_engine import DEFAULT_GST_RATE_BPS   # the rate a new line starts at
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
                  FinancePurchaseOrder, FinanceReversal, FinanceSupplierAdvance, FinanceSupplierBill,
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
-                 GLJournal, GLLine, Party, Project, RegisteredBank, User)
+                 FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .money_format import inr
 from .operating_totals import company_expense_totals, portfolio_totals
@@ -312,7 +312,7 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     banks = defaultdict(list)
     for entity_id, bank_id, name, masked, balance, gl_account_id in bank_balance_rows(db):
         # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
-        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
+        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': newer_mask(db, gl_account_id) or masked, 'balance_paise': int(balance),
                                  'gl_account_id': gl_account_id})
     cash = defaultdict(list)
     for entity_id, account_id, name, balance in cash_balance_rows(db):
@@ -974,6 +974,12 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
     projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
     out = []
     people = {u.id: (u.display_name or u.username) for u in db.scalars(select(User).where(User.id.in_({r.submitted_by_id for r in rows})))} if rows else {}
+    # The GST rate of a one-line expense, so its Change form opens with it (several lines: None, set line by line).
+    tax_rates, line_counts = {}, {}
+    if rows:
+        for ln in db.scalars(select(FinanceExpenseLine).where(FinanceExpenseLine.expense_id.in_([r.id for r in rows]))):
+            line_counts[ln.expense_id] = line_counts.get(ln.expense_id, 0) + 1
+            tax_rates[ln.expense_id] = ln.tax_bps if line_counts[ln.expense_id] == 1 else None
     want = billing   # the filter the caller asked for; `billing` below is each expense's own status
     for r in rows:
         billing = status_of(db, r)
@@ -996,6 +1002,7 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
                     'vendor_id': r.vendor_id, 'expense_account_id': r.expense_account_id, 'project_id': r.project_id,
                     'no_vendor_name': r.no_vendor_name or '', 'paid_through_id': r.paid_through_id,
                     'customer_id': r.customer_id, 'billable_flag': bool(r.billable),
+                    'tax_bps': tax_rates.get(r.id, 0), 'tax_lines': line_counts.get(r.id, 0),
                     'submitted_by_id': r.submitted_by_id, 'submitted_by': people.get(r.submitted_by_id, ''),
                     'can_reverse': not blocked, 'blocked_reason': blocked})
     return {'expenses': out, 'truncated': truncated}
@@ -2620,6 +2627,8 @@ class UpdateAccountIn(BaseModel):
     display_code: str | None = Field(default=None, max_length=30)
     aliases_add: list[str] | None = None
     aliases_remove: list[str] | None = None
+    masked_identifier: str | None = Field(default=None, max_length=40)
+    is_group: bool | None = None
     why: str = Field(default='', max_length=400)
     request_key: str | None = Field(default=None, max_length=120)
 

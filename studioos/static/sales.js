@@ -383,6 +383,17 @@ function salesDefaultLineIncome(line, company) {
   return a.income || company.income_accounts?.[0]?.id || '';
 }
 
+// A saved quote line keeps its discount and the rate before it (v102), so reopening shows both as they were typed.
+// Lines saved before that, and lines being typed, show what they hold.
+function salesLineRate(line) {
+  return line.discount_bps && line.list_rate_paise ? Number(line.list_rate_paise) : Number(line.rate_paise || 0);
+}
+
+function salesLineDiscount(line) {
+  if (line.discount_pct !== undefined && line.discount_pct !== null && line.discount_pct !== '') return line.discount_pct;
+  return line.discount_bps && line.list_rate_paise ? String(Number(line.discount_bps) / 100) : '';
+}
+
 function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
   const incomeChoices = company?.income_accounts || [];
   const chosenIncome = isInvoice ? salesDefaultLineIncome(line, company) : '';
@@ -394,8 +405,8 @@ function salesLine(line = {}, index = 0, company = null, isInvoice = false) {
     <label class="field"><span>SAC or HSN</span><input class="form-input" name="sac_hsn" list="sales-sac" maxlength="20" placeholder="Choose or type SAC/HSN" value="${esc(line.sac_hsn || '')}"></label>
     ${incomeSelect}
     ${salesInput('quantity', 'Quantity', line.quantity || 1, 'number', ' required min="0.001" step="0.001"')}
-    ${salesAmount('rate', 'Rate (₹)', line.rate_paise ? (line.rate_paise / 100).toFixed(2) : '')}
-    ${salesInput('discount_pct', 'Discount (%)', line.discount_pct || '', 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
+    ${salesAmount('rate', 'Rate (₹)', salesLineRate(line) ? (salesLineRate(line) / 100).toFixed(2) : '')}
+    ${salesInput('discount_pct', 'Discount (%)', salesLineDiscount(line), 'number', ' min="0" max="99.99" step="0.01" placeholder="0"')}
     ${salesGstSelect(line.tax_rate_bps ?? (typeof defaultGstRateBps === 'function' ? defaultGstRateBps() : 1800))}
     </div><div class="row-actions">${salesButton('remove-line', 'Remove item')} <span class="muted" data-sales-line-total></span></div></fieldset>`;
 }
@@ -624,6 +635,11 @@ function salesReadLines(form) {
     const incomeId = Number(value('line_income_account_id')) || null;
     const line = {description: value('description'), sac_hsn: value('sac_hsn'), quantity, rate_paise: rate, tax_rate_bps: gst};
     if (incomeId) line.income_account_id = incomeId;
+    // A quote keeps the discount and the rate before it, so a revision opens with them as typed.
+    if (form.dataset?.salesForm !== 'invoice' && rate !== rawRate) {
+      line.discount_bps = Math.round(Number(value('discount_pct')) * 100);
+      line.list_rate_paise = rawRate;
+    }
     return line;
   });
 }
