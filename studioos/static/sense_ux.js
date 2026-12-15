@@ -4,7 +4,7 @@
    Every write still opens an approval ticket (the AI/UI proposes, a person approves).
    Zero inline styles or inline event handlers (strict CSP). Loaded after nav.js. */
 
-const SENSE_DRAWER = {open: false, kind: null, ticketId: null};
+const SENSE_DRAWER = {open: false, kind: null, ticketId: null, generation: 0};
 const SENSE_CONTACTS = {filter: 'all', query: '', vendors: [], clients: []};
 const SENSE_AI = {thinking: false, messages: []};
 
@@ -75,6 +75,7 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   const drawer = $('senseDrawer');
   const scrim = $('senseDrawerScrim');
   if (!drawer || !scrim) return;
+  SENSE_DRAWER.generation += 1;
   SENSE_DRAWER.open = true;
   SENSE_DRAWER.kind = kind;
   $('senseDrawerTitle').textContent = title || 'StudioOS';
