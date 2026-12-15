@@ -21,6 +21,8 @@ OPERATIONAL_TABLES = {
     'job_runs', 'login_attempts', 'login_sessions', 'mcp_calls', 'new_type_inbox',
     'schema_migrations', 'settings', 'summary_deliveries', 'time_timers', 'users',
     'write_journal', 'passkeys', 'passkey_challenges', 'enrolment_links',
+    # AI chat V2 (schema v102): the chat's own working state. A draft is still an approval ticket item, so no business row is written here.
+    'ai_turns', 'ai_turn_events', 'ai_drafts', 'ai_draft_versions', 'chat_message_sources',
 }
 
 

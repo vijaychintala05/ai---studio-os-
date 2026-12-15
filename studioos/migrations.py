@@ -7,7 +7,7 @@ from .db import Base, SchemaMigration, SessionLocal, REVIEW_INDEXES, WORK_HISTOR
 
 # Highest schema version this release installs. Bump it with every new migration
 # so the verified pre-migration snapshot hook always runs first.
-LATEST_VERSION = 101
+LATEST_VERSION = 102
 
 PROGRESSIVE_PROJECT_COLUMNS = {
     'service_type': 'VARCHAR(60)',
@@ -640,6 +640,11 @@ def _apply_migrations(engine, connection=None):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
                           "SELECT 95, 'Bank lines can be excluded and restored; bank rules version 2', CURRENT_TIMESTAMP "
                           "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=95)"))
+        # v102: AI chat V2 working state (five new tables from create_all: ai_turns, ai_turn_events, ai_drafts, ai_draft_versions,
+        # chat_message_sources). Additive only; no existing table or row is changed, and none of them holds business state.
+        conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) "
+                          "SELECT 102, 'AI chat V2: stored turns and events, versioned drafts, reply sources', CURRENT_TIMESTAMP "
+                          "WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version=102)"))
         # v101: the item and material list (one new append-only table from create_all) and two nullable columns on supplier
         # bill lines: the item, and the quantity in thousandths. Additive only; no row is changed.
         for column, spec in BILL_LINE_ITEM_COLUMNS.items():
