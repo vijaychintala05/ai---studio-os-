@@ -77,7 +77,12 @@ def test_task_comments_checklist_time_log_recurrence_and_evidence(admin, tmp_pat
     assert dl.content.startswith(b'\x89PNG')
 
     # 5. Marking a recurring task done spawns the next occurrence automatically
-    done_res = write(admin, 'patch', f'/api/tasks/{task_id}', {'status': 'done', 'progress': 100})
+    # (Owner decision: a task with an open checklist item cannot be finished, so the last item is ticked in the same change.)
+    held = write(admin, 'patch', f'/api/tasks/{task_id}', {'status': 'done', 'progress': 100})
+    assert held.status_code == 400 and 'checklist' in held.text.lower()
+    done_res = write(admin, 'patch', f'/api/tasks/{task_id}', {
+        'status': 'done', 'progress': 100,
+        'checklist': [{'text': 'Check masonry', 'done': True}, {'text': 'Upload photos', 'done': True}]})
     assert done_res.status_code == 200, done_res.text
     _approve(admin, done_res.json()['ticket_id'])
     all_matching = [t for t in admin.get('/api/tasks').json() if t['title'] == 'Weekly fictional site check']

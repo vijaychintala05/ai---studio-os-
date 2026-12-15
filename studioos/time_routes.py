@@ -13,6 +13,7 @@ from . import time_rules_core as core
 from .access import can_access_project, can_access_task, task_visible, visible_project_ids
 from .db import ApprovalTicket, Task, User
 from .deps import get_db
+from .roles import TIME_LOG_ROLES
 from .security import current_user, permit
 from .time_models import CostRate, TaskEstimate, TimeEntry, TimeEntryLog, TimerRun, WorkHoliday, WorkLeave
 from .work_mgmt_models import LeaveRequest
@@ -51,7 +52,8 @@ def entries(status: str | None = None, user_id: int | None = None, user: User = 
 
 @router.get('/settings')
 def settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {**{k: setting(db, k) for k in SETTINGS}, 'work_week_off': sorted(week_off(db)), 'today': studio_today().isoformat()}
+    return {**{k: setting(db, k) for k in SETTINGS}, 'work_week_off': sorted(week_off(db)), 'today': studio_today().isoformat(),
+            'can_log_time': user.role in TIME_LOG_ROLES}
 
 
 @router.get('/calendar')
@@ -164,7 +166,7 @@ def timer(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @router.post('/timer/start')
-def timer_start(v: TimerStart, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer')),
+def timer_start(v: TimerStart, user: User = Depends(permit(*TIME_LOG_ROLES)),
                 db: Session = Depends(get_db)):
     if _running(db, user):
         raise HTTPException(400, 'A timer is already running; stop or discard it first')

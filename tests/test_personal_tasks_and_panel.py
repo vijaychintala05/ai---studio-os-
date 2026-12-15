@@ -229,6 +229,15 @@ def test_task_panel_dynamic_types_subtasks_dates_and_reviews(admin):
     assert d2['review_stage'] == 'client_pending'
     assert d2['status'] == 'in_review'
 
+    # Owner decision (Finding 34): the open checklist item and the two child tasks hold the task back.
+    held = write(admin, 'post', f'/api/tasks/{parent["id"]}/review-decision', {'decision': 'approve', 'stage': 'client'})
+    assert held.status_code == 400 and 'checklist' in held.text.lower()
+    for child in admin.get(f'/api/tasks/{parent["id"]}').json()['subtasks']:
+        _approve_and_commit(admin, write(admin, 'patch', f'/api/tasks/{child["id"]}/complete').json()['ticket_id'])
+    ticked = write(admin, 'patch', f'/api/tasks/{parent["id"]}', {
+        'checklist': [{'text': 'Verify scale 1:25', 'done': True}], 'direct_save': True, 'request_key': 'fictional-34-tick-all'})
+    assert ticked.status_code == 200, ticked.text
+
     cli_ok = write(admin, 'post', f'/api/tasks/{parent["id"]}/review-decision', {'decision': 'approve', 'stage': 'client'})
     assert cli_ok.status_code == 200, cli_ok.text
     assert cli_ok.json()['applied'] is True
@@ -387,3 +396,19 @@ def test_architect_selects_evidence_for_each_review(admin, tmp_path, monkeypatch
     optional = architect.get(path).json()
     assert optional['review_history'][-1]['evidence'] == {'links': [], 'attachments': []}
     assert optional['links'] == [r1, file_link]
+
+
+def test_a_task_with_open_checklist_items_or_child_tasks_cannot_be_completed(admin):
+    """Owner decision (Finding 34): unfinished checklist items or child tasks block completion."""
+    project_id = _create_project(admin, 'Fictional Checklist House')
+    made = write(admin, 'post', '/api/tasks', {
+        'project_id': project_id, 'title': 'Fictional snag walk', 'assignee': 'Fictional Lead', 'direct_save': True,
+        'request_key': 'fictional-34-checklist', 'checklist': [{'text': 'Check doors', 'done': False}],
+        'subtasks': [{'title': 'Fictional paint touch-up'}]})
+    assert made.status_code == 200, made.text
+    with SessionLocal() as db:
+        from studioos.db import Task
+        parent = db.query(Task).filter_by(title='Fictional snag walk').one().id
+    refused = write(admin, 'patch', f'/api/tasks/{parent}/complete')
+    assert refused.status_code == 400
+    assert 'checklist' in refused.text.lower() or 'sub' in refused.text.lower()

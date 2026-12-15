@@ -705,7 +705,7 @@ function formMarkup(type){const projectSelect=`<div class="field"><label for="f-
  if(type==='project')return fieldRow('project','name',{placeholder:'e.g. Villa A'})+projectOwnerFields(state.projectFormOptions, {}, true)+fieldRow('project','location')+fieldRow('project','client_phone')+field('Approved budget (₹)','budget','amount','',false)+extras;
  if(type==='task')return projectSelect+fieldRow('task','title',{placeholder:'e.g. Issue revised flooring drawings'})+assigneeField()+fieldRow('task','due_date')+extras;
  if(type==='user')return fieldRow('person','username')+fieldRow('person','display_name')+fieldRow('person','password',{hint:'(12+ characters)'})+`<div class="field"><label for="f-role">Role</label><select id="f-role" name="role" class="form-input" required><option value="architect">Architect</option><option value="site_engineer">Site engineer</option><option value="accounts">Accounts</option><option value="manager">Manager</option><option value="viewer">Viewer</option></select></div>`+extras;
- if(type==='siteexpense')return projectSelect+field('What was it for?','title','text','e.g. Tea and snacks for the crew')+field('Amount (₹, up to 5,000)','amount','amount','e.g. 1,200')+'<div id="siteExpensePayment">Loading Books options…</div><p class="muted">Someone else approves the expense before it is saved.</p>';
+ if(type==='siteexpense')return projectSelect+field('What was it for?','title','text','e.g. Tea and snacks for the crew')+field('Amount (₹, up to 5,000)','amount','amount','e.g. 1,200')+'<div id="siteExpensePayment">Loading Books options…</div><p class="muted">Someone else approves the expense before it is saved (the owner can approve their own).</p>';
  if(type==='site')return projectSelect+`<div class="field"><label for="f-date">Report date</label><input class="form-input" id="f-date" name="date" type="date" required value="${localTodayIso()}" max="${localTodayIso()}"></div>`+field('Work done today','work_done','textarea','e.g. Slab shuttering finished on the first floor')+`<div class="field"><label for="f-people_on_site">People on site (number)</label><input class="form-input" id="f-people_on_site" name="people_on_site" type="number" required placeholder="e.g. 12" step="1" min="0" inputmode="numeric"></div>`+field('Materials received','materials','text','e.g. 40 bags cement',false)+field('Delays or problems','issues','textarea','Anything that held work up, or "None"',false)+field('Plan for tomorrow','tomorrow','text','e.g. Start brickwork',false);return '';
 }
 async function peopleModal(projectId){const r=await api('/api/projects/'+Number(projectId)+'/members');const members=new Set(r.members.map(m=>m.user_id));
@@ -842,7 +842,7 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(raw===''&&f.emptyOriginal===null){after[k]=null;continue;}
   if(k.startsWith('custom.')){(after.custom??={})[k.slice(7)]=String(raw??'');continue;}
   if(f.kind==='readonly'){after[k]=f.value;continue;}
-  if(f.kind==='amount'){const paise=rupeesToPaise(raw);if(paise===null)throw new Error('Enter rupees with up to two decimal places, such as 999.50.');after[k]=paise;continue;}
+  if(f.kind==='amount'){const paise=rupeesToPaise(raw);if(paise===null)throw new Error('Enter the amount in rupees with up to two decimal places, such as 999.50.');after[k]=paise;continue;}
   if(f.kind==='project'){if(typeof f.value==='string'){after[k]=String(raw);}else{after[k]=raw===''?null:Number(raw);}continue;}
   if(f.kind==='cost'){after[k]=Number(raw);continue;}
   if(f.kind==='boolean'){after[k]=raw==='true';continue;}
@@ -930,7 +930,7 @@ async function loadSiteExpenseOptions(initial=false){
   const pettyBal=options.petty_cash_balance_paise??options.paid_through?.balance_paise;
   const pettyLabel=options.paid_through?(pettyBal!=null?`${options.paid_through.name} (${inr(pettyBal/100)} available)`:options.paid_through.name):'';
   const paying=[...(options.paid_through?[['petty',pettyLabel]]:[]),['personal','I paid for this myself']];
-  fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Paid by '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
+  fields.innerHTML=`<input type="hidden" name="ledger" value="true">${options.company_name?'<p class="muted">Company: '+esc(options.company_name)+'</p>':''}${select('site_payment','Paid through',paying,'required')}
     ${options.categories?.length?select('category_id','Expense category',[['','Other expense'],...options.categories.map(c=>[c.id,c.name])]):'<p class="muted">Filed under the default site expense category.</p>'}
     <div class="field"><label for="se-date">Expense date</label><input class="form-input" id="se-date" type="date" name="expense_date" value="${esc(options.today)}" required></div>
     ${options.vendors?.length?'':'<p class="muted">No suppliers on this project yet. Choose "Suggest a new supplier" and type the supplier’s name.</p>'}
@@ -1012,6 +1012,7 @@ function showDraftRestoredBar(){
 }
 async function modal(type, opts={}){
  const session=state.session;
+ if(!opts.projectId&&state.scope&&state.scope.project_id&&['task','site','siteexpense'].includes(type))opts={...opts,projectId:state.scope.project_id};   // the project chosen at the top is the default, never the first in the list
  if(['project','task','user'].includes(type)&&typeof loadCreateFormOptions==='function'){
   try{await loadCreateFormOptions(true);}
   catch(error){if(state.session===session)notify(error.message,true);return;}

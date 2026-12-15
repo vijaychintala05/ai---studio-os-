@@ -68,8 +68,29 @@ def test_bad_input_gives_a_plain_message_and_changes_nothing():
 
 
 def test_the_review_screen_opens_the_field_editor_and_falls_back_to_text():
-    assert "const plan=itemFieldPlan(item?.after);if(plan){openItemEditor(item,plan);return;}" in JS
-    assert "type==='ticket-item'" in JS and "raw=await askText('Edit proposed values" in JS
+    handler = _slice("if(a==='edit-ticket-item'){", "} else {\n    const op=a==='approve-ticket-item'")
+    script = STATE + BLOCK[:BLOCK.index("function openItemEditor")] + f"""
+const calls = [];
+const openItemEditor = (item, plan) => calls.push(['fields', item.id, plan.map(field => field.key)]);
+const askText = async (title, value) => {{ calls.push(['text', JSON.parse(value)]); return null; }};
+const authorEdit = async (item) => {{
+    state.ticketDetail = {{id: 12, items: [item]}};
+    const a = 'edit-ticket-item', itemId = item.id;
+    {handler}
+    }}
+}};
+(async () => {{
+    await authorEdit({{id: 1, item_type: 'task_create', after: {{title: 'Fictional sample'}}}});
+    await authorEdit({{id: 2, item_type: 'other', after: {{data: {{reference: 'Sample'}}}}}});
+    console.log(JSON.stringify(calls));
+}})().catch(err => {{ console.error(err); process.exitCode = 1; }});
+"""
+    out = subprocess.run(['node', '-e', script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [
+        ['fields', 1, ['title']],
+        ['text', {'data': {'reference': 'Sample'}}],
+    ]
 
 
 def test_single_field_edit_asks_for_rupees_when_the_field_is_in_paise():
