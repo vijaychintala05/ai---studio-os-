@@ -1022,7 +1022,8 @@ def get_task_detail(task_id: int, user: User = Depends(current_user), db: Sessio
     detail = task_panel.serialize_task_detail(db, user, task)
     if detail is None:
         raise HTTPException(404, 'Task not found')
-    return detail
+    pending = _pending_task_review(db, task_id, user)
+    return {**detail, 'review_waiting_for_registration': pending}
 
 @app.post('/api/tasks')
 def post_task(v:TaskIn,user:User=Depends(permit('admin','manager','architect','site_engineer','accounts')),db:Session=Depends(get_db)):
@@ -1167,6 +1168,22 @@ def _close_replaced_task_submissions(db, task, user):
         ).limit(1))
         if still_open is None:
             ticket.status = 'rejected'
+
+def _pending_task_review(db, task_id, user):
+    from .tickets import visible_ticket_query
+    visible = visible_ticket_query(user).with_only_columns(ApprovalTicket.id)
+    pending = db.scalars(select(ApprovalTicketItem).where(
+        ApprovalTicketItem.ticket_id.in_(visible),
+        ApprovalTicketItem.item_type == 'update_task',
+        ApprovalTicketItem.status == 'pending',
+        ApprovalTicketItem.after_data['id'].as_integer() == task_id,
+    ))
+    for item in pending:
+        history = item.after_data.get('review_history') or []
+        if history and history[-1].get('action') == 'submitted':
+            return True
+    return False
+
 
 @app.post('/api/tasks/{task_id}/submit-review')
 def submit_task_review(task_id: int, v: TaskReviewSubmitIn, user: User = Depends(permit('admin','manager','architect','site_engineer','accounts')), db: Session = Depends(get_db)):

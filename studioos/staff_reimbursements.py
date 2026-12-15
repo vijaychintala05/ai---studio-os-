@@ -151,7 +151,7 @@ def my_claims_history(db, user_id):
         }
         for reimb, exp in paid_rows
     ]
-    return {'pending': pending, 'rejected': rejected, 'paid': paid}
+    return {'approved': open_claims(db, user_id=user_id), 'pending': pending, 'rejected': rejected, 'paid': paid}
 
 
 def validate_payment(db, data, actor):

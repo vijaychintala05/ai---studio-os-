@@ -225,7 +225,15 @@ def _review(db, item, d, action):
 
 
 def _validate_time_submit(db, item, d):
-    _review(db, item, d, 'submit')
+    entry, _ = _review(db, item, d, 'submit')
+    last_change = db.scalar(select(TimeEntryLog.created_at).where(
+        TimeEntryLog.entry_id == entry.id, TimeEntryLog.action.in_(('edited', 'sent_back')),
+    ).order_by(TimeEntryLog.id.desc()).limit(1))
+    if last_change and item.created_at:
+        changed = last_change.replace(tzinfo=last_change.tzinfo or dt.timezone.utc)
+        drafted = item.created_at.replace(tzinfo=item.created_at.tzinfo or dt.timezone.utc)
+        if drafted <= changed:
+            raise ValueError('This time entry changed after it was submitted. Ask the person to submit it again.')
 
 
 def _closed_month_check(db, e):

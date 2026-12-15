@@ -28,3 +28,10 @@ function addDaysIso(iso, days) {
   d.setUTCDate(d.getUTCDate() + Math.max(0, Number(days) || 0));
   return d.toISOString().slice(0, 10);
 }
+
+const PE_HALVES = {first: 'first half', second: 'second half'};
+function leaveCancellationPrompt({start, end, half}) {
+  const dates = start === end ? dayText(start) : `${dayText(start)} to ${dayText(end)}`;
+  const portion = half && PE_HALVES[half] ? `, ${PE_HALVES[half]}` : '';
+  return `Ask to cancel your leave for ${dates}${portion}?`;
+}

@@ -418,7 +418,7 @@ function myworkView() {
   let aboveNote = '';
   if (!inPlan && mw.section === 'today' && items.some(i => i.id === shownId)) {
     items = items.filter(i => i.id !== shownId);
-    aboveNote = `<p class="muted mw-above-note">${items.length ? 'Also due today, after the one above.' : 'The one above is all there is for today.'}</p>`;
+    aboveNote = `<p class="muted mw-above-note">${items.length ? 'Other work to review today.' : 'The one above is all there is for today.'}</p>`;
   }
 
   const mainCol = inPlan

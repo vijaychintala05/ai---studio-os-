@@ -23,6 +23,9 @@ def test_claim_waits_for_another_approver_and_payback_clears_the_liability(admin
     assert write(manager, 'post', f'/api/tickets/{ticket["ticket_id"]}/approve-and-save', {}).status_code == 403
     claim = save(admin, ticket)
     assert manager.get('/api/reimbursements/mine').json()['owed_paise'] == 10_001
+    tracker = manager.get('/api/people/requests').json()['claims']
+    assert [item['id'] for item in tracker['approved']] == [claim['id']]
+    assert not tracker['paid']
     assert outsider.get('/api/reimbursements/mine').json() == {'owed_paise': 0, 'claims': []}
     assert outsider.get(f'/api/finance-ledger/staff-claims/{company}').status_code == 403
     sources = admin.get(f'/api/finance-ledger/paid-through/{company}').json()

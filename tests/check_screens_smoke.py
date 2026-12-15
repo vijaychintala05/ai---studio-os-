@@ -1459,3 +1459,117 @@ def test_site_engineer_saves_daily_report_once_at_phone_width(browser, site, wid
                     if note in entry['note']]
         assert len(matching) == 1
         assert not screen.errors, sorted(screen.errors)
+
+
+def test_project_site_report_shows_without_reload(admin, browser):
+    name = 'Fictional Juniper Studio'
+    approved_form(admin, 'post', '/api/projects', {'name': name})
+    note = 'Fictional team measured the display shelves'
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('projects')
+        page.get_by_text(name, exact=True).first.click()
+        page.get_by_role('button', name='Add site report', exact=True).click()
+        dialog = page.locator('#entryDialog')
+        dialog.get_by_label('Work done today').fill(note)
+        dialog.get_by_label('People on site (number)').fill('0')
+        dialog.get_by_label('Materials received').fill('Fictional veneer')
+        dialog.get_by_label('Plan for tomorrow').fill('Review the measurements')
+        dialog.get_by_role('button', name='Save site report', exact=True).click()
+        expect(dialog).not_to_be_visible()
+        expect(page.get_by_text(note, exact=False)).to_be_visible()
+        page.get_by_role('tab', name='Site & Snags', exact=False).click()
+        expect(page.get_by_text(note, exact=False)).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_payment_review_follows_inbox_and_editor_errors_stay_in_dialog(admin, browser):
+    from .test_integrity_direct_bills import _bill
+    from .test_v098_universal_accounting import propose
+    from .test_zoho_bookkeeping import _acc_by_code, _setup_with_chart
+
+    entity, project, supplier = _setup_with_chart(admin)
+    bank = _acc_by_code(entity, '1000')
+    bill_id = _bill(admin, entity, supplier, project, _acc_by_code(entity, 'CEMENT'), number='FICT-EDIT-1')
+    ticket = propose(admin, 'finance_direct_bill_payment', {
+        'bill_id': bill_id, 'paid_through_id': bank.id, 'amount_paise': 99950,
+        'payment_reference': 'Fictional payment', 'payment_date': '2026-04-15',
+        'idempotency_key': 'fictional-payment-editor',
+    })['ticket_id']
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.evaluate('(id) => senseOfferImmediateReview(id, "Payment ready")', ticket)
+        preview = page.locator('#senseDrawerBody')
+        expect(preview).to_contain_text('FICT-EDIT-1')
+        expect(preview).to_contain_text('ABC Fictional Suppliers')
+        expect(preview).to_contain_text('₹999.50')
+        page.get_by_role('button', name='Open Inbox').click()
+        inbox = page.locator('#ticketReview')
+        expect(inbox).to_contain_text('FICT-EDIT-1')
+        page.reload()
+        expect(inbox).to_contain_text('FICT-EDIT-1')
+        inbox.get_by_role('button', name='Edit change', exact=True).click()
+        dialog = page.locator('#entryDialog')
+        expect(dialog.locator('select[name=bill_id]')).to_have_value(str(bill_id))
+        expect(dialog.locator('select[name=paid_through_id]')).to_have_value(str(bank.id))
+        expect(dialog).not_to_contain_text('fictional-payment-editor')
+        dialog.locator('[name=amount_paise]').fill('999.509')
+        dialog.get_by_role('button', name='Save changes').click()
+        expect(dialog.get_by_role('alert')).to_contain_text('up to two decimal places')
+        expect(dialog.get_by_role('alert')).to_be_in_viewport()
+        dialog.get_by_role('button', name='Cancel').click()
+        expect(dialog.get_by_role('alert')).to_have_count(0)
+        expect(page.locator('#toasts')).not_to_contain_text('up to two decimal places')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_approval_drawer_and_inbox_show_identical_financial_details(admin, browser):
+    with browser.new_context(service_workers='block') as context:
+        screen = Screen(context, admin)
+        failures = screen.page.evaluate("""() => {
+          const lines = [{side:'debit', amount_paise:70025}, {side:'credit', amount_paise:70025}];
+          const cases = [
+            ['finance_manual_journal', {lines}, [{account_id:'Cement', project_id:'Orchard Loft', supplier_id:'Test Slate'}, {account_id:'Sample Bank'}],
+              ['Debit', 'Credit', 'Cement', 'Orchard Loft', 'Test Slate', 'Sample Bank']],
+            ['finance_direct_bill', {lines:[{quantity:3, unit_rate_paise:82550, tax_rate_bps:1800}]}, [{account_id:'Cement'}], ['3 × ₹825.50','GST 18%','Cement']],
+            ['finance_direct_bill_payment', {bill_id:2}, [], ['TL-001']],
+            ['sales_quote', {lines:[{quantity:2, rate_paise:89978, tax_rate_bps:1800, sac_hsn:'998391'}]}, [], ['2 × ₹899.78','GST 18%','998391']],
+            ['sales_invoice', {lines:[{quantity:3, rate_paise:250000, tax_rate_bps:1800}]}, [{income_account_id:'Design Fees'}], ['3 × ₹2,500.00','Design Fees']],
+            ['finance_expense', {lines:[{amount_paise:118000,tax_rate_bps:1800}]}, [], ['₹1,180.00','GST 18%']],
+            ['finance_transfer', {transfer_date:'2026-12-15', amount_paise:35050}, [], ['15 Dec 2026','₹350.50']]
+          ];
+          return cases.flatMap(([item_type, after, line_names, expected]) => {
+            const item = {item_type, after, line_names, title:'Fictional approval', display_values:{bill_id:'TL-001'},
+              shared_review:true, flags:['Verify this fictional project allocation.']};
+            const inbox = proposedValues(item, after) + approvalWarnings(item);
+            const drawer = senseReviewRows([item]);
+            return [...expected, 'Verify this fictional project allocation.']
+              .filter(part => !inbox.includes(part) || !drawer.includes(part));
+          });
+        }""")
+        assert failures == []
+
+
+def test_mobile_time_error_leaves_correction_reachable(admin, browser):
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('mytime')
+        form = page.locator('[data-time-entry]')
+        form.locator('[name=activity]').fill('Fictional measure')
+        form.locator('[name=work_date]').fill('2099-10-01')
+        form.locator('[name=hours]').fill('1.25')
+        form.locator('[name=note]').fill('Fictional time note')
+        form.get_by_role('button', name='Save time entry').click()
+        expect(form.get_by_role('alert')).to_contain_text('cannot be logged for a future date')
+        expect(page.locator('#toasts')).not_to_contain_text('cannot be logged for a future date')
+        page.get_by_role('tab', name='Submit', exact=True).click()
+        page.get_by_role('tab', name='Add time', exact=True).click()
+        expect(form.locator('[name=hours]')).to_have_value('1.25')
+        expect(form.locator('[name=note]')).to_have_value('Fictional time note')
+        form.locator('[name=work_date]').fill(page.evaluate('localTodayIso()'))
+        form.get_by_role('button', name='Save time entry').click()
+        expect(page.get_by_text('Fictional measure', exact=True)).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
