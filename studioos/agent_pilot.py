@@ -71,6 +71,36 @@ def tools_for(user, ws) -> list[dict]:
     return out
 
 
+def result_blocks(name, result):
+    """Render only successful reader results. No model-provided amounts, links or markup."""
+    from .agent_blocks import table
+    from .chart_of_accounts import local_today
+
+    if name == CLIENT_BALANCE and 'balance_due' in result:
+        return [table({'columns': ['Client', 'Balance due', 'Unused advance', 'Unapplied credit'],
+                       'rows': [[result['client'], result['balance_due'], result['unused_advance_held'],
+                                 result['unapplied_credit']]]},
+                      f"Client statement · {result['company']} · {local_today().isoformat()}")]
+    if name == EXPLAIN_DELAY and 'overdue_count' in result:
+        summary = table({'columns': ['Project', 'Stage', 'Open tasks', 'Overdue'],
+                         'rows': [[result['project'], result['stage'], result['open_tasks'], result['overdue_count']]]},
+                        f"Project health · {result['as_of']}")
+        tasks = [[row['task'], row['due'], row['assignee']] for row in result['overdue_tasks']]
+        blocks = [summary]
+        if tasks:
+            blocks.append(table({'columns': ['Task', 'Due', 'Assigned to'], 'rows': tasks,
+                                 'truncated': len(tasks) < result['overdue_count']}, 'Overdue tasks'))
+        waiting = [[row['task'], ', '.join(row['waiting_for'])] for row in result['waiting_on_earlier_tasks']]
+        if waiting:
+            blocks.append(table({'columns': ['Task', 'Waiting for'], 'rows': waiting}, 'Open dependencies'))
+        return blocks
+    if name == FIND_SOP and result.get('sops'):
+        return [table({'columns': ['Procedure', 'Version', 'Revision'],
+                       'rows': [[row['title'], row['version'], row['revision']] for row in result['sops']],
+                       'truncated': result['found'] > len(result['sops'])}, 'Approved procedures')]
+    return []
+
+
 def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     """Run one pilot read tool. Returns data for the model. Never changes anything."""
     args = args if isinstance(args, dict) else {}
@@ -175,7 +205,7 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
         return {'found': 0, 'note': 'Open the SOP screen to review unpublished or retired procedures.'}
     columns = list(ws.tables['record_sop'])
     rows = [dict(zip(columns, r)) for r in ws.conn.execute('SELECT * FROM "record_sop"').fetchall()]
-    words = [w for w in re.findall(r'[a-z0-9]+', str(args.get('query') or '').casefold()) if len(w) > 2]
+    words = [w for w in re.findall(r'[\w\u0c00-\u0c7f]+', str(args.get('query') or '').casefold()) if len(w) > 2]
 
     def hits(row):
         haystack = ' '.join(str(row.get(f) or '') for f in ('sop_code', 'title', 'department', 'purpose', 'scope')).casefold()
@@ -210,7 +240,8 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
 
 def _company_question(sink, resolution) -> dict:
     names = [n for _, n in resolution.candidates]
-    return ask(sink, 'Which company is this for? ' + ' or '.join(names) + '?', names)
+    question = ask(sink, 'Which company is this for? ' + ' or '.join(names) + '?', names)
+    return {**question, 'code': er.AMBIGUOUS_ENTITY}
 
 
 def client_balance(db, user, args: dict, sink: dict) -> dict:
@@ -248,6 +279,7 @@ def client_balance(db, user, args: dict, sink: dict) -> dict:
         return {'error': 'I could not find that client.'}
     company = db.get(AccountingEntity, choice.entity_id).name
     chat_sources.note(sink, 'finance', 0, 'client_statement')
+    chat_sources.note(sink, 'finance', client[0], f'client_statement:{choice.entity_id}')
     open_invoices = [{'invoice': i['invoice_number'], 'due_date': i['due_date'], 'owed': inr(i['owed_paise'])}
                      for i in statement['invoices'] if i['owed_paise'] > 0 and not i['reversed']]
     return {'client': client[1], 'company': company,

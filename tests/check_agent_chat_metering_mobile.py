@@ -77,7 +77,7 @@ def test_metered_chat_on_phone(admin, world, metered, browser, width):
 @pytest.mark.parametrize('width', [360, 390, 820, 1280])
 def test_ask_studio_workspace(admin, browser, monkeypatch, width):
     monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
-    options = _phone(width) if width < 700 else {'viewport': {'width': width, 'height': 850}}
+    options = _phone(width) if width < 700 else {'viewport': {'width': width, 'height': 850}, 'service_workers': 'block'}
     with browser.new_context(**options) as context:
         screen = Screen(context, admin)
         page = screen.page
@@ -90,7 +90,7 @@ def test_ask_studio_workspace(admin, browser, monkeypatch, width):
         composer.fill('Fictional project')
         if width <= 700:
             composer.press('Enter')
-            expect(composer).to_have_value('Fictional project\\n')
+            expect(composer).to_have_value('Fictional project\n')
         if width <= 980:
             root.locator('.cx-context-toggle').click()
             expect(root.get_by_role('dialog')).to_be_visible()
@@ -101,5 +101,5 @@ def test_ask_studio_workspace(admin, browser, monkeypatch, width):
         dialog.get_by_role('searchbox').fill('AI settings')
         expect(dialog.locator('[data-view="settings"]').first).to_be_visible()
         page.keyboard.press('Escape')
-        expect(composer).to_have_value('Fictional project' + ('\\n' if width <= 700 else ''))
+        expect(composer).to_have_value('Fictional project' + ('\n' if width <= 700 else ''))
         assert not screen.errors, screen.errors

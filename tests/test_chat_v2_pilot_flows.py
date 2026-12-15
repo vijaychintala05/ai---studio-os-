@@ -107,6 +107,8 @@ def test_delay_is_explained_from_real_tasks_and_the_project_is_the_source(admin,
     assert 'Fictional tile laying' in told and 'waiting_for' in told and 'Delayed' in told
     assert _counts() == before and _tickets() == tickets                # read only
     assert ('project', late_lake_house, '') in _sources(out['session_id'])
+    assert out['blocks'][0]['title'].startswith('Project health')
+    assert any(b['title'] == 'Overdue tasks' for b in out['blocks'])
 
 
 def test_delay_for_a_project_the_person_cannot_see_says_not_found_and_reveals_nothing(admin, late_lake_house, model, drafts):  # noqa: F811
@@ -306,6 +308,8 @@ def test_balance_is_the_books_figure_for_the_chosen_company_only(admin, books, m
     assert seen['client'].startswith('[CLIENT_') and seen['balance_due'].startswith('[AMOUNT_')   # the model never sees them
     assert out['reply'] == 'Fictional Residency Client owes Fictional Interiors Studio ₹680.'     # the person does
     assert ('finance', 0, 'client_statement') in _sources(out['session_id'])
+    assert out['blocks'][0]['rows'][0][1] == inr(st['balance_due_paise'])
+    assert 'Fictional Interiors Studio' in out['blocks'][0]['title']
     assert _counts() == before
 
 

@@ -1873,9 +1873,16 @@ def finish_chat(db,session,reply:dict):
         from . import chat_sources
         try:
             owner = db.get(User, session.user_id)
-            chat_sources.record_sources(db, message.id, pending_sources, chat_sources.current_scope(db, owner))
+            count = chat_sources.record_sources(db, message.id, pending_sources, chat_sources.current_scope(db, owner))
+            if count != len(pending_sources):
+                raise ValueError('Could not retain the source dependencies.')
+            citations = chat_sources.visible_sources(db, owner, message.id)
+            if len(citations) != count:
+                raise ValueError('Source access changed before the reply was ready.')
+            reply['sources'] = list(dict.fromkeys(source['label'] for source in citations))
         except Exception:
-            pass          # a missing source list must never break the reply
+            db.rollback()
+            raise HTTPException(409, 'Could not verify the sources. Ask again to refresh the answer.') from None
     if approval_id:
         review = chat_card_actions.issue_approval(db, db.get(User, session.user_id), message.id, approval_id)
         if review:
@@ -2214,7 +2221,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
+        if v2:
+            return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
+        return None
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
     extra = {}
@@ -2294,7 +2303,14 @@ def _update_preview_from_chat(db, session, user, msg, original):
     if not ticket or ticket.status in ('committed','reversed'):return None
     items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id).order_by(ApprovalTicketItem.id.desc())).all()
     if not items:return None
-    from . import chat_forms
+    from . import ai_turns, chat_forms
+    if ai_turns.enabled():
+        from .ai_turn_models import AiDraft
+        versioned_ids = set(db.scalars(select(AiDraft.ticket_item_id).where(
+            AiDraft.session_id == session.id, AiDraft.owner_id == user.id)))
+        if any(item.id in versioned_ids and item.status == 'pending' for item in items):
+            # A free-text matcher cannot establish the version or which item the person reviewed.
+            return None
     rows=filter_projects(project_data(db),visible_project_ids(db,user))
     for item in items:
         if item.status!='pending' or item.item_type not in chat_forms.CHAT_PO_PAYMENT_TYPES:continue

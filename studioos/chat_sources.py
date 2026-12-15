@@ -160,7 +160,21 @@ def _visible(db, user, row, ctx: dict) -> bool:
             ctx['scope'] = current_scope(db, user)
         return bool(row.scope_hash) and row.scope_hash == ctx['scope']
     if row.resource_kind == 'finance':
-        return getattr(user, 'role', None) in MONEY_READ_ROLES
+        if getattr(user, 'role', None) not in MONEY_READ_ROLES:
+            return False
+        if row.resource_key.startswith('client_statement:'):
+            from .db import AccountingEntity, Party
+            from .party_access import visible_party_ids
+            from .project_links import CLIENT_KINDS
+            from .security import FINANCE_READ
+            company = row.resource_key.partition(':')[2]
+            if user.role not in FINANCE_READ or not company.isdecimal() or not db.get(AccountingEntity, int(company)):
+                return False
+            visible = visible_party_ids(db, user)
+            party = db.get(Party, row.resource_id)
+            return bool(party and not party.deleted_at and party.kind in CLIENT_KINDS
+                        and (visible is None or party.id in visible))
+        return True
     if row.resource_kind == 'sop':
         from .db import FlexibleRecord, RecordType
         from .universal_engine import can_read_record
@@ -184,6 +198,10 @@ def _label(db, row) -> str:
             return f'Project: {project.name}' if project else 'Project'
         return 'Your projects'
     if row.resource_kind == 'finance':
+        if row.resource_key.startswith('client_statement:'):
+            from .db import AccountingEntity
+            company = db.get(AccountingEntity, int(row.resource_key.partition(':')[2]))
+            return f'Client statement · {company.name}'
         return 'Finance: ' + (row.resource_key or 'records').replace('_', ' ')
     if row.resource_kind == 'sop':
         from .db import FlexibleRecord

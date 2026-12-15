@@ -250,6 +250,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 if problem:
                     return json.dumps({'error': problem})
                 result = agent_pilot.run(name, args, db=db, user=user, ws=ws, sink=sink)
+                for block in agent_pilot.result_blocks(name, result):
+                    if block not in sink.setdefault('blocks', []):
+                        sink['blocks'].append(block)
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
             if name == agent_drafts.OPEN_FORM:
                 return json.dumps(agent_drafts.open_forms(args, forms, tools))
