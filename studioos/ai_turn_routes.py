@@ -1,0 +1,119 @@
+"""AI Chat V2 turn API: send a message once, then read what happened as often as needed (a dropped phone connection loses nothing).
+
+Everything here answers 404 until ``STUDIOOS_CHAT_V2=true``. See CHAT_V2_PLAN.md."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from . import ai_turns, turn_worker
+from .db import SessionLocal, User
+from .security import current_user
+
+router = APIRouter(tags=['AI chat turns'])
+SSE_SECONDS = 25            # one connection lasts this long; the browser reconnects with Last-Event-ID
+
+
+def _db():
+    with SessionLocal() as db:
+        yield db
+
+
+def _on() -> None:
+    if not ai_turns.enabled():
+        raise HTTPException(404, 'Not found.')
+
+
+class TurnIn(BaseModel):
+    client_request_id: str = Field(..., max_length=64)
+    message: str = Field(..., max_length=8000)
+    session_id: str | None = None
+    project_id: int | None = None
+    active_task_id: int | None = None
+    attachment_ids: list[int] = Field(default_factory=list, max_length=10)
+    revision: int | None = None
+    revise_reply_id: int | None = None
+    card_protocol: str | None = None
+
+
+def _summary(turn) -> dict:
+    return {'turn_id': turn.id, 'session_id': turn.session_id, 'status': turn.status, 'last_seq': turn.last_seq,
+            'reply_message_id': turn.reply_message_id, 'error_code': turn.error_code}
+
+
+def _wrap(call):
+    try:
+        return call()
+    except ai_turns.TurnError as error:
+        raise HTTPException(error.status, error.message) from None
+
+
+@router.post('/api/ai/turns', status_code=202)
+def send_turn(v: TurnIn, user: User = Depends(current_user), db: Session = Depends(_db)):
+    _on()
+    raw = v.model_dump()
+    client_id = raw.pop('client_request_id')
+    turn, created = _wrap(lambda: ai_turns.create_turn(db, user, raw, client_id))
+    db.commit()
+    db.refresh(turn)
+    body = {**_summary(turn), 'created': created}
+    if created and turn_worker.mode() == 'inline':
+        turn_worker.run_pending()
+        db.expire_all()
+        body = {**_summary(ai_turns.get_turn(db, user, turn.id)), 'created': True}
+    elif created:
+        turn_worker.nudge()
+    return JSONResponse(body, status_code=202)
+
+
+@router.get('/api/ai/turns/{turn_id}')
+def read_turn(turn_id: str, user: User = Depends(current_user), db: Session = Depends(_db)):
+    _on()
+    return _summary(_wrap(lambda: ai_turns.get_turn(db, user, turn_id)))
+
+
+@router.post('/api/ai/turns/{turn_id}/cancel')
+def cancel_turn(turn_id: str, user: User = Depends(current_user), db: Session = Depends(_db)):
+    _on()
+    return _summary(_wrap(lambda: ai_turns.cancel(db, user, turn_id)))
+
+
+@router.get('/api/ai/turns/{turn_id}/events')
+async def read_events(turn_id: str, request: Request, after_seq: int = Query(0, ge=0),
+                      last_event_id: str | None = Header(None), user: User = Depends(current_user)):
+    """Events after ``after_seq`` (or the ``Last-Event-ID`` the browser sends on reconnect).
+
+    ``Accept: text/event-stream`` keeps the connection for a while and sends new events as they arrive; otherwise one JSON page."""
+    _on()
+    if last_event_id and last_event_id.isdigit():
+        after_seq = max(after_seq, int(last_event_id))
+
+    def page(after: int):
+        with SessionLocal() as db:
+            turn = _wrap(lambda: ai_turns.get_turn(db, user, turn_id))
+            return turn.status, ai_turns.events_after(db, user, turn, after)
+
+    if 'text/event-stream' not in request.headers.get('accept', ''):
+        status, events = await asyncio.to_thread(page, after_seq)
+        return {'status': status, 'events': events, 'last_seq': events[-1]['seq'] if events else after_seq}
+    await asyncio.to_thread(page, after_seq)            # 404 before the stream starts
+
+    async def stream():
+        after, waited = after_seq, 0.0
+        while waited < SSE_SECONDS and not await request.is_disconnected():
+            status, events = await asyncio.to_thread(page, after)
+            for event in events:
+                after = event['seq']
+                yield f"id: {event['seq']}\nevent: {event['kind']}\ndata: {json.dumps(event['payload'])}\n\n"
+            if status in ai_turns.FINISHED and not events:
+                return
+            await asyncio.sleep(0.5)
+            waited += 0.5
+        yield ': reconnect\n\n'
+
+    return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-store'})

@@ -1,0 +1,206 @@
+"""Runs stored chat turns (AI Chat V2). See ``ai_turns`` for the lifecycle and CHAT_V2_PLAN.md for the design.
+
+``STUDIOOS_TURN_WORKER`` chooses how turns run:
+* ``thread`` (default): a daemon thread inside the app claims and runs them, independent of any browser connection;
+* ``inline``: the request that stored the turn runs it before answering (tests, and a simple local setup);
+* ``off``: nothing runs them (another process, or a pause).
+
+The same ``run_pending`` can be started by a separate process later with ``python -m studioos.turn_worker``.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import uuid
+
+from sqlalchemy import select
+
+from . import ai_turns
+from .ai_turn_models import AiTurn
+from .db import SessionLocal, User
+
+log = logging.getLogger('studioos.turns')
+_THREAD: threading.Thread | None = None
+_STOP = threading.Event()
+_WAKE = threading.Event()
+POLL_SECONDS = 2.0
+HEARTBEAT_SECONDS = 25.0      # well inside the 90 s lease
+PLAIN_FAILURE = 'This did not finish. Nothing was saved from it. Try again.'
+
+
+def mode() -> str:
+    value = os.environ.get('STUDIOOS_TURN_WORKER', 'thread').strip().lower()
+    return value if value in ('thread', 'inline', 'off') else 'thread'
+
+
+def default_runner(db, user, turn):
+    """Run the existing chat pipeline for this turn. Returns its reply (a dict). Imported late: ``main`` imports the routes."""
+    from . import main
+    request = dict(turn.request or {})
+    return main._complete_chat_turn(main.ChatIn(**request), user, db)
+
+
+def _reply_message_id(db, session_id: str, after_id: int) -> int | None:
+    from .db import ChatMessage
+    return db.scalar(select(ChatMessage.id).where(ChatMessage.session_id == session_id, ChatMessage.id > after_id,
+                                                  ChatMessage.speaker == 'assistant').order_by(ChatMessage.id.desc()).limit(1))
+
+
+def _plain_failure(error) -> str:
+    """What the person is told. Only known plain-words causes (allowances, a refused request) are shown; the rest stays in the owner-only detail."""
+    detail = getattr(error, 'detail', None)
+    if getattr(error, 'status_code', None) and isinstance(detail, str):
+        return detail[:300]
+    low = str(error).casefold()
+    if isinstance(error, RuntimeError) and any(k in low for k in ('daily ai allowance', 'spending limit', 'did not say who')):
+        from .providers import friendly_ai_error
+        return friendly_ai_error(error)[:300]
+    return PLAIN_FAILURE
+
+
+def _keep_alive(turn_id: str, owner: str):
+    """Extend the lease while the pipeline runs, so a slow answer is not mistaken for a dead worker. Returns a stop function."""
+    done = threading.Event()
+
+    def beat():
+        while not done.wait(HEARTBEAT_SECONDS):
+            try:
+                with SessionLocal() as db:
+                    if not ai_turns.heartbeat(db, turn_id, owner):
+                        return
+            except Exception:
+                log.exception('Turn heartbeat failed')
+
+    threading.Thread(target=beat, name='turn-heartbeat', daemon=True).start()
+    return done.set
+
+
+def _end(turn_id: str, owner: str, **kw) -> bool:
+    """Close a turn in a fresh session (the chat pipeline leaves its own session marked as an AI session, which may not write turn rows)."""
+    with SessionLocal() as db:
+        return ai_turns.finish(db, turn_id, owner, **kw)
+
+
+def run_turn(turn_id: str, owner: str, runner=None) -> str:
+    """Run one claimed turn to its end and return its final status. Never raises."""
+    from . import ai_usage
+    from .db import ChatMessage
+    runner = runner or default_runner
+    with SessionLocal() as db:
+        turn = db.get(AiTurn, turn_id)
+        user = db.get(User, turn.user_id) if turn else None
+        if turn is None or turn.status != 'running' or turn.lease_owner != owner:
+            return 'skipped'
+        scope, session_id, attempt = turn.access_scope, turn.session_id, turn.attempt or 1
+        cancelled = turn.cancel_requested
+        active = bool(user and user.active)
+        changed = active and ai_turns.current_scope(db, user) != scope
+        before = db.scalar(select(ChatMessage.id).where(ChatMessage.session_id == session_id)
+                           .order_by(ChatMessage.id.desc()).limit(1)) or 0
+    if not active:
+        _end(turn_id, owner, status='failed', error_code='no_access', message='You can no longer use this.')
+        return 'failed'
+    if cancelled:
+        _end(turn_id, owner, status='cancelled')
+        return 'cancelled'
+    if changed:       # access changed between sending and starting
+        with SessionLocal() as db:
+            ai_turns.emit(db, turn_id, 'access_changed', {'message': ai_turns.ACCESS_CHANGED_TEXT}, '')
+            db.commit()
+        _end(turn_id, owner, status='failed', error_code='access_changed',
+             message='Your access changed before this started. Ask again.')
+        return 'failed'
+    context = ai_usage.BillingContext(user.id, turn_id, 'chat', max(0, attempt - 1))
+    stop_beat = _keep_alive(turn_id, owner)
+    try:
+        with SessionLocal() as db:           # the pipeline's own session: it commits its own work
+            work_user = db.get(User, user.id)
+            db.info['write_source'] = 'api:POST /api/ai/turns'
+            with ai_usage.use_context(context):
+                reply = runner(db, work_user, db.get(AiTurn, turn_id))
+            db.commit()
+    except Exception as error:      # the person sees plain words; the cause goes to the owner-only detail
+        stop_beat()
+        log.warning('Chat turn %s failed: %s', turn_id, type(error).__name__)
+        _end(turn_id, owner, status='failed', error_code=type(error).__name__[:40],
+             error_detail=str(error), message=_plain_failure(error))
+        return 'failed'
+    stop_beat()
+    with SessionLocal() as db:
+        reply_id = _reply_message_id(db, session_id, before)
+        if not ai_turns.heartbeat(db, turn_id, owner):
+            return 'skipped'
+        ai_turns.emit(db, turn_id, 'text_final', {'reply': reply}, scope)
+        db.commit()
+    return 'done' if _end(turn_id, owner, reply_message_id=reply_id) else 'skipped'
+
+
+def run_pending(owner: str | None = None, runner=None, limit: int = 20) -> int:
+    """Claim and run queued turns until none can start. Returns how many ran."""
+    owner = owner or f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
+    ran = 0
+    while ran < limit:
+        with SessionLocal() as db:
+            ai_turns.reap_expired(db)
+            turn = ai_turns.claim_next(db, owner)
+            turn_id = turn.id if turn else None
+        if turn_id is None:
+            break
+        run_turn(turn_id, owner, runner)
+        ran += 1
+    return ran
+
+
+def nudge() -> None:
+    """Tell the worker thread there is something to do now."""
+    _WAKE.set()
+
+
+def _purge_days() -> int | None:
+    """Events are only deleted when the owner has chosen how long to keep them (STUDIOOS_TURN_EVENT_DAYS). Off by default."""
+    raw = os.environ.get('STUDIOOS_TURN_EVENT_DAYS', '').strip()
+    return int(raw) if raw.isdigit() and int(raw) >= 1 else None
+
+
+def start():
+    """Start the worker thread (the app calls this when V2 is on). Returns the thread, or None."""
+    global _THREAD
+    if mode() != 'thread' or not ai_turns.enabled() or (_THREAD and _THREAD.is_alive()):
+        return None
+    owner = f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
+    _STOP.clear()
+
+    def loop():
+        ticks = 0
+        while not _STOP.is_set():
+            try:
+                run_pending(owner)
+                ticks += 1
+                days = _purge_days()
+                if days and ticks % 1800 == 0:
+                    with SessionLocal() as db:
+                        ai_turns.purge_finished_events(db, days)
+            except Exception:           # never let the thread die
+                log.exception('Turn worker tick failed')
+            _WAKE.wait(POLL_SECONDS)
+            _WAKE.clear()
+
+    _THREAD = threading.Thread(target=loop, name='studioos-turn-worker', daemon=True)
+    _THREAD.start()
+    return _THREAD
+
+
+def stop() -> None:
+    _STOP.set()
+    _WAKE.set()
+
+
+if __name__ == '__main__':      # a separate worker process: python -m studioos.turn_worker
+    import time
+    from .db import init_db
+    init_db()
+    me = f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
+    while True:
+        run_pending(me)
+        time.sleep(POLL_SECONDS)
