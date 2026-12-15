@@ -54,6 +54,12 @@ Estimate: 14 weeks or more with one engineer (10 is the best case). It is an evo
    does not exist).
 7. **Model tiers.** A card click goes straight to the reader. A cheaper model for classification and formatting only where the
    benchmark shows it holds. The stronger model for synthesis.
+8. **One application action per workflow.** The form, the chat tool and later scheduled or event-driven runs all call the same
+   application action for a workflow (for example "create an expense"). The rules live in that action and in the approved-ticket
+   commit it ends in: the required project, the permission check, the period lock, the two-person rule, the audit entry. They apply
+   however the entry was made. A chat tool may only choose the action and fill its inputs; it never repeats a rule of its own.
+   Because the rules are not in the prompt or the model, the model can be swapped without rebuilding any workflow. New tools
+   import the shared request models and checks (`form_field_defs.py`, `roles.py` and the routes' own models) and never retype them.
 
 ## 4. Build order
 | PR | Content | Protected files? | Review |
@@ -93,6 +99,11 @@ merge with PR1 is clean. **PR #369 should merge before PR4**; after that the lat
   hold metadata only. Debug traces are owner-only and expire after 7 to 14 days.
 - **Providers:** run the benchmark on each supported provider, not only one. A model that answers "tool choice none" with a
   failure counts as a failure.
+- **Same action as the form:** for every priority workflow, a test sends one input through the form route and through the chat
+  tool and asserts the same outcome: the same accept or reject, the same plain-English reason, the same flags, the same audit entry
+  and the same ticket item. Include the failing cases (no project, no permission, locked period, second-person rule). A new chat
+  tool without this test does not count as covered in `CHAT_PARITY.md`.
+- **Model upgrade:** a new model never becomes the default until the checklist in section 8 is complete.
 - **Human approval:** interactive, scheduled and event-triggered runs only prepare drafts; every business change goes through the
   approved ticket path.
 - **Upgrade and rollback:** upgraded database equals fresh; SQLite and PostgreSQL 16 green; turning the V2 switch off keeps
@@ -105,13 +116,40 @@ merge with PR1 is clean. **PR #369 should merge before PR4**; after that the lat
 4. Whether chat may ever approve or reject (today it only proposes, by design).
 5. Whether accounts staff may draft a supplier or client in chat, as they can on the Books screen.
 6. Settings, users and approval limits stay link-only unless changed in a separate pull request.
-7. A paid or capped key for a stronger model, so cost and quality comparisons are real (the first live run used a free tier of
+7. Whether real studio cases may be added to the example set after you anonymise them (section 8). Until you decide, only invented
+   cases are used (AGENTS.md: no real data in the repository).
+8. A paid or capped key for a stronger model, so cost and quality comparisons are real (the first live run used a free tier of
    about 100 requests a day).
 
-## 8. Status
+## 8. Changing the AI model (keep the workflows, test the model)
+The model is a part that can be replaced. Nothing about a workflow lives in it (principle 8), so a switch is a test, not a rebuild.
+
+**The studio example set.** A small, fixed set of cases that look like the studio's real work, each with its expected outcome
+(which draft, which fields, which question to ask, what must be refused). It is the existing 44-case benchmark plus cases for the
+priority workflows in `CHAT_PARITY.md`. **Every case is invented**: made-up people, vendors, projects and amounts that keep the
+shape of real ones (a vendor payment written in Hindi, a GST expense, a partial client receipt, a similarly named supplier, a
+request the person has no right to make). Real records, real names and real amounts stay out of the repository. If you want real
+cases used, you choose which ones, anonymise them, and approve them first (decision 7 in section 7).
+
+**Before a new model becomes the default:**
+1. Add the model's price and name to `PROVIDERS` and the server price list (the price must be set for the exact model, or the call
+   is refused).
+2. Run the example set on the new model and on the current one, with the same settings, and keep both reports.
+3. Pass the hard cases with no exceptions: nothing is written before approval, no draft is claimed without a draft id, refusals
+   hold, access and company rules hold, and a failed tool call is reported plainly.
+4. Compare, on the same cases: how many are completed, unnecessary questions, wrong fields, time per answer and cost per completed
+   workflow. A person reads every case the new model fails that the current one passes.
+5. Run the form-versus-chat parity tests (they do not depend on the model; they must stay green).
+6. Try it first for the owner, then one team, with the old model one setting away.
+7. The owner decides, with the two reports in front of them. Keep the old model's setting and price until the new one has run a
+   full month without trouble.
+
+## 9. Status
 - PR2 (schema v102, five new tables) is committed on the same branch. It needs the owner's yes before merge (it changes `db.py`).
   Database CHECK lists were left out on purpose (a list that grows cannot be changed on an upgraded database); status and kind
   values are checked in code. Tested on SQLite and on a disposable PostgreSQL 16 (upgrade from v101 equals fresh).
 - PR1 is committed on `claude/adoring-lamport-8aqki0`; the targeted tests and the 44-case benchmark pass. Not yet run: the full
   suite to completion, PostgreSQL 16, the browser tests.
-- No pull request is open for this work.
+- PR #370 (steps 1 and 2) and PR #371 (step 3: spending limits) are open and not merged.
+- The principle in section 3 (item 8), the parity gate in section 6 and the model-upgrade checklist (section 8) are written but not
+  yet built: the parity tests and the extra example cases come with the workflow steps.
