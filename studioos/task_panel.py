@@ -585,6 +585,20 @@ def validate_task_data(db: Session, data: dict, *, is_update: bool = False,
         due_date=due_date,
     ) if 'dependencies' in data else []
 
+    # Owner decision: a task is not finished while its checklist or its child tasks are.
+    if is_update and existing_task is not None and status in CLOSED_TASK_STATUSES \
+            and existing_task.status not in CLOSED_TASK_STATUSES:
+        items = checklist if checklist is not None else (existing_task.checklist or [])
+        open_items = [c for c in items if isinstance(c, dict) and not c.get('done')]
+        if open_items:
+            raise ValueError(f'Finish the checklist first: {len(open_items)} item{"s" if len(open_items) != 1 else ""} still open.')
+        child_ids = db.scalars(select(TaskStructure.task_id).where(TaskStructure.parent_task_id == existing_task.id)).all()
+        open_children = db.scalars(select(Task.title).where(
+            Task.id.in_(child_ids or [-1]), Task.deleted_at.is_(None), Task.status.notin_(CLOSED_TASK_STATUSES))).all() if child_ids else []
+        if open_children:
+            raise ValueError(f'Finish the sub-tasks first: "{open_children[0]}"'
+                             + (f' and {len(open_children) - 1} more' if len(open_children) > 1 else '') + ' still open.')
+
     # Evidence rule: submitting for review requires an attachment, link, or inspection evidence.
     if status == 'in_review':
         tf = type_fields if type_fields is not None else (existing_task.type_fields if existing_task else {}) or {}

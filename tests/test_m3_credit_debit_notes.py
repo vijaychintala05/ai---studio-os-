@@ -86,3 +86,36 @@ def test_v59_upgraded_schema_matches_fresh_schema(tmp_path):
     finally:
         fresh.dispose()
         upgraded.dispose()
+
+
+def test_credit_note_tax_account_must_be_the_right_kind_of_gst_account(admin):
+    """Finding 42: a supplier credit may only claim tax on an input GST account and a
+    client credit note only on an output GST account. Nothing is posted when rejected."""
+    entity_id, vendor_id, exp_id, _, proj_id = _setup_company_and_vendor(admin)
+    sa = _setup_sales_accounts(entity_id)
+    with SessionLocal() as db:
+        ap_id = db.query(GLAccount).filter_by(entity_id=entity_id, kind='payable').first().id
+        input_tax = GLAccount(entity_id=entity_id, code='TEST-INPUT-GST-K', name='Input GST', kind='input_tax')
+        db.add(input_tax)
+        db.commit()
+        input_tax_id = input_tax.id
+
+    def vendor(tax_account_id, number):
+        return write(admin, 'post', '/api/sales/vendor-credits', {
+            'entity_id': entity_id, 'supplier_id': vendor_id, 'project_id': proj_id,
+            'note_number': number, 'note_date': '2026-11-18',
+            'ap_account_id': ap_id, 'expense_account_id': exp_id, 'tax_account_id': tax_account_id,
+            'taxable_paise': 10_000, 'tax_paise': 1_800, 'reason': 'Returned goods'})
+
+    def client(tax_account_id, number):
+        return write(admin, 'post', '/api/sales/credit-notes', {
+            'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id,
+            'note_number': number, 'note_date': '2026-11-19',
+            'ar_account_id': sa['ar_id'], 'income_account_id': sa['rev_id'], 'tax_account_id': tax_account_id,
+            'taxable_paise': 10_000, 'tax_paise': 1_800, 'reason': 'Discount'})
+
+    assert vendor(exp_id, 'VC-BAD-1').status_code in (400, 422)        # expense account as GST
+    assert vendor(sa['cgst_id'], 'VC-BAD-2').status_code in (400, 422)  # output GST on a supplier credit
+    assert client(input_tax_id, 'CN-BAD-1').status_code in (400, 422)   # input GST on a client credit note
+    assert vendor(input_tax_id, 'VC-OK-1').status_code == 200
+    assert client(sa['cgst_id'], 'CN-OK-1').status_code == 200

@@ -210,15 +210,20 @@ function filterTaskRows(orig, f, me, todayIso) {
 }
 const _ovRender = render;
 render = function () {
-  const f = state.ovFilter, orig = state.tasks;
+  const f = state.ovFilter, full = state.tasks;
+  // The project chosen at the top narrows the Tasks list too (the banner says so), not only search and chat.
+  const scoped = state.view === 'tasks' && state.scope?.project_id && Array.isArray(full)
+    ? full.filter(t => Number(t.project_id) === Number(state.scope.project_id)) : null;
+  const orig = scoped || full;
   const active = f.status !== 'all' || f.mine || (f.due && f.due !== 'all') || f.sort !== 'due';
+  if (scoped && !active) { state.tasks = scoped; try { _ovRender(); } finally { state.tasks = full; } return; }
   if (state.view === 'tasks' && Array.isArray(orig) && active) {
     const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean));
     const rows = filterTaskRows(orig, f, me);
     state.tasks = rows;
     state.ovFilterActive = true;
     state.ovTotalTasks = orig.length;
-    try { _ovRender(); } finally { state.tasks = orig; state.ovFilterActive = false; state.ovTotalTasks = 0; }
+    try { _ovRender(); } finally { state.tasks = full; state.ovFilterActive = false; state.ovTotalTasks = 0; }
     const parts = [];
     if (f.status !== 'all') parts.push(f.status === 'open' ? 'Open only' : 'Done only');
     if (f.mine) parts.push('Only mine');
@@ -266,7 +271,7 @@ function ovChrome() {
   }
   if (strip) {
     strip.hidden = !state.scope || state.view === 'project';          // the project page has its own strip
-    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong></span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
+    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${state.view === 'tasks' ? '' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
   }
   const tr = document.querySelector('.top-right');
   if (tr && !document.getElementById('ovButtons')) {

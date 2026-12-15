@@ -3038,9 +3038,12 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
     """Every payment, credit and advance applied to one supplier bill, with how many part-payments were made."""
     from .bookkeeping_share import compose_message, share_block
     from .paid_through import list_accounts
+    from .bill_payment_drafts import payment_availability, pending_payment_totals
     from .pdf_branding import bill_payment_history, load_brand
     bill = _posted_bill_for(db, user, bill_id)
     hist = bill_payment_history(db, bill_id)
+    hist = {**hist, **payment_availability({'direct_bill': True, 'id': bill.id, 'owed_paise': hist['owed_paise']},
+                                           pending_payment_totals(db))}
     vendor = db.get(Party, bill.supplier_id)
     company = db.get(AccountingEntity, bill.entity_id)
     subject, body = compose_message('bill', party=vendor.name if vendor else '', company=company.name if company else '',

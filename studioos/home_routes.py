@@ -171,10 +171,13 @@ def build(db, user, today):
     meet = [d for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'meeting_note', FlexibleRecord.deleted_at.is_(None))) if (d := (r.data or {})).get('meeting_date') == today.isoformat()] if 'meetings_today' in widgets else []
     out['meetings_today'] = lambda: listing('meetings_today', "Today's meetings and visits", [{'label': f"{d.get('meeting_type') or 'Meeting'}: {str(d.get('decisions') or d.get('attendees') or '')[:60]}"} for d in meet], 'No meetings recorded for today.')
     if user.role in ('admin', 'accounts'):
-        n = db.scalar(select(func.count()).select_from(ApprovalTicketItem).join(ApprovalTicket).where(
+        from .tickets import can_review
+        waiting = db.execute(select(ApprovalTicketItem, ApprovalTicket.submitter_id).join(ApprovalTicket).where(
             ApprovalTicketItem.item_type.in_(set(MONEY_ITEM_TYPES) - RETIRED_TRACKER_KINDS),
             ApprovalTicketItem.status == 'pending', ApprovalTicket.status.not_in(('committed', 'reversed')),
-        ))
+        )).all()
+        # Only requests this person may decide, or sent by them: the same rule My work and Inbox use.
+        n = sum(1 for item, submitter in waiting if submitter == user.id or can_review(db, user.role, item.item_type, item, user_id=user.id))
         out['money_waiting'] = lambda: metric('money_waiting', 'Money waiting for approval', n, 'Books entries', 'warn' if n else 'good', 'tickets')
     if user.role in BOOKS_ROLES:
         cash, has = _cash(db)

@@ -481,6 +481,14 @@ def correction_details(db, data, actor):
         'project_id', 'receipt_id', 'note', 'tax_mode', 'place_of_supply', 'billable',
         'customer_id', 'markup_bps', 'reference_number',
     ) if hasattr(original, key) and getattr(original, key) is not None}
+    from .db import FinanceExpenseLine
+    stored = db.scalars(select(FinanceExpenseLine).where(FinanceExpenseLine.expense_id == original.id)
+                        .order_by(FinanceExpenseLine.id)).all()
+    if stored:
+        if data['amount_paise'] != original.amount_paise:
+            raise ValueError('An itemised GST expense keeps its amount here. Change the note, or reverse it and enter it again.')
+        replacement['lines'] = [{'expense_account_id': ln.account_id, 'description': ln.description,
+                                 'amount_paise': ln.typed_paise, 'tax_bps': ln.tax_bps} for ln in stored]
     paid_acct = db.get(GLAccount, original.paid_through_id) if original.paid_through_id else None
     if paid_acct is not None and paid_acct.kind in ('payable', 'liability'):
         # A staff claim: the staff payable is the claim's own, not a paying account the form chooses.

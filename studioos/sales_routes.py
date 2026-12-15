@@ -441,6 +441,12 @@ def create_invoice_draft(v: InvoiceIn, user: User = Depends(permit(*FINANCE_WRIT
     if not payload.get('expense_ids'):
         payload.pop('expense_ids', None)
     try:
+        if payload.get('quote_id') is not None:
+            from .main import _first_ticket_for, _form_session_id
+            from .sales_invoices import quote_already_invoiced
+            retry = v.request_key and _first_ticket_for(db, _form_session_id(user, 'sales_invoice', v.request_key))
+            if not retry and quote_already_invoiced(db, int(payload['quote_id'])):
+                raise ValueError('This quote is already on an invoice that is posted or waiting for a decision.')
         return _manual_draft(db, user, 'sales_invoice', payload,
                              evidence='Client sales invoice drafted in Sales', request_key=v.request_key)
     except ValueError as exc:
