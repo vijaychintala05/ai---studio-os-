@@ -842,7 +842,7 @@ function collectItemEdit(plan,values){const after={};for(const f of plan){const 
   if(raw===''&&f.emptyOriginal===null){after[k]=null;continue;}
   if(k.startsWith('custom.')){(after.custom??={})[k.slice(7)]=String(raw??'');continue;}
   if(f.kind==='readonly'){after[k]=f.value;continue;}
-  if(f.kind==='amount'){const paise=rupeesToPaise(raw);if(paise===null)throw new Error('Enter rupees with up to two decimal places, such as 999.50.');after[k]=paise;continue;}
+  if(f.kind==='amount'){const paise=rupeesToPaise(raw);if(paise===null)throw new Error('Enter the amount in rupees with up to two decimal places, such as 999.50.');after[k]=paise;continue;}
   if(f.kind==='project'){if(typeof f.value==='string'){after[k]=String(raw);}else{after[k]=raw===''?null:Number(raw);}continue;}
   if(f.kind==='cost'){after[k]=Number(raw);continue;}
   if(f.kind==='boolean'){after[k]=raw==='true';continue;}

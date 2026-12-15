@@ -172,7 +172,8 @@ def test_team_calendar_attendance_and_who_sees_what(admin, team):
     assert out['leave_types'] == ['Casual', 'Sick', 'Earned', 'Comp-off', 'Loss of pay']
     mine = site.get('/api/people/requests').json()
     assert {r['status'] for r in mine['mine']} == {'approved', 'waiting'} and mine['to_decide'] == []
-    assert set(mine['claims']) == {'pending', 'rejected', 'paid'}
+    assert set(mine['claims']) == {'pending', 'approved', 'rejected', 'paid'}
+    assert mine['claims']['approved'] == []
     # Cancelling approved leave is a draft too; the owner saves it and the day is free again.
     leave_id = next(r['leave_id'] for r in mine['mine'] if r['status'] == 'approved')
     t = write(site, 'post', f'/api/people/leave/{leave_id}/cancel').json()['ticket_id']

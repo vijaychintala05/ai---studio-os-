@@ -115,7 +115,7 @@ vm.runInNewContext(fmtSrc + ';' + periodSrc + `;
 
 // 2. Tax rules value formatting
 const trSrc = fs.readFileSync({json.dumps(str(STATIC / 'taxrules.js'))}, 'utf8');
-vm.runInNewContext(fmtSrc + ';' + trSrc + `;
+vm.runInNewContext(trSrc + `;
   const fmt = trValueText({{ rate_bps: 1800, threshold_paise: 3000000 }});
   if (!fmt.includes('18%') || !fmt.includes('30,000.00')) throw new Error('bad trValueText: ' + fmt);
 `, ctx);
