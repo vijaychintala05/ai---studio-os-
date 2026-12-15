@@ -441,12 +441,20 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
     invs = db.scalars(select(SalesInvoice).where(
         SalesInvoice.project_id == proj.id, SalesInvoice.journal_id.is_not(None),
     ).order_by(SalesInvoice.id.desc())).all()
-    inv_total = inv_owed = 0
+    from sqlalchemy import func
+    from .db import SalesReceipt
+    from .sales_receipts import _reversed_subq
+    inv_total = inv_owed = received = tds_withheld = 0
     for inv in invs:
         if inv.journal_id in rev_ids:
             continue
         inv_total += inv.total_paise
         inv_owed += invoice_outstanding(db, inv.id)
+        cash, tds = db.execute(select(func.coalesce(func.sum(SalesReceipt.amount_paise), 0),
+                                      func.coalesce(func.sum(SalesReceipt.tds_paise), 0)).where(
+            SalesReceipt.invoice_id == inv.id, ~_reversed_subq(SalesReceipt.journal_id))).one()
+        received += int(cash)
+        tds_withheld += int(tds)
 
     # Supplier bills for this project, both kinds the Books bills list shows. A direct bill split across projects counts
     # here only for this project's share of its lines, so two projects never each claim the whole bill.
@@ -498,7 +506,9 @@ def project_accounting_summary(db: Session, project_id: int) -> dict:
         'budget_remaining_paise': position['remaining_paise'],
         'over_budget': position['over_budget'],
         'invoiced_paise': inv_total,
-        'collected_paise': inv_total - inv_owed,
+        'collected_paise': inv_total - inv_owed,      # settled: money received + client TDS + advances + credit notes
+        'received_paise': received,                   # money that reached the bank
+        'tds_withheld_paise': tds_withheld,
         'receivable_paise': inv_owed,
         'bills_total_paise': bill_total,
         'bills_owed_paise': bill_owed,

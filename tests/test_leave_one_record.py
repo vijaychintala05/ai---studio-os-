@@ -87,3 +87,16 @@ def test_someone_else_cannot_see_or_cancel_my_leave(admin, team):
         assert propose(other, 'leave_cancel', {'leave_id': lid, 'source': 'leave_requests'}).status_code in (400, 403)
     finally:
         other.close()
+
+
+def test_a_second_cancellation_of_the_same_leave_is_refused_while_the_first_waits(admin, team):
+    """Finding 17: only one cancellation request may wait for the same leave."""
+    day = workday(5)
+    save(admin, team['site'], 'leave_record', {'user_id': team['site_id'], 'start_date': day, 'end_date': day})
+    lid = team['site'].get('/api/time/calendar').json()['leave'][0]['id']
+    first = propose(team['site'], 'leave_cancel', {'leave_id': lid, 'source': 'leave_requests'})
+    assert first.status_code == 200, first.text
+    second = propose(team['site'], 'leave_cancel', {'leave_id': lid, 'source': 'leave_requests'})
+    assert second.status_code == 400
+    assert 'already' in second.text.lower()
+    assert day in _counted(team['site_id'])                       # nothing changed until a decision

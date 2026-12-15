@@ -96,9 +96,12 @@ function dpPaintActions(root, ctx) {
     share.message ? '<button type="button" class="btn btn-secondary btn-sm" data-dp-copy>Copy message</button>' : '',
   ].filter(Boolean).join(' ');
   const options = (h.accounts || []).map(a => `<option value="${Number(a.id)}">${esc(a.name)}</option>`).join('');
-  const pay = Number(h.owed_paise) > 0
-    ? `<details class="dp-pay"><summary>Record a payment</summary>` +
-      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required value="${(Number(h.owed_paise) / 100).toFixed(2)}" placeholder="Up to ${esc(dpRs(h.owed_paise))}"></label>` +
+  const left = isBill && h.available_payment_paise != null ? Number(h.available_payment_paise) : Number(h.owed_paise);
+  const waitingNote = isBill && Number(h.pending_payment_paise) > 0
+    ? `<p class="muted">${esc(dpRs(h.pending_payment_paise))} is already waiting for approval, so ${esc(dpRs(left))} is left to pay.</p>` : '';
+  const pay = left > 0
+    ? `<details class="dp-pay"><summary>Record a payment</summary>` + waitingNote +
+      `<form class="g-form" data-dp-pay><label class="g-field"><span>Amount (Rs.)</span><input class="form-input" name="amount" inputmode="decimal" required value="${(left / 100).toFixed(2)}" placeholder="Up to ${esc(dpRs(left))}"></label>` +
       (isBill ? '' : `<label class="g-field"><span>TDS deducted by client (Rs., optional)</span><input class="form-input" name="tds" inputmode="decimal" placeholder="0.00"></label>`) +
       `<label class="g-field"><span>Date</span><input class="form-input" type="date" name="date" value="${esc(h.today || '')}" min="${esc(h.doc_date || '')}" required></label>` +
       `<label class="g-field"><span>${isBill ? 'Paid from' : 'Received into'}</span><select class="form-input" name="account" required>${options}</select></label>` +
@@ -151,7 +154,8 @@ async function dpSubmitPay(form) {
   const ctx = root.dpCtx;
   const amount = gkPaise(form.elements.amount.value);
   const tds = form.elements.tds && form.elements.tds.value.trim() ? gkPaise(form.elements.tds.value) : 0;
-  if (!amount || (amount + tds) > Number(ctx.history.owed_paise)) throw new Error(`Enter an amount${tds ? ' + TDS' : ''} up to ${dpRs(ctx.history.owed_paise)}.`);
+  const left = ctx.kind === 'bill' && ctx.history.available_payment_paise != null ? Number(ctx.history.available_payment_paise) : Number(ctx.history.owed_paise);
+  if (!amount || (amount + tds) > left) throw new Error(`Enter an amount${tds ? ' + TDS' : ''} up to ${dpRs(left)}.`);
   const date = form.elements.date.value;
   const account = Number(form.elements.account.value);
   const reference = form.elements.reference.value.trim();

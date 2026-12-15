@@ -92,3 +92,21 @@ def test_the_screen_is_wired_and_clean():
     html = (STATIC / 'index.html').read_text(encoding='utf-8')
     assert '/static/home.js' in html and 'data-view="home"' in html
     assert not re.search(r'\sstyle\s*=', js) and 'eval(' not in js and '.style.' not in js and "api('/api/home')" in js
+
+
+def test_accounts_home_counts_only_money_requests_it_may_decide(admin):
+    """Finding 19: the Home count must agree with what Accounts can open (owner decision: hide the rest)."""
+    from tests.test_finance_expense import expense_data
+    from tests.test_v098_universal_accounting import finance_setup, propose
+    company = finance_setup(admin)
+    pid = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Count Villa', 'company_id': company, 'budget': '500000'}).json()['id']
+    tid = propose(admin, 'finance_expense', expense_data(admin, company, project_id=pid, note='Fictional count slab',
+                  amount_paise=1500000, request_key='fictional-home-count-1'))['ticket_id']
+    acc, _ = staff(admin, 'accounts.count', 'accounts')
+    try:
+        refused = write(acc, 'post', f'/api/tickets/{tid}/approve-and-save', {}).status_code in (401, 403)
+        value = widget(acc, 'money_waiting')['value']
+        assert (value == 0) if refused else (value >= 1)
+        assert widget(admin, 'money_waiting')['value'] >= 1                    # the owner still sees it
+    finally:
+        acc.close()

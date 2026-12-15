@@ -73,7 +73,7 @@ function twMyPanels() {
     ? gkPanel('Estimate a task', 'Used by the workload warning.', gkForm('estimate', gkSelect('Task', 'task_id', tasks.map(t => [t.id, t.title]), tasks[0].id) +
       gkInput('Estimate in hours', 'hours', 'required inputmode="decimal"'), 'Draft estimate')) : '';
   return gkSections('twSection', [
-    ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch.', add)],
+    state.nw?.time?.settings?.can_log_time !== false && ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch.', add)],
     ['submit', 'Submit', () => gkPanel('Submit your time', 'Submitted time goes to a manager.', list)],
     ['leave', 'Leave', () => gkPanel('Leave', '', leave + leaveForm)],
     estimate && ['estimate', 'Estimate a task', () => estimate],

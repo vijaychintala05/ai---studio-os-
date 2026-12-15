@@ -362,6 +362,9 @@ def collect_work_items(
             pid = ad.get('project_id')
             if pid is not None and allowed is not None and int(pid) not in allowed:
                 continue
+            from .tickets import can_review
+            if tk.submitter_id != user.id and not can_review(db, user.role, t_item.item_type, t_item, user_id=user.id):
+                continue   # owner decision: never list someone else's request this role would be refused on opening
             seen_ticket_ids.add(tk.id)
             paise = int(ad.get('amount_paise') or ad.get('total_paise') or 0)
             amt_txt = core.format_inr_paise(paise) if paise else ''
