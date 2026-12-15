@@ -272,11 +272,15 @@ def client_balance(db, user, args: dict, sink: dict) -> dict:
 
 # ---- 4. expense drafts: the company rule --------------------------------------------------------------------------
 
-def expense_company_problem(db, user, payload: dict, sink: dict | None = None, *, accounts_chosen: bool = True) -> dict | None:
+def expense_company_problem(db, user, payload: dict, sink: dict | None = None, *, accounts_chosen: bool = True,
+                            can_answer: bool = True) -> dict | None:
     """None when the expense's company is clear and consistent; otherwise what to tell the model.
 
     A project that has a company keeps its costs in that company: accounts of another company are refused (Design and
-    Execution books stay apart). When the project has no company and the firm has several, the person is asked."""
+    Execution books stay apart). When the project has no company and the firm has several, the person is asked.
+
+    ``can_answer`` is False for a site expense: its form has no company field (or accounts) to carry an answer, so asking
+    would loop for ever. The person is told plainly to set the project's company first, and nothing is asked."""
     from .db import GLAccount
     sink = sink if sink is not None else {}
     project_id = payload.get('project_id')
@@ -299,6 +303,12 @@ def expense_company_problem(db, user, payload: dict, sink: dict | None = None, *
     if by_project.resolved:
         return None
     if by_project.reason == er.AMBIGUOUS_ENTITY:
+        if not can_answer:
+            names = ' and '.join(n for _, n in by_project.candidates)
+            return {'error': ('This project has no company yet, and the firm keeps books for more than one (' + names + '), '
+                              'so a site expense cannot be drafted for it. Do not ask the person which company. Tell them '
+                              'plainly to open the project and choose its company first (the Admin or accounts can do this), '
+                              'then ask for the expense again.')}
         return _company_question(sink, by_project)
     if by_project.reason == 'none':
         return {'error': 'No company is set up in Books yet.'}

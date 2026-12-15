@@ -1103,7 +1103,7 @@ async function cxTurnChat(body, controller, session, requestId = '') {
     cxTurnClear();
     if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
     // A send that never got an answer may be retried by hand with the SAME request id: the server then returns the same turn.
-    if (err && !rec.status && !cxDefinite(err)) err.requestId = rec.request_id;
+    if (err && !rec.status && !cxDefinite(err)) { err.requestId = rec.request_id; err.requestBody = rec.body; }
     throw err;
   } finally {
     state.chatTurn = null;
@@ -1185,7 +1185,7 @@ async function cxResumeTurn() {
     cxTurnClear();
     if (session === state.session && !controller.signal.aborted) {
       const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
-      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = {text, files: [], revision: null, requestId: (!rec.status && !cxDefinite(err)) ? rec.request_id : ''}; }
+      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && !cxDefinite(err)) ? rec.request_id : ''); }
       notify(err.message, true);
     } else if (outgoing) outgoing.stopped = true;
   } finally {
@@ -1196,7 +1196,16 @@ async function cxResumeTurn() {
   }
 }
 
-async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null, requestId = '') {
+// What Retry needs. The very same request id is only reused together with the very same stored body (including the
+// revision), because the server refuses a known id that arrives with different content (409). Without the stored body
+// the retry gets a NEW request id.
+function cxRetryPayload(text, files, body, requestId) {
+  const keep = !!(requestId && body && typeof body === 'object');
+  const revision = keep && body.revision ? {mode: body.revision, replyId: body.revise_reply_id} : null;
+  return {text, files, revision, requestId: keep ? requestId : '', body: keep ? body : null};
+}
+
+async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null, requestId = '', storedBody = null) {
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
@@ -1248,13 +1257,14 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       r = {...r, reply: `I've kept ${files.length === 1 ? 'that file' : 'those files'} unchanged for review. To draft an expense from a receipt photo right away, include a short note (for example, "Paid ₹1,200 to Ravi").`};
     } else {
       const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
-      const chatBody = {
+      const reuse = !!(requestId && storedBody);
+      const chatBody = reuse ? storedBody : {
         message: v, session_id: state.sessionId,
         ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
         ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
       };
-      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session, requestId) : await cxStreamChat(chatBody, controller, session);
+      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session, reuse ? requestId : '') : await cxStreamChat(chatBody, controller, session);
     }
     if (session !== state.session) return;
     state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
@@ -1270,7 +1280,8 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       } else {
         outgoing.failed = true;
         outgoing.errorText = err.message || 'Could not send';
-        outgoing.retryPayload = {text: v, files, revision, requestId: err.requestId || ''};
+        outgoing.retryPayload = cxRetryPayload(v, files, err.requestBody, err.requestId || '');
+        if (!outgoing.retryPayload.requestId) outgoing.retryPayload.revision = revision;
         notify(err.message, true);
       }
     }
@@ -1579,7 +1590,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cx-retry') {
       const idx = Number(b.dataset.i), m = state.messages[idx];
-      if (m?.retryPayload) await sendChat(m.retryPayload.text, m.retryPayload.files, idx, m.retryPayload.revision, m.retryPayload.requestId || '');
+      if (m?.retryPayload) await sendChat(m.retryPayload.text, m.retryPayload.files, idx, m.retryPayload.revision, m.retryPayload.requestId || '', m.retryPayload.body || null);
       return;
     }
     if (a === 'cx-dismiss-failed') { state.messages.splice(Number(b.dataset.i), 1); state.keepScroll = true; render(); return; }

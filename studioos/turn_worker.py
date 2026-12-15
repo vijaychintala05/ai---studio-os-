@@ -80,6 +80,23 @@ def _reply_message_id(db, session_id: str, after_id: int, reply=None) -> int | N
                                                   ChatMessage.speaker == 'assistant').order_by(ChatMessage.id.asc()).limit(1))
 
 
+def _user_message_id(db, session_id: str, after_id: int, reply=None) -> int | None:
+    """The person's own message this turn answered. The pipeline names it in its reply (``user_message_id``); it is trusted only
+    when it is a 'user' message of this conversation newer than ``after_id``. Without it, the message is used only when exactly
+    one 'user' message of this conversation is newer than ``after_id`` (one running turn per conversation). Otherwise None:
+    a wrong link is worse than none."""
+    from .db import ChatMessage
+    named = reply.get('user_message_id') if isinstance(reply, dict) else None
+    if isinstance(named, int):
+        found = db.scalar(select(ChatMessage.id).where(ChatMessage.id == named, ChatMessage.session_id == session_id,
+                                                       ChatMessage.id > after_id, ChatMessage.speaker == 'user'))
+        if found is not None:
+            return found
+    rows = db.scalars(select(ChatMessage.id).where(ChatMessage.session_id == session_id, ChatMessage.id > after_id,
+                                                   ChatMessage.speaker == 'user').order_by(ChatMessage.id.asc()).limit(2)).all()
+    return rows[0] if len(rows) == 1 else None
+
+
 def _plain_failure(error) -> str:
     """What the person is told. Only known plain-words causes (allowances, a refused request) are shown; the rest stays in the owner-only detail."""
     detail = getattr(error, 'detail', None)
@@ -136,16 +153,17 @@ def _commit_guard(turn_id: str, owner: str):
     return check
 
 
-def _finish_saved(turn_id: str, owner: str, scope: str, reply_id: int, error) -> str:
+def _finish_saved(turn_id: str, owner: str, scope: str, reply_id: int, error, before: int = 0) -> str:
     """The reply is already stored, but something failed afterwards. The turn is done (not failed) and points at the reply."""
     with SessionLocal() as db:
         if not ai_turns.heartbeat(db, turn_id, owner):
             return 'skipped'
         session_id = db.get(AiTurn, turn_id).session_id
+        user_id = _user_message_id(db, session_id, before)
         ai_turns.emit(db, turn_id, 'text_final', {'reply': {'session_id': session_id, 'message_id': reply_id,
                                                           'reply': SAVED_FAILURE}}, scope)
         db.commit()
-    return 'done' if _end(turn_id, owner, reply_message_id=reply_id, error_code=type(error).__name__[:40],
+    return 'done' if _end(turn_id, owner, reply_message_id=reply_id, user_message_id=user_id, error_code=type(error).__name__[:40],
                           error_detail=str(error)) else 'skipped'
 
 
@@ -153,11 +171,12 @@ def _finish_with_reply(turn_id: str, owner: str, scope: str, session_id: str, be
     """Send the saved reply to the person and end the turn as done (even if a Stop arrived after the reply was saved)."""
     with SessionLocal() as db:
         reply_id = _reply_message_id(db, session_id, before, reply)
+        user_id = _user_message_id(db, session_id, before, reply)
         if not ai_turns.heartbeat(db, turn_id, owner):
             return 'skipped'
         ai_turns.emit(db, turn_id, 'text_final', {'reply': reply}, scope)
         db.commit()
-    return 'done' if _end(turn_id, owner, reply_message_id=reply_id) else 'skipped'
+    return 'done' if _end(turn_id, owner, reply_message_id=reply_id, user_message_id=user_id) else 'skipped'
 
 
 def run_turn(turn_id: str, owner: str, runner=None) -> str:
@@ -218,7 +237,7 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
         with SessionLocal() as db:
             saved = _reply_message_id(db, session_id, before)
         if saved is not None:       # the pipeline had already committed its reply: do not say nothing was saved
-            return _finish_saved(turn_id, owner, scope, saved, error)
+            return _finish_saved(turn_id, owner, scope, saved, error, before)
         _end(turn_id, owner, status='failed', error_code=type(error).__name__[:40],
              error_detail=str(error), message=_plain_failure(error))
         return 'failed'
@@ -226,20 +245,44 @@ def run_turn(turn_id: str, owner: str, runner=None) -> str:
     return _finish_with_reply(turn_id, owner, scope, session_id, before, reply)
 
 
-def run_pending(owner: str | None = None, runner=None, limit: int = 20) -> int:
-    """Claim and run queued turns until none can start. Returns how many ran."""
+def run_pending(owner: str | None = None, runner=None, limit: int = 20, only_turn_id: str | None = None) -> int:
+    """Claim and run queued turns until none can start. Returns how many ran. With ``only_turn_id`` only that turn is
+    considered (inline mode: a request runs the turn it just stored, never other people's)."""
     owner = owner or f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
     ran = 0
     while ran < limit:
         with SessionLocal() as db:
             ai_turns.reap_expired(db)
-            turn = ai_turns.claim_next(db, owner)
+            turn = ai_turns.claim_next(db, owner, only_turn_id)
             turn_id = turn.id if turn else None
         if turn_id is None:
             break
         run_turn(turn_id, owner, runner)
         ran += 1
+        if only_turn_id is not None:
+            break
     return ran
+
+
+EXPIRE_EVERY_SECONDS = 60.0
+_LAST_EXPIRE = 0.0
+
+
+def expire_if_due(clock=time.monotonic) -> int | None:
+    """About once a minute, mark open drafts past their expiry as 'expired' (it only marks, never deletes). Returns how many
+    were marked, or None when it was not due yet. A failure is logged and never stops the worker."""
+    global _LAST_EXPIRE
+    moment = clock()
+    if _LAST_EXPIRE and moment - _LAST_EXPIRE < EXPIRE_EVERY_SECONDS:
+        return None
+    _LAST_EXPIRE = moment
+    try:
+        from .ai_drafts_store import expire_old_drafts
+        with SessionLocal() as db:
+            return expire_old_drafts(db)
+    except Exception:
+        log.exception('Draft expiry tick failed')
+        return 0
 
 
 def nudge() -> None:
@@ -253,24 +296,42 @@ def _purge_days() -> int | None:
     return int(raw) if raw.isdigit() and int(raw) >= 1 else None
 
 
+_GENERATION = 0
+
+
+def _running() -> bool:
+    return not _STOP.is_set() and any(t.is_alive() for t in _THREADS)
+
+
 def start():
     """Start the worker threads (the app calls this when V2 is on). Returns the first thread, or None.
 
     ``STUDIOOS_TURN_WORKERS`` (default 3) turns can run at once, each person and each conversation still one at a time.
     One more small thread only reaps turns whose lease ran out, so a hung call can never keep its turn forever even
-    when every worker is busy."""
-    global _THREAD, _THREADS
-    if mode() != 'thread' or not ai_turns.enabled() or (_THREAD and _THREAD.is_alive()):
+    when every worker is busy.
+
+    Every start has its own generation number. A thread of an older start (one that did not end in time after ``stop()``)
+    sees that the number moved on and leaves, so it can neither block a new start nor run alongside it."""
+    global _THREAD, _THREADS, _GENERATION
+    if mode() != 'thread' or not ai_turns.enabled() or _running():
         return None
+    _GENERATION += 1
+    generation = _GENERATION
+    _THREADS = [t for t in _THREADS if t.is_alive()]          # drop the ones that are gone
     _STOP.clear()
     base = f'{os.getpid()}-{uuid.uuid4().hex[:6]}'
 
+    def current() -> bool:
+        return generation == _GENERATION and not _STOP.is_set()
+
     def loop(owner: str, first: bool):
         ticks = 0
-        while not _STOP.is_set():
+        while current():
             try:
                 run_pending(owner)
                 ticks += 1
+                if first:
+                    expire_if_due()
                 days = _purge_days()
                 if first and days and ticks % 1800 == 0:
                     with SessionLocal() as db:
@@ -281,25 +342,39 @@ def start():
             _WAKE.clear()
 
     def reaper():
-        while not _STOP.wait(POLL_SECONDS):
+        while current():
+            _STOP.wait(POLL_SECONDS)
+            if not current():
+                return
             try:
                 with SessionLocal() as db:
                     ai_turns.reap_expired(db)
             except Exception:
                 log.exception('Turn reaper tick failed')
 
-    _THREADS = [threading.Thread(target=loop, args=(f'{base}-{n}', n == 0), name=f'studioos-turn-worker-{n}', daemon=True)
-                for n in range(worker_count())]
-    _THREADS.append(threading.Thread(target=reaper, name='studioos-turn-reaper', daemon=True))
-    for thread in _THREADS:
+    fresh = [threading.Thread(target=loop, args=(f'{base}-{n}', n == 0), name=f'studioos-turn-worker-{n}', daemon=True)
+             for n in range(worker_count())]
+    fresh.append(threading.Thread(target=reaper, name='studioos-turn-reaper', daemon=True))
+    _THREADS = fresh
+    for thread in fresh:
         thread.start()
-    _THREAD = _THREADS[0]
+    _THREAD = fresh[0]
     return _THREAD
 
 
-def stop() -> None:
+def stop(timeout: float = 2.0) -> None:
+    """Ask the worker threads to end and wait a short while for them (``timeout`` seconds in all). A thread busy with a long
+    answer may still be alive afterwards; it leaves by itself once that answer is done, and ``start()`` does not wait for it."""
+    global _THREAD, _THREADS
     _STOP.set()
     _WAKE.set()
+    deadline = time.monotonic() + max(timeout, 0.0)
+    for thread in list(_THREADS):
+        if thread is not threading.current_thread():
+            thread.join(max(deadline - time.monotonic(), 0.0))
+    _THREADS = [t for t in _THREADS if t.is_alive()]
+    if _THREAD is not None and not _THREAD.is_alive():
+        _THREAD = None
 
 
 if __name__ == '__main__':      # a separate worker process: python -m studioos.turn_worker

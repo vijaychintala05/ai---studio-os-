@@ -208,7 +208,7 @@ def run_action(db, user, args: dict, source_id, sink: dict | None = None) -> dic
         return {'error': 'Give the details as fields.'}
     if key == 'site_expense_draft' and _v2():
         from . import agent_pilot       # the company is chosen (or asked for) before anything is drafted
-        problem = agent_pilot.expense_company_problem(db, user, {'project_id': fields.get('project_id')}, sink)
+        problem = agent_pilot.expense_company_problem(db, user, {'project_id': fields.get('project_id')}, sink, can_answer=False)
         if problem:
             return problem
     result = run_ai_action(db, user, key, fields, source_id)   # unique per message: drafts key on it

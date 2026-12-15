@@ -18,6 +18,7 @@ from .deps import get_db as _db
 from .security import current_user
 
 router = APIRouter(tags=['AI chat turns'])
+SSE_POLL_SECONDS = 1.0      # how often a live connection looks for new events
 SSE_SECONDS = 25            # one connection lasts this long; the browser reconnects with Last-Event-ID
 
 
@@ -60,7 +61,7 @@ def send_turn(v: TurnIn, user: User = Depends(current_user), db: Session = Depen
     db.refresh(turn)
     body = {**_summary(turn), 'created': created}
     if created and turn_worker.mode() == 'inline':
-        turn_worker.run_pending()
+        turn_worker.run_pending(only_turn_id=turn.id)
         db.expire_all()
         body = {**_summary(ai_turns.get_turn(db, user, turn.id)), 'created': True}
     elif created:
@@ -91,26 +92,46 @@ async def read_events(turn_id: str, request: Request, after_seq: int = Query(0, 
         after_seq = max(after_seq, int(last_event_id))
 
     def page(after: int):
+        """One page, under the person as they are right now (their account is read again each time, so a role change
+        applies at once). None when they were deactivated."""
         with SessionLocal() as db:
-            turn = _wrap(lambda: ai_turns.get_turn(db, user, turn_id))
-            return turn.status, ai_turns.events_after(db, user, turn, after)
+            me = db.get(User, user.id)
+            if me is None or not me.active:
+                return None
+            turn = _wrap(lambda: ai_turns.get_turn(db, me, turn_id))
+            return turn.status, ai_turns.events_after(db, me, turn, after)
 
     if 'text/event-stream' not in request.headers.get('accept', ''):
-        status, events = await asyncio.to_thread(page, after_seq)
+        found = await asyncio.to_thread(page, after_seq)
+        if found is None:
+            raise HTTPException(404, 'Not found.')
+        status, events = found
         return {'status': status, 'events': events, 'last_seq': events[-1]['seq'] if events else after_seq}
-    await asyncio.to_thread(page, after_seq)            # 404 before the stream starts
+    if await asyncio.to_thread(page, after_seq) is None:    # 404 before the stream starts
+        raise HTTPException(404, 'Not found.')
+
+    def _error_event(message: str) -> str:
+        return f"event: error\ndata: {json.dumps({'code': 'no_access', 'message': message})}\n\n"
 
     async def stream():
         after, waited = after_seq, 0.0
         while waited < SSE_SECONDS and not await request.is_disconnected():
-            status, events = await asyncio.to_thread(page, after)
+            try:
+                found = await asyncio.to_thread(page, after)
+            except HTTPException:                   # the turn is no longer readable: end with a plain event, never raise here
+                yield _error_event('This reply is no longer available.')
+                return
+            if found is None:
+                yield _error_event('You can no longer use this.')
+                return
+            status, events = found
             for event in events:
                 after = event['seq']
                 yield f"id: {event['seq']}\nevent: {event['kind']}\ndata: {json.dumps(event['payload'])}\n\n"
             if status in ai_turns.FINISHED and not events:
                 return
-            await asyncio.sleep(0.5)
-            waited += 0.5
+            await asyncio.sleep(SSE_POLL_SECONDS)
+            waited += SSE_POLL_SECONDS
         yield ': reconnect\n\n'
 
     return StreamingResponse(stream(), media_type='text/event-stream', headers={'Cache-Control': 'no-store'})
