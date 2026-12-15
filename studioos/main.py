@@ -1890,9 +1890,16 @@ def finish_chat(db,session,reply:dict):
         from . import chat_sources
         try:
             owner = db.get(User, session.user_id)
-            chat_sources.record_sources(db, message.id, pending_sources, chat_sources.current_scope(db, owner))
+            count = chat_sources.record_sources(db, message.id, pending_sources, chat_sources.current_scope(db, owner))
+            if count != len(pending_sources):
+                raise ValueError('Could not retain the source dependencies.')
+            citations = chat_sources.visible_sources(db, owner, message.id)
+            if len(citations) != count:
+                raise ValueError('Source access changed before the reply was ready.')
+            reply['sources'] = list(dict.fromkeys(source['label'] for source in citations))
         except Exception:
-            pass          # a missing source list must never break the reply
+            db.rollback()
+            raise HTTPException(409, 'Could not verify the sources. Ask again to refresh the answer.') from None
     if approval_id:
         review = chat_card_actions.issue_approval(db, db.get(User, session.user_id), message.id, approval_id)
         if review:
@@ -2186,7 +2193,8 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
     _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
-    if proposal.get('key') in agent_drafts_action_keys():
+    from .people_rules import LEAVE_REQUEST_TYPE
+    if proposal.get('key') in agent_drafts_action_keys() or kind in ('sales_receipt', LEAVE_REQUEST_TYPE):
         validate_item(db, item)              # the same check the older chat makes for these drafts
     return item
 
@@ -2231,13 +2239,17 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
                                          sink=sink, source_id=f'm{original_id}' if v2 else uuid.uuid4().hex, message_id=original_id,
                                          history=history)
     except AgentError:
-        return None     # the agent gave no usable answer: the caller falls back to the built-in readers ("What's pending?")
+        if v2:
+            return ('I could not complete this request. Try a smaller step or open the relevant screen.', [], None, {})
+        return None
     except Exception as error:      # the cost cap, a provider error: say so plainly, change nothing
         return (f'{friendly_ai_error(error)} No record changed.', [], None, {})
     extra = {}
     if v2:
         if sink.get('sources'):
             db.info['reply_sources'] = set(sink['sources'])     # picked up (and cleared) by finish_chat for this reply
+        if sink.get('balance_choices'):
+            db.info['balance_choices'] = sink['balance_choices']
         extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
     proposals = sink.get('proposals') or []
     if not proposals:
@@ -2297,6 +2309,8 @@ def _preview_reply(db, session, text, *, item=None, pending=False, question=None
     if record_summary:obj['record_summary']=record_summary
     if blocks:obj['blocks']=blocks
     if drafts:obj['drafts']=drafts
+    if db.info.get('balance_choices'):
+        obj['balance_choices'] = db.info.pop('balance_choices')
     if approval_id:obj['approval_id']=approval_id
     # v0.9.0: the natural wording is decided BEFORE the message is stored, because a
     # stored message is fingerprinted and can never be rewritten afterwards.
@@ -2311,7 +2325,14 @@ def _update_preview_from_chat(db, session, user, msg, original):
     if not ticket or ticket.status in ('committed','reversed'):return None
     items=db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id==ticket.id).order_by(ApprovalTicketItem.id.desc())).all()
     if not items:return None
-    from . import chat_forms
+    from . import ai_turns, chat_forms
+    if ai_turns.enabled():
+        from .ai_turn_models import AiDraft
+        versioned_ids = set(db.scalars(select(AiDraft.ticket_item_id).where(
+            AiDraft.session_id == session.id, AiDraft.owner_id == user.id)))
+        if any(item.id in versioned_ids and item.status == 'pending' for item in items):
+            # A free-text matcher cannot establish the version or which item the person reviewed.
+            return None
     rows=filter_projects(project_data(db),visible_project_ids(db,user))
     for item in items:
         if item.status!='pending' or item.item_type not in chat_forms.CHAT_PO_PAYMENT_TYPES:continue
@@ -2675,10 +2696,11 @@ def _chat_turn(v:ChatIn,user:User,db:Session,*,stream=None):
     which = chat_converse.which_new_reply(v.message) if not session.pending else ''
     if which:
         return _preview_reply(db, session, which)
-    from . import agent_chat
+    from . import agent_chat, ai_turns
+    interactive = ai_turns.enabled() and agent_chat.agent_first(provider)
     if (agent_chat.drafts_enabled() and agent_chat.enabled(provider, msg) and not v.attachment_ids
-            and not session.pending and msg.casefold() not in _OLD_FLOW_WORDS
-            and not chat_converse.bare_create_intent(original.content)):   # "new supplier": the draft below asks
+            and msg.casefold() not in _OLD_FLOW_WORDS
+            and (interactive or (not session.pending and not chat_converse.bare_create_intent(original.content)))):   # "new supplier": the draft below asks
         # STUDIOOS_AGENT_DRAFTS=true: the agent is asked first. The older matchers below stay as the fallback when no
         # model key is set, for attachments, and while an older question is waiting for its answer.
         agent_reply = _agent_reply(db, user, msg, provider, session, original.id, memory_scope)
@@ -3569,6 +3591,18 @@ def _needs_confirmation(item):
 
 def chat_card(db,user,ticket):
     card=ticket_view(db,user,ticket)
+    from . import ai_turns
+    if ai_turns.enabled() and card['items']:
+        from .ai_turn_models import AiDraft
+        from .ai_drafts_store import effective_status
+        by_item = {item['id']: item for item in card['items']}
+        drafts = db.scalars(select(AiDraft).where(AiDraft.ticket_item_id.in_(list(by_item)),
+                                                  AiDraft.session_id == ticket.session_id,
+                                                  AiDraft.owner_id == user.id)).all()
+        for draft in drafts:
+            by_item[draft.ticket_item_id]['revision'] = {
+                'id': draft.id, 'version': draft.version, 'status': effective_status(db, draft)
+            }
     for item in card['items']:
         if item['item_type'] in coa.CHART_TYPES:
             item['ticket_id']=ticket.id
@@ -4329,6 +4363,13 @@ def _validate_edited_bill_payment(db, ticket, item, after):
 
 @app.patch('/api/tickets/items/{item_id}')
 def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    ticket = _apply_ticket_edit(item_id, v, user, db)
+    db.commit()
+    return ticket_view(db, user, ticket)
+
+
+def _apply_ticket_edit(item_id, v, user, db):
+    """Apply normal ticket validation and audit. The caller owns the transaction."""
     ticket,item=_item_for_edit(db,item_id,user)
     # Only replace values; do not permit mutation of identity, item type, or provenance.
     allowed=ALLOWED_FIELDS
@@ -4397,13 +4438,13 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
         from . import chart_card
         try:chart_card.edit(db,user,ticket,item,v.after,v.note)
         except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
-        db.commit();return ticket_view(db,user,ticket)
+        return ticket
     if item.item_type=='metadata_record':
         from . import graph_card
         if graph_card.is_universal(db.get(RecordType,str((item.after_data or {}).get('type_key') or ''))):
             try:graph_card.edit(db,user,ticket,item,v.after,v.note)
             except ValueError as ex:db.rollback();raise HTTPException(422,str(ex))
-            db.commit();return ticket_view(db,user,ticket)
+            return ticket
     if item.item_type=='generic_record' and v.after.get('record_type')!=(item.after_data or {}).get('record_type'):
         raise HTTPException(422,'The kind of record cannot be changed; reject this draft instead')
     built=db.get(RecordType,str(v.after.get('record_type') or '')) if item.item_type=='generic_record' else None
@@ -4439,7 +4480,7 @@ def edit_ticket_item(item_id:int,v:TicketEditIn,user:User=Depends(current_user),
     changes=item_changes(db,item.item_type,old,item.after_data)
     log_decision(db,ticket,user,f'edited the {item_title(db,item)}: '+('; '.join(changes) if changes else 'no values changed')
                  +(f' (note: {v.note.strip()})' if v.note.strip() else ''))
-    db.commit();return ticket_view(db,user,ticket)
+    return ticket
 
 @app.post('/api/tickets/{ticket_id}/commit')
 def commit_ticket(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):

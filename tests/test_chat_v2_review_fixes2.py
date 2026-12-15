@@ -196,7 +196,13 @@ def test_the_stop_button_reads_the_turn_back_and_shows_a_saved_reply():
     js = (Path(__file__).resolve().parent.parent / 'studioos' / 'static' / 'chat.js').read_text()
     start = js.index('async function cxTurnCancel')
     block = js[start:js.index('// Page load: a turn that was still going')]
-    assert "/cancel" in block and 'reply_message_id' in block and 'openSession(' in block
+    assert '/cancel' in block and 'rec.stopping = true' in block
+    follow = js[js.index('async function cxFollowTurn'):js.index('function cxTurnResult')]
+    assert 'if (rec.stopping) over = await cxRecoverTurn' in follow
+    recovery = js[js.index('async function cxRecoverTurn'):js.index('async function cxFollowTurn')]
+    assert "m.id === turn.reply_message_id" in recovery
+    assert "'/api/chat/history/'" in recovery
+    assert "rec.status = 'done'" in recovery
     assert "a === 'cx-stop') { cxStop()" in js
 
 

@@ -13,12 +13,13 @@ from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools,
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
 
-SYSTEM = """You are the assistant inside StudioOS, a private architecture and construction office system.
+_LOOKUP_INTRO = """You are the assistant inside StudioOS, a private architecture and construction office system.
 Answer the person's question using ONLY the data your tools return. Use describe_data with the relevant table names first, then query. If you do not know a name, ask for the list first.
 Rules:
 - Never invent a number, name or date. If the data cannot answer, say so in one sentence and say what would need recording.
 - Say how you measured anything (which statuses, which dates, which people) before the result.
-- Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
+"""
+SYSTEM = _LOOKUP_INTRO + """- Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
 - A value marked retired still appears in old records: count it, but never use it in a new proposal.
 - Show people the labels ("In progress"), not the stored values (in_progress).
 - Custom record types are tables named record_<key>. Use them like any other table.
@@ -54,15 +55,29 @@ SYSTEM_DRAFTS = SYSTEM.replace(
 
 # AI Chat V2 only: the extra rules for the pilot tools. With V2 off the prompt is exactly the old text above.
 _V2_RULES = (
-'- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Only Approved SOPs unless the person asks for others.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
+'- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Use current approved SOPs only. For draft procedures direct the person to the SOP screen.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
 )
 _V2_DRAFT_RULES = (
 '- An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.\n- Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one.\n'
 )
 _SHORT = "- Keep answers short, in plain English, with a small table when it helps."
 _NEVER = "- Never say something was saved, posted or approved."
-SYSTEM_V2 = SYSTEM.replace(_SHORT, _V2_RULES + _SHORT)
-SYSTEM_DRAFTS_V2 = SYSTEM_DRAFTS.replace(_SHORT, _V2_RULES + _SHORT).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
+def _conversation_prompt(base: str) -> str:
+    """Keep the tool and privacy contract while allowing ordinary writing and a change of topic."""
+    rules = base.removeprefix(_LOOKUP_INTRO)
+    rules = rules.replace('- When the person tells you something about a project that fits no form',
+                          '- Only when asked to record a project detail that fits no form')
+    return """You are Ask Studio. Reply in the person's language. Follow the latest request.
+Write, rewrite, translate or brainstorm directly. Do not look up data for ordinary writing or propose a record for a hypothetical.
+A new topic leaves unfinished drafts alone. Use history to resolve references only. Ask which draft when several fit.
+For StudioOS facts, figures, dates and procedures use authorized results from this turn only. If empty or unavailable,
+say what could not be verified. Label general advice. Lead with the conclusion, then scope and evidence.
+For approved leave use approved_leave. To draft personal leave open request_own_leave.\nFor a data query use describe_data first, then query.
+""" + rules.replace(_SHORT, _V2_RULES + '- Keep replies concise. Use a table when it helps.')
+
+
+SYSTEM_V2 = _conversation_prompt(SYSTEM)
+SYSTEM_DRAFTS_V2 = _conversation_prompt(SYSTEM_DRAFTS).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
 
 
 def system_prompt(*, drafts: bool, v2: bool) -> str:
@@ -199,7 +214,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
     ``sink`` receives the person-facing side of the turn: ``blocks`` and, when drafts are on, ``proposals``."""
     adapter = ADAPTERS[provider]
-    ws = data_workspace.build(db, user)
+    from . import ai_turns
+    v2 = ai_turns.enabled()
+    ws = data_workspace.build(db, user, approved_sops_only=True) if v2 else data_workspace.build(db, user)
     sink = sink if sink is not None else {}
     try:
         masker = Masker(_client_names(db, user))
@@ -209,8 +226,6 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
-        from . import ai_turns
-        v2 = ai_turns.enabled()         # the pilot tools and the reserved round exist only with AI Chat V2
         if v2:
             tools.extend(agent_pilot.tools_for(user, ws))
         system = system_prompt(drafts=drafts_enabled(), v2=v2)
@@ -234,7 +249,15 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
+                if name == agent_pilot.CLIENT_BALANCE:
+                    # A model may repeat a company from an earlier turn. Only this message can select it.
+                    company = ' '.join(str(args.get('company') or '').casefold().split())
+                    if company and company not in ' '.join(message.casefold().split()):
+                        args.pop('company', None)
                 result = agent_pilot.run(name, args, db=db, user=user, ws=ws, sink=sink)
+                for block in agent_pilot.result_blocks(name, result):
+                    if block not in sink.setdefault('blocks', []):
+                        sink['blocks'].append(block)
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
             if name == agent_drafts.OPEN_FORM:
                 return json.dumps(agent_drafts.open_forms(args, forms, tools))

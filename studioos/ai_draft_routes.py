@@ -6,7 +6,7 @@ like it does not exist. See ``ai_drafts_store`` for the rules."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy.orm import Session
 
 from . import ai_drafts_store as store, ai_turns
@@ -31,7 +31,7 @@ def _wrap(call):
 
 class EditIn(BaseModel):
     changes: dict = Field(..., min_length=1)
-    expected_version: int | None = None
+    expected_version: StrictInt | None = None
     note: str = Field(default='', max_length=1000)
 
 
@@ -49,6 +49,8 @@ def read_draft(draft_id: str, user: User = Depends(current_user), db: Session = 
 @router.post('/api/ai/drafts/{draft_id}/edit')
 def edit_draft(draft_id: str, v: EditIn, user: User = Depends(current_user), db: Session = Depends(_db)):
     _on()
+    if v.expected_version is None or v.expected_version < 1:
+        raise HTTPException(422, 'Reload the draft and send its current version before editing.')
     return _wrap(lambda: store.edit_draft(db, user, draft_id, v.changes, v.expected_version, v.note))
 
 

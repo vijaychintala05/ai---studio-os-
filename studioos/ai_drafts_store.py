@@ -202,6 +202,25 @@ def edit_draft(db, user, draft_id: str, changes: dict, expected_version: int | N
     Makes a new version and returns ``{version, changes: [{field, label, before, after}]}``. The values are changed through
     the ticket's own edit step, so the ticket checks (allowed fields, project access, validation) apply, and the item goes back
     to "waiting for approval" with an "edited" mark, exactly as an edit on the ticket screen does."""
+    for attempt in range(3):
+        try:
+            return _edit_draft_once(db, user, draft_id, changes, expected_version, note)
+        except IntegrityError as error:
+            db.rollback()
+            detail = str(error.orig).lower()
+            version_collision = 'ux_ai_draft_version' in detail or (
+                'unique constraint failed' in detail and 'ai_draft_versions.draft_id' in detail
+                and 'ai_draft_versions.version' in detail
+            )
+            if not version_collision or attempt == 2:
+                raise DraftError(409, 'The draft changed. Refresh it before editing again.') from error
+    raise AssertionError('Draft edit retry loop exited unexpectedly.')
+
+
+def _edit_draft_once(db, user, draft_id, changes, expected_version, note):
+    """Each attempt repeats the access, version and fingerprint checks under the ticket lock."""
+    from . import main as app_main
+    app_main._lock_ticket_changes(db)
     draft = get_draft(db, user, draft_id, lock=True)
     if user.role != 'admin' and draft.owner_id != user.id:
         raise DraftError(403, 'Only the person who made this draft can change it.')
@@ -213,18 +232,28 @@ def edit_draft(db, user, draft_id: str, changes: dict, expected_version: int | N
     item, _ = _item_and_ticket(db, draft)
     if item is None:
         raise DraftError(409, 'This draft is no longer linked to a request.')
+    from .tickets import review_fingerprint
+    item = db.get(ApprovalTicketItem, item.id, with_for_update=True, populate_existing=True)
+    current = _version_row(db, draft, draft.version)
+    if not item or not current or current.fingerprint != review_fingerprint(item):
+        raise DraftError(409, 'The ticket changed elsewhere. Open the ticket to review the current values.')
     old = dict(item.after_data or {})
     new = {**old, **changes}
     if new == old:
         return {'draft_id': draft.id, 'version': draft.version, 'changes': []}
-    from . import main as app_main
     try:
-        app_main.edit_ticket_item(item.id, app_main.TicketEditIn(after=new, note=(note or '')[:1000]), user, db)
+        app_main._apply_ticket_edit(item.id, app_main.TicketEditIn(after=new, note=(note or '')[:1000]), user, db)
+        db.flush()
+        fingerprint = review_fingerprint(item)
+        if fingerprint != current.fingerprint:
+            draft.version += 1
+            draft.updated_at = now()
+            db.add(AiDraftVersion(draft_id=draft.id, version=draft.version, payload=dict(item.after_data or {}),
+                                  fingerprint=fingerprint, edited_by=user.id))
+        db.commit()
     except HTTPException as error:
         db.rollback()
         raise _ticket_error(error) from None
-    db.refresh(item)
-    draft = record_current_version(db, draft.id, user.id)
     after = dict(item.after_data or {})
     return {'draft_id': draft.id, 'version': draft.version, 'changes': diff_words(db, draft.kind, old, after)}
 

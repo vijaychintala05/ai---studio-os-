@@ -155,13 +155,17 @@ def test_agent_reply_records_its_own_sources(admin, world, scripted):  # noqa: F
         assert {s.message_id for s in db.scalars(select(ChatMessageSource))} == {message_id}      # the reply's own only
 
 
-def test_a_recording_failure_does_not_break_the_agent_reply(admin, world, scripted, monkeypatch):  # noqa: F811
+def test_a_recording_failure_cannot_leave_unprotected_prose(admin, world, scripted, monkeypatch):  # noqa: F811
     def boom(*a, **k):
         raise RuntimeError('cannot record')
     monkeypatch.setattr(chat_sources, 'record_sources', boom)
     r = _ask(admin, scripted)
     assert r.status_code == 200, r.text
-    assert 'Two fictional projects exist.' in r.json()['reply']
+    assert 'Could not verify the sources' in r.json()['reply']
+    assert 'Two fictional projects exist.' not in r.text
+    with SessionLocal() as db:
+        assert db.scalar(select(ChatMessage.id).where(
+            ChatMessage.speaker == 'assistant', ChatMessage.content.contains('Two fictional projects exist.'))) is None
 
 
 def test_with_v2_off_history_and_model_context_ignore_sources(admin, world, monkeypatch):  # noqa: F811

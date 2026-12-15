@@ -5,7 +5,7 @@ In plain words, what the assistant can now do, and what each piece here guarante
 1. Explain a delay (``explain_delay``): reads a project's real tasks and task links with the SAME rules the daily
    summary uses (``rhythm_core``). Read only. The project is recorded as a source of the answer.
 2. Cite an SOP (``find_sop``): reads the SOP records the person may see (the AI's private copy, so role and project
-   access already apply). Only Approved SOPs unless the person asked for other statuses. The answer names the SOP's
+   access already apply). Only effective Approved SOPs. Editorial review stays on the SOP screen. The answer names the SOP's
    code, title, version and revision, and that is recorded as the source.
 3. Show a client balance (``client_balance``): the figure comes from ``sales_receipts.customer_statement``, the same
    function the Books client statement screen uses. Which company it is for comes from
@@ -29,14 +29,19 @@ from .money_format import inr
 EXPLAIN_DELAY = 'explain_delay'
 FIND_SOP = 'find_sop'
 CLIENT_BALANCE = 'client_balance'
-READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE)
+APPROVED_LEAVE = 'approved_leave'
+READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE, APPROVED_LEAVE)
 MAX_LISTED = 10
-SOP_STATUSES = ('Draft', 'In review', 'Approved', 'Retired')
 SOP_TEXT_FIELDS = ('purpose', 'scope', 'responsibilities', 'definitions', 'records_kept', 'references_text')
 MAX_SOP_TEXT = 700
 MAX_SOPS = 3
 
 TOOL_DEFS = {
+    APPROVED_LEAVE: {
+        'name': APPROVED_LEAVE,
+        'description': 'Read who is on approved leave in one month from the People calendar. Never infer why.',
+        'parameters': {'type': 'object', 'properties': {
+            'month': {'type': 'string', 'description': 'Month as YYYY-MM, or omit for the studio current month.'}}}},
     EXPLAIN_DELAY: {
         'name': EXPLAIN_DELAY,
         'description': ('Why is a project late, from its real tasks: overdue tasks, tasks waiting on an earlier task, '
@@ -45,12 +50,10 @@ TOOL_DEFS = {
             'project': {'type': 'string', 'description': 'The project name or number.'}}}},
     FIND_SOP: {
         'name': FIND_SOP,
-        'description': ('Look up a standard operating procedure (SOP). Only Approved SOPs are returned unless the person '
-                        'asked for others (then pass statuses). Quote the SOP code, title and version as the source.'),
+        'description': ('Look up an effective approved SOP. For editorial review use the SOP screen. '
+                        'Quote the SOP code, title and version as the source.'),
         'parameters': {'type': 'object', 'required': ['query'], 'properties': {
-            'query': {'type': 'string', 'description': 'Words from the SOP title, purpose or scope.'},
-            'statuses': {'type': 'array', 'items': {'type': 'string', 'enum': list(SOP_STATUSES)},
-                         'description': 'Only when the person asked for non-approved ones. Default: Approved only.'}}}},
+            'query': {'type': 'string', 'description': 'Words from the SOP title, purpose or scope.'}}}},
     CLIENT_BALANCE: {
         'name': CLIENT_BALANCE,
         'description': ('What a client owes one company, from the Books client statement. The company is needed: if it '
@@ -66,7 +69,7 @@ TOOL_DEFS = {
 def tools_for(user, ws) -> list[dict]:
     """The pilot read tools this person may use (a tool they could never use is not offered)."""
     from .security import FINANCE_READ
-    out = [TOOL_DEFS[EXPLAIN_DELAY]]
+    out = [TOOL_DEFS[EXPLAIN_DELAY], TOOL_DEFS[APPROVED_LEAVE]]
     if 'record_sop' in ws.tables:
         out.append(TOOL_DEFS[FIND_SOP])
     if user is not None and user.role in FINANCE_READ:
@@ -74,9 +77,45 @@ def tools_for(user, ws) -> list[dict]:
     return out
 
 
+def result_blocks(name, result):
+    """Render only successful reader results. No model-provided amounts, links or markup."""
+    from .agent_blocks import table
+    from .chart_of_accounts import local_today
+
+    if name == APPROVED_LEAVE and result.get('leave'):
+        return [table({'columns': ['Person', 'From', 'To'],
+                       'rows': [[r['name'], r['from_date'], r['to_date']] for r in result['leave']],
+                       'truncated': result['truncated']}, f"Approved leave · {result['month']}")]
+    if name == CLIENT_BALANCE and 'balance_due' in result:
+        return [table({'columns': ['Client', 'Balance due', 'Unused advance', 'Unapplied credit'],
+                       'rows': [[result['client'], result['balance_due'], result['unused_advance_held'],
+                                 result['unapplied_credit']]]},
+                      f"Client statement · {result['company']} · {local_today().isoformat()}")]
+    if name == EXPLAIN_DELAY and 'overdue_count' in result:
+        summary = table({'columns': ['Project', 'Stage', 'Open tasks', 'Overdue'],
+                         'rows': [[result['project'], result['stage'], result['open_tasks'], result['overdue_count']]]},
+                        f"Project health · {result['as_of']}")
+        tasks = [[row['task'], row['due'], row['assignee']] for row in result['overdue_tasks']]
+        blocks = [summary]
+        if tasks:
+            blocks.append(table({'columns': ['Task', 'Due', 'Assigned to'], 'rows': tasks,
+                                 'truncated': len(tasks) < result['overdue_count']}, 'Overdue tasks'))
+        waiting = [[row['task'], ', '.join(row['waiting_for'])] for row in result['waiting_on_earlier_tasks']]
+        if waiting:
+            blocks.append(table({'columns': ['Task', 'Waiting for'], 'rows': waiting}, 'Open dependencies'))
+        return blocks
+    if name == FIND_SOP and result.get('sops'):
+        return [table({'columns': ['Procedure', 'Version', 'Revision'],
+                       'rows': [[row['title'], row['version'], row['revision']] for row in result['sops']],
+                       'truncated': result['found'] > len(result['sops'])}, 'Approved procedures')]
+    return []
+
+
 def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     """Run one pilot read tool. Returns data for the model. Never changes anything."""
     args = args if isinstance(args, dict) else {}
+    if name == APPROVED_LEAVE:
+        return approved_leave(db, user, args, sink)
     if name == EXPLAIN_DELAY:
         return explain_delay(db, user, args, sink)
     if name == FIND_SOP:
@@ -84,6 +123,25 @@ def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     if name == CLIENT_BALANCE:
         return client_balance(db, user, args, sink)
     return {'error': 'There is no lookup called that.'}
+
+
+def approved_leave(db, user, args, sink):
+    """Use the People screen's role filtering. Reasons and pending requests stay out of chat."""
+    from fastapi import HTTPException
+    from .people_routes import team_leave
+    from .roles import PEOPLE_DIRECTORY_ROLES
+
+    if user is None:
+        return {'error': 'Sign in to see approved leave.'}
+    try:
+        calendar = team_leave(month=args.get('month'), user=user, db=db)
+    except HTTPException:
+        return {'error': 'Enter a month in YYYY-MM format.'}
+    rows = [{key: row[key] for key in ('name', 'from_date', 'to_date')}
+            for row in calendar['leave'] if row['state'] == 'approved']
+    scope = 'team' if user.role in PEOPLE_DIRECTORY_ROLES else 'own'
+    chat_sources.note(sink, 'scope', user.id, f'approved_leave:{scope}')
+    return {'month': calendar['month'], 'leave': rows[:MAX_LISTED], 'truncated': len(rows) > MAX_LISTED}
 
 
 def ask(sink: dict, question: str, choices=()) -> dict:
@@ -170,16 +228,15 @@ def explain_delay(db, user, args: dict, sink: dict) -> dict:
 # ---- 2. cite an SOP -----------------------------------------------------------------------------------------------
 
 def find_sop(db, ws, args: dict, sink: dict) -> dict:
-    from .db import UniversalRecordRevision
-    from sqlalchemy import func
-
     if 'record_sop' not in ws.tables:
         return {'error': 'SOPs are not available to you.'}
     asked = args.get('statuses')
-    statuses = [s for s in (asked if isinstance(asked, list) else []) if s in SOP_STATUSES] or ['Approved']
+    statuses = ['Approved']
+    if asked and asked != statuses:
+        return {'found': 0, 'note': 'Open the SOP screen to review unpublished or retired procedures.'}
     columns = list(ws.tables['record_sop'])
     rows = [dict(zip(columns, r)) for r in ws.conn.execute('SELECT * FROM "record_sop"').fetchall()]
-    words = [w for w in re.findall(r'[a-z0-9]+', str(args.get('query') or '').casefold()) if len(w) > 2]
+    words = [w for w in re.findall(r'[\w\u0c00-\u0c7f]+', str(args.get('query') or '').casefold()) if len(w) > 2]
 
     def hits(row):
         haystack = ' '.join(str(row.get(f) or '') for f in ('sop_code', 'title', 'department', 'purpose', 'scope')).casefold()
@@ -187,30 +244,24 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
 
     matching = [(hits(r), r) for r in rows] if words else [(1, r) for r in rows]
     matching = [(h, r) for h, r in matching if h > 0]
-    found = [r for _, r in sorted(matching, key=lambda x: (-x[0], x[1]['id'])) if r.get('sop_status') in statuses]
-    others = sorted({str(r.get('sop_status')) for _, r in matching if r.get('sop_status') not in statuses})
+    found = [r for _, r in sorted(matching, key=lambda x: (-x[0], x[1]['id'])) if chat_sources.approved_sop(r)]
     if not found:
-        out = {'found': 0, 'looked_for_statuses': statuses}
-        if others:      # say that they exist (never what they say), so the person can ask for them on purpose
-            out['note'] = ('No SOP with that status matches, but a match exists with status ' + ', '.join(others) +
-                           '. Tell the person, and read it only if they ask for that status.')
-        else:
-            out['note'] = 'No SOP matches. Say so; do not answer from memory.'
-        return out
+        return {'found': 0, 'looked_for_statuses': statuses,
+                'note': 'No current approved SOP matches. Say so; do not answer from memory.'}
     results = []
     for row in found[:MAX_SOPS]:
-        revision = db.scalar(select(func.max(UniversalRecordRevision.version)).where(
-            UniversalRecordRevision.record_id == row['id'])) or 1
+        revision = getattr(ws, 'sop_revisions', {}).get(row['id'])
+        if revision is None:
+            # A V2 procedure answer needs a revision captured with its approved snapshot.
+            continue
         label = f"{row.get('sop_code') or 'SOP'} {row.get('title') or ''} v{row.get('sop_version') or '?'} rev {revision}"
-        chat_sources.note(sink, 'sop', int(row['id']), label.strip())
+        chat_sources.note(sink, 'sop', int(row['id']), f'rev:{revision}')
         entry = {'source': label.strip(), 'sop_code': row.get('sop_code'), 'title': row.get('title'),
                  'version': row.get('sop_version'), 'revision': int(revision), 'status': row.get('sop_status'),
                  'next_review_date': row.get('next_review_date')}
         for field in SOP_TEXT_FIELDS:
             if row.get(field):
                 entry[field] = str(row[field])[:MAX_SOP_TEXT]
-        if row.get('sop_status') != 'Approved':
-            entry['warning'] = f"This SOP is {row.get('sop_status')}, not Approved. Say so."
         results.append(entry)
     return {'found': len(found), 'shown': len(results), 'sops': results,
             'instruction': 'Answer only from these records and name the source (code, title, version) in the answer.'}
@@ -220,7 +271,8 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
 
 def _company_question(sink, resolution) -> dict:
     names = [n for _, n in resolution.candidates]
-    return ask(sink, 'Which company is this for? ' + ' or '.join(names) + '?', names)
+    question = ask(sink, 'Which company is this for? ' + ' or '.join(names) + '?', names)
+    return {**question, 'code': er.AMBIGUOUS_ENTITY}
 
 
 def client_balance(db, user, args: dict, sink: dict) -> dict:
@@ -244,20 +296,32 @@ def client_balance(db, user, args: dict, sink: dict) -> dict:
                        [n for _, n in matches])
         return {'error': 'I could not find that client among the ones you can see.'}
     project_id = args.get('project_id')
+    if project_id is not None:
+        from .access import can_access_project
+        from .db import Project
+        project = db.get(Project, project_id) if type(project_id) is int else None
+        if not project or project.deleted_at or not can_access_project(db, user, project_id):
+            return {'error': 'Choose an accessible project before checking the balance.'}
+        chat_sources.note(sink, 'project', project_id)
     choice = er.resolve_entity(db, user, project_id=project_id if type(project_id) is int else None,
                                hint=args.get('company') if isinstance(args.get('company'), str) else None)
     if not choice.resolved:
         if choice.reason == er.AMBIGUOUS_ENTITY:
+            sink['balance_choices'] = [{'label': name, 'request': f'What does {client[1]} owe {name}?'}
+                                       for _, name in choice.candidates]
             return _company_question(sink, choice)
         if choice.reason == 'none':
             return {'error': 'No company is set up in Books yet.'}
         return {'error': 'That company is not one you may use.'}
+    if project_id is not None and project.company_id and project.company_id != choice.entity_id:
+        return {'error': 'This project belongs to another company. Check the project and company together.'}
     try:
         statement = customer_statement(db, client[0], entity_id=choice.entity_id)
     except ValueError:
         return {'error': 'I could not find that client.'}
     company = db.get(AccountingEntity, choice.entity_id).name
     chat_sources.note(sink, 'finance', 0, 'client_statement')
+    chat_sources.note(sink, 'finance', client[0], f'client_statement:{choice.entity_id}')
     open_invoices = [{'invoice': i['invoice_number'], 'due_date': i['due_date'], 'owed': inr(i['owed_paise'])}
                      for i in statement['invoices'] if i['owed_paise'] > 0 and not i['reversed']]
     return {'client': client[1], 'company': company,

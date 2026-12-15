@@ -79,9 +79,18 @@ async function replyCount(page, text) { return page.locator('.cx-msg.ai .cx-text
   await page.fill('#chatInput', 'What is on my plate in a fortnight?');
   await page.click('#chatSend');
   await page.waitForFunction(() => { try { return !!JSON.parse(sessionStorage.getItem('studioos-chat-turn')).turn_id; } catch (e) { return false; } }, null, { timeout: 10000 });
+  const stoppedId = await page.evaluate(() => JSON.parse(sessionStorage.getItem('studioos-chat-turn')).turn_id);
+  const beforeStop = await page.locator('.cx-msg.ai:not(.thinking)').count();
   await page.click('.cx-stop');
-  await page.waitForSelector('text=Reply stopped', { timeout: 10000 });
-  await sleep(500);
+  await page.waitForFunction(() => !document.querySelector('.cx-msg.ai.thinking'), null, {timeout: 15000});
+  const result = await page.evaluate(async id => (await fetch('/api/ai/turns/' + encodeURIComponent(id))).json(), stoppedId);
+  if (result.status === 'cancelled') {
+    await page.waitForSelector('text=Reply stopped', {timeout: 10000});
+    check(await page.locator('.cx-msg.ai:not(.thinking)').count() === beforeStop, 'cancelled turn adds no answer');
+  } else {
+    check(result.status === 'done' && result.reply_message_id, 'only a confirmed save may win the stop race');
+    check(await page.locator('.cx-msg.ai:not(.thinking)').count() === beforeStop + 1, 'one saved reply after Stop');
+  }
   check(cancelled === 1, 'Stop asked the server to cancel the turn');
   check((await page.evaluate(() => sessionStorage.getItem('studioos-chat-turn'))) === null, 'storage cleared after Stop');
   dropEvents = false;
