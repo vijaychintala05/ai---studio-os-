@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .books_extras import bank_rule_stopped
-from .chart_rules import account_is_postable
+from .chart_rules import account_is_postable, bank_mask
 from .db import (AccountingEntity, FinanceBankReconciliation, FinanceBankRule,
                  FinanceBankStatementLine, FinanceBankUnreconcile, FinanceReversal,
                  GLAccount, GLJournal, GLLine, Party, Project, RegisteredBank)
@@ -604,7 +604,7 @@ def bank_feed_for_bank(db: Session, bank_id: int) -> dict:
 
     return {
         'bank': {'id': bank.id, 'entity_id': bank.entity_id, 'display_name': bank.display_name,
-                 'masked_identifier': bank.masked_identifier},
+                 'masked_identifier': bank_mask(db, bank)},
         'uncategorised': uncategorised,
         'rules': [
             {'id': r.id, 'match_text': r.match_text, 'direction': r.direction, 'bank_id': r.bank_id,

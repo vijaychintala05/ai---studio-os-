@@ -879,6 +879,19 @@ function bkExpenseEditOpts(entityId) {
   return r ? (r.recipes || []).find(x => x.key === 'expense') || null : null;
 }
 
+// The Tax box of the Change form, with Record expense's GST rates. The amount is what was paid, so a rate is taken as
+// included in it. An expense with several lines keeps its GST line by line.
+function bkExpenseTaxField(x, recipe) {
+  const rates = recipe?.gst?.rates_bps || (typeof gstRatesBps === 'function' ? gstRatesBps() : [0, 500, 1200, 1800, 2800]);
+  if (Number(x.tax_lines) > 1) {
+    return '<label class="g-field"><span>Tax</span><select name="tax_bps" class="form-input" disabled><option>Set line by line (several lines)</option></select></label>';
+  }
+  const now = String(Number(x.tax_bps || 0));
+  const options = rates.map(b => `<option value="${Number(b)}"${String(Number(b)) === now ? ' selected' : ''}>${Number(b) === 0 ? 'Non-taxable' : `GST ${Number(b) / 100}%`}</option>`).join('');
+  return `<label class="g-field"><span>Tax</span><select name="tax_bps" class="form-input">${options}</select></label>` +
+    '<p class="muted" data-bk-exp-tax-note>The amount is what was paid, so any GST is taken as included in it.</p>';
+}
+
 function bkExpenseEditHtml(x) {
   const o = state.bk.billOpts;
   const r = bkExpenseEditOpts(x.entity_id);
@@ -913,6 +926,7 @@ function bkExpenseEditHtml(x) {
     field('Date *', `<input type="date" name="date" class="form-input" required value="${esc(x.date)}">`) +
     field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${accounts}</select>`) +
     field('Amount *', `<input name="amount" class="form-input" required inputmode="decimal" value="${(Number(x.amount_paise) / 100).toFixed(2)}">`) +
+    bkExpenseTaxField(x, r) +
     field('Paid Through *', `<select name="paid_through_id" class="form-input"${staffClaim ? ' disabled' : ' required'}>${paid}</select>`) +
     field('Supplier *', `<select name="vendor_id" class="form-input" required>${vendors}</select>`) +
     field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
@@ -953,6 +967,11 @@ function bkExpenseEditChanges(x, v) {
   if (billable && id(v.customer_id) === null) throw new Error('Choose a customer to make this expense billable.');
   if (billable !== Boolean(x.billable_flag)) data.billable = billable;
   if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
+  if (Number(x.tax_lines) <= 1 && v.tax_bps !== undefined && v.tax_bps !== '') {
+    const bps = Number(v.tax_bps);
+    if (!Number.isInteger(bps) || bps < 0) throw new Error('Choose a GST rate for the expense.');
+    if (bps !== Number(x.tax_bps || 0)) data.tax_bps = bps;
+  }
   const ref = String(v.reference_number || '').trim();
   if (ref !== String(x.reference_number || '')) data.reference_number = ref;
   const note = String(v.note || '').trim();
