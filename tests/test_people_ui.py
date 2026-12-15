@@ -40,7 +40,7 @@ const LEAVE = {person: {id: 1, name: 'Fictional Owner'}, self: true, is_owner: t
     {date: '2026-06-02', weekday: 'Tue', status: 'no_time', label: 'No time logged', minutes: 0},
     {date: '2026-06-07', weekday: 'Sun', status: 'off_worked', label: 'Worked on a weekly off', minutes: 300},
     {date: '2026-06-30', weekday: 'Tue', status: 'future', label: '', minutes: 0}]}};
-replies['/api/people/1/leave?month=2026-06'] = LEAVE;
+replies['/api/people/1/leave?year=2026&month=2026-06'] = LEAVE;
 replies['/api/people/2/leave?year=2026&month=2026-06'] = LEAVE;
 replies['/api/people/requests'] = {can_decide: true,
   to_decide: [{ticket_id: 90, item_id: 1, user_id: 3, name: 'Fictional Supervisor', leave_type: 'Sick', from_date: '2026-06-22', to_date: '2026-06-22', reason: 'Fictional fever'}],
@@ -222,3 +222,51 @@ def test_leave_screen_half_days_fixes_and_comp_off_notes():
     assert got['ask'] == [{'leave_type': 'Casual', 'from_date': '2026-07-13', 'to_date': '2026-07-13', 'reason': '', 'half_day': 'second'}]
     assert got['fix'] == [{'user_id': 1, 'date': '2026-06-02', 'status': 'present', 'note': 'Fictional site day'},
                           {'user_id': 2, 'date': '2026-06-02', 'status': 'absent', 'note': 'Fictional absence'}]
+
+
+@needs_node
+def test_leave_calendar_switches_policy_and_request_uses_first_day_year():
+    got = run(['people.js'], SETUP + r"""
+(async () => {
+  const next = {...LEAVE, leave_types: ['Fictional 2027 leave', 'Loss of pay'],
+    balances: {...LEAVE.balances, year: 2027}, attendance: {...LEAVE.attendance, month: '2027-01'}};
+  replies['/api/people/1/leave?year=2027&month=2027-01'] = next;
+  replies['/api/people/1/leave?year=2027'] = next;
+  replies['/api/people/leave?month=2027-01'] = {leave: []};
+  GK_SCREENS.leave.click.month({dataset:{month:'2027-01'}});
+  const january = await settle(peLeaveView);
+  GK_SCREENS.leave.click.month({dataset:{month:'2026-06'}});
+  const values = {from_date: '2027-01-04', to_date: '2027-01-05', leave_type: 'Casual', reason: 'Keep my reason'};
+  GK_SCREENS.leave.change?.leaveDate?.({form: {dataset: {gkSubmit: 'ask'}, values}});
+  const askAhead = await settle(peLeaveView);
+  console.log(JSON.stringify({january, askAhead}));
+})();
+""")
+    assert 'My leave in 2027' in got['january']
+    assert 'value="Fictional 2027 leave"' in got['january']
+    assert 'My leave in 2026' in got['askAhead']
+    assert 'value="Fictional 2027 leave"' in got['askAhead']
+    assert 'value="Keep my reason"' in got['askAhead']
+
+
+@needs_node
+def test_attendance_rejection_keeps_the_date_and_note_until_success():
+    got = run(['people.js'], SETUP + r"""
+(async () => {
+  LEAVE.fix_statuses = {present: 'Present'};
+  await settle(peLeaveView);
+  const s = GK_SCREENS.leave;
+  const form = {dataset: {id: '1', gkSubmit: 'fix'}, values: {date: '2026-06-14', status: 'present', note: 'Fictional site notes'}};
+  let failure = '';
+  try { await s.submit.fix(form); } catch (e) { failure = e.message; }
+  const afterRejection = peLeaveView();
+  replies['/api/people/attendance/fix'] = {ticket_id: 95};
+  await s.submit.fix(form);
+  const afterSuccess = await settle(peLeaveView);
+  console.log(JSON.stringify({failure, afterRejection, afterSuccess}));
+})();
+""")
+    assert got['failure']
+    assert 'value="2026-06-14"' in got['afterRejection']
+    assert 'value="Fictional site notes"' in got['afterRejection']
+    assert 'value="Fictional site notes"' not in got['afterSuccess']
