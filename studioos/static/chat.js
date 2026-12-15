@@ -940,6 +940,234 @@ async function cxStreamChat(body, controller, session) {
   throw new Error('The reply was interrupted. Try again.');
 }
 
+// ---- Chat V2 (turns that survive a dropped connection). Used only when the server says v2 is on (STUDIOOS_CHAT_V2).
+// The old /api/chat/stream path above is untouched and stays the default.
+const CX_TURN_KEY = 'studioos-chat-turn';
+const CX_TURN_POLL_MS = 1500;
+const CX_TURN_SEND_TRIES = 8;
+let cxConfigPromise = null;
+
+function cxChatV2() {
+  if (!cxConfigPromise) {
+    cxConfigPromise = api('/api/ai/config').then(c => c && c.v2 === true).catch(() => { cxConfigPromise = null; return false; });
+  }
+  return cxConfigPromise;
+}
+
+function cxNewRequestId() {
+  try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+  const part = () => Math.random().toString(36).slice(2, 10);
+  return ('r' + part() + part() + Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+}
+
+function cxTurnSave(rec) { try { sessionStorage.setItem(CX_TURN_KEY, JSON.stringify(rec)); } catch (e) {} }
+function cxTurnClear() { try { sessionStorage.removeItem(CX_TURN_KEY); } catch (e) {} }
+function cxTurnLoad() {
+  try {
+    const rec = JSON.parse(sessionStorage.getItem(CX_TURN_KEY) || 'null');
+    return rec && typeof rec.request_id === 'string' && rec.body ? rec : null;
+  } catch (e) { return null; }
+}
+
+function cxPause(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, {once: true});
+  });
+}
+
+function cxTurnStatusText(text) {
+  state.thinkingText = text;
+  const label = document.querySelector('#cxThinkingStatus .cx-thinking-label');
+  if (label) label.textContent = text;
+  const status = $('cxThinkingStatus');
+  if (status) status.setAttribute('aria-label', text);
+}
+
+// Handle one event from the server. Returns true once the turn is over.
+function cxTurnEvent(rec, ev) {
+  if (ev.seq <= rec.last_seq) return false;
+  rec.last_seq = ev.seq;
+  const p = ev.payload || {};
+  if (ev.kind === 'status') {
+    if (p.state === 'queued') cxTurnStatusText('Waiting…');
+    else if (p.state === 'running') cxTurnStatusText('Working…');
+  } else if (ev.kind === 'text_final') {
+    rec.reply = p.reply ?? '';
+  } else if (ev.kind === 'error') {
+    rec.error = String(p.message || 'This did not finish. Try again.');
+  } else if (ev.kind === 'access_changed') {
+    rec.access = String(p.message || 'Your access changed, so part of this answer is hidden.');
+  } else if (ev.kind === 'done') {
+    rec.status = p.status || 'done';
+    rec.reply_message_id = p.reply_message_id || rec.reply_message_id || null;
+    cxTurnSave(rec);
+    return true;
+  }
+  cxTurnSave(rec);
+  return false;
+}
+
+// Read one live connection. Ends when the server closes it (it does so every ~25 seconds) or the turn is over.
+async function cxTurnReadStream(rec, signal) {
+  const response = await fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
+    credentials: 'same-origin', signal, headers: {Accept: 'text/event-stream', 'Last-Event-ID': String(rec.last_seq)},
+  });
+  if (!response.ok || !(response.headers.get('content-type') || '').includes('text/event-stream') || !response.body) {
+    const error = new Error('No live connection.');
+    error.status = response.status;
+    error.noStream = true;
+    throw error;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) return false;
+      buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
+      let next;
+      while ((next = buffer.indexOf('\n\n')) >= 0) {
+        const lines = buffer.slice(0, next).split('\n').filter(l => l && !l.startsWith(':'));
+        buffer = buffer.slice(next + 2);
+        const id = lines.find(l => l.startsWith('id: '));
+        const kind = lines.find(l => l.startsWith('event: '));
+        const data = lines.filter(l => l.startsWith('data: ')).map(l => l.slice(6)).join('\n');
+        if (!id || !kind || !data) continue;
+        let payload;
+        try { payload = JSON.parse(data); } catch (e) { continue; }
+        if (cxTurnEvent(rec, {seq: Number(id.slice(4)), kind: kind.slice(7).trim(), payload})) return true;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function cxTurnReadPage(rec, signal) {
+  const page = await api(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {signal});
+  for (const ev of page.events || []) if (cxTurnEvent(rec, ev)) return true;
+  return false;
+}
+
+// Follow a turn until it is over. A dropped connection just means "try again from the last event number".
+async function cxFollowTurn(rec, controller, session) {
+  let live = typeof ReadableStream === 'function' && typeof TextDecoder === 'function';
+  while (!controller.signal.aborted && session === state.session) {
+    let over = false, pause = 0;
+    try {
+      over = live ? await cxTurnReadStream(rec, controller.signal) : await cxTurnReadPage(rec, controller.signal);
+      if (!over) pause = live ? 300 : CX_TURN_POLL_MS;
+    } catch (err) {
+      if (controller.signal.aborted) break;
+      if ([401, 403, 404].includes(err.status)) throw new Error(err.status === 404 ? 'This reply is no longer available. Ask again.' : plainRequestError(err.status, ''));
+      if (err.noStream) live = false;          // no live connection here: check every second or so instead
+      pause = CX_TURN_POLL_MS;
+    }
+    if (over) return;
+    await cxPause(pause, controller.signal);
+  }
+  throw new DOMException('', 'AbortError');
+}
+
+// The result in the same shape the old path gives, or an error in plain words.
+function cxTurnResult(rec) {
+  if (rec.status === 'interrupted') throw new Error('This was interrupted. Nothing was saved. Ask again.');
+  if (rec.status === 'cancelled') throw new DOMException('', 'AbortError');
+  if (rec.reply === undefined || rec.status === 'failed') throw new Error(rec.access || rec.error || 'This did not finish. Try again.');
+  // the worker stores the same result object the old path returns (reply, card, blocks...); a plain string is also accepted
+  const result = rec.reply && typeof rec.reply === 'object' ? {...rec.reply} : {reply: rec.reply};
+  return {...result, message_id: result.message_id || rec.reply_message_id, session_id: result.session_id || rec.session_id};
+}
+
+async function cxTurnChat(body, controller, session) {
+  const sid = body.session_id;
+  const rec = {request_id: cxNewRequestId(), turn_id: '', last_seq: 0, session_id: sid || '', body: {...body, ...(sid ? {} : {session_id: undefined})}};
+  cxTurnSave(rec);                 // saved before sending, so a reload can pick the turn up again
+  state.chatTurn = rec;
+  try {
+    await cxTurnStart(rec, controller);
+    await cxFollowTurn(rec, controller, session);
+    const result = cxTurnResult(rec);
+    cxTurnClear();
+    return result;
+  } catch (err) {
+    cxTurnClear();
+    if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
+    throw err;
+  } finally {
+    state.chatTurn = null;
+  }
+}
+
+// Send the message. If the connection drops, send the very same request again: the server returns the same turn.
+async function cxTurnStart(rec, controller) {
+  cxTurnStatusText('Waiting…');
+  for (let attempt = 1; !rec.turn_id; attempt++) {
+    try {
+      const turn = await api('/api/ai/turns', {method: 'POST', signal: controller.signal, body: JSON.stringify({...rec.body, client_request_id: rec.request_id})});
+      rec.turn_id = turn.turn_id;
+      rec.session_id = turn.session_id || rec.session_id;
+      rec.last_seq = Math.min(rec.last_seq, 0);
+      cxTurnSave(rec);
+    } catch (err) {
+      if (controller.signal.aborted) throw new DOMException('', 'AbortError');
+      if (!(err instanceof TypeError) || attempt >= CX_TURN_SEND_TRIES) throw err;
+      await cxPause(CX_TURN_POLL_MS, controller.signal);
+    }
+  }
+}
+
+async function cxTurnCancel() {
+  const rec = state.chatTurn;
+  if (!rec) return;
+  cxTurnClear();
+  if (!rec.turn_id) return;
+  try { await api(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/cancel`, {method: 'POST', body: '{}'}); } catch (e) { /* the turn then ends by itself */ }
+}
+
+// Page load: a turn that was still going when the page closed is followed again; a finished one shows its reply once.
+async function cxResumeTurn() {
+  const rec = cxTurnLoad();
+  if (!rec || state.thinking || !state.user) return;
+  const session = state.session;
+  const controller = new AbortController();
+  if (rec.session_id && !state.sessionId) {
+    state.sessionId = rec.session_id;
+    try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
+  }
+  const text = String(rec.body.message || '');
+  const outgoing = state.messages.filter(m => m.role === 'user').at(-1)?.reply === text ? null : {role: 'user', reply: text, createdAt: new Date().toISOString()};
+  if (outgoing) state.messages.push(outgoing);
+  state.thinking = true;
+  state.chatController = controller;
+  state.chatTurn = rec;
+  state.thinkingText = 'Working…';
+  render();
+  try {
+    if (!rec.turn_id) await cxTurnStart(rec, controller);
+    if (rec.status === undefined) await cxFollowTurn(rec, controller, session);
+    const r = cxTurnResult(rec);
+    cxTurnClear();
+    if (session !== state.session) return;
+    if (r.session_id) state.sessionId = r.session_id;
+    if (!(r.message_id && state.messages.some(m => m.id === r.message_id))) pushReply(r);
+  } catch (err) {
+    cxTurnClear();
+    if (session === state.session && !controller.signal.aborted) {
+      const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
+      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = {text, files: [], revision: null}; }
+      notify(err.message, true);
+    } else if (outgoing) outgoing.stopped = true;
+  } finally {
+    if (session === state.session) {
+      state.chatController = null; state.chatTurn = null; state.thinking = false; state.thinkingText = '';
+      render();
+    }
+  }
+}
+
 async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null) {
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
@@ -992,12 +1220,13 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       r = {...r, reply: `I've kept ${files.length === 1 ? 'that file' : 'those files'} unchanged for review. To draft an expense from a receipt photo right away, include a short note (for example, "Paid ₹1,200 to Ravi").`};
     } else {
       const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
-      r = await cxStreamChat({
+      const chatBody = {
         message: v, session_id: state.sessionId,
         ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
         ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
-      }, controller, session);
+      };
+      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session) : await cxStreamChat(chatBody, controller, session);
     }
     if (session !== state.session) return;
     state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
@@ -1219,7 +1448,7 @@ document.addEventListener('click', async e => {
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
-    if (a === 'cx-stop') { state.chatController?.abort(); return; }
+    if (a === 'cx-stop') { cxTurnCancel(); state.chatController?.abort(); return; }
     if (a === 'cx-alerts') {
       state.alertsOpen = !state.alertsOpen;
       state.keepScroll = true;
@@ -1573,6 +1802,7 @@ refresh = async function () {
     if (state.view !== 'assistant' || !state.messages.length) render();
   }
   await restoreConversation();
+  cxResumeTurn();
 };
 
 document.addEventListener('click', e => {
