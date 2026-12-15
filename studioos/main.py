@@ -4488,6 +4488,8 @@ from .mcp_routes import router as mcp_router
 app.include_router(mcp_router)
 from .ai_turn_routes import router as ai_turn_router
 app.include_router(ai_turn_router)
+from .ai_draft_routes import router as ai_draft_router
+app.include_router(ai_draft_router)
 
 # Client portal routers go last so the registration order of every existing route stays as reviewed.
 from .client_portal_routes import router as client_portal_router
