@@ -229,9 +229,14 @@ def chat_alerts(user: User = Depends(current_user), db=Depends(get_db)):
     today = local_today()
     keys = LABEL if user.role in FINANCE_READ else {key: LABEL[key] for key in ('morning', 'overdue', 'whatsapp')}
     alerts = cards_for(db, user, today, rows)
-    for preview in (_approved_leave_conflicts, _site_blocker_preview):
+    from .chat_briefing import card as scheduled_brief
+    for preview in (_approved_leave_conflicts, _site_blocker_preview, scheduled_brief):
         card = preview(db, user, today)
         if card:
+            if preview is scheduled_brief:
+                if not active(rows, 'morning', moment):
+                    continue
+                alerts = [row for row in alerts if row['key'] != 'morning']
             alerts.append(card)
     return {'date': today.isoformat(), 'alerts': alerts,
             'preferences': [{'key': key, 'label': label,

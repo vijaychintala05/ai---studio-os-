@@ -108,7 +108,11 @@ def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
             .limit(20)
         )
     ]
-    return {'provider': provider, 'models': available_models(provider), 'routing': configured_routing(db, provider),
+    from .chat_briefing import admin_status
+    from .improve_wiring import _studio_local
+    from .db import now
+    briefing = admin_status(db, _user, _studio_local(now()).date())
+    return {'provider': provider, 'models': available_models(provider), 'briefing': briefing, 'routing': configured_routing(db, provider),
             'days': 7, 'usage': ai_usage.usage_report(start.isoformat()), 'operations': _operation_summary(db, start.isoformat()),
             'feedback': counts, 'reasons': reasons}
 

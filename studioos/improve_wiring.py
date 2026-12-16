@@ -246,9 +246,11 @@ def _contacts(db: Session) -> dict:
 
 
 def my_summaries(db: Session, user, limit: int = 20) -> list[dict]:
+    from .chat_briefing import DELIVERY_KEY
     return [{'id': s.id, 'summary': s.summary_key, 'period': s.period, 'text': s.text, 'channels': s.channels,
              'at': s.created_at.isoformat() if s.created_at else None}
-            for s in db.scalars(select(SummaryDelivery).where(SummaryDelivery.user_id == user.id)
+            for s in db.scalars(select(SummaryDelivery).where(SummaryDelivery.user_id == user.id,
+                                                              SummaryDelivery.summary_key != DELIVERY_KEY)
                                 .order_by(SummaryDelivery.id.desc()).limit(limit))]
 
 
@@ -411,6 +413,15 @@ def tick(holder: str, local_now: dt.datetime | None = None) -> list[dict]:
         with SessionLocal() as db:
             _take_lock(db, holder)
         done.append(rhythm.run_job(job, local_now.date()))
+    try:   # read-only Ask Studio briefing marker, independently gated
+        from . import chat_briefing
+        with SessionLocal() as db:
+            brief_due = chat_briefing.schedule_due(db, local_now)
+        if brief_due:
+            done.append(chat_briefing.run(local_now.date()))
+    except Exception:
+        import logging
+        logging.getLogger('studioos.scheduler').warning('Ask Studio briefing could not be prepared.')
     try:   # task due-date notices (one per person per day), then phone alerts
         from . import task_notices
         with SessionLocal() as db:

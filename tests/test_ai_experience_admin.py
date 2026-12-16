@@ -149,3 +149,87 @@ def test_guidance_restore_appends_a_revision_and_cannot_cross_scopes(admin):
     ]
     assert revisions[0]['id'] != before['id'] and revisions[2] == before
     assert revisions[0]['guidance_revision']['reason'] == 'Restore test'
+
+
+def test_owner_brief_is_gated_current_at_read_and_prepared_once(admin, monkeypatch):
+    from datetime import datetime
+    from sqlalchemy import select
+    from studioos import chat_alerts, chat_briefing, improve_wiring, mywork_routes
+    from studioos.db import JobRun, SessionLocal, SummaryDelivery
+
+    time = datetime(2027, 1, 14, 9)
+    today = time.date()
+    monkeypatch.setattr(improve_wiring, '_studio_local', lambda now: time)
+    monkeypatch.setattr(chat_alerts, 'local_today', lambda: today)
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.delenv('STUDIOOS_CHAT_SCHEDULED_BRIEF', raising=False)
+    output = {'text': 'Fictional first brief'}
+    def safe_brief(db, user, **kwargs):
+        assert kwargs['allow_ai'] is False
+        return {'text': output['text']}
+    monkeypatch.setattr(mywork_routes, 'build_brief_for_user', safe_brief)
+    reviewer = add_user(admin, 'fictional.brief.reviewer', 'admin')
+    retry_url = '/api/rhythm/run/' + chat_briefing.JOB
+    alerts_url = '/api/chat/alerts'
+    key = 'scheduled_owner_brief'
+    def configure(name, value):
+        result = write(admin, 'put', '/api/settings/all/' + name, {'value': value})
+        assert result.status_code == 200, result.text
+    def alerts(client):
+        return {card['key']: card for card in client.get(alerts_url).json()['alerts']}
+
+    configure('chat_brief_owner_id', reviewer)
+    configure('chat_brief_hour', 9)
+    with client_for('fictional.brief.reviewer') as client:
+        configure('chat_brief_paused', False)
+        assert write(client, 'post', retry_url).json()['outcome'] == 'paused'
+        assert key not in alerts(client)
+        monkeypatch.setenv('STUDIOOS_CHAT_SCHEDULED_BRIEF', 'true')
+        with SessionLocal() as db:
+            assert not chat_briefing.schedule_due(db, time.replace(hour=8))
+            assert chat_briefing.schedule_due(db, time)
+        assert client.get(URL).json()['briefing']['can_retry']
+        assert write(admin, 'post', retry_url).json()['outcome'] == 'reviewer_unavailable'
+        assert write(client, 'post', retry_url).json()['outcome'] == 'ok'
+        assert write(client, 'post', retry_url).json()['outcome'] == 'already_prepared'
+        with SessionLocal() as db:
+            assert not chat_briefing.schedule_due(db, time)
+            rows = db.scalars(select(SummaryDelivery).where(SummaryDelivery.summary_key == chat_briefing.DELIVERY_KEY)).all()
+            assert len(rows) == 1 and rows[0].channels == {'in_app': 'kept'}
+            assert 'Fictional first brief' not in rows[0].text
+            assert len(db.scalars(select(JobRun).where(JobRun.job == chat_briefing.JOB)).all()) == 1
+        assert alerts(client)[key]['text'] == output['text']
+        assert key not in alerts(admin)
+        assert not any(item['summary'] == chat_briefing.DELIVERY_KEY
+                       for item in client.get('/api/improve/summaries/mine').json()['summaries'])
+        output['text'] = 'Fictional revised brief'
+        assert alerts(client)[key]['text'] == output['text']
+        assert client.get(URL).json()['briefing']['runs'] == [{'on': today.isoformat(), 'outcome': 'ok'}]
+        configure('chat_brief_paused', True)
+        assert key not in alerts(client)
+        configure('chat_brief_paused', False)
+        monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
+        assert key not in alerts(client)
+        assert write(client, 'post', retry_url).json()['outcome'] == 'paused'
+
+
+def test_revoked_reviewer_cannot_retry_or_open_prepared_brief(admin, monkeypatch):
+    from datetime import date
+    from studioos import chat_briefing
+    from studioos.db import SessionLocal, User
+
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.setenv('STUDIOOS_CHAT_SCHEDULED_BRIEF', 'true')
+    today = date(2027, 1, 14)
+    owner_id = add_user(admin, 'fictional.former.brief.reviewer', 'admin')
+    for key, value in (('chat_brief_owner_id', owner_id), ('chat_brief_paused', False)):
+        response = write(admin, 'put', '/api/settings/all/' + key, {'value': value})
+        assert response.status_code == 200, response.text
+    assert chat_briefing.run(today, requested_by=owner_id)['outcome'] == 'ok'
+    with SessionLocal() as db:
+        db.get(User, owner_id).active = False
+        db.commit()
+    assert chat_briefing.run(today, requested_by=owner_id)['outcome'] == 'reviewer_unavailable'
+    with SessionLocal() as db:
+        owner = db.get(User, owner_id)
+        assert chat_briefing.card(db, owner, today) is None

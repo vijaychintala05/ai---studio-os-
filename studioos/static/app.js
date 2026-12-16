@@ -185,10 +185,18 @@ function aiExperiencePanel(){
     <p>${Number(op.done)} completed · ${Number(op.failed)} failed · ${Number(op.cancelled)} cancelled · ${Number(op.interrupted)} interrupted · ${Number(op.running)+Number(op.queued)} pending · ${Number(op.unavailable)} without a recorded outcome</p>
     <p>${usd(operations.charged_micro)} reported · ${usd(operations.reserved_micro)} reserved · ${Number(operations.blocked)} blocked calls · ${Number(operations.unresolved)} calls awaiting billing resolution</p>
     <p>Reported spend per completed operation: ${operations.reported_micro_per_completed==null?'Unavailable':usd(operations.reported_micro_per_completed)}. Includes reported spend on failed attempts in this period.</p>`:'';
+  const brief=data.briefing;
+  const briefOutcome={ok:'Prepared',failed:'Failed',paused:'Paused',already_prepared:'Already prepared',reviewer_unavailable:'Reviewer unavailable'};
+  const briefing=brief?`<h3>Scheduled Ask Studio briefing</h3>
+    <p>${!brief.server_enabled?'Disabled on the server':brief.paused?'Paused':'Scheduled'} · ${String(Number(brief.hour)).padStart(2,'0')}:00 studio time · ${esc(brief.reviewer||'No active reviewer')}</p>
+    <p>In-app only. Change the reviewer, time or pause in All settings under Chat.</p>
+    ${brief.can_retry?'<button type="button" class="btn btn-secondary btn-sm" data-action="retry-ask-studio-brief">Prepare today’s briefing</button>':''}
+    ${brief.runs.length?`<ul>${brief.runs.map(run=>`<li>${esc(run.on)} · ${esc(briefOutcome[run.outcome]||run.outcome)}</li>`).join('')}</ul>`:'<p>No runs recorded.</p>'}`:'';
   const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(row.date)}</span></li>`).join('');
   content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
    ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
    ${operationSummary}
+   ${briefing}
    ${reasons?`<h3>Recent feedback reasons</h3><ul>${reasons}</ul>`:''}
    <form id="aiRoutingForm" class="g-form mt-12">
    <label class="g-field"><span>Model for simple messages</span><select name="fast_model" class="form-input">${options('fast_model')}</select></label>
@@ -1303,6 +1311,12 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  }
  if(a==='complete'){await withBusyButton(b,'Submitting…',async()=>{try{const draft=await api('/api/tasks/'+b.dataset.id+'/complete',{method:'PATCH'});await refresh();notify('Task completion request #'+draft.ticket_id+' opened. Review it in Change requests to save the change.');}catch(err){notify(err.message,true);}});return;}
  if(a==='switch-provider'){await withBusyButton(b,'Switching…',async()=>{try{await api('/api/settings/provider',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});notify('AI provider changed; project data is untouched.');await refresh();}catch(err){notify(err.message,true);}});return;}
+ if(a==='retry-ask-studio-brief'){await withBusyButton(b,'Preparing…',async()=>{try{
+  const res=await api('/api/rhythm/run/ask_studio_brief',{method:'POST'});
+  const messages={ok:'The briefing is ready in Ask Studio.',already_prepared:'Today’s briefing is already available.',paused:'The briefing is paused.',reviewer_unavailable:'Only the active reviewer can prepare this briefing.',failed:'The briefing could not be prepared. Try again.'};
+  state.aiExperience=await api('/api/settings/ai-experience');render();
+  notify(messages[res.outcome]||'Briefing status unavailable.',!['ok','already_prepared'].includes(res.outcome));
+ }catch(err){notify(err.message,true);}});return;}
  if(a==='load-ai-experience'){await withBusyButton(b,'Loading…',async()=>{try{
   state.aiExperience=await api('/api/settings/ai-experience');render();
  }catch(err){notify(err.message,true);}});return;}

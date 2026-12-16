@@ -47,6 +47,14 @@ task prevents the entire draft. No task or collaborator changes before approval,
 by the existing ticket conflict check. Capacity-based recommendations and larger/dependent workflows
 are separate coverage items, not counted as complete here.
 
+### Scheduled owner briefing
+
+The existing scheduler can prepare one in-app marker per day for a configured active Admin reviewer. It is
+off at the server and paused in Settings by default, and also requires interactive V2. Retry can only prepare
+the same daily marker, with no provider, messages, or business writes. The owner’s current My Work brief is
+built on read, so no protected record text is persisted in the marker. The normal Today/My Work and Daily
+Rhythm features stay unchanged.
+
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the
 answer depends on them, and prepares changes for review in the same conversation. It survives a dropped phone connection, keeps
