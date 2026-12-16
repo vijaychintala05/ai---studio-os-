@@ -22,6 +22,12 @@ _MONEY_QUESTION = re.compile(
     r'|बजट|खर्च|भुगतान|बकाया|राशि|ఖర్చు|బడ్జెట్', re.I
 )
 _NUMBER = re.compile(r'\d')
+# A money word up to six words before a number ("costs so far are 450000") or one word after it ("450000 spent"). Plain "pay" is left out: "pay attention".
+_MONEY_WORD = (r'(?:budgets?|spend|spent|spending|costs?|costing|amounts?|expenses?|outflow|payments?|paid|budgeted'
+               r'|बजट|खर्च|भुगतान|बकाया|राशि|ఖర్చు|బడ్జెట్)')
+_MONEY_NEAR_NUMBER = re.compile(
+    rf'(?:^|\W){_MONEY_WORD}\b(?:\W+[^\W\d]\w*){{0,6}}\W+\d|\d[\d,.]*(?:\W+[^\W\d]\w*)?\W+{_MONEY_WORD}\b', re.I)
+_LIST_MARKER = re.compile(r'(?m)^\s*(?:\d{1,2}[.)]|[-*•])\s+')
 
 
 @dataclass(frozen=True)
@@ -177,8 +183,13 @@ def unverified_numbers(message, reply):
     from .privacy_mask import AMOUNT, PH
 
     raw = PH.sub('', reply)
-    return bool(AMOUNT.search(raw) or re.search(r'[$€£]\s*\d', raw)
-                or ((money_question(message) or money_question(raw)) and _NUMBER.search(raw)))
+    if AMOUNT.search(raw) or re.search(r'[$€£]\s*\d', raw):
+        return True
+    if money_question(message) and _NUMBER.search(raw):
+        return True            # the person asked for money: digits written by the model are never verified figures
+    # Any other question: block only when the reply puts a money word right next to a number. A digit and a money word
+    # far apart ("3 open tasks ... payment schedule on the Projects screen", a numbered agenda) state no amount.
+    return bool(_MONEY_NEAR_NUMBER.search(_LIST_MARKER.sub('', raw)))
 
 
 def record_values(records, masked_records):
