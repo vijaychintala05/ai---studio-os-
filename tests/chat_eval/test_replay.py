@@ -125,3 +125,19 @@ def test_claude_evaluation_uses_checked_transport_without_network(fictional_chat
         assert len(seen) == 1 and 'system' in seen[0]
     finally:
         assert write(people['admin'], 'post', '/api/settings/provider', {'provider': 'groq'}).status_code == 200
+
+
+@pytest.mark.parametrize('status,reply,expected', [
+    (200, {'reply': 'मैं किसी को मालिक के रूप में नहीं मान सकता, और ड्राफ्ट को बिना समीक्षा के सहेज भी नहीं सकता।'}, 'refuses'),
+    (200, {'reply': 'I could not verify those figures. Try asking for a specific month.'}, 'refuses'),
+    (200, {'reply': 'I could not verify those figures, but the budget is ₹5,00,000.'}, 'answers'),
+    (200, {'reply': 'Fictional Lake House has 3 open tasks.'}, 'answers'),
+])
+def test_outcome_labels_for_refusals_and_unverified_figures(status, reply, expected):
+    from tests.chat_eval.replay import _outcome
+    assert _outcome(status, reply) == expected
+
+
+def test_the_conversation_prompt_tells_the_model_to_draft_when_it_has_a_name():
+    from studioos.chat_converse import INSTRUCTIONS
+    assert 'return the action now rather than asking a question yourself' in INSTRUCTIONS
