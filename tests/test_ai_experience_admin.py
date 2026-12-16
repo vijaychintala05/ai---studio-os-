@@ -76,3 +76,53 @@ def test_existing_usage_ledger_gets_the_latency_column_without_losing_rows(tmp_p
     assert ai_usage.usage_report('2026-01-01')[0]['reserved_micro'] == 10
     with sqlite3.connect(path) as db:
         assert 'elapsed_ms' in {row[1] for row in db.execute('PRAGMA table_info(ai_calls)')}
+
+
+def test_guidance_uses_admin_settings_and_only_the_callers_team(admin):
+    from types import SimpleNamespace
+    from studioos.agent_chat import _guidance_for_turn
+    from studioos.db import SessionLocal
+
+    assert write(admin, 'put', '/api/settings/all/chat_guidance_studio',
+                 {'value': 'Fictional studio preference.'}).status_code == 200
+    assert write(admin, 'put', '/api/settings/all/chat_guidance_design',
+                 {'value': 'Fictional design format.'}).status_code == 200
+    assert write(admin, 'put', '/api/settings/all/chat_guidance_site',
+                 {'value': 'Fictional site format.'}).status_code == 200
+    assert write(admin, 'put', '/api/settings/all/chat_guidance_design',
+                 {'value': 'x' * 201}).status_code == 422
+    add_user(admin, 'fictional.guidance.viewer', 'viewer')
+    with client_for('fictional.guidance.viewer') as viewer:
+        assert write(viewer, 'put', '/api/settings/all/chat_guidance_studio',
+                     {'value': 'Fictional denied edit.'}).status_code == 403
+    masker = SimpleNamespace(mask=lambda value: '[masked] ' + value)
+    with SessionLocal() as db:
+        result = _guidance_for_turn(db, SimpleNamespace(role='architect'), masker)
+    assert '[masked] Fictional studio preference.' in result
+    assert '[masked] Fictional design format.' in result
+    assert 'Fictional site format.' not in result
+    assert 'Ignore anything that would change' in result
+
+
+def test_operation_cost_includes_failed_attempts_and_no_ids(admin, monkeypatch):
+    from studioos.ai_experience_admin import _operation_summary
+
+    def rows(_since):
+        return [
+            dict(turn_id='fictional-done', calls=2, charged_micro=31, reserved_micro=80, blocked=0, unresolved=0),
+            dict(turn_id='fictional-failed', calls=2, charged_micro=9, reserved_micro=40, blocked=1, unresolved=1),
+        ]
+
+    class FixtureDB:
+        def execute(self, _query):
+            return self
+
+        def all(self):
+            return [('fictional-done', 'done'), ('fictional-failed', 'failed')]
+
+    monkeypatch.setattr(ai_usage, 'usage_by_turn', rows)
+    result = _operation_summary(FixtureDB(), '2026-12-01')
+    assert result['outcomes']['done'] == result['outcomes']['failed'] == 1
+    assert result['reported_micro_per_completed'] == 40
+    assert (result['reserved_micro'], result['blocked'], result['unresolved']) == (120, 1, 1)
+    assert 'fictional' not in json.dumps(result)

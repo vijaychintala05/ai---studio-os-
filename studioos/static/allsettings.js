@@ -31,6 +31,9 @@ function asTyped(setting, raw) {
 
 function asInput(s) {
   const name = 'value';
+  if (s.kind === 'guidance') {
+    return `<textarea class="form-input" name="${name}" aria-label="${esc(s.label)}" maxlength="200" rows="3">${esc(s.value || '')}</textarea>`;
+  }
   if (s.kind === 'bool') {
     return `<select class="form-input" name="${name}" aria-label="${esc(s.label)}">${gkOptions([['true', 'On'], ['false', 'Off']], String(Boolean(s.value)))}</select>`;
   }

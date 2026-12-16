@@ -29,9 +29,9 @@ PR B starts from `6f0e58405a3575563df143f689043b4542c1887f`. Use the shared acce
 | Area | Reuse on main | Remaining scope |
 |---|---|---|
 | Workflows | Existing task, project, People, finance, SOP and review tools | Verify screen parity by role, then fill measured gaps and test dependent work. Recheck #369 for overlap before touching leave or provider handling. |
-| Knowledge | Approved SOP lookup, revision checks and attachment intake | Approved SOP search now ranks exact codes and searches approved responsibility and other text fields. Next measure retrieval and extend citations and team guidance. |
+| Knowledge | Approved SOP lookup, revision checks and attachment intake | Approved SOP search now ranks exact codes and searches approved responsibility and other text fields. Scoped studio, Design, Site and Accounts preferences use the existing audited admin settings. Retrieval measurement, extended citations and revision restoration remain open. |
 | Voice and multilingual | Existing transcription endpoint, language selector and browser dictation | Server recording now supports cancellation and a separate editable preview. Verify phone microphones, browser dictation and mixed-language understanding in acceptance. |
-| Owner controls and proactive work | Usage ledger, turn worker, scheduled rhythm and chat alerts | The owner-only approved-leave deadline preview is read-only and off by default. It does not participate in external alert delivery. Remaining triggers, deduplication, run visibility and controls are open. |
+| Owner controls and proactive work | Usage ledger, turn worker, scheduled rhythm and chat alerts | The owner-only approved-leave deadline preview is read-only and off by default. It does not participate in external alert delivery. The owner usage panel now reports metered turn outcomes and reported spend per completed turn. Remaining triggers, deduplication, and automation run controls are open. |
 | Release | Existing V2 gates and ticket approvals | Combined acceptance, rollback drill and a separate release decision. |
 
 ## 1. Goal

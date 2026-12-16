@@ -179,9 +179,16 @@ function aiExperiencePanel(){
   const options=key=>'<option value="">Use the active model</option>'+data.models.map(model=>
    `<option value="${esc(model)}" ${data.routing[key]===model?'selected':''}>${esc(model)}</option>`).join('');
   const rows=data.usage.map(row=>`<tr><td>${esc(row.provider)} · ${esc(row.model)}</td><td>${Number(row.calls)}</td><td>${usd(row.charged_micro)}</td><td>${usd(row.reserved_micro)}</td><td>${Number(row.slow)}</td><td>${Number(row.needs_review)}</td></tr>`).join('');
+  const operations=data.operations;
+  const op=operations?.outcomes;
+  const operationSummary=op?`<h3>Metered chat operations</h3>
+    <p>${Number(op.done)} completed · ${Number(op.failed)} failed · ${Number(op.cancelled)} cancelled · ${Number(op.interrupted)} interrupted · ${Number(op.running)+Number(op.queued)} pending · ${Number(op.unavailable)} without a recorded outcome</p>
+    <p>${usd(operations.charged_micro)} reported · ${usd(operations.reserved_micro)} reserved · ${Number(operations.blocked)} blocked calls · ${Number(operations.unresolved)} calls awaiting billing resolution</p>
+    <p>Reported spend per completed operation: ${operations.reported_micro_per_completed==null?'Unavailable':usd(operations.reported_micro_per_completed)}. Includes reported spend on failed attempts in this period.</p>`:'';
   const reasons=data.reasons.map(row=>`<li>${esc(row.reason)} <span class="muted">· ${esc(row.date)}</span></li>`).join('');
   content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
    ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
+   ${operationSummary}
    ${reasons?`<h3>Recent feedback reasons</h3><ul>${reasons}</ul>`:''}
    <form id="aiRoutingForm" class="g-form mt-12">
    <label class="g-field"><span>Model for simple messages</span><select name="fast_model" class="form-input">${options('fast_model')}</select></label>

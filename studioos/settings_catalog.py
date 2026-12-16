@@ -73,6 +73,14 @@ def _s(*args, **kw) -> Setting:
     return Setting(*args, **kw)
 
 
+CHAT_GUIDANCE = (
+    ('chat_guidance_studio', 'Studio guidance'),
+    ('chat_guidance_design', 'Design guidance'),
+    ('chat_guidance_site', 'Site guidance'),
+    ('chat_guidance_accounts', 'Accounts guidance'),
+)
+
+
 SETTINGS: tuple[Setting, ...] = (
     # ---- AI and spending
     _s('ai_provider', 'ai', 'Which AI answers, and its keys', 'Connect an AI, paste its key and test it.', edit=SCREEN, view='settings'),
@@ -103,6 +111,11 @@ SETTINGS: tuple[Setting, ...] = (
        env='STUDIOOS_OUTPUT_USD_PER_1M', default=''),
 
     # ---- Chat
+    *(_s(key, 'chat', label,
+         'Optional wording and format preferences for Ask Studio. Do not include private information.',
+         kind='guidance', edit=PANEL, default='',
+         note='Studio preferences apply first. Your team preferences take priority on wording and format.')
+      for key, label in CHAT_GUIDANCE),
     _s('chat_agent', 'chat', 'Agent chat', 'The chat works as an agent: it looks things up and drafts changes for you to '
        'approve.', kind='bool', edit=PANEL, env='STUDIOOS_AGENT_CHAT', default=False,
        note='Needs "Agent drafts" and "Cards in chat" on too.'),
@@ -247,6 +260,8 @@ BY_KEY = {s.key: s for s in SETTINGS}
 
 def parse(spec: Setting, raw) -> object:
     """A typed value from text (the server file or the settings table), or raise ValueError with plain words."""
+    if spec.kind == 'guidance' and not isinstance(raw, str):
+        raise ValueError(f'{spec.label} must be text.')
     text = str(raw).strip()
     if spec.kind == 'bool':
         low = text.casefold()
