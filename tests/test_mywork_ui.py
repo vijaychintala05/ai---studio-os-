@@ -22,6 +22,7 @@ let render = () => {};
 const document = {addEventListener: () => {}};
 const localStorage = {getItem: () => '', setItem: () => {}};
 let api = async () => ({});
+let SENSE_DRAWER, openSenseDrawer, closeSenseDrawer, notify;
 """
 
 TASK = {'id': 'task:7', 'title': 'Draw the stair detail', 'work_type': 'task', 'status': 'open', 'priority': 'medium',
@@ -109,3 +110,66 @@ def test_a_slow_older_reply_does_not_replace_a_newer_one():
         return [state.mywork.data.section, state.mywork.loading];
     """)
     assert got == ['newer', False]
+
+def test_first_failure_does_not_claim_there_is_no_work():
+    html = run_node("""
+        api = async () => { throw new Error('Server is busy'); };
+        await mwLoad();
+        return myworkView();
+    """)
+    assert 'Try again' in html and 'Server is busy' in html
+    assert 'Nothing due today' not in html and 'Needs attention' not in html
+
+
+def test_failed_project_switch_does_not_offer_actions_from_the_previous_project():
+    html = run_node(f"""
+        api = async () => ({{date: '2026-12-07', items: [{json.dumps(TASK)}],
+            projects: [{{id: 3, name: 'Fictional Villa'}}, {{id: 4, name: 'Fictional Studio'}}]}});
+        state.mywork.projectId = '3';
+        await mwLoad();
+        state.mywork.projectId = '4';
+        api = async () => {{ throw new Error('Server is busy'); }};
+        await mwLoad();
+        return myworkView();
+    """)
+    assert 'Try again' in html and 'value="4" selected' in html
+    assert 'Draw the stair detail' not in html and 'data-mw-timer' not in html
+
+
+@pytest.mark.parametrize("completion", ["dismissed_success", "dismissed_error", "newer_detail"])
+def test_work_detail_does_not_take_over_after_dismissal_or_another_selection(completion):
+    result = run_node(f"""
+        const drawer = {{open: false, kind: null, generation: 0}};
+        SENSE_DRAWER = drawer;
+        let title = '';
+        const notices = [];
+        openSenseDrawer = (label, sub, body, foot, kind) => {{
+            drawer.generation += 1;
+            drawer.open = true;
+            drawer.kind = kind;
+            title = label;
+        }};
+        closeSenseDrawer = () => {{ drawer.open = false; drawer.kind = null; }};
+        notify = text => notices.push(text);
+        const waiting = [];
+        api = () => new Promise((resolve, reject) => waiting.push({{resolve, reject}}));
+        const before = mwOpenDetail('task:7');
+        closeSenseDrawer();
+        if ({json.dumps(completion)} === 'newer_detail') {{
+            const next = mwOpenDetail('task:8');
+            waiting[1].resolve({{item: {{title: 'Fictional kitchen detail'}}}});
+            await next;
+        }}
+        if ({json.dumps(completion)} === 'dismissed_error') {{
+            waiting[0].reject(new Error('Fictional connection error'));
+        }} else {{
+            waiting[0].resolve({{item: {{title: 'Fictional stair detail'}}}});
+        }}
+        await before;
+        return {{open: drawer.open, title, notices}};
+    """)
+    if completion == "newer_detail":
+        assert result["open"] and result["title"] == "Fictional kitchen detail"
+    else:
+        assert not result["open"]
+    assert result["notices"] == []

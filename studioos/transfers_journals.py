@@ -78,6 +78,16 @@ def submitter(db: Session, item):
 
 def display_values(db: Session, data: dict) -> dict:
     out = {}
+    # Reversal drafts carry only the original record ID and the reason. Keep the
+    # ID visible even without a reference so identical reasons are distinguishable.
+    for field, model, label in (
+        ('manual_journal_id', FinanceManualJournal, 'Journal'),
+        ('transfer_id', FinanceTransfer, 'Transfer'),
+    ):
+        ident = data.get(field)
+        row = db.get(model, ident) if type(ident) is int else None
+        if row is not None:
+            out[field] = f'{label} #{row.id}' + (f' · {row.reference}' if row.reference else '')
     for field, model in (('entity_id', AccountingEntity), ('from_account_id', GLAccount), ('to_account_id', GLAccount)):
         ident = data.get(field)
         row = db.get(model, ident) if type(ident) is int else None

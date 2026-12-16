@@ -199,8 +199,24 @@ def test_done_items_say_when_they_were_finished():
 
 
 def test_a_first_load_that_fails_does_not_claim_an_older_list_is_shown():
-    assert 'everLoaded: false' in MW and 'mw.everLoaded = true;' in MW
-    assert "'Could not load your work, so nothing is shown yet.'" in MW
+    if not NODE:
+        pytest.skip('node is not installed')
+    from tests.test_mywork_ui import run_node
+
+    got = run_node("""
+        api = async () => { throw new Error('Fictional outage'); };
+        await mwLoad();
+        const firstFailure = myworkView();
+        api = async () => ({items: [], counts: {}, needs_attention: []});
+        await mwLoad();
+        api = async () => { throw new Error('Fictional outage'); };
+        await mwLoad();
+        return {firstFailure, refreshFailure: myworkView()};
+    """)
+    assert 'Could not load your work.' in got['firstFailure']
+    assert 'data-mw="refresh"' in got['firstFailure']
+    assert 'Showing the last list that loaded.' not in got['firstFailure']
+    assert 'Showing the last list that loaded.' in got['refreshFailure']
 
 
 def test_recent_activity_says_when_and_the_status_filter_covers_every_state():

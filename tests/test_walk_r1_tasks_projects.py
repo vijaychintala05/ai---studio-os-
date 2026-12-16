@@ -367,3 +367,58 @@ console.log(JSON.stringify({html, payload: ppBuildProjectPayload()}));
 """))
     assert 'id="f-society_name"' in out['html']
     assert out['payload']['custom'] == {'society_name': 'Fictional Grove'}
+
+
+@needs_node
+def test_task_done_filter_does_not_include_cancelled_or_closed_work():
+    got = _node(_task_harness('site_engineer', TASK_FIELDS, """
+const tasks = [{id: 1, status: 'done'}, {id: 2, status: 'cancelled'}, {id: 3, status: 'closed'}, {id: 4, status: 'open'}];
+const ids = status => tpApplyInlineFilters(tasks, {status}, 'project').map(t => t.id);
+console.log(JSON.stringify({done: ids('done'), cancelled: ids('cancelled'), closed: ids('closed')}));
+"""))
+    assert got == {'done': [1], 'cancelled': [2], 'closed': [3]}
+
+
+@needs_node
+def test_legacy_urgent_tasks_appear_under_critical_and_sort_equally():
+    got = _node(_task_harness('site_engineer', TASK_FIELDS, """
+const tasks = [
+  {id: 1, status: 'open', priority: 'High'},
+  {id: 2, status: 'open', priority: 'Urgent'},
+  {id: 3, status: 'open', priority: 'Critical'},
+];
+const filter = tpApplyInlineFilters(tasks, {priority: 'Critical'}, 'project').map(t => t.id);
+const sort = tpApplyInlineFilters(tasks, {sort: 'priority'}, 'project').map(t => t.id);
+console.log(JSON.stringify({filter, sort}));
+"""))
+    assert got == {'filter': [2, 3], 'sort': [2, 3, 1]}
+
+
+@needs_node
+def test_timer_start_rejects_both_targets_instead_of_discarding_activity():
+    js = _js('newwork.js')
+    marker = "document.addEventListener('submit', async e => {\n  if (e.target.id !== 'nwTimerForm') return;"
+    body = _fn(js, marker, "\ndocument.addEventListener('click'")
+    got = _node("""
+const calls = [], notices = [];
+let submit;
+const document = {addEventListener: (_type, fn) => {submit = fn;}};
+const FormData = class {constructor(form) {this.values = form.values;} get(key) {return this.values[key];}};
+const state = {nw: {time: null}};
+const nwApi = async (url, payload) => calls.push({url, payload});
+const notify = (message, error) => notices.push({message, error});
+let renders = 0;
+const render = () => {renders++;};
+""" + body + """
+(async () => {
+  const send = values => submit({target: {id: 'nwTimerForm', values}, preventDefault() {}});
+  await send({task_id: '7', activity: 'Fictional site visit'});
+  await send({task_id: '', activity: ''});
+  const rejected = {calls: calls.length, renders, notices: notices.length};
+  await send({task_id: '7', activity: ''});
+  await send({task_id: '', activity: 'Fictional site visit'});
+  console.log(JSON.stringify({rejected, payloads: calls.map(x => x.payload)}));
+})();
+""")
+    assert got == {'rejected': {'calls': 0, 'renders': 0, 'notices': 2},
+                   'payloads': [{'task_id': 7}, {'activity': 'Fictional site visit'}]}
