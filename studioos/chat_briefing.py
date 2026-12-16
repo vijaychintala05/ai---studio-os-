@@ -60,7 +60,10 @@ def _insert_delivery(db, user_id, today, *, key=DELIVERY_KEY, marker=MARKER_TEXT
     insert = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
     stmt = insert(SummaryDelivery).values(summary_key=key, user_id=user_id,
         period=today.isoformat(), text=marker, channels={'in_app': 'kept'})
-    return db.execute(stmt.on_conflict_do_nothing(index_elements=['summary_key', 'user_id', 'period'])).rowcount == 1
+    # PostgreSQL drivers need not report an accurate rowcount for INSERT.
+    # RETURNING yields one ID only for the worker that claimed this delivery.
+    claim = stmt.on_conflict_do_nothing(index_elements=['summary_key', 'user_id', 'period'])
+    return db.scalar(claim.returning(SummaryDelivery.id)) is not None
 
 
 def run(today, *, requested_by=None):
