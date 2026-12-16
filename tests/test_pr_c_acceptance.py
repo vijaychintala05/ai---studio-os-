@@ -239,3 +239,26 @@ def test_expired_session_and_removed_access_cannot_use_chat_or_drafts(admin, one
     assert r.status_code in (401, 403), r.text
     assert site.get(f'/api/ai/drafts/{draft_id}').status_code in (401, 403, 404)
     assert _money_rows() == before
+
+
+def test_draft_survives_an_application_restart_and_posts_once_afterwards(admin, one_company, model, drafts):  # noqa: F811
+    """A restart drops every connection and in-memory object. The draft lives in the database, so it is still waiting for
+    approval afterwards, and approving it twice still posts once."""
+    from studioos.db import engine
+
+    before = _money_rows()
+    out = _site_draft(admin, model)
+    with SessionLocal() as db:
+        ticket_id = db.get(ApprovalTicketItem, out['item_id']).ticket_id
+    engine.dispose()                                          # connection pool gone, as after a restart
+    fresh = TestClient(app)                                   # a new client with no session cookies
+    login = fresh.post('/api/auth/login', json={'username': 'admin', 'password': 'stage1-test-password-very-long'})
+    assert login.status_code == 200, login.text
+    assert fresh.get(f"/api/ai/drafts/{out['drafts'][0]['draft_id']}").status_code in (200, 404)
+    assert _money_rows() == before                            # still nothing posted
+    first = write(fresh, 'post', f'/api/tickets/{ticket_id}/approve-and-save', {})
+    assert first.status_code == 200, first.text
+    posted = _money_rows()
+    assert posted[0] == before[0] + 1
+    write(fresh, 'post', f'/api/tickets/{ticket_id}/approve-and-save', {})
+    assert _money_rows() == posted
