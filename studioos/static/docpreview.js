@@ -195,17 +195,23 @@ function dpAskReversal(button, question, kind, data, evidence, label) {
 /* "Copy as new draft": opens the normal New bill or New invoice form with the old items filled in. Nothing is saved until the
    person sends the copy for approval, like any other bill or invoice. */
 async function dpCopyAsNew(kind, id) {
-  dpClose();
   if (kind === 'bill') {
+    const sheet = document.getElementById('dpSheet');
+    const fromBills = SENSE_DRAWER.open && SENSE_DRAWER.kind === 'bills';
     const tpl = await api(`${DP_KINDS.bill.root}/${Number(id)}/copy-template`);
+    const opts = state.bk.billOpts || await api('/api/books/bill-options');
+    if (sheet && document.getElementById('dpSheet') !== sheet) return;
+    dpClose();
+    if (fromBills && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'bills') closeSenseDrawer();
     state.bk.billCopy = tpl;
     state.bk.activePanel = 'bill';
     state.bk.billPrefillVendor = tpl.supplier_id;
-    state.bk.billOpts = state.bk.billOpts || await api('/api/books/bill-options');
-    switchView('books');
-    render();
+    state.bk.billOpts = opts;
+    if (state.view === 'books') render();
+    else switchView('books');
     return;
   }
+  dpClose();
   if (typeof salesLoad === 'function') await salesLoad(state.sales?.companyId || null);
   const book = salesBook();
   book.tab = 'invoices';
