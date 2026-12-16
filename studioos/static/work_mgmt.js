@@ -648,3 +648,112 @@ document.addEventListener('submit', async e => {
     wmLoadAll();
   } catch (err) { notify(err.message, true); }
 });
+
+// Approval previews use the register's own field labels, never model-authored HTML or local draft values.
+function wmPreviewControl(item, ticket) {
+  if (item.item_type !== 'work_hub_change' || !['pending','approved'].includes(item.status)
+      || !item.review_fingerprint || (item.revision && item.revision.status !== 'open')) return '';
+  const label = {milestones:'schedule', drawings:'drawing revision', rfis:'RFI or submittal', boq:'BOQ quantities'}[item.after?.register];
+  if (!label) return '';
+  return `<details class="wm-preview" data-wm-preview="${Number(item.id)}" data-ticket="${Number(ticket)}" data-fingerprint="${esc(item.review_fingerprint)}">
+    <summary>Preview ${esc(label)}</summary><div class="wm-preview-body" aria-live="polite"></div></details>`;
+}
+
+function wmPreviewTimeline(saved, proposed, dependencies = []) {
+  const rows = [saved, proposed].filter(Boolean);
+  const stamp = date => date ? Date.parse(date + 'T00:00:00Z') : NaN;
+  const points = [...rows.flatMap(row => [stamp(row.start_date), stamp(row.target_date)]),
+    ...dependencies.map(row => stamp(row.target_date))].filter(Number.isFinite);
+  if (!points.length) return '<p>No scheduled dates.</p>';
+  const first = Math.min(...points), span = Math.max(...points) - first;
+  const pos = date => span ? Math.round(27 * (stamp(date) - first) / span) : 0;
+  const linked = dependencies.filter(d => Number.isFinite(stamp(d.target_date)));
+  const lanes = [...linked.filter(d => d.relation === 'predecessor'), ...rows,
+    ...linked.filter(d => d.relation === 'successor')];
+  return lanes.map(row => {
+    const start = row.start_date || row.target_date, end = row.target_date || row.start_date;
+    const cells = Array.from({length:28}, (_, i) => {
+      const fill = start && i >= pos(start) && i <= pos(end);
+      return fill ? '<i class="wm-on"></i>' : '<i></i>';
+    }).join('');
+    const label = row === saved ? 'Saved' : row === proposed ? 'Proposed' : 'Linked #' + Number(row.id);
+    return `<div class="wm-range" data-lane="${row === proposed ? 'draft' : 'saved'}"><b>${label}</b>
+      <span>${row.relation ? '' : esc(wmDay(row.start_date)) + ' → '}${esc(wmDay(row.target_date))}</span>
+      <div aria-hidden="true">${cells}</div></div>`;
+  }).join('');
+}
+
+function wmPreviewGraphic(data) {
+  const {saved, proposed, register} = data;
+  const rows = [saved, proposed].filter(Boolean);
+  const title = proposed.title || proposed.description;
+  const labels = Object.fromEntries(WM_EDIT[register].fields.map(([key, label]) => [key, label]));
+  Object.assign(labels, {status:'Status', document_id:'Drawing file', send_for_revision:'Send for revision',
+    revision_assignee_id:'Revision assignee', depends_on_id:'Predecessor'});
+  const format = (key, value) => {
+    if (value == null || value === '') return '—';
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+    if (key === 'status') return esc(wmWord(value));
+    if (key === 'document_id' && Number.isSafeInteger(value) && value > 0)
+      return `<a target="_blank" rel="noopener noreferrer" href="/api/documents/${value}/file">Open file #${value}</a>`;
+    return esc(String(value));
+  };
+  const changes = Object.keys(proposed).filter(k => saved ? saved[k] !== proposed[k] : proposed[k] != null && proposed[k] !== '');
+  const diff = changes.map(k => `<div><dt>${esc(labels[k] || k.replaceAll('_', ' '))}</dt>
+    <dd>${saved ? `<del>${format(k, saved[k])}</del> → ` : ''}<ins>${format(k, proposed[k])}</ins></dd></div>`).join('');
+  let visual = '';
+  if (register === 'milestones') {
+    visual = wmPreviewTimeline(saved, proposed, data.dependencies);
+    if (data.dependencies?.length) visual += '<h4>Linked milestones · unchanged</h4>' + data.dependencies.map(d =>
+      `<p>${d.relation === 'predecessor' ? 'Depends on' : 'Followed by'} · #${Number(d.id)} ${esc(d.title)} · ${esc(wmDay(d.target_date))}</p>`).join('');
+  }
+  if (register === 'boq' || register === 'milestones') {
+    visual += rows.map(row => {
+      const qty = register === 'boq';
+      const max = qty ? row.planned_qty : 100, value = qty ? row.completed_qty : row.progress_pct;
+      const amount = qty ? String(value) + ' / ' + String(max) + ' ' + row.unit : String(value) + '%';
+      return `<div class="wm-measure"><span>${row === saved ? 'Saved' : 'Proposed'} · ${esc(amount)}</span>
+        <progress aria-label="${row === saved ? 'Saved' : 'Proposed'} progress" max="${Number(max)}" value="${Math.min(value,max)}"></progress></div>`;
+    }).join('');
+  } else {
+    visual = '<div class="wm-proof">' + rows.map(row => {
+      const drawing = register === 'drawings';
+      return `<div><small>${row === saved ? 'Saved' : 'Proposed'}</small>
+        <strong>${esc(drawing ? row.drawing_no : row.rfi_no)}</strong>
+        <b>${esc(drawing ? row.revision : wmDay(row.due_date))}</b>
+        <span>${esc(wmWord(row.status))}</span>
+        ${drawing && row.document_id ? format('document_id', row.document_id) : ''}</div>`;
+    }).join('') + '</div>';
+  }
+  return `<p>${esc(data.project)} · ${saved ? 'Record #' + Number(data.record_id) : 'New entry'}</p>
+    <h4>${esc(title)}</h4>${visual}<dl>${diff}</dl><p>Preview only. Nothing has been saved.</p>`;
+}
+
+const wmPreviewRequests = new WeakMap();
+async function wmLoadPreview(panel) {
+  const body = panel.querySelector('.wm-preview-body');
+  const token = {}, session = state.session, username = state.user?.username;
+  wmPreviewRequests.set(panel, token);
+  body.textContent = panel.open ? 'Checking the current record…' : '';
+  if (!panel.open) return;
+  const {ticket, wmPreview, fingerprint} = panel.dataset;
+  const current = () => panel.open && panel.isConnected && wmPreviewRequests.get(panel) === token &&
+    session === state.session && username === state.user?.username;
+  try {
+    const data = await api('/api/tickets/' + Number(ticket) + '?preview_item=' + Number(wmPreview), {cache:'no-store'});
+    if (!current()) return;
+    if (data.item_id !== Number(wmPreview) || data.fingerprint !== fingerprint) {
+      body.textContent = 'This draft changed. Reopen the ticket to review the latest version.';
+      return;
+    }
+    body.innerHTML = wmPreviewGraphic(data);
+  } catch (error) {
+    if (!current()) return;
+    body.textContent = error.status === 409 ? 'This preview is out of date. Refresh the register and review the ticket.'
+      : [403,404].includes(error.status) ? 'This preview is no longer available to you.'
+      : 'Could not load the preview. Close and reopen it to retry.';
+  }
+}
+document.addEventListener('toggle', event => {
+  if (event.target.matches?.('details[data-wm-preview]')) wmLoadPreview(event.target);
+}, true);

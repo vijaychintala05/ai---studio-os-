@@ -4203,7 +4203,7 @@ def _require_within_monthly_total(db,user,item,decided_at):
         raise HTTPException(403,f'This would take your approvals this month past the monthly total the owner set (₹{cap/100:,.0f}). The owner can approve it.')
 
 @app.get('/api/tickets/{ticket_id}')
-def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db),preview_item:int|None=None):
     ticket=db.get(ApprovalTicket,ticket_id)
     if not ticket:raise HTTPException(404,'Ticket not found')
     if user.role not in ('admin','manager') and ticket.submitter_id!=user.id:
@@ -4212,6 +4212,18 @@ def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depen
         from .tickets import visible_ticket_query
         if db.scalar(visible_ticket_query(user).where(ApprovalTicket.id == ticket_id)) is None:
             raise HTTPException(404, 'Ticket not found')
+    if preview_item is not None:
+        from . import work_hub_tickets
+        item = db.get(ApprovalTicketItem, preview_item)
+        if not item or item.ticket_id != ticket.id or item.item_type != work_hub_tickets.TYPE:
+            raise HTTPException(404, 'Work Hub proposal not found.')
+        _reviewer_may_see(db, user, item)
+        if ticket.status in ('committed', 'reversed') or item.status not in ('pending', 'approved'):
+            raise HTTPException(409, 'This proposal is no longer open.')
+        try:
+            return work_hub_tickets.preview(db, item, user)
+        except ValueError:
+            raise HTTPException(409, 'Refresh the register and prepare a new proposal.') from None
     return ticket_view(db,user,ticket,include_conversation=True)
 
 def _reviewer_may_see(db,user,item):

@@ -1111,7 +1111,18 @@ def test_work_hub_approval_and_retry_match_screen(admin, world, model, drafts, r
         assert hub.TOOL in [tool['name'] for tool in bodies[-2]['tools']]
         assert out['preview']['items'][0]['item_type'] == hub.TYPE
         assert out['drafts'][0]['version'] == 1
-        return f"/api/tickets/{out['ticket_id']}/approve-and-save"
+        item = out['preview']['items'][0]
+        url = f"/api/tickets/{out['ticket_id']}"
+        preview = admin.get(url, params={'preview_item': item['id']})
+        assert preview.status_code == 200, preview.text
+        proof = preview.json()
+        assert proof['fingerprint'] == item['review_fingerprint']
+        assert proof['register'] == register and proof['item_id'] == item['id']
+        assert (proof['saved'] is None) == (operation == 'create')
+        assert all(proof['proposed'][k] == v for k, v in data.items() if k != 'record_id')
+        assert 'rate_paise' not in proof['proposed'] and 'file_link' not in proof['proposed']
+        assert admin.get(url, params={'preview_item': -1}).status_code == 404
+        return url + '/approve-and-save'
 
     before = rows()
     path = draft('create', fields)
@@ -1141,6 +1152,8 @@ def test_work_hub_normal_edit_invalidates_pending_approval(admin, world, model, 
     model[0].extend([_call(hub.TOOL, args), _text('Review this draft.')])
     out = _ask(admin, 'Draft 15% progress on the fictional mockup.')
     assert write(admin, 'patch', f'{url}/{ident}', {'title': 'Changed on screen'}).status_code == 200
+    stale = admin.get(f"/api/tickets/{out['ticket_id']}", params={'preview_item': out['preview']['items'][0]['id']})
+    assert stale.status_code == 409
     refused = write(admin, 'post', f"/api/tickets/{out['ticket_id']}/approve-and-save", {'confirmed': []})
     assert refused.status_code == 422, refused.text
     row = next(r for r in admin.get(url, params={'project_id': project}).json()['milestones'] if r['id'] == ident)
@@ -1167,3 +1180,29 @@ def test_work_hub_proposal_checks_roles_scope_fields_and_evidence(admin, world, 
     with SessionLocal() as db:
         user = db.scalar(select(User).where(User.username == 'site.dw'))
         assert 'error' in hub.propose(db, user, args, {})
+
+
+def test_work_preview_links_only_recorded_dependencies_and_rechecks_access(admin, world, model, drafts):
+    from studioos import work_hub_tickets as hub
+
+    project, _ = _lake_house()
+    url = '/api/work-mgmt/milestones'
+    parent = write(admin, 'post', url, {'project_id': project, 'title': 'Fictional plan'}).json()['milestone']
+    child = write(admin, 'post', url, {'project_id': project, 'title': 'Fictional inspection',
+                                       'depends_on_id': parent['id'], 'target_date': '2028-01-04'}).json()['milestone']
+    args = dict(register='milestones', operation='update', project_id=project,
+                record_id=parent['id'], target_date='2028-01-06')
+    model[0].extend([_call(hub.TOOL, args), _text('Review the milestone change.')])
+    with _login('site.dw') as site:
+        out = _ask(site, 'Draft a target date change for Fictional plan to 6 January 2028.')
+        path = f"/api/tickets/{out['ticket_id']}"
+        params = {'preview_item': out['preview']['items'][0]['id']}
+        preview = site.get(path, params=params)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()['dependencies'] == [
+            {'id': child['id'], 'title': child['title'], 'target_date': '2028-01-04', 'relation': 'successor'}]
+        assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': []}).status_code == 200
+        denied = site.get(path, params=params)
+        assert denied.status_code in (403, 404, 422)
+        assert 'Fictional inspection' not in denied.text
+        assert admin.get(path, params=params).status_code == 409

@@ -175,3 +175,44 @@ def propose(db, user, args, sink):
     proposals.append({'key': TOOL, 'kind': TYPE, 'payload': dict(args), 'hub_before': before})
     chat_sources.note(sink, 'project', args['project_id'])
     return {'status': 'Proposed only. Review and approve the ticket before saving.'}
+
+
+def preview(db, item, viewer):
+    """Read-only projection of the same transient candidate the ticket commit validates."""
+    from . import work_mgmt_routes as w
+    from .tickets import review_fingerprint
+
+    data = item.after_data
+    project = w._require_project(db, viewer, data['project_id'])
+    candidate, current, _ = validate(db, item)
+    register = data['register']
+    _, create, patch, *_ = registers()[register]
+    keys = (set(create.model_fields) | set(patch.model_fields)) & (FIELDS - IDENTITY)
+    if register == 'milestones':
+        keys.add('depends_on_id')
+
+    def row(record):
+        if record is None:
+            return None
+        return {key: getattr(record, key) for key in sorted(keys)}
+
+    result = {'item_id': item.id, 'fingerprint': review_fingerprint(item), 'register': register,
+              'project': project.name, 'record_id': data.get('record_id'),
+              'saved': row(current), 'proposed': row(candidate)}
+    if register == 'milestones':
+        # Only direct, recorded dependencies. A proposal never reschedules adjacent milestones.
+        milestone = w.ProjectMilestone
+        related = []
+        if candidate.depends_on_id:
+            related.append(milestone.id == candidate.depends_on_id)
+        if current:
+            related.append(milestone.depends_on_id == current.id)
+        result['dependencies'] = []
+        if related:
+            from sqlalchemy import or_
+            query = select(milestone).where(milestone.project_id == project.id, or_(*related)).order_by(milestone.id)
+            result['dependencies'] = [
+                {'id': m.id, 'title': m.title, 'target_date': m.target_date,
+                 'relation': 'predecessor' if m.id == candidate.depends_on_id else 'successor'}
+                for m in db.scalars(query)]
+    return result
