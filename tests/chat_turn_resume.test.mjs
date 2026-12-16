@@ -280,3 +280,19 @@ test('a rollback during replay keeps the original turn pointer and retry envelop
   assert.equal(cleared, 0);
   assert.equal(saved.request_id, envelope.request_id);
 });
+
+test('offline sends keep the composer, attachments and retry identity without enqueueing a turn', async () => {
+  const state = {draftText: 'Fictional site note', attachments: [{name: 'sample.pdf'}], messages: []};
+  const notices = [];
+  const start = source.indexOf('async function sendChat(');
+  const stop = source.indexOf('\n}', start);
+  const send = runInNewContext(source.slice(start, stop + 2) + '\nsendChat', {
+    state, navigator: {onLine: false}, notify: message => notices.push(message),
+  });
+  const original = JSON.stringify(state);
+  await send(state.draftText);
+  await send(envelope.body.message, [], 0, null, envelope.request_id, envelope.body);
+  assert.equal(JSON.stringify(state), original);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /Nothing was sent.*Closing this tab/);
+});

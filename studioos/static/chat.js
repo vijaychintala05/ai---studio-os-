@@ -1622,6 +1622,11 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
   if ((!v && !files.length) || state.thinking || state.voiceStatus) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    // Do not stage a turn or write files while offline. Retry stays attached to its original message.
+    notify('You’re offline. Nothing was sent. Reconnect and send again. Closing this tab may lose unsent text or files.', true);
+    return;
+  }
   const outgoing = {role: 'user', reply: v || 'Attached files', files: files.map(f => f.name), createdAt: new Date().toISOString()};
   const session = state.session;
   const controller = files.length ? null : new AbortController();
