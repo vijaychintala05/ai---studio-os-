@@ -296,3 +296,28 @@ test('offline sends keep the composer, attachments and retry identity without en
   assert.equal(notices.length, 2);
   assert.match(notices[0], /Nothing was sent.*Closing this tab/);
 });
+
+test('a lost attachment reply retries the original upload only in the original scope', async () => {
+  const state = {user: {username: 'fixture'}, session: 2, sessionId: 'proof', scope: {project_id: 10}};
+  const calls = [];
+  const file = {name: 'fictional.pdf'};
+  const send = runInNewContext(source.slice(source.indexOf('const cxIntakeAttempts'), source.indexOf('async function sendChat(')) +
+    '\ncxSendProjectAttachment', {state, encodeFile: async f => f, cxCompressImage: async f => f,
+      api: async (url, req) => {
+        calls.push([url, JSON.parse(req.body)]);
+        if (url === '/api/intake/upload') return {id: 31};
+        if (calls.length === 2) throw new TypeError('Lost response');
+        throw Object.assign(new Error('Already drafted'), {status: 409});
+      }});
+  await assert.rejects(send(file), /Lost response/);
+  await assert.rejects(send(file), /Inbox or Tickets/);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1][1].intake_id, 31);
+  assert.deepEqual(calls[1], calls[2]);
+  state.scope.project_id = 11;
+  await assert.rejects(send(file), /another conversation/);
+  state.scope.project_id = 10;
+  state.session++;
+  await assert.rejects(send(file), /another conversation/);
+  assert.equal(calls.length, 3);
+});

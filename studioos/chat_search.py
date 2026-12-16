@@ -132,12 +132,34 @@ def approved_document_proof(db, user, document_id):
             'version': hashlib.sha256(payload.encode('utf-8')).hexdigest()[:40]}
 
 
-def search_approved_documents(db, user, query, project=''):
+def document_passage(value, words):
+    """Only label pages when an extractor actually retained form-feed page boundaries."""
+    pages = value.split('\f')
+    best = None
+    for number, page in enumerate(pages, 1):
+        lines = page.splitlines()
+        for i, line in enumerate(lines):
+            score = sum(word in line.casefold() for word in words)
+            if score and (best is None or score > best[0]):
+                best = (score, number, i, lines)
+    if best is None:
+        return {'location': 'Document title only', 'excerpt': ''}
+    _, number, i, lines = best
+    location = f'Extracted line {i + 1}'
+    if len(pages) > 1:
+        location = f'Page {number}, extracted line {i + 1}'
+    return {'location': location, 'excerpt': _excerpt(' '.join(lines[i:i + 4]), words)}
+
+
+def search_approved_documents(db, user, query, project='', document_ids=None):
     """Search approved extracted text using the existing index and ranker. Never include an unfiled upload."""
     words = _terms(query)
     if not words:
         return []
-    found = _ranked(db, _approved_text().where(IntakeItem.text.is_not(None)),
+    stmt = _approved_text().where(IntakeItem.text.is_not(None))
+    if document_ids:
+        stmt = stmt.where(Document.id.in_(document_ids))
+    found = _ranked(db, stmt,
                     kind='document', ident=Document.id, project_id=Document.project_id,
                     title=Document.name, content=IntakeItem.text, created=Document.created_at,
                     allowed=visible_project_ids(db, user), project=project, words=words)
@@ -154,7 +176,7 @@ def search_approved_documents(db, user, query, project=''):
         if not any(word in current for word in words):
             continue
         results.append({'id': hit.id, 'project_id': proof['project_id'], 'project': proof['project'],
-                        'title': proof['title'], 'excerpt': _excerpt(proof['text'], words),
+                        'title': proof['title'], **document_passage(proof['text'], words),
                         'version': proof['version']})
         if len(results) == MAX_RESULTS:
             break

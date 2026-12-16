@@ -1617,6 +1617,37 @@ function cxRetryPayload(text, files, body, requestId) {
   return {text, files, revision, requestId: keep ? requestId : '', body: keep ? body : null};
 }
 
+// Keep upload identity only while the original File remains in this tab's retry state.
+const cxIntakeAttempts = new WeakMap();
+
+async function cxSendProjectAttachment(file) {
+  const scope = () => JSON.stringify([state.session, state.user?.username, state.sessionId, state.scope?.project_id]);
+  const original = scope();
+  const check = () => {
+    if (original !== scope()) throw new Error('The conversation changed. Check the original project’s Inbox before retrying.');
+  };
+  let pending = cxIntakeAttempts.get(file);
+  if (pending && pending.scope !== original) {
+    throw new Error('This upload belongs to another conversation or project. Open its Inbox to review it.');
+  }
+  if (!pending) {
+    const body = await encodeFile(await cxCompressImage(file));
+    check();
+    const source = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify(body)});
+    pending = {scope: original, id: source.id};
+    cxIntakeAttempts.set(file, pending);
+  }
+  check();
+  try {
+    return await api('/api/chat/attachment', {method: 'POST', body: JSON.stringify({
+      intake_id: pending.id, session_id: state.sessionId, project_id: state.scope.project_id,
+    })});
+  } catch (error) {
+    if (error?.status === 409) throw new Error('This upload already has a draft. Open Inbox or Tickets to review it. Do not upload it again.');
+    throw error;
+  }
+}
+
 async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null, requestId = '', storedBody = null) {
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
@@ -1646,11 +1677,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
     const receiptTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
     if (!v && files.length === 1 && ['image/jpeg', 'image/png', 'application/pdf'].includes(files[0].type)) {
       if (!state.scope?.project_id) throw new Error('Choose the project before sending this photo or PDF.');
-      const file = await encodeFile(await cxCompressImage(files[0]));
-      const source = await api('/api/intake/upload', {method: 'POST', body: JSON.stringify(file)});
-      r = await api('/api/chat/attachment', {method: 'POST', body: JSON.stringify({
-        intake_id: source.id, session_id: state.sessionId, project_id: state.scope.project_id,
-      })});
+      r = await cxSendProjectAttachment(files[0]);
     } else if (files.length && v && files.length <= 5 && files.every(f => receiptTypes.includes(f.type))) {
       // words plus photos or PDFs: the photos are the receipt of the expense or payment drafted from the words
       const ids = [];

@@ -115,3 +115,29 @@ def test_v2_approved_document_links_and_text_are_hidden_after_permission_revocat
         last = user.get('/api/chat/history/' + data['session_id']).json()['messages'][-1]
         assert last['sources_hidden'] and not last['links']
         assert 'chalk gray' not in last['content']
+
+
+def test_document_passage_locations_are_extracted_not_invented():
+    from studioos.chat_search import document_passage
+    terms = ['window', 'finish']
+    assert document_passage('Title only', terms) == {'location': 'Document title only', 'excerpt': ''}
+    assert document_passage('First line\nWindow finish: gray', terms)['location'] == 'Extracted line 2'
+    result = document_passage('Window size\fSchedule\nWindow finish: gray\fUnrelated', terms)
+    assert result == {'location': 'Page 2, extracted line 2', 'excerpt': 'Window finish: gray'}
+
+
+def test_comparison_needs_two_current_approved_passages(monkeypatch):
+    from studioos import agent_pilot, chat_search
+    rows = [{'id': i, 'project_id': 3, 'project': 'Fictional', 'title': f'Finish {i}', 'location': 'Extracted line 1',
+             'excerpt': 'Window finish', 'version': str(i)} for i in (1, 2)]
+    monkeypatch.setattr(chat_search, 'search_approved_documents', lambda db, user, query, project, ids: rows)
+    sink = {}
+    args = {'query': 'window finish', 'document_ids': [1, 2]}
+    result = agent_pilot.find_project_documents(None, None, args, sink)
+    assert len(result['matches']) == len(sink['sources']) == len(sink['document_links']) == 2
+    assert len(agent_pilot.result_blocks(agent_pilot.FIND_PROJECT_DOCUMENTS, result)[0]['rows']) == 2
+    rows.pop()
+    sink = {}
+    assert 'error' in agent_pilot.find_project_documents(None, None, args, sink)
+    assert not sink
+    assert 'error' in agent_pilot.find_project_documents(None, None, {**args, 'document_ids': [1, 1]}, sink)

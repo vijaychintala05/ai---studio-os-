@@ -228,3 +228,9 @@ Keep legacy chat available for new requests. Do not run this procedure against p
 4. Re-enable V2 in the same isolated environment and reload the original tab. Verify that resume retains the original request ID. Confirm one final reply, one approved ticket, and one domain record after an approval retry. If the worker interrupted the turn, inspect history and Tickets before choosing to make a new request.
 5. Record both phone widths and the physical-device result separately from CI. Leave proactive delivery off. Any missing history, unaccounted turn, or duplicate proposal blocks release.
 
+
+### PR B — attachment recovery and approved passages
+
+- Retry a failed attachment handoff with the retained File in the same account, conversation and project. Check the intake ID is reused. A reselected file or reload is not covered by this in-memory safeguard. Check Inbox and Tickets before uploading again.
+- Search two approved fictional documents and compare by their returned IDs. Verify extracted line references; page labels require retained page boundaries. Revoke one document and repeat: expect no comparison or excerpts. This is keyword retrieval, not semantic indexing.
+- Release remains gated. These checks do not demonstrate background delivery or physical-device acceptance.
