@@ -150,6 +150,13 @@ def _visible(db, user, row, ctx: dict) -> bool:
     from .access import can_access_project, sees_all_projects
     from .db import Project
     from .roles import MONEY_READ_ROLES
+    if row.resource_kind == 'scope' and row.resource_key.startswith('document_text:'):
+        from .chat_search import approved_document_proof
+        proofs = ctx.setdefault('approved_documents', {})
+        if row.resource_id not in proofs:
+            proofs[row.resource_id] = approved_document_proof(db, user, row.resource_id)
+        proof = proofs[row.resource_id]
+        return bool(proof and row.resource_key == 'document_text:' + proof['version'])
     if row.resource_kind == 'scope' and row.resource_key.startswith('approved_leave:'):
         from .roles import PEOPLE_DIRECTORY_ROLES
         return bool(user.id == row.resource_id and
@@ -163,6 +170,13 @@ def _visible(db, user, row, ctx: dict) -> bool:
         if 'scope' not in ctx:
             ctx['scope'] = current_scope(db, user)
         return bool(row.scope_hash) and row.scope_hash == ctx['scope']
+    if row.resource_kind == 'scope' and row.resource_key == 'team_capacity':
+        from .roles import APPROVER_ROLES, WORK_ROLES
+        return user.id == row.resource_id and user.role in APPROVER_ROLES and user.role in WORK_ROLES
+    if row.resource_kind == 'finance' and row.resource_key in ('books_ageing', 'books_performance'):
+        from .db import AccountingEntity
+        from .roles import BOOKS_ROLES
+        return user.role in BOOKS_ROLES and db.get(AccountingEntity, row.resource_id) is not None
     if row.resource_kind == 'finance':
         if getattr(user, 'role', None) not in MONEY_READ_ROLES:
             return False
@@ -195,6 +209,10 @@ def _visible(db, user, row, ctx: dict) -> bool:
 
 
 def _label(db, row) -> str:
+    if row.resource_kind == 'scope' and row.resource_key.startswith('document_text:'):
+        from .db import Document
+        document = db.get(Document, row.resource_id)
+        return f'Approved document: {document.name}' if document else 'Approved document'
     if row.resource_kind == 'scope' and row.resource_key.startswith('approved_leave:'):
         return 'People calendar · approved leave'
     from .db import Project

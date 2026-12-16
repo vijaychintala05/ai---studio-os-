@@ -2195,7 +2195,8 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     if not proposal.get('site_expense'):    # a site expense has its own role rule, checked when it was drafted
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
-    _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
+    _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider,
+                                 hub_before=proposal.get('hub_before'))
     if proposal.get('key') in agent_drafts_action_keys() or kind == 'sales_receipt' or kind in PEOPLE_DRAFT_KINDS:
         validate_item(db, item)              # the same check the older chat makes for these drafts
     return item
@@ -2253,6 +2254,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         if sink.get('balance_choices'):
             db.info['balance_choices'] = sink['balance_choices']
         extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
+        links = [*(sink.get('document_links') or []), *(sink.get('report_links') or [])]
+        if links:
+            extra['links'] = links
     proposals = sink.get('proposals') or []
     if not proposals:
         return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra
@@ -4201,7 +4205,7 @@ def _require_within_monthly_total(db,user,item,decided_at):
         raise HTTPException(403,f'This would take your approvals this month past the monthly total the owner set (₹{cap/100:,.0f}). The owner can approve it.')
 
 @app.get('/api/tickets/{ticket_id}')
-def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depends(get_db),preview_item:int|None=None):
     ticket=db.get(ApprovalTicket,ticket_id)
     if not ticket:raise HTTPException(404,'Ticket not found')
     if user.role not in ('admin','manager') and ticket.submitter_id!=user.id:
@@ -4210,6 +4214,18 @@ def ticket_detail(ticket_id:int,user:User=Depends(current_user),db:Session=Depen
         from .tickets import visible_ticket_query
         if db.scalar(visible_ticket_query(user).where(ApprovalTicket.id == ticket_id)) is None:
             raise HTTPException(404, 'Ticket not found')
+    if preview_item is not None:
+        from . import work_hub_tickets
+        item = db.get(ApprovalTicketItem, preview_item)
+        if not item or item.ticket_id != ticket.id or item.item_type != work_hub_tickets.TYPE:
+            raise HTTPException(404, 'Work Hub proposal not found.')
+        _reviewer_may_see(db, user, item)
+        if ticket.status in ('committed', 'reversed') or item.status not in ('pending', 'approved'):
+            raise HTTPException(409, 'This proposal is no longer open.')
+        try:
+            return work_hub_tickets.preview(db, item, user)
+        except ValueError:
+            raise HTTPException(409, 'Refresh the register and prepare a new proposal.') from None
     return ticket_view(db,user,ticket,include_conversation=True)
 
 def _reviewer_may_see(db,user,item):
@@ -4377,6 +4393,12 @@ def _apply_ticket_edit(item_id, v, user, db):
     allowed=ALLOWED_FIELDS
     if not isinstance(v.after,dict) or set(v.after)-allowed[item.item_type] or (item.item_type.startswith('update_') and v.after.get('id')!=item.after_data.get('id')):
         raise HTTPException(422,'Unknown or forbidden fields')
+    from . import work_hub_tickets
+    if item.item_type == work_hub_tickets.TYPE:
+        try:
+            work_hub_tickets.validate(db, item, after=v.after)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
     if item.item_type=='intake_file_accept':
         if v.after.get('intake_id')!=(item.after_data or {}).get('intake_id'):
             raise HTTPException(422,'Keep the original Inbox source; start a new draft instead')

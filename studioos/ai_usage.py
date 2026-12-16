@@ -462,3 +462,19 @@ def usage_by_user(day=None):
         return [dict(zip(keys, row)) for row in rows]
     finally:
         db.close()
+
+
+def usage_by_turn(since):
+    """Report settled and reserved amounts per linked turn, with blocked calls shown separately."""
+    db = _db()
+    try:
+        rows = db.execute("""SELECT turn_id, COUNT(*), COALESCE(SUM(charged_micro),0),
+                                    COALESCE(SUM(reserved_micro),0),
+                                    SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END),
+                                    SUM(CASE WHEN status IN ('reserved','unknown_billing','over_reservation') THEN 1 ELSE 0 END)
+                             FROM ai_calls WHERE day >= ? AND turn_id IS NOT NULL AND turn_id <> ''
+                             GROUP BY turn_id""", (since,))
+        keys = ('turn_id', 'calls', 'charged_micro', 'reserved_micro', 'blocked', 'unresolved')
+        return [dict(zip(keys, row)) for row in rows]
+    finally:
+        db.close()

@@ -368,7 +368,7 @@ def test_chat_stages_a_photo_for_project_approval(admin, browser, tmp_path, monk
         assert not screen.errors
 
 
-def test_voice_fills_the_chat_composer_without_sending(admin, browser, ai, monkeypatch):
+def test_voice_review_can_be_edited_and_added_without_sending(admin, browser, ai, monkeypatch):
     from studioos import chat_voice
 
     monkeypatch.setenv('STUDIOOS_CHAT_VOICE', 'true')
@@ -393,7 +393,13 @@ def test_voice_fills_the_chat_composer_without_sending(admin, browser, ai, monke
         with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat/voice') as voice:
             finish.click()
         assert voice.value.ok, voice.value.text()
-        expect(page.locator('#chatInput')).to_have_value('Fictional voice note for review')
+        transcript = page.locator('#cxVoiceTranscript')
+        expect(transcript).to_have_value('Fictional voice note for review')
+        expect(page.locator('#chatInput')).to_have_value('')
+        transcript.fill('Edited fictional voice note')
+        page.get_by_role('button', name='Add to message').click()
+        expect(page.locator('#chatInput')).to_have_value('Edited fictional voice note')
+        expect(page.locator('#cxVoiceTranscript')).to_have_count(0)
         assert admin.get('/api/chat/sessions').json() == []
 
 

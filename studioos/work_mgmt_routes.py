@@ -176,8 +176,7 @@ def list_milestones(project_id: int | None = None, user: User = Depends(current_
     return {'milestones': [_milestone_dict(m, pnames) for m in rows]}
 
 
-@router.post('/milestones')
-def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+def build_milestone(db, user, v):
     _require_project(db, user, v.project_id)
     if v.status not in MILESTONE_STATUSES:
         raise HTTPException(422, f'Status must be one of: {", ".join(MILESTONE_STATUSES)}')
@@ -195,6 +194,12 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
         start_date=start, target_date=target,
         status=v.status, progress_pct=v.progress_pct, depends_on_id=v.depends_on_id, created_by=user.id,
     )
+    return m
+
+
+@router.post('/milestones')
+def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    m = build_milestone(db, user, v)
     db.add(m)
     db.flush()
     add_audit(db, 'create', 'milestone', m.id, 'Added milestone', actor=user.username)
@@ -204,11 +209,7 @@ def create_milestone(v: MilestoneIn, user: User = Depends(permit(*WORK_WRITE_ROL
     return {'milestone': _milestone_dict(m, pnames)}
 
 
-@router.patch('/milestones/{milestone_id}')
-def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
-    m = db.get(ProjectMilestone, milestone_id)
-    if m is None:
-        raise HTTPException(404, 'Milestone not found.')
+def patch_milestone(db, user, m, v):
     _require_project(db, user, m.project_id)
     if v.status is not None:
         if v.status not in MILESTONE_STATUSES:
@@ -230,6 +231,15 @@ def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(
     if v.start_date is not None or v.target_date is not None:
         _check_milestone_dates(start, target)
         m.start_date, m.target_date = start, target
+    return m
+
+
+@router.patch('/milestones/{milestone_id}')
+def update_milestone(milestone_id: int, v: MilestonePatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    m = db.get(ProjectMilestone, milestone_id)
+    if m is None:
+        raise HTTPException(404, 'Milestone not found.')
+    m = patch_milestone(db, user, m, v)
     db.flush()
     add_audit(db, 'update', 'milestone', m.id, 'Updated milestone', actor=user.username)
     db.commit()
@@ -367,8 +377,7 @@ def list_drawings(project_id: int | None = None, user: User = Depends(current_us
     return {'drawings': [_drawing_dict(d, pnames, unames) for d in rows]}
 
 
-@router.post('/drawings')
-def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+def build_drawing(db, user, v):
     _require_project(db, user, v.project_id)
     if v.discipline not in DRAWING_DISCIPLINES:
         raise HTTPException(422, f'Discipline must be one of: {", ".join(DRAWING_DISCIPLINES)}')
@@ -394,6 +403,12 @@ def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES))
         send_for_revision=bool(v.send_for_revision), revision_assignee_id=assignee_id,
         document_id=doc_id, file_link=link, notes=v.notes.strip(), created_by=user.id,
     )
+    return d
+
+
+@router.post('/drawings')
+def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    d = build_drawing(db, user, v)
     db.add(d)
     db.flush()
     add_audit(db, 'create', 'drawing', d.id, 'Added drawing', actor=user.username)
@@ -402,11 +417,7 @@ def create_drawing(v: DrawingIn, user: User = Depends(permit(*WORK_WRITE_ROLES))
     return {'drawing': _drawing_dict(d, {p.id: p.name for p in db.scalars(select(Project))}, _user_names(db))}
 
 
-@router.patch('/drawings/{drawing_id}')
-def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
-    d = db.get(DrawingRevision, drawing_id)
-    if d is None:
-        raise HTTPException(404, 'Drawing not found.')
+def patch_drawing(db, user, d, v):
     _require_project(db, user, d.project_id)
     if v.drawing_no is not None:
         if not v.drawing_no.strip():
@@ -451,6 +462,15 @@ def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit
         d.revision_assignee_id = v.revision_assignee_id
     if v.notes is not None:
         d.notes = v.notes.strip()
+    return d
+
+
+@router.patch('/drawings/{drawing_id}')
+def update_drawing(drawing_id: int, v: DrawingPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    d = db.get(DrawingRevision, drawing_id)
+    if d is None:
+        raise HTTPException(404, 'Drawing not found.')
+    d = patch_drawing(db, user, d, v)
     db.flush()
     add_audit(db, 'update', 'drawing', d.id, 'Updated drawing', actor=user.username)
     db.commit()
@@ -500,8 +520,7 @@ def list_rfis(project_id: int | None = None, user: User = Depends(current_user),
     ]}
 
 
-@router.post('/rfis')
-def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+def build_rfi(db, user, v):
     _require_project(db, user, v.project_id)
     if v.kind not in RFI_KINDS:
         raise HTTPException(422, f'Kind must be one of: {", ".join(RFI_KINDS)}')
@@ -510,6 +529,12 @@ def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
         title=v.title.strip(), status='open', due_date=_iso(v.due_date, 'Due date'),
         response=v.response.strip(), created_by=user.id,
     )
+    return r
+
+
+@router.post('/rfis')
+def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    r = build_rfi(db, user, v)
     db.add(r)
     db.flush()
     add_audit(db, 'create', 'rfi', r.id, 'Added RFI or submittal', actor=user.username)
@@ -518,11 +543,7 @@ def create_rfi(v: RfiIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
     return {'rfi': {'id': r.id, 'project_id': r.project_id, 'rfi_no': r.rfi_no, 'kind': r.kind, 'title': r.title, 'status': r.status, 'due_date': r.due_date, 'response': r.response}}
 
 
-@router.patch('/rfis/{rfi_id}')
-def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
-    r = db.get(ProjectRfi, rfi_id)
-    if r is None:
-        raise HTTPException(404, 'RFI/Submittal not found.')
+def patch_rfi(db, user, r, v):
     _require_project(db, user, r.project_id)
     if v.status is not None:
         if v.status not in RFI_STATUSES:
@@ -544,6 +565,15 @@ def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE
         r.title = v.title.strip()
     if v.due_date is not None:
         r.due_date = _iso(v.due_date, 'Due date')
+    return r
+
+
+@router.patch('/rfis/{rfi_id}')
+def update_rfi(rfi_id: int, v: RfiPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    r = db.get(ProjectRfi, rfi_id)
+    if r is None:
+        raise HTTPException(404, 'RFI/Submittal not found.')
+    r = patch_rfi(db, user, r, v)
     db.flush()
     add_audit(db, 'update', 'rfi', r.id, 'Updated RFI or submittal', actor=user.username)
     db.commit()
@@ -596,8 +626,7 @@ def list_boq(project_id: int | None = None, user: User = Depends(current_user), 
     ]}
 
 
-@router.post('/boq')
-def create_boq(v: BoqIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+def build_boq(db, user, v):
     _require_project(db, user, v.project_id)
     if v.unit not in BOQ_UNITS:
         raise HTTPException(422, f'Unit must be one of: {", ".join(BOQ_UNITS)}')
@@ -606,6 +635,12 @@ def create_boq(v: BoqIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
         unit=v.unit, planned_qty=v.planned_qty, completed_qty=v.completed_qty,
         rate_paise=int(v.rate_paise), created_by=user.id,
     )
+    return b
+
+
+@router.post('/boq')
+def create_boq(v: BoqIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    b = build_boq(db, user, v)
     db.add(b)
     db.flush()
     add_audit(db, 'create', 'boq_item', b.id, 'Added BOQ item', actor=user.username)
@@ -614,11 +649,7 @@ def create_boq(v: BoqIn, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Se
     return {'boq_item': {'id': b.id, 'item_code': b.item_code, 'planned_qty': b.planned_qty, 'completed_qty': b.completed_qty, 'rate_paise': b.rate_paise}}
 
 
-@router.patch('/boq/{item_id}')
-def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
-    b = db.get(BoqItem, item_id)
-    if b is None:
-        raise HTTPException(404, 'BOQ item not found.')
+def patch_boq(db, user, b, v):
     _require_project(db, user, b.project_id)
     for key in ('item_code', 'description'):
         value = getattr(v, key)
@@ -636,6 +667,15 @@ def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRIT
         b.rate_paise = int(v.rate_paise)
     if v.completed_qty is not None:
         b.completed_qty = v.completed_qty
+    return b
+
+
+@router.patch('/boq/{item_id}')
+def update_boq(item_id: int, v: BoqPatch, user: User = Depends(permit(*WORK_WRITE_ROLES)), db: Session = Depends(get_db)):
+    b = db.get(BoqItem, item_id)
+    if b is None:
+        raise HTTPException(404, 'BOQ item not found.')
+    b = patch_boq(db, user, b, v)
     db.flush()
     add_audit(db, 'update', 'boq_item', b.id, 'Updated BOQ item', actor=user.username)
     db.commit()

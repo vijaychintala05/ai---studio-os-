@@ -194,6 +194,8 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
         if problem:
             return problem
     if sink is not None:
+        if kind == 'update_task' and payload.get('id') in sink.get('bulk_task_ids', ()):
+            return {'error': 'This task already has a reassignment proposal in this turn.'}
         proposals = sink.setdefault('proposals', [])
         if any(p['kind'] == kind and p['payload'] == payload for p in proposals):
             return {'error': 'That change is already proposed.'}
@@ -245,3 +247,4 @@ def run_action(db, user, args: dict, source_id, sink: dict | None = None) -> dic
         proposals.append({'key': key, 'kind': kind, 'payload': payload,
                           'site_expense': key == 'site_expense_draft' and payload.get('site_expense') is True})
     return {'status': said or 'Draft ready for review. Nothing has been posted or saved.', 'action': key}
+

@@ -33,7 +33,7 @@ from .db import (AccountingEntity,ApprovalTicket,ApprovalTicketItem,Document,GLA
     ChatMessage,NewTypeInbox,SchemaDesign,RecordType,User,add_audit,now)
 from .ticket_intelligence import source_evidence,review_flags,item_diff,clean_phone
 from .project_links import client_record, company_options, matching_clients, projects_for_first_company, validate_project_links
-from . import project_membership, project_parties
+from . import project_membership, project_parties, work_hub_tickets
 from . import form_fields
 from . import project_budget
 from . import roles
@@ -60,11 +60,12 @@ FINANCE_TYPES={'finance_setup','finance_po','finance_bill','finance_payment','fi
              *CHART_TYPES,
              'finance_open_petty_cash','finance_enable_cash','finance_expense','finance_reverse_expense','finance_correct_expense',
              'finance_reimburse_staff','finance_reverse_staff_payment',TOPUP,REVERSE_TOPUP,CATEGORY_TYPE,CATEGORY_RETIRE_TYPE,FIN_ITEM_TYPE,FIN_ITEM_RETIRE_TYPE} | RETIRED_TRACKER_FINANCE_KINDS | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BANK_FEED_TYPES | ATTACHMENT_TYPES | SALES_QUOTE_TYPES | SALES_INVOICE_TYPES | SALES_RECEIPT_TYPES | NOTE_TYPES | TAX_SETTING_TYPES | RECURRING_BUDGET_TYPES | BOOKS_EXTRA_TYPES
-ITEM_TYPES=UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
+ITEM_TYPES={work_hub_tickets.TYPE}|UNIVERSAL_TYPES|FINANCE_TYPES|WORK_TYPES|TIME_TYPES|PEOPLE_TYPES|PERIOD_TYPES|BUDGET_TYPES|TAX_TYPES|VIEW_TYPES|CONVERSATION_TYPES|set(project_parties.FIELDS)|project_budget.PROJECT_BUDGET_TYPES|{project_membership.TYPE,task_controls.TASK_CONTROLS_TYPE,task_controls.TASK_TEMPLATE_CREATE_TYPE,task_controls.TASK_TEMPLATE_DELETE_TYPE,DOC_CATEGORY_TYPE,'create_project','update_project','create_client','update_client','create_vendor','update_vendor',
             'create_task','update_task','task_comment','record_cost','update_cost','record_payment','legacy_money_action','reverse_saved_ticket',
             'site_update','generic_record','suggest_schema','propose_data_type',form_fields.RULE_TYPE} | form_fields.OWNER_ONLY_TYPES
 DEFAULT_POLICY={name:['admin'] for name in ITEM_TYPES}
 ALLOWED_FIELDS={
+ work_hub_tickets.TYPE: work_hub_tickets.FIELDS,
  project_membership.TYPE: project_membership.FIELDS,
  form_fields.RULE_TYPE: form_fields.RULE_FIELDS,
  form_fields.PERSON_VALUES_TYPE: {'user_id', 'custom'},
@@ -392,7 +393,10 @@ def snapshot_for_edit(db,kind,data):
 GSTIN_PATTERN = r'[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]'
 
 
-def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo'):
+def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,provider='demo', *, hub_before=None):
+    if intent == work_hub_tickets.TYPE:
+        if hub_before is None or work_hub_tickets.snapshot(db, session.user_id, data) != hub_before:
+            raise ValueError('Open Ask Studio and prepare a fresh Work Hub proposal.')
     if intent in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if intent not in ITEM_TYPES:raise ValueError('Unsupported ticket item type')
@@ -444,7 +448,7 @@ def add_proposal(db:Session,session,intent:str,data:dict,source_message_id:int,p
         db.add(ticket);db.flush()
     first=db.get(ChatMessage,source_message_id)
     if not ticket.summary:ticket.summary=(first.content if first else 'Conversation proposal')[:500]
-    before=snapshot_for_edit(db,intent,data)
+    before=hub_before if intent == work_hub_tickets.TYPE else snapshot_for_edit(db,intent,data)
     flags=review_flags(db,intent,data) if intent not in CHART_TYPES else []
     if intent in ('finance_expense', 'finance_po', 'finance_bill', 'finance_direct_bill', 'record_cost'):
         pid = data.get('project_id')
@@ -539,6 +543,9 @@ def _project_dates_in_order(db, d, kind):
 
 
 def validate_item(db:Session,item):
+    if item.item_type == work_hub_tickets.TYPE:
+        work_hub_tickets.validate(db, item)
+        return item.after_data
     from .expense_images import ADDITIONAL_RECEIPT_KINDS, validate_receipts
 
     if item.item_type in ADDITIONAL_RECEIPT_KINDS and 'receipt_ids' in item.after_data:
@@ -873,6 +880,8 @@ def validate_item(db:Session,item):
 
 
 def apply_item(db:Session,item,actor):
+    if item.item_type == work_hub_tickets.TYPE:
+        return work_hub_tickets.apply(db, item, actor)
     if item.item_type in RETIRED_TRACKER_KINDS:
         raise ValueError(BOOKS_ENTRY_MESSAGE)
     if item.item_type == project_budget.BUDGET_FROM_INVOICE_TYPE:

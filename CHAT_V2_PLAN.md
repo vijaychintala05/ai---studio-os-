@@ -22,6 +22,52 @@ The browser checks in tests/check_agent_chat_metering_mobile.py cover widths 360
 Run node --test tests/chat_turn_resume.test.mjs for the replay cases. Keep the rollout disabled until the
 full acceptance evidence is available.
 
+## Coverage PR inventory
+
+PR B starts from `6f0e58405a3575563df143f689043b4542c1887f`. Use the shared acceptance round for A and B. Keep feature gates and human approval in place.
+
+| Area | Reuse on main | Remaining scope |
+|---|---|---|
+| Workflows | Existing task, project, People, finance, SOP and review tools | Ask Studio now reads Books receivable and payable ageing totals through the screen report engine with an explicit company scope. Verify screen parity by role, then fill measured gaps and test dependent work. Recheck #369 for overlap before touching leave or provider handling. |
+| Knowledge | Approved SOP lookup, revision checks and attachment intake | Approved SOP search now ranks exact codes and searches approved responsibility and other text fields. Scoped studio, Design, Site and Accounts preferences use the existing audited admin settings. Guidance revisions can be previewed and restored through admin settings history. V2 also retrieves approved document excerpts with source links and checks current access and content when a reply is reopened. Page-level extraction and retrieval measurement remain open. |
+| Voice and multilingual | Existing transcription endpoint, language selector and browser dictation | Server recording now supports cancellation and a separate editable preview. Verify phone microphones, browser dictation and mixed-language understanding in acceptance. |
+| Owner controls and proactive work | Usage ledger, turn worker, scheduled rhythm and chat alerts | The owner-only approved-leave deadline preview is read-only and off by default. Site blocker previews also remain off by default and use the latest saved report and open task dependencies. The owner can pause either preview through the audited Chat settings. Neither preview participates in external alert delivery. The owner usage panel now reports metered turn outcomes and reported spend per completed turn. Remaining triggers, deduplication, and automation run controls are open. |
+| Release | Existing V2 gates and ticket approvals | Combined acceptance, rollback drill and a separate release decision. |
+
+### Advanced project and task coverage
+
+Ask Studio reads milestones, drawing revision status, RFIs and BOQ progress from the same Work hub readers.
+It asks which project before fetching a register. Access changes hide old protected replies.
+The summary omits attachment URLs and BOQ rates. Work hub edits still belong on the normal screen;
+these particular Work hub write routes currently commit directly and are not exposed as AI tools.
+
+Ask Studio can propose reassignment of two to five selected open tasks from one project to one person on
+the existing task form. The resulting ticket uses the normal before/after review. A missing, closed or foreign
+task prevents the entire draft. No task or collaborator changes before approval, and a stale record is handled
+by the existing ticket conflict check. Capacity-based recommendations and larger/dependent workflows
+are separate coverage items, not counted as complete here.
+
+### Scheduled owner briefing
+
+The existing scheduler can prepare one in-app marker per day for a configured active Admin reviewer. It is
+off at the server and paused in Settings by default, and also requires interactive V2. Retry can only prepare
+the same daily marker, with no provider, messages, or business writes. The owner’s current My Work brief is
+built on read, so no protected record text is persisted in the marker. The normal Today/My Work and Daily
+Rhythm features stay unchanged.
+
+### Workload and financial reporting
+
+Project capacity compares task-form members using the Work hub overload flag, overdue tasks and open tasks.
+This is a current snapshot for reviewers, not automatic assignment or a prediction of spare hours.
+Books performance reads one calendar month of company budget variance or one project's recorded profitability.
+Only the selected project's rows are returned. Missing costs are not imputed. The card is not a forecast.
+
+### Distribution proposals
+
+Owners and managers may request a split of two to five open project tasks across named members.
+Use Work hub overload flags, open counts and overdue counts. Suggestions are not a schedule or an hours forecast.
+A failed validation stages no part of the split. The existing ticket review remains mandatory.
+
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the
 answer depends on them, and prepares changes for review in the same conversation. It survives a dropped phone connection, keeps
@@ -171,3 +217,41 @@ cases used, you choose which ones, anonymise them, and approve them first (decis
 - PR #370 (steps 1 and 2) and PR #371 (step 3: spending limits) are open and not merged.
 - The principle in section 3 (item 8), the parity gate in section 6 and the model-upgrade checklist (section 8) are written but not
   yet built: the parity tests and the extra example cases come with the workflow steps.
+
+### Disable and recover Ask Studio without replaying an action
+
+Keep legacy chat available for new requests. Do not run this procedure against production without release approval.
+
+1. Before a planned disable, stop admitting new pilot traffic, let admitted V2 turns finish with the current worker, and confirm that no turns are queued or running. Record the pilot settings and commit. Do not purge turns, tickets, or message history.
+2. In the isolated rollback drill, disable V2 before reloading a tab that is following a fictional turn. Check that the user is directed to Chat history or Tickets and the browser does not resend the pending request through legacy chat. Confirm separately that a new unrelated request can still use legacy chat.
+3. Open the same conversation from regular Chat history and the proposal from the regular Tickets screen. Verify current access on a second account and after a permission change. Pending proposals are not counted as applied changes.
+4. Re-enable V2 in the same isolated environment and reload the original tab. Verify that resume retains the original request ID. Confirm one final reply, one approved ticket, and one domain record after an approval retry. If the worker interrupted the turn, inspect history and Tickets before choosing to make a new request.
+5. Record both phone widths and the physical-device result separately from CI. Leave proactive delivery off. Any missing history, unaccounted turn, or duplicate proposal blocks release.
+
+
+### PR B — attachment recovery and approved passages
+
+- Retry a failed attachment handoff with the retained File in the same account, conversation and project. Check the intake ID is reused. A reselected file or reload is not covered by this in-memory safeguard. Check Inbox and Tickets before uploading again.
+- Search two approved fictional documents and compare by their returned IDs. Verify extracted line references; page labels require retained page boundaries. Revoke one document and repeat: expect no comparison or excerpts. This is keyword retrieval, not semantic indexing.
+- Release remains gated. These checks do not demonstrate background delivery or physical-device acceptance.
+
+### PR B · In-app automation recovery pilot (disabled)
+
+Do not enable before interactive sign-off. This is a separate gate from the owner-only briefing.
+For an authorized isolated drill only, enable V2 and STUDIOOS_CHAT_AUTOMATIONS, then configure the active
+Admin reviewer and one pilot recipient per briefing in All settings → Chat. Set the Books company explicitly.
+Site and leave also require their existing preview switches. When the new server gate is present, these
+two alerts run through the reviewer-scoped scheduler rather than the legacy on-open preview.
+
+- Resume one workflow at a time in AI settings. Staff, site and Books use the configured studio hour;
+  site blockers, leave and unlinked uploads are polled in 15-minute windows on scheduler ticks. This is
+  not a real-time push service. Only the configured reviewer can run a check manually.
+- Recheck the same window twice. Expect one opaque card marker per recipient, date, workflow version,
+  scope and event snapshot. The history can show multiple attempts. No text is saved in marker or job history.
+- Fail a reader, then retry in AI settings. Pause, change reviewer, revoke access, cancel leave or link the
+  upload to a ticket and reopen Ask Studio. The old card must disappear. A changed event waits for a fresh scan.
+- Recovery shows the uploader their own unlinked image/PDF IDs. Open Inbox and review the original source.
+  It does not assume every upload is a bill, call a model, send notifications or create a second ticket.
+  Bill extraction and approval remain on the existing attachment and Inbox paths.
+- Roll back by pausing each job. Pause both legacy preview settings before removing the automation server
+  gate to avoid reverting to legacy on-open alerts. Keep all historical markers and ticket records.

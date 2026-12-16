@@ -73,6 +73,14 @@ def _s(*args, **kw) -> Setting:
     return Setting(*args, **kw)
 
 
+CHAT_GUIDANCE = (
+    ('chat_guidance_studio', 'Studio guidance'),
+    ('chat_guidance_design', 'Design guidance'),
+    ('chat_guidance_site', 'Site guidance'),
+    ('chat_guidance_accounts', 'Accounts guidance'),
+)
+
+
 SETTINGS: tuple[Setting, ...] = (
     # ---- AI and spending
     _s('ai_provider', 'ai', 'Which AI answers, and its keys', 'Connect an AI, paste its key and test it.', edit=SCREEN, view='settings'),
@@ -103,6 +111,40 @@ SETTINGS: tuple[Setting, ...] = (
        env='STUDIOOS_OUTPUT_USD_PER_1M', default=''),
 
     # ---- Chat
+    *(_s(key, 'chat', label,
+         'Optional wording and format preferences for Ask Studio. Do not include private information.',
+         kind='guidance', edit=PANEL, default='',
+         note='Studio preferences apply first. Your team preferences take priority on wording and format.')
+      for key, label in CHAT_GUIDANCE),
+    _s('chat_leave_preview_paused', 'chat', 'Pause approved-leave deadline preview',
+       'Hide the owner preview while it is paused. The server must enable it first.',
+       kind='bool', edit=PANEL, default=False),
+    *(_s('chat_auto_' + key + '_paused', 'chat', 'Pause ' + label,
+         'In-app only. Resume after interactive cutover and server approval. Uses the scheduled briefing reviewer.',
+         kind='bool', edit=PANEL, default=True)
+      for key, label in (('staff', 'staff briefing'), ('site', 'site briefing'), ('finance', 'Books briefing'),
+                         ('leave', 'leave conflict scans'), ('blockers', 'site blocker scans'),
+                         ('intake', 'upload recovery scans'))),
+    *(_s('chat_auto_' + key + '_recipient', 'chat', label + ' recipient ID',
+         'One active recipient for this pilot. Use 0 for none. Access is checked again when opening the card.',
+         kind='int', edit=PANEL, default=0, low=0, high=2147483647)
+      for key, label in (('staff', 'Staff briefing'), ('site', 'Site briefing'), ('finance', 'Books briefing'),
+                         ('intake', 'Upload recovery'))),
+    _s('chat_auto_company_id', 'chat', 'Books briefing company ID',
+       'Choose one explicit accounting entity. Use 0 to disable the Books briefing.',
+       kind='int', edit=PANEL, default=0, low=0, high=2147483647),
+    _s('chat_brief_paused', 'chat', 'Pause scheduled Ask Studio briefing',
+       'Keep the in-app owner briefing paused. It does not send messages or run AI.',
+       kind='bool', edit=PANEL, default=True),
+    _s('chat_brief_owner_id', 'chat', 'Scheduled briefing reviewer ID',
+       'Set an active Admin account as the only recipient and reviewer. Use 0 for no reviewer.',
+       kind='int', edit=PANEL, default=0, low=0, high=2147483647),
+    _s('chat_brief_hour', 'chat', 'Scheduled briefing hour',
+       'Prepare the in-app briefing each day at this hour in the studio time zone (24-hour clock).',
+       kind='int', edit=PANEL, default=9, low=0, high=23),
+    _s('chat_site_preview_paused', 'chat', 'Pause possible site blockers',
+       'Hide the owner preview while it is paused. The server must enable it first.',
+       kind='bool', edit=PANEL, default=False),
     _s('chat_agent', 'chat', 'Agent chat', 'The chat works as an agent: it looks things up and drafts changes for you to '
        'approve.', kind='bool', edit=PANEL, env='STUDIOOS_AGENT_CHAT', default=False,
        note='Needs "Agent drafts" and "Cards in chat" on too.'),
@@ -247,6 +289,11 @@ BY_KEY = {s.key: s for s in SETTINGS}
 
 def parse(spec: Setting, raw) -> object:
     """A typed value from text (the server file or the settings table), or raise ValueError with plain words."""
+    if spec.kind == 'guidance':
+        if not isinstance(raw, str):
+            raise ValueError(f'{spec.label} must be text.')
+        if any(ord(char) < 32 and char not in '\n\t\r' for char in raw):
+            raise ValueError(f'{spec.label} contains an unsupported control character.')
     text = str(raw).strip()
     if spec.kind == 'bool':
         low = text.casefold()

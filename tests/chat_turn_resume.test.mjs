@@ -157,3 +157,167 @@ test('Stop requests cancellation once and leaves the turn eligible for recovery'
   assert.equal(rec.stopping, true);
   assert.equal(rec.status, undefined);
 });
+
+function voiceClient(state, overrides = {}) {
+  const scope = {
+    state, clearTimeout, setTimeout, AbortController, Blob, render() {}, notify() {},
+    $: () => null, esc: text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+    ...overrides,
+  };
+  const helpers = source.slice(source.indexOf('let voiceCapture = null'), source.indexOf('async function cxVoiceWav('));
+  const capture = source.slice(source.indexOf('async function cxRecordVoice('), source.indexOf('async function toggleMic('));
+  return runInNewContext(helpers + capture +
+    '\n({cxVoiceContext, cxStageVoice, cxActiveVoicePreview, cxVoicePreviewHtml, cxUseVoicePreview, cxRecordVoice, cxCancelVoice})',
+    scope);
+}
+
+test('the transcript remains editable without replacing typed text or submitting a message', () => {
+  const state = {session: 1, sessionId: 'fictional-thread', scope: {project_id: 42}, draftText: 'Typed text'};
+  const voice = voiceClient(state);
+  assert.equal(voice.cxStageVoice(' </textarea><script> ', voice.cxVoiceContext()), true);
+  assert.equal(state.draftText, 'Typed text');
+  assert.doesNotMatch(voice.cxVoicePreviewHtml(), /<script>/);
+  assert.match(voice.cxVoicePreviewHtml(), /&lt;\/textarea>/);
+  voice.cxActiveVoicePreview().text = ' నమూనా project ';
+  assert.equal(voice.cxUseVoicePreview(), true);
+  assert.equal(state.draftText, 'Typed text నమూనా project');
+  assert.equal(voice.cxActiveVoicePreview(), null);
+});
+
+test('the transcript cannot be staged or used in a different project or login', () => {
+  const state = {session: 1, sessionId: 'fictional-thread', scope: {project_id: 42}};
+  const voice = voiceClient(state);
+  const context = voice.cxVoiceContext();
+  assert.equal(voice.cxStageVoice('Fictional voice', context), true);
+  state.scope.project_id = 43;
+  assert.equal(voice.cxUseVoicePreview(), false);
+  assert.equal(voice.cxStageVoice('Late fictional response', context), false);
+  state.scope.project_id = 42;
+  state.session++;
+  assert.equal(voice.cxVoicePreviewHtml(), '');
+});
+
+test('cancelling while the microphone opens stops its late stream without recording', async () => {
+  const state = {session: 1, sessionId: 'f', draftText: 'Existing text'};
+  let grant, begin, stopped = 0, posts = 0;
+  const stream = new Promise(resolve => { grant = resolve; });
+  const entered = new Promise(resolve => { begin = resolve; });
+  const voice = voiceClient(state, {
+    askConfirm: async () => true,
+    navigator: {mediaDevices: {getUserMedia: () => { begin(); return stream; }}},
+    api: async () => { posts++; },
+  });
+  const recording = voice.cxRecordVoice();
+  await entered;
+  assert.equal(state.voiceStatus, 'Opening microphone…');
+  voice.cxCancelVoice();
+  grant({getTracks: () => [{stop: () => { stopped++; }}]});
+  await recording;
+  assert.equal(stopped, 1);
+  assert.equal(posts, 0);
+  assert.equal(state.draftText, 'Existing text');
+  assert.equal(voice.cxActiveVoicePreview(), null);
+});
+
+function cutoverClient(context) {
+  const helper = source.slice(source.indexOf('const CX_PAUSED_TURN'), source.indexOf('function cxNewRequestId('));
+  return runInNewContext(helper + '\n({cxSendTextTurn, cxRecoverablePause})', context);
+}
+
+test('a pending V2 retry never replays through legacy chat after a rollback', async () => {
+  const calls = [];
+  const fixture = cutoverClient({
+    cxChatV2: async () => false,
+    cxTurnChat: async (...args) => calls.push(['V2', ...args]),
+    cxStreamChat: async (...args) => calls.push(['legacy', ...args]),
+  });
+  await fixture.cxSendTextTurn(envelope.body, null, 'session', envelope.request_id);
+  await fixture.cxSendTextTurn({message: 'New question'}, null, 'session');
+  assert.deepEqual(calls, [
+    ['V2', envelope.body, null, 'session', envelope.request_id],
+    ['legacy', {message: 'New question'}, null, 'session'],
+  ]);
+});
+
+test('only a confirmed disabled flag turns a 404 into a recoverable pause', async () => {
+  let response = {v2: false}, checks = 0;
+  const fixture = cutoverClient({api: async path => {
+    assert.equal(path, '/api/ai/config');
+    checks++;
+    if (!response) throw new Error('Offline');
+    return response;
+  }});
+  assert.equal(await fixture.cxRecoverablePause({status: 403}), false);
+  assert.equal(checks, 0);
+  assert.equal(await fixture.cxRecoverablePause({status: 404}), true);
+  response = {v2: true};
+  assert.equal(await fixture.cxRecoverablePause({status: 404}), false);
+  response = null;
+  assert.equal(await fixture.cxRecoverablePause({status: 404}), false);
+});
+
+test('a rollback during replay keeps the original turn pointer and retry envelope', async () => {
+  let saved = null, cleared = 0;
+  const context = {
+    api: async () => ({v2: false}),
+    state: {user: {username: envelope.user}},
+    cxTurnSave: rec => { saved = rec; },
+    cxTurnClear: () => { cleared++; },
+    cxTurnStart: async () => {},
+    cxFollowTurn: async () => { throw Object.assign(new Error('Not found'), {status: 404}); },
+  };
+  const run = runInNewContext(
+    source.slice(source.indexOf('const CX_PAUSED_TURN'), source.indexOf('function cxNewRequestId(')) +
+    source.slice(source.indexOf('function cxDefinite('), source.indexOf('async function cxTurnStart(')) +
+    '\ncxTurnChat', context,
+  );
+  await assert.rejects(run(envelope.body, new AbortController(), 'session', envelope.request_id), error => {
+    assert.match(error.message, /Chat history and Tickets/);
+    assert.equal(error.requestId, envelope.request_id);
+    assert.equal(error.requestBody.message, envelope.body.message);
+    return true;
+  });
+  assert.equal(cleared, 0);
+  assert.equal(saved.request_id, envelope.request_id);
+});
+
+test('offline sends keep the composer, attachments and retry identity without enqueueing a turn', async () => {
+  const state = {draftText: 'Fictional site note', attachments: [{name: 'sample.pdf'}], messages: []};
+  const notices = [];
+  const start = source.indexOf('async function sendChat(');
+  const stop = source.indexOf('\n}', start);
+  const send = runInNewContext(source.slice(start, stop + 2) + '\nsendChat', {
+    state, navigator: {onLine: false}, notify: message => notices.push(message),
+  });
+  const original = JSON.stringify(state);
+  await send(state.draftText);
+  await send(envelope.body.message, [], 0, null, envelope.request_id, envelope.body);
+  assert.equal(JSON.stringify(state), original);
+  assert.equal(notices.length, 2);
+  assert.match(notices[0], /Nothing was sent.*Closing this tab/);
+});
+
+test('a lost attachment reply retries the original upload only in the original scope', async () => {
+  const state = {user: {username: 'fixture'}, session: 2, sessionId: 'proof', scope: {project_id: 10}};
+  const calls = [];
+  const file = {name: 'fictional.pdf'};
+  const send = runInNewContext(source.slice(source.indexOf('const cxIntakeAttempts'), source.indexOf('async function sendChat(')) +
+    '\ncxSendProjectAttachment', {state, encodeFile: async f => f, cxCompressImage: async f => f,
+      api: async (url, req) => {
+        calls.push([url, JSON.parse(req.body)]);
+        if (url === '/api/intake/upload') return {id: 31};
+        if (calls.length === 2) throw new TypeError('Lost response');
+        throw Object.assign(new Error('Already drafted'), {status: 409});
+      }});
+  await assert.rejects(send(file), /Lost response/);
+  await assert.rejects(send(file), /Inbox or Tickets/);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1][1].intake_id, 31);
+  assert.deepEqual(calls[1], calls[2]);
+  state.scope.project_id = 11;
+  await assert.rejects(send(file), /another conversation/);
+  state.scope.project_id = 10;
+  state.session++;
+  await assert.rejects(send(file), /another conversation/);
+  assert.equal(calls.length, 3);
+});

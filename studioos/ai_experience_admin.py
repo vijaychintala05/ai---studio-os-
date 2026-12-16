@@ -68,6 +68,28 @@ def _provider(db):
     return row.value if row else os.getenv('STUDIOOS_PROVIDER', 'demo')
 
 
+def _operation_summary(db, since):
+    from .ai_turn_models import AiTurn
+
+    rows = ai_usage.usage_by_turn(since)
+    turn_ids = [row['turn_id'] for row in rows]
+    outcomes = {}
+    # Keep the SQLite and PostgreSQL query parameter count bounded.
+    for i in range(0, len(turn_ids), 400):
+        outcomes.update(db.execute(select(AiTurn.id, AiTurn.status)
+                                   .where(AiTurn.id.in_(turn_ids[i:i + 400]))).all())
+    counts = {key: 0 for key in ('done', 'failed', 'cancelled', 'interrupted', 'running', 'queued', 'unavailable')}
+    for turn_id in turn_ids:
+        status = outcomes.get(turn_id)
+        counts[status if status in counts else 'unavailable'] += 1
+    totals = {key: sum(row[key] for row in rows) for key in ('calls', 'charged_micro', 'reserved_micro', 'blocked', 'unresolved')}
+    return {
+        'outcomes': counts,
+        **totals,
+        'reported_micro_per_completed': totals['charged_micro'] / counts['done'] if counts['done'] else None,
+    }
+
+
 @router.get('')
 def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
     provider = _provider(db)
@@ -86,8 +108,16 @@ def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
             .limit(20)
         )
     ]
-    return {'provider': provider, 'models': available_models(provider), 'routing': configured_routing(db, provider),
-            'days': 7, 'usage': ai_usage.usage_report(start.isoformat()), 'feedback': counts, 'reasons': reasons}
+    from .chat_briefing import admin_status
+    from .improve_wiring import _studio_local
+    from .db import now
+    from . import chat_automations
+    local = _studio_local(now())
+    briefing = admin_status(db, _user, local.date())
+    briefing['automations'] = chat_automations.status(db, _user, local)
+    return {'provider': provider, 'models': available_models(provider), 'briefing': briefing, 'routing': configured_routing(db, provider),
+            'days': 7, 'usage': ai_usage.usage_report(start.isoformat()), 'operations': _operation_summary(db, start.isoformat()),
+            'feedback': counts, 'reasons': reasons}
 
 
 @router.post('/routing')

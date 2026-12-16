@@ -7,9 +7,11 @@ are only drafted from here. Secrets are never returned, only whether they are se
 """
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from . import settings_catalog as C
@@ -25,7 +27,9 @@ HISTORY_LIMIT = 50
 
 class SettingIn(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    value: str | int | bool = Field(...)
+    value: str | int | bool | None = None
+    restore_revision: int | None = Field(default=None, gt=0)
+    reason: str = Field(default='', max_length=100)
 
 
 def _spec(key: str) -> C.Setting:
@@ -33,6 +37,33 @@ def _spec(key: str) -> C.Setting:
     if spec is None:
         raise HTTPException(404, 'There is no setting with that name.')
     return spec
+
+
+GUIDANCE_AUDIT_PREFIX = 'chat_guidance_revision:'
+
+
+def _revision_details(row):
+    if not row.entity_type.startswith(GUIDANCE_AUDIT_PREFIX):
+        return None
+    key = row.entity_type.removeprefix(GUIDANCE_AUDIT_PREFIX)
+    if key not in C.BY_KEY or C.BY_KEY[key].kind != 'guidance':
+        return None
+    try:
+        detail = json.loads(row.description)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(detail, dict) or not isinstance(detail.get('value'), str):
+        return None
+    return {'key': key, 'value': detail['value'], 'reason': detail.get('reason', ''),
+            'label': C.BY_KEY[key].label}
+
+
+def _record_guidance_revision(db, user, spec, value, reason='', restored_from=None):
+    detail = json.dumps({'value': value, 'reason': reason.strip()}, ensure_ascii=False)
+    if len(detail) > 700:
+        raise HTTPException(422, 'Use fewer control or escaped characters in the guidance and reason.')
+    add_audit(db, 'restore' if restored_from else 'update', GUIDANCE_AUDIT_PREFIX + spec.key,
+              restored_from or 0, detail, actor=user.username)
 
 
 @router.get('')
@@ -43,23 +74,46 @@ def all_settings(user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depend
 @router.get('/history')
 def history(user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depends(get_db)):
     """The latest setting changes, newest first (from the audit log, which cannot be edited)."""
-    rows = db.scalars(select(Audit).where(Audit.entity_type == 'setting')
-                      .order_by(Audit.created_at.desc(), Audit.id.desc()).limit(HISTORY_LIMIT))
-    return [{'id': r.id, 'when': r.created_at.isoformat() if r.created_at else None, 'who': r.actor,
-             'what': r.description} for r in rows]
+    rows = db.scalars(select(Audit).where(or_(
+        Audit.entity_type == 'setting', Audit.entity_type.startswith(GUIDANCE_AUDIT_PREFIX, autoescape=True)))
+        .order_by(Audit.created_at.desc(), Audit.id.desc()).limit(HISTORY_LIMIT))
+    out = []
+    for row in rows:
+        entry = {'id': row.id, 'when': row.created_at.isoformat() if row.created_at else None,
+                 'who': row.actor, 'what': row.description}
+        revision = _revision_details(row)
+        if revision:
+            prefix = f'Restored version #{row.entity_id} of' if row.action == 'restore' else 'Saved'
+            entry.update(what=f"{prefix} {revision['label']}", guidance_revision=revision)
+        out.append(entry)
+    return out
 
 
 @router.put('/{key}')
 def change(key: str, v: SettingIn, user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Depends(get_db)):
     spec = _spec(key)
+    raw = v.value
+    if v.restore_revision is not None:
+        if spec.kind != 'guidance' or v.value is not None:
+            raise HTTPException(422, 'Restore a guidance revision without sending a new value.')
+        row = db.get(Audit, v.restore_revision)
+        detail = _revision_details(row) if row is not None else None
+        if detail is None or detail['key'] != key:
+            raise HTTPException(404, 'This guidance revision was not found.')
+        raw = detail['value']
+    if raw is None:
+        raise HTTPException(422, 'Provide a value or a guidance revision.')
     try:
-        old, new = C.save(db, key, v.value)
+        old, new = C.save(db, key, raw)
     except PermissionError as ex:
         raise HTTPException(409, str(ex)) from None
     except ValueError as ex:
         raise HTTPException(422, str(ex)) from None
-    add_audit(db, 'update', 'setting', 0,
-              f'Changed "{spec.label}" from {C.display(spec, old)} to {C.display(spec, new)}'[:700], actor=user.username)
+    if spec.kind == 'guidance':
+        _record_guidance_revision(db, user, spec, new, v.reason, restored_from=v.restore_revision)
+    else:
+        add_audit(db, 'update', 'setting', 0,
+                  f'Changed "{spec.label}" from {C.display(spec, old)} to {C.display(spec, new)}'[:700], actor=user.username)
     db.commit()
     return {**C.describe(spec, db), 'message': f'Saved. {spec.label} is now {C.display(spec, new)}.'}
 
@@ -72,7 +126,10 @@ def reset(key: str, user: User = Depends(permit(*ADMIN_ONLY)), db: Session = Dep
     except PermissionError as ex:
         raise HTTPException(409, str(ex)) from None
     now_value = C.value(key, db)
-    add_audit(db, 'update', 'setting', 0,
-              f'Reset "{spec.label}" from {C.display(spec, old)} to {C.display(spec, now_value)}'[:700], actor=user.username)
+    if spec.kind == 'guidance':
+        _record_guidance_revision(db, user, spec, now_value, 'Reset to default')
+    else:
+        add_audit(db, 'update', 'setting', 0,
+                  f'Reset "{spec.label}" from {C.display(spec, old)} to {C.display(spec, now_value)}'[:700], actor=user.username)
     db.commit()
     return {**C.describe(spec, db), 'message': f'Reset. {spec.label} is now {C.display(spec, now_value)}.'}
