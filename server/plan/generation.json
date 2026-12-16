@@ -1,0 +1,13 @@
+{
+  "seed": 160030,
+  "plan_sha256": "319542324885a17a57cbe5b0bc0d5436b95200ab65829ff60d8436201b9ea54e",
+  "days": 30,
+  "employees": 15,
+  "money_events": 3007,
+  "new_information": 1500,
+  "new_kinds": 4,
+  "photos": 300,
+  "initial_tasks": 90,
+  "final_open_tasks": 90,
+  "accounting_balanced": true
+}
