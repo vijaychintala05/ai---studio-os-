@@ -394,16 +394,17 @@ document.addEventListener('submit', async e => {
 // a photo is shrunk on the phone (about 1600 px, JPEG) before it is sent, so it uploads fast on site
 function ppShrink(file) {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file), img = new Image();
+    const reader = new FileReader(), img = new Image();
     img.onload = () => {
       const scale = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
       c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
       c.toBlob(b => b ? resolve(b) : reject(new Error('The photo could not be read')), 'image/jpeg', 0.8);
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('The photo could not be read')); };
-    img.src = url;
+    const failed = () => reject(new Error('The photo could not be read'));
+    img.onerror = reader.onerror = failed;
+    reader.onload = () => { img.src = String(reader.result); };
+    reader.readAsDataURL(file);
   });
 }
 function ppBase64(blob) {
