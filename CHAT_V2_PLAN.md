@@ -55,6 +55,13 @@ the same daily marker, with no provider, messages, or business writes. The owner
 built on read, so no protected record text is persisted in the marker. The normal Today/My Work and Daily
 Rhythm features stay unchanged.
 
+### Workload and financial reporting
+
+Project capacity compares task-form members using the Work hub overload flag, overdue tasks and open tasks.
+This is a current snapshot for reviewers, not automatic assignment or a prediction of spare hours.
+Books performance reads one calendar month of company budget variance or one project's recorded profitability.
+Only the selected project's rows are returned. Missing costs are not imputed. The card is not a forecast.
+
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the
 answer depends on them, and prepares changes for review in the same conversation. It survives a dropped phone connection, keeps

@@ -157,3 +157,124 @@ def draft_bulk(db, user, args, source_id, sink):
             'assignee': assignee, 'task_ids': [p['payload']['id'] for p in batch],
             'unchanged': len(ids) - len(batch)}
 
+
+
+CAPACITY = 'project_team_capacity'
+CAPACITY_TOOL = {
+    'name': CAPACITY, 'description': 'Compare eligible project members before proposing a reassignment. '
+        'Use the Work hub overload check. Never assume that low task count means availability.',
+    'parameters': {'type': 'object', 'required': ['project_id'], 'properties': {'project_id': {'type': 'integer'}}},
+}
+
+
+def capacity(db, user, args, sink):
+    from .access import can_access_project
+    from .roles import APPROVER_ROLES, WORK_ROLES
+    from .task_panel import task_form_options
+    from .work_mgmt_routes import team_capacity
+
+    if user is None or user.role not in APPROVER_ROLES or user.role not in WORK_ROLES:
+        return {'error': 'Team planning is unavailable for this role.'}
+    ident = args.get('project_id')
+    if type(ident) is not int or ident <= 0 or not can_access_project(db, user, ident):
+        return {'error': 'Choose a project you can open.'}
+    context = task_form_options(db, user, ident)['project_context']
+    if not context:
+        return {'error': 'Choose an active project.'}
+    members = {p['id']: p['username'] for p in context['members']}
+    board = [r for r in team_capacity(user, db)['capacity'] if r['user_id'] in members]
+    board.sort(key=lambda r: (r['overloaded'], r['overdue_tasks'], r['open_tasks'], r['user_id']))
+    chat_sources.note(sink, 'project', ident)
+    chat_sources.note(sink, 'scope', user.id, 'team_capacity')
+    return {'title': 'Current workload · ' + context['project_name'],
+            'columns': ['Person', 'Open', 'Overdue', 'Overloaded', 'Basis'],
+            'rows': [[members[r['user_id']], r['open_tasks'], r['overdue_tasks'],
+                      'Yes' if r['overloaded'] else 'No', r['overload_basis']] for r in board[:MAX_ROWS]],
+            'truncated': len(board) > MAX_ROWS,
+            'note': 'Current workload only. Confirm the person and tasks before drafting a change.'}
+
+
+PERFORMANCE = 'books_performance'
+PERFORMANCE_TOOL = {
+    'name': PERFORMANCE,
+    'description': 'Read monthly company account budget variance or one project’s recorded profitability. Not a forecast.',
+    'parameters': {'type': 'object', 'required': ['report', 'month'], 'properties': {
+        'report': {'type': 'string', 'enum': ['budget_variance', 'project_profitability']},
+        'month': {'type': 'string', 'description': 'YYYY-MM'},
+        'company': {'type': 'string'}, 'project_id': {'type': 'integer'}}},
+}
+
+
+def performance(db, user, args, sink, message):
+    from calendar import monthrange
+    from datetime import date
+    from fastapi import HTTPException
+    from . import books_routes, entity_resolution as er
+    from .access import can_access_project
+    from .agent_pilot import _company_question, ask
+    from .db import Project
+    from .money_format import inr
+    from .roles import BOOKS_ROLES
+
+    if user is None or user.role not in BOOKS_ROLES:
+        return {'error': 'Your role does not include this Books report.'}
+    report, month = args.get('report'), args.get('month')
+    if report not in ('budget_variance', 'project_profitability'):
+        return {'error': 'Choose budget variance or project profitability.'}
+    try:
+        start = date.fromisoformat(str(month) + '-01')
+        if start.isoformat()[:7] != month:
+            raise ValueError
+    except ValueError:
+        return ask(sink, 'Which month should I use? Enter YYYY-MM.')
+    pid = args.get('project_id')
+    if report == 'budget_variance' and pid is not None:
+        return {'error': 'This report covers company accounts, not a single project.'}
+    project = None
+    if report == 'project_profitability':
+        if type(pid) is not int or pid <= 0 or not can_access_project(db, user, pid):
+            return ask(sink, 'Which project should I use for profitability?')
+        project = db.get(Project, pid)
+        if not project or project.deleted_at is not None:
+            return {'error': 'Choose an active project.'}
+    hint = args.get('company')
+    if hint is not None and (not isinstance(hint, str) or not hint.strip()
+                             or hint.strip().casefold() not in message.casefold()):
+        return ask(sink, 'Which company should I use for this report?')
+    choice = er.resolve_entity(db, user, hint=hint, project_id=pid)
+    if choice.reason == er.AMBIGUOUS_ENTITY:
+        return _company_question(sink, choice)
+    if not choice.resolved or (project and project.company_id and project.company_id != choice.entity_id):
+        return {'error': 'Choose an available company matching the project.'}
+    company = dict(choice.candidates)[choice.entity_id]
+    try:
+        if project:
+            end = start.replace(day=monthrange(start.year, start.month)[1])
+            data = books_routes.report_project_profitability(choice.entity_id, start.isoformat(), end.isoformat(), user, db)
+            row = next((r for r in data['rows'] if r['project_id'] == pid), None)
+            if row is None:
+                return {'error': 'No recorded project activity for this company and month. Do not assume zero profit.'}
+            chat_sources.note(sink, 'project', pid)
+            title = 'Recorded profitability · ' + project.name
+            columns = ['Measure', 'Amount']
+            rows = [[label, inr(row[field])] for label, field in (
+                ('Revenue', 'income_paise'), ('Direct costs', 'cogs_paise'), ('Gross profit', 'gross_profit_paise'),
+                ('Operating expenses', 'operating_expense_paise'), ('Approved staff time', 'staff_time_paise'),
+                ('Net profit', 'net_profit_paise'))]
+        else:
+            data = books_routes.report_budget_vs_actual(choice.entity_id, month, user, db)
+            if not data['rows']:
+                return {'error': 'No account budgets were recorded for this month. No variance is available.'}
+            title = 'Budget vs actual'
+            columns = ['Account', 'Budget', 'Actual', 'Variance', 'Status']
+            rows = [[r['name'], inr(r['budget_paise']), inr(r['actual_paise']), inr(r['variance_paise']), r['status']]
+                    for r in data['rows']]
+    except (HTTPException, ValueError):
+        return {'error': 'Books could not verify this report. Open Reports and check the chosen period.'}
+    chat_sources.note(sink, 'finance', choice.entity_id, PERFORMANCE)
+    link = {'kind': 'screen', 'view': 'reports', 'label': 'Open Books reports'}
+    if link not in sink.setdefault('report_links', []):
+        sink['report_links'].append(link)
+    return {'title': f'{title} · {company} · {month}', 'columns': columns, 'rows': rows[:MAX_ROWS],
+            'truncated': len(rows) > MAX_ROWS,
+            'note': 'Recorded amounts only. Missing costs are not estimated. Not a completion forecast.'}

@@ -248,7 +248,12 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         if report_tool:
             tools.append(report_tool)
         if v2:
+            from .roles import APPROVER_ROLES, WORK_ROLES, BOOKS_ROLES
             tools.extend([*agent_pilot.tools_for(user, ws), agent_workflows.REGISTER_TOOL])
+            if user and user.role in APPROVER_ROLES and user.role in WORK_ROLES:
+                tools.append(agent_workflows.CAPACITY_TOOL)
+            if user and user.role in BOOKS_ROLES:
+                tools.append(agent_workflows.PERFORMANCE_TOOL)
         system = system_prompt(drafts=drafts_enabled(), v2=v2)
         if v2:
             system += _guidance_for_turn(db, user, masker)
@@ -270,11 +275,16 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             reserve = _is_proposal_tool if v2 else None
 
         def execute(name, args):
-            if v2 and name == agent_workflows.REGISTER:
+            if v2 and name in (agent_workflows.REGISTER, agent_workflows.CAPACITY, agent_workflows.PERFORMANCE):
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
-                result = agent_workflows.read_register(db, user, args, sink)
+                if name == agent_workflows.CAPACITY:
+                    result = agent_workflows.capacity(db, user, args, sink)
+                elif name == agent_workflows.PERFORMANCE:
+                    result = agent_workflows.performance(db, user, args, sink, message)
+                else:
+                    result = agent_workflows.read_register(db, user, args, sink)
                 if 'columns' in result:
                     from .agent_blocks import table
                     block = table(result, result['title'])

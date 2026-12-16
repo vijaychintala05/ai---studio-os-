@@ -969,3 +969,76 @@ def test_work_register_asks_for_the_project_before_opening_a_register(admin, wor
     assert 'Which project should I look up?' in result['questions']
     assert not result.get('blocks')
 
+
+
+def test_workload_uses_eligible_team_and_matches_capacity_screen(admin, late_lake_house, model, drafts):
+    from studioos.agent_workflows import CAPACITY
+    replies, bodies = model
+    members = admin.get('/api/tasks/form-options', params={'project_id': late_lake_house}).json()['project_context']['members']
+    names = {row['id']: row['username'] for row in members}
+    board = admin.get('/api/work-mgmt/capacity').json()['capacity']
+    eligible = [r for r in board if r['user_id'] in names]
+    eligible.sort(key=lambda r: (r['overloaded'], r['overdue_tasks'], r['open_tasks'], r['user_id']))
+    replies.extend([_call(CAPACITY, {'project_id': late_lake_house}), _text('Here is the current capacity board.')])
+    output = _ask(admin, 'Compare the workload for Fictional Lake House.')
+    assert output['blocks'][0]['rows'] == [[names[r['user_id']], r['open_tasks'], r['overdue_tasks'],
+        'Yes' if r['overloaded'] else 'No', r['overload_basis']] for r in eligible[:8]]
+    assert not output.get('drafts')
+    with _login('site.dw') as site:
+        replies.extend([_call(CAPACITY, {'project_id': late_lake_house}), _text('Team planning is unavailable.')])
+        denied = _ask(site, 'Compare the workload for Fictional Lake House.')
+        assert CAPACITY not in {tool['name'] for tool in bodies[-2]['tools']}
+        assert not denied.get('blocks') and 'unavailable' in _result_told(bodies[-1])
+
+
+def test_books_performance_uses_normal_rows_and_rejects_stale_company(admin, books, model, drafts, monkeypatch):
+    from studioos import books_routes
+    from studioos.agent_workflows import PERFORMANCE
+    with SessionLocal() as db:
+        company = db.get(AccountingEntity, books['design']).name
+    calls = []
+    def budget(entity_id, year_month, user, db):
+        calls.append((entity_id, year_month))
+        return {'rows': [{'name': 'Fictional sample cost', 'budget_paise': 100001, 'actual_paise': 120003,
+                          'variance_paise': -20002, 'status': 'Over budget'}]}
+    monkeypatch.setattr(books_routes, 'report_budget_vs_actual', budget)
+    args = {'report': 'budget_variance', 'month': '2026-11', 'company': company}
+    replies, bodies = model
+    replies.extend([_call(PERFORMANCE, args), _text('The recorded amounts are shown below.')])
+    output = _ask(admin, f'Show November 2026 budget variance for {company}.')
+    assert calls == [(books['design'], '2026-11')]
+    assert output['blocks'][0]['rows'] == [['Fictional sample cost', inr(100001), inr(120003), inr(-20002), 'Over budget']]
+    assert ('finance', books['design'], PERFORMANCE) in _sources(output['session_id'])
+    replies.extend([_call(PERFORMANCE, args), _text('Which company should I use?')])
+    missing = _ask(admin, 'Show November 2026 budget variance.', output['session_id'])
+    assert missing['questions'] and not missing.get('blocks') and len(calls) == 1
+    with _login('site.dw') as site:
+        replies.extend([_call(PERFORMANCE, args), _text('Books reports are unavailable.')])
+        denied = _ask(site, f'Show November 2026 budget variance for {company}.')
+        assert PERFORMANCE not in {tool['name'] for tool in bodies[-2]['tools']}
+        assert not denied.get('blocks') and len(calls) == 1
+
+
+def test_project_profitability_never_returns_other_projects_or_zero_for_missing_activity(admin, books, model, drafts, monkeypatch):
+    from studioos import books_routes
+    from studioos.agent_workflows import PERFORMANCE
+    with SessionLocal() as db:
+        company = db.get(AccountingEntity, books['design']).name
+    rows = [{'project_id': None, 'project_name': 'Fictional overhead'},
+            {'project_id': books['project_id'], 'income_paise': 90501, 'cogs_paise': 7500,
+             'gross_profit_paise': 83001, 'operating_expense_paise': 502, 'staff_time_paise': 100, 'net_profit_paise': 82399}]
+    def profit(entity_id, start, end, user, db):
+        assert (entity_id, start, end) == (books['design'], '2028-02-01', '2028-02-29')
+        return {'rows': rows}
+    monkeypatch.setattr(books_routes, 'report_project_profitability', profit)
+    args = {'report': 'project_profitability', 'company': company, 'project_id': books['project_id'], 'month': '2028-02'}
+    replies, bodies = model
+    for populated in (True, False):
+        replies.extend([_call(PERFORMANCE, args), _text('Here is what Books could verify.')])
+        result = _ask(admin, f'Show project profitability for {company} in February 2028.')
+        assert 'Fictional overhead' not in _result_told(bodies[-1])
+        if populated:
+            assert result['blocks'][0]['rows'][-1] == ['Net profit', inr(82399)]
+            rows.pop()
+        else:
+            assert not result.get('blocks') and 'No recorded project activity' in _result_told(bodies[-1])
