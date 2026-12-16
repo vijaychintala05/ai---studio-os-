@@ -220,14 +220,24 @@ function bkUpdateDueSummary(form) {
   const boxes = Array.from(form.querySelectorAll('input[name="due_pick"]:not(:disabled)'));
   const picked = boxes.filter(cb => cb.checked);
   let total = 0;
+  let invalid = false;
   picked.forEach(cb => {
     const [kind, id] = cb.value.split(':');
     const inp = form.querySelector(`[name="due_amt_${kind}_${id}"]`);
-    total += bkParsePaise(inp ? inp.value : 0);
+    const amount = bkParsePaise(inp.value);
+    const error = amount <= 0 ? 'Enter a positive amount with up to two decimal places.'
+      : amount > Number(cb.dataset.available) ? 'Enter no more than ' + bkRs(Number(cb.dataset.available)) + '.' : '';
+    inp.setCustomValidity(error);
+    invalid ||= Boolean(error);
+    total += amount;
   });
-  const out = document.getElementById('bkDueSummary');
-  if (out) out.textContent = `${picked.length} bill${picked.length === 1 ? '' : 's'} selected · Total ${bkRs(total)}`;
-  const allCb = document.getElementById('bkDueSelectAll');
+  form.querySelectorAll('input[name^="due_amt_"]').forEach(input => {
+    if (!input.closest('tr').querySelector('[name=due_pick]').checked) input.setCustomValidity('');
+  });
+  const out = form.querySelector('#bkDueSummary');
+  const issue = invalid && form.querySelector('input:invalid')?.validationMessage;
+  if (out) out.textContent = `${picked.length} bill${picked.length === 1 ? '' : 's'} selected · ${issue || "Total " + bkRs(total)}`;
+  const allCb = form.querySelector('#bkDueSelectAll');
   if (allCb) {
     allCb.checked = boxes.length > 0 && picked.length === boxes.length;
     allCb.indeterminate = picked.length > 0 && picked.length < boxes.length;
@@ -251,6 +261,7 @@ function bkBillsDueHtml() {
   const week = (d.due_this_week || []).filter(filterRow);
   const later = (d.due_later || []).filter(filterRow);
   const shownCount = overdue.length + week.length + later.length;
+  const eligible = rawAll.filter(r => filterRow(r) && Number(r.available_payment_paise ?? r.owed_paise) > 0).length;
   const accounts = (d.paying_accounts && d.paying_accounts[String(entId)]) || [];
   const defaultAcc = accounts.find(a => !/\bcash\b/i.test(String(a.name || ''))) || accounts[0];
   const defaultAccId = defaultAcc ? Number(defaultAcc.id) : null;
@@ -268,13 +279,13 @@ function bkBillsDueHtml() {
     vendorBanner + '<div data-bk-due-credit-panel></div>' +
     `<form id="bkPaySelectedForm" data-entity="${Number(entId)}" data-request-key="${esc(formRequestKey())}">` +
     (companyPicker ? `<div class="g-form section-gap">${companyPicker}</div>` : '') +
-    `<div class="money-summary-bar"><label class="checkbox-row"><input type="checkbox" id="bkDueSelectAll"> <span>Select all (${shownCount})</span></label>` +
+    `<div class="money-summary-bar"><label class="checkbox-row"><input type="checkbox" id="bkDueSelectAll"${eligible ? '' : ' disabled'}> <span>Select all (${eligible})</span></label>` +
     `<strong id="bkDueSummary" aria-live="polite">0 bills selected · Total ₹0.00</strong></div>` +
     bkDueGroupHtml('Overdue', overdue) + bkDueGroupHtml('Due this week', week) + bkDueGroupHtml('Due later', later) +
     `<div class="g-form money-form-divider"><label class="g-field"><span>Pay from</span><select name="paid_through_id" class="form-input" required>${accOpts}</select></label>` +
     `<label class="g-field"><span>Payment date</span><input type="date" name="payment_date" class="form-input" required value="${esc(d.today || '')}" max="${esc(d.today || '')}"></label>` +
     `<label class="g-field"><span>Reference (UTR or cheque no.)</span><input name="payment_reference" class="form-input" maxlength="120" required placeholder="UTR / cheque ref"></label></div>` +
-    `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
+    `<div class="money-form-actions"><button type="submit" class="btn btn-primary"${eligible ? '' : ' disabled'}>Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
 const bkAddDays = addDaysIso;
@@ -1954,7 +1965,11 @@ document.addEventListener('change', e => {
   if (creditForm && e.target.name === 'credit_id') { bkUpdateCreditPreview(creditForm, true); return; }
   if (e.target.id === 'bkDueCompany') {
     state.bk.dueCompanyId = Number(e.target.value);
-    render();
+    const drawer = e.target.closest('#senseDrawerBody');
+    if (drawer) {
+      drawer.innerHTML = bkBillsDueHtml();
+      drawer.querySelector('#bkDueCompany')?.focus();
+    } else render();
     return;
   }
   const payForm = e.target.closest('#bkPaySelectedForm');

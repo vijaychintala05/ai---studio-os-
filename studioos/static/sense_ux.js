@@ -397,6 +397,7 @@ document.addEventListener('click', async e => {
     approveBtn.disabled = true;
     try {
       await api(`/api/tickets/${tid}/approve-and-save`, {method: 'POST', body: JSON.stringify({})});
+      document.querySelectorAll(`#toasts [data-pending-ticket="${tid}"]`).forEach(node => node.remove());
       notify('Approved and saved.');
       closeSenseDrawer();
       state.bk.home = null;
@@ -424,8 +425,15 @@ document.addEventListener('click', async e => {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !e.defaultPrevented && !$('dpSheet')) {
     senseCloseQuickMenu();
+    const bill = document.querySelector('#senseDrawer #bkBillForm');
+    if (SENSE_DRAWER.open && bill?.dataset.edited && !confirm('Discard your unsaved supplier bill?')) return;
     if (SENSE_DRAWER.open) closeSenseDrawer();
   }
+});
+
+document.addEventListener('input', e => {
+  const form = e.target.closest('#bkBillForm');
+  if (form) form.dataset.edited = 'true';
 });
 
 document.addEventListener('change', e => {

@@ -740,3 +740,10 @@ body.chat-mode .toasts{bottom:auto;top:calc(64px + env(safe-area-inset-top));lef
   .as-form .form-input{flex:1 1 100%}
   .as-form .btn{flex:1 1 auto;min-height:40px}
 }
+
+.activity-row > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  #mainContent .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  #mainContent :is(.headline, .grid-2 .panel-head, .budget-banner) { flex-wrap: wrap; }
+  #mainContent .headline h1 { overflow-wrap: anywhere; }
+}

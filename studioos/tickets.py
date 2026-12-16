@@ -1268,8 +1268,11 @@ def review_details(db, item):
             tax = sum((amount * row['tax_rate_bps'] + 5000) // 10000
                       for amount, row in zip(bases, data['lines'], strict=True))
             total = sum(bases) + tax
-            fields.update(subtotal_paise=sum(bases), tax_paise=tax,
-                          total_paise=round_nearest_rupee_paise(total)[0] if kind == 'sales_invoice' else total)
+            fields.update(subtotal_paise=sum(bases), tax_paise=tax)
+            if kind == 'sales_invoice':
+                total, adjustment = round_nearest_rupee_paise(total)
+                fields['rounding_paise'] = adjustment
+            fields['total_paise'] = total
         except (KeyError, ValueError, TypeError):
             pass  # Invalid drafts still show their submitted values and cannot be posted.
     if kind == 'update_project':
