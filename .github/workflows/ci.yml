@@ -38,13 +38,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   tests-sqlite:
-    name: Full test suite (SQLite ${{ matrix.shard }}/2)
+    name: Full test suite (SQLite ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,12 +63,21 @@ jobs:
       # sim/requirements.txt pulls in requirements.txt and adds playwright and Pillow,
       # which two simulation tests import when pytest collects them.
       - run: pip install -r sim/requirements.txt -c constraints.txt
-      - name: Run SQLite test shard ${{ matrix.shard }}/2
+      - name: Run SQLite test shard ${{ matrix.shard }}/4
         env:
           STUDIOOS_TEST_TIMEOUT: '180'
-          STUDIOOS_TEST_SHARDS: '2'
+          STUDIOOS_TEST_SHARDS: '4'
           STUDIOOS_TEST_SHARD: ${{ matrix.shard }}
-        run: python -m pytest -q --durations=20
+        run: python -m pytest -q --durations=20 --junitxml=junit.xml
+      # Per-file timings for tests/update_shard_weights.py (keeps the shards even).
+      - name: Keep test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-sqlite-${{ matrix.shard }}
+          path: junit.xml
+          retention-days: 14
+          if-no-files-found: ignore
 
   tests-postgres-migrations:
     name: PostgreSQL 16 migrations, guards, and offline accuracy
@@ -165,13 +174,13 @@ jobs:
         run: python tests/check_v0150_migration.py
 
   tests-postgres:
-    name: Full test suite and backups (PostgreSQL 16 ${{ matrix.shard }}/4)
+    name: Full test suite and backups (PostgreSQL 16 ${{ matrix.shard }}/8)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres:16
@@ -209,14 +218,23 @@ jobs:
             -c "SELECT pg_reload_conf()"
           psql -h localhost -U studioos -d studioos_ci -c "CREATE DATABASE studioos_app_tests"
           psql -h localhost -U studioos -d studioos_ci -c "CREATE DATABASE studioos_safekeeping_test"
-      - name: Run PostgreSQL test shard ${{ matrix.shard }}/4
+      - name: Run PostgreSQL test shard ${{ matrix.shard }}/8
         env:
           STUDIOOS_TEST_TIMEOUT: '240'
-          STUDIOOS_TEST_SHARDS: '4'
+          STUDIOOS_TEST_SHARDS: '8'
           STUDIOOS_TEST_SHARD: ${{ matrix.shard }}
           STUDIOOS_TEST_DATABASE_URL: postgresql+psycopg://studioos:fictional-ci-password@localhost:5432/studioos_app_tests
           STUDIOOS_TEST_PG_URL: postgresql://studioos:fictional-ci-password@localhost:5432/studioos_safekeeping_test
-        run: python -m pytest -q --durations=20
+        run: python -m pytest -q --durations=20 --junitxml=junit.xml
+      # Per-file timings for tests/update_shard_weights.py (keeps the shards even).
+      - name: Keep test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-postgres-${{ matrix.shard }}
+          path: junit.xml
+          retention-days: 14
+          if-no-files-found: ignore
 
   benchmark:
     name: 37-case benchmark (offline parser)

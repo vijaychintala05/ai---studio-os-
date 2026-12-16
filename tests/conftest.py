@@ -84,12 +84,36 @@ def approved_undo(client,ticket_id,reason):
     return httpx.Response(200,json={'ticket_id':ticket_id,'status':'reversed','soft_deleted':record['soft_deleted'],'approval_ticket_id':draft.json()['ticket_id']})
 
 
-def select_shard_items(items, shard: int, total_shards: int):
+SHARD_WEIGHTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shard_weights.json')
+
+
+def load_shard_weights(path: str = SHARD_WEIGHTS_FILE) -> dict[str, float]:
+    """Measured seconds per test file (``tests/shard_weights.json``); empty if absent.
+
+    Refresh with ``python tests/update_shard_weights.py junit1.xml ...``. A missing or
+    unreadable file only makes shards less even; it never drops or duplicates a test.
+    """
+    import json
+    try:
+        with open(path, encoding='utf-8') as fh:
+            raw = json.load(fh)
+        return {str(k): float(v) for k, v in raw.items() if float(v) > 0}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def select_shard_items(items, shard: int, total_shards: int, weights: dict[str, float] | None = None):
     """Deterministically partition pytest items across ``total_shards`` shards.
 
     Groups items by test file (preserving module-scoped fixtures) and assigns
-    files greedily largest-first to the shard with the fewest tests so every
-    shard does roughly equal work and the union of shards 1..N is 100% of items.
+    files greedily heaviest-first to the lightest shard, so the union of shards
+    1..N is 100% of items and each file lives in exactly one shard.
+
+    A file's weight is its measured run time from ``weights`` (seconds, keyed by
+    the file's path as in the node id). Files with no measurement (new tests) are
+    weighted as their test count times the average seconds per test of the
+    measured files, so they still land sensibly. With no weights at all the
+    weight is simply the test count.
     """
     if total_shards < 1 or shard < 1 or shard > total_shards:
         raise ValueError(f'Invalid shard {shard}/{total_shards}')
@@ -101,13 +125,20 @@ def select_shard_items(items, shard: int, total_shards: int):
         key = item.nodeid.split('::', 1)[0]
         groups.setdefault(key, []).append(item)
 
-    ordered_groups = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    weights = weights or {}
+    known = [(weights[k], len(v)) for k, v in groups.items() if k in weights]
+    per_test = (sum(w for w, _ in known) / max(1, sum(n for _, n in known))) if known else 1.0
+
+    def weight(key, group_items):
+        return weights[key] if key in weights else len(group_items) * per_test
+
+    ordered_groups = sorted(groups.items(), key=lambda kv: (-weight(*kv), kv[0]))
     buckets: list[list] = [[] for _ in range(total_shards)]
-    bucket_sizes = [0] * total_shards
-    for _key, group_items in ordered_groups:
-        target = min(range(total_shards), key=lambda idx: (bucket_sizes[idx], idx))
+    bucket_weights = [0.0] * total_shards
+    for key, group_items in ordered_groups:
+        target = min(range(total_shards), key=lambda idx: (bucket_weights[idx], idx))
         buckets[target].extend(group_items)
-        bucket_sizes[target] += len(group_items)
+        bucket_weights[target] += weight(key, group_items)
 
     selected_set = set(id(it) for it in buckets[shard - 1])
     selected = [it for it in items if id(it) in selected_set]
@@ -125,7 +156,7 @@ def pytest_collection_modifyitems(config, items):
     try:
         shard = int(raw_shard)
         total = int(raw_total)
-        selected, deselected = select_shard_items(items, shard, total)
+        selected, deselected = select_shard_items(items, shard, total, load_shard_weights())
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
     if deselected:
