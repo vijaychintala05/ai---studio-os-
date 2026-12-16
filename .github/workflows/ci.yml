@@ -9,6 +9,17 @@ on:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  # Safety net for the fast test-database reset (tests/db_reset.py): once a week, and on demand
+  # ("Run workflow", tick "full rebuild"), the test shards rebuild the database before every test
+  # the slow, original way. Pull requests and pushes use the fast reset.
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      full_rebuild:
+        description: 'Rebuild the test database before every test (slow, original method)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +79,7 @@ jobs:
           STUDIOOS_TEST_TIMEOUT: '180'
           STUDIOOS_TEST_SHARDS: '4'
           STUDIOOS_TEST_SHARD: ${{ matrix.shard }}
+          STUDIOOS_TEST_FAST_RESET: ${{ (github.event_name == 'schedule' || inputs.full_rebuild) && '0' || '1' }}
         run: python -m pytest -q --durations=20 --junitxml=junit.xml
       # Per-file timings for tests/update_shard_weights.py (keeps the shards even).
       - name: Keep test timings
@@ -223,6 +235,7 @@ jobs:
           STUDIOOS_TEST_TIMEOUT: '240'
           STUDIOOS_TEST_SHARDS: '8'
           STUDIOOS_TEST_SHARD: ${{ matrix.shard }}
+          STUDIOOS_TEST_FAST_RESET: ${{ (github.event_name == 'schedule' || inputs.full_rebuild) && '0' || '1' }}
           STUDIOOS_TEST_DATABASE_URL: postgresql+psycopg://studioos:fictional-ci-password@localhost:5432/studioos_app_tests
           STUDIOOS_TEST_PG_URL: postgresql://studioos:fictional-ci-password@localhost:5432/studioos_safekeeping_test
         run: python -m pytest -q --durations=20 --junitxml=junit.xml

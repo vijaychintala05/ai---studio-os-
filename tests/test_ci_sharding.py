@@ -93,3 +93,12 @@ def test_the_committed_weights_file_is_readable():
     from tests.conftest import load_shard_weights
     weights = load_shard_weights()
     assert all(isinstance(k, str) and v > 0 for k, v in weights.items())
+
+
+def test_ci_uses_the_fast_database_reset_with_a_full_rebuild_safety_net():
+    ci = (ROOT / '.github' / 'workflows' / 'ci.yml').read_text(encoding='utf-8')
+    # Both test suites switch the fast reset on for pull requests...
+    assert ci.count('STUDIOOS_TEST_FAST_RESET:') == 2
+    # ...and the weekly run and the manual "full rebuild" option turn it off.
+    assert "github.event_name == 'schedule' || inputs.full_rebuild" in ci
+    assert 'cron:' in ci and 'workflow_dispatch:' in ci
