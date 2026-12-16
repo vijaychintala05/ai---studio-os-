@@ -6,6 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from .format_js import FORMAT_JS
 from .test_money_document_dates import bill_data, draft
 from .test_v0913_finance_assurance import _start
 from .test_v098_universal_accounting import save
@@ -128,33 +129,45 @@ def test_a_payment_on_a_po_bill_with_an_applied_advance_can_be_reversed(admin):
 
 
 def test_supplier_page_lists_unused_advances_with_an_undo_button():
-    source = (ROOT / 'studioos/static/books.js').read_text()
-    start = source.index('function bkSupplierAdvances(d)')
-    function = source[start:source.index('\n}\n', start) + 3]
-    for helper in ('function bkOpenDirectBills(d)', 'function bkApplyButton(', 'function bkRefundButton('):   # its Apply and Refund buttons
-        at = source.index(helper)
-        function += source[at:source.index('\n}\n', at) + 3]
-    script = function + r"""
-const html = bkSupplierAdvances({id: 7, unallocated_advances: [
-  {id: 3, kind: 'bank', reference: 'FICT-A', payment_date: '2026-08-01', amount_paise: 1000, remaining_paise: 1000},
-  {id: 4, kind: 'cash', reference: 'FICT-B', payment_date: '2026-08-02', amount_paise: 1000, remaining_paise: 400}]});
-const withBill = bkSupplierAdvances({id: 7, bills: [{id: 9, direct_bill: true, owed_paise: 500}], unallocated_advances: [
-  {id: 3, kind: 'bank', reference: 'FICT-A', payment_date: '2026-08-01', amount_paise: 1000, remaining_paise: 1000}]});
-process.stdout.write(JSON.stringify({html, withBill, empty: bkSupplierAdvances({unallocated_advances: []})}));
+    source = (ROOT / 'studioos/static/books.js').read_text(encoding='utf-8')
+    prelude = """
+const state = {user: {role: 'admin'}};
+const document = {addEventListener() {}};
+let render = () => {};
+let switchView = () => {};
+const esc = value => String(value ?? '');
+const inr = value => String(value);
+const head = title => title;
 """
-    prelude = ("const esc = s => String(s ?? ''); const bkRs = n => 'Rs ' + n; const bkDay = d => String(d ?? ''); "
-               "const BK_WRITE_ROLES = ['admin']; const state = {user: {role: 'admin'}};\n")
-    out = subprocess.run(['node', '-'], input=prelude + script, text=True, capture_output=True, check=True)
+    script = prelude + FORMAT_JS + "\n" + source + r"""
+const bank = {id: 3, entity_id: 2, kind: 'bank', reference: 'FICT-A', payment_date: '2026-08-01',
+  amount_paise: 1000, remaining_paise: 1000};
+const cash = {id: 4, entity_id: 8, kind: 'cash', reference: 'FICT-B', payment_date: '2026-08-02',
+  amount_paise: 1000, remaining_paise: 400};
+state.bk.partyId = 7;
+state.bk.party = {party: {id: 7, kind: 'vendor', name: 'Fictional Supplier'}, amounts: true,
+  projects: [], owed_paise: 0, unallocated_advances: [bank, cash]};
+const html = bkPartyView();
+state.bk.party.bills = [{id: 9, entity_id: 2, direct_bill: true, invoice_number: 'FICT-BILL', owed_paise: 500}];
+const withBill = bkPartyView();
+state.bk.party.unallocated_advances = [];
+const empty = bkPartyView();
+process.stdout.write(JSON.stringify({html, withBill, empty}));
+"""
+    out = subprocess.run(['node', '-'], input=script, text=True, encoding='utf-8',
+                         capture_output=True, timeout=20)
+    assert out.returncode == 0, out.stderr
     result = json.loads(out.stdout)
     html = result['html']
     assert 'Unused advances' in html and 'FICT-A' in html and 'FICT-B' in html
     assert html.count('data-bk-undo-advance') == 1
     assert 'data-id="3"' in html and 'data-kind="bank"' in html
     assert 'data-bk-apply-source' not in html                       # no open bill to apply it to
-    assert 'data-bk-apply-source' in result['withBill'] and 'data-bk-undo-advance' in result['withBill']
+    assert result['withBill'].count('data-bk-apply-source') == 1
+    assert 'data-bk-apply-source data-kind="advance" data-id="3"' in result['withBill']
+    assert 'data-bk-undo-advance' in result['withBill']
     assert html.count('data-bk-refund-source') == 2                 # v87: a supplier can pay an unused advance back
-    assert result['empty'] == ''
-    assert 'bkSupplierAdvances(d)' in source.split('function bkSupplierAdvances', 1)[1].split('supplierSection', 1)[1]
+    assert 'Unused advances' not in result['empty']
 
 
 def test_ledger_screen_offers_undo_of_an_applied_advance():
