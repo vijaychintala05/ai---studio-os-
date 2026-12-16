@@ -145,3 +145,7 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
 }
 @media (prefers-reduced-motion:reduce){.shell .nav-collapse .icon{transition:none}}
 @media print{.section-tabs{display:none!important}}
+/* Me screen: tighter section titles so there is no big gap above each list of links. */
+.me-panel .panel-head{padding:var(--space-3) var(--space-4) var(--space-2)}
+.me-panel .panel-body{padding:var(--space-2) var(--space-3) var(--space-3)}
+.me-panel .panel-body.me-who,.me-panel .panel-body.me-actions{padding:var(--space-3) var(--space-4)}
