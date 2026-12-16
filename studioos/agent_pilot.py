@@ -227,6 +227,31 @@ def explain_delay(db, user, args: dict, sink: dict) -> dict:
 
 # ---- 2. cite an SOP -----------------------------------------------------------------------------------------------
 
+def rank_sop_candidates(rows, query):
+    """Rank authorized approved records by code, heading and distinct matching terms."""
+    def tokens(value):
+        return set(re.findall(r'[\w\u0c00-\u0c7f]+', str(value or '').casefold()))
+
+    terms = {term for term in tokens(query) if len(term) > 2}
+    if not terms:
+        return []
+    normalized = ' '.join(str(query).casefold().split())
+    ranked = []
+    for row in rows:
+        code = str(row.get('sop_code') or '').strip().casefold()
+        heading = ' '.join(str(row.get(field) or '') for field in ('title', 'department'))
+        body = ' '.join(str(row.get(field) or '') for field in SOP_TEXT_FIELDS)
+        title_matches = terms & tokens(heading)
+        body_matches = terms & tokens(body)
+        code_matches = terms & tokens(code)
+        score = 8 * len(code_matches) + 4 * len(title_matches) + len(body_matches - title_matches)
+        if code and normalized == code:
+            score += 100
+        if score:
+            ranked.append((score, row))
+    return [row for _, row in sorted(ranked, key=lambda pair: (-pair[0], pair[1]['id']))]
+
+
 def find_sop(db, ws, args: dict, sink: dict) -> dict:
     if 'record_sop' not in ws.tables:
         return {'error': 'SOPs are not available to you.'}
@@ -236,24 +261,15 @@ def find_sop(db, ws, args: dict, sink: dict) -> dict:
         return {'found': 0, 'note': 'Open the SOP screen to review unpublished or retired procedures.'}
     columns = list(ws.tables['record_sop'])
     rows = [dict(zip(columns, r)) for r in ws.conn.execute('SELECT * FROM "record_sop"').fetchall()]
-    words = [w for w in re.findall(r'[\w\u0c00-\u0c7f]+', str(args.get('query') or '').casefold()) if len(w) > 2]
-
-    def hits(row):
-        haystack = ' '.join(str(row.get(f) or '') for f in ('sop_code', 'title', 'department', 'purpose', 'scope')).casefold()
-        return sum(1 for w in words if w in haystack)
-
-    matching = [(hits(r), r) for r in rows] if words else [(1, r) for r in rows]
-    matching = [(h, r) for h, r in matching if h > 0]
-    found = [r for _, r in sorted(matching, key=lambda x: (-x[0], x[1]['id'])) if chat_sources.approved_sop(r)]
+    versions = getattr(ws, 'sop_revisions', {})
+    candidates = [row for row in rows if row['id'] in versions and chat_sources.approved_sop(row)]
+    found = rank_sop_candidates(candidates, args.get('query'))
     if not found:
         return {'found': 0, 'looked_for_statuses': statuses,
                 'note': 'No current approved SOP matches. Say so; do not answer from memory.'}
     results = []
     for row in found[:MAX_SOPS]:
-        revision = getattr(ws, 'sop_revisions', {}).get(row['id'])
-        if revision is None:
-            # A V2 procedure answer needs a revision captured with its approved snapshot.
-            continue
+        revision = versions[row['id']]
         label = f"{row.get('sop_code') or 'SOP'} {row.get('title') or ''} v{row.get('sop_version') or '?'} rev {revision}"
         chat_sources.note(sink, 'sop', int(row['id']), f'rev:{revision}')
         entry = {'source': label.strip(), 'sop_code': row.get('sop_code'), 'title': row.get('title'),

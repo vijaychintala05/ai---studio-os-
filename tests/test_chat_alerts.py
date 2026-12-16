@@ -9,6 +9,7 @@ from studioos.db import ChatAlertPreference
 from studioos.migrations import LATEST_VERSION, apply_migrations
 from tests.conftest import approved_form, write
 from tests.test_finance_expense import expense_data
+from tests.test_people_leave import team  # noqa: F401
 from tests.test_v0100_one_graph import add_user, client_for
 from tests.test_v098_universal_accounting import finance_setup, propose, save
 
@@ -109,3 +110,41 @@ def test_alert_preferences_migrate_as_an_additive_table(tmp_path):
     finally:
         old.dispose()
         fresh.dispose()
+
+
+def test_approved_leave_overlap_is_an_opt_in_owner_preview_and_clears_after_cancellation(admin, team, monkeypatch):
+    from sqlalchemy import select
+    from studioos.db import SessionLocal
+    from studioos.work_mgmt_models import LeaveRequest
+    from tests.test_people_leave import Y, ask, decide, monday
+
+    day = monday(Y, 5)
+    monkeypatch.setattr(chat_alerts, 'local_today', lambda: day)
+    monkeypatch.delenv('STUDIOOS_CHAT_LEAVE_CONFLICTS', raising=False)
+    site, manager = team['site'], team['manager']
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional leave project'}).json()['id']
+    assert approved_form(admin, 'post', '/api/tasks', {
+        'project_id': project, 'title': 'Fictional drawing deadline', 'assignee': 'site.leave',
+        'due_date': day.isoformat(),
+    }).status_code == 200
+    request = ask(site, 'Casual', day, day, reason='Fictional private reason')
+    assert request.status_code == 200
+    key = 'approved_leave_conflicts'
+    assert key not in alerts(admin)
+    monkeypatch.setenv('STUDIOOS_CHAT_LEAVE_CONFLICTS', 'true')
+    assert key not in alerts(admin)  # Pending is not approved.
+    assert decide(manager, request.json()['ticket_id']).status_code == 200
+    monkeypatch.setenv('STUDIOOS_CHAT_LEAVE_CONFLICTS', 'false')
+    assert key not in alerts(admin)  # Even approved leave is gated.
+    monkeypatch.setenv('STUDIOOS_CHAT_LEAVE_CONFLICTS', 'true')
+    shown = alerts(admin)[key]
+    assert shown['read_only'] and shown['view'] == 'tasks'
+    assert 'Fictional drawing deadline' in shown['text'] and day.isoformat() in shown['text']
+    assert 'Fictional private reason' not in shown['text']
+    assert key not in alerts(site) and key not in alerts(manager)
+    with SessionLocal() as db:
+        leave_id = db.scalar(select(LeaveRequest.id).where(LeaveRequest.user_id == team['site_id']))
+    cancel = write(site, 'post', f'/api/people/leave/{leave_id}/cancel')
+    assert cancel.status_code == 200
+    assert decide(admin, cancel.json()['ticket_id']).status_code == 200
+    assert key not in alerts(admin)

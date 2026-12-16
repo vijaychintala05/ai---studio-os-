@@ -774,3 +774,14 @@ def test_client_receipt_tool_matches_the_screen_fields_and_permissions(admin, bo
         viewer = SimpleNamespace(role='viewer')
         assert not {'propose_record_client_receipt', 'propose_request_own_leave'} & {t['name'] for t in tools_for(viewer)}
         assert 'error' in propose('record_client_receipt', fields, viewer, 'fictional-denied', {}, db=db)
+
+
+def test_sop_search_ranks_exact_code_and_finds_distinct_responsibilities_terms():
+    rows = [
+        {'id': 1, 'title': 'Lab sample handover', 'scope': 'Sample custody'},
+        {'id': 2, 'title': 'Fictional project checks', 'responsibilities': 'Escalate a hygrometer failure'},
+        {'id': 3, 'title': 'Lab guide', 'sop_code': 'LAB-SAMPLE-33'},
+    ]
+    assert [row['id'] for row in agent_pilot.rank_sop_candidates(rows, 'LAB-SAMPLE-33')][:1] == [3]
+    assert [row['id'] for row in agent_pilot.rank_sop_candidates(rows, 'hygrometer hygrometer')] == [2]
+    assert agent_pilot.rank_sop_candidates(rows, '  ') == []

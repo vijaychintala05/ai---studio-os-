@@ -206,7 +206,7 @@ function cxAlerts() {
   const {alerts, preferences} = state.chatAlerts;
   const label = alerts.length > 1 ? `Morning brief and ${alerts.length - 1} more`
     : alerts.length === 1 ? alerts[0].title : 'Alert settings';
-  const buttons = alert => `<button type="button" class="cx-link" data-action="cx-alert-preference" data-key="${esc(alert.key)}" data-choice="snooze">Snooze for a day</button>`;
+  const buttons = alert => alert.read_only ? '' : `<button type="button" class="cx-link" data-action="cx-alert-preference" data-key="${esc(alert.key)}" data-choice="snooze">Snooze for a day</button>`;
   const cards = alerts.map(alert => `<section class="cx-alert">
     <h3>${esc(alert.title)}</h3><p>${esc(alert.text)}</p>
     <div class="row-actions">${['home', 'tasks', 'books'].includes(alert.view) ? `<button type="button" class="cx-link" data-view="${alert.view}">Open ${alert.view === 'home' ? 'Home' : alert.view === 'tasks' ? 'Tasks' : 'Books'}</button>` : ''}${buttons(alert)}</div>

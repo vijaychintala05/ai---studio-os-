@@ -99,13 +99,71 @@ def cards_for(db, user, today, rows):
     return result
 
 
+def _approved_leave_conflicts(db, user, today):
+    """Recompute the owner-only preview from approved dates and visible project tasks."""
+    from .access import person_keys, task_visible
+    from .db import Task
+    from .roles import ADMIN_ONLY
+    from .validators import day_or_none
+    from .work_mgmt_models import LeaveRequest
+    from .work_rules_core import CLOSED_TASK_STATUSES
+
+    if user.role not in ADMIN_ONLY or os.getenv('STUDIOOS_CHAT_LEAVE_CONFLICTS', '').strip().lower() not in {'1', 'true'}:
+        return None
+    end = today + timedelta(days=29)
+    allowed = visible_project_ids(db, user)
+    people = {}
+    for person in db.scalars(select(User).where(User.active.is_(True))):
+        for key in person_keys(person):
+            people.setdefault(key, []).append(person.id)
+    leave_by_person = {}
+    for leave in db.scalars(select(LeaveRequest).where(
+            LeaveRequest.status == 'approved', LeaveRequest.from_date <= end.isoformat(),
+            LeaveRequest.to_date >= today.isoformat())):
+        start, finish = day_or_none(leave.from_date), day_or_none(leave.to_date)
+        if start and finish and start <= finish:
+            leave_by_person.setdefault(leave.user_id, []).append((start, finish))
+    if not leave_by_person:
+        return None
+    query = (select(Task, Project.name).join(Project, Task.project_id == Project.id)
+             .where(Task.deleted_at.is_(None), Project.deleted_at.is_(None),
+                    Task.status.not_in(CLOSED_TASK_STATUSES), Task.due_date >= today.isoformat(),
+                    Task.due_date <= end.isoformat()).order_by(Task.due_date, Task.id))
+    if allowed is not None:
+        query = query.where(Task.project_id.in_(allowed))
+    lines = []
+    for task, project_name in db.execute(query):
+        owners = people.get(str(task.assignee or '').strip().lower(), [])
+        due = day_or_none(task.due_date)
+        if len(owners) != 1 or not due or not task_visible(user, allowed, task):
+            continue
+        overlapping = sorted({(start, finish) for start, finish in leave_by_person.get(owners[0], [])
+                              if start <= due <= finish})
+        if overlapping:
+            dates = ', '.join(f'{start.isoformat()} to {finish.isoformat()}' if start != finish else start.isoformat()
+                              for start, finish in overlapping)
+            lines.append(f'{task.title} ({project_name}) · due {due.isoformat()} · approved leave {dates}')
+    if not lines:
+        return None
+    remaining = len(lines) - 8
+    text = '\n'.join(lines[:8])
+    if remaining > 0:
+        text += f'\n{remaining} more. Open Tasks to review.'
+    return {'key': 'approved_leave_conflicts', 'title': 'Tasks due during approved leave',
+            'text': text, 'view': 'tasks', 'read_only': True}
+
+
 @router.get('/api/chat/alerts')
 def chat_alerts(user: User = Depends(current_user), db=Depends(get_db)):
     rows = preferences(db, user.id)
     moment = now()
     today = local_today()
     keys = LABEL if user.role in FINANCE_READ else {key: LABEL[key] for key in ('morning', 'overdue', 'whatsapp')}
-    return {'date': today.isoformat(), 'alerts': cards_for(db, user, today, rows),
+    alerts = cards_for(db, user, today, rows)
+    leave_conflicts = _approved_leave_conflicts(db, user, today)
+    if leave_conflicts:
+        alerts.append(leave_conflicts)
+    return {'date': today.isoformat(), 'alerts': alerts,
             'preferences': [{'key': key, 'label': label,
                              'enabled': (not rows[key].disabled if key in rows else key != 'whatsapp'),
                              'snoozed': key in rows and not rows[key].disabled and not active(rows, key, moment)}
