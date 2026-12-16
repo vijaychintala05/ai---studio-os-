@@ -1714,3 +1714,154 @@ def test_mobile_time_error_leaves_correction_reachable(admin, browser):
         form.get_by_role('button', name='Save time entry').click()
         expect(page.get_by_text('Fictional measure', exact=True)).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.fixture
+def walkthrough(admin, browser):
+    from .test_zoho_bookkeeping import _setup_with_chart
+    _setup_with_chart(admin)
+    with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as ctx:
+        screen = Screen(ctx, admin)
+        yield screen
+        assert not screen.errors
+
+
+@pytest.mark.parametrize('case', ['company', 'reserved', 'precision'])
+def test_walkthrough_payment(walkthrough, case):
+    walkthrough.open_view('books')
+    p = walkthrough.page
+    p.evaluate("""() => {
+      state.bk.dueData = {overdue: [1,2].map(id => ({
+        entity_id:id, bill_id:id, kind:'direct', invoice_number:'BILL-'+id,
+        owed_paise:5000, available_payment_paise:id===1 ? 5000 : 0
+      })), paying_accounts:{1:[{id:11,name:'North'}],2:[{id:22,name:'South'}]}};
+      state.bk.dueCompanyId=1;
+      openSenseDrawer('Bills due','',bkBillsDueHtml(),'','due');
+    }""")
+    form = p.locator('#senseDrawer #bkPaySelectedForm')
+    form.locator('[name=due_pick]').check()
+    if case == 'precision':
+        amount = form.locator('[name^=due_amt]')
+        amount.fill('1.239')
+        expect(form.locator('#bkDueSummary')).to_contain_text('two decimal', timeout=1000)
+        amount.fill('1.23')
+        expect(form.locator('#bkDueSummary')).to_contain_text('1.23')
+        return
+    form.locator('#bkDueCompany').select_option('2')
+    if case == 'reserved':
+        expect(form.locator('#bkDueSelectAll')).to_be_disabled(timeout=1000)
+        expect(form).to_contain_text('Select all (0)')
+        expect(form.get_by_role('button', name='Pay selected')).to_be_disabled()
+    else:
+        expect(form).to_have_attribute('data-entity', '2', timeout=1000)
+        expect(form).to_contain_text('BILL-2')
+        expect(form.locator('[name=paid_through_id]')).to_have_value('22')
+        expect(form.locator('[name=due_pick]')).not_to_be_checked()
+        form.locator('#bkDueCompany').select_option('1')
+        expect(form.locator('[name=due_pick]')).not_to_be_checked()
+
+
+@pytest.mark.parametrize('view', ['overview', 'activity'])
+def test_walkthrough_phone(walkthrough, view):
+    p = walkthrough.page
+    p.set_viewport_size({'width': 320, 'height': 700})
+    walkthrough.open_view(view)
+    if view == 'activity':
+        p.locator('.activity-row details summary').first.click()
+    assert p.evaluate('document.documentElement.scrollWidth') <= 320
+
+
+def test_walkthrough_log(walkthrough):
+    walkthrough.open_view('activity')
+    p = walkthrough.page
+    p.evaluate("""() => {
+        state.tasks=[{id:51,title:'Inspect tiles'}];
+        state.activity=[{action:'ticket_commit',entity_type:'task',entity_id:51,plain:'Saved: Task',
+          description:'Ticket #1, item #1: create_task',actor:'Sample',created_at:new Date().toISOString()}];
+        render();
+    }""")
+    expect(p.locator('.activity-row')).to_contain_text('Inspect tiles', timeout=1000)
+
+
+def test_walkthrough_budget(walkthrough):
+    assert 'supplier bill' in walkthrough.page.evaluate('financial()').lower()
+
+
+def test_walkthrough_scope(walkthrough):
+    walkthrough.open_view('books')
+    p = walkthrough.page
+    p.evaluate("state.scope={name:'Test',project_id:1}; ovChrome()")
+    assert 'shows every project' not in p.locator('#scopeStrip').inner_text()
+
+
+def test_walkthrough_escape(walkthrough):
+    walkthrough.open_view('books')
+    p = walkthrough.page
+    p.get_by_role('button', name=re.compile('Supplier bill')).last.click()
+    field = p.locator('#bkBillForm [name=invoice_number]')
+    field.fill('KEEP-123')
+    p.once('dialog', lambda dialog: dialog.dismiss())
+    p.keyboard.press('Escape')
+    assert p.evaluate('SENSE_DRAWER.open')
+    expect(field).to_be_visible(timeout=1000)
+    expect(field).to_have_value('KEEP-123')
+    p.once('dialog', lambda dialog: dialog.accept())
+    p.keyboard.press('Escape')
+    assert not p.evaluate('SENSE_DRAWER.open')
+
+
+def test_walkthrough_time(walkthrough):
+    walkthrough.open_view('mytime')
+    p = walkthrough.page
+    f = p.locator('[data-time-entry]')
+    f.locator('[name=activity]').fill('Check wardrobe')
+    f.locator('[name=work_date]').fill(p.evaluate('localTodayIso()'))
+    f.locator('[name=hours]').fill('1.25')
+    f.get_by_role('button', name='Save time entry').dblclick()
+    p.wait_for_load_state('networkidle')
+    p.reload()
+    walkthrough.open_view('mytime')
+    expect(p.get_by_role('row', name=re.compile('Check wardrobe'))).to_have_count(1)
+
+
+def test_walkthrough_checklist(walkthrough):
+    walkthrough.open_view('tasks')
+    p = walkthrough.page
+    p.get_by_role('button', name=re.compile('New task')).first.click()
+    d = p.get_by_role('dialog').last
+    d.get_by_label('Task title', exact=False).fill('Check tiles')
+    d.get_by_placeholder('Add checklist item…').fill('Check grout')
+    d.get_by_role('button', name='Save task').click()
+    p.get_by_text('Check tiles', exact=True).first.click()
+    expect(d.get_by_role('checkbox', name='Check grout')).to_have_count(1)
+
+
+def test_walkthrough_sales(admin, browser):
+    post_example_invoice(admin)
+    with browser.new_context(service_workers='block') as ctx:
+        sc = Screen(ctx, admin)
+        p = sc.page
+        sc.open_view('sales')
+        p.get_by_role('button', name=re.compile('New quote')).first.click()
+        f = p.locator('[data-sales-form=quote]')
+        f.get_by_role('combobox', name='Client', exact=True).select_option(index=1)
+        f.locator('[name=description]').fill('Test wardrobe')
+        rate = f.locator('[name=rate]')
+        send = f.get_by_role('button', name='Send for approval')
+        rate.fill('125.555')
+        send.click()
+        precision = f.inner_text()
+        rate.fill('987.65')
+        send.click()
+        approve = p.get_by_role('button', name='Approve & Post')
+        approve.click()
+        convert = p.get_by_role('button', name='Turn into invoice')
+        expect(convert).to_be_visible()
+        notices = p.locator('#toasts').inner_text()
+        convert.click()
+        p.get_by_role('button', name='Send for approval').first.click()
+        expect(approve).to_be_visible()
+        review = p.get_by_role('dialog').last.inner_text()
+        assert 'two decimal' in precision and '125.55' in precision
+        assert 'not saved yet' not in notices
+        assert 'Rounding adjustment' in review and '0.43' in review

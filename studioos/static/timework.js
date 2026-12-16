@@ -17,6 +17,7 @@ const twLeaveWord = k => (Object.fromEntries(TW_LEAVE)[k] || String(k || '').rep
 const twHours = m => String(Number(((Number(m) || 0) / 60).toFixed(3)));   // 90 -> '1.5', for a form that asks in hours
 
 const twSubmitting = new Set();
+let twSavingEntry = false;
 
 async function twPropose(kind, data) {
   await gkDraft('/api/time/propose', {kind, data});
@@ -110,7 +111,10 @@ function twMinutes(raw, most = 24) {
 const twAny = {   // handlers for the panels added to My time (not a screen of its own)
   submit: {
     add: async form => {
+      if (twSavingEntry) return;
       const v = gkValues(form);
+      twSavingEntry = true;
+      form.querySelector('button[type=submit]').disabled = true;
       const draft = {owner: state.user.id, values: v};
       state.gk.ui.timeDraft = draft;
       try {
@@ -120,6 +124,8 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
         if (state.gk.ui.timeDraft === draft) delete state.gk.ui.timeDraft;
       } catch (err) {
         draft.error = err.message;
+      } finally {
+        twSavingEntry = false;
       }
     },
     estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours, 1666)}); },

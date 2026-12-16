@@ -580,6 +580,7 @@ async function openTaskPanel(opts = {}) {
 }
 
 function tpBuildPayload() {
+  const pendingCheck = $('tpCheckInput')?.value.trim();
   const d = tpState.draft;
   if (!d) return null;
   const editing = Boolean(tpState.editTaskId);
@@ -615,7 +616,7 @@ function tpBuildPayload() {
     priority: d.priority || 'Medium',
     status: d.status || 'open',
     subtasks: d.subtasks.filter(x => !x.saved).map(({saved, ...x}) => x),   // saved subtasks are already their own tasks
-    checklist: d.checklist,
+    checklist: pendingCheck ? [...d.checklist, {text: pendingCheck, done: false}] : d.checklist,
     dependencies: d.dependencies.map(x => ({predecessor_id: x.predecessor_id, kind: x.kind})),
     review_requirement: d.review_requirement || 'none',
     reviewer: d.reviewer || '',

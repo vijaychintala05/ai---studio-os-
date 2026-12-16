@@ -70,8 +70,9 @@ async function refresh(){
  render();
  await restoreTyping();
 }
-function notify(message,error=false){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
+function notify(message,error=false,pendingTicket=null){if(!message||!state.user)return;const node=document.createElement('div');node.className='toast'+(error?' error':'');node.setAttribute('role',error?'alert':'status');const text=document.createElement('span');text.textContent=plainChangeCopy(message);node.appendChild(text);
  if(error){const close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Close this message');close.textContent='×';close.addEventListener('click',()=>node.remove());node.appendChild(close);}   // an error stays until the person closes it
+ if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
  $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
 const TYPING_KEY='studioos-kept-typing';
 function typingToKeep(username,chatText,dialogType,dialogValues,requestKey){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';if(!chat&&!hasValues)return null;return {user:username,chat,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
@@ -115,7 +116,7 @@ function ticketStatusWords(status){return statusWords(status==='draft'||status==
 function ticketTone(status){return ({committed:'good',approved:'good',rejected:'critical',reversed:'gray',replaced:'gray'})[status]||'warn';}
 function pill(label,variant=''){return `<span class="tag ${variant}">${esc(label)}</span>`;}
 function empty(icon,title,caption,action){const btn=action&&action.label&&action.view?`<div class="empty-action"><button type="button" class="btn btn-secondary btn-sm" data-view="${esc(action.view)}">${esc(action.label)}</button></div>`:'';return `<div class="empty"><div class="empty-big">${icon}</div><strong>${esc(title)}</strong><br>${esc(caption)}${btn}</div>`;}
-function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known_costs:0},total_budget:0};return `<div class="financial-strip"><div class="financial-tile"><div class="label">Approved project budgets</div><div class="num">${inr(s.total_budget)}</div><small>Across all projects</small></div><div class="financial-tile"><div class="label">Incurred costs</div><div class="num">${inr(s.costs.actual)}</div><small>Expenses only</small></div><div class="financial-tile"><div class="label">Purchase commitments</div><div class="num">${inr(s.costs.commitments)}</div><small>Orders not in expenses</small></div><div class="financial-tile"><div class="label">Expenses and orders</div><div class="num">${inr(s.costs.known_costs)}</div><small>Expenses + commitments</small></div></div>`;}
+function financial(){const s=state.summary||{costs:{actual:0,commitments:0,known_costs:0},total_budget:0};return `<div class="financial-strip"><div class="financial-tile"><div class="label">Approved project budgets</div><div class="num">${inr(s.total_budget)}</div><small>Across all projects</small></div><div class="financial-tile"><div class="label">Incurred costs</div><div class="num">${inr(s.costs.actual)}</div><small>Expenses and supplier bill costs</small></div><div class="financial-tile"><div class="label">Purchase commitments</div><div class="num">${inr(s.costs.commitments)}</div><small>Orders not in expenses</small></div><div class="financial-tile"><div class="label">Expenses and orders</div><div class="num">${inr(s.costs.known_costs)}</div><small>Expenses + commitments</small></div></div>`;}
 function projectRows(limit=0) {
  const rows = limit ? state.budgets.slice(0,limit) : state.budgets;
  if (!rows.length) return empty('▤','No projects yet','Create a project to get started.');
@@ -125,7 +126,30 @@ function projectRows(limit=0) {
  ).join('')+'</tbody></table></div>';
 }
 const ACTIVITY_BOOKKEEPING=new Set(['ticket_content_fingerprint','commit_ticket','approve_ticket_item']);   // integrity lines: kept in the Activity Log, left off Home
-function activityList(limit=7,everyday=false){const list=state.activity.filter(a=>!everyday||!ACTIVITY_BOOKKEEPING.has(a.action)).slice(0,limit);return list.length?list.map(a=>`<div class="activity-row"><div class="activity-symbol">${a.entity_type==='cost'?'₹':a.entity_type==='task'?'☑':a.entity_type==='project'?'▤':'◷'}</div><div><div class="activity-text">${esc(everyday&&a.plain?a.plain:plainChangeCopy(a.description))}</div><div class="activity-time">${time(a.created_at)} · ${esc(a.actor)}</div></div></div>`).join(''):empty('◷','No activity','Saved actions will be recorded here.');}
+function activitySummary(event) {
+  const ref = '#' + event.entity_id;
+  if (event.action === 'ticket_content_fingerprint') return 'Approval fingerprint for request ' + ref;
+  if (event.action === 'project_members') {
+    return event.description.replace(/(added|removed) \[([^\]]*)\]/g, (_, action, names) =>
+      action + ' ' + (names.replaceAll("'", '') || 'none'));
+  }
+  if (event.entity_type === 'task') {
+    const task = state.tasks?.find(t => Number(t.id) === Number(event.entity_id));
+    return (event.plain || 'Task changed') + ' · ' + (task?.title || 'Task ' + ref);
+  }
+  return event.plain || plainChangeCopy(event.description);
+}
+function activityList(limit=7,everyday=false) {
+  const list = state.activity.filter(a => !everyday || !ACTIVITY_BOOKKEEPING.has(a.action)).slice(0,limit);
+  if (!list.length) return empty('◷','No activity','Saved actions will be recorded here.');
+  return list.map(a => {
+    const summary = everyday ? a.plain || plainChangeCopy(a.description) : activitySummary(a);
+    const details = !everyday && summary !== a.description
+      ? `<details><summary>Audit details</summary>${esc(a.description)}</details>` : '';
+    const icon = {cost:'₹', task:'☑', project:'▤'}[a.entity_type] || '◷';
+    return `<div class="activity-row"><div class="activity-symbol">${icon}</div><div><div class="activity-text">${esc(summary)}${details}</div><div class="activity-time">${time(a.created_at)} · ${esc(a.actor)}</div></div></div>`;
+  }).join('');
+}
 function safetyBanner(){const s=state.safety;if(!isAdmin()||!s||s.overall!=='fail')return '';const bad=s.checks.filter(c=>c.level==='fail').map(c=>esc(c.title)).join(' · ');return `<div class="notice fail"><span><strong>Data safety needs attention:</strong> ${bad}</span><button class="btn btn-secondary btn-sm" data-view="safety">Open Data safety</button></div>`;}
 function overview(){const s=state.summary||{projects:0,open_tasks:0,budget_alerts:0,total_budget:0,costs:{actual:0,commitments:0,known_costs:0}};return safetyBanner()+head('Good to see you, '+(state.user?.display_name||state.user?.username||'team')+'.','Projects, money and activity across your studio.','New project','project')+`<div class="stats"><div class="stat"><div class="stat-top"><span>Active projects</span><span class="stat-icon">▤</span></div><div class="stat-value">${s.projects}</div><div class="stat-foot">Project portfolios</div></div><div class="stat"><div class="stat-top"><span>Open tasks</span><span class="stat-icon">☑</span></div><div class="stat-value">${s.open_tasks}</div><div class="stat-foot">Across all projects</div></div><div class="stat"><div class="stat-top"><span>Incurred costs</span><span class="stat-icon">₹</span></div><div class="stat-value stat-value-sm">${hasFinance()?inr(s.costs.actual):'—'}</div><div class="stat-foot">${s.costs.basis==='posted_books'?'From approved books':'Approved entries'}</div></div><div class="stat stat-warn"><div class="stat-top"><span>Budget alerts</span><span class="stat-icon">!</span></div><div class="stat-value">${hasFinance()?s.budget_alerts:'—'}</div><div class="stat-foot">Expenses and orders over budget</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Project portfolio</div><div class="panel-sub">Budgets and known financial exposure</div></div><button class="link-btn" data-view="projects">View projects</button></div>${hasFinance()?projectRows(5):'<div class="panel-body">Project financial details are limited to authorized roles.</div>'}</section><section class="panel"><div class="panel-head"><div><div class="panel-title">Recent activity</div><div class="panel-sub">Every confirmed change is logged</div></div><button class="link-btn" data-view="activity">View all activity</button></div><div class="panel-body">${activityList(6,true)}</div></section></div><div class="section-gap"><div class="budget-banner"><div><h2>Describe the work in the chat. StudioOS drafts the change for you to approve.</h2><p>AI suggests changes. An authorized person reviews and saves them.</p></div><button class="btn btn-primary" data-view="assistant">Open the chat</button></div></div>`;}
 function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
@@ -154,7 +178,7 @@ function budgets() {
    rows.map(([type,ref,amount])=>'<tr><td>'+esc(type)+'</td><td>'+esc(ref)+'</td><td class="num">'+inr(amount/100)+'</td></tr>').join('')+
   '</tbody></table></div>' : '<p class="panel-body muted">No Books entries for this project.</p>') : '';
  const options=(state.projects||[]).map(p=>'<option value="'+Number(p.id)+'"'+(p.id===report?.project_id?' selected':'')+'>'+esc(p.name)+'</option>').join('');
- return head('Budgets & Costs','Posted expenses and approved purchase orders from Books.')+financial()+
+ return head('Budgets & Costs','Posted expenses, supplier bill costs and approved purchase orders from Books.')+financial()+
   '<section class="panel"><div class="panel-head"><div class="panel-title">Project financial position</div></div>'+projectRows()+'</section>'+
   '<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Books entries</div></div>'+
   '<div class="panel-body"><div class="money-toolbar"><div class="money-toolbar-group"><button type="button" class="btn btn-primary" data-action="books-expense">+ Record expense</button>'+
@@ -367,7 +391,7 @@ function changeFieldLabel(key){
   igst_account_id:'IGST account',rounding_account_id:'Rounding account',estimated_minutes:'Estimated effort',
   bank_ifsc:'Bank IFSC',bank_masked_number:'Bank account (last digits only)',default_tds_section:'Default TDS section',
   rcm_kind:'Reverse charge',tds_section:'TDS section',po_id:'Purchase order',attachment_id:'Attachment',
-  before_amount_paise:'Previous amount (₹)',gst_treatment:'GST treatment',gstin:'GSTIN',pan:'PAN',payment_terms_days:'Payment terms (days)',name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)'};
+  before_amount_paise:'Previous amount (₹)',gst_treatment:'GST treatment',gstin:'GSTIN',pan:'PAN',payment_terms_days:'Payment terms (days)',name:'Name',title:'Description',amount_paise:'Amount (₹)',project:'Project',project_id:'Project',entity_id:'Company',company_id:'Company',project_ids_to_assign:'Projects to assign',client_id:'Client',supplier_id:'Supplier',party_id:'Contact',kind:'Type',cost_id:'Related expense',note:'Note',vendor_id:'Supplier',paid_through_id:'Paid through',expense_account_id:'Expense account',receipt_id:'Receipt',personal_payment:'Paid personally',claim_id:'Staff claim',payment_date:'Payment date',ap_code:'AP code',ar_code:'AR code',bank_masked:'Bank account (masked)',no_vendor:'No supplier',no_vendor_name:'Paid to',suggested_vendor_name:'Suggested vendor',tax_rate_bps:'GST rate',rate_paise:'Rate (₹)',total_paise:'Total (₹)',subtotal_paise:'Subtotal (₹)',tax_paise:'Tax (₹)',rounding_paise:'Rounding adjustment (₹)'};
  return known[key]||key.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 }
 function formatProposedLines(lines, names = []){

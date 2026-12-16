@@ -648,12 +648,14 @@ function salesEffectiveRate(ratePaise, discRaw) {
 }
 
 function salesReadLines(form) {
-  return [...form.querySelectorAll('[data-sales-line]')].map(row => {
+  return [...form.querySelectorAll('[data-sales-line]')].map((row, index) => {
     const value = name => (row.querySelector(`[name="${name}"]`)?.value ?? '').trim();
     const milli = salesQtyMilli(value('quantity'));
     const quantity = milli / 1000;
     const rawRate = rupeesToPaise(value('rate'));
-    const rate = Number.isSafeInteger(rawRate) ? salesEffectiveRate(rawRate, value('discount_pct')) : NaN;
+    if (!Number.isSafeInteger(rawRate) || rawRate < 1)
+      throw new Error(`Line ${index + 1}: enter a positive rate with up to two decimal places, such as ₹125.55.`);
+    const rate = salesEffectiveRate(rawRate, value('discount_pct'));
     const gst = Math.round(Number(value('gst')) * 100);
     if (!Number.isSafeInteger(milli) || !Number.isSafeInteger(rate) || rate < 1 ||
         !Number.isInteger(gst) || gst < 0 || gst > 2800) throw new Error('Check the quantity (up to three decimals, such as 2.5), rate, discount, and GST on each item.');
@@ -1387,7 +1389,7 @@ document.addEventListener('submit', async event => {
     salesForgetQuote(form);
     book.form = null;
     book.loaded = false;
-    notify(`${SALES_MESSAGES[form.dataset.salesForm]} ${SALES_SENT}`);
+    notify(`${SALES_MESSAGES[form.dataset.salesForm]} ${SALES_SENT}`, false, result.ticket_id);
     render();
     refresh();
     // The person who may approve it can do so right here, so an accepted quote can become an invoice without a trip to the Inbox.
