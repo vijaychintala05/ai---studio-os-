@@ -218,3 +218,65 @@ test('cancelling while the microphone opens stops its late stream without record
   assert.equal(state.draftText, 'Existing text');
   assert.equal(voice.cxActiveVoicePreview(), null);
 });
+
+function cutoverClient(context) {
+  const helper = source.slice(source.indexOf('const CX_PAUSED_TURN'), source.indexOf('function cxNewRequestId('));
+  return runInNewContext(helper + '\n({cxSendTextTurn, cxRecoverablePause})', context);
+}
+
+test('a pending V2 retry never replays through legacy chat after a rollback', async () => {
+  const calls = [];
+  const fixture = cutoverClient({
+    cxChatV2: async () => false,
+    cxTurnChat: async (...args) => calls.push(['V2', ...args]),
+    cxStreamChat: async (...args) => calls.push(['legacy', ...args]),
+  });
+  await fixture.cxSendTextTurn(envelope.body, null, 'session', envelope.request_id);
+  await fixture.cxSendTextTurn({message: 'New question'}, null, 'session');
+  assert.deepEqual(calls, [
+    ['V2', envelope.body, null, 'session', envelope.request_id],
+    ['legacy', {message: 'New question'}, null, 'session'],
+  ]);
+});
+
+test('only a confirmed disabled flag turns a 404 into a recoverable pause', async () => {
+  let response = {v2: false}, checks = 0;
+  const fixture = cutoverClient({api: async path => {
+    assert.equal(path, '/api/ai/config');
+    checks++;
+    if (!response) throw new Error('Offline');
+    return response;
+  }});
+  assert.equal(await fixture.cxRecoverablePause({status: 403}), false);
+  assert.equal(checks, 0);
+  assert.equal(await fixture.cxRecoverablePause({status: 404}), true);
+  response = {v2: true};
+  assert.equal(await fixture.cxRecoverablePause({status: 404}), false);
+  response = null;
+  assert.equal(await fixture.cxRecoverablePause({status: 404}), false);
+});
+
+test('a rollback during replay keeps the original turn pointer and retry envelope', async () => {
+  let saved = null, cleared = 0;
+  const context = {
+    api: async () => ({v2: false}),
+    state: {user: {username: envelope.user}},
+    cxTurnSave: rec => { saved = rec; },
+    cxTurnClear: () => { cleared++; },
+    cxTurnStart: async () => {},
+    cxFollowTurn: async () => { throw Object.assign(new Error('Not found'), {status: 404}); },
+  };
+  const run = runInNewContext(
+    source.slice(source.indexOf('const CX_PAUSED_TURN'), source.indexOf('function cxNewRequestId(')) +
+    source.slice(source.indexOf('function cxDefinite('), source.indexOf('async function cxTurnStart(')) +
+    '\ncxTurnChat', context,
+  );
+  await assert.rejects(run(envelope.body, new AbortController(), 'session', envelope.request_id), error => {
+    assert.match(error.message, /Chat history and Tickets/);
+    assert.equal(error.requestId, envelope.request_id);
+    assert.equal(error.requestBody.message, envelope.body.message);
+    return true;
+  });
+  assert.equal(cleared, 0);
+  assert.equal(saved.request_id, envelope.request_id);
+});

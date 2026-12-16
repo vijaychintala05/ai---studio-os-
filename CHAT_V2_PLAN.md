@@ -183,3 +183,13 @@ cases used, you choose which ones, anonymise them, and approve them first (decis
 - PR #370 (steps 1 and 2) and PR #371 (step 3: spending limits) are open and not merged.
 - The principle in section 3 (item 8), the parity gate in section 6 and the model-upgrade checklist (section 8) are written but not
   yet built: the parity tests and the extra example cases come with the workflow steps.
+
+### Disable and recover Ask Studio without replaying an action
+
+Keep legacy chat available for new requests. Do not run this procedure against production without release approval.
+
+1. Before a planned disable, stop admitting new pilot traffic, let admitted V2 turns finish with the current worker, and confirm that no turns are queued or running. Record the pilot settings and commit. Do not purge turns, tickets, or message history.
+2. In the isolated rollback drill, disable V2 before reloading a tab that is following a fictional turn. Check that the user is directed to Chat history or Tickets and the browser does not resend the pending request through legacy chat. Confirm separately that a new unrelated request can still use legacy chat.
+3. Open the same conversation from regular Chat history and the proposal from the regular Tickets screen. Verify current access on a second account and after a permission change. Pending proposals are not counted as applied changes.
+4. Re-enable V2 in the same isolated environment and reload the original tab. Verify that resume retains the original request ID. Confirm one final reply, one approved ticket, and one domain record after an approval retry. If the worker interrupted the turn, inspect history and Tickets before choosing to make a new request.
+5. Record both phone widths and the physical-device result separately from CI. Leave proactive delivery off. Any missing history, unaccounted turn, or duplicate proposal blocks release.

@@ -1276,6 +1276,25 @@ function cxChatV2() {
   return cxConfigPromise;
 }
 
+const CX_PAUSED_TURN = 'This reply is paused. Check Chat history and Tickets before sending it again. Reload when the new chat is back on.';
+
+async function cxV2IsPaused() {
+  try {
+    const config = await api('/api/ai/config');
+    return config?.v2 === false;
+  } catch (e) { return false; } // Unknown is not a confirmed rollback.
+}
+
+async function cxRecoverablePause(error) {
+  return error?.status === 404 && await cxV2IsPaused();
+}
+
+async function cxSendTextTurn(body, controller, session, requestId = '') {
+  // Only a new request can use legacy chat. A retry has an existing V2 identity, even during rollback.
+  if (requestId || await cxChatV2()) return cxTurnChat(body, controller, session, requestId);
+  return cxStreamChat(body, controller, session);
+}
+
 function cxNewRequestId() {
   try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
   const part = () => Math.random().toString(36).slice(2, 10);
@@ -1481,10 +1500,12 @@ async function cxTurnChat(body, controller, session, requestId = '') {
     cxTurnClear();
     return result;
   } catch (err) {
-    cxTurnClear();
+    const paused = await cxRecoverablePause(err);
+    if (paused) err.message = CX_PAUSED_TURN;
+    else cxTurnClear();
     if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
     // A send that never got an answer may be retried by hand with the SAME request id: the server then returns the same turn.
-    if (err && !rec.status && !cxDefinite(err)) { err.requestId = rec.request_id; err.requestBody = rec.body; }
+    if (err && !rec.status && (paused || !cxDefinite(err))) { err.requestId = rec.request_id; err.requestBody = rec.body; }
     throw err;
   } finally {
     state.chatTurn = null;
@@ -1547,6 +1568,12 @@ async function cxResumeTurn() {
     state.sessionId = rec.session_id;
     try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
   }
+  const pausedAtLoad = await cxV2IsPaused();
+  if (session !== state.session || state.thinking) return;
+  if (pausedAtLoad) {
+    notify(CX_PAUSED_TURN, true);
+    return;
+  }
   const text = String(rec.body.message || '');
   const outgoing = state.messages.filter(m => m.role === 'user').at(-1)?.reply === text ? null : {role: 'user', reply: text, createdAt: new Date().toISOString()};
   if (outgoing) state.messages.push(outgoing);
@@ -1564,11 +1591,13 @@ async function cxResumeTurn() {
     if (r.session_id) state.sessionId = r.session_id;
     if (!(r.message_id && state.messages.some(m => m.id === r.message_id))) pushReply(r);
   } catch (err) {
-    cxTurnClear();
+    const paused = await cxRecoverablePause(err);
+    if (paused) err.message = CX_PAUSED_TURN;
+    else cxTurnClear();
     if (rec.status === 'cancelled') controller.abort();
     if (session === state.session && !controller.signal.aborted) {
       const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
-      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && !cxDefinite(err)) ? rec.request_id : ''); }
+      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && (paused || !cxDefinite(err))) ? rec.request_id : ''); }
       notify(err.message, true);
     } else if (outgoing) outgoing.stopped = true;
   } finally {
@@ -1647,7 +1676,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
         ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
       };
-      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session, reuse ? requestId : '') : await cxStreamChat(chatBody, controller, session);
+      r = await cxSendTextTurn(chatBody, controller, session, reuse ? requestId : '');
     }
     if (session !== state.session) return;
     state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
