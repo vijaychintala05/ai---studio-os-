@@ -477,15 +477,22 @@ function bkSyncBillSupplyType(form, opts) {
 }
 
 // What the supplier's tax profile says about GST on this bill (registered, composition, unregistered, overseas).
+const bkGstRequests = new WeakMap();
 async function bkShowGstTreatment(form) {
-  const note = document.getElementById('bkGstNote');
+  const note = form.querySelector('#bkGstNote');
   if (!note) return;
   const id = Number(form.supplier_id?.value);
-  if (!id) { note.textContent = ''; return; }
+  const date = form.bill_date?.value || '';
+  const request = {};
+  bkGstRequests.set(form, request);
+  note.textContent = '';
+  if (!id) return;
+  const current = () => form.isConnected && bkGstRequests.get(form) === request &&
+    Number(form.supplier_id?.value) === id && (form.bill_date?.value || '') === date;
   try {
-    const t = await api(`/api/books/suppliers/${id}/gst-treatment?date=${encodeURIComponent(form.bill_date?.value || '')}`);
-    note.textContent = t.note || '';
-  } catch (e) { note.textContent = ''; }
+    const t = await api(`/api/books/suppliers/${id}/gst-treatment?date=${encodeURIComponent(date)}`);
+    if (current()) note.textContent = t.note || '';
+  } catch (e) { if (current()) note.textContent = ''; }
 }
 
 /* An item's fields: the same name and unit, labels and limits wherever an item is added or changed (the bill form and
@@ -2016,6 +2023,7 @@ document.addEventListener('change', e => {
   }
   const form = e.target.closest('#bkBillForm');
   if (!form) return;
+  if (e.target.name === 'bill_date') { bkShowGstTreatment(form); return; }
   if (e.target.name === 'line_gst') { bkUpdateBillTotal(form); return; }
   if (e.target.name === 'tds_section') { bkAutoCalcTds(form); return; }
   if (e.target.name === 'supplier_id' && state.bk.billOpts) {
@@ -2042,6 +2050,7 @@ document.addEventListener('change', e => {
       const firstProj = form.querySelector('[name="line_project"]');
       if (po.project_id && firstProj && !firstProj.value) firstProj.value = String(po.project_id);
       bkSyncBillCompany(form, state.bk.billOpts);
+      bkShowGstTreatment(form);
     }
     return;
   }
