@@ -838,3 +838,134 @@ def test_books_ageing_matches_the_same_screen_for_the_same_company(admin, books,
     )
     assert company in result['blocks'][0]['title']
     assert ('finance', books['design'], 'books_ageing') in _sources(result['session_id'])
+
+
+@pytest.mark.parametrize(('register', 'fields'), [
+    ('milestones', {'title': 'Fictional samples signed', 'target_date': '2027-01-09'}),
+    ('drawings', {'drawing_no': 'FICTION-01', 'title': 'Fictional first floor', 'revision': 'R2'}),
+    ('rfis', {'rfi_no': 'FICTION-RFI-01', 'title': 'Fictional riser location', 'due_date': '2027-01-09'}),
+    ('boq', {'item_code': 'FICTION-BOQ', 'description': 'Fictional skirting', 'unit': 'sqft',
+             'planned_qty': 10, 'completed_qty': 7.5, 'rate_paise': 984321}),
+])
+def test_work_register_uses_only_the_matching_screen_fields_and_project(admin, world, model, drafts, register, fields):
+    from studioos import agent_blocks, agent_workflows
+
+    project, _ = _lake_house()
+    url = f'/api/work-mgmt/{register}'
+    made = write(admin, 'post', url, {'project_id': project, **fields})
+    assert made.status_code == 200, made.text
+    replies, bodies = model
+    spec = agent_workflows.REGISTERS[register]
+    replies.extend([
+        _call(agent_workflows.REGISTER, {'register': register, 'project': 'Fictional Lake House'}),
+        _text('Here is the project register.'),
+    ])
+    with _login('site.dw') as site:
+        regular = site.get(url, params={'project_id': project})
+        assert regular.status_code == 200, regular.text
+        row = regular.json()[register][0]
+        # Compare directly to the canonical API, including its normalized display values.
+        expected = [row[key] for _, key in spec[2]]
+        assert any('Fiction' in str(value) for value in expected)
+        result = _ask(site, f'Show the {register} for Fictional Lake House.')
+        expected_block = agent_blocks.table({'columns': [label for label, _ in spec[2]], 'rows': [expected]},
+                                           spec[0] + ' · Fictional Lake House')
+        assert result['blocks'][0] == expected_block
+        assert _data(bodies[1])['rows'] == [expected]
+        assert '984321' not in _result_told(bodies[1])
+        assert result['links'] == [{'kind': 'screen', 'view': 'workmgmt', 'label': 'Open Work hub'}]
+        assert ('project', project, '') in _sources(result['session_id'])
+        assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': []}).status_code == 200
+        hidden = site.get('/api/chat/history/' + result['session_id']).json()['messages'][-1]
+        assert hidden['sources_hidden'] and not hidden.get('blocks')
+        replies.extend([
+            _call(agent_workflows.REGISTER, {'register': register, 'project': 'Fictional Lake House'}),
+            _text('I could not find that project.'),
+        ])
+        missed = _ask(site, f'Show the {register} for Fictional Lake House.')
+        assert 'not find that project' in _data(bodies[-1])['error']
+        assert not missed.get('blocks')
+
+
+def test_bulk_reassignment_is_one_approval_and_only_edits_the_selected_assignee(admin, late_lake_house, model, drafts):
+    from studioos.agent_workflows import BULK_REASSIGN
+
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(Task.id).where(Task.project_id == late_lake_house,
+                             Task.title.in_(('Fictional plaster the north wall', 'Fictional tile laying'))).order_by(Task.id)))
+    assert len(ids) == 2
+    # The ordinary form is the source of eligible people, regardless of what the model proposes.
+    options = admin.get('/api/tasks/form-options', params={'project_id': late_lake_house}).json()
+    assert any(p['username'] == 'site.dw' for p in options['project_context']['members'])
+
+    def task_details():
+        rows = [admin.get(f'/api/tasks/{ident}').json() for ident in ids]
+        return [row.get('task', row) for row in rows]
+
+    before = task_details()
+    args = {'project_id': late_lake_house, 'task_ids': ids, 'assignee': 'site.dw'}
+    replies, bodies = model
+    replies.extend([_call(BULK_REASSIGN, args), _text('The reassignment draft is ready for you to review.')])
+    output = _ask(admin, f'Draft reassigning tasks {ids[0]} and {ids[1]} to site.dw.')
+    assert BULK_REASSIGN in [tool['name'] for tool in bodies[0]['tools']]
+    assert len(output['drafts']) == 2
+    changes = output['preview']['items']
+    assert all(item['item_type'] == 'update_task' for item in changes)
+    assert {item['after']['id'] for item in changes} == set(ids)
+    assert all(item['after']['assignee'] == 'site.dw' for item in changes)
+    after_draft = task_details()
+    assert [row['assignee'] for row in after_draft] == [row['assignee'] for row in before]
+    receipt_path = f"/api/tickets/{output['ticket_id']}/approve-and-save"
+    response = write(admin, 'post', receipt_path, {'confirmed': []})
+    assert response.status_code == 200, response.text
+    saved = task_details()
+    assert all(row['assignee'] == 'site.dw' for row in saved)
+    for old, new in zip(before, saved):
+        assert all(old.get(key) == new.get(key) for key in ('title', 'status', 'due_date', 'collaborators'))
+    write(admin, 'post', receipt_path, {'confirmed': []})
+    assert [row.get('revision_no') for row in task_details()] == [row.get('revision_no') for row in saved]
+
+    # A regular form edit invalidates the original before/after snapshot. No part of a stale batch may apply.
+    replies.extend([_call(BULK_REASSIGN, {**args, 'assignee': 'manager.dw'}), _text('The draft is ready.')])
+    stale = _ask(admin, 'Draft reassigning the same two tasks to manager.dw.')
+    assert len(stale['drafts']) == 2
+    normal_edit = write(admin, 'patch', f'/api/tasks/{ids[1]}', {'assignee': 'admin'})
+    assert normal_edit.status_code == 200, normal_edit.text
+    normal_saved = write(admin, 'post', f"/api/tickets/{normal_edit.json()['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert normal_saved.status_code == 200, normal_saved.text
+    changed = write(admin, 'post', f"/api/tickets/{stale['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert changed.status_code >= 400, changed.text
+    assert [row['assignee'] for row in task_details()] == ['site.dw', 'admin']
+
+
+def test_bulk_reassignment_refuses_closed_hidden_and_denied_requests(admin, late_lake_house, model, drafts):
+    from studioos.agent_workflows import BULK_REASSIGN
+
+    with SessionLocal() as db:
+        visible = db.scalar(select(Task.id).where(Task.title == 'Fictional tile laying'))
+        hidden = db.scalar(select(Task.id).where(Task.title == 'Fictional hidden task'))
+    args = {'project_id': late_lake_house, 'task_ids': [visible, hidden], 'assignee': 'site.dw'}
+    replies, bodies = model
+    replies.extend([_call(BULK_REASSIGN, args), _text('No reassignment was drafted.')])
+    with _login('site.dw') as site:
+        rejected = _ask(site, 'Draft reassigning two tasks to site.dw.')
+        assert 'unavailable or closed' in _result_told(bodies[-1])
+        assert not rejected.get('drafts') and 'Fictional hidden task' not in _result_told(bodies[-1])
+    from studioos.agent_workflows import bulk_tool, draft_bulk
+    with SessionLocal() as db:
+        viewer = db.scalar(select(User).where(User.username == 'viewer.dw'))
+        assert bulk_tool(viewer) is None
+        sink = {}
+        assert 'not available' in draft_bulk(db, viewer, args, 'fictional-viewer', sink)['error']
+        assert not sink
+
+
+def test_work_register_asks_for_the_project_before_opening_a_register(admin, world, model, drafts):
+    from studioos.agent_workflows import REGISTER
+
+    replies, _ = model
+    replies.extend([_call(REGISTER, {'register': 'rfis'}), _text('Which project should I look up?')])
+    result = _ask(admin, 'Show RFIs.')
+    assert 'Which project should I look up?' in result['questions']
+    assert not result.get('blocks')
+

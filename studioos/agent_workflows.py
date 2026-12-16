@@ -1,0 +1,159 @@
+"""Bounded V2 work tools using the Work hub readers and the normal task ticket path."""
+from sqlalchemy import select
+
+from . import chat_sources
+
+REGISTER = 'project_work_register'
+BULK_REASSIGN = 'propose_bulk_task_reassignment'
+MAX_ROWS = 8
+# Only screen fields needed for a summary. Do not send URLs, evidence, or BOQ rates to the model.
+REGISTERS = {
+    'milestones': ('Milestones', 'list_milestones', (
+        ('Title', 'title'), ('Phase', 'phase'), ('Target date', 'target_date'),
+        ('Status', 'status'), ('Progress (%)', 'progress_pct'))),
+    'drawings': ('Drawings', 'list_drawings', (
+        ('Drawing', 'drawing_no'), ('Title', 'title'), ('Revision', 'revision'),
+        ('Status', 'status'), ('Revision assignee', 'revision_assignee_name'))),
+    'rfis': ('RFIs and submittals', 'list_rfis', (
+        ('Reference', 'rfi_no'), ('Type', 'kind'), ('Subject', 'title'),
+        ('Status', 'status'), ('Due date', 'due_date'))),
+    'boq': ('BOQ progress', 'list_boq', (
+        ('Code', 'item_code'), ('Description', 'description'), ('Unit', 'unit'),
+        ('Planned', 'planned_qty'), ('Completed', 'completed_qty'), ('Complete (%)', 'pct'))),
+}
+
+REGISTER_TOOL = {
+    'name': REGISTER,
+    'description': 'Read the Work hub register for one project. Covers milestones, drawing revisions, RFIs, and BOQ progress. No writes or rates.',
+    'parameters': {'type': 'object', 'required': ['register'], 'properties': {
+        'register': {'type': 'string', 'enum': list(REGISTERS)},
+        'project': {'type': 'string', 'description': 'Project name or number selected by the person. Ask if unclear.'},
+    }},
+}
+
+
+def bulk_tool(user):
+    from .agent_drafts import MAX_PROPOSALS, _action_allowed
+    from .chat_structured_drafts import kind_allowed
+
+    if user is None or not kind_allowed('update_task', user) or not _action_allowed('timer_and_work_propose', user):
+        return None
+    return {
+        'name': BULK_REASSIGN,
+        'description': 'Draft reassignment of explicitly identified open tasks within one project to one named person. '
+                       'Does not change collaborators, schedules, or review status. One approval ticket, no saves.',
+        'parameters': {'type': 'object', 'required': ['project_id', 'task_ids', 'assignee'], 'properties': {
+            'project_id': {'type': 'integer'},
+            'task_ids': {'type': 'array', 'minItems': 2, 'maxItems': MAX_PROPOSALS, 'items': {'type': 'integer'}},
+            'assignee': {'type': 'string', 'description': 'Exact name or username selected by the person.'},
+        }},
+    }
+
+
+def read_register(db, user, args, sink):
+    from fastapi import HTTPException
+    from . import work_mgmt_routes as work
+    from .access import visible_project_ids
+    from .agent_pilot import _pick, ask
+    from .db import Project
+
+    args = args if isinstance(args, dict) else {}
+    register = args.get('register')
+    if not isinstance(register, str) or register not in REGISTERS:
+        return {'error': 'Choose milestones, drawings, RFIs, or BOQ progress.'}
+    requested = args.get('project', '')
+    if not isinstance(requested, str) or len(requested) > 200:
+        return {'error': 'Enter one project name or number.'}
+    if not requested.strip():
+        return ask(sink, 'Which project should I look up?')
+    allowed = visible_project_ids(db, user)
+    stmt = select(Project.id, Project.name).where(Project.deleted_at.is_(None)).order_by(Project.name, Project.id)
+    if allowed is not None:
+        stmt = stmt.where(Project.id.in_(allowed))
+    project, matches = _pick(db.execute(stmt).all(), requested)
+    if project is None:
+        if matches:
+            choices = [f'{name} (project #{ident})' for ident, name in matches[:MAX_ROWS]]
+            return ask(sink, 'Which project do you mean? ' + ', '.join(choices), choices)
+        return {'error': 'I could not find that project among the ones you can see.'}
+    ident, name = project
+    title, reader, fields = REGISTERS[register]
+    try:
+        all_rows = getattr(work, reader)(ident, user, db)[register]
+    except HTTPException:
+        return {'error': 'I could not open that project register.'}
+    chat_sources.note(sink, 'project', ident)
+    link = {'kind': 'screen', 'view': 'workmgmt', 'label': 'Open Work hub'}
+    links = sink.setdefault('report_links', [])
+    if link not in links:
+        links.append(link)
+    return {'title': title + ' · ' + name,
+            'columns': [label for label, key in fields],
+            'rows': [[row[key] for label, key in fields] for row in all_rows[:MAX_ROWS]],
+            'truncated': len(all_rows) > MAX_ROWS,
+            'note': 'Only the listed fields are verified. For evidence or changes, open the Work hub.'}
+
+
+def draft_bulk(db, user, args, source_id, sink):
+    """Validate the complete selection before staging a single proposal. The domain write is still a ticket commit."""
+    from . import chat_structured_drafts as structured, task_panel
+    from .access import can_access_project
+    from .agent_drafts import MAX_PROPOSALS
+    from .agent_pilot import ask
+    from .db import Project, Task
+    from .work_rules_core import CLOSED_TASK_STATUSES
+
+    if not structured.enabled() or not bulk_tool(user):
+        return {'error': 'That task change is not available to you.'}
+    args = args if isinstance(args, dict) else {}
+    ident, ids, chosen = args.get('project_id'), args.get('task_ids'), args.get('assignee')
+    if type(ident) is not int or ident < 1:
+        return ask(sink, 'Which project are these tasks in?')
+    if (not isinstance(ids, list) or not 2 <= len(ids) <= MAX_PROPOSALS
+            or any(type(key) is not int or key < 1 for key in ids) or len(set(ids)) != len(ids)):
+        return {'error': f'Choose between 2 and {MAX_PROPOSALS} different existing tasks from one project.'}
+    if not isinstance(chosen, str) or not chosen.strip() or len(chosen) > 120:
+        return ask(sink, 'Who should take these tasks?')
+    project = db.get(Project, ident)
+    if not project or project.deleted_at is not None or not can_access_project(db, user, ident):
+        return {'error': 'I could not find that project among the ones you can see.'}
+    tasks = {task.id: task for task in db.scalars(
+        select(Task).where(Task.id.in_(ids), Task.project_id == ident, Task.deleted_at.is_(None),
+                           Task.status.not_in(CLOSED_TASK_STATUSES)))}
+    if len(tasks) != len(ids):
+        return {'error': 'One or more tasks are unavailable or closed. No reassignment was drafted.'}
+    key = chosen.strip().casefold()
+    people = task_panel.task_form_options(db, user, ident)['project_context']['members']
+    matches = [p for p in people if key in (p['username'].strip().casefold(), p['display_name'].strip().casefold())]
+    if len(matches) != 1:
+        question = ('Which person should take these tasks? ' + ', '.join(p['username'] for p in matches[:MAX_ROWS])
+                    if matches else 'Choose someone listed in the task form for this project.')
+        return ask(sink, question, [p['username'] for p in matches[:MAX_ROWS]])
+    assignee = matches[0]['username']
+    proposals = sink.setdefault('proposals', [])
+    if any(p['kind'] == 'update_task' and p['payload'].get('id') in tasks for p in proposals):
+        return {'error': 'One of these tasks already has a proposal in this turn. No reassignment was added.'}
+    batch = []
+    for task_id in ids:
+        task = tasks[task_id]
+        if str(task.assignee or '').strip().casefold() in {key, assignee.casefold(), matches[0]['display_name'].casefold()}:
+            continue
+        try:
+            kind, data, _, _ = structured.prepare('timer_and_work_propose',
+                {'operation': 'update_task', 'id': task_id, 'assignee': assignee}, source_id, agent=True)
+            data.update(project=ident, title=task.title)
+            task_panel.validate_task_data(db, data, is_update=True, existing_task=task)
+        except ValueError as error:
+            return {'error': str(error)}
+        batch.append({'key': 'timer_and_work_propose', 'kind': kind, 'payload': data})
+    if not batch:
+        return {'status': 'These tasks are already assigned to that person. No draft was made.'}
+    if len(proposals) + len(batch) > MAX_PROPOSALS:
+        return {'error': f'This would exceed {MAX_PROPOSALS} proposals in one message. No reassignment was added.'}
+    proposals.extend(batch)
+    sink.setdefault('bulk_task_ids', set()).update(tasks)
+    chat_sources.note(sink, 'project', ident)
+    return {'status': 'Draft ready for review. Nothing has been posted or saved.',
+            'assignee': assignee, 'task_ids': [p['payload']['id'] for p in batch],
+            'unchanged': len(ids) - len(batch)}
+

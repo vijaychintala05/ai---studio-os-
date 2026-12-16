@@ -235,7 +235,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
     ``sink`` receives the person-facing side of the turn: ``blocks`` and, when drafts are on, ``proposals``."""
     adapter = ADAPTERS[provider]
-    from . import ai_turns
+    from . import agent_workflows, ai_turns
     v2 = ai_turns.enabled()
     ws = data_workspace.build(db, user, approved_sops_only=True) if v2 else data_workspace.build(db, user)
     sink = sink if sink is not None else {}
@@ -248,7 +248,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         if report_tool:
             tools.append(report_tool)
         if v2:
-            tools.extend(agent_pilot.tools_for(user, ws))
+            tools.extend([*agent_pilot.tools_for(user, ws), agent_workflows.REGISTER_TOOL])
         system = system_prompt(drafts=drafts_enabled(), v2=v2)
         if v2:
             system += _guidance_for_turn(db, user, masker)
@@ -264,10 +264,29 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
+            if v2 and (batch := agent_workflows.bulk_tool(user)):
+                tools.append(batch)
             max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS if v2 else agent_loop.MAX_ROUNDS_WITH_FORMS
             reserve = _is_proposal_tool if v2 else None
 
         def execute(name, args):
+            if v2 and name == agent_workflows.REGISTER:
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                result = agent_workflows.read_register(db, user, args, sink)
+                if 'columns' in result:
+                    from .agent_blocks import table
+                    block = table(result, result['title'])
+                    if block not in sink.setdefault('blocks', []):
+                        sink['blocks'].append(block)
+                return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
+            if v2 and name == agent_workflows.BULK_REASSIGN and drafts_enabled():
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                result = agent_workflows.draft_bulk(db, user, args, source_id, sink)
+                return json.dumps(masker.mask_values(result), ensure_ascii=False)
             if v2 and name in agent_pilot.READ_TOOLS:
                 args, problem = restore_args(masker, args)
                 if problem:
@@ -313,3 +332,4 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
         return masker.unmask(text), sink.get('blocks', [])
     finally:
         ws.close()
+

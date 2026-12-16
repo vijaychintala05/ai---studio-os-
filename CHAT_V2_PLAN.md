@@ -34,6 +34,19 @@ PR B starts from `6f0e58405a3575563df143f689043b4542c1887f`. Use the shared acce
 | Owner controls and proactive work | Usage ledger, turn worker, scheduled rhythm and chat alerts | The owner-only approved-leave deadline preview is read-only and off by default. Site blocker previews also remain off by default and use the latest saved report and open task dependencies. The owner can pause either preview through the audited Chat settings. Neither preview participates in external alert delivery. The owner usage panel now reports metered turn outcomes and reported spend per completed turn. Remaining triggers, deduplication, and automation run controls are open. |
 | Release | Existing V2 gates and ticket approvals | Combined acceptance, rollback drill and a separate release decision. |
 
+### Advanced project and task coverage
+
+Ask Studio reads milestones, drawing revision status, RFIs and BOQ progress from the same Work hub readers.
+It asks which project before fetching a register. Access changes hide old protected replies.
+The summary omits attachment URLs and BOQ rates. Work hub edits still belong on the normal screen;
+these particular Work hub write routes currently commit directly and are not exposed as AI tools.
+
+Ask Studio can propose reassignment of two to five selected open tasks from one project to one person on
+the existing task form. The resulting ticket uses the normal before/after review. A missing, closed or foreign
+task prevents the entire draft. No task or collaborator changes before approval, and a stale record is handled
+by the existing ticket conflict check. Capacity-based recommendations and larger/dependent workflows
+are separate coverage items, not counted as complete here.
+
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the
 answer depends on them, and prepares changes for review in the same conversation. It survives a dropped phone connection, keeps
@@ -193,3 +206,4 @@ Keep legacy chat available for new requests. Do not run this procedure against p
 3. Open the same conversation from regular Chat history and the proposal from the regular Tickets screen. Verify current access on a second account and after a permission change. Pending proposals are not counted as applied changes.
 4. Re-enable V2 in the same isolated environment and reload the original tab. Verify that resume retains the original request ID. Confirm one final reply, one approved ticket, and one domain record after an approval retry. If the worker interrupted the turn, inspect history and Tickets before choosing to make a new request.
 5. Record both phone widths and the physical-device result separately from CI. Leave proactive delivery off. Any missing history, unaccounted turn, or duplicate proposal blocks release.
+
