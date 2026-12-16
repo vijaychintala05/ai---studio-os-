@@ -96,3 +96,25 @@ process.stdout.write(JSON.stringify({html, readOnly, empty: bkJournalsTransfersH
 def test_a_manager_who_can_draft_reversals_can_see_the_list(admin):
     manager, _ = staff(admin, 'fictional.jt.manager', 'manager')
     assert manager.get('/api/books/journals-and-transfers').status_code == 200
+
+
+@pytest.mark.parametrize(("collection", "kind", "field", "reference"), [
+    ("manual_journals", "finance_reverse_manual_journal", "manual_journal_id", "FICT-MJ-1"),
+    ("transfers", "finance_reverse_transfer", "transfer_id", "FICT-TRF-1"),
+])
+def test_reversal_review_identifies_the_original_money_record(admin, collection, kind, field, reference):
+    _setup(admin)
+    original = admin.get('/api/books/journals-and-transfers').json()[collection][0]
+    draft = write(admin, 'post', '/api/universal/proposals', {
+        'kind': kind,
+        'data': {field: original['id'], 'reason': 'Fictional duplicate recorded'},
+        'evidence': 'Fictional reversal check',
+    })
+    assert draft.status_code == 200, draft.text
+    ticket = admin.get(f'/api/tickets/{draft.json()["ticket_id"]}').json()
+    review = ticket['items'][0]
+    assert review['shared_review']
+    assert reference in review['display_values'][field]
+    assert str(original['id']) in review['display_values'][field]
+    assert review['after'][field] == original['id']
+    assert review['status'] == 'pending'

@@ -2,6 +2,12 @@
 
 Fictional data only."""
 from datetime import datetime, timezone
+from pathlib import Path
+import json
+import shutil
+import subprocess
+
+import pytest
 
 from sqlalchemy import select
 
@@ -75,3 +81,57 @@ def test_review_is_read_only(admin):
         before = db.scalar(select(DrawingRevision.discipline).where(DrawingRevision.title == 'Misc detail'))
         review(db, db.scalar(select(__import__('studioos.db', fromlist=['User']).User)), MONTH)
         assert db.scalar(select(DrawingRevision.discipline).where(DrawingRevision.title == 'Misc detail')) == before == 'Other'
+
+
+def test_studio_timezone_determines_the_month_of_other_records(admin, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_TIMEZONE', 'Asia/Kolkata')
+    pid = _make_project('Fictional Month Boundary')
+    _file(pid, 'Fictional late March detail', when=datetime(2026, 3, 31, 18, 29, tzinfo=timezone.utc))
+    _file(pid, 'Fictional first April detail', when=datetime(2026, 3, 31, 18, 30, tzinfo=timezone.utc))
+    for month, title in [('2026-03', 'Fictional late March detail'), ('2026-04', 'Fictional first April detail')]:
+        response = admin.get(f'/api/work-mgmt/other-review?month={month}')
+        assert response.status_code == 200
+        data = response.json()
+        assert data['total'] == 1
+        assert data['lists'][0]['items'][0]['text'] == title
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='Node is not installed')
+def test_other_review_can_retry_the_chosen_month_without_showing_wrong_records():
+    static = Path(__file__).resolve().parents[1] / 'studioos/static/work_mgmt.js'
+    source = static.read_text(encoding='utf-8')
+    helpers = source[source.index('let wmOtherSeq'):source.index('function workMgmtView')]
+    script = r'''
+const state = {view: 'workmgmt', wm: {tab: 'otherreview'}};
+const localMonthIso = () => '2026-12';
+const roleIn = group => group === 'APPROVER_ROLES';
+const render = () => {};
+const esc = value => String(value ?? '');
+let asked = [], fail = false;
+const api = async url => {
+    const month = url.split('=')[1];
+    asked.push(month);
+    if (fail) throw new Error('Fictional timeout');
+    return {month, total: 1, lists: [{list: 'Drawing', count: 1, items: [{text: 'Review record ' + month}]}]};
+};
+''' + helpers + r'''
+(async () => {
+    await wmLoadOther();
+    const current = wmOtherReviewTab();
+    fail = true;
+    await wmLoadOther('2026-11');
+    const failed = wmOtherReviewTab();
+    fail = false;
+    await wmLoadOther();
+    const retried = wmOtherReviewTab();
+    console.log(JSON.stringify({current, failed, retried, asked}));
+})();
+'''
+    result = subprocess.run(['node', '-'], input=script, capture_output=True, text=True, check=True)
+    states = json.loads(result.stdout)
+    assert states['asked'] == ['2026-12', '2026-11', '2026-11']
+    assert 'Review record 2026-12' in states['current']
+    assert 'Nothing to review' not in states['current']
+    assert 'Try again' in states['failed']
+    assert 'Review record 2026-12' not in states['failed']
+    assert 'Review record 2026-11' in states['retried']

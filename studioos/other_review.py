@@ -7,7 +7,6 @@ Read only: it never changes a record and never adds a category by itself. Only p
 """
 import re
 from collections import Counter
-from datetime import datetime
 
 from sqlalchemy import select
 
@@ -39,8 +38,9 @@ def _month(value):
 
 
 def _when(row):
-    stamp = getattr(row, 'created_at', None)
-    return stamp.strftime('%Y-%m') if stamp else ''
+    from .chart_of_accounts import local_date
+    day = local_date(getattr(row, 'created_at', None))
+    return day.strftime('%Y-%m') if day else ''
 
 
 def review(db, user, month=None):

@@ -417,6 +417,8 @@ function reviewLabel(item,key){
   if(key==='invoice_id')return 'Invoice number';
   if(key==='quote_id')return 'Quote number';
   if(key==='bill_id')return 'Bill number';
+  if(key==='manual_journal_id'&&item.item_type==='finance_reverse_manual_journal')return 'Original journal';
+  if(key==='transfer_id'&&item.item_type==='finance_reverse_transfer')return 'Original transfer';
   if(key==='user_id')return 'Person';
  }
  return changeFieldLabel(key);

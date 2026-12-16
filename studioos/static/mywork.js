@@ -14,7 +14,7 @@ Object.assign(state, {
     assignedSub: 'all',
     loading: false,
     error: '',
-    everLoaded: false,
+    loadedQuery: null,
   },
   myworkBrief: null,
 });
@@ -181,16 +181,23 @@ function mwHasFilters() {
   return mw.period !== 'all' || Boolean(mw.projectId) || Boolean(mw.workType) || mw.assignedSub !== 'all';
 }
 
-async function mwLoad(forceRefresh = false) {
-  const mw = state.mywork;
-  const seq = ++mwRequestSeq;
-  mw.loading = true;
+function mwQuery(mw) {
   const params = new URLSearchParams();
   params.set('section', mw.section);
   params.set('period', mw.period);
   params.set('view', mw.view);
   if (mw.projectId) params.set('project_id', mw.projectId);
   if (mw.workType) params.set('work_type', mw.workType);
+  return params;
+}
+
+async function mwLoad(forceRefresh = false) {
+  const mw = state.mywork;
+  const seq = ++mwRequestSeq;
+  mw.loading = true;
+  mw.error = '';
+  const params = mwQuery(mw);
+  const query = params.toString();
   const since = mwLastVisit();
   if (since && !forceRefresh) params.set('since', since);
   try {
@@ -198,7 +205,7 @@ async function mwLoad(forceRefresh = false) {
     if (seq !== mwRequestSeq) return;   // a newer request has already answered; ignore this one
     mw.data = data;
     mw.error = '';
-    mw.everLoaded = true;
+    mw.loadedQuery = query;
     if (data && data.brief) state.myworkBrief = data.brief;
     if (data && data.counts) {
       state.inboxCounts = {...(state.inboxCounts || {}), mywork: data.counts.today || 0};
@@ -206,9 +213,8 @@ async function mwLoad(forceRefresh = false) {
     mwMarkVisited();
   } catch (err) {
     if (seq !== mwRequestSeq) return;
-    // Keep what was on screen; say plainly that it failed and offer a retry.
+    // The last successful response is usable only for its own query.
     mw.error = err.message || 'Could not load your work.';
-    if (!mw.data) mw.data = {items: [], counts: {}, needs_attention: [], projects: [], work_types: [], brief: null};
   } finally {
     if (seq === mwRequestSeq) mw.loading = false;
   }
@@ -216,8 +222,9 @@ async function mwLoad(forceRefresh = false) {
 
 // Show the in-flight state on the current screen, then fetch and redraw.
 async function mwRefetch(forceRefresh = false) {
+  const request = mwLoad(forceRefresh);
   render();
-  await mwLoad(forceRefresh);
+  await request;
   render();
 }
 
@@ -342,6 +349,10 @@ function mwEmptyState(section, filtered) {
 
 function myworkView() {
   const mw = state.mywork;
+  const alert = message => `<div class="mw-alert" role="alert"><span>${message} ${esc(mw.error)}</span><button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Try again</button></div>`;
+  if (!mw.data && mw.error) {
+    return head('My work', 'What you are responsible for and what to do next.') + alert('Could not load your work.');
+  }
   if (!mw.data && !mw.loading) {
     mwLoad().then(render);
     return head('My work', 'What you are responsible for, what to do next, and what is stopping you.') + '<div class="loading">Loading your work…</div>';
@@ -354,8 +365,9 @@ function myworkView() {
   const inPlan = mw.view === 'plan';
   const sub = `${homeDate(d.date)} · ${d.role_label || d.role} view`;
 
-  const alert = mw.error
-    ? `<div class="mw-alert" role="alert"><span>${mw.everLoaded ? 'Could not refresh your work. Showing the last list that loaded.' : 'Could not load your work, so nothing is shown yet.'} ${esc(mw.error)}</span><button type="button" class="btn btn-secondary btn-sm" data-mw="refresh">Try again</button></div>`
+  const matches = mw.loadedQuery === null || mw.loadedQuery === mwQuery(mw).toString();
+  const refreshAlert = mw.error
+    ? alert(matches ? 'Could not refresh your work. Showing the last list that loaded.' : 'Could not load work for these filters.')
     : '';
 
   const kpis = `<div class="mw-kpis" role="group" aria-label="Sections">${MW_SECTIONS.map(([key, label]) =>
@@ -408,6 +420,11 @@ function myworkView() {
     </div>
   </section>`;
 
+  if (!matches) {
+    const status = mw.loading ? '<div class="loading" role="status">Loading work for these filters…</div>' : '';
+    return head('My work', sub) + refreshAlert + toolbar + status;
+  }
+
   let items = d.items || [];
   if (!inPlan && mw.section === 'assigned' && mw.assignedSub !== 'all') {
     items = items.filter(i => i.status === mw.assignedSub);
@@ -429,7 +446,7 @@ function myworkView() {
 
   const busy = mw.loading ? ' mw-busy' : '';
   return head('My work', sub) +
-    alert +
+    refreshAlert +
     mwFocus(d) +
     kpis +
     toolbar +
@@ -448,8 +465,13 @@ async function mwOpenDetail(itemId) {
   const numId = Number(rawId);
   if (!Number.isFinite(numId)) return;
   openSenseDrawer('Work item', 'Loading details…', '<div class="loading">Loading…</div>', '', 'mywork');
+  const generation = SENSE_DRAWER.generation;
+  const initialView = state.view;
+  const isCurrent = () => SENSE_DRAWER.open && SENSE_DRAWER.kind === 'mywork' &&
+    SENSE_DRAWER.generation === generation && state.view === initialView;
   try {
     const res = await api(`/api/my-work/item/${encodeURIComponent(kind)}/${numId}`);
+    if (!isCurrent()) return;
     const it = res.item;
     const fields = [
       ['Work type', MW_TYPE_LABELS[it.work_type] || it.work_type],
@@ -483,6 +505,7 @@ async function mwOpenDetail(itemId) {
 
     openSenseDrawer(it.title, `${it.source?.label || it.id} · ${it.project_name || 'Personal'}`, grid + deps + hist, footBtns.join(''), 'mywork');
   } catch (err) {
+    if (!isCurrent()) return;
     closeSenseDrawer();
     notify(err.message, true);
   }

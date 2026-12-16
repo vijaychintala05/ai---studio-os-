@@ -338,6 +338,37 @@ const PE_STATUS = {leave: ['On leave', 'warn'], half_leave: ['Half-day leave', '
 
 
 const peMonthNow = () => state.gk.ui.peMonth || localTodayIso().slice(0, 7);
+const peMonthYear = month => Number(month.slice(0, 4));
+function peLeaveAtMonth(id, month) {
+  return gkGet(`pe:leave:${id}:${month}`, () => api(`/api/people/${Number(id)}/leave?year=${peMonthYear(month)}&month=${month}`));
+}
+const peDraftKey = (kind, id = '') => `peDraft:${Number(state.user?.id)}:${kind}:${id}`;
+const peFields = (kind, id) => state.gk.ui[peDraftKey(kind, id)] || {};
+function peRemember(form) {
+  const kind = form.dataset.gkSubmit;
+  const id = form.dataset.id;
+  return state.gk.ui[peDraftKey(kind, id)] = Object.fromEntries(new FormData(form));
+}
+
+// Keep edits through async repaints and validation failures, but never share them between users or records.
+document.addEventListener('input', e => {
+  const form = e.target.form;
+  if (form && ['ask', 'changeLeave', 'fix'].includes(form.dataset.gkSubmit)) peRemember(form);
+});
+function peLeaveFields(v, profile, fallbackYear, userId) {
+  const year = /^\d{4}-\d{2}-\d{2}$/.test(v.from_date || '') ? peMonthYear(v.from_date) : fallbackYear;
+  const data = year === profile?.balances?.year ? profile :
+    gkGet(`pe:policy:${userId}:${year}`, () => api(`/api/people/${Number(userId)}/leave?year=${year}`));
+  const types = data?.leave_types || [];
+  const selected = types.includes(v.leave_type) ? v.leave_type : '';
+  return gkInput('First day', 'from_date', 'required data-gk-change="leaveDate"', 'date', v.from_date || '') +
+    gkInput('Last day', 'to_date', 'required', 'date', v.to_date || '') +
+    gkSelect(`Leave type (${year})`, 'leave_type', [['', 'Choose leave type'], ...types.map(t => [t, t])], selected, 'required') +
+    (data?.leave_types ? '' : gkWait(data) + (data?.gkError ?
+      gkButton('retryLeavePolicy', 'Try again', `data-year="${year}"`) : '')) +
+    gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], v.half_day || '') +
+    gkInput('Reason (optional)', 'reason', 'maxlength="300"', 'text', v.reason || '');
+}
 const peShiftMonth = (ym, by) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + by, 1)); return d.toISOString().slice(0, 7); };
 const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(ym)}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
 const peNum = n => (n === null || n === undefined) ? '' : esc(String(Number(n)));
@@ -374,14 +405,18 @@ function peAttendance(a) {
 function peFixForm(d) {
   if (!d || !(d.self || d.can_decide)) return '';
   const statuses = Object.entries(d.fix_statuses || {});
+  const draft = peFields('fix', d.person.id);
   return `<h3 class="panel-sub">Fix a day</h3><p class="muted">For a working day the time log gets wrong, like a site day with no time logged. A manager or the owner approves it.</p>` +
-    gkForm('fix', gkInput('Day', 'date', 'required', 'date') + gkSelect('It was', 'status', statuses, statuses[0]?.[0] || '') +
-      gkInput('What happened', 'note', 'required maxlength="300"'), 'Ask for a fix', `data-id="${Number(d.person.id)}"`);
+    gkForm('fix', gkInput('Day', 'date', 'required', 'date', draft.date || '') +
+      gkSelect('It was', 'status', statuses, draft.status || statuses[0]?.[0] || '') +
+      gkInput('What happened', 'note', 'required maxlength="300"', 'text', draft.note || ''), 'Ask for a fix', `data-id="${Number(d.person.id)}"`);
 }
 
 async function peSendFix(form) {
   const v = gkValues(form);
+  state.gk.ui[peDraftKey('fix', form.dataset.id)] = v;
   await gkDraft('/api/people/attendance/fix', {user_id: Number(form.dataset.id), date: v.date, status: v.status, note: v.note || ''}, 'Attendance fix asked for');
+  delete state.gk.ui[peDraftKey('fix', form.dataset.id)];
   gkForget('pe:');
 }
 
@@ -391,9 +426,9 @@ function peRequestWhat(r) {
 }
 
 function peLeavePanels(id, isOwner) {
-  const year = Number(localTodayIso().slice(0, 4));
   const month = peMonthNow();
-  const d = gkGet(`pe:leave:${id}:${month}`, () => api(`/api/people/${Number(id)}/leave?year=${year}&month=${month}`));
+  const year = peMonthYear(month);
+  const d = peLeaveAtMonth(id, month);
   if (!d || d.gkError) return gkWait(d);
   const adjust = isOwner ? `<h3 class="panel-sub">Change a balance</h3>` + gkForm('adjust',
     gkSelect('Leave type', 'leave_type', d.leave_types.filter(t => t !== 'Loss of pay').map(t => [t, t]), '') +
@@ -409,13 +444,9 @@ function peLeaveChangeForm(reqs, mine) {
   const id = Number(state.gk.ui.peChangeLeave || 0);
   const r = id && (reqs.mine || []).find(x => x.kind === 'leave' && x.status === 'waiting' && Number(x.item_id) === id);
   if (!r) return '';
-  const types = mine && !mine.gkError ? mine.leave_types : [];
-  const list = (types.includes(r.leave_type) ? types : [r.leave_type, ...types]).map(t => [t, t]);
+  const draft = {...r, ...peFields('changeLeave', id)};
   return gkPanel('Change this leave request', 'It stays waiting for a decision, with your changes.', gkForm('changeLeave',
-    gkSelect('Leave type', 'leave_type', list, r.leave_type) +
-    gkInput('First day', 'from_date', 'required', 'date', r.from_date) + gkInput('Last day', 'to_date', 'required', 'date', r.to_date) +
-    gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], r.half_day || '') +
-    gkInput('Reason (optional)', 'reason', 'maxlength="300"', 'text', r.reason || ''), 'Save the change',
+    peLeaveFields(draft, mine, peMonthYear(peMonthNow()), state.user.id), 'Save the change',
     `data-id="${id}" data-user="${Number(r.user_id)}"`) + gkButton('closeChangeLeave', 'Keep it as it was'));
 }
 
@@ -426,13 +457,10 @@ function peLeaveView() {
   const month = peMonthNow();
   const reqs = gkGet('pe:requests', () => api('/api/people/requests'));
   const team = gkGet(`pe:team:${month}`, () => api(`/api/people/leave?month=${month}`));
-  const mine = gkGet(`pe:leave:${me}:${month}`, () => api(`/api/people/${Number(me)}/leave?month=${month}`));
+  const mine = peLeaveAtMonth(me, month);
   const today = localTodayIso();
   const askForm = mine && !mine.gkError ? gkForm('ask',
-    gkSelect('Leave type', 'leave_type', mine.leave_types.map(t => [t, t]), mine.leave_types[0] || '') +
-    gkInput('First day', 'from_date', 'required', 'date') + gkInput('Last day', 'to_date', 'required', 'date') +
-    gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], '') +
-    gkInput('Reason (optional)', 'reason', 'maxlength="300"'), 'Ask for leave') : gkWait(mine);
+    peLeaveFields(peFields('ask'), mine, peMonthYear(month), me), 'Ask for leave') : gkWait(mine);
   const myRequests = reqs && !reqs.gkError ? gkStackTable(['Request', 'From', 'To', 'Status', ''], (reqs.mine || []).map(r => [
     esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
@@ -469,8 +497,12 @@ gkScreen('leave', {
     openPerson: el => peOpenPerson(el.dataset.id),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
     review: el => senseOfferImmediateReview(Number(el.dataset.id), 'Request'),
+    retryLeavePolicy: el => gkForget(`pe:policy:${Number(state.user?.id)}:${Number(el.dataset.year)}`),
     changeLeave: el => { state.gk.ui.peChangeLeave = Number(el.dataset.id); },
-    closeChangeLeave: () => { state.gk.ui.peChangeLeave = 0; },
+    closeChangeLeave: () => {
+      delete state.gk.ui[peDraftKey('changeLeave', state.gk.ui.peChangeLeave)];
+      state.gk.ui.peChangeLeave = 0;
+    },
     cancelLeave: async el => {
       if (await askConfirm(leaveCancellationPrompt(el.dataset), 'Send cancellation for approval')) {
         await gkDraft(`/api/people/leave/${Number(el.dataset.id)}/cancel`, {});
@@ -478,19 +510,24 @@ gkScreen('leave', {
       }
     },
   },
+  change: {leaveDate: el => peRemember(el.form)},
   submit: {
     ask: async form => {
       const v = gkValues(form);
+      state.gk.ui[peDraftKey('ask')] = v;
       const body = {leave_type: v.leave_type, from_date: v.from_date, to_date: v.to_date, reason: v.reason || ''};
       if (v.half_day) body.half_day = v.half_day;
       await gkDraft('/api/people/leave/ask', body, 'Leave asked for');
+      delete state.gk.ui[peDraftKey('ask')];
       gkForget('pe:');
     },
     changeLeave: async form => {
       const v = gkValues(form);
+      state.gk.ui[peDraftKey('changeLeave', form.dataset.id)] = v;
       const after = {user_id: Number(form.dataset.user), leave_type: v.leave_type, from_date: v.from_date, to_date: v.to_date, reason: v.reason || ''};
       if (v.half_day) after.half_day = v.half_day;
       await api(`/api/tickets/items/${Number(form.dataset.id)}`, {method: 'PATCH', body: JSON.stringify({after, note: 'Changed by the person who asked'})});
+      delete state.gk.ui[peDraftKey('changeLeave', form.dataset.id)];
       state.gk.ui.peChangeLeave = 0;
       gkForget('pe:');
       notify('Leave request changed. It is still waiting for a decision.');

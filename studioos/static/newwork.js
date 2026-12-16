@@ -292,6 +292,10 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'nwTimerForm') return;
   e.preventDefault();
   const f = new FormData(e.target), tid = Number(f.get('task_id')) || 0, act = String(f.get('activity') || '').trim();
+  if (Boolean(tid) === Boolean(act)) {
+    notify('Choose one: a task or a general activity.', true);
+    return; // leave both inputs visible and unchanged so the person can choose
+  }
   try { await nwApi('/api/time/timer/start', tid ? {task_id: tid} : {activity: act}); state.nw.time = null; } catch (err) { notify(err.message, true); }
   render();
 });
