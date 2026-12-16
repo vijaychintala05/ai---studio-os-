@@ -22,6 +22,18 @@ The browser checks in tests/check_agent_chat_metering_mobile.py cover widths 360
 Run node --test tests/chat_turn_resume.test.mjs for the replay cases. Keep the rollout disabled until the
 full acceptance evidence is available.
 
+## Coverage PR inventory
+
+PR B starts from `6f0e58405a3575563df143f689043b4542c1887f`. Use the shared acceptance round for A and B. Keep feature gates and human approval in place.
+
+| Area | Reuse on main | Remaining scope |
+|---|---|---|
+| Workflows | Existing task, project, People, finance, SOP and review tools | Verify screen parity by role, then fill measured gaps and test dependent work. Recheck #369 for overlap before touching leave or provider handling. |
+| Knowledge | Approved SOP lookup, revision checks and attachment intake | Measure retrieval, then extend citations and team guidance through the existing data model. |
+| Voice and multilingual | Existing transcription endpoint, language selector and browser dictation | Server recording now supports cancellation and a separate editable preview. Verify phone microphones, browser dictation and mixed-language understanding in acceptance. |
+| Owner controls and proactive work | Usage ledger, turn worker, scheduled rhythm and chat alerts | Inventory triggers, then add fictional-data-tested suggestions, deduplication, run visibility and controls. Keep new triggers off. |
+| Release | Existing V2 gates and ticket approvals | Combined acceptance, rollback drill and a separate release decision. |
+
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the
 answer depends on them, and prepares changes for review in the same conversation. It survives a dropped phone connection, keeps

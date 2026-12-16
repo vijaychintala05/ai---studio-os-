@@ -792,14 +792,16 @@ function cxComposer() {
         : `<button class="cx-send" type="submit" id="chatSend" aria-label="Send" ${cxCanSend() ? '' : 'disabled'}>${cxIcon('send', 20, '↑')}</button>`}
     </form>
     <div class="cx-composer-hint" aria-hidden="true"><span>Enter to send · Shift+Enter for new line</span><span>Attach bills or photos to draft entries</span></div>
+    ${serverVoice ? cxVoicePreviewHtml() : ''}
     ${serverVoice ? `<div class="cx-voice">
       <label for="cxVoiceLanguage">Voice language hint</label>
       <select class="form-input" id="cxVoiceLanguage" ${state.voiceStatus ? 'disabled' : ''}>
         ${[['', 'Auto'], ['en', 'English'], ['hi', 'Hindi'], ['te', 'Telugu']].map(([value, label]) =>
           `<option value="${value}" ${(state.voiceLanguage || '') === value ? 'selected' : ''}>${label}</option>`).join('')}
       </select>
-      <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice" ${state.voiceStatus === 'Recording' || (!state.voiceStatus && !state.thinking && !state.listening) ? '' : 'disabled'}>${state.voiceStatus === 'Recording' ? 'Finish recording' : 'Record for transcription'}</button>
-      ${state.voiceStatus ? `<span role="status">${esc(state.voiceStatus)}</span>` : ''}
+      <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice" ${state.voiceStatus === 'Recording' || (!state.voiceStatus && !state.thinking && !state.listening && !cxActiveVoicePreview()) ? '' : 'disabled'}>${state.voiceStatus === 'Recording' ? 'Finish recording' : 'Record for transcription'}</button>
+      ${state.voiceStatus ? `<span role="status">${esc(state.voiceStatus)}</span>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="cx-voice-cancel">Cancel voice</button>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -1745,6 +1747,42 @@ async function restoreConversation() {
 let recognition = null;
 let voiceCapture = null;
 
+function cxVoiceContext() {
+  return JSON.stringify([state.session, state.sessionId, state.scope?.project_id,
+    typeof tpState === 'undefined' ? null : tpState.activeTaskId]);
+}
+
+function cxActiveVoicePreview() {
+  return state.voicePreview?.context === cxVoiceContext() ? state.voicePreview : null;
+}
+
+function cxStageVoice(text, context) {
+  if (context !== cxVoiceContext() || typeof text !== 'string' || !text.trim()) return false;
+  state.voicePreview = {context, text: text.trim()};
+  return true;
+}
+
+function cxUseVoicePreview() {
+  const preview = cxActiveVoicePreview();
+  if (!preview || state.thinking || !preview.text.trim()) return false;
+  state.draftText = [state.draftText, preview.text.trim()].filter(Boolean).join(' ');
+  state.voicePreview = null;
+  return true;
+}
+
+function cxVoicePreviewHtml() {
+  const preview = cxActiveVoicePreview();
+  if (!preview) return '';
+  return `<section class="cx-voice-preview" aria-label="Review voice transcript">
+    <label for="cxVoiceTranscript">Review voice transcript</label>
+    <textarea id="cxVoiceTranscript" class="form-input" rows="3">${esc(preview.text)}</textarea>
+    <div class="row-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-action="cx-voice-insert">Add to message</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cx-voice-discard">Discard transcript</button>
+    </div>
+  </section>`;
+}
+
 function cxCancelVoice() {
   if (!voiceCapture) return;
   const capture = voiceCapture;
@@ -1788,18 +1826,18 @@ async function cxRecordVoice() {
     voiceCapture.recorder.stop();
     return;
   }
-  if (voiceCapture || state.thinking) return;
-  const session = state.session;
-  const chat = state.sessionId;
+  if (voiceCapture || state.thinking || cxActiveVoicePreview()) return;
+  const context = cxVoiceContext();
+  const language = state.voiceLanguage || '';
   if (!await askConfirm('Groq will receive this recording to turn it into text. StudioOS does not store the audio. Avoid speaking private details. You can review the text before sending it.', 'Start recording')
-      || session !== state.session || chat !== state.sessionId) return;
+      || context !== cxVoiceContext() || voiceCapture || state.thinking || cxActiveVoicePreview()) return;
   const capture = {controller: new AbortController()};
   voiceCapture = capture;
   state.voiceStatus = 'Opening microphone…';
   render();
   try {
     capture.stream = await navigator.mediaDevices.getUserMedia({audio: true});
-    if (capture.cancelled) { capture.stream.getTracks().forEach(track => track.stop()); return; }
+    if (capture.cancelled || context !== cxVoiceContext()) { capture.stream.getTracks().forEach(track => track.stop()); return; }
     const recorder = new MediaRecorder(capture.stream);
     capture.recorder = recorder;
     const chunks = [];
@@ -1815,19 +1853,18 @@ async function cxRecordVoice() {
     const audio = await recorded;
     clearTimeout(capture.timer);
     capture.stream.getTracks().forEach(track => track.stop());
-    if (capture.cancelled) return;
+    if (capture.cancelled || context !== cxVoiceContext()) return;
     state.voiceStatus = 'Transcribing…';
     render();
     const body = await cxVoiceWav(audio);
-    if (capture.cancelled) return;
+    if (capture.cancelled || context !== cxVoiceContext()) return;
     const reply = await api('/api/chat/voice', {method: 'POST', body, signal: capture.controller.signal,
-      headers: {'Content-Type': 'audio/wav', 'X-StudioOS-Language': state.voiceLanguage || ''}});
-    if (session === state.session && chat === state.sessionId) {
-      if (reply.text) state.draftText = [state.draftText, reply.text].filter(Boolean).join(' ');
-      else notify('No speech was detected. Try another recording.', true);
+      headers: {'Content-Type': 'audio/wav', 'X-StudioOS-Language': language}});
+    if (!capture.cancelled && context === cxVoiceContext() && !cxStageVoice(reply.text, context)) {
+      notify('No speech was detected. Try another recording.', true);
     }
   } catch (error) {
-    if (session === state.session && !capture.cancelled) {
+    if (context === cxVoiceContext() && !capture.cancelled) {
       notify(error.message || 'Voice input could not finish. Try the browser microphone or type your message.', true);
     }
   } finally {
@@ -1835,7 +1872,7 @@ async function cxRecordVoice() {
       cxCancelVoice();
       state.voiceStatus = '';
       render();
-      $('chatInput')?.focus();
+      ($('cxVoiceTranscript') || $('chatInput'))?.focus();
     }
   }
 }
@@ -1895,6 +1932,21 @@ document.addEventListener('click', async e => {
       return;
     }
     if (a === 'cx-voice') { await cxRecordVoice(); return; }
+    if (a === 'cx-voice-cancel') {
+      cxCancelVoice();
+      state.voiceStatus = '';
+      render();
+      $('chatInput')?.focus();
+      return;
+    }
+    if (a === 'cx-voice-insert' || a === 'cx-voice-discard') {
+      if (a === 'cx-voice-insert') {
+        if (!cxUseVoicePreview()) { notify('Enter some transcript text before adding it.', true); return; }
+      } else state.voicePreview = null;
+      render();
+      $('chatInput')?.focus();
+      return;
+    }
     if (a === 'cx-source') {
       const kind = b.dataset.kind;
       if (kind === 'conversation') {
@@ -2178,6 +2230,11 @@ document.addEventListener('submit', async e => {
 }, true);
 
 document.addEventListener('input', e => {
+  if (e.target.id === 'cxVoiceTranscript') {
+    const preview = cxActiveVoicePreview();
+    if (preview) preview.text = e.target.value;
+    return;
+  }
   if (e.target.id === 'cxVoiceLanguage') {
     state.voiceLanguage = e.target.value;
   } else if (e.target.id === 'chatInput') {
