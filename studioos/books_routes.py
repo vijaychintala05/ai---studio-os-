@@ -262,6 +262,19 @@ def ageing(rows):
     return out
 
 
+def _available_supplier_credits(db, *filters, as_of=None):
+    from .direct_bills import vendor_credit_remaining
+
+    credit = FinanceVendorCredit
+    stmt = select(credit).where(
+        credit.journal_id.is_not(None), credit.bill_id.is_(None), ~_reversed(credit.journal_id), *filters,
+    ).order_by(credit.note_date, credit.id)
+    for row in db.scalars(stmt):
+        remaining = vendor_credit_remaining(db, row.id, as_of=as_of)
+        if remaining > 0:
+            yield row, remaining
+
+
 def ap_ageing(db, entity_id, today=None, as_of=None):
     """Payables ageing for one company: totals and one row per supplier, the twin of the receivables report. With as_of
     (YYYY-MM-DD), what was owed to each supplier on that day, aged from that day."""
@@ -288,7 +301,10 @@ def ap_ageing(db, entity_id, today=None, as_of=None):
     for sid, rec in by_supplier.items():
         rec['supplier_name'] = names.get(sid) or f'Supplier #{sid}'
     totals = ageing(rows)
+    available_credit = sum(amount for _, amount in _available_supplier_credits(
+        db, FinanceVendorCredit.entity_id == entity_id, as_of=as_of))
     return {'entity_id': entity_id, 'as_of': today.isoformat(), 'ageing': totals,
+            'available_supplier_credit_paise': available_credit,
             'total_payable_paise': sum(totals.values()),
             'by_supplier': sorted(by_supplier.values(), key=lambda x: -x['total_paise'])}
 
@@ -331,7 +347,10 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
             if r['owed_paise'] > 0:
                 by_supplier[r['supplier_id']] = by_supplier.get(r['supplier_id'], 0) + r['owed_paise']
         names = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(by_supplier) or [-1])))}
+        available_credit = sum(amount for _, amount in _available_supplier_credits(
+            db, FinanceVendorCredit.entity_id == ent.id))
         companies.append({'entity_id': ent.id, 'name': ent.name, 'payable_paise': sum(r['owed_paise'] for r in rows), 'open_bills': sum(1 for r in rows if r['owed_paise'] > 0),
+                          'available_supplier_credit_paise': available_credit,
                           'receivable_paise': receivable[ent.id][0], 'open_invoices': receivable[ent.id][1],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
                           'ageing': ageing(rows), 'banks': banks[ent.id], 'cash': cash[ent.id], 'closed_months': list(closed),
@@ -398,7 +417,7 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
 
         public_bills = []
         for row in rows:
-            bill = {key: row[key] for key in ('id', 'invoice_number', 'amount_paise', 'paid_paise',
+            bill = {key: row[key] for key in ('id', 'entity_id', 'invoice_number', 'amount_paise', 'paid_paise',
                                              'owed_paise', 'age_days', 'days_overdue', *BILL_DATE_FIELDS)}
             # Purchase-order bills and direct bills are numbered separately; the page needs to know which this is.
             bill['direct_bill'] = bool(row.get('direct_bill'))
@@ -434,7 +453,7 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
         credits = []
         for vc in db.scalars(select(FinanceVendorCredit).where(
                 FinanceVendorCredit.supplier_id == party_id, FinanceVendorCredit.journal_id.is_not(None)
-        ).order_by(FinanceVendorCredit.note_date.desc(), FinanceVendorCredit.id.desc()).limit(50)):
+        ).order_by(FinanceVendorCredit.note_date.desc(), FinanceVendorCredit.id.desc())):
             if allowed is not None and vc.project_id not in allowed:
                 continue
             is_reversed = bool(db.scalar(select(_reversed(vc.journal_id))))
@@ -489,6 +508,7 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                     'unallocated_advances': unallocated,
                     'today': _today().isoformat(),
                     'credits': credits,
+                    'available_supplier_credit_paise': sum(credit['unused_paise'] for credit in credits),
                     'supplier_refunds': refunds,
                     'refund_accounts': refund_accounts,
                     'unallocated_advance_paise': sum(a['remaining_paise'] for a in unallocated),
@@ -659,6 +679,13 @@ def bills_due(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(
     pending = pending_payment_totals(db)
     vendor_ids = {r['supplier_id'] for r in rows}
     vnames = {p.id: p.name for p in db.scalars(select(Party).where(Party.id.in_(list(vendor_ids) or [-1])))}
+    credits_by_supplier = defaultdict(list)
+    for credit, amount in _available_supplier_credits(db, FinanceVendorCredit.supplier_id.in_(vendor_ids)):
+        if credit.note_date <= today.isoformat():
+            credits_by_supplier[credit.entity_id, credit.supplier_id].append({
+                'id': credit.id, 'note_number': credit.note_number,
+                'note_date': credit.note_date, 'unused_paise': amount,
+            })
     overdue, due_week, due_later = [], [], []
     for r in rows:
         item = {
@@ -668,6 +695,7 @@ def bills_due(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends(
             'invoice_number': r['invoice_number'], 'bill_date': r['bill_date'], 'due_date': r['due_date'],
             'amount_paise': r['amount_paise'], 'paid_paise': r['paid_paise'], 'owed_paise': r['owed_paise'],
             'days_late': 0,
+            'supplier_credits': credits_by_supplier[r['entity_id'], r['supplier_id']] if r.get('direct_bill') else [],
             **payment_availability(r, pending),
         }
         due_str = r.get('due_date')

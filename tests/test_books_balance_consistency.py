@@ -145,3 +145,40 @@ def test_a_client_credit_note_tied_to_an_invoice_cannot_be_more_than_the_invoice
     assert too_big.status_code == 422, too_big.text
     assert 'still owed' in too_big.text.lower()
     assert note('CN-CON-2', 1_000_000, 180_000).status_code == 200
+
+
+def test_available_supplier_credit_is_shown_until_a_partial_allocation_is_approved(admin):
+    entity, pid, vid = _setup_with_chart(admin)
+    cement, ap = _acc_by_code(entity, 'CEMENT'), _acc_by_code(entity, '2100')
+    bill = _bill(admin, entity, vid, pid, cement)
+    save(admin, _vendor_credit(admin, entity, vid, pid, ap, cement, 'DN-AVAILABLE', 500_000).json())
+
+    def balances(owed, available):
+        party = admin.get(f'/api/books/parties/{vid}').json()
+        assert party['owed_paise'] == owed
+        assert party['available_supplier_credit_paise'] == available
+        due = _due_row(admin, bill)
+        assert due['owed_paise'] == owed
+        assert [(c['note_number'], c['unused_paise']) for c in due['supplier_credits']] == [('DN-AVAILABLE', available)]
+        company = next(c for c in admin.get('/api/books/home').json()['companies'] if c['entity_id'] == entity)
+        assert company['available_supplier_credit_paise'] == available
+        report = admin.get(f'/api/books/reports/ap-ageing?entity_id={entity}').json()
+        assert report['available_supplier_credit_paise'] == available
+        assert report['total_payable_paise'] == owed
+        for view, total_field in ((party, 'owed_paise'), (company, 'payable_paise'), (report, 'total_payable_paise')):
+            assert view[total_field] - view['available_supplier_credit_paise'] == BILL_PAYABLE - 500_000
+        return due['supplier_credits'][0]['id']
+
+    credit = balances(BILL_PAYABLE, 500_000)
+    before_credit = admin.get(f'/api/books/reports/ap-ageing?entity_id={entity}&as_of=2026-04-11').json()
+    assert before_credit['available_supplier_credit_paise'] == 0
+    proposal = write(admin, 'post', '/api/books/bills/allocate', {
+        'bill_id': bill, 'source_kind': 'vendor_credit', 'source_id': credit,
+        'amount_paise': 200_000, 'allocation_date': '2026-04-14'})
+    assert proposal.status_code == 200, proposal.text
+    balances(BILL_PAYABLE, 500_000)
+    save(admin, proposal.json())
+    balances(BILL_PAYABLE - 200_000, 300_000)
+    before_application = admin.get(f'/api/books/reports/ap-ageing?entity_id={entity}&as_of=2026-04-13').json()
+    assert before_application['available_supplier_credit_paise'] == 500_000
+    _assert_clean(admin, entity, BILL_PAYABLE - 500_000)
