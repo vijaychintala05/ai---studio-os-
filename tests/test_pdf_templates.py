@@ -398,3 +398,18 @@ def test_settings_save_designs_and_bank_details_and_preview_overrides(admin):
     one = admin.get('/api/settings/pdf-branding/preview.pdf?doc=quote&design=b&style=compact')
     assert one.status_code == 200 and one.content.startswith(b'%PDF')
     assert admin.get('/api/settings/pdf-branding/preview.pdf?doc=quote&design=z').status_code == 422
+
+
+def test_classic_invoice_only_asks_for_payment_when_money_is_due():
+    from studioos.pdf_templates import Look, render_invoice, sample_data
+    sample = sample_data('sales_invoice')
+    brand = {**DEFAULT_BRAND, 'bank_details': 'Fictional bank payment instructions'}
+    look = Look(brand, 'Fictional Studio', '', 'sales_invoice', design='a')
+    def body(**updates):
+        return text_of(render_invoice({**sample, **updates}, look))
+    assert 'HOW TO PAY' in body(owed_paise=12345).upper()
+    assert 'Fictional bank payment instructions' in body(owed_paise=12345)
+    for settled in [body(owed_paise=0), body(owed_paise=12345, reversed=True)]:
+        assert 'HOW TO PAY' not in settled.upper()
+        assert 'Fictional bank payment instructions' not in settled
+        assert 'Balance due' in settled
