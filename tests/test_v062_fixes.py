@@ -13,7 +13,7 @@ from .test_money_form_tickets import _payment_form
 from .test_v098_universal_accounting import finance_setup, propose, save
 from studioos.main import app
 from studioos.db import (SessionLocal, ApprovalTicket, ApprovalTicketItem, ChatSession, FinanceExpense,
-                         LoginSession, User, now)
+                         LoginAttempt, LoginSession, User, now)
 
 ADMIN_PW = os.environ['STUDIOOS_ADMIN_PASSWORD']
 
@@ -184,6 +184,25 @@ def test_user_changes_own_password_and_other_sessions_end(admin):
     assert phone.get('/api/auth/me').status_code == 200      # current session kept
     assert laptop.get('/api/auth/me').status_code == 401     # other session ended
     assert login(laptop, 'manager7', 'manager-new-password-y').status_code == 200
+
+
+def test_wrong_current_password_guesses_are_limited(admin, monkeypatch):
+    monkeypatch.setenv('STUDIOOS_LOGIN_MAX_PER_USER', '3')
+    add_user(admin, 'manager8', 'manager', 'manager-old-password-x')
+    staff = TestClient(app)
+    assert login(staff, 'manager8', 'manager-old-password-x').status_code == 200
+    def change(current):
+        return write(staff, 'post', '/api/auth/change-password',
+                     {'current_password': current, 'new_password': 'manager-new-password-y'})
+    for _ in range(3):
+        assert change('not-the-password').status_code == 403
+    assert change('not-the-password').status_code == 429
+    locked = change('manager-old-password-x')                # even the right password waits
+    assert locked.status_code == 429 and 'Too many failed checks' in locked.json()['detail']
+    with SessionLocal() as db:                               # once the window has passed it works again
+        db.execute(update(LoginAttempt).values(created_at=now() - timedelta(minutes=16)))
+        db.commit()
+    assert change('manager-old-password-x').status_code == 200
 
 
 def test_idle_session_is_signed_out(admin):
