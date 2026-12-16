@@ -81,10 +81,10 @@ def direct_bill_outstanding(db: Session, bill_id: int) -> int:
     return max(0, bill.amount_paise - int(paid) - int(vc_direct) - int(allocs))
 
 
-def vendor_credit_remaining(db: Session, vc_id: int) -> int:
+def vendor_credit_remaining(db: Session, vc_id: int, *, as_of: str | None = None) -> int:
     """Unallocated remaining amount on a posted vendor credit."""
     vc = db.get(FinanceVendorCredit, vc_id)
-    if vc is None or not vc.journal_id:
+    if vc is None or not vc.journal_id or (as_of and vc.note_date > as_of):
         return 0
     if db.scalar(select(FinanceReversal.id).where(FinanceReversal.original_journal_id == vc.journal_id)):
         return 0
@@ -94,9 +94,10 @@ def vendor_credit_remaining(db: Session, vc_id: int) -> int:
         select(func.coalesce(func.sum(FinanceDirectBillAllocation.amount_paise), 0)).where(
             FinanceDirectBillAllocation.source_kind == 'vendor_credit',
             FinanceDirectBillAllocation.source_id == vc.id, live_direct_bill_allocation(),
+            *([FinanceDirectBillAllocation.allocation_date <= as_of] if as_of else []),
         )
     ) or 0
-    return max(0, vc.total_paise - int(used) - supplier_refunded(db, 'vendor_credit', vc.id))
+    return max(0, vc.total_paise - int(used) - supplier_refunded(db, 'vendor_credit', vc.id, as_of=as_of))
 
 
 def po_billed_paise(db: Session, po_id: int) -> int:

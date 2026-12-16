@@ -99,11 +99,11 @@ function bkHomeView() {
     const closedPills = c.closed_months.length
       ? `<span class="money-pill-list">${c.closed_months.map(m => pill(m, 'good')).join('')}</span>`
       : '<span class="muted">none yet</span>';
-    return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} owed to suppliers</div></div></div><div class="panel-body">` +
+    return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} in open supplier bills</div></div></div><div class="panel-body">` +
       `<div class="sense-kpi-grid">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Open supplier bills</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${bkCreditBalanceHtml(c.payable_paise, c.available_supplier_credit_paise)}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net posted expense costs</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Includes supplier bill costs. GST in tax accounts is separate.</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Unmatched payments</div><div class="sense-kpi-val">${esc(bkRs(unmatchedPaise))}</div><div class="sense-kpi-sub">${unmatchedCount} payment${unmatchedCount === 1 ? '' : 's'} to match</div></div>` +
       `</div>` +
@@ -149,6 +149,50 @@ function bkHomeView() {
   return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
+function bkCreditBalanceHtml(owed, credit) {
+  return `<div>Available supplier credit: ${esc(bkRs(credit || 0))}</div>` +
+    `<div>Net after supplier credits: ${esc(bkRs(owed - (credit || 0)))}</div>`;
+}
+
+function bkDueCreditForm(bill, today) {
+  const notes = bill.supplier_credits;
+  const options = notes.map(note =>
+    `<option value="${Number(note.id)}" data-remaining="${Number(note.unused_paise)}" data-date="${esc(note.note_date)}">` +
+    `${esc(note.note_number)} · ${esc(bkRs(note.unused_paise))} available</option>`).join('');
+  const available = Number(bill.available_payment_paise ?? bill.owed_paise);
+  const amount = Math.min(notes[0].unused_paise, available);
+  const floor = [bill.bill_date, notes[0].note_date].sort().pop();
+  return `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Apply supplier credit to ${esc(bill.invoice_number)}</div></div>` +
+    `<div class="panel-body"><form id="bkApplySourceForm" data-due-bill="${Number(bill.bill_id)}" data-owed="${Number(bill.owed_paise)}" ` +
+    `data-available="${available}" data-bill-date="${esc(bill.bill_date)}" data-request-key="${esc(formRequestKey())}">` +
+    `<div class="g-form"><label class="g-field"><span>Credit note</span><select name="credit_id" class="form-input">${options}</select></label>` +
+    `<label class="g-field"><span>Credit to apply (₹)</span><input name="amount" class="form-input" inputmode="decimal" value="${(amount / 100).toFixed(2)}" required></label>` +
+    `<label class="g-field"><span>Date applied</span><input name="allocation_date" type="date" class="form-input" min="${esc(floor)}" ` +
+    `max="${esc(today)}" value="${esc(today)}" required></label></div>` +
+    `<p class="muted" data-bk-credit-preview aria-live="polite"></p><p role="alert" data-bk-credit-error></p>` +
+    `<p class="muted">Once the credit is approved, reopen Bills due &amp; Pay to record the remaining payment.</p>` +
+    `<div class="row-actions"><button type="submit" class="btn btn-primary">Send credit for approval</button>` +
+    `<button type="button" class="btn btn-secondary" data-bk-due-credit-cancel>Cancel</button></div></form></div></section>`;
+}
+
+function bkUpdateCreditPreview(form, resetAmount = false) {
+  const note = form.credit_id.selectedOptions[0];
+  const remaining = Number(note.dataset.remaining);
+  const max = Math.min(remaining, Number(form.dataset.available));
+  if (resetAmount) {
+    form.amount.value = (max / 100).toFixed(2);
+    form.allocation_date.min = [form.dataset.billDate, note.dataset.date].sort().pop();
+    if (form.allocation_date.value < form.allocation_date.min) form.allocation_date.value = form.allocation_date.min;
+  }
+  const amount = bkParsePaise(form.amount.value);
+  const valid = bkAmountOk(form.amount.value) && amount > 0 && amount <= max;
+  form.querySelector('[data-bk-credit-preview]').textContent = valid
+    ? `${bkRs(amount)} credit to apply · ${bkRs(Number(form.dataset.owed) - amount)} left on the bill · ${bkRs(remaining - amount)} credit left`
+    : `Enter a credit amount up to ${bkRs(max)}.`;
+  form.querySelector('[data-bk-credit-error]').textContent = '';
+  form.querySelector('button[type="submit"]').disabled = !valid;
+}
+
 function bkDueGroupHtml(title, rows) {
   if (!rows.length) return '';
   const trs = rows.map(r => {
@@ -158,8 +202,13 @@ function bkDueGroupHtml(title, rows) {
     const pending = r.pending_payment_paise ? `<div class="muted">${esc(bkRs(r.pending_payment_paise))} awaiting approval</div>` : '';
     const disabled = available > 0 ? '' : ' disabled';
     const label = `${r.supplier_name || 'Supplier'} ${r.invoice_number}`;
+    const credit = (r.supplier_credits || []).reduce((total, note) => total + Number(note.unused_paise), 0);
+    const creditAction = credit && available > 0 && BK_WRITE_ROLES.includes(state.user?.role)
+      ? `<div class="row-actions"><span>${esc(bkRs(credit))} supplier credit available</span> ` +
+        `<button type="button" class="btn btn-secondary btn-sm" data-bk-due-credit="${Number(r.bill_id)}" aria-label="Apply credit to ${esc(label)}">Apply credit</button></div>`
+      : '';
     return `<tr><td><input type="checkbox" name="due_pick" value="${esc(r.kind + ':' + r.bill_id)}" data-entity="${Number(r.entity_id)}" data-owed="${available}" data-available="${available}" aria-label="Select ${esc(label)}"${disabled}></td>` +
-      `<td><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}</td>` +
+      `<td><strong>${esc(r.supplier_name || 'Supplier')}</strong> · ${esc(r.invoice_number)}<div class="muted">${due}${late}</div>${approvalFiles(r)}${creditAction}</td>` +
       `<td class="num">${esc(bkRs(r.owed_paise))}${pending}</td>` +
       `<td><input type="text" class="form-input" name="due_amt_${esc(r.kind + '_' + r.bill_id)}" inputmode="decimal" value="${esc((available / 100).toFixed(2))}" aria-label="Amount to pay in rupees for ${esc(label)}"${disabled}></td></tr>`;
   }).join('');
@@ -227,7 +276,7 @@ function bkBillsDueHtml() {
     return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div class="panel-title">Bills due</div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">${vendorBanner}<p class="muted">No unpaid bills match this filter.</p></div></section>`;
   }
   return `<section class="panel money-inline-panel section-gap"><div class="panel-head"><div><div class="panel-title">Bills due</div><div class="panel-sub">Tick the bills to pay together. Each payment becomes an item on one approval request.</div></div><button type="button" class="btn btn-secondary btn-sm" data-bk="close-panel">Close</button></div><div class="panel-body">` +
-    vendorBanner +
+    vendorBanner + '<div data-bk-due-credit-panel></div>' +
     `<form id="bkPaySelectedForm" data-entity="${Number(entId)}" data-request-key="${esc(formRequestKey())}">` +
     (companyPicker ? `<div class="g-form section-gap">${companyPicker}</div>` : '') +
     `<div class="money-summary-bar"><label class="checkbox-row"><input type="checkbox" id="bkDueSelectAll"${eligible ? '' : ' disabled'}> <span>Select all (${eligible})</span></label>` +
@@ -1087,19 +1136,20 @@ function bkPaymentActions(x, role) {
 // A reversal is a new, approved entry: the payment stays on record and the bill is owed again.
 /* Supplier advances and supplier credits are applied to a supplier's own bills (direct bills only: a bill from a
    purchase order is paid against its order). Applying one is a draft: the bill's balance drops once it is approved. */
-function bkOpenDirectBills(d) {
-  return (d.bills || []).filter(b => b.direct_bill && b.id && Number(b.owed_paise) > 0);
+function bkOpenDirectBills(d, entity) {
+  return (d.bills || []).filter(b => b.direct_bill && b.id && Number(b.owed_paise) > 0 &&
+    (entity == null || Number(b.entity_id) === Number(entity)));
 }
 
-function bkApplyButton(kind, id, ref, remaining, date) {
+function bkApplyButton(kind, id, ref, remaining, date, entity) {
   return `<button type="button" class="btn btn-secondary btn-sm" data-bk-apply-source data-kind="${esc(kind)}" data-id="${Number(id)}"` +
-    ` data-ref="${esc(ref || '')}" data-remaining="${Number(remaining) || 0}" data-date="${esc(date || '')}">Apply to a bill</button>`;
+    ` data-ref="${esc(ref || '')}" data-remaining="${Number(remaining) || 0}" data-date="${esc(date || '')}" data-entity="${Number(entity) || 0}">Apply to a bill</button>`;
 }
 
 function bkApplyPanel(d) {
   const src = state.bk.applySource;
   if (!src) return '';
-  const bills = bkOpenDirectBills(d);
+  const bills = bkOpenDirectBills(d, src.entity);
   if (!bills.length) return '';
   const noun = src.kind === 'vendor_credit' ? 'supplier credit' : 'advance';
   const first = bills[0];
@@ -1124,7 +1174,7 @@ document.addEventListener('click', e => {
   const cancel = e.target.closest('[data-bk="apply-cancel"]');
   if (!open && !cancel) return;
   state.bk.applySource = open ? {kind: open.dataset.kind, id: Number(open.dataset.id), ref: open.dataset.ref || '',
-    remaining: Number(open.dataset.remaining) || 0, date: open.dataset.date || ''} : null;
+    remaining: Number(open.dataset.remaining) || 0, date: open.dataset.date || '', entity: Number(open.dataset.entity) || null} : null;
   render();
 });
 
@@ -1144,23 +1194,39 @@ document.addEventListener('submit', async e => {
   const form = e.target.closest('#bkApplySourceForm');
   if (!form) return;
   e.preventDefault();
-  const src = state.bk.applySource;
+  const dueBill = Number(form.dataset.dueBill);
+  const note = dueBill ? form.credit_id.selectedOptions[0] : null;
+  const src = note
+    ? {kind: 'vendor_credit', id: Number(note.value), remaining: Math.min(Number(note.dataset.remaining), Number(form.dataset.available))}
+    : state.bk.applySource;
   if (!src) return;
   const amount = bkParsePaise(form.amount.value);
-  if (amount <= 0 || amount > src.remaining) { notify(`Enter an amount up to ${bkRs(src.remaining)}.`, true); return; }
+  if (!bkAmountOk(form.amount.value) || amount <= 0 || amount > src.remaining) {
+    const message = `Enter an amount up to ${bkRs(src.remaining)}.`;
+    if (dueBill) form.querySelector('[data-bk-credit-error]').textContent = message;
+    else notify(message, true);
+    return;
+  }
   const button = form.querySelector('button[type="submit"]');
   if (button) button.disabled = true;
   form.dataset.requestKey = form.dataset.requestKey || formRequestKey();
   try {
     const res = await api('/api/books/bills/allocate', {method: 'POST', body: JSON.stringify({
-      bill_id: Number(form.bill_id.value), source_kind: src.kind, source_id: src.id, amount_paise: amount,
+      bill_id: dueBill || Number(form.bill_id.value), source_kind: src.kind, source_id: src.id, amount_paise: amount,
       allocation_date: form.allocation_date.value, request_key: form.dataset.requestKey})});
     state.bk.applySource = null;
+    if (dueBill) {
+      form.closest('[data-bk-due-credit-panel]').replaceChildren();
+      state.bk.activePanel = null;
+      state.bk.dueData = null;
+      state.bk.home = null;
+    }
     notify(typeof draftSentMessage === 'function' ? draftSentMessage() : `Sent for approval (ticket #${res.ticket_id}).`);
     render();
     if (typeof senseOfferImmediateReview === 'function') await senseOfferImmediateReview(res.ticket_id, 'Applied credit ready');
   } catch (err) {
-    notify(err.message, true);
+    if (dueBill) form.querySelector('[data-bk-credit-error]').textContent = err.message;
+    else notify(err.message, true);
     if (button) button.disabled = false;
   }
 });
@@ -1174,8 +1240,8 @@ function bkSupplierAdvances(d) {
   const canApply = bkOpenDirectBills(d).length > 0;
   return `<div class="w-sub">Unused advances</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Reference</th><th>Date</th><th>Paid by</th><th class="num">Available</th><th>Actions</th></tr></thead><tbody>` +
     rows.map(a => `<tr><td><span class="code-mono">${esc(a.reference)}</span></td><td>${esc(bkDay(a.payment_date) || '-')}</td><td>${a.kind === 'cash' ? 'Cash' : 'Bank'}</td>` +
-      `<td class="num">${esc(bkRs(a.remaining_paise))}</td><td><div class="money-row-actions">${canUndo && canApply
-        ? bkApplyButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a.id, a.reference, a.remaining_paise, a.payment_date) : ''}${canUndo && Number(a.remaining_paise) > 0
+      `<td class="num">${esc(bkRs(a.remaining_paise))}</td><td><div class="money-row-actions">${canUndo && canApply && bkOpenDirectBills(d, a.entity_id).length
+        ? bkApplyButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a.id, a.reference, a.remaining_paise, a.payment_date, a.entity_id) : ''}${canUndo && Number(a.remaining_paise) > 0
         ? bkRefundButton(a.kind === 'cash' ? 'cash_advance' : 'advance', a, a.reference, a.remaining_paise, a.payment_date) : ''}${canUndo && Number(a.remaining_paise) === Number(a.amount_paise)
         ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-undo-advance data-id="${Number(a.id)}" data-kind="${a.kind === 'cash' ? 'cash' : 'bank'}" data-ref="${esc(a.reference)}">Undo</button>` : ''}</div></td></tr>`).join('') +
     '</tbody></table></div>';
@@ -1187,15 +1253,15 @@ function bkSupplierCredits(d) {
   const rows = d.credits || [];
   if (!rows.length) return '';
   const canReverse = BK_WRITE_ROLES.includes(state.user?.role);
-  const canApply = canReverse && bkOpenDirectBills(d).length > 0;
+  const canApply = c => canReverse && bkOpenDirectBills(d, c.entity_id).length > 0;
   const status = c => c.reversed ? 'Reversed'
     : c.bill_number ? `Against bill ${esc(c.bill_number)}`
     : (c.applied_to || []).length ? `Used against bill ${esc(c.applied_to.join(', '))}`
     : 'Not used yet';
   return `<div class="w-sub">Supplier credits</div><div class="w-table-wrap"><table class="w-table"><thead><tr><th>Credit note</th><th>Date</th><th class="num">Amount</th><th class="num">Unused</th><th>Status</th><th>Actions</th></tr></thead><tbody>` +
     rows.map(c => `<tr><td><span class="code-mono">${esc(c.note_number)}</span>${c.reason ? `<div class="muted">${esc(c.reason)}</div>` : ''}</td><td>${esc(bkDay(c.note_date) || '-')}</td>` +
-      `<td class="num">${esc(bkRs(c.total_paise))}</td><td class="num">${esc(bkRs(c.unused_paise || 0))}</td><td>${status(c)}</td><td><div class="money-row-actions">${canApply && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
-        ? bkApplyButton('vendor_credit', c.id, c.note_number, c.unused_paise, c.note_date) : ''}${canReverse && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
+      `<td class="num">${esc(bkRs(c.total_paise))}</td><td class="num">${esc(bkRs(c.unused_paise || 0))}</td><td>${status(c)}</td><td><div class="money-row-actions">${canApply(c) && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
+        ? bkApplyButton('vendor_credit', c.id, c.note_number, c.unused_paise, c.note_date, c.entity_id) : ''}${canReverse && !c.reversed && !c.bill_number && Number(c.unused_paise) > 0
         ? bkRefundButton('vendor_credit', c, c.note_number, c.unused_paise, c.note_date) : ''}${canReverse && c.can_reverse
         ? `<button type="button" class="btn btn-secondary btn-sm" data-bk-reverse-credit data-id="${Number(c.id)}" data-ref="${esc(c.note_number)}">Reverse</button>`
         : (!c.reversed && c.blocked_reason ? `<span class="muted">${esc(c.blocked_reason)}</span>` : '')}</div></td></tr>`).join('') +
@@ -1419,7 +1485,7 @@ function bkPartyView() {
       `</div></section>`
     : '';
   const supplierSection = !isClient && d.amounts
-    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} owed${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} paid in advance, not yet used on a bill` : ''}</div></div><a class="btn btn-secondary btn-sm" href="${esc(bkPartyUrl(p.id, '/statement.pdf'))}" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkAgeing(d.ageing)}` +
+    ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Supplier balances</div><div class="panel-sub">${esc(bkRs(d.owed_paise))} in open bills${d.unallocated_advance_paise ? ` · ${esc(bkRs(d.unallocated_advance_paise))} paid in advance, not yet used on a bill` : ''}</div></div><a class="btn btn-secondary btn-sm" href="${esc(bkPartyUrl(p.id, '/statement.pdf'))}" target="_blank" rel="noopener">Download statement (PDF)</a></div><div class="panel-body">${bkCreditBalanceHtml(d.owed_paise, d.available_supplier_credit_paise)}${bkAgeing(d.ageing)}` +
       bkSupplierAccount(d.account) +
       (bills ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Invoice</th><th class="num">Bill</th><th class="num">Paid</th><th class="num">Owed</th><th class="num">Due</th><th>Actions</th></tr></thead><tbody>${bills}</tbody></table></div>` : '<p class="muted">No bills.</p>') +
       bkSupplierAdvances(d) +
@@ -1704,6 +1770,21 @@ document.addEventListener('click', e => {
     switchView('books');
     return;
   }
+  const applyDueCredit = e.target.closest('[data-bk-due-credit]');
+  const cancelDueCredit = e.target.closest('[data-bk-due-credit-cancel]');
+  if (applyDueCredit || cancelDueCredit) {
+    const panel = e.target.closest('.money-inline-panel').querySelector('[data-bk-due-credit-panel]');
+    if (cancelDueCredit) { panel.replaceChildren(); return; }
+    const d = state.bk.dueData;
+    const bill = [...d.overdue, ...d.due_this_week, ...d.due_later].find(
+      row => row.kind === 'direct_bill' && Number(row.bill_id) === Number(applyDueCredit.dataset.bkDueCredit));
+    if (!bill?.supplier_credits?.length) return;
+    panel.innerHTML = bkDueCreditForm(bill, d.today);
+    const form = panel.querySelector('form');
+    bkUpdateCreditPreview(form);
+    form.credit_id.focus();
+    return;
+  }
   const partyPayBills = e.target.closest('[data-bk="party-pay-bills"]');
   if (partyPayBills) {
     state.bk.activePanel = 'due';
@@ -1824,6 +1905,8 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   if (e.target.matches?.('[data-bk-bills-search]')) { bkFilterAllBills(e.target.parentElement); return; }
   if (e.target.matches?.('[data-bk-paid-search]')) { bkFilterPaymentsMade(e.target.parentElement); return; }
+  const creditForm = e.target.closest('#bkApplySourceForm[data-due-bill]');
+  if (creditForm && e.target.name === 'amount') { bkUpdateCreditPreview(creditForm); return; }
   const jrForm = e.target.closest('#bkJournalForm');
   if (jrForm && e.target.name === 'jr_amount') { bkUpdateJournalBalance(jrForm); return; }
   const payForm = e.target.closest('#bkPaySelectedForm');
@@ -1878,6 +1961,8 @@ document.addEventListener('change', e => {
     render();
     return;
   }
+  const creditForm = e.target.closest('#bkApplySourceForm[data-due-bill]');
+  if (creditForm && e.target.name === 'credit_id') { bkUpdateCreditPreview(creditForm, true); return; }
   if (e.target.id === 'bkDueCompany') {
     state.bk.dueCompanyId = Number(e.target.value);
     const drawer = e.target.closest('#senseDrawerBody');

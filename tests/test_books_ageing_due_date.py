@@ -150,32 +150,37 @@ def test_both_ageing_reports_render_a_not_due_column():
 
     if shutil.which('node') is None:
         pytest.skip('node is not installed')
-    reports = Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'reports.js'
+    static = Path(__file__).resolve().parents[1] / 'studioos' / 'static'
+    scripts = '\n'.join((static / name).read_text(encoding='utf-8') for name in ('books.js', 'reports.js'))
     row = {'not_due': 100, 'current': 200, 'days_31_60': 0, 'days_61_90': 0, 'over_90': 50, 'total_paise': 350}
     ar = {'ageing': row, 'total_receivable_paise': 350, 'as_of': '2026-12-12',
           'by_client': [{'client_id': 3, 'client_name': 'Fictional Client', **row}]}
-    ap = {'ageing': row, 'total_payable_paise': 350, 'as_of': '2026-12-12',
+    ap = {'ageing': row, 'total_payable_paise': 350, 'available_supplier_credit_paise': 75, 'as_of': '2026-12-12',
           'by_supplier': [{'supplier_id': 7, 'supplier_name': 'Fictional Supplier', **row}]}
     source = """
 let render = () => {};
+let switchView = () => {};
 const state = {};
 const document = {addEventListener() {}};
 const localTodayIso = () => '2026-06-15';
 const localMonthIso = () => '2026-06';
 const esc = value => String(value);
-const bkRs = paise => (Number(paise || 0) / 100).toFixed(2);
+const inr = rupees => Number(rupees).toFixed(2);
 const pill = value => value;
-""" + FORMAT_JS + "\n" + reports.read_text(encoding='utf-8') + f"""
+""" + FORMAT_JS + "\n" + scripts + f"""
 const out = [];
 state.rp.tab = 'ar'; state.rp.data = {json.dumps(ar)}; out.push(rpBodyHtml());
 state.rp.tab = 'ap'; state.rp.data = {json.dumps(ap)}; out.push(rpBodyHtml());
 console.log(JSON.stringify(out));
 """
-    result = subprocess.run(['node', '-'], input=source, text=True, capture_output=True, timeout=15)
+    result = subprocess.run(['node', '-'], input=source, text=True, encoding='utf-8', capture_output=True, timeout=15)
     assert result.returncode == 0, result.stderr
     ar_html, ap_html = json.loads(result.stdout)
     for html in (ar_html, ap_html):
         assert 'Not due yet' in html and '90+ days late' in html and '<tfoot>' in html
         assert 'Overdue' in html and '2.50' in html          # 200 + 50 paise overdue
     assert 'Clients owe you' in ar_html and 'data-rp-client="3"' in ar_html
-    assert 'You owe suppliers' in ap_html and 'data-bk="party" data-id="7"' in ap_html
+    assert 'Open supplier bills' in ap_html and 'data-bk="party" data-id="7"' in ap_html
+    assert 'Available supplier credit: 0.75' in ap_html
+    assert 'Net after supplier credits: 2.75' in ap_html
+    assert 'Available supplier credit' not in ar_html

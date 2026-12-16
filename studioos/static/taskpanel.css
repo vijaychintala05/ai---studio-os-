@@ -866,6 +866,18 @@
   fill: var(--ok);
 }
 
+.tp-tl-bar-cancelled {
+  fill: var(--subtle);
+  stroke: var(--muted);
+  stroke-dasharray: 4 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.tp-tl-swatch-cancelled {
+  background: var(--subtle);
+  border: 1px dashed var(--muted);
+}
+
 .tp-tl-bar-overdue {
   fill: var(--bad);
 }
