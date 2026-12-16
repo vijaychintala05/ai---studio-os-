@@ -56,9 +56,40 @@ def test_sharding_rejects_invalid_shard_arguments():
 
 def test_ci_workflow_runs_all_declared_shards():
     ci = (ROOT / '.github' / 'workflows' / 'ci.yml').read_text(encoding='utf-8')
-    assert "STUDIOOS_TEST_SHARDS: '2'" in ci
-    assert 'shard: [1, 2]' in ci
+    # SQLite runs 4 shards, PostgreSQL 8: the matrix list, the shard count and the job name agree.
     assert "STUDIOOS_TEST_SHARDS: '4'" in ci
-    assert 'shard: [1, 2, 3, 4]' in ci
+    assert 'shard: [1, 2, 3, 4]\n' in ci
+    assert 'SQLite ${{ matrix.shard }}/4' in ci
+    assert "STUDIOOS_TEST_SHARDS: '8'" in ci
+    assert 'shard: [1, 2, 3, 4, 5, 6, 7, 8]' in ci
+    assert 'PostgreSQL 16 ${{ matrix.shard }}/8' in ci
     assert 'ALTER SYSTEM SET fsync = off' in ci
     assert 'tests-postgres-migrations:' in ci
+
+
+def test_weights_balance_shards_by_time_not_test_count():
+    # One slow file (few tests, long setup) must not share a shard with another heavy file.
+    items = _fake_items({'slow.py': 5, 'a.py': 50, 'b.py': 50, 'c.py': 50})
+    weights = {'tests/slow.py': 400.0, 'tests/a.py': 100.0, 'tests/b.py': 100.0, 'tests/c.py': 100.0}
+    shard_of = {}
+    for shard in (1, 2):
+        selected, _ = select_shard_items(items, shard, 2, weights)
+        for item in selected:
+            shard_of[item.nodeid.split('::', 1)[0]] = shard
+    assert shard_of['tests/slow.py'] != shard_of['tests/a.py']
+    assert shard_of['tests/a.py'] == shard_of['tests/b.py'] == shard_of['tests/c.py']
+
+
+def test_files_without_a_measurement_still_run_exactly_once():
+    items = _fake_items({'known.py': 10, 'brand_new.py': 7})
+    seen = []
+    for shard in (1, 2, 3):
+        selected, _ = select_shard_items(items, shard, 3, {'tests/known.py': 30.0})
+        seen += [i.nodeid for i in selected]
+    assert sorted(seen) == sorted(i.nodeid for i in items)
+
+
+def test_the_committed_weights_file_is_readable():
+    from tests.conftest import load_shard_weights
+    weights = load_shard_weights()
+    assert all(isinstance(k, str) and v > 0 for k, v in weights.items())
