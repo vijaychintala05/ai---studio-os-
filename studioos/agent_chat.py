@@ -235,7 +235,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
     ``sink`` receives the person-facing side of the turn: ``blocks`` and, when drafts are on, ``proposals``."""
     adapter = ADAPTERS[provider]
-    from . import agent_workflows, ai_turns
+    from . import agent_workflows, ai_turns, work_hub_tickets
     v2 = ai_turns.enabled()
     ws = data_workspace.build(db, user, approved_sops_only=True) if v2 else data_workspace.build(db, user)
     sink = sink if sink is not None else {}
@@ -269,6 +269,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
+            if v2 and (hub := work_hub_tickets.tool(user)):
+                tools.append(hub)
             if v2 and (batch := agent_workflows.bulk_tool(user)):
                 tools.append(batch)
                 if distribution := agent_workflows.distribution_tool(user):
@@ -293,6 +295,11 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                     if block not in sink.setdefault('blocks', []):
                         sink['blocks'].append(block)
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
+            if v2 and name == work_hub_tickets.TOOL and drafts_enabled():
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                return json.dumps(masker.mask_values(work_hub_tickets.propose(db, user, args, sink)), ensure_ascii=False)
             if v2 and name in (agent_workflows.BULK_REASSIGN, agent_workflows.DISTRIBUTE) and drafts_enabled():
                 args, problem = restore_args(masker, args)
                 if problem:

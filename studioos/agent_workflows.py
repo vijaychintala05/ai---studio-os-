@@ -87,11 +87,12 @@ def read_register(db, user, args, sink):
     links = sink.setdefault('report_links', [])
     if link not in links:
         links.append(link)
-    return {'title': title + ' · ' + name,
+    return {'title': title + ' · ' + name, 'project_id': ident,
+            'record_ids': [row['id'] for row in all_rows[:MAX_ROWS]],
             'columns': [label for label, key in fields],
             'rows': [[row[key] for label, key in fields] for row in all_rows[:MAX_ROWS]],
             'truncated': len(all_rows) > MAX_ROWS,
-            'note': 'Only the listed fields are verified. For evidence or changes, open the Work hub.'}
+            'note': 'Only the listed fields are verified. Record IDs follow row order. For rates or evidence, open the Work hub.'}
 
 
 def draft_bulk(db, user, args, source_id, sink, *, individual=False):

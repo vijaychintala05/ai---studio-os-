@@ -1086,3 +1086,84 @@ def test_distribution_is_review_only_and_rejects_partial_batches(admin, late_lak
     assert response.status_code == 200, response.text
     with SessionLocal() as db:
         assert all(db.get(Task, i).assignee == proposed[i] for i in ids)
+
+
+@pytest.mark.parametrize(('register', 'fields', 'edit'), [
+    ('milestones', {'title': 'Fictional joinery'}, {'progress_pct': 35}),
+    ('drawings', {'drawing_no': 'FA-8', 'title': 'Fictional detail'}, {'revision': 'R3'}),
+    ('rfis', {'rfi_no': 'FR-6', 'title': 'Fictional opening'}, {'response': 'Fictional answer'}),
+    ('boq', {'item_code': 'FB-3', 'description': 'Fictional plaster', 'planned_qty': 21}, {'completed_qty': 12.5}),
+])
+def test_work_hub_approval_and_retry_match_screen(admin, world, model, drafts, register, fields, edit):
+    from studioos import work_hub_tickets as hub
+
+    project, _ = _lake_house()
+    url = f'/api/work-mgmt/{register}'
+    replies, bodies = model
+
+    def rows():
+        return admin.get(url, params={'project_id': project}).json()[register]
+
+    def draft(operation, data):
+        args = dict(data, operation=operation, register=register, project_id=project)
+        replies.extend([_call(hub.TOOL, args), _text('Review the proposed Work Hub change.')])
+        out = _ask(admin, f'Draft a fictional {register} change for Fictional Lake House: {data}')
+        assert hub.TOOL in [tool['name'] for tool in bodies[-2]['tools']]
+        assert out['preview']['items'][0]['item_type'] == hub.TYPE
+        assert out['drafts'][0]['version'] == 1
+        return f"/api/tickets/{out['ticket_id']}/approve-and-save"
+
+    before = rows()
+    path = draft('create', fields)
+    assert rows() == before
+    saved = write(admin, 'post', path, {'confirmed': []})
+    assert saved.status_code == 200, saved.text
+    assert write(admin, 'post', path, {'confirmed': []}).status_code == 409
+    created = rows()
+    assert len(created) == len(before) + 1
+    row = next(r for r in created if all(r[k] == v for k, v in fields.items()))
+    path = draft('update', dict(edit, record_id=row['id']))
+    assert rows() == created
+    saved = write(admin, 'post', path, {'confirmed': []})
+    assert saved.status_code == 200, saved.text
+    changed = next(r for r in rows() if r['id'] == row['id'])
+    assert all(changed[k] == v for k, v in edit.items())
+    assert len(rows()) == len(created)
+
+
+def test_work_hub_normal_edit_invalidates_pending_approval(admin, world, model, drafts):
+    from studioos import work_hub_tickets as hub
+    project, _ = _lake_house()
+    url = '/api/work-mgmt/milestones'
+    made = write(admin, 'post', url, {'project_id': project, 'title': 'Fictional mockup'})
+    ident = made.json()['milestone']['id']
+    args = dict(register='milestones', operation='update', project_id=project, record_id=ident, progress_pct=15)
+    model[0].extend([_call(hub.TOOL, args), _text('Review this draft.')])
+    out = _ask(admin, 'Draft 15% progress on the fictional mockup.')
+    assert write(admin, 'patch', f'{url}/{ident}', {'title': 'Changed on screen'}).status_code == 200
+    refused = write(admin, 'post', f"/api/tickets/{out['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert refused.status_code == 422, refused.text
+    row = next(r for r in admin.get(url, params={'project_id': project}).json()['milestones'] if r['id'] == ident)
+    assert row['title'] == 'Changed on screen' and row['progress_pct'] == 0
+
+
+def test_work_hub_proposal_checks_roles_scope_fields_and_evidence(admin, world, drafts):
+    from types import SimpleNamespace
+    from studioos import work_hub_tickets as hub
+    project, _ = _lake_house()
+    assert hub.tool(SimpleNamespace(active=True, role='viewer')) is None
+    args = dict(register='drawings', operation='create', project_id=project, drawing_no='F-01', title='Fixture')
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'site.dw'))
+        sink = {}
+        for extra in ({'send_for_revision': True}, {'project_id': -1}, {'rate_paise': 100},
+                      {'file_link': 'https://example.invalid'}, {'discipline': 'unknown'}):
+            assert 'error' in hub.propose(db, user, {**args, **extra}, sink)
+        assert not sink.get('proposals')
+        assert 'status' in hub.propose(db, user, args, sink)
+        assert 'error' in hub.propose(db, user, args, sink)
+        assert len(sink['proposals']) == 1
+    assert write(admin, 'put', f'/api/projects/{project}/members', {'user_ids': []}).status_code == 200
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'site.dw'))
+        assert 'error' in hub.propose(db, user, args, {})

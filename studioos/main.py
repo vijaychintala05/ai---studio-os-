@@ -2192,7 +2192,8 @@ def _agent_draft_item(db, user, session, original_id, proposal, provider):
     if not proposal.get('site_expense'):    # a site expense has its own role rule, checked when it was drafted
         authorize_intent(user, kind)
     check_proposal_access(db, user, kind, data)
-    _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider)
+    _ticket, item = add_proposal(db, session, kind, data, original_id, provider=provider,
+                                 hub_before=proposal.get('hub_before'))
     from .people_rules import LEAVE_REQUEST_TYPE
     if proposal.get('key') in agent_drafts_action_keys() or kind in ('sales_receipt', LEAVE_REQUEST_TYPE):
         validate_item(db, item)              # the same check the older chat makes for these drafts
@@ -4378,6 +4379,12 @@ def _apply_ticket_edit(item_id, v, user, db):
     allowed=ALLOWED_FIELDS
     if not isinstance(v.after,dict) or set(v.after)-allowed[item.item_type] or (item.item_type.startswith('update_') and v.after.get('id')!=item.after_data.get('id')):
         raise HTTPException(422,'Unknown or forbidden fields')
+    from . import work_hub_tickets
+    if item.item_type == work_hub_tickets.TYPE:
+        try:
+            work_hub_tickets.validate(db, item, after=v.after)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
     if item.item_type=='intake_file_accept':
         if v.after.get('intake_id')!=(item.after_data or {}).get('intake_id'):
             raise HTTPException(422,'Keep the original Inbox source; start a new draft instead')
