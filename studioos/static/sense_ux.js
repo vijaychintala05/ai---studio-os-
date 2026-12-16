@@ -217,8 +217,9 @@ async function senseOpenAction(actionId) {
   if (actionId === 'expenses') {
     openSenseDrawer('Expenses', 'Recorded expenses, newest first. Change or reverse a wrong one; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
     try {
-      const d = await api('/api/books/expenses');
-      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
+      const projectId = state.scope?.project_id;
+      const d = await api('/api/books/expenses' + (projectId ? '?project_id=' + Number(projectId) : ''));
+      if (state.scope?.project_id === projectId && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
     } catch (err) {
       notify(err.message, true);
       closeSenseDrawer();
@@ -271,6 +272,9 @@ function senseReviewRows(items) {
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
+    if (it.shared_review) {
+      return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
+    }
     const shown = it.display_values || {};
     // An id the server could not name ("bill 1", "paid through 3") means nothing to the reader, so it is left out.
     const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '' &&
@@ -417,7 +421,7 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.defaultPrevented && !$('dpSheet')) {
     senseCloseQuickMenu();
     if (SENSE_DRAWER.open) closeSenseDrawer();
   }

@@ -31,11 +31,13 @@ from .finance_text import read_entry
 from .project_links import CLIENT_KINDS
 from .security import FINANCE_READ, FINANCE_WRITE
 
-from .roles import AMOUNT_ROLES
+from .roles import STAFF_WRITE_ROLES, AMOUNT_ROLES
 from .roles import ADMIN_ONLY
 
 # key, plain label, kind (read / draft / screen), roles, what it does. Kept in sync with ONTOLOGY.md by a test.
 ACTIONS = (
+    {'key': 'request_own_leave', 'label': 'Request my own leave', 'kind': 'draft',
+     'roles': STAFF_WRITE_ROLES, 'about': 'Draft a leave request for yourself for a person to review.'},
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history.'},
     {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
@@ -124,7 +126,7 @@ ACTIONS = (
      'about': 'BOQ balance of a project, the last three rates for an item, the open orders of a supplier, and the orders not yet fully billed.'},
     {'key': 'time_and_status_propose', 'label': 'Log time or daily status', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
      'about': 'Proposes a time entry or daily status update for approval.'},
-    {'key': 'people_leave_draft', 'label': 'Ask for leave or fix attendance', 'kind': 'draft',
+    {'key': 'people_leave_draft', 'label': 'Cancel leave or fix attendance', 'kind': 'draft',
      'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
      'about': 'Drafts a leave request, a leave cancellation or an attendance fix for approval, the same as the People screen.'},
     {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
@@ -191,7 +193,7 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'project_budget_and_rates': 'show project budget for Kapoor Villa',
     'purchase_and_boq_read': 'last rates for 18mm plywood',
     'time_and_status_propose': 'log 2 hours on Kapoor Villa',
-    'people_leave_draft': 'I need leave on 22 December for a family function',
+    'people_leave_draft': 'Draft a cancellation for my approved leave',
     'time_workload_read': 'check team workload',
     'timer_and_work_propose': 'start timer on task #1',
     'project_and_work_manage': 'show recycle bin',
@@ -1059,6 +1061,11 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
             return structured.prepare_site_expense(db, user, fields, source_id)
         except ValueError as error:
             return _reply(str(error))
+    if key == 'record_client_receipt':
+        return _validate_and_build_receipt_draft(db, user, fields, source_id)
+    if key in ('request_own_leave', 'people_leave_draft'):
+        from .chat_screens import fallback
+        return fallback(key, user)
     if structured.enabled() and key in structured.OPERATIONS:
         if not structured.available_for(key, user):
             return _no(action['label'].lower())
@@ -1066,8 +1073,6 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
             return structured.prepare(key, fields, source_id)
         except ValueError as error:
             return _reply(str(error))
-    if key == 'record_client_receipt':
-        return _validate_and_build_receipt_draft(db, user, fields, source_id)
     if key == 'capabilities':
         return _capabilities(db, user)
     if key == 'overdue_invoices':

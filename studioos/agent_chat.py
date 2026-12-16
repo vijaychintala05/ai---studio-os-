@@ -10,16 +10,17 @@ import json
 import os
 import re
 
-from . import agent_drafts, agent_loop, agent_reports, agent_tools, data_workspace
+from . import agent_drafts, agent_loop, agent_pilot, agent_reports, agent_tools, data_workspace
 from .agent_providers import ADAPTERS
 from .privacy_mask import Masker
 
-SYSTEM = """You are the assistant inside StudioOS, a private architecture and construction office system.
+_LOOKUP_INTRO = """You are the assistant inside StudioOS, a private architecture and construction office system.
 Answer the person's question using ONLY the data your tools return. Use describe_data with the relevant table names first, then query. If you do not know a name, ask for the list first.
 Rules:
 - Never invent a number, name or date. If the data cannot answer, say so in one sentence and say what would need recording.
 - Say how you measured anything (which statuses, which dates, which people) before the result.
-- Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
+"""
+SYSTEM = _LOOKUP_INTRO + """- Filter by the exact values describe_data lists for a column, and follow its facts (for example what counts as finished). Never guess a status or category.
 - A value marked retired still appears in old records: count it, but never use it in a new proposal.
 - Show people the labels ("In progress"), not the stored values (in_progress).
 - Custom record types are tables named record_<key>. Use them like any other table.
@@ -54,6 +55,40 @@ SYSTEM_DRAFTS = SYSTEM.replace(
   happened on site), propose it as a project note so it is kept, instead of only replying. A remark about one task
   is a task comment. Work to be done is a new task.
 - Never say something was saved, posted or approved.""")
+
+
+# AI Chat V2 only: the extra rules for the pilot tools. With V2 off the prompt is exactly the old text above.
+_V2_RULES = (
+'- Why a project is late: use explain_delay, then say in plain words which tasks are overdue or waiting on an earlier task. Never guess a reason the records do not show.\n- Questions about a procedure (SOP): use find_sop and answer only from what it returns. Name the SOP code, title and version. Use current approved SOPs only. For draft procedures direct the person to the SOP screen.\n- What a client owes: use client_balance. If it returns a question (which company or which client), ask the person exactly that and wait. Never choose a company yourself. Say the company with the amount.\n'
+)
+_V2_DRAFT_RULES = (
+'- An expense (for example "add an expense of 2,500 for cement at Harbour House"): for a small site expense use draft_action with site_expense_draft; otherwise open the costs form. If a tool asks which company, ask the person and wait.\n- Say a draft is ready only after a propose_ or draft_action tool answered that it is. StudioOS adds the draft number itself; never write one.\n'
+)
+_SHORT = "- Keep answers short, in plain English, with a small table when it helps."
+_NEVER = "- Never say something was saved, posted or approved."
+def _conversation_prompt(base: str) -> str:
+    """Keep the tool and privacy contract while allowing ordinary writing and a change of topic."""
+    rules = base.removeprefix(_LOOKUP_INTRO)
+    rules = rules.replace('- When the person tells you something about a project that fits no form',
+                          '- Only when asked to record a project detail that fits no form')
+    return """You are Ask Studio. Reply in the person's language. Follow the latest request.
+Write, rewrite, translate or brainstorm directly. Do not look up data for ordinary writing or propose a record for a hypothetical.
+A new topic leaves unfinished drafts alone. Use history to resolve references only. Ask which draft when several fit.
+For StudioOS facts, figures, dates and procedures use authorized results from this turn only. If empty or unavailable,
+say what could not be verified. Label general advice. Lead with the conclusion, then scope and evidence.
+For approved leave use approved_leave. To draft personal leave open request_own_leave.\nFor a data query use describe_data first, then query.
+""" + rules.replace(_SHORT, _V2_RULES + '- Keep replies concise. Use a table when it helps.')
+
+
+SYSTEM_V2 = _conversation_prompt(SYSTEM)
+SYSTEM_DRAFTS_V2 = _conversation_prompt(SYSTEM_DRAFTS).replace(_NEVER, _V2_DRAFT_RULES + _NEVER)
+
+
+def system_prompt(*, drafts: bool, v2: bool) -> str:
+    """The instructions for the agent. Only AI Chat V2 gets the pilot lines (explain_delay, find_sop, client_balance...)."""
+    if v2:
+        return SYSTEM_DRAFTS_V2 if drafts else SYSTEM_V2
+    return SYSTEM_DRAFTS if drafts else SYSTEM
 
 
 def _switch(key: str, env: str) -> bool:
@@ -159,6 +194,11 @@ def restore_args(masker, args, field=''):
     return restored, ''
 
 
+def _is_proposal_tool(name: str) -> bool:
+    """The tools that may still run in the round kept for the proposal (see agent_loop)."""
+    return name.startswith(agent_drafts.PREFIX) or name == agent_drafts.ACTION_TOOL
+
+
 def _client_names(db, user) -> list[str]:
     from .party_access import visible_party_ids
     from .db import Party
@@ -207,19 +247,24 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
 
     ``sink`` receives the person-facing side of the turn: ``blocks`` and, when drafts are on, ``proposals``."""
     adapter = ADAPTERS[provider]
-    ws = data_workspace.build(db, user)
+    from . import ai_turns
+    v2 = ai_turns.enabled()
+    ws = data_workspace.build(db, user, approved_sops_only=True) if v2 else data_workspace.build(db, user)
     sink = sink if sink is not None else {}
     try:
         masker = Masker(_client_names(db, user))
         question = with_history(masker, message, history)
         base = agent_tools.executor(ws, masker, sink)
         tools = list(agent_tools.TOOLS)
-        system = SYSTEM
         report_tool = agent_reports.tool_for(user)
         if report_tool:
             tools.append(report_tool)
+        if v2:
+            tools.extend(agent_pilot.tools_for(user, ws))
+        system = system_prompt(drafts=drafts_enabled(), v2=v2)
         forms = {}
         max_rounds = agent_loop.MAX_ROUNDS
+        reserve = None
         if drafts_enabled():
             # Only a short list of forms goes in the first request; a form's full fields are added once the agent
             # opens it (agent_drafts.open_form_tool), so every request stays well under the prompt size limit.
@@ -229,10 +274,25 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
             action = agent_drafts.action_tool(user)
             if action:
                 tools.append(action)
-            system = SYSTEM_DRAFTS + role_note(user, bool(forms or action))
-            max_rounds = agent_loop.MAX_ROUNDS_WITH_FORMS
+            max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS if v2 else agent_loop.MAX_ROUNDS_WITH_FORMS
+            system += role_note(user, bool(forms or action))
+            reserve = _is_proposal_tool if v2 else None
 
         def execute(name, args):
+            if v2 and name in agent_pilot.READ_TOOLS:
+                args, problem = restore_args(masker, args)
+                if problem:
+                    return json.dumps({'error': problem})
+                if name == agent_pilot.CLIENT_BALANCE:
+                    # A model may repeat a company from an earlier turn. Only this message can select it.
+                    company = ' '.join(str(args.get('company') or '').casefold().split())
+                    if company and company not in ' '.join(message.casefold().split()):
+                        args.pop('company', None)
+                result = agent_pilot.run(name, args, db=db, user=user, ws=ws, sink=sink)
+                for block in agent_pilot.result_blocks(name, result):
+                    if block not in sink.setdefault('blocks', []):
+                        sink['blocks'].append(block)
+                return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
             if name == agent_drafts.OPEN_FORM:
                 return json.dumps(agent_drafts.open_forms(args, forms, tools))
             if name == agent_reports.TOOL:
@@ -240,6 +300,9 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 if problem:
                     return json.dumps({'error': problem})
                 result = agent_reports.run(db, user, args, message_id)
+                from . import chat_sources
+                if v2:
+                    chat_sources.note(sink, 'finance', 0, 'books_report')
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False)
             if name == agent_drafts.ACTION_TOOL and drafts_enabled():
                 args, problem = restore_args(masker, args)
@@ -250,16 +313,18 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
-                return json.dumps(agent_drafts.propose(name[len(agent_drafts.PREFIX):], args, user, source_id, sink))
+                proposed = agent_drafts.propose(name[len(agent_drafts.PREFIX):], args, user, source_id, sink, db=db)
+                return json.dumps(proposed, ensure_ascii=False) if v2 else json.dumps(proposed)
             return base(name, args)
 
         text = agent_loop.run(
             adapter, model=model, system=system, question=question, tools=tools,
             execute=execute, post=post, key=key, max_tokens=max_tokens, max_rounds=max_rounds,
-            extra_round_after=agent_drafts.OPEN_FORM if drafts_enabled() else None,
-            closing_prefix=agent_drafts.PREFIX if drafts_enabled() else None, closing_text=DRAFTED_TEXT)
-        if drafts_enabled() and claims_a_draft_without_one(text, sink):
-            text = NO_DRAFT_MADE        # never tell the person something is waiting for them when it is not
+            reserve=reserve,
+            extra_round_after=agent_drafts.OPEN_FORM if not v2 and forms else None,
+            closing_prefix=agent_drafts.PREFIX if not v2 and forms else None, closing_text=DRAFTED_TEXT)
+        if not v2 and drafts_enabled() and claims_a_draft_without_one(text, sink):
+            text = NO_DRAFT_MADE
         return masker.unmask(text), sink.get('blocks', [])
     finally:
         ws.close()

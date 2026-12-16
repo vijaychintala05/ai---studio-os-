@@ -400,13 +400,39 @@ def _apply_profile(db, item, d, actor):
     return 'person_profile', user.id, op, f'{user.display_name or user.username} details changed ({said or "no change"})'
 
 
+def carry_forward(db, user, day, job):
+    """A change dated before later job changes carries into them. Each changed field moves into the later changes that
+    still held the old value, up to the first later change that set that field itself. Returns those later dates."""
+    base = current_job(db, user, day)
+    carrying = {k for k in JOB_KEYS if job[k] != base[k]}
+    touched = []
+    for later in db.scalars(select(PersonJob).where(PersonJob.user_id == user.id, PersonJob.effective_from > day)
+                            .order_by(PersonJob.effective_from, PersonJob.id)):
+        moved = False
+        for k in sorted(carrying):
+            if getattr(later, k) == base[k]:
+                setattr(later, k, job[k])
+                moved = True
+            else:
+                carrying.discard(k)
+        if moved:
+            touched.append(later.effective_from)
+        if not carrying:
+            break
+    return touched
+
+
 def _apply_job(db, item, d, actor):
     user = _person(db, d)
     day, job = _merged_job(db, user, d)
+    carried = carry_forward(db, user, day, job)
     row = PersonJob(user_id=user.id, effective_from=day, reason=(d.get('reason') or '').strip(), created_by=actor, **job)
     db.add(row)
     db.flush()
-    return 'person_job', row.id, 'create', f'{user.display_name or user.username} job from {day}'
+    words = f'{user.display_name or user.username} job from {day}'
+    if carried:
+        words += '; carried into the later change' + ('s' if len(carried) > 1 else '') + ' from ' + ', '.join(carried)
+    return 'person_job', row.id, 'create', words
 
 
 def _apply_states(db, item, d, actor):

@@ -184,3 +184,25 @@ def test_change_request_names_never_show_the_raw_form_data(admin):
     titles = [i['title'] for i in data['items'] if i['id'].startswith('ticket:')]
     assert titles and all('{' not in t and 'Typed form' not in t for t in titles)
     assert '{"' not in str(data['brief'])
+
+
+def test_accounts_is_only_offered_money_requests_it_may_decide(admin):
+    """Finding 19 (owner decision: hide what Accounts cannot review)."""
+    from .test_finance_expense import expense_data
+    from .test_v098_universal_accounting import finance_setup, propose
+
+    add_user(admin, 'fictional.acc.hidden', 'accounts')
+    company = finance_setup(admin)
+    pid = approved_form(admin, 'post', '/api/projects', {
+        'name': 'Fictional Hidden Villa', 'company_id': company, 'budget': '500000'}).json()['id']
+    tid = propose(admin, 'finance_expense', expense_data(
+        admin, company, project_id=pid, note='Fictional tile order', amount_paise=1200000,
+        request_key='fictional-mw-hidden-1'))['ticket_id']
+    with client_for('fictional.acc.hidden') as acc:
+        denied = write(acc, 'post', f'/api/tickets/{tid}/approve-and-save', {})
+        offered = {i['id'] for section in ('approvals', 'waiting_blocked', 'all')
+                   for i in acc.get(f'/api/my-work?section={section}').json()['items']}
+        if denied.status_code in (401, 403):
+            assert f'money_ticket:{tid}' not in offered     # never offered what the server will refuse
+        else:
+            assert f'money_ticket:{tid}' in offered         # allowed, so it is offered

@@ -116,9 +116,14 @@ function rpDateRangePreset(preset, todayIso) {
   return ['', ''];
 }
 
+function rpCanShare() {
+  const report = state.rp;
+  return Boolean(report.data && !report.reportLoading && !report.reportError);
+}
+
 function rpExportLink(tab) {
   const url = rpExportUrl(tab);
-  if (!url) return '<button type="button" class="btn btn-secondary btn-sm" disabled>Export CSV</button>';
+  if (!url || !rpCanShare()) return '<button type="button" class="btn btn-secondary btn-sm" disabled>Export CSV</button>';
   return `<a id="rpCsvLink" class="btn btn-secondary btn-sm" href="${esc(url)}" download>Export CSV</a>`;
 }
 
@@ -188,30 +193,46 @@ function rpPaintReport() {
     body.setAttribute('aria-busy', String(Boolean(state.rp.reportLoading)));
     body.innerHTML = rpBodyHtml();
   }
-  const csv = $('rpCsvLink');
-  if (csv) csv.href = rpExportUrl(state.rp.tab);
+  const csv = $('rpCsvAction');
+  if (csv) csv.innerHTML = rpExportLink(state.rp.tab);
+  const print = $('rpPrint');
+  if (print) print.disabled = !rpCanShare();
 }
 
 const RP_DATE_INPUTS = {rpFrom: 'dateFrom', rpTo: 'dateTo', rpMonth: 'month'};
+
+function rpDateError(message) {
+  const report = state.rp;
+  report.reportSeq += 1;
+  report.reportLoading = false;
+  report.data = null;
+  report.reportError = message;
+  rpPaintReport();
+}
 
 function rpApplyDates(force = false) {
   const dates = {};
   for (const [id, key] of Object.entries(RP_DATE_INPUTS)) {
     const control = $(id);
     if (!control) continue;
-    const shape = key === 'month' ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/;
-    if (!control.validity.valid || (control.value && !shape.test(control.value))) {
-      notify('Enter a complete date with a four-digit year.', true);
-      return;
-    }
     dates[key] = control.value;
   }
   if (dates.dateFrom && dates.dateTo && dates.dateFrom > dates.dateTo) {
-    notify('From date must be on or before To date.', true);
+    rpDateError('From date must be on or before To date.');
     return;
   }
-  if (!force && Object.entries(dates).every(([key, value]) => state.rp[key] === value)) return;
+  for (const [id, key] of Object.entries(RP_DATE_INPUTS)) {
+    const control = $(id);
+    if (!control) continue;
+    const shape = key === 'month' ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/;
+    if (control.validity.badInput || (control.value && !shape.test(control.value))) {
+      rpDateError('Enter a complete date with a four-digit year.');
+      return;
+    }
+  }
+  if (!force && !state.rp.reportError && Object.entries(dates).every(([key, value]) => state.rp[key] === value)) return;
   Object.assign(state.rp, dates);
+  if (dates.dateFrom !== undefined && $('rpTo')) $('rpTo').min = dates.dateFrom;
   return rpFetchReport();
 }
 
@@ -414,6 +435,9 @@ function rpReportsView() {
   const tabs = [['pnl', 'Profit & Loss'], ['bs', 'Balance Sheet'], ['tb', 'Trial Balance'], ['proj', 'Project Profit'], ['cf', 'Cash Flow'], ['ar', 'Clients owe (ageing)'], ['ap', 'You owe (ageing)'], ['sbc', 'Sales by client'], ['pbs', 'Purchases by supplier'], ['gstr1', 'GSTR-1'], ['gstr3b', 'GSTR-3B'], ['tds', 'TDS Register'], ['bva', 'Budget vs. Actual']]
     .map(([k, lbl]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="sense-filter-pill${tab === k ? ' active' : ''}" data-rp="tab" data-tab="${k}">${esc(lbl)}</button>`).join('');
   const csvAction = rpExportLink(tab);
+  const projectFilter = ['pnl', 'cf'].includes(tab);
+  const scope = state.scope?.project_id && (!projectFilter || !state.rp.projectId)
+    ? '<p class="muted">Company-wide report. The current project selection does not narrow this report.</p>' : '';
   const needsFrom = !['bs', 'ar', 'ap', 'bva'].includes(tab);
   const needsTo = tab !== 'bva';
   const presets = needsTo
@@ -428,10 +452,10 @@ function rpReportsView() {
     (tab === 'bva' ? `<label class="g-field"><span>Budget month</span><input type="month" id="rpMonth" class="form-input" value="${esc(state.rp.month)}"></label>` : '');
 
   return head('Financial Reports', 'Live Profit & Loss (with COGS), Balance Sheet, Trial Balance, Project Profitability, what clients owe and what you owe, and Tax Registers.') +
-    `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${presets}` +
+    `<section class="panel section-gap"><div class="panel-body"><div class="g-form">${filters}</div>${scope}${presets}` +
     `<div class="money-toolbar section-gap"><div class="sense-filter-bar" role="tablist" aria-label="Report type">${tabs}</div>` +
-    `<div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button>${csvAction}` +
-    `<button type="button" class="btn btn-secondary btn-sm" data-rp="print"${state.rp.entityId ? '' : ' disabled'}>Print</button></div></div></div></section>` +
+    `<div class="money-utility-actions"><button type="button" class="btn btn-secondary btn-sm" data-rp="refresh">Refresh</button><span id="rpCsvAction">${csvAction}</span>` +
+    `<button type="button" class="btn btn-secondary btn-sm" id="rpPrint" data-rp="print"${rpCanShare() ? '' : ' disabled'}>Print</button></div></div></div></section>` +
     `<section class="panel section-gap"><div class="panel-body" id="rpReportBody" aria-live="polite" aria-busy="${Boolean(state.rp.reportLoading)}">${rpBodyHtml()}</div></section>`;
 }
 
@@ -636,7 +660,7 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('[data-rp="print"]')) {
-    window.print();
+    if (rpCanShare()) window.print();
     return;
   }
   // Zoho's "Stop" on a recurring profile: once approved the template makes no more drafts. Drafts already made stay.
@@ -670,6 +694,10 @@ document.addEventListener('click', async e => {
       if (genRec.isConnected) genRec.disabled = false;
     }
   }
+});
+
+document.addEventListener('input', e => {
+  if (state.view === 'reports' && Object.hasOwn(RP_DATE_INPUTS, e.target.id)) rpApplyDates();
 });
 
 document.addEventListener('focusout', e => {

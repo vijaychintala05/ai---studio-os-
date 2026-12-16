@@ -1,0 +1,776 @@
+"""AI Chat V2, PR8: the four pilot flows through the existing agent chat (scripted model, no live AI, fictional data).
+
+1. Explain a delay   2. Cite an SOP   3. Show a client balance   4. Prepare an expense draft
+
+Every flow is checked for: the happy path, a role that is refused or limited, an unclear company/project/client that
+makes the assistant ask (never guess), nothing written to a business table before approval, and the sources recorded.
+"""
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import func, select
+
+from studioos import agent_loop, agent_pilot, agent_providers, providers
+from studioos.ai_turn_models import AiDraft, AiDraftVersion, ChatMessageSource
+from studioos.chart_of_accounts import local_today
+from studioos.money_format import inr
+from studioos.db import (
+    AccountingEntity, ApprovalTicket, ApprovalTicketItem, ChatMessage, ChatSession, Cost, FinanceExpense, FlexibleRecord,
+    GLAccount, GLJournal, Party, Project, RecordType, SalesInvoice, SessionLocal, SiteReport, Task, User,
+)
+from studioos.work_models import TaskLink
+from tests.conftest import write
+from tests.test_agent_chat_wiring import _tickets
+from tests.test_agent_work_notes import _lake_house, _login, _text, drafts, model  # noqa: F401  (fixtures)
+from tests.test_people_leave import team  # noqa: F401
+from tests.test_data_workspace import world  # noqa: F401  (fixture and fictional data)
+
+@pytest.fixture(autouse=True)
+def _chat_v2_on(monkeypatch):
+    """These tests cover the new behaviour, which exists only with STUDIOOS_CHAT_V2=true. The one test at the end that
+    proves the switch really is off removes it again."""
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+
+
+BUSINESS_TABLES = (Project, Task, Cost, FinanceExpense, GLJournal, SalesInvoice, FlexibleRecord, SiteReport, Party)
+
+
+def _counts():
+    with SessionLocal() as db:
+        return {t.__name__: db.scalar(select(func.count()).select_from(t)) for t in BUSINESS_TABLES}
+
+
+def _call(name, args, call_id='c1'):
+    return {'content': [{'type': 'tool_use', 'id': call_id, 'name': name, 'input': args}]}
+
+
+def _result_told(body) -> str:
+    """The text of the last tool result the scripted model was sent."""
+    last = body['messages'][-1]['content'][-1]
+    return last['content']
+
+
+def _data(body) -> dict:
+    """The data of the last tool result the scripted model was sent (what the model really saw)."""
+    return json.loads(_result_told(body))['untrusted_records']
+
+
+def _sources(session_id):
+    with SessionLocal() as db:
+        rows = db.execute(select(ChatMessageSource.resource_kind, ChatMessageSource.resource_id, ChatMessageSource.resource_key)
+                          .join(ChatMessage, ChatMessage.id == ChatMessageSource.message_id)
+                          .where(ChatMessage.session_id == session_id)).all()
+        return {tuple(r) for r in rows}
+
+
+def _ask(client, message, session_id=None):
+    body = {'message': message}
+    if session_id:
+        body['session_id'] = session_id
+    r = write(client, 'post', '/api/chat', body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+# ======================================================================================================================
+# 1. Explain a delay
+# ======================================================================================================================
+
+@pytest.fixture
+def late_lake_house(world):  # noqa: F811
+    """Lake House with one overdue task and one task waiting for it (fictional)."""
+    today = local_today()
+    project_id, _ = _lake_house()
+    with SessionLocal() as db:
+        plaster = Task(project_id=project_id, title='Fictional plaster the north wall', assignee='Ravi Fict', status='open',
+                       due_date=(today - timedelta(days=9)).isoformat())
+        tiles = Task(project_id=project_id, title='Fictional tile laying', assignee='Ravi Fict', status='open',
+                     due_date=(today + timedelta(days=3)).isoformat())
+        db.add_all([plaster, tiles])
+        db.flush()
+        db.add(TaskLink(predecessor_id=plaster.id, successor_id=tiles.id, kind='hard'))
+        db.commit()
+    return project_id
+
+
+def test_delay_is_explained_from_real_tasks_and_the_project_is_the_source(admin, late_lake_house, model, drafts):  # noqa: F811
+    replies, bodies = model
+    replies.append(_call('explain_delay', {'project': 'Fictional Lake House'}))
+    replies.append(_text('Fictional Lake House is delayed: plastering the north wall is 9 days late and tile laying waits for it.'))
+    before, tickets = _counts(), _tickets()
+    out = _ask(admin, 'Why is Fictional Lake House late?')
+    assert 'plastering' in out['reply'] and 'explain_delay' in [t['name'] for t in bodies[0]['tools']]
+    told = _result_told(bodies[1])
+    assert 'Fictional plaster the north wall' in told and '"days_late": 9' in told
+    assert 'Fictional tile laying' in told and 'waiting_for' in told and 'Delayed' in told
+    assert _counts() == before and _tickets() == tickets                # read only
+    assert ('project', late_lake_house, '') in _sources(out['session_id'])
+    assert out['blocks'][0]['title'].startswith('Project health')
+    assert any(b['title'] == 'Overdue tasks' for b in out['blocks'])
+
+
+def test_delay_for_a_project_the_person_cannot_see_says_not_found_and_reveals_nothing(admin, late_lake_house, model, drafts):  # noqa: F811
+    replies, bodies = model
+    site = _login('site.dw')                                     # assigned to Lake House only
+    replies.append(_call('explain_delay', {'project': 'Fictional Hill Office'}))
+    replies.append(_text('I could not find that project among the ones you can see.'))
+    out = _ask(site, 'Why is Fictional Hill Office late?')
+    told = _result_told(bodies[1])
+    assert 'could not find that project' in told and 'Fictional hidden task' not in told
+    assert not any(kind == 'project' for kind, _, _ in _sources(out['session_id']))
+
+
+def test_two_projects_with_the_same_words_make_the_assistant_ask_which(admin, late_lake_house, model, drafts):  # noqa: F811
+    with SessionLocal() as db:
+        db.add(Project(name='Fictional Lake House Annex', stage='Design'))
+        db.commit()
+    replies, bodies = model
+    replies.append(_call('explain_delay', {'project': 'lake house'}))
+    replies.append(_text('Which project do you mean: Fictional Lake House or Fictional Lake House Annex?'))
+    out = _ask(admin, 'Why is the lake house late?')
+    assert out['questions'] and 'Fictional Lake House Annex' in out['questions'][0]
+    assert 'Fictional paint check' not in _result_told(bodies[1])      # nothing was read before the person chose
+
+
+# ======================================================================================================================
+# 2. Cite an SOP
+# ======================================================================================================================
+
+def _sop_design(roles=None):
+    pack = json.loads((__import__('pathlib').Path(__file__).parents[1] / 'studioos' / 'business_packs' / 'sops.json').read_text())
+    sop = next(t for t in pack['types'] if t['key'] == 'sop')
+    fields = [{'name': f['name'], 'type': f['type'], 'required': f.get('required', False), 'meaning': f['meaning'],
+               **({'options': f['options']} if 'options' in f else {})} for f in sop['fields']]
+    return {'runtime_fields': fields, 'company_read_roles': roles or sop['company_read_roles'],
+            'approver_roles': sop['approver_roles'], 'company_propose_roles': sop['company_propose_roles'],
+            'label_field': 'title'}
+
+
+def _add_sops(roles=None):
+    from studioos.db import UniversalRecordRevision
+    with SessionLocal() as db:
+        admin_user = db.scalar(select(User).where(User.username == 'admin'))
+        db.add(ChatSession(id='sop-seed', user_id=admin_user.id))
+        db.flush()
+        ticket = ApprovalTicket(session_id='sop-seed', submitter_id=admin_user.id, status='committed', summary='seed')
+        db.add(ticket)
+        db.flush()
+        db.add(RecordType(key='sop', title='SOP', status='active', design=_sop_design(roles)))
+        base = {'department': 'Site execution', 'scope': 'All concrete pours', 'owner': 1, 'next_review_date': '2027-06-01'}
+        rows = [
+            {**base, 'sop_code': 'SOP-CUR-01', 'title': 'Concrete curing', 'sop_version': '3', 'sop_status': 'Approved',
+             'purpose': 'Keep fresh concrete wet for seven days so it reaches full strength.'},
+            {**base, 'sop_code': 'SOP-CUR-02', 'title': 'Concrete curing (new draft)', 'sop_version': '4', 'sop_status': 'Draft',
+             'purpose': 'DRAFT-ONLY wording: cure for ten days.'},
+            {**base, 'sop_code': 'SOP-HOA-01', 'title': 'Site hoarding', 'sop_version': '1', 'sop_status': 'Retired',
+             'purpose': 'RETIRED-ONLY wording about hoardings.'},
+            {**base, 'sop_code': 'SOP-SCA-01', 'title': 'Scaffold checks', 'sop_version': '2', 'sop_status': 'In review',
+             'purpose': 'REVIEW-ONLY wording about scaffolds.'},
+        ]
+        ids = []
+        for data in rows:
+            record = FlexibleRecord(record_type='sop', project_id=None, data=data)
+            db.add(record)
+            db.flush()
+            ids.append(record.id)
+        for version in (1, 2):
+            db.add(UniversalRecordRevision(record_id=ids[0], version=version, after_data=rows[0], ticket_id=ticket.id, actor='admin'))
+        db.commit()
+        return ids
+
+
+def test_an_sop_is_cited_from_the_approved_record_with_title_and_revision(admin, world, model, drafts):  # noqa: F811
+    ids = _add_sops()
+    replies, bodies = model
+    replies.append(_call('find_sop', {'query': 'concrete curing'}))
+    replies.append(_text('Per SOP-CUR-01 Concrete curing (version 3), keep concrete wet for seven days.'))
+    before = _counts()
+    out = _ask(admin, 'How long do we cure concrete?')
+    told = _result_told(bodies[1])
+    assert 'keep fresh concrete wet for seven days' in told.lower() or 'Keep fresh concrete wet' in told
+    assert 'SOP-CUR-01 Concrete curing v3 rev 2' in told
+    assert 'DRAFT-ONLY' not in told and 'cure for ten days' not in told         # Approved only by default
+    assert ('sop', ids[0], 'rev:2') in _sources(out['session_id'])
+    assert _counts() == before
+
+
+def test_the_model_cannot_request_unapproved_procedure_content(admin, world, model, drafts):  # noqa: F811
+    ids = _add_sops()
+    replies, bodies = model
+    replies.append(_call('find_sop', {'query': 'concrete curing', 'statuses': ['Draft']}))
+    replies.append(_text('Open the SOP screen to review unpublished procedures.'))
+    _ask(admin, 'What does the draft curing SOP say?')
+    told = _result_told(bodies[1])
+    assert 'DRAFT-ONLY' not in told and 'Open the SOP screen' in told and 'Keep fresh concrete wet' not in told
+
+
+def test_when_only_an_unapproved_sop_matches_its_content_is_not_given(admin, world, model, drafts):  # noqa: F811
+    _add_sops()
+    replies, bodies = model
+    replies.append(_call('find_sop', {'query': 'scaffold'}))
+    replies.append(_text('No current approved SOP matches.'))
+    _ask(admin, 'What is our scaffold procedure?')
+    told = _result_told(bodies[1])
+    assert 'In review' not in told and 'REVIEW-ONLY' not in told and '"found": 0' in told
+
+
+def test_an_sop_a_role_may_not_read_is_not_found(admin, world, model, drafts):  # noqa: F811
+    _add_sops(roles=['admin', 'manager'])                  # a pack variant: site engineers and viewers have no company-wide read
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_call('find_sop', {'query': 'concrete curing'}))
+    replies.append(_text('I found no procedure for that.'))
+    out = _ask(site, 'How long do we cure concrete?')
+    told = _result_told(bodies[1])
+    assert 'Keep fresh concrete wet' not in told and '"found": 0' in told
+    assert not any(kind == 'sop' for kind, _, _ in _sources(out['session_id']))
+
+
+def test_the_real_pack_lets_every_role_read_sops_and_a_person_with_no_access_gets_no_tool(admin, world):  # noqa: F811
+    from studioos import data_workspace
+    _add_sops()
+    with SessionLocal() as db:
+        for username in ('admin', 'manager.dw', 'site.dw', 'viewer.dw', 'accounts.dw'):
+            user = db.scalar(select(User).where(User.username == username))
+            ws = data_workspace.build(db, user)
+            try:
+                assert 'record_sop' in ws.tables, username
+                assert FIND in [t['name'] for t in agent_pilot.tools_for(user, ws)], username
+            finally:
+                ws.close()
+
+
+FIND = agent_pilot.FIND_SOP
+
+
+# ======================================================================================================================
+# 3. Show a client balance
+# ======================================================================================================================
+
+@pytest.fixture
+def books(admin, world):  # noqa: F811
+    """One company with a client invoice of 118,000 paise and a 50,000 paise receipt; a second company with nothing."""
+    from tests.test_client_statement_payments import _invoice, _receipt
+    from tests.test_m2_bill_form import _setup_company_and_vendor
+    from tests.test_m3_invoices import _setup_sales_accounts
+    entity_id, _, _, _, proj_id = _setup_company_and_vendor(admin)
+    sa = _setup_sales_accounts(entity_id)
+    with SessionLocal() as db:
+        bank_id = db.query(GLAccount).filter_by(entity_id=entity_id, kind='bank').first().id
+    invoice = _invoice(admin, entity_id, proj_id, sa, 'INV-PILOT-1')
+    _receipt(admin, invoice, bank_id, 'NEFT-PILOT-1', 50_000)
+    with SessionLocal() as db:
+        ticket = db.scalar(select(ApprovalTicket).order_by(ApprovalTicket.id))
+        second = AccountingEntity(name='Fictional Execution Pvt Ltd', created_ticket_id=ticket.id)
+        db.add(second)
+        db.commit()
+        return {'design': entity_id, 'execution': second.id, 'client_id': sa['client_id'], 'project_id': proj_id}
+
+
+def test_balance_asks_which_company_when_there_are_two_and_never_guesses(admin, books, model, drafts):  # noqa: F811
+    replies, bodies = model
+    replies.append(_call('client_balance', {'client': 'Fictional Residency Client'}))
+    replies.append(_text('Which company is this for? Fictional Interiors Studio or Fictional Execution Pvt Ltd?'))
+    out = _ask(admin, 'What does Fictional Residency Client owe?')
+    told = _result_told(bodies[1])
+    assert 'question' in told and 'balance_due' not in told               # no figure before the company is chosen
+    assert out['questions'] == ['Which company is this for? Fictional Interiors Studio or Fictional Execution Pvt Ltd?']
+    assert [row['label'] for row in out['balance_choices']] == ['Fictional Interiors Studio', 'Fictional Execution Pvt Ltd']
+
+
+def test_balance_is_the_books_figure_for_the_chosen_company_only(admin, books, model, drafts, monkeypatch):  # noqa: F811
+    st = admin.get(f"/api/sales/clients/{books['client_id']}/statement?entity_id={books['design']}").json()
+    assert st['balance_due_paise'] == 68_000 and isinstance(st['balance_due_paise'], int)
+    with SessionLocal() as db:        # the tool gives exactly the figure the Books statement screen gives, in rupee words
+        owner = db.scalar(select(User).where(User.username == 'admin'))
+        direct = agent_pilot.client_balance(db, owner, {'client': 'Fictional Residency Client',
+                                                        'company': 'Fictional Interiors Studio'}, {})
+        other = agent_pilot.client_balance(db, owner, {'client': 'Fictional Residency Client',
+                                                       'company': 'Fictional Execution Pvt Ltd'}, {})
+    assert direct['balance_due'] == inr(68_000) == '₹680' and direct['company'] == 'Fictional Interiors Studio'
+    assert [i['invoice'] for i in direct['open_invoices']] == ['INV-PILOT-1']
+    assert other['balance_due'] == '₹0' and other['company'] == 'Fictional Execution Pvt Ltd'   # separate books
+    replies, bodies = model
+    replies.append(_call('client_balance', {'client': 'Fictional Residency Client', 'company': 'Fictional Interiors Studio'}))
+    before = _counts()
+
+    def script_reply(url, headers, body):
+        bodies.append(body)
+        if len(bodies) == 2:
+            seen = _data(body)
+            return _text(f"{seen['client']} owes {seen['company']} {seen['balance_due']}.")
+        return replies.pop(0)
+
+    monkeypatch.setattr(providers, '_post_json', script_reply)      # the reply is written from what the model saw
+    out = _ask(admin, 'What does Fictional Residency Client owe Fictional Interiors Studio?')
+    seen = _data(bodies[1])
+    assert seen['client'].startswith('[CLIENT_') and seen['balance_due'].startswith('[AMOUNT_')   # the model never sees them
+    assert out['reply'] == 'Fictional Residency Client owes Fictional Interiors Studio ₹680.'     # the person does
+    assert ('finance', 0, 'client_statement') in _sources(out['session_id'])
+    assert out['blocks'][0]['rows'][0][1] == inr(st['balance_due_paise'])
+    assert 'Fictional Interiors Studio' in out['blocks'][0]['title']
+    assert _counts() == before
+
+
+def test_balance_follows_the_project_company_without_asking(admin, books, model, drafts):  # noqa: F811
+    with SessionLocal() as db:
+        db.get(Project, books['project_id']).company_id = books['design']
+        db.commit()
+    replies, bodies = model
+    replies.append(_call('client_balance', {'client': 'Fictional Residency Client', 'project_id': books['project_id']}))
+    replies.append(_text('It is shown above.'))
+    out = _ask(admin, 'What does the client of Banyan Residence owe?')
+    seen = _data(bodies[1])
+    assert seen['company'] == 'Fictional Interiors Studio' and not out.get('questions')
+
+
+def test_a_company_the_person_named_wrongly_is_refused_not_replaced(admin, books, model, drafts):  # noqa: F811
+    replies, bodies = model
+    replies.append(_call('client_balance', {'client': 'Fictional Residency Client', 'company': 'Fictional Exec'}))
+    replies.append(_text('I could not use that company.'))
+    _ask(admin, 'What does the client owe Fictional Exec?')
+    told = _result_told(bodies[1])
+    assert 'not one you may use' in told and 'balance_due' not in told
+
+
+def test_roles_without_money_access_get_no_balance_tool_and_no_figure(admin, books, model, drafts):  # noqa: F811
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_text('I cannot show client balances for your role.'))
+    _ask(site, 'What does Fictional Residency Client owe?')
+    assert 'client_balance' not in [t['name'] for t in bodies[0]['tools']]
+    with SessionLocal() as db:        # and the function itself refuses even if called by name
+        engineer = db.scalar(select(User).where(User.username == 'site.dw'))
+        got = agent_pilot.client_balance(db, engineer, {'client': 'Fictional Residency Client'}, {})
+    assert got == {'error': 'Your role does not include client balances. Ask accounts or the Admin.'}
+
+
+def test_an_unclear_client_name_makes_the_assistant_ask(admin, books, model, drafts):  # noqa: F811
+    with SessionLocal() as db:
+        db.add(Party(kind='client', name='Fictional Residency Client Two'))
+        db.commit()
+    replies, bodies = model
+    replies.append(_call('client_balance', {'client': 'residency client', 'company': 'Fictional Interiors Studio'}))
+    replies.append(_text('Which client: Fictional Residency Client or Fictional Residency Client Two?'))
+    out = _ask(admin, 'What does the residency client owe?')
+    assert out['questions'] and 'Fictional Residency Client Two' in out['questions'][0]
+    assert 'balance_due' not in _result_told(bodies[1])
+
+
+def test_entity_resolution_is_used_by_a_real_production_path():
+    import pathlib
+    root = pathlib.Path(__file__).parents[1] / 'studioos'
+    users = [p.name for p in root.glob('*.py') if p.name != 'entity_resolution.py'
+             and 'entity_resolution' in p.read_text(encoding='utf-8') and 'resolve_entity' in p.read_text(encoding='utf-8')]
+    assert 'agent_pilot.py' in users
+
+
+# ======================================================================================================================
+# 4. Prepare an expense draft
+# ======================================================================================================================
+
+def _expense_args(project_id, amount=250_000):
+    return {'action': 'site_expense_draft', 'fields': {
+        'project_id': project_id, 'title': 'Fictional cement bags', 'amount_paise': amount, 'personal_payment': True,
+        'suggested_vendor_name': 'Fictional Hardware Shop'}}
+
+
+@pytest.fixture
+def one_company(admin, world):  # noqa: F811
+    from tests.test_v098_universal_accounting import finance_setup
+    finance_setup(admin)
+
+
+def _drafts_for(session_id):
+    with SessionLocal() as db:
+        rows = db.scalars(select(AiDraft).join(ApprovalTicket, ApprovalTicket.session_id == AiDraft.session_id)
+                          .where(AiDraft.session_id == session_id)).all()
+        return [(d.id, d.version, d.kind, d.status, d.ticket_item_id) for d in rows]
+
+
+def test_an_expense_becomes_a_registered_draft_and_the_reply_names_its_real_id(admin, one_company, model, drafts):  # noqa: F811
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Your expense is ready for you to check and approve.'))
+    before = _counts()
+    out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    assert out.get('item_id') and len(out['drafts']) == 1
+    made = _drafts_for(out['session_id'])
+    assert len(made) == 1
+    draft_id, version, kind, status, item_id = made[0]
+    assert version == 1 and kind == 'finance_expense' and status == 'open' and item_id == out['item_id']
+    assert 'Draft ready for your approval' in out['reply'] and 'Nothing is saved until a person approves it' in out['reply']
+    assert draft_id not in out['reply'] and out['drafts'][0]['draft_id'] == draft_id    # the person never sees the raw id
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(AiDraftVersion).where(AiDraftVersion.draft_id == draft_id)) == 1
+        item = db.get(ApprovalTicketItem, item_id)
+        assert item.after_data['amount_paise'] == 250_000 and item.after_data['project_id'] == project_id
+        assert db.get(ApprovalTicket, item.ticket_id).committed_at is None
+    after = _counts()
+    assert after == before                                    # no business table changed (the draft is only a ticket item)
+
+
+def test_a_draft_is_made_once_per_turn_even_if_the_same_turn_runs_again(admin, one_company, model, drafts, monkeypatch, tmp_path):  # noqa: F811
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
+    monkeypatch.setenv('STUDIOOS_AI_USAGE_DB', str(tmp_path / 'usage.sqlite3'))
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Your expense is ready for you to check and approve.'))
+    sent = write(site, 'post', '/api/ai/turns', {'client_request_id': 'req-fictional-0801',
+                                                 'message': 'add an expense of 2,500 for cement at Fictional Lake House'})
+    assert sent.status_code in (200, 202), sent.text
+    again = write(site, 'post', '/api/ai/turns', {'client_request_id': 'req-fictional-0801',
+                                                  'message': 'add an expense of 2,500 for cement at Fictional Lake House'})
+    assert again.json()['turn_id'] == sent.json()['turn_id']
+    with SessionLocal() as db:
+        made = db.scalars(select(AiDraft)).all()
+        assert len(made) == 1 and made[0].turn_id == sent.json()['turn_id']
+        assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
+
+
+def test_two_companies_and_no_company_on_the_project_make_the_assistant_ask(admin, one_company, model, drafts):  # noqa: F811
+    project_id, _ = _lake_house()
+    with SessionLocal() as db:
+        ticket = db.scalar(select(ApprovalTicket).order_by(ApprovalTicket.id))
+        db.add(AccountingEntity(name='Fictional Execution Pvt Ltd', created_ticket_id=ticket.id))
+        db.get(Project, project_id).company_id = None
+        db.commit()
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Which company is this expense for?'))
+    tickets = _tickets()
+    out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House')
+    # A site expense has no company field, so a question could never be answered (it looped). It is now a plain instruction
+    # to set the project's company first, and nothing is asked (tests/test_chat_v2_leftovers.py covers the second turn).
+    assert not out.get('questions')
+    assert not out.get('item_id') and 'drafts' not in out and _tickets() == tickets
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(AiDraft)) == 0
+
+
+def test_accounts_of_another_company_are_refused_so_design_and_execution_stay_apart(admin, one_company, model, drafts):  # noqa: F811
+    project_id, _ = _lake_house()
+    with SessionLocal() as db:
+        ticket = db.scalar(select(ApprovalTicket).order_by(ApprovalTicket.id))
+        design = db.scalar(select(AccountingEntity).order_by(AccountingEntity.id))
+        execution = AccountingEntity(name='Fictional Execution Pvt Ltd', created_ticket_id=ticket.id)
+        db.add(execution)
+        db.flush()
+        db.get(Project, project_id).company_id = design.id
+        other_bank = GLAccount(entity_id=execution.id, code='1000', name='Execution bank', kind='bank', active=True, posting_allowed=True)
+        db.add(other_bank)
+        db.commit()
+        other_bank_id = other_bank.id
+    replies, bodies = model
+    replies.append(_call('open_form', {'forms': ['costs_and_payments']}, 'o1'))
+    replies.append(_call('propose_costs_and_payments', {
+        'amount_paise': 250_000, 'project_id': project_id, 'date': local_today().isoformat(), 'note': 'Fictional cement',
+        'paid_through_id': other_bank_id}, 'p1'))
+    replies.append(_text('That could not be drafted: the accounts belong to another company.'))
+    tickets = _tickets()
+    out = _ask(admin, f'add an expense of 2,500 for cement at Fictional Lake House')
+    told = _result_told(bodies[2])
+    assert 'Company books stay separate' in told
+    assert not out.get('item_id') and _tickets() == tickets
+
+
+def test_a_role_that_may_not_draft_expenses_is_refused_and_nothing_is_made(admin, one_company, model, drafts):  # noqa: F811
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    viewer = _login('viewer.dw')
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('I cannot draft that for your role.'))
+    tickets = _tickets()
+    out = _ask(viewer, 'add an expense of 2,500 for cement at Fictional Lake House')
+    assert 'not available to you' in _result_told(bodies[1]) or 'not available' in _result_told(bodies[1])
+    assert _tickets() == tickets and not out.get('item_id')
+
+
+def test_an_amount_over_the_site_limit_is_refused_by_the_same_rule_as_the_form(admin, one_company, model, drafts):  # noqa: F811
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    site = _login('site.dw')
+    args = _expense_args(project_id, amount=950_000)
+    replies.append(_call('draft_action', args, 'a1'))
+    replies.append(_text('That is over the site limit, so accounts must enter it.'))
+    tickets = _tickets()
+    out = _ask(site, 'add an expense of 9,500 for cement at Fictional Lake House')
+    assert '5,000' in _result_told(bodies[1]) and not out.get('item_id') and _tickets() == tickets
+
+
+def test_a_reply_cannot_claim_a_draft_when_none_was_made(admin, one_company, model, drafts):  # noqa: F811
+    replies, bodies = model
+    replies.append(_text('Your expense draft is ready for you to approve on the card.'))
+    tickets = _tickets()
+    out = _ask(admin, 'add an expense of 2,500 for cement')
+    assert agent_pilot.NO_DRAFT_NOTE in out['reply'] and _tickets() == tickets
+
+
+def test_the_claim_guard_leaves_honest_replies_alone():
+    assert agent_pilot.without_false_claim('Which project is this for?', False) == 'Which project is this for?'
+    assert agent_pilot.without_false_claim('Your draft is ready to approve.', True) == 'Your draft is ready to approve.'
+    assert agent_pilot.NO_DRAFT_NOTE in agent_pilot.without_false_claim('The draft is ready.', False)
+
+
+@pytest.mark.parametrize('wording', [
+    'I have drafted the expense for your approval.',
+    'I prepared a draft for you.',
+    'Done! I created the expense draft.',
+    'Your expense has been added and sent for approval.',
+])
+def test_the_server_adds_the_plain_note_whatever_words_the_model_uses(wording):
+    out = agent_pilot.without_false_claim(wording, False)
+    assert out.startswith(wording) and out.endswith(agent_pilot.NO_DRAFT_NOTE)
+    assert agent_pilot.without_false_claim(out, False) == out           # said once, not twice
+    assert agent_pilot.without_false_claim(wording, True) == wording    # a real draft id exists: nothing added
+
+
+def test_the_draft_line_shows_a_short_code_never_the_raw_id():
+    line = agent_pilot.draft_line([{'draft_id': '123e4567-e89b-12d3-a456-426614174000', 'version': 1}])
+    assert 'Draft ready for your approval' in line and '123e4567-e89b' not in line and '123E45' in line
+
+
+# ======================================================================================================================
+# The step budget keeps one round for the proposal
+# ======================================================================================================================
+
+def test_the_last_tool_round_is_kept_for_the_proposal(admin, one_company, model, drafts):  # noqa: F811
+    """Four rounds of lookups use up the free rounds; the proposal still gets its own round, then the final answer."""
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    site = _login('site.dw')
+    for number in range(4):
+        replies.append(_call('describe_data', {'tables': ['projects']}, f'l{number}'))
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Your expense is ready for you to check and approve.'))
+    out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House')
+    assert len(bodies) == 6 <= agent_loop.V2_MAX_ROUNDS_WITH_FORMS
+    assert agent_loop.RESERVED_NOTE in bodies[4]['system'] and agent_loop.RESERVED_NOTE not in bodies[3]['system']
+    assert bodies[5].get('tool_choice') == {'type': 'none'}
+    assert out.get('item_id') and out['drafts']
+
+
+def test_a_lookup_in_the_reserved_round_is_not_run_but_a_proposal_is():
+    ran = []
+    adapter = agent_providers.ADAPTERS['claude']
+    script = [{'content': [{'type': 'tool_use', 'id': f'a{i}', 'name': 'query', 'input': {}}]} for i in range(2)]
+    script.append({'content': [{'type': 'tool_use', 'id': 'b1', 'name': 'query', 'input': {}},
+                               {'type': 'tool_use', 'id': 'b2', 'name': 'propose_x', 'input': {}}]})
+    script.append({'content': [{'type': 'text', 'text': 'Done.'}]})
+    sent = []
+
+    def post(url, headers, body):
+        sent.append(body)
+        return script.pop(0)
+
+    def execute(name, args):
+        ran.append(name)
+        return '{}'
+
+    text = agent_loop.run(adapter, model='m', system='S', question='q', tools=[{'name': 'query', 'description': 'd', 'parameters': {}}],
+                          execute=execute, post=post, key='k', max_rounds=4, reserve=lambda n: n.startswith('propose_'))
+    assert text == 'Done.' and ran == ['query', 'query', 'propose_x']
+    refused = sent[3]['messages'][-1]['content'][0]['content']
+    assert agent_loop.RESERVED_REFUSAL in refused
+
+
+# ======================================================================================================================
+# With AI Chat V2 off, the older chat is exactly as it was
+# ======================================================================================================================
+
+def test_with_v2_off_nothing_new_appears(admin, one_company, model, drafts, monkeypatch):  # noqa: F811
+    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+    assert agent_loop.MAX_ROUNDS_WITH_FORMS == 5
+    project_id, _ = _lake_house()
+    replies, bodies = model
+    site = _login('site.dw')
+    replies.append(_call('draft_action', _expense_args(project_id), 'a1'))
+    replies.append(_text('Your expense draft is ready for you to check and approve.'))
+    out = _ask(site, 'add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+    offered = {t['name'] for t in bodies[0]['tools']}
+    assert not offered & set(agent_pilot.READ_TOOLS)                      # no pilot tools
+    assert all(agent_loop.RESERVED_NOTE not in b['system'] for b in bodies)  # no reserved round
+    assert out.get('item_id') and 'drafts' not in out
+    assert 'Draft number' not in out['reply'] and 'Draft ready for your approval' not in out['reply']
+    assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(AiDraft)) == 0
+        assert db.scalar(select(func.count()).select_from(ChatMessageSource)) == 0
+
+
+def test_with_v2_off_a_reply_that_sounds_like_a_draft_is_left_alone(admin, one_company, model, drafts, monkeypatch):  # noqa: F811
+    monkeypatch.delenv('STUDIOOS_CHAT_V2', raising=False)
+    replies, bodies = model
+    replies.append(_text('Your expense draft is ready for you to approve on the card.'))
+    out = _ask(admin, 'add an expense of 2,500 for cement')
+    assert agent_pilot.NO_DRAFT_NOTE not in out['reply']
+
+
+def test_generic_query_cannot_read_unapproved_or_future_sops(admin, world):  # noqa: F811
+    from studioos import data_workspace
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        future = db.get(FlexibleRecord, ids[1])
+        future.data = {**future.data, 'sop_status': 'Approved',
+                       'effective_date': (local_today() + timedelta(days=1)).isoformat()}
+        db.commit()
+        ws = data_workspace.build(db, user, approved_sops_only=True)
+        try:
+            rows = data_workspace.query(ws, 'SELECT id, purpose FROM record_sop')['rows']
+            assert [row[0] for row in rows] == [ids[0]]
+            assert ws.sop_revisions == {ids[0]: 2}
+        finally:
+            ws.close()
+
+
+def test_sop_sources_recheck_current_record_and_revision(admin, world):  # noqa: F811
+    from studioos import chat_sources
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        session = ChatSession(id='sop-source-test', user_id=user.id)
+        db.add(session)
+        db.flush()
+        reply = ChatMessage(session_id=session.id, user_id=user.id, speaker='assistant', content='Fictional approved procedure')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('sop', ids[0], 'rev:2')})
+        db.commit()
+        assert chat_sources.hidden_message_ids(db, user, session.id) == set()
+        record = db.get(FlexibleRecord, ids[0])
+        record.data = {**record.data, 'sop_status': 'Retired'}
+        db.commit()
+        assert chat_sources.hidden_message_ids(db, user, session.id) == {reply.id}
+        assert chat_sources.visible_sources(db, user, reply.id) == []
+        assert db.get(ChatMessage, reply.id).content == 'Fictional approved procedure'
+
+
+def test_sop_generic_query_records_sources_for_aggregates(admin, world):  # noqa: F811
+    from studioos import chat_sources, data_workspace
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        ws = data_workspace.build(db, user, approved_sops_only=True)
+        try:
+            args = {'sql': 'SELECT count(*) FROM record_sop'}
+            sink = {}
+            chat_sources.note_tool(sink, ws, 'query', args, data_workspace.query(ws, args['sql']))
+            assert ('sop', ids[0], 'rev:2') in sink['sources']
+            assert all(source[1] != ids[1] for source in sink['sources'])
+        finally:
+            ws.close()
+
+
+def test_sop_source_revocation_is_enforced_on_turn_replay(admin, world):  # noqa: F811
+    from studioos import ai_turns, chat_sources
+    ids = _add_sops()
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.username == 'admin'))
+        turn, _ = ai_turns.create_turn(db, user, {'message': 'Explain concrete curing'}, 'sop-replay-test')
+        reply = ChatMessage(session_id=turn.session_id, user_id=user.id, speaker='assistant',
+                            content='Fictional procedure text')
+        db.add(reply)
+        db.flush()
+        chat_sources.record_sources(db, reply.id, {('sop', ids[0], 'rev:2')})
+        turn.reply_message_id = reply.id
+        ai_turns.emit(db, turn.id, 'text_final', {'reply': {'message_id': reply.id, 'text': reply.content}},
+                      ai_turns.current_scope(db, user))
+        db.commit()
+        assert 'Fictional procedure text' in str(ai_turns.events_after(db, user, turn))
+        record = db.get(FlexibleRecord, ids[0])
+        record.data = {**record.data, 'sop_status': 'Retired'}
+        db.commit()
+        events = ai_turns.events_after(db, user, turn)
+        assert 'Fictional procedure text' not in str(events)
+        assert any(event['kind'] == 'access_changed' for event in events)
+
+
+def test_ask_studio_task_subtasks_use_the_normal_approval_path(admin, late_lake_house, model, drafts):
+    from studioos.work_models import TaskStructure
+
+    replies, bodies = model
+    replies.extend([
+        _call('open_form', {'forms': ['timer_and_work_propose']}),
+        _call('propose_timer_and_work_propose',
+              {'operation': 'create_task', 'project_id': late_lake_house,
+               'title': 'Fictional finish checklist', 'subtasks': ['Fictional check skirting']}),
+        _text('The task is ready for review.'),
+    ])
+    out = _ask(admin, 'Prepare a finish checklist task with a subtask to check skirting.')
+    assert out['drafts']
+    assert 'Fictional check skirting' in json.dumps(out['preview']['items'][0]['after']['subtasks'])
+    with SessionLocal() as db:
+        assert db.scalar(select(Task.id).where(Task.title == 'Fictional finish checklist')) is None
+    result = write(admin, 'post', f"/api/tickets/{out['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert result.status_code == 200, result.text
+    with SessionLocal() as db:
+        parent = db.scalar(select(Task).where(Task.title == 'Fictional finish checklist'))
+        child = db.scalar(select(Task).where(Task.title == 'Fictional check skirting'))
+        assert child.project_id == parent.project_id == late_lake_house
+        assert db.get(TaskStructure, child.id).parent_task_id == parent.id
+
+
+def test_leave_draft_is_bound_to_the_signed_in_employee_and_calendar_matches_people(admin, model, drafts, team):
+    from studioos.work_mgmt_models import LeaveRequest
+    from tests.test_people_leave import Y, decide, monday
+
+    replies, _ = model
+    day = monday(Y, 3).isoformat()
+    args = {'leave_type': 'Casual', 'from_date': day, 'to_date': day, 'reason': 'Fictional private reason'}
+    replies.extend([_call('open_form', {'forms': ['request_own_leave']}),
+                    _call('propose_request_own_leave', args), _text('The leave request is ready for review.')])
+    out = _ask(team['site'], 'Draft one day of casual leave for me.')
+    assert out['drafts'] and out['preview']['items'][0]['after']['user_id'] == team['site_id']
+    with SessionLocal() as db:
+        assert db.scalar(select(LeaveRequest.id).where(LeaveRequest.user_id == team['site_id'])) is None
+    assert decide(team['site'], out['ticket_id']).status_code == 403
+    assert decide(team['manager'], out['ticket_id']).status_code == 200
+    month = day[:7]
+    approved = [row for row in admin.get('/api/people/leave', params={'month': month}).json()['leave']
+                if row['state'] == 'approved']
+    replies.extend([_call('approved_leave', {'month': month}), _text('Here is the approved leave calendar.')])
+    calendar = _ask(admin, 'Who is on approved leave in this month?')
+    assert calendar['blocks'][0]['rows'] == [[r['name'], r['from_date'], r['to_date']] for r in approved]
+    assert 'Fictional private reason' not in json.dumps(calendar)
+    from studioos.agent_drafts import propose
+    with SessionLocal() as db:
+        employee = db.get(User, team['site_id'])
+        assert 'error' in propose('request_own_leave', {**args, 'user_id': team['manager_id']},
+                                  employee, 'fictional-denied', {}, db=db)
+
+
+def test_client_receipt_tool_matches_the_screen_fields_and_permissions(admin, books, drafts):
+    from studioos.agent_drafts import propose, tools_for
+    from studioos.sales_receipts import invoice_outstanding
+    from studioos.sales_routes import SalesReceiptIn
+    from types import SimpleNamespace
+
+    with SessionLocal() as db:
+        actor = db.scalar(select(User).where(User.username == 'admin'))
+        invoice = db.scalar(select(SalesInvoice).where(SalesInvoice.invoice_number == 'INV-PILOT-1'))
+        bank = db.scalar(select(GLAccount).where(GLAccount.entity_id == books['design'], GLAccount.kind == 'bank').limit(1))
+        fields = {'invoice_id': invoice.id, 'deposit_account_id': bank.id, 'amount_paise': 12_345,
+                  'receipt_date': invoice.invoice_date, 'reference': 'Fictional receipt parity'}
+        sink = {}
+        result = propose('record_client_receipt', fields, actor, 'fictional-receipt', sink, db=db)
+        assert result.get('status'), result
+        payload = sink['proposals'][0]['payload']
+        assert {k: v for k, v in payload.items() if k != 'idempotency_key'} == SalesReceiptIn(**fields).model_dump(exclude={'request_key'})
+        owed = invoice_outstanding(db, invoice.id)
+        assert owed == 68_000
+        oversized = propose('record_client_receipt', {**fields, 'amount_paise': owed + 1}, actor,
+                            'fictional-too-high', {}, db=db)
+        assert 'error' in oversized
+        viewer = SimpleNamespace(role='viewer')
+        assert not {'propose_record_client_receipt', 'propose_request_own_leave'} & {t['name'] for t in tools_for(viewer)}
+        assert 'error' in propose('record_client_receipt', fields, viewer, 'fictional-denied', {}, db=db)

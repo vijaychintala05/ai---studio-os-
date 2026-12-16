@@ -94,9 +94,21 @@ def context_for_model(db, session, user_id, scope, *, exclude=()):
     if exclude:q=q.where(ChatMessage.id.not_in(exclude))
     if latest:q=q.where(ChatMessage.id>latest.through_message_id)
     items=db.scalars(q.order_by(ChatMessage.id.desc()).limit(RECENT_WINDOW)).all()
-    if not items and latest is None:
+    summary=latest.summary if latest else ''
+    from . import ai_turns
+    if use_replies and ai_turns.enabled():
+        # A reply that used a record the person can no longer see is not fed back to the model (chat_sources).
+        from . import chat_sources
+        from .db import User
+        person=db.get(User,user_id)
+        hidden=chat_sources.hidden_message_ids(db,person,session.id) if person is not None else set()
+        if hidden:
+            items=[m for m in items if m.id not in hidden]
+            if latest and any(i<=latest.through_message_id for i in hidden):
+                summary=''      # the summary may have been written from a hidden reply
+    if not items and not summary and latest is None:
         return None
-    return {'summary':latest.summary if latest else '',
+    return {'summary':summary,
             'recent_messages':[{'id':m.id,'speaker':m.speaker,
                                 'content':m.content if use_replies else m.memory_words} for m in reversed(items)],
             'full_history_preserved':True}

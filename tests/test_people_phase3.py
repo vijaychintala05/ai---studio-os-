@@ -52,6 +52,12 @@ def test_half_day_leave_counts_half_and_leaves_the_other_half_for_work(admin, te
         row = db.scalars(select(LeaveRequest).where(LeaveRequest.user_id == sid, LeaveRequest.half_day == 'first')).one()
         assert (row.from_date, row.leave_type) == (a.isoformat(), 'Casual')
         assert a.isoformat() not in leave_dates(db, sid)         # time can still be logged for the other half
+    reviewed = manager.get(f"/api/tickets/{r.json()['ticket_id']}").json()['items'][0]
+    assert reviewed['review_details']['user_id'] and reviewed['review_details']['half_day'] == 'first half'
+    calendar = site.get('/api/time/calendar').json()['leave']
+    assert any(item['start_date'] == a.isoformat() and item['half_day'] == 'first' for item in calendar)
+    team_leave = site.get(f"/api/people/leave?month={a:%Y-%m}").json()['leave']
+    assert any(item['from_date'] == a.isoformat() and item['half_day'] == 'first' for item in team_leave)
     casual = left(site, sid, 'Casual')
     assert (casual['taken'], casual['left']) == (0.5, 7.5)
     day = next(d for d in site.get(f'/api/people/{sid}/leave?year={Y}&month={a.isoformat()[:7]}').json()['attendance']['days']
@@ -59,6 +65,19 @@ def test_half_day_leave_counts_half_and_leaves_the_other_half_for_work(admin, te
     assert (day['status'], day['label']) == ('half_leave', 'Half-day leave: Casual, first half')
     # A full day over an approved half day is refused.
     assert 'half-day leave' in ask(site, 'Earned', a, a).json()['detail']
+    data = manager.get(f"/api/tickets/{other.json()['ticket_id']}").json()['items'][0]
+    bad = write(manager, 'patch', f"/api/tickets/items/{data['id']}", {'after': {**data['after'], 'half_day': 'morning'}})
+    assert bad.status_code == 422
+    assert 'first half' in bad.json()['detail']
+    unchanged = manager.get(f"/api/tickets/{other.json()['ticket_id']}").json()['items'][0]
+    assert unchanged['after']['half_day'] == 'second'
+    cancelled = write(site, 'post', f'/api/people/leave/{row.id}/cancel', {})
+    assert cancelled.is_success, cancelled.text
+    cancel = manager.get(f"/api/tickets/{cancelled.json()['ticket_id']}").json()['items'][0]
+    assert cancel['title'] == 'Cancel leave'
+    assert cancel['review_details']['from_date'] == a.isoformat()
+    assert cancel['review_details']['half_day'] == 'first half'
+
 
 
 def test_leave_is_pro_rated_for_someone_who_joined_during_the_year(admin):

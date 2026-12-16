@@ -123,7 +123,7 @@ function ppSection(key, d) {
     const kpis = `<div class="sense-kpi-grid section-gap">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Ordered from suppliers (POs)</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Not yet billed ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div>`;
     // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
@@ -208,7 +208,7 @@ function ppOverviewPanel(d, blocker) {
     line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
-    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) : '') +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<p class="muted">${esc(plDate(report.date))}</p><p>${esc(report.note)}</p>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site'), Boolean(moneyPanel)) : '';

@@ -37,6 +37,7 @@ def _no(what: str) -> dict:
 
 
 def _first_entity(db):
+    # Only answers "is any company set up?". Never use it to pick a company: use entity_resolution.resolve_entity.
     return db.scalars(select(AccountingEntity).order_by(AccountingEntity.id)).first()
 
 

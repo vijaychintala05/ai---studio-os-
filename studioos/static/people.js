@@ -100,7 +100,8 @@ function peJobForm(p, d, choices) {
     gkSelect('State they work in', 'work_state', states, p.work_state || '') +
     gkInput('Place of work', 'work_location', 'maxlength="120"', 'text', p.work_location) +
     gkInput('Working time a day in minutes (empty for the firm setting)', 'daily_minutes', 'inputmode="numeric" min="60" max="1440" step="1"', 'number', d.daily_minutes ?? '') +
-    gkInput('Why (optional)', 'reason', 'maxlength="300"'),
+    gkInput('Why (optional)', 'reason', 'maxlength="300"') +
+    '<p class="muted" data-pe-job-carry>A change dated before a later job change carries into it, for each field the later change left as it was.</p>',
     'Draft job change', `data-id="${Number(p.id)}"`);
 }
 
@@ -334,7 +335,8 @@ gkScreen('workcalendar', {
 const PE_STATUS = {leave: ['On leave', 'warn'], half_leave: ['Half-day leave', 'warn'], off: ['Weekly off', ''], holiday: ['Holiday', ''],
   off_worked: ['Worked on a day off', 'good'], present: ['Present', 'good'], half_day: ['Present half the day', 'warn'],
   absent: ['Absent', 'critical'], no_time: ['No time logged', 'critical'], future: ['', '']};
-const PE_HALVES = {first: 'first half', second: 'second half'};
+
+
 const peMonthNow = () => state.gk.ui.peMonth || localTodayIso().slice(0, 7);
 const peShiftMonth = (ym, by) => { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + by, 1)); return d.toISOString().slice(0, 7); };
 const peMonthBar = ym => `<p>${gkButton('month', '← Earlier', `data-month="${peShiftMonth(ym, -1)}"`)} <strong>${esc(ym)}</strong> ${gkButton('month', 'Later →', `data-month="${peShiftMonth(ym, 1)}"`)}</p>`;
@@ -402,6 +404,21 @@ function peLeavePanels(id, isOwner) {
       peMonthBar(month) + peAttendance(d.attendance) + peFixForm(d));
 }
 
+/* A leave request still waiting for a decision can be changed by the person who asked: the same fields as Ask for leave. */
+function peLeaveChangeForm(reqs, mine) {
+  const id = Number(state.gk.ui.peChangeLeave || 0);
+  const r = id && (reqs.mine || []).find(x => x.kind === 'leave' && x.status === 'waiting' && Number(x.item_id) === id);
+  if (!r) return '';
+  const types = mine && !mine.gkError ? mine.leave_types : [];
+  const list = (types.includes(r.leave_type) ? types : [r.leave_type, ...types]).map(t => [t, t]);
+  return gkPanel('Change this leave request', 'It stays waiting for a decision, with your changes.', gkForm('changeLeave',
+    gkSelect('Leave type', 'leave_type', list, r.leave_type) +
+    gkInput('First day', 'from_date', 'required', 'date', r.from_date) + gkInput('Last day', 'to_date', 'required', 'date', r.to_date) +
+    gkSelect('Half day (first and last day the same)', 'half_day', [['', 'Full days'], ['first', 'First half'], ['second', 'Second half']], r.half_day || '') +
+    gkInput('Reason (optional)', 'reason', 'maxlength="300"', 'text', r.reason || ''), 'Save the change',
+    `data-id="${id}" data-user="${Number(r.user_id)}"`) + gkButton('closeChangeLeave', 'Keep it as it was'));
+}
+
 function peLeaveView() {
   const title = 'Leave';
   const me = state.user?.id;
@@ -420,19 +437,20 @@ function peLeaveView() {
     esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     pill(r.status === 'waiting' ? 'Waiting for a decision' : r.status === 'approved' ? 'Approved' : r.status === 'cancelled' ? 'Cancelled' : r.status,
       r.status === 'approved' ? 'good' : r.status === 'waiting' ? 'warn' : ''),
-    r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}"`) : '']),
-    'You have not asked for leave yet.') : gkWait(reqs);
+    r.status === 'approved' && r.leave_id && r.to_date >= today ? gkButton('cancelLeave', 'Cancel', `data-id="${Number(r.leave_id)}" data-start="${esc(r.from_date)}" data-end="${esc(r.to_date)}" data-half="${esc(r.half_day||'')}"`)
+      : r.status === 'waiting' && r.kind === 'leave' && r.item_id ? gkButton('changeLeave', 'Change', `data-id="${Number(r.item_id)}"`) : '']),
+    'You have not asked for leave yet.') + peLeaveChangeForm(reqs, mine) : gkWait(reqs);
   const claims = reqs && !reqs.gkError ? reqs.claims || {} : {};
-  const claimRows = [...(claims.pending || []).map(c => [c, 'Waiting for approval']), ...(claims.rejected || []).map(c => [c, 'Sent back']),
+  const claimRows = [...(claims.approved || []).map(c => [c, 'Approved, awaiting payout']), ...(claims.pending || []).map(c => [c, 'Waiting for approval']), ...(claims.rejected || []).map(c => [c, 'Sent back']),
     ...(claims.paid || []).map(c => [c, 'Paid'])];
   const claimList = gkStackTable(['Date', 'Amount', 'Note', 'Status'], claimRows.map(([c, s]) => [esc(c.date), esc(gkRs(c.amount_paise)), esc(c.note), esc(s)]),
-    'No staff expense claims.') + `<p class="muted">Expense claims are made and paid in Books, under My claims.</p>`;
+    'No staff expense claims.') + `<p><button type="button" class="cx-link" data-view="myclaims">Open My claims</button></p>`;
   const toDecide = reqs && !reqs.gkError && reqs.can_decide ? gkStackTable(['Name', 'Request', 'From', 'To', 'Reason', ''], (reqs.to_decide || []).map(r => [
     peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(dayText(r.kind === 'attendance' ? r.date : r.from_date)), esc(r.kind === 'attendance' ? '' : dayText(r.to_date)),
     esc(r.reason), gkButton('review', 'Review', `data-id="${Number(r.ticket_id)}"`)]),
     'Nothing waiting for you.') : '';
   const teamList = team && !team.gkError ? gkStackTable(['Name', 'Leave', 'From', 'To', ''], (team.leave || []).map(r => [
-    peOpen(r.user_id, r.name), esc(r.leave_type), esc(dayText(r.from_date)), esc(dayText(r.to_date)), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
+    peOpen(r.user_id, r.name), esc(peRequestWhat(r)), esc(dayText(r.from_date)), esc(dayText(r.to_date)), r.state === 'waiting' ? pill('Waiting', 'warn') : '']),
     'Nobody is on leave this month.') : gkWait(team);
   return head(title, 'Ask for leave, see what you have left, and who is away.') + gkSections('peLeaveSection', [
     ['mine', 'My leave', () => (mine && !mine.gkError ? gkPanel(`My leave in ${mine.balances.year}`, '', peBalances(mine.balances)) : gkWait(mine)) +
@@ -451,8 +469,10 @@ gkScreen('leave', {
     openPerson: el => peOpenPerson(el.dataset.id),
     month: el => { state.gk.ui.peMonth = el.dataset.month; },
     review: el => senseOfferImmediateReview(Number(el.dataset.id), 'Request'),
+    changeLeave: el => { state.gk.ui.peChangeLeave = Number(el.dataset.id); },
+    closeChangeLeave: () => { state.gk.ui.peChangeLeave = 0; },
     cancelLeave: async el => {
-      if (await askConfirm('Draft cancelling this leave?', 'Draft cancel')) {
+      if (await askConfirm(leaveCancellationPrompt(el.dataset), 'Send cancellation for approval')) {
         await gkDraft(`/api/people/leave/${Number(el.dataset.id)}/cancel`, {});
         gkForget('pe:');
       }
@@ -465,6 +485,15 @@ gkScreen('leave', {
       if (v.half_day) body.half_day = v.half_day;
       await gkDraft('/api/people/leave/ask', body, 'Leave asked for');
       gkForget('pe:');
+    },
+    changeLeave: async form => {
+      const v = gkValues(form);
+      const after = {user_id: Number(form.dataset.user), leave_type: v.leave_type, from_date: v.from_date, to_date: v.to_date, reason: v.reason || ''};
+      if (v.half_day) after.half_day = v.half_day;
+      await api(`/api/tickets/items/${Number(form.dataset.id)}`, {method: 'PATCH', body: JSON.stringify({after, note: 'Changed by the person who asked'})});
+      state.gk.ui.peChangeLeave = 0;
+      gkForget('pe:');
+      notify('Leave request changed. It is still waiting for a decision.');
     },
     fix: peSendFix,
   },

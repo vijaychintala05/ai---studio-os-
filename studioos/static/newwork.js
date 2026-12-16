@@ -119,10 +119,10 @@ function nwTimeView() {
     `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
   // The calendar holds everyone's leave; this list is your own.
-  const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}</li>`).join('');
+  const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}${l.half_day&&PE_HALVES[l.half_day]?' · '+esc(PE_HALVES[l.half_day]):''}</li>`).join('');
   const hol = (cal.holidays || []).map(h => `<li>${esc(dayText(h.date))} · ${esc(h.name)}</li>`).join('');
   return head('My time', `Approved so far: ${esc(nwMins(approved))}. Limits: ${esc(nwMins(settings.time_daily_limit_minutes))} a day, ${esc(nwMins(settings.time_weekly_limit_minutes))} a week.`) +
-    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${nwTimerPanel(timer)}</section>` +
+    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${settings.can_log_time === false ? '<div class="panel-body"><p class="muted">Your role does not log time, so there is no timer here. Leave and holidays are below.</p></div>' : nwTimerPanel(timer)}</section>` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. ${state.user?.role === 'admin' ? 'You can decide on your own time.' : 'Someone else decides on your own time.'}</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + shownNote + '</section>' +

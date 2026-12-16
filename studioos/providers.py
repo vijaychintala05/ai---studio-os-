@@ -142,6 +142,12 @@ def friendly_ai_error(error) -> str:
         return f'The AI service is busy or its limit was reached ({raw}). Wait a minute and try again.'
     if code >= 500:
         return f'The AI service had a problem on its side ({raw}). Try again in a moment.'
+    if 'daily ai allowance' in low:
+        return 'Your daily AI allowance is used up. Try again tomorrow, or ask the Admin to raise it.'
+    if 'reached its ai spending limit' in low:
+        return 'This request used up its AI spending limit before it finished. Ask for one smaller thing at a time.'
+    if 'studioos_user_daily_usd_cap' in low or 'studioos_turn_usd_cap' in low or 'did not say who it is for' in low:
+        return 'The AI spending limits are not set up correctly on the server, so no AI call was made. Tell the Admin.'
     if 'pricing must be explicitly configured' in low:
         return ('The price for this AI model is not set, so StudioOS will not call it. In the server settings, STUDIOOS_RATE_MODEL must '
                 'be exactly the model name shown under Settings, AI providers, with both price lines set.')

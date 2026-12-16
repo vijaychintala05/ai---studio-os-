@@ -14,7 +14,9 @@ const twTasks = () => (state.tasks || []).filter(t => !(typeof taskIsClosed === 
 const twTaskName = id => ((state.tasks || []).find(t => t.id === Number(id)) || {}).title || `Task ${Number(id)}`;
 const twOn = e => e.task_id ? esc(twTaskName(e.task_id)) : esc(e.activity);
 const twLeaveWord = k => (Object.fromEntries(TW_LEAVE)[k] || String(k || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
-const twHours = m => String(Math.round((Number(m) || 0) / 6) / 10);   // 90 -> '1.5', for a form that asks in hours
+const twHours = m => String(Number(((Number(m) || 0) / 60).toFixed(3)));   // 90 -> '1.5', for a form that asks in hours
+
+const twSubmitting = new Set();
 
 async function twPropose(kind, data) {
   await gkDraft('/api/time/propose', {kind, data});
@@ -23,19 +25,33 @@ async function twPropose(kind, data) {
 }
 
 /* ------------------------------------------------------------ added to My time ------------------------ */
+function twTimeDraft() {
+  const draft = state.gk.ui.timeDraft;
+  return draft?.owner === state.user?.id ? draft : {};
+}
+
+document.addEventListener('input', event => {
+  const form = event.target.closest('[data-gk-submit="add"][data-time-entry]');
+  if (form) state.gk.ui.timeDraft = {owner: state.user.id, values: gkValues(form)};
+});
+
 function twMyPanels() {
   if (state.user?.role === 'viewer') return '';
   const mine = gkGet('tw:mine', async () => (await api('/api/time/entries')).filter(e => e.user_id === state.user.id));
   const cal = gkGet('tw:cal', () => api('/api/time/calendar'));
   const tasks = twTasks();
-  const add = gkForm('add', twTargetFields() + gkInput('Date', 'work_date', 'required', 'date') +
-    gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"') + gkInput('Note (optional)', 'note', 'maxlength="1000"'), 'Save time entry');
+  const draft = twTimeDraft();
+  const values = draft.values || {};
+  const error = draft.error ? `<p class="notice fail" role="alert">${esc(draft.error)}</p>` : '';
+  const add = gkForm('add', error + twTargetFields(values) + gkInput('Date', 'work_date', 'required', 'date', values.work_date) +
+    gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"', 'text', values.hours) +
+    gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', values.note), 'Save time entry', 'data-time-entry');
   let list = gkWait(mine);
   if (Array.isArray(mine)) {
     // A rejected entry is listed too: changing its time makes it a draft again, ready to submit.
     list = gkStackTable(['Date', 'On', 'Time', 'State', ''], mine.filter(e => e.status === 'draft' || e.status === 'rejected').map(e => [esc(dayText(e.work_date)),
       twOn(e), esc(twMins(e.minutes)), twStatus(e.status) + (e.decision_reason ? `<br><small class="muted">${e.status === 'rejected' ? 'Rejected' : 'Sent back'}: ${esc(e.decision_reason)}</small>` : ''),
-      `${e.status === 'draft' ? gkButton('submit', 'Submit', `data-id="${Number(e.id)}"`) + ' ' : ''}${gkButton('edit', 'Change', `data-id="${Number(e.id)}"`)}`]),
+      `${e.status === 'draft' ? gkButton('submit', 'Submit', `data-id="${Number(e.id)}"${twSubmitting.has(Number(e.id)) ? ' disabled' : ''}`) + ' ' : ''}${gkButton('edit', 'Change', `data-id="${Number(e.id)}"`)}`]),
     'Nothing is waiting to be submitted.');
     const editing = mine.find(e => e.id === Number(state.gk.ui.twEditId));
     if (editing) list = twEditForm(editing) + list;
@@ -50,14 +66,14 @@ function twMyPanels() {
     const ownLeave = cal.leave.filter(l => l.user_id === state.user.id);
     const ahead = ownLeave.filter(l => String(l.end_date) >= today).sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)));
     const past = ownLeave.filter(l => String(l.end_date) < today).sort((a, b) => String(b.start_date).localeCompare(String(a.start_date)));
-    leave = gkStackTable(['From', 'To', 'Kind', ''], [...ahead, ...past].map(l => [esc(dayText(l.start_date)), esc(dayText(l.end_date)), esc(twLeaveWord(l.kind)),
-      gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}"`)]), 'No leave recorded.');
+    leave = gkStackTable(['From', 'To', 'Kind', ''], [...ahead, ...past].map(l => [esc(dayText(l.start_date)), esc(dayText(l.end_date)), esc(twLeaveWord(l.kind)+(PE_HALVES[l.half_day]?' · '+PE_HALVES[l.half_day]:'')),
+      gkButton('cancelLeave', 'Cancel leave', `data-id="${Number(l.id)}" data-source="${esc(l.source || '')}" data-start="${esc(l.start_date)}" data-end="${esc(l.end_date)}" data-half="${esc(l.half_day||'')}"`)]), 'No leave recorded.');
   }
   const estimate = roleIn('TASK_CREATE_ROLES') && tasks.length
     ? gkPanel('Estimate a task', 'Used by the workload warning.', gkForm('estimate', gkSelect('Task', 'task_id', tasks.map(t => [t.id, t.title]), tasks[0].id) +
       gkInput('Estimate in hours', 'hours', 'required inputmode="decimal"'), 'Draft estimate')) : '';
   return gkSections('twSection', [
-    ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch.', add)],
+    state.nw?.time?.settings?.can_log_time !== false && ['add', 'Add time', () => gkPanel('Add time', 'For work the timer did not catch.', add)],
     ['submit', 'Submit', () => gkPanel('Submit your time', 'Submitted time goes to a manager.', list)],
     ['leave', 'Leave', () => gkPanel('Leave', '', leave + leaveForm)],
     estimate && ['estimate', 'Estimate a task', () => estimate],
@@ -70,7 +86,7 @@ function twTargetFields(e = {}) {
   const tasks = twTasks();
   const own = e.task_id && !tasks.some(t => t.id === Number(e.task_id)) ? [[Number(e.task_id), twTaskName(e.task_id)]] : [];
   return gkSelect('Task', 'task_id', [['', 'A general activity instead'], ...own, ...tasks.map(t => [t.id, t.title])], e.task_id ? String(e.task_id) : '') +
-    gkInput('General activity (if no task)', 'activity', 'maxlength="80"', 'text', e.task_id ? '' : (e.activity || ''));
+    gkInput('General activity (if no task)', 'activity', 'maxlength="80"', 'text', e.activity || '');
 }
 
 /* Changing an entry: every box of Add time, filled in, with the same labels and limits. Only what changed is sent. */
@@ -95,9 +111,16 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
   submit: {
     add: async form => {
       const v = gkValues(form);
-      if (!v.task_id === !v.activity) throw new Error('Choose one: a task, or a general activity.');
-      await twPropose('time_log', {...(v.task_id ? {task_id: Number(v.task_id)} : {activity: v.activity}), work_date: v.work_date,
-        minutes: twMinutes(v.hours), note: v.note || '', source: 'manual'});
+      const draft = {owner: state.user.id, values: v};
+      state.gk.ui.timeDraft = draft;
+      try {
+        if (!v.task_id === !v.activity) throw new Error('Choose one: a task, or a general activity.');
+        await twPropose('time_log', {...(v.task_id ? {task_id: Number(v.task_id)} : {activity: v.activity}), work_date: v.work_date,
+          minutes: twMinutes(v.hours), note: v.note || '', source: 'manual'});
+        if (state.gk.ui.timeDraft === draft) delete state.gk.ui.timeDraft;
+      } catch (err) {
+        draft.error = err.message;
+      }
     },
     estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours, 1666)}); },
     editTime: async form => {
@@ -123,11 +146,22 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
     },
   },
   click: {
-    submit: async el => twPropose('time_submit', {entry_id: Number(el.dataset.id)}),
+    submit: async el => {
+      const entryId = Number(el.dataset.id);
+      if (twSubmitting.has(entryId)) return;
+      twSubmitting.add(entryId);
+      el.disabled = true;
+      try {
+        await twPropose('time_submit', {entry_id: entryId});
+      } finally {
+        twSubmitting.delete(entryId);
+        el.disabled = false;
+      }
+    },
     edit: async el => { state.gk.ui.twEditId = Number(el.dataset.id); },
     cancelEdit: async () => { state.gk.ui.twEditId = null; },
     askLeave: async () => switchView('leave'),
-    cancelLeave: async el => { if (await askConfirm('Draft cancelling this leave?', 'Draft cancellation')) await twPropose('leave_cancel', {leave_id: Number(el.dataset.id), source: el.dataset.source || ''}); },
+    cancelLeave: async el => { if (await askConfirm(leaveCancellationPrompt(el.dataset), 'Send cancellation for approval')) await twPropose('leave_cancel', {leave_id: Number(el.dataset.id), source: el.dataset.source || ''}); },
   },
 };
 Object.assign(GK_SCREENS._any.click, twAny.click);

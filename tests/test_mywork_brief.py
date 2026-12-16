@@ -46,6 +46,10 @@ def test_brief_lines_differ_by_role_and_empty_day():
     )
     b_acc = core.daily_brief('Meera', [money_item], TODAY, 9, 'accounts')
     assert any('₹1,25,000' in l['text'] for l in b_acc['lines'])
+    unknown_amount = {**money_item, 'id': 'money_ticket:2', 'amount_paise': 0}
+    mixed = core.daily_brief('Meera', [money_item, unknown_amount], TODAY, 9, 'accounts')
+    assert any('₹1,25,000 with an amount shown' in line['text'] for line in mixed['lines'])
+
 
     dr_item = core.make_work_item(
         item_id='drawing:1', title='Revise drawing A-101', work_type='drawing_revision',

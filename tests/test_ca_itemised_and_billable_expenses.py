@@ -248,3 +248,27 @@ def test_v67_to_v69_upgrade_matches_fresh_schema(tmp_path):
     assert set(fresh_insp.get_table_names()) == set(upg_insp.get_table_names())
     for tbl in ('finance_expenses', 'finance_expense_lines', 'finance_expense_billings'):
         assert {c['name'] for c in fresh_insp.get_columns(tbl)} == {c['name'] for c in upg_insp.get_columns(tbl)}
+
+
+def test_correcting_only_the_note_of_a_gst_expense_keeps_its_tax(admin, gst_books):
+    """Finding 38: a note-only correction of a GST expense used to fail with 'Add the expense account line'."""
+    from tests.test_v098_universal_accounting import propose as universal_propose
+    entity, project, acc1, _acc2 = gst_books
+    base = expense_data(admin, entity, project_id=project, expense_account_id=acc1, request_key='fict-gst-correct-01')
+    payload = {**base, 'lines': [{'expense_account_id': acc1, 'description': 'Fictional Cement', 'amount_paise': 118_000, 'tax_bps': 1800}],
+               'tax_mode': 'inclusive', 'amount_paise': 118_000}
+    r = draft(admin, 'finance_expense', payload)
+    assert r.status_code == 200, r.text
+    original = save(admin, r.json())
+    corrected = save(admin, universal_propose(admin, 'finance_correct_expense', {
+        'expense_id': original['id'], 'before_amount_paise': 118_000, 'amount_paise': 118_000,
+        'note': 'Fictional cement, supplier invoice attached', 'reason': 'Note was incomplete'}))
+    with SessionLocal() as db:
+        new = db.get(FinanceExpense, corrected['id'])
+        assert (new.amount_paise, new.tax_paise, new.tax_mode, new.note) == (
+            118_000, 18_000, 'inclusive', 'Fictional cement, supplier invoice attached')
+        lines = db.scalars(select(FinanceExpenseLine).where(FinanceExpenseLine.expense_id == new.id)).all()
+        assert [(x.net_paise, x.tax_bps, x.tax_paise) for x in lines] == [(100_000, 1800, 18_000)]
+        tb = trial_balance(db, entity)
+        assert tb['total_debit_paise'] == tb['total_credit_paise']
+    assert _account_balances(entity)['Input CGST'] == 9_000

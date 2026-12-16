@@ -11,10 +11,11 @@ from sqlalchemy.orm import Session
 
 from . import time_rules_core as core
 from .access import can_access_project, can_access_task, task_visible, visible_project_ids
-from .db import Task, User
+from .db import ApprovalTicket, Task, User
 from .deps import get_db
+from .roles import TIME_LOG_ROLES
 from .security import current_user, permit
-from .time_models import CostRate, TaskEstimate, TimeEntry, TimerRun, WorkHoliday, WorkLeave
+from .time_models import CostRate, TaskEstimate, TimeEntry, TimeEntryLog, TimerRun, WorkHoliday, WorkLeave
 from .work_mgmt_models import LeaveRequest
 from .time_rules import (MANAGE_ROLES, RATE_ROLES, SETTINGS, TIME_TYPES, studio_zone, holiday_dates, leave_dates,
                          setting, studio_now, studio_today, week_off)
@@ -51,7 +52,8 @@ def entries(status: str | None = None, user_id: int | None = None, user: User = 
 
 @router.get('/settings')
 def settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return {**{k: setting(db, k) for k in SETTINGS}, 'work_week_off': sorted(week_off(db)), 'today': studio_today().isoformat()}
+    return {**{k: setting(db, k) for k in SETTINGS}, 'work_week_off': sorted(week_off(db)), 'today': studio_today().isoformat(),
+            'can_log_time': user.role in TIME_LOG_ROLES}
 
 
 @router.get('/calendar')
@@ -66,7 +68,7 @@ def calendar(user: User = Depends(current_user), db: Session = Depends(get_db)):
     leave = [{'id': l.id, 'user_id': l.user_id, 'start_date': l.start_date, 'end_date': l.end_date, 'kind': l.kind,
               'source': 'work_leave'} for l in db.scalars(q)]
     leave += [{'id': l.id, 'user_id': l.user_id, 'start_date': l.from_date, 'end_date': l.to_date, 'kind': l.kind,
-               'source': 'leave_requests'} for l in db.scalars(requests)]
+               'source': 'leave_requests', 'half_day': l.half_day} for l in db.scalars(requests)]
     return {'holidays': [{'id': h.id, 'date': h.holiday_date, 'name': h.name} for h in holidays],
             'leave': sorted(leave, key=lambda l: (l['start_date'], l['id']))}
 
@@ -120,13 +122,26 @@ def propose(v: Proposal, user: User = Depends(permit('admin', 'manager', 'archit
         raise HTTPException(400, 'Unknown kind of time change')
     from .main import _manual_draft, _maybe_direct_save
     from .tickets import TIME_DECISION_TYPES, TIME_OWN_TYPES
+    request_key = None
+    if v.kind == 'time_submit' and type(v.data.get('entry_id')) is int:
+        entry_id = v.data['entry_id']
+        revision = db.scalar(select(TimeEntryLog.id).where(
+            TimeEntryLog.entry_id == entry_id,
+            TimeEntryLog.action.in_(('edited', 'sent_back')),
+        ).order_by(TimeEntryLog.id.desc()).limit(1))
+        request_key = f'{entry_id}:{revision or 0}'
     try:
-        drafted = _manual_draft(db, user, v.kind, v.data)
+        drafted = _manual_draft(db, user, v.kind, v.data, request_key=request_key)
     except ValueError as e:
         raise HTTPException(400, str(e))
     # F15: your own time, and a manager's decision on it, save in one step; the time rules still decide who may.
     direct = v.kind in TIME_OWN_TYPES or v.kind in TIME_DECISION_TYPES
-    return _maybe_direct_save(db, user, v.kind, drafted, direct_save=direct, note='Saved in one step')
+    result = _maybe_direct_save(db, user, v.kind, drafted, direct_save=direct, note='Saved in one step')
+    if request_key and not result.get('direct_saved'):
+        ticket = db.get(ApprovalTicket, drafted['ticket_id'], populate_existing=True)
+        if ticket and ticket.status == 'committed':
+            return {**result, 'state': 'committed', 'direct_saved': True}
+    return result
 
 
 class TimerStart(BaseModel):
@@ -151,7 +166,7 @@ def timer(user: User = Depends(current_user), db: Session = Depends(get_db)):
 
 
 @router.post('/timer/start')
-def timer_start(v: TimerStart, user: User = Depends(permit('admin', 'manager', 'architect', 'site_engineer')),
+def timer_start(v: TimerStart, user: User = Depends(permit(*TIME_LOG_ROLES)),
                 db: Session = Depends(get_db)):
     if _running(db, user):
         raise HTTPException(400, 'A timer is already running; stop or discard it first')

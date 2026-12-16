@@ -22,7 +22,7 @@ Draft tools each role is offered today (admin / manager / accounts / architect /
 | Work | Log, edit, submit time; start / stop timer | Works | `time_and_status_propose` |
 | Work | Assign / remove a project member | Works | `project_members_admin` |
 | Work | Stages, dependencies, templates, budget, workflows | Works | `project_and_work_manage` |
-| Work | **Ask for leave, cancel leave, fix attendance** | **Works (new in round 1)** | `people_leave_draft`, same checks as the People screen; live-tested (see below) |
+| Work | **Ask for leave, cancel leave, fix attendance** | **Drafts through People validation** | V2 uses `request_own_leave` for own leave. `people_leave_draft` covers cancellation and attendance, and retains the legacy leave request when V2 is off. Previous live runs do not verify the reconciled commit. |
 | Work | BOQ, drawings, RFIs, milestones: create and change | **Missing** | Chat can read them and open the screen only |
 | Work | Approve or reject someone's leave | **Missing** | Chat lists what waits; deciding is on screen |
 | Money | Supplier bill, bill payment, expense, site expense, petty cash | Works | |

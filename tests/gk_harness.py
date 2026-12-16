@@ -22,7 +22,7 @@ const calls = [];
 const replies = {};
 const ctx = vm.createContext({
   assert, calls, replies, console, JSON, Promise, Number, String, Object, Array, Math, Date, Set, Map, RegExp,
-  encodeURIComponent, setTimeout,
+  encodeURIComponent, setTimeout, URLSearchParams,
   localTodayIso: () => '2026-06-15', localMonthIso: () => '2026-06', dayText: s => String(s ?? ''),
   state: {user: {id: 1, role: 'admin'}, view: '', roles: ROLE_LISTS},
   esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),

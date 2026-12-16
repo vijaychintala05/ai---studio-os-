@@ -147,9 +147,11 @@ def _kind_flags(db,kind,data,exclude_id=None):
         from .chat_forms import missing_flag
         flags.extend(missing_flag(kind, data))
     if kind in ('create_project','update_project'):
-        name=data.get('name')
+        ident = data.get('id')
+        current = db.get(Project, ident) if kind == 'update_project' and type(ident) is int else None
+        name = data.get('name', current.name if current else None)
         if not name:flags.append('missing_project_name')
-        if not data.get('location'):flags.append('missing_location')
+        if not data.get('location', current.location if current else None):flags.append('missing_location')
         for p in db.scalars(select(Project)).all():
             if p.deleted_at or (kind=='update_project' and p.id==data.get('id')):continue
             score=similarity(name,p.name)

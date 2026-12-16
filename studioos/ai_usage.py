@@ -6,10 +6,58 @@ unmetered provider-side features, misconfigured rates and upstream billing canno
 be controlled by this application. Do not call it a provider billing ceiling.
 """
 from __future__ import annotations
-import os, sqlite3, math, json, threading, time, random
+import os, sqlite3, math, json, threading, time, random, contextvars
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
+
+
+@dataclass(frozen=True)
+class BillingContext:
+    """Who a model call is for. ``user_id`` None means a system call (it counts against the studio limit only)."""
+    user_id: int | None = None
+    turn_id: str | None = None
+    purpose: str = ''
+    attempt: int = 0
+
+
+_CONTEXT: contextvars.ContextVar = contextvars.ContextVar('studioos_ai_billing', default=None)
+
+
+@contextmanager
+def use_context(ctx):
+    """Restore a stored billing context (a worker thread that picks up a stored turn does this: a context does not cross threads)."""
+    if not isinstance(ctx, BillingContext):
+        raise TypeError('A billing context is required')
+    token = _CONTEXT.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _CONTEXT.reset(token)
+
+
+@contextmanager
+def billing_context(user_id=None, turn_id=None, purpose='', attempt=0):
+    """Name the person (and turn) every model call inside the block is for, so the per-person and per-turn limits can apply.
+
+    Each model call, each lookup round and each retry is reserved on its own and carries this context. The turn id must be made
+    by the server and be unique to one turn: a turn id that repeats stays limited for good."""
+    if user_id is not None and (type(user_id) is not int or user_id <= 0):
+        raise ValueError('A billing context needs a real user id or none')
+    with use_context(BillingContext(user_id, str(turn_id)[:64] if turn_id else None, str(purpose)[:40], int(attempt))) as ctx:
+        yield ctx
+
+
+def require_context():
+    """Chat entry points call this first: a chat turn that does not say who it is for never reaches a model."""
+    if _CONTEXT.get() is None:
+        raise RuntimeError('This chat request did not say who it is for; no model call was made.')
+
+
+def current_context():
+    return _CONTEXT.get()
 
 
 def usage_path():
@@ -35,6 +83,25 @@ _SCHEMA='''CREATE TABLE IF NOT EXISTS ai_calls (
     )'''
 
 
+RAW_OUTPUT_DAYS = 30
+_LAST_PURGE = {}      # ledger path -> when its old provider output was last dropped (once a day while the server runs)
+
+
+def _raw_output_cutoff():
+    from datetime import timedelta
+    return (datetime.now(timezone.utc) - timedelta(days=RAW_OUTPUT_DAYS)).isoformat()
+
+
+def _purge_old_output_if_due(db):
+    """Drop provider output kept for the benchmark once it is older than RAW_OUTPUT_DAYS; at most once a day per ledger."""
+    key = usage_path()
+    now_ = time.monotonic()
+    if now_ - _LAST_PURGE.get(key, -1e9) < 86400:
+        return
+    _LAST_PURGE[key] = now_
+    db.execute("UPDATE ai_calls SET raw_output=NULL WHERE raw_output IS NOT NULL AND created_at<?", (_raw_output_cutoff(),))
+
+
 def _initialise(p):
     """Set up the ledger once per file, using SQLite's write lock across processes."""
     with _INIT_LOCK:
@@ -47,6 +114,14 @@ def _initialise(p):
             columns = {row[1] for row in db.execute('PRAGMA table_info(ai_calls)')}
             if 'elapsed_ms' not in columns:
                 db.execute('ALTER TABLE ai_calls ADD COLUMN elapsed_ms INTEGER')
+            for name, spec in (('user_id', 'INTEGER'), ('turn_id', 'TEXT'), ('purpose', 'TEXT'), ('attempt', 'INTEGER')):
+                if name not in columns:
+                    db.execute(f'ALTER TABLE ai_calls ADD COLUMN {name} {spec}')
+            db.execute('CREATE INDEX IF NOT EXISTS ix_ai_calls_day_user ON ai_calls(day, user_id)')
+            db.execute('CREATE INDEX IF NOT EXISTS ix_ai_calls_turn ON ai_calls(turn_id)')
+            # Provider output kept for a benchmark is not kept for long (live calls store none).
+            db.execute("UPDATE ai_calls SET raw_output=NULL WHERE raw_output IS NOT NULL AND raw_output<>'' AND created_at<?",
+                       (_raw_output_cutoff(),))
             db.commit()
         finally:
             db.close()
@@ -136,6 +211,34 @@ def daily_cap():
     return lower if lower is not None and 0 < lower < cap else cap
 
 
+def _optional_cap(env_name):
+    """A limit that is off unless the server file sets it: a positive number of US dollars, or None."""
+    raw = os.environ.get(env_name, '').strip()
+    if not raw:
+        return None
+    try:
+        value = Decimal(raw)
+        if value.is_finite() and value > 0:
+            return value
+    except InvalidOperation:
+        pass
+    raise RuntimeError(f'{env_name} must be a positive finite number of US dollars, or left empty for no limit')
+
+
+def user_daily_cap():
+    """The most one person's AI calls may reserve in a studio day (STUDIOOS_USER_DAILY_USD_CAP), or None for no per-person limit."""
+    return _optional_cap('STUDIOOS_USER_DAILY_USD_CAP')
+
+
+def turn_cap():
+    """The most one chat turn (all its lookup rounds and retries) may reserve (STUDIOOS_TURN_USD_CAP), or None."""
+    return _optional_cap('STUDIOOS_TURN_USD_CAP')
+
+
+def _context_required():
+    return os.environ.get('STUDIOOS_REQUIRE_BILLING_CONTEXT', '').strip().lower() == 'true'
+
+
 def _day():
     """The day the AI daily cap counts in: the studio's day (Studio time zone), the same day the screens show."""
     from .chart_of_accounts import local_today
@@ -171,23 +274,72 @@ def reserve(provider,model,request_text,max_output_tokens, *, cache_allowed=Fals
     high_input = max(rates['input'], rates.get('cache_read', rates['input']),
                      rates.get('cache_write', rates['input']) if cache_allowed else rates['input'])
     reserve_micro=_micro((Decimal(worst_input)*high_input+Decimal(max_output_tokens)*rates['output'])/1_000_000)
-    cap_micro=_micro(daily_cap())
-    return _with_retry(lambda:_reserve_row(provider,model,reserve_micro,cap_micro))
+    return _reserve(provider, model, reserve_micro)
 
 
-def _reserve_row(provider,model,reserve_micro,cap_micro):
-    db=_db()
+def _reserve(provider, model, reserve_micro):
+    """Check the three limits and record the reservation in one write lock: the studio's day, one person's day, one turn."""
+    ctx = current_context()
+    if ctx is None and _context_required():
+        raise RuntimeError('This AI call did not say who it is for; no model call was made.')
+    cap_micro = _micro(daily_cap())
+    user_cap = user_daily_cap() if ctx is not None and ctx.user_id is not None else None
+    per_turn = turn_cap() if ctx is not None and ctx.turn_id else None
+    limits = (cap_micro, _micro(user_cap) if user_cap is not None else None, _micro(per_turn) if per_turn is not None else None)
+    return _with_retry(lambda: _reserve_row(provider, model, reserve_micro, limits, ctx))
+
+
+_BLOCKED_MESSAGES = {
+    'studio': 'Daily AI budget exhausted; outbound model call blocked',
+    'user': 'Your daily AI allowance is used up; no model call was made. Try again tomorrow or ask the Admin.',
+    'turn': 'This request reached its AI spending limit; no further model call was made.',
+}
+
+
+def _reserve_row(provider, model, reserve_micro, limits, ctx=None):
+    cap_micro, user_cap_micro, turn_cap_micro = limits
+    ctx = ctx or BillingContext()
+    day = _day()
+    db = _db()
     try:
         db.execute('BEGIN IMMEDIATE')
-        spent=db.execute('SELECT COALESCE(SUM(reserved_micro),0) FROM ai_calls WHERE day=?',(_day(),)).fetchone()[0]
-        if spent+reserve_micro>cap_micro:
-            db.rollback();raise RuntimeError('Daily AI budget exhausted; outbound model call blocked')
-        cursor=db.execute('INSERT INTO ai_calls (day,provider,model,reserved_micro,status,created_at) VALUES (?,?,?,?,?,?)',
-              (_day(),provider,model,reserve_micro,'reserved',datetime.now(timezone.utc).isoformat()))
-        callid=cursor.lastrowid
+        blocked = None
+        spent = db.execute("SELECT COALESCE(SUM(reserved_micro),0) FROM ai_calls WHERE day=?", (day,)).fetchone()[0]
+        if spent + reserve_micro > cap_micro:
+            blocked = 'studio'
+        if blocked is None and user_cap_micro is not None:
+            mine = db.execute("SELECT COALESCE(SUM(reserved_micro),0) FROM ai_calls WHERE day=? AND user_id=?",
+                              (day, ctx.user_id)).fetchone()[0]
+            if mine + reserve_micro > user_cap_micro:
+                blocked = 'user'
+        if blocked is None and turn_cap_micro is not None:
+            this_turn = db.execute("SELECT COALESCE(SUM(reserved_micro),0) FROM ai_calls WHERE turn_id=?", (ctx.turn_id,)).fetchone()[0]
+            if this_turn + reserve_micro > turn_cap_micro:
+                blocked = 'turn'
+        created = datetime.now(timezone.utc).isoformat()
+        if blocked == 'studio':
+            db.rollback()                 # unchanged from before: a studio-wide refusal leaves no row
+            raise RuntimeError(_BLOCKED_MESSAGES['studio'])
+        if blocked is not None:
+            # A person's or a turn's limit being hit is recorded (nothing reserved) so it can be seen and audited.
+            db.execute('INSERT INTO ai_calls (day,provider,model,reserved_micro,status,error,created_at,user_id,turn_id,purpose,attempt) '
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (day, provider, model, 0, 'blocked', f'{blocked}_limit', created, ctx.user_id, ctx.turn_id, ctx.purpose, ctx.attempt))
+            db.commit()
+            raise RuntimeError(_BLOCKED_MESSAGES[blocked])
+        cursor = db.execute('INSERT INTO ai_calls (day,provider,model,reserved_micro,status,created_at,user_id,turn_id,purpose,attempt) '
+                            'VALUES (?,?,?,?,?,?,?,?,?,?)',
+                            (day, provider, model, reserve_micro, 'reserved', created, ctx.user_id, ctx.turn_id, ctx.purpose, ctx.attempt))
+        callid = cursor.lastrowid
+        _purge_old_output_if_due(db)
         db.commit()
         return callid
-    finally:db.close()
+    except BaseException:
+        if db.in_transaction:
+            db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 def _audio_cost(seconds):
@@ -197,8 +349,7 @@ def _audio_cost(seconds):
 
 
 def reserve_audio(provider, model, seconds):
-    cap = _micro(daily_cap())
-    return _with_retry(lambda: _reserve_row(provider, model, _audio_cost(seconds), cap))
+    return _reserve(provider, model, _audio_cost(seconds))
 
 
 def settle_audio(callid, seconds):
@@ -265,17 +416,20 @@ def _fail_closed(callid,error):
 def last_call():
     db=_db()
     try:
-        row=db.execute('SELECT id,provider,model,status,input_tokens,output_tokens,charged_micro,reserved_micro,raw_output,error FROM ai_calls ORDER BY id DESC LIMIT 1').fetchone()
+        row=db.execute("SELECT id,provider,model,status,input_tokens,output_tokens,charged_micro,reserved_micro,raw_output,error FROM ai_calls WHERE status<>'blocked' ORDER BY id DESC LIMIT 1").fetchone()
         if row is None:return None
         keys=('id','provider','model','status','input_tokens','output_tokens','charged_micro','reserved_micro','raw_output','error')
-        return dict(zip(keys,row))
+        call=dict(zip(keys,row))
+        if os.environ.get('STUDIOOS_LIVE_TEST_ONLY','').lower()!='true':
+            call['raw_output']=None      # provider output is only ever kept for the fictional benchmark
+        return call
     finally:db.close()
 
 
 def usage_totals():
     db=_db()
     try:
-        values=db.execute('SELECT COUNT(*),COALESCE(SUM(charged_micro),0),COALESCE(SUM(reserved_micro),0),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0) FROM ai_calls WHERE day=?',(_day(),)).fetchone()
+        values=db.execute("SELECT COUNT(*),COALESCE(SUM(charged_micro),0),COALESCE(SUM(reserved_micro),0),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0) FROM ai_calls WHERE day=? AND status<>'blocked'",(_day(),)).fetchone()
         return {'calls':values[0],'reported_cost_usd':values[1]/1e6,'reserved_usd':values[2]/1e6,'input_tokens':values[3],'output_tokens':values[4]}
     finally:db.close()
 
@@ -287,9 +441,24 @@ def usage_report(since):
         rows = db.execute('''SELECT provider,model,COUNT(*),SUM(charged_micro),SUM(reserved_micro),
                                     SUM(CASE WHEN elapsed_ms >= 5000 THEN 1 ELSE 0 END),
                                     SUM(CASE WHEN status IN ('unknown_billing','over_reservation') THEN 1 ELSE 0 END)
-                             FROM ai_calls WHERE day >= ?
+                             FROM ai_calls WHERE day >= ? AND status <> 'blocked'
                              GROUP BY provider,model ORDER BY SUM(charged_micro) DESC, provider, model''', (since,))
         keys = ('provider','model','calls','charged_micro','reserved_micro','slow','needs_review')
+        return [dict(zip(keys, row)) for row in rows]
+    finally:
+        db.close()
+
+
+def usage_by_user(day=None):
+    """Spend per person for one studio day: calls, tokens and money, plus how many calls a limit refused. No text is returned."""
+    db = _db()
+    try:
+        rows = db.execute("""SELECT user_id, SUM(CASE WHEN status<>'blocked' THEN 1 ELSE 0 END), COALESCE(SUM(charged_micro),0),
+                                    COALESCE(SUM(reserved_micro),0), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
+                                    SUM(CASE WHEN status='blocked' THEN 1 ELSE 0 END)
+                             FROM ai_calls WHERE day=? GROUP BY user_id ORDER BY SUM(reserved_micro) DESC, user_id""",
+                          (day or _day(),))
+        keys = ('user_id', 'calls', 'charged_micro', 'reserved_micro', 'input_tokens', 'output_tokens', 'blocked')
         return [dict(zip(keys, row)) for row in rows]
     finally:
         db.close()

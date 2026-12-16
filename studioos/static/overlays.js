@@ -210,7 +210,14 @@ function filterTaskRows(orig, f, me, todayIso) {
 }
 const _ovRender = render;
 render = function () {
-  const f = state.ovFilter, orig = state.tasks;
+  const focused = document.activeElement;
+  const taskFocus = state.view === 'tasks' && focused?.matches('#mainContent [data-record-type="task"][data-record-id]')
+    ? Number(focused.dataset.recordId) : null;
+  const f = state.ovFilter, full = state.tasks;
+  // The project chosen at the top narrows the Tasks list too (the banner says so), not only search and chat.
+  const scoped = state.view === 'tasks' && state.scope?.project_id && Array.isArray(full)
+    ? full.filter(t => Number(t.project_id) === Number(state.scope.project_id)) : null;
+  const orig = scoped || full;
   const active = f.status !== 'all' || f.mine || (f.due && f.due !== 'all') || f.sort !== 'due';
   if (state.view === 'tasks' && Array.isArray(orig) && active) {
     const me = new Set([state.user?.display_name, state.user?.username].filter(Boolean));
@@ -218,7 +225,7 @@ render = function () {
     state.tasks = rows;
     state.ovFilterActive = true;
     state.ovTotalTasks = orig.length;
-    try { _ovRender(); } finally { state.tasks = orig; state.ovFilterActive = false; state.ovTotalTasks = 0; }
+    try { _ovRender(); } finally { state.tasks = full; state.ovFilterActive = false; state.ovTotalTasks = 0; }
     const parts = [];
     if (f.status !== 'all') parts.push(f.status === 'open' ? 'Open only' : 'Done only');
     if (f.mine) parts.push('Only mine');
@@ -230,9 +237,15 @@ render = function () {
     if (panel && !document.getElementById('taskFilterBar')) {
       panel.insertAdjacentHTML('beforebegin', `<div class="notice" id="taskFilterBar"><span>Filters active: <strong>${esc(parts.join(' · '))}</strong> (${rows.length} of ${orig.length})</span><button type="button" class="btn btn-secondary btn-sm" data-ov="filter-reset">Clear</button></div>`);
     }
-  } else _ovRender();
+  } else {
+    state.tasks = orig;
+    try { _ovRender(); } finally { state.tasks = full; }
+  }
   ovChrome();
   const target = state.ovRecord;
+  if (!target && taskFocus && !focused.isConnected && document.activeElement === document.body) {
+    document.querySelector(`#mainContent [data-record-type="task"][data-record-id="${taskFocus}"]`)?.focus({preventScroll: true});
+  }
   if (target?.view === state.view) {
     const record = document.querySelector(`[data-record-type="${target.type}"][data-record-id="${Number(target.id)}"]`);
     if (record) {
@@ -266,7 +279,7 @@ function ovChrome() {
   }
   if (strip) {
     strip.hidden = !state.scope || state.view === 'project';          // the project page has its own strip
-    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong></span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
+    strip.innerHTML = state.scope ? `<span>Narrowed to <strong>${esc(state.scope.name)}</strong>${state.view === 'tasks' ? '' : ' <span class="muted">(this screen shows every project)</span>'}</span><button type="button" class="btn btn-secondary btn-sm" data-ov="widen">All projects</button>` : '';
   }
   const tr = document.querySelector('.top-right');
   if (tr && !document.getElementById('ovButtons')) {

@@ -86,7 +86,8 @@ async def chat_voice(request: Request, language: str = '', _user=Depends(current
     if not key:
         raise HTTPException(503, 'Server voice input is unavailable. Try browser voice input.')
     try:
-        call_id = ai_usage.reserve_audio('groq', MODEL, duration)
+        with ai_usage.billing_context(user_id=_user.id, purpose='voice'):
+            call_id = ai_usage.reserve_audio('groq', MODEL, duration)
     except RuntimeError as error:
         raise HTTPException(429, 'The StudioOS AI limit or voice price needs attention. Try browser voice input.') from error
     try:

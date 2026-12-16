@@ -314,7 +314,10 @@ class DocumentSuggestion(BaseModel):
 def document_suggest(body:DocumentSuggestion,user:User=Depends(current_user),db:Session=Depends(_db)):
     from .document_suggestions import suggest
     if user.role=='viewer':raise HTTPException(403,'Viewers cannot prepare document proposals')
-    try:return suggest(db,**body.model_dump())
+    from . import ai_usage
+    try:
+        with ai_usage.billing_context(user_id=user.id, purpose='document_suggest'):
+            return suggest(db,**body.model_dump())
     except (ValueError,RuntimeError) as ex:raise HTTPException(422,str(ex))
 
 @router.get('/documents/due')
@@ -546,7 +549,8 @@ def banks(entity_id:int,user:User=Depends(current_user),db:Session=Depends(_db))
     if user.role not in FINANCE_READ:raise HTTPException(403,'Finance access required')
     from .bank_periods import visible_bank_ids
     seen=visible_bank_ids(db,user)
-    return [{'id':b.id,'name':b.display_name,'masked_identifier':b.masked_identifier,
+    from .chart_rules import bank_mask
+    return [{'id':b.id,'name':b.display_name,'masked_identifier':bank_mask(db,b),
              'gl_account_id':b.gl_account_id,'kind':b.kind or 'bank'} for b in db.scalars(select(RegisteredBank)
                    .where(RegisteredBank.entity_id==entity_id)) if b.id in seen]
 

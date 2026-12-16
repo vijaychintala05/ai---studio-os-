@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from . import agent_blocks, data_workspace as dw
+from . import agent_blocks, chat_sources, data_workspace as dw
 
 MAX_RESULT_CHARS = 12_000
 MAX_BLOCKS = 3
@@ -71,12 +71,14 @@ def executor(ws, masker, sink=None):
             limit = min(max(int(args.get('limit') or 5), 1), 10)
             payload = dw.query(ws, f'SELECT * FROM "{table}" LIMIT {limit}')
             sink['last'] = payload
+            chat_sources.note_tool(sink, ws, name, args, payload)
         elif name == 'query':
             try:
                 payload = dw.query(ws, str(args.get('sql') or ''))
             except dw.QueryError as error:
                 return json.dumps({'error': str(error)})
             sink['last'] = payload
+            chat_sources.note_tool(sink, ws, name, args, payload)
         elif name == 'show':
             return _show(sink, args)
         else:

@@ -114,7 +114,7 @@ function cxGroupSessions(sessions, nowMs) {
 }
 // --- end pure chat ux helpers
 function plain(s) { return String(s ?? '').replace(/\*\*/g, ''); }
-function greeting() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
+function greeting() { const h = Number(new Intl.DateTimeFormat('en-GB', {timeZone: studioZone(), hour: '2-digit', hourCycle: 'h23'}).format(new Date())); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 function firstName() { return (state.user?.display_name || state.user?.username || '').split(' ')[0]; }
 function cleanStored(text) { return String(text || '').split('\nPROPOSED ACTION:')[0]; }
 function cxOpenDraft() {
@@ -189,7 +189,7 @@ function assistant() {
     <div class="cx-bar"${state.historyOpen ? ' inert' : ''}>
       <button class="cx-icon-btn" data-action="cx-menu" aria-label="Menu" title="Menu">${cxIcon('menu', 18, '☰')}</button>
       <button class="cx-icon-btn" data-action="cx-history" aria-label="Past conversations" title="Past conversations">${cxIcon('history', 16, '')}<span>Chats</span></button>
-      <div class="cx-bar-title">StudioOS${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
+      <div class="cx-bar-title" aria-label="Ask Studio" title="Ask Studio">Ask Studio${state.settings?.environment === 'test' ? ' <span class="cx-test">TEST COPY</span>' : ''}</div>
       <button class="cx-icon-btn" data-action="new-conversation" aria-label="New conversation" title="New conversation" ${state.thinking || state.voiceStatus ? 'disabled' : ''}>${cxIcon('newChat', 16, '✎')}<span>New</span></button>
     </div>
     ${scopeBar}
@@ -226,8 +226,10 @@ function cxAlerts() {
 
 function cxWelcome(hideGreeting = false) {
   const isViewer = state.user?.role === 'viewer';
-  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><div class="cx-ai-pill">StudioOS AI · ${isViewer ? 'Read-only access' : 'Drafts require approval'}</div><h2>${esc(greeting())}${firstName() ? ', ' + esc(firstName()) : ''}.</h2>`}
-    <p>${isViewer ? 'Ask about the projects and tasks you can see. Your role has read-only access.' : "Tell me what happened, ask about a project, or attach a bill or photo. I'll draft it; nothing is saved until it's approved."}</p>
+  const projectName = state.scope?.project_id ? state.scope.name : '';
+  return `<div class="cx-welcome">${hideGreeting ? '' : `<div class="cx-mark">${CX_MARK}</div><span class="cx-ai-pill">${isViewer ? 'Read-only access' : 'Drafts require approval'}</span>
+    <h2>${projectName ? esc(projectName) : 'What are we working on?'}</h2>
+    <p>${isViewer ? 'Ask about the projects and tasks you can see.' : 'Ask about your work or prepare a draft for approval.'}</p>`}
     ${cxReminders()}
     <div class="cx-chips cx-three" aria-label="Quick actions">${cxSamplesForRole().map(s => `<button type="button" class="cx-chip cx-sample-card" data-action="cx-sample" data-i="${CX_SAMPLES.indexOf(s)}"><span class="cx-chip-icon" aria-hidden="true">${cxIcon(s.icon, 20, '')}</span><span class="cx-chip-copy"><span class="cx-chip-title">${esc(s.label)}</span>${s.hint ? `<span class="cx-chip-hint">${esc(s.hint)}</span>` : ''}</span></button>`).join('')}</div></div>`;
 }
@@ -255,7 +257,11 @@ function cxMessage(m, i, lastCardIndex) {
   }
   const live = m.card && lastCardIndex[m.card.id] === i;
   const card = m.approvalReview ? cxCard(m.approvalReview.preview, [], m.approvalReview) : !m.card ? '' : live ? cxCard(m.card, m.ask) : `<div class="cx-stale">${esc(m.card.items?.[0]?.line || 'Draft')} <span class="muted">· updated below</span></div>`;
-  const asks = live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : '');
+  const companyChoices = m.balanceChoices?.length && i === state.messages.length - 1
+    ? `<div class="cx-ask-choices" aria-label="Choose company">${m.balanceChoices.map((choice, index) =>
+      `<button class="cx-choice" data-action="cx-balance-company" data-index="${index}">${esc(choice.label)}</button>`).join('')}</div>`
+    : '';
+  const asks = companyChoices || (live && m.ask?.length ? cxAsks(m.ask, m.card) : (!m.card && m.ask?.length ? cxAsks(m.ask, null) : ''));
   const hold = m.build_request ? cxBuildRequest(m.build_request)
     : m.holding_item ? `<div class="cx-note">Kept unchanged in the waiting area. <button class="cx-link" data-action="open-new-type" data-id="${Number(m.holding_item.id)}">Open</button></div>` : '';
   const copyBtn = m.reply && String(m.reply).trim() ? `<button type="button" class="cx-copy-btn" data-action="cx-copy" data-i="${i}" aria-label="Copy reply">${cxIcon('copy', 14, '')}<span>Copy</span></button>` : '';
@@ -600,7 +606,7 @@ function cxCard(card, asks, review = null) {
     if (item.status === 'rejected') {
       return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Proposed change')}</span><span class="tag critical">Rejected</span></div>${item.note ? `<p>Rejected: ${esc(item.note)}</p>` : ''}</div>`;
     }
-    const decided = item.status !== 'pending';
+    const decided = item.status !== 'pending' || (item.revision && item.revision.status !== 'open');
     // an optional detail that is still blank is not a problem: it waits in "More details (optional)" below;
     // a missing detail already shown in the missing-details form below is not repeated in the top grid
     const fields = (item.fields || []).filter(f => !((f.marker === 'missing' && f.required === false) || (f.marker === 'missing' && inMissingForm.has(item.id + ':' + f.key)))).map(f => {
@@ -612,7 +618,8 @@ function cxCard(card, asks, review = null) {
     }).join('');
     const flags = (item.flags || []).filter(fl => !/offline interpreter|requires reapproval/i.test(fl) && !cxRedundantMissing(fl, item)).map(fl => `<div class="cx-flag">${esc(humanFlag(fl))}</div>`).join('');
     const confirm = !saved && !reversed && item.status === 'pending' ? (item.needs_confirmation || []).map(c => `<label class="cx-confirm"><input type="checkbox" name="cx-confirm" value="${esc(c)}" data-ticket="${Number(card.id)}"> ${c === 'duplicate' ? "I checked this isn't already entered" : 'I checked this amount is correct'}</label>`).join('') : '';
-    const status = item.status === 'approved' && !saved ? '<span class="tag good">Approved</span>' : '';
+    const status = item.status === 'approved' && !saved ? '<span class="tag good">Approved</span>'
+      : item.revision ? `<span class="tag">v${Number(item.revision.version)} · ${esc(item.revision.status)}</span>` : '';
     if (saved || reversed) return `<div class="cx-item"><div class="cx-item-head"><span class="cx-kind">${esc(item.title || 'Draft')}</span>${status}</div><div class="cx-done-line">${esc(String(item.line || '').split(' · ').slice(1).join(' · '))}</div></div>`;
     const pendingCount = card.items.filter(x => x.status === 'pending').length;
     const notNow = !review && item.can_reject === true && item.status === 'pending' && pendingCount > 1 ? `<button class="cx-link cx-notnow" data-action="cx-reject-item" data-id="${Number(item.id)}">Reject</button>` : '';
@@ -622,6 +629,9 @@ function cxCard(card, asks, review = null) {
   if (saved) actions = `<div class="cx-actions">${isAdmin() ? `<button class="btn btn-secondary btn-sm" data-action="cx-undo" data-id="${Number(card.id)}">Undo</button>` : ''}<button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (rejected) actions = `<div class="cx-actions"><button class="btn btn-secondary btn-sm" data-action="open-ticket" data-id="${Number(card.id)}">Details</button></div>`;
   else if (reversed) actions = '';
+  else if (card.items.some(item => item.revision)) {
+    actions = `<div class="cx-actions"><button class="btn btn-primary" data-action="open-ticket" data-id="${Number(card.id)}">Open ticket for review</button></div>`;
+  }
   else if (card.can_approve === true) {
     const hasPending = card.items.some(x => x.status === 'pending');
     const taskItem = card.items.find(x => x.item_type === 'create_task' && x.status === 'pending');
@@ -677,17 +687,92 @@ function cxFieldInput(item, f, id) {
   return input;
 }
 
+async function cxReviewEdit(item, after) {
+  const revision = item.revision;
+  const url = '/api/ai/drafts/' + encodeURIComponent(revision.id);
+  const panel = cxDialog('Review changes');
+  const section = panel.querySelector('section');
+  const session = state.session;
+  const thread = state.sessionId;
+  const current = () => session === state.session && thread === state.sessionId;
+  const active = () => panel.open && current();
+  section.textContent = 'Checking draft…';
+  const refresh = async () => {
+    if (!current()) return;
+    await reloadCard();
+    if (!current()) return;
+    state.editing = null;
+    state.keepScroll = true;
+    render();
+  };
+  const errorState = error => {
+    if (!active()) return;
+    section.textContent = error.message || 'Could not confirm this version.';
+    const retry = document.createElement('button');
+    retry.className = 'btn btn-secondary';
+    retry.textContent = 'Refresh draft';
+    retry.onclick = () => refresh().catch(errorState);
+    section.append(retry);
+  };
+  try {
+    const draft = await api(url);
+    if (!active()) return;
+    if (draft.version !== revision.version || draft.ticket_item_id !== item.id || !draft.can_edit) {
+      throw new Error('This draft changed or is no longer editable.');
+    }
+    const changes = Object.fromEntries(Object.entries(after).filter(([key, value]) => item.after[key] !== value));
+    if (!Object.keys(changes).length) {
+      section.textContent = 'No changes to save.';
+      return;
+    }
+    const rows = (item.fields || []).filter(field => {
+      const [key] = field.key.split('.');
+      return Object.hasOwn(changes, key);
+    });
+    section.innerHTML = `<h3>${esc(draft.title)} · v${Number(draft.version)}</h3>
+      ${rows.map(field => {
+        const value = field.key.split('.').reduce((obj, key) => obj?.[key], after);
+        const choice = field.choices?.find(c => String(c.value) === String(value));
+        const next = choice?.label ?? friendlyValue(field.key, value, item.item_type)
+          ?? (field.key.endsWith('_paise') && Number.isInteger(value) ? inr(value / 100)
+            : typeof value === 'object' && value ? plainStructuredValue(value)
+            : reviewValue(item.item_type, field.key, value) ?? '—');
+        return `<p><strong>${esc(field.label)}</strong><br>${esc(field.display || '—')} → ${esc(String(next))}</p>`;
+      }).join('')}
+      <button class="btn btn-primary">Save revision</button>`;
+    const save = section.querySelector('button');
+    save.onclick = async () => {
+      if (!active() || save.disabled) return;
+      save.disabled = true;
+      save.textContent = 'Saving…';
+      try {
+        const result = await api(url + '/edit', {method: 'POST', body: JSON.stringify({expected_version: draft.version, changes})});
+        if (!current()) return;
+        const showChanges = panel.open;
+        await refresh();
+        if (showChanges && current()) {
+          const summary = cxDialog('Saved revision · v' + result.version).querySelector('section');
+          summary.innerHTML = result.changes.map(row => `<p><strong>${esc(row.label)}</strong><br>${esc(row.before)} → ${esc(row.after)}</p>`).join('');
+        }
+      } catch (error) { errorState(error); }
+    };
+    save.focus();
+  } catch (error) { errorState(error); }
+}
+
 function cxEditForm(item, f) {
   const id = `cxe-${Number(item.id)}-${esc(f.key)}`;
   const input = cxFieldInput(item, f, id);
-  return `<form class="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}"><label for="${id}">${esc(f.label)}</label>${input}<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">Update</button><button class="btn btn-secondary btn-sm" type="button" data-action="cx-edit-cancel">Cancel</button></div></form>`;
+  return `<form class="cx-edit" data-item="${Number(item.id)}" data-field="${esc(f.key)}"><label for="${id}">${esc(f.label)}</label>${input}<div class="cx-edit-actions"><button class="btn btn-primary btn-sm" type="submit">${item.revision ? 'Preview changes' : 'Update'}</button><button class="btn btn-secondary btn-sm" type="button" data-action="cx-edit-cancel">Cancel</button></div></form>`;
 }
 
 function cxComposer() {
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   const serverVoice = state.settings?.chat_voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder
     && window.AudioContext && window.OfflineAudioContext;
-  const placeholder = cxOpenDraft() ? "Reply to update this draft (e.g. 'paid through UPI'), or tap any field above" : 'Message StudioOS';
+  const openCard = cxOpenDraft();
+  const placeholder = openCard && !openCard.items.some(item => item.revision)
+    ? "Reply to update this draft, or tap a field above" : 'Message Ask Studio';
   const attached = state.attachments.length
     ? `<div class="cx-attached">${state.attachments.map((f, i) => {
         const preview = f.previewUrl ? `<img class="cx-att-thumb" src="${esc(f.previewUrl)}" alt="">` : `<span class="cx-att-badge">${esc((f.name.split('.').pop() || 'FILE').toUpperCase().slice(0, 4))}</span>`;
@@ -754,8 +839,243 @@ function cxUpdateJump() {
 function cxIsActive() {
   return state.view === 'assistant' || (typeof SENSE_DRAWER !== 'undefined' && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask');
 }
+// The rail and context use the same session, links and cards as the conversation.
+function cxThreadContext() {
+  const sources = new Map();
+  const labels = new Set();
+  const tickets = new Map();
+  for (const message of state.messages) {
+    if (!message.sourcesHidden) {
+      for (const label of message.sources || []) if (typeof label === 'string') labels.add(label);
+      for (const link of message.links || []) {
+        if (link.kind === 'source') sources.set(JSON.stringify([link.record_kind, link.project_id, link.id, link.revision]), link);
+      }
+    }
+    if (message.card?.id) tickets.set(message.card.id, message.card);
+  }
+  const drafts = [...tickets.values()].flatMap(card =>
+    ['committed', 'reversed', 'rejected'].includes(card.status) ? [] :
+      (card.items || []).filter(item => item.revision?.status === 'open' && item.status === 'pending')
+        .map(item => ({item, ticket: card.id})));
+  return {sources: [...sources.values()], labels: [...labels], drafts};
+}
+
+function cxDraftFieldChoices(item) {
+  return (item.fields || []).filter(field => !field.locked && field.key !== 'id');
+}
+
+function cxChooseDraft() {
+  const session = state.session;
+  const thread = state.sessionId;
+  const dialog = cxDialog('Choose a draft to edit');
+  const panel = dialog.querySelector('section');
+  const entries = cxThreadContext().drafts;
+  if (!entries.length) {
+    panel.textContent = 'There are no open drafts in this conversation.';
+    return;
+  }
+  for (const {item, ticket} of entries) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'cx-context-item';
+    const title = document.createElement('strong');
+    title.textContent = (item.title || 'Draft') + ' · v' + item.revision.version;
+    const details = document.createElement('span');
+    details.textContent = item.line || 'Ticket #' + ticket;
+    button.append(title, details);
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      const url = '/api/ai/drafts/' + encodeURIComponent(item.revision.id);
+      try {
+        const current = await api(url);
+        if (!dialog.open || session !== state.session || thread !== state.sessionId) return;
+        if (current.version !== item.revision.version || current.ticket_item_id !== item.id || !current.can_edit) {
+          throw new Error('This draft has changed. Open its ticket to review the current values.');
+        }
+        const fields = cxDraftFieldChoices(item);
+        panel.innerHTML = `<h3>${esc(current.title)} · v${Number(current.version)}</h3>
+          <form class="cx-draft-picker"><label for="cxDraftField">Field to edit</label>
+          <select class="form-input" id="cxDraftField" required>
+            <option value="">Choose a field</option>${fields.map((field, index) =>
+              `<option value="${index}">${esc(field.label)}</option>`).join('')}
+          </select><div class="cx-draft-control"></div>
+          <p class="cx-fine" role="status"></p>
+          <button type="submit" class="btn btn-primary" disabled>Preview changes</button></form>`;
+        const form = panel.querySelector('form');
+        const select = form.querySelector('select');
+        const control = form.querySelector('.cx-draft-control');
+        const submit = form.querySelector('button');
+        const field = () => select.value === '' ? null : fields[Number(select.value)];
+        select.onchange = () => {
+          const chosen = field();
+          control.innerHTML = chosen ? `<label for="cxDraftValue">${esc(chosen.label)}</label>${cxFieldInput(item, chosen, 'cxDraftValue')}` : '';
+          submit.disabled = !chosen;
+        };
+        form.onsubmit = event => {
+          event.preventDefault();
+          const chosen = field();
+          if (!chosen || session !== state.session || thread !== state.sessionId) return;
+          const value = cxCoerce(item, chosen.key, new FormData(form).get('value'));
+          if (value.error) {
+            form.querySelector('[role="status"]').textContent = value.error;
+            control.querySelector('.form-input')?.focus();
+            return;
+          }
+          dialog.close();
+          cxReviewEdit(item, cxAfterWith(item.after, chosen.key, value.value));
+        };
+        select.focus();
+      } catch (error) {
+        if (dialog.open) panel.textContent = error.message || 'Could not check the draft.';
+      } finally {
+        button.disabled = false;
+      }
+    };
+    panel.append(button);
+  }
+}
+
+function cxContextHtml() {
+  const {sources, labels, drafts} = cxThreadContext();
+  const project = state.scope?.project_id ? state.scope.name : 'All accessible projects';
+  return `<h3>Context</h3><strong>${esc(project)}</strong>
+    <h4>Sources</h4>${cxLinks(sources)}${labels.map(label => `<p>${esc(label)}</p>`).join('')}
+    ${sources.length || labels.length ? '' : '<p>No cited records yet.</p>'}
+    <h4>Drafts in this thread</h4>${drafts.map(({item, ticket}) => `
+      <button class="cx-context-item" data-action="open-ticket" data-id="${Number(ticket)}">
+        <strong>${esc(item.title || 'Draft')} · v${Number(item.revision.version)}</strong>
+        <span>${esc(item.line || '')}</span><span>Open ticket ↗</span>
+      </button>`).join('') || '<p>No open drafts on these cards.</p>'}`;
+}
+
+function cxDialog(title) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'cx-review-panel';
+  dialog.setAttribute('aria-label', title);
+  dialog.innerHTML = `<header><strong>${esc(title)}</strong><button type="button" class="cx-icon-btn" aria-label="Close" title="Close">×</button></header><section></section>`;
+  dialog.querySelector('button').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  dialog.addEventListener('click', event => {
+    if (event.target.closest('[data-view],[data-action]')) dialog.close();
+  });
+  $('cx').append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+async function cxExplore() {
+  const dialog = cxDialog('Find an action or screen');
+  const panel = dialog.querySelector('section');
+  panel.textContent = 'Loading…';
+  const session = state.session;
+  try {
+    const catalog = await api('/api/ai/config?discover=true');
+    if (!dialog.open || session !== state.session) return;
+    if (!catalog.v2) { dialog.close(); return; }
+    const rows = [...catalog.screens, ...catalog.actions, ...(catalog.legacy || [])];
+    panel.innerHTML = '<input class="form-input" type="search" aria-label="Search actions and screens" placeholder="Search actions and screens"><div class="cx-results"></div>';
+    const input = panel.querySelector('input');
+    const results = panel.querySelector('.cx-results');
+    const filter = () => {
+      const words = input.value.toLowerCase().trim().split(/\s+/);
+      results.replaceChildren();
+      for (const row of rows) {
+        const terms = [row.label, row.about, row.key?.replaceAll('_', ' ')].join(' ').toLowerCase();
+        if (!words.every(word => terms.includes(word))) continue;
+        const button = document.createElement('button');
+        button.className = 'cx-context-item';
+        button.type = 'button';
+        const name = document.createElement('strong');
+        name.textContent = row.label;
+        const hint = document.createElement('span');
+        hint.textContent = row.view ? 'Open screen ↗' : row.about || 'Add question to message';
+        button.append(name, hint);
+        if (row.view) button.dataset.view = row.view;
+        else button.onclick = () => {
+          const composer = $('chatInput');
+          if (!composer || composer.disabled || session !== state.session) return;
+          dialog.close();
+          composer.value = [composer.value, row.prompt || row.label].filter(Boolean).join('\n');
+          composer.dispatchEvent(new Event('input', {bubbles: true}));
+          composer.focus();
+        };
+        results.append(button);
+      }
+      if (!results.childElementCount) results.textContent = 'No matching actions or screens.';
+    };
+    input.oninput = filter;
+    filter();
+    input.focus();
+  } catch (error) {
+    panel.textContent = 'Could not load actions. Close and try again.';
+  }
+}
+
+let cxHistoryRequest = 0;
+async function cxMountWorkspace() {
+  const root = $('cx');
+  const session = state.session;
+  if (!root || root.closest('.sense-drawer-ask') || state.historyOpen || !await cxChatV2()) return;
+  if (!root.isConnected || session !== state.session || root.classList.contains('cx-workspace')) return;
+  root.classList.add('cx-workspace');
+  const bar = root.querySelector('.cx-bar');
+  const context = document.createElement('aside');
+  context.className = 'cx-context';
+  context.setAttribute('aria-label', 'Conversation context');
+  context.innerHTML = cxContextHtml();
+  root.append(context);
+  const contextButton = document.createElement('button');
+  contextButton.className = 'cx-icon-btn cx-context-toggle';
+  contextButton.textContent = 'Context';
+  contextButton.onclick = () => {
+    const panel = cxDialog('Conversation context').querySelector('section');
+    panel.innerHTML = cxContextHtml();
+  };
+  bar.append(contextButton);
+  const explore = document.createElement('button');
+  explore.className = 'cx-icon-btn cx-explore';
+  explore.textContent = 'Find actions';
+  explore.onclick = cxExplore;
+  const actions = document.createElement('div');
+  actions.className = 'cx-composer-actions';
+  actions.append(explore);
+  const count = cxThreadContext().drafts.length;
+  if (count) {
+    const drafts = document.createElement('button');
+    drafts.className = 'cx-icon-btn';
+    drafts.textContent = 'Review drafts (' + count + ')';
+    drafts.onclick = cxChooseDraft;
+    actions.append(drafts);
+  }
+  root.querySelector('.cx-composer').prepend(actions);
+  const template = document.createElement('template');
+  template.innerHTML = cxHistory();
+  const rail = template.content.querySelector('.cx-drawer');
+  rail.className = 'cx-rail';
+  rail.removeAttribute('role');
+  rail.removeAttribute('aria-modal');
+  rail.querySelector('.cx-drawer-head').remove();
+  const profile = document.createElement('strong');
+  profile.textContent = state.user?.display_name || state.user?.username || '';
+  rail.append(profile);
+  const list = rail.querySelector('.cx-hlist');
+  list.textContent = 'Loading conversations…';
+  root.prepend(rail);
+  const request = ++cxHistoryRequest;
+  try {
+    const rows = await api('/api/chat/sessions');
+    if (!root.isConnected || request !== cxHistoryRequest || session !== state.session) return;
+    state.sessions = rows;
+    list.innerHTML = cxHistoryListHtml();
+  } catch {
+    list.textContent = 'Could not load conversations.';
+  }
+}
+
 function afterChatRender() {
   if (!cxIsActive()) return;
+  cxMountWorkspace();
   document.querySelectorAll('[data-chat-reply]').forEach(node => {
     const message = state.messages[Number(node.dataset.chatReply)];
     if (message?.recordCards?.length) {
@@ -870,7 +1190,7 @@ function cxLooksLikeEdit(text) {
 }
 
 function pushReply(r, extra = {}) {
-  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
+  state.messages.push({role: 'assistant', id: r.message_id, reply: r.reply || '', card: r.preview || r.card || null, ask: r.ask || [], holding_item: r.holding_item, build_request: r.build_request || null, links: r.links || [], sources: r.sources || [], balanceChoices: r.balance_choices, figures: r.figures, blocks: r.blocks || [], recordCards: r.record_cards, recordSummary: r.record_summary, approvalReview: r.approval_review, suggestions: r.suggestions || [], createdAt: new Date().toISOString(), fresh: !REDUCED_MOTION, ...extra});
 }
 
 async function cxSaveFeedback(message, rating, reason) {
@@ -940,7 +1260,333 @@ async function cxStreamChat(body, controller, session) {
   throw new Error('The reply was interrupted. Try again.');
 }
 
-async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null) {
+// ---- Chat V2 (turns that survive a dropped connection). Used only when the server says v2 is on (STUDIOOS_CHAT_V2).
+// The old /api/chat/stream path above is untouched and stays the default.
+const CX_TURN_KEY = 'studioos-chat-turn';
+const CX_TURN_POLL_MS = 1500;
+const CX_TURN_SEND_TRIES = 8;
+let cxConfigPromise = null;
+
+function cxChatV2() {
+  if (!cxConfigPromise) {
+    cxConfigPromise = api('/api/ai/config').then(c => c && c.v2 === true).catch(() => { cxConfigPromise = null; return false; });
+  }
+  return cxConfigPromise;
+}
+
+function cxNewRequestId() {
+  try { if (crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+  const part = () => Math.random().toString(36).slice(2, 10);
+  return ('r' + part() + part() + Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+}
+
+function cxTurnSave(rec) {
+  // Only keep the send envelope. Replaying from the server rechecks access to the reply.
+  const {request_id, user, turn_id, session_id, body} = rec;
+  try { sessionStorage.setItem(CX_TURN_KEY, JSON.stringify({request_id, user, turn_id, session_id, body})); } catch (e) {}
+}
+function cxTurnClear() { try { sessionStorage.removeItem(CX_TURN_KEY); } catch (e) {} }
+// The stored turn belongs to the person who sent it (same idea as the kept typing): after a sign-out and another person's
+// sign-in on the same browser tab, it is dropped, never followed.
+function cxTurnLoad() {
+  try {
+    const rec = JSON.parse(sessionStorage.getItem(CX_TURN_KEY) || 'null');
+    if (!rec || typeof rec.request_id !== 'string' || !rec.body) return null;
+    if (!state.user || rec.user !== state.user.username) { cxTurnClear(); return null; }
+    const {request_id, user, turn_id, session_id, body} = rec;
+    const resume = {request_id, user, turn_id, session_id, body, last_seq: 0};
+    cxTurnSave(resume); // Remove reply data written by older clients.
+    return resume;
+  } catch (e) { return null; }
+}
+
+function cxPause(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, {once: true});
+  });
+}
+
+function cxTurnStatusText(text) {
+  state.thinkingText = text;
+  const label = document.querySelector('#cxThinkingStatus .cx-thinking-label');
+  if (label) label.textContent = text;
+  const status = $('cxThinkingStatus');
+  if (status) status.setAttribute('aria-label', text);
+}
+
+// Handle one event from the server. Returns true once the turn is over.
+function cxTurnEvent(rec, ev) {
+  if (!Number.isSafeInteger(ev.seq) || ev.seq <= rec.last_seq) return false;
+  // A withheld range is intentionally represented by one access_changed event.
+  if (ev.seq !== rec.last_seq + 1 && ev.kind !== 'access_changed') {
+    const error = new Error('Waiting for missing events.');
+    error.noStream = true;
+    throw error;
+  }
+  rec.last_seq = ev.seq;
+  const p = ev.payload || {};
+  if (ev.kind === 'status') {
+    if (rec.stopping) cxTurnStatusText('Stopping…');
+    else if (p.state === 'queued') cxTurnStatusText('Waiting…');
+    else if (p.state === 'running') cxTurnStatusText('Working…');
+  } else if (ev.kind === 'text_final') {
+    if (!rec.access) rec.reply = p.reply ?? '';
+  } else if (ev.kind === 'error') {
+    rec.error = String(p.message || 'This did not finish. Try again.');
+  } else if (ev.kind === 'access_changed') {
+    delete rec.reply;
+    rec.access = String(p.message || 'Your access changed, so part of this answer is hidden.');
+  } else if (ev.kind === 'done') {
+    rec.status = p.status || 'done';
+    rec.reply_message_id = p.reply_message_id || rec.reply_message_id || null;
+    cxTurnSave(rec);
+    return true;
+  }
+  cxTurnSave(rec);
+  return false;
+}
+
+// Read one live connection. Ends when the server closes it (it does so every ~25 seconds) or the turn is over.
+async function cxTurnReadStream(rec, signal) {
+  const response = await fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
+    credentials: 'same-origin', signal, headers: {Accept: 'text/event-stream', 'Last-Event-ID': String(rec.last_seq)},
+  });
+  if (!response.ok || !(response.headers.get('content-type') || '').includes('text/event-stream') || !response.body) {
+    const error = new Error('No live connection.');
+    error.status = response.status;
+    error.noStream = true;
+    throw error;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) return false;
+      buffer += decoder.decode(value, {stream: true}).replace(/\r\n/g, '\n');
+      let next;
+      while ((next = buffer.indexOf('\n\n')) >= 0) {
+        const lines = buffer.slice(0, next).split('\n').filter(l => l && !l.startsWith(':'));
+        buffer = buffer.slice(next + 2);
+        const id = lines.find(l => l.startsWith('id: '));
+        const kind = lines.find(l => l.startsWith('event: '));
+        const data = lines.filter(l => l.startsWith('data: ')).map(l => l.slice(6)).join('\n');
+        if (!kind || !data) continue;
+        let payload;
+        try { payload = JSON.parse(data); } catch (e) { continue; }
+        if (!id) {
+          if (kind === 'event: error' && payload?.code === 'no_access') {
+            const error = new Error('This reply is no longer available.');
+            error.status = 404;
+            throw error;
+          }
+          continue;
+        }
+        if (cxTurnEvent(rec, {seq: Number(id.slice(4)), kind: kind.slice(7).trim(), payload})) return true;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function cxTurnReadPage(rec, signal) {
+  const page = await api(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {signal});
+  for (const ev of page.events || []) if (cxTurnEvent(rec, ev)) return true;
+  return false;
+}
+
+// A completed turn can outlive its event log. Resolve the exact reply through
+// authorized history, never by taking the most recent answer or resending the request.
+async function cxRecoverTurn(rec, signal) {
+  const turn = await api('/api/ai/turns/' + encodeURIComponent(rec.turn_id), {signal});
+  if (turn.turn_id !== rec.turn_id || turn.session_id !== rec.session_id) {
+    throw Object.assign(new Error('Conversation changed.'), {status: 404});
+  }
+  if (['cancelled', 'interrupted', 'failed'].includes(turn.status)) {
+    rec.status = turn.status;
+    return true;
+  }
+  if (turn.status !== 'done') return false;
+  const history = await api('/api/chat/history/' + encodeURIComponent(turn.session_id), {signal});
+  const message = history.messages.find(m => m.id === turn.reply_message_id && m.speaker === 'assistant' && !m.superseded);
+  if (!message || message.sources_hidden || rec.access) {
+    throw Object.assign(new Error('This answer is unavailable.'), {status: 404});
+  }
+  rec.reply = {
+    message_id: message.id, session_id: turn.session_id, reply: cleanStored(message.content),
+    links: message.links || [], sources: message.sources || [], figures: message.figures,
+    record_cards: message.record_cards, record_summary: message.record_summary, blocks: message.blocks || [],
+  };
+  if (history.messages.filter(m => m.speaker === 'assistant' && !m.superseded).at(-1)?.id === message.id) {
+    rec.reply.preview = history.card;
+    rec.reply.ask = history.ask || [];
+  }
+  rec.status = 'done';
+  return true;
+}
+
+// Follow a turn until it is over. A dropped connection just means "try again from the last event number".
+async function cxFollowTurn(rec, controller, session) {
+  let live = typeof ReadableStream === 'function' && typeof TextDecoder === 'function';
+  while (!controller.signal.aborted && session === state.session) {
+    let over = false, pause = 0;
+    try {
+      const previous = rec.last_seq;
+      if (rec.stopping) over = await cxRecoverTurn(rec, controller.signal);
+      else {
+        over = live ? await cxTurnReadStream(rec, controller.signal) : await cxTurnReadPage(rec, controller.signal);
+        if (!over && previous === rec.last_seq) over = await cxRecoverTurn(rec, controller.signal);
+      }
+      if (!over) pause = live ? 300 : CX_TURN_POLL_MS;
+    } catch (err) {
+      if (controller.signal.aborted) break;
+      if ([401, 403, 404].includes(err.status)) throw new Error(err.status === 404 ? 'This reply is no longer available. Ask again.' : plainRequestError(err.status, ''));
+      if (err.noStream) live = false;          // no live connection here: check every second or so instead
+      cxTurnStatusText(rec.stopping ? 'Checking whether the reply was saved…' : 'Connection lost. Reconnecting…');
+      pause = CX_TURN_POLL_MS;
+    }
+    if (over) return;
+    await cxPause(pause, controller.signal);
+  }
+  throw new DOMException('', 'AbortError');
+}
+
+// The result in the same shape the old path gives, or an error in plain words.
+function cxTurnResult(rec) {
+  if (rec.status === 'interrupted') throw new Error('This was interrupted. Check the conversation before asking again.');
+  if (rec.status === 'cancelled') throw new DOMException('', 'AbortError');
+  if (rec.reply === undefined || rec.status === 'failed') throw new Error(rec.access || rec.error || 'This did not finish. Try again.');
+  // the worker stores the same result object the old path returns (reply, card, blocks...); a plain string is also accepted
+  const result = rec.reply && typeof rec.reply === 'object' ? {...rec.reply} : {reply: rec.reply};
+  return {...result, message_id: result.message_id || rec.reply_message_id, session_id: result.session_id || rec.session_id};
+}
+
+// True for a refusal the server meant (bad input, no access): sending the same request id again would not help.
+function cxDefinite(err) { return Number.isInteger(err?.status) && err.status >= 400 && err.status < 500 && err.status !== 408; }
+
+async function cxTurnChat(body, controller, session, requestId = '') {
+  const sid = body.session_id;
+  const rec = {request_id: requestId || cxNewRequestId(), user: state.user?.username || '', turn_id: '', last_seq: 0, session_id: sid || '', body: {...body, ...(sid ? {} : {session_id: undefined})}};
+  cxTurnSave(rec);                 // saved before sending, so a reload can pick the turn up again
+  state.chatTurn = rec;
+  try {
+    await cxTurnStart(rec, controller);
+    await cxFollowTurn(rec, controller, session);
+    const result = cxTurnResult(rec);
+    cxTurnClear();
+    return result;
+  } catch (err) {
+    cxTurnClear();
+    if (err?.name === 'AbortError') controller.abort();     // a turn cancelled elsewhere counts as stopped
+    // A send that never got an answer may be retried by hand with the SAME request id: the server then returns the same turn.
+    if (err && !rec.status && !cxDefinite(err)) { err.requestId = rec.request_id; err.requestBody = rec.body; }
+    throw err;
+  } finally {
+    state.chatTurn = null;
+  }
+}
+
+// Send the message. If the connection drops, send the very same request again: the server returns the same turn.
+async function cxTurnStart(rec, controller) {
+  cxTurnStatusText('Waiting…');
+  for (let attempt = 1; !rec.turn_id; attempt++) {
+    try {
+      const turn = await api('/api/ai/turns', {method: 'POST', signal: controller.signal, body: JSON.stringify({...rec.body, client_request_id: rec.request_id})});
+      rec.turn_id = turn.turn_id;
+      if (rec.stopping) await cxTurnCancel(rec);
+      rec.session_id = turn.session_id || rec.session_id;
+      rec.last_seq = Math.min(rec.last_seq, 0);
+      cxTurnSave(rec);
+    } catch (err) {
+      if (controller.signal.aborted) throw new DOMException('', 'AbortError');
+      // A dropped connection, a timeout (408) or a server fault (5xx): send the very same request again, a few times.
+      const again = err instanceof TypeError || err?.status === 408 || (Number.isInteger(err?.status) && err.status >= 500);
+      if (!again || attempt >= CX_TURN_SEND_TRIES) throw err;
+      await cxPause(Math.min(CX_TURN_POLL_MS * attempt, 8000), controller.signal);
+    }
+  }
+}
+
+// Keep following the same turn until the server confirms cancellation or returns a saved result.
+async function cxTurnCancel(rec) {
+  if (!rec.turn_id || rec.cancelSent) return;
+  rec.cancelSent = true;
+  try {
+    await api('/api/ai/turns/' + encodeURIComponent(rec.turn_id) + '/cancel', {method: 'POST', body: '{}'});
+  } catch (error) {
+    rec.cancelSent = false;
+    rec.stopping = false;
+    if (state.chatTurn === rec) cxTurnStatusText('Could not confirm stop. Still checking the reply…');
+  }
+}
+
+async function cxStop() {
+  const rec = state.chatTurn;
+  if (!rec) {
+    state.chatController?.abort();
+    return;
+  }
+  rec.stopping = true;
+  cxTurnStatusText('Stopping…');
+  await cxTurnCancel(rec);
+}
+
+// Page load: a turn that was still going when the page closed is followed again; a finished one shows its reply once.
+async function cxResumeTurn() {
+  const rec = cxTurnLoad();
+  if (!rec || state.thinking || !state.user) return;
+  if (state.sessionId && rec.session_id && rec.session_id !== state.sessionId) return;
+  const session = state.session;
+  const controller = new AbortController();
+  if (rec.session_id && !state.sessionId) {
+    state.sessionId = rec.session_id;
+    try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
+  }
+  const text = String(rec.body.message || '');
+  const outgoing = state.messages.filter(m => m.role === 'user').at(-1)?.reply === text ? null : {role: 'user', reply: text, createdAt: new Date().toISOString()};
+  if (outgoing) state.messages.push(outgoing);
+  state.thinking = true;
+  state.chatController = controller;
+  state.chatTurn = rec;
+  state.thinkingText = 'Working…';
+  render();
+  try {
+    if (!rec.turn_id) await cxTurnStart(rec, controller);
+    if (rec.status === undefined) await cxFollowTurn(rec, controller, session);
+    const r = cxTurnResult(rec);
+    cxTurnClear();
+    if (session !== state.session) return;
+    if (r.session_id) state.sessionId = r.session_id;
+    if (!(r.message_id && state.messages.some(m => m.id === r.message_id))) pushReply(r);
+  } catch (err) {
+    cxTurnClear();
+    if (rec.status === 'cancelled') controller.abort();
+    if (session === state.session && !controller.signal.aborted) {
+      const mark = outgoing || state.messages.filter(m => m.role === 'user').at(-1);
+      if (mark) { mark.failed = true; mark.errorText = err.message || 'Could not send'; mark.retryPayload = cxRetryPayload(text, [], rec.body, (!rec.status && !cxDefinite(err)) ? rec.request_id : ''); }
+      notify(err.message, true);
+    } else if (outgoing) outgoing.stopped = true;
+  } finally {
+    if (session === state.session) {
+      state.chatController = null; state.chatTurn = null; state.thinking = false; state.thinkingText = '';
+      render();
+    }
+  }
+}
+
+// What Retry needs. The very same request id is only reused together with the very same stored body (including the
+// revision), because the server refuses a known id that arrives with different content (409). Without the stored body
+// the retry gets a NEW request id.
+function cxRetryPayload(text, files, body, requestId) {
+  const keep = !!(requestId && body && typeof body === 'object');
+  const revision = keep && body.revision ? {mode: body.revision, replyId: body.revise_reply_id} : null;
+  return {text, files, revision, requestId: keep ? requestId : '', body: keep ? body : null};
+}
+
+async function sendChat(content, retryFiles = null, replaceIndex = -1, revision = null, requestId = '', storedBody = null) {
   const v = String(content ?? '').trim();
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
@@ -992,12 +1638,14 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       r = {...r, reply: `I've kept ${files.length === 1 ? 'that file' : 'those files'} unchanged for review. To draft an expense from a receipt photo right away, include a short note (for example, "Paid ₹1,200 to Ravi").`};
     } else {
       const activeTaskId = (typeof tpState !== 'undefined' && tpState.activeTaskId) ? tpState.activeTaskId : null;
-      r = await cxStreamChat({
+      const reuse = !!(requestId && storedBody);
+      const chatBody = reuse ? storedBody : {
         message: v, session_id: state.sessionId,
         ...(state.scope?.project_id ? {project_id: state.scope.project_id} : {}),
         ...(activeTaskId ? {active_task_id: activeTaskId} : {}),
         ...(revision ? {revision: revision.mode, revise_reply_id: revision.replyId} : {}),
-      }, controller, session);
+      };
+      r = await cxChatV2() ? await cxTurnChat(chatBody, controller, session, reuse ? requestId : '') : await cxStreamChat(chatBody, controller, session);
     }
     if (session !== state.session) return;
     state.sessionId = r.session_id; try { sessionStorage.setItem('studioos-chat-id', state.sessionId); } catch (e) {}
@@ -1013,7 +1661,8 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       } else {
         outgoing.failed = true;
         outgoing.errorText = err.message || 'Could not send';
-        outgoing.retryPayload = {text: v, files, revision};
+        outgoing.retryPayload = cxRetryPayload(v, files, err.requestBody, err.requestId || '');
+        if (!outgoing.retryPayload.requestId) outgoing.retryPayload.revision = revision;
         notify(err.message, true);
       }
     }
@@ -1031,7 +1680,10 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
 
 async function reloadCard() {
   if (!state.sessionId) return;
+  const thread = state.sessionId;
+  const session = state.session;
   const h = await api('/api/chat/history/' + encodeURIComponent(state.sessionId));
+  if (thread !== state.sessionId || session !== state.session) return;
   const idx = state.messages.map(m => !!m.card).lastIndexOf(true);
   if (h.card && idx >= 0) { state.messages[idx].card = h.card; state.messages[idx].ask = ['committed', 'reversed'].includes(h.card.status) ? [] : (h.ask || []); }
   const bidx = state.messages.map(m => !!m.build_request).lastIndexOf(true);
@@ -1060,11 +1712,16 @@ async function cxRefreshCards() {
   } catch (error) { /* the cards refresh the next time the conversation is opened */ }
 }
 
+let cxOpeningSession = 0;
 async function openSession(id) {
+  const request = ++cxOpeningSession;
+  const session = state.session;
+  const previous = state.sessionId;
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
+  if (request !== cxOpeningSession || session !== state.session || previous !== state.sessionId) return;
   state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
   state.memoryForgotten = !!h.memory_forgotten;
-  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], figures: m.figures, blocks: m.blocks || [], blocksHidden: m.blocks_unavailable === true, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
+  state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], sources: m.sources || [], sourcesHidden: !!m.sources_hidden, figures: m.figures, blocks: m.blocks || [], blocksHidden: m.blocks_unavailable === true, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
   state.feedbackFor = null;
   state.chatRevision = null;
@@ -1215,11 +1872,11 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.action;
   if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
-    if (a === 'cx-stop') { state.chatController?.abort(); return; }
+    if (a === 'cx-stop') { cxStop(); return; }
     if (a === 'cx-alerts') {
       state.alertsOpen = !state.alertsOpen;
       state.keepScroll = true;
@@ -1322,7 +1979,7 @@ document.addEventListener('click', async e => {
     }
     if (a === 'cx-retry') {
       const idx = Number(b.dataset.i), m = state.messages[idx];
-      if (m?.retryPayload) await sendChat(m.retryPayload.text, m.retryPayload.files, idx, m.retryPayload.revision);
+      if (m?.retryPayload) await sendChat(m.retryPayload.text, m.retryPayload.files, idx, m.retryPayload.revision, m.retryPayload.requestId || '', m.retryPayload.body || null);
       return;
     }
     if (a === 'cx-dismiss-failed') { state.messages.splice(Number(b.dataset.i), 1); state.keepScroll = true; render(); return; }
@@ -1347,11 +2004,27 @@ document.addEventListener('click', async e => {
       } catch (err) { b.disabled = false; notify(err.message, true); }
       return;
     }
+    if (a === 'cx-balance-company') {
+      const last = state.messages.at(-1);
+      const index = Number(b.closest('.cx-after')?.dataset.i);
+      if (index !== state.messages.length - 1 || state.thinking) return;
+      const choice = last?.balanceChoices?.[Number(b.dataset.index)];
+      if (choice && !state.draftText && !state.attachments.length) await sendChat(choice.request);
+      else if (choice) notify('Finish your current message before choosing a company.');
+      return;
+    }
     if (a === 'cx-answer') {
       const msg = [...state.messages].reverse().find(m => m.ask?.some(x => x.id === b.dataset.ask));
       const ask = msg?.ask.find(x => x.id === b.dataset.ask); const choice = ask?.choices[Number(b.dataset.j)];
       if (!choice) return;
       if (!ask.field || !ask.item_id) { sendChat(String(choice.value)); return; }
+      const target = msg.card?.items.find(item => item.id === ask.item_id);
+      if (target?.revision) {
+        const got = cxCoerce(target, ask.field, choice.value);
+        if (got.error) { notify(got.error, true); return; }
+        await cxReviewEdit(target, cxAfterWith(target.after, ask.field, got.value));
+        return;
+      }
       state.messages.push({role: 'user', reply: choice.label, createdAt: new Date().toISOString()}); state.thinking = true; state.thinkingText = 'Updating draft…'; render();
       try {
         const r = await api('/api/chat/answer', {method: 'POST', body: JSON.stringify({session_id: state.sessionId, item_id: ask.item_id, field: ask.field, value: choice.value, label: choice.label})});
@@ -1466,6 +2139,12 @@ document.addEventListener('submit', async e => {
       changes.set(item.id, entry);
     }
     if (!changes.size) { notify('Fill in at least one detail, or leave them for later.', true); return; }
+    if ([...changes.values()].some(entry => entry.item.revision)) {
+      if (changes.size !== 1) { notify('Review one draft at a time using its fields.', true); return; }
+      const {item, after} = changes.values().next().value;
+      await cxReviewEdit(item, after);
+      return;
+    }
     const sc = $('chatMessages')?.scrollTop;
     try {
       for (const {item, after} of changes.values()) await api('/api/tickets/items/' + item.id, {method: 'PATCH', body: JSON.stringify({after, note: ''})});
@@ -1484,6 +2163,7 @@ document.addEventListener('submit', async e => {
     const got = cxCoerce(item, field, raw);
     if (got.error) { notify(got.error, true); return; }
     const after = cxAfterWith(item.after, field, got.value);
+    if (item.revision) { await cxReviewEdit(item, after); return; }
     try {
       await api('/api/tickets/items/' + itemId, {method: 'PATCH', body: JSON.stringify({after, note: ''})});
       state.editing = null; await reloadCard(); const sc = $('chatMessages')?.scrollTop; render(); if (sc != null && $('chatMessages')) $('chatMessages').scrollTop = sc;
@@ -1573,6 +2253,7 @@ refresh = async function () {
     if (state.view !== 'assistant' || !state.messages.length) render();
   }
   await restoreConversation();
+  cxResumeTurn();
 };
 
 document.addEventListener('click', e => {

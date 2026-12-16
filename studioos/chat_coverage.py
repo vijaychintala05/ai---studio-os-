@@ -75,7 +75,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^\w+ /api/users.*$', LINK, 'team'),
     (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
-    (r'^POST /api/people/(leave/ask|attendance/fix|leave/\{leave_id\}/cancel)$', READY, 'people_leave_draft'),
+    (r'^POST /api/people/leave/ask$', READY, 'request_own_leave'),
+    (r'^POST /api/people/(attendance/fix|leave/\{leave_id\}/cancel)$', READY, 'people_leave_draft'),
     (r'^\w+ /api/people(/.*)?$', LINK, 'people'),
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
@@ -89,6 +90,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- never: not for chat ---------------------------------------------------------------------------------------
     (r'^GET /$', NEVER, 'The app page itself.'),
     (r'^GET /(health|sw\.js|manifest\.webmanifest)$', NEVER, 'Health check, offline helper and install details for the browser.'),
+    (r'^\w+ /api/ai/(turns|drafts|config)', NEVER, 'The chat\'s own delivery routes (AI Chat V2): they carry the conversation itself, so they are not something to ask the chat to do.'),
     (r'^\w+ /mcp$', NEVER, 'The external AI connector has its own sign-in (a later decision in the plan).'),
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
@@ -214,6 +216,7 @@ _NARROW_ACTION_ROUTES = {
     'viewspecs_and_dashboards': frozenset(),
     'time_and_status_propose': frozenset(),
     'people_leave_draft': frozenset(),
+    'request_own_leave': frozenset(),
     'timer_and_work_propose': frozenset(),
     'books_bills_due': frozenset({'GET /api/books/bills-due'}),
     'sales_summary': frozenset({'GET /api/sales/summary'}),
