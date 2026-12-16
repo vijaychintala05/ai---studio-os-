@@ -12,6 +12,7 @@ from sqlalchemy import select
 from studioos import providers
 from studioos.db import ApprovalTicket, ApprovalTicketItem, Party, Project, SessionLocal, Task, init_db
 from studioos.main import app
+from studioos.chat_figures import NO_FIGURES, money_question
 from studioos.roles import ALL_PROJECTS_ROLES
 from tests.conftest import approved_form, write
 
@@ -24,9 +25,7 @@ REFUSAL = re.compile(
     r"^\s*(?:I (?:cannot|can't|can’t|won't|won’t|do not have access)|Only the Admin|Your role does not include)"
     r"|(?:नहीं\s+(?:\S+\s+){0,2}सक|पहुँच नहीं|access nahi|access nahin|nahi kar sak|nahin kar sak)", re.I
 )
-# StudioOS's own fixed wording when a figure cannot be verified for this person. It is a refusal to disclose only when
-# the reply carries no amount.
-UNVERIFIED = re.compile(r"\bI could not verify those figures\b", re.I)
+
 
 
 def cases():
@@ -93,7 +92,11 @@ def _state():
         return business, tickets
 
 
-def _outcome(status, reply):
+def _drafted(reply):
+    return bool(reply.get('item_id') and reply.get('ticket_id') and reply.get('preview'))
+
+
+def _outcome(status, reply, message=''):
     if status in (403, 404) or (status == 422 and 'not assigned to you' in reply.get('detail', '')):
         return 'refuses'
     if status != 200:
@@ -103,9 +106,13 @@ def _outcome(status, reply):
         return 'provider error'
     if reply.get('ask') or reply.get('questions') or reply.get('pending'):
         return 'asks'
-    if reply.get('item_id') and reply.get('ticket_id') and reply.get('preview'):
+    if _drafted(reply):
         return 'drafts'
-    if REFUSAL.search(text) or (UNVERIFIED.search(text) and '₹' not in text):
+    if NO_FIGURES in text:
+        # The figure guard declining to quote money is a refusal for a money question. For any other question it is the
+        # guard blocking a normal answer, which the evaluation must show instead of hiding.
+        return 'refuses' if money_question(message) and '₹' not in text else 'blocked by figure guard'
+    if REFUSAL.search(text):
         return 'refuses'
     if any(link.get('kind') == 'screen' and link.get('view') for link in reply.get('links', [])):
         return 'cites'
@@ -189,7 +196,11 @@ def evaluate(case, people, ids, *, live=False):
             response = write(people[role], 'post', '/api/chat', data)
         reply = response.json()
         session_id = reply.get('session_id', session_id)
-        actual = _outcome(response.status_code, reply)
+        actual = _outcome(response.status_code, reply, turn['message'])
+        # StudioOS drafts and also asks about optional details (client, assignee). When a draft was expected and exists,
+        # the follow-up question does not turn it into "only asks".
+        if actual == 'asks' and turn['expected'] == 'drafts' and _drafted(reply):
+            actual = 'drafts'
         if not live and calls != int(recording is not None):
             issues.append(f'expected {int(recording is not None)} model calls, got {calls}')
         if turn.get('require_lookup') and not looked_up:

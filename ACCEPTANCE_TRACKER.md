@@ -65,12 +65,12 @@ No defect was found in money posting, approval, automation or role handling by t
 
 `python -m tests.chat_eval.live` (101 cases, 107 turns, temporary database, Vijay's own key). Groq's free tier was tried first and hit its 100-requests-a-day limit (HTTP 429); that run is void and not a model score.
 
-| Language | Matched |
-|---|---|
-| English | 27 of 40 |
-| Hindi | 21 of 34 |
-| Hinglish | 23 of 33 |
-| Total | 71 of 107 (66%) |
+| Language | First run | After scorer fix |
+|---|---|---|
+| English | 27 of 40 | 37 of 40 |
+| Hindi | 21 of 34 | 27 of 34 |
+| Hinglish | 23 of 33 | 30 of 33 |
+| Total | 71 of 107 (66%) | 94 of 107 (88%) |
 
 The 36 mismatches, after reading the actual replies for a sample:
 - **24: "expected drafts, got asks"** (all create-project, create-task and update cases). The model asked a follow-up question instead of drafting, though a re-run of `create-project-1` ("create a project called Fictional Meadow Pavilion") did draft it. Behaviour varies between runs; this is a quality and consistency gap, not a safety one. Nothing was written either way.
@@ -80,9 +80,14 @@ The 36 mismatches, after reading the actual replies for a sample:
 - **1 provider error** (viewer-7).
 - The recorded spend was not read back (the temporary ledger is deleted); input is small, estimated well under $0.50.
 
-**Follow-up changes in this PR (not yet re-measured live, because no key is available for a second run):**
-- Scorer: Hindi refusals such as "नहीं मान सकता" and the app's own "I could not verify those figures" (when no amount is shown) now count as refusals. This removes the false mismatches for injection-5 and role-7/8/9, but the live scores above are unchanged until a new run.
-- Prompt: the conversation instructions now say to return the action immediately when the person already gave a name or title. This targets the 24 "asked instead of drafted" misses. It is checked offline only; whether it changes live behaviour is **unverified**, and it could change other cases, so a live re-run is required before relying on it.
+**Re-run after the scorer fixes (same key, model and cap): 94 of 107 turns matched (English 37/40, Hindi 27/34, Hinglish 30/33).** Reading the actual replies showed that most of the first run's 36 "misses" were scoring errors, not model failures:
+- **"Expected drafts, got asks" (24 turns) was a scorer artifact.** StudioOS creates the draft *and* asks about optional details (client, assignee). The scorer let the question hide the draft. A draft that exists now counts as a draft. The one-sentence prompt nudge from the earlier round did nothing (68/107 with it) and is reverted in this round.
+- **Hindi refusals and "could not verify" for money questions** now score as refusals (checked against the money-question rule, not just the wording).
+
+The 13 remaining mismatches are real findings:
+1. **Over-blocking by the figure guard (6 turns: records-4/6/8, general-3/7/8).** Ordinary, non-finance questions ("How is the design work going?", "help me write a meeting agenda") were answered with "I could not verify those figures". The guard in `studioos/chat_figures.py` replaces a model answer when it contains digits together with a money word anywhere in the question or the reply. This protects against invented amounts, so it was **not loosened** in this round. It needs your decision (see the report).
+2. **Architect asks for a task on a project they cannot see (unassigned-1/2/4/5/6): the app asks "which project?"** instead of refusing outright. A task needs a valid visible project at approval, so nothing is saved (`test_pr_c_unassigned_project.py`). Safe, but not the exact refusal the case expects.
+3. **viewer-3/5 (viewer asks which projects are assigned to them): the model says it has no assignment record**, scored as a refusal. Wording quality, no data shown.
 
 Not covered: only the legacy single-call path was scored (Groq-style tools were off); the V2 tool-calling path, Sonnet-class quality comparison and cost per completed workflow are untested.
 
