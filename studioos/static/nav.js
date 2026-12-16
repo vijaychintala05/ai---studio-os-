@@ -441,7 +441,8 @@ document.addEventListener('click', e => {
   const targetView = row.dataset.goView;
   const targetTab = row.dataset.goTab;
   e.stopPropagation();
-  if (typeof ovClose === 'function') ovClose();
+  // switchView replaces the overlay history entry; do not queue a competing Back.
+  if (typeof ovClose === 'function') ovClose(Boolean(targetView));
   if (targetTab) state.ntTab = targetTab;
   if (targetView) switchView(targetView);
 });
