@@ -168,49 +168,57 @@ def test_owner_brief_is_gated_current_at_read_and_prepared_once(admin, monkeypat
         assert kwargs['allow_ai'] is False
         return {'text': output['text']}
     monkeypatch.setattr(mywork_routes, 'build_brief_for_user', safe_brief)
-    reviewer = add_user(admin, 'fictional.brief.reviewer', 'admin')
+    owner_id = admin.get('/api/auth/me').json()['user']['id']
+    viewer_id = add_user(admin, 'fictional.brief.viewer', 'viewer')
     retry_url = '/api/rhythm/run/' + chat_briefing.JOB
     alerts_url = '/api/chat/alerts'
     key = 'scheduled_owner_brief'
+
     def configure(name, value):
         result = write(admin, 'put', '/api/settings/all/' + name, {'value': value})
         assert result.status_code == 200, result.text
+
     def alerts(client):
         return {card['key']: card for card in client.get(alerts_url).json()['alerts']}
 
-    configure('chat_brief_owner_id', reviewer)
+    configure('chat_brief_owner_id', owner_id)
     configure('chat_brief_hour', 9)
-    with client_for('fictional.brief.reviewer') as client:
-        configure('chat_brief_paused', False)
-        assert write(client, 'post', retry_url).json()['outcome'] == 'paused'
-        assert key not in alerts(client)
-        monkeypatch.setenv('STUDIOOS_CHAT_SCHEDULED_BRIEF', 'true')
-        with SessionLocal() as db:
-            assert not chat_briefing.schedule_due(db, time.replace(hour=8))
-            assert chat_briefing.schedule_due(db, time)
-        assert client.get(URL).json()['briefing']['can_retry']
-        assert write(admin, 'post', retry_url).json()['outcome'] == 'reviewer_unavailable'
-        assert write(client, 'post', retry_url).json()['outcome'] == 'ok'
-        assert write(client, 'post', retry_url).json()['outcome'] == 'already_prepared'
-        with SessionLocal() as db:
-            assert not chat_briefing.schedule_due(db, time)
-            rows = db.scalars(select(SummaryDelivery).where(SummaryDelivery.summary_key == chat_briefing.DELIVERY_KEY)).all()
-            assert len(rows) == 1 and rows[0].channels == {'in_app': 'kept'}
-            assert 'Fictional first brief' not in rows[0].text
-            assert len(db.scalars(select(JobRun).where(JobRun.job == chat_briefing.JOB)).all()) == 1
-        assert alerts(client)[key]['text'] == output['text']
-        assert key not in alerts(admin)
-        assert not any(item['summary'] == chat_briefing.DELIVERY_KEY
-                       for item in client.get('/api/improve/summaries/mine').json()['summaries'])
-        output['text'] = 'Fictional revised brief'
-        assert alerts(client)[key]['text'] == output['text']
-        assert client.get(URL).json()['briefing']['runs'] == [{'on': today.isoformat(), 'outcome': 'ok'}]
-        configure('chat_brief_paused', True)
-        assert key not in alerts(client)
-        configure('chat_brief_paused', False)
-        monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
-        assert key not in alerts(client)
-        assert write(client, 'post', retry_url).json()['outcome'] == 'paused'
+    configure('chat_brief_paused', False)
+    assert write(admin, 'post', retry_url).json()['outcome'] == 'paused'
+    assert key not in alerts(admin)
+
+    monkeypatch.setenv('STUDIOOS_CHAT_SCHEDULED_BRIEF', 'true')
+    configure('chat_brief_owner_id', viewer_id)
+    assert write(admin, 'post', retry_url).json()['outcome'] == 'reviewer_unavailable'
+    configure('chat_brief_owner_id', owner_id)
+    with SessionLocal() as db:
+        assert not chat_briefing.schedule_due(db, time.replace(hour=8))
+        assert chat_briefing.schedule_due(db, time)
+    assert admin.get(URL).json()['briefing']['can_retry']
+    assert write(admin, 'post', retry_url).json()['outcome'] == 'ok'
+    assert write(admin, 'post', retry_url).json()['outcome'] == 'already_prepared'
+    with SessionLocal() as db:
+        assert not chat_briefing.schedule_due(db, time)
+        rows = db.scalars(select(SummaryDelivery).where(SummaryDelivery.summary_key == chat_briefing.DELIVERY_KEY)).all()
+        assert len(rows) == 1 and rows[0].channels == {'in_app': 'kept'}
+        assert 'Fictional first brief' not in rows[0].text
+        assert len(db.scalars(select(JobRun).where(JobRun.job == chat_briefing.JOB)).all()) == 1
+    assert alerts(admin)[key]['text'] == output['text']
+    with client_for('fictional.brief.viewer') as viewer:
+        assert write(viewer, 'post', retry_url).status_code == 403
+        assert key not in alerts(viewer)
+    assert not any(item['summary'] == chat_briefing.DELIVERY_KEY
+                   for item in admin.get('/api/improve/summaries/mine').json()['summaries'])
+    output['text'] = 'Fictional revised brief'
+    assert alerts(admin)[key]['text'] == output['text']
+    assert admin.get(URL).json()['briefing']['runs'] == [{'on': today.isoformat(), 'outcome': 'ok'}]
+    configure('chat_brief_paused', True)
+    assert key not in alerts(admin)
+    configure('chat_brief_paused', False)
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'false')
+    assert key not in alerts(admin)
+    assert write(admin, 'post', retry_url).json()['outcome'] == 'paused'
+
 
 
 def test_revoked_reviewer_cannot_retry_or_open_prepared_brief(admin, monkeypatch):
@@ -221,7 +229,7 @@ def test_revoked_reviewer_cannot_retry_or_open_prepared_brief(admin, monkeypatch
     monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
     monkeypatch.setenv('STUDIOOS_CHAT_SCHEDULED_BRIEF', 'true')
     today = date(2027, 1, 14)
-    owner_id = add_user(admin, 'fictional.former.brief.reviewer', 'admin')
+    owner_id = admin.get('/api/auth/me').json()['user']['id']
     for key, value in (('chat_brief_owner_id', owner_id), ('chat_brief_paused', False)):
         response = write(admin, 'put', '/api/settings/all/' + key, {'value': value})
         assert response.status_code == 200, response.text

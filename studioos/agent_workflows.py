@@ -207,7 +207,6 @@ PERFORMANCE_TOOL = {
 
 def performance(db, user, args, sink, message):
     from calendar import monthrange
-    from datetime import date
     from fastapi import HTTPException
     from . import books_routes, entity_resolution as er
     from .access import can_access_project
@@ -215,17 +214,15 @@ def performance(db, user, args, sink, message):
     from .db import Project
     from .money_format import inr
     from .roles import BOOKS_ROLES
+    from .validators import day_or_none
 
     if user is None or user.role not in BOOKS_ROLES:
         return {'error': 'Your role does not include this Books report.'}
     report, month = args.get('report'), args.get('month')
     if report not in ('budget_variance', 'project_profitability'):
         return {'error': 'Choose budget variance or project profitability.'}
-    try:
-        start = date.fromisoformat(str(month) + '-01')
-        if start.isoformat()[:7] != month:
-            raise ValueError
-    except ValueError:
+    start = day_or_none(f'{month}-01')
+    if start is None or start.isoformat()[:7] != month:
         return ask(sink, 'Which month should I use? Enter YYYY-MM.')
     pid = args.get('project_id')
     if report == 'budget_variance' and pid is not None:

@@ -1009,6 +1009,11 @@ def test_books_performance_uses_normal_rows_and_rejects_stale_company(admin, boo
     assert calls == [(books['design'], '2026-11')]
     assert output['blocks'][0]['rows'] == [['Fictional sample cost', inr(100001), inr(120003), inr(-20002), 'Over budget']]
     assert ('finance', books['design'], PERFORMANCE) in _sources(output['session_id'])
+    for month in ('2026-13', '2026-1', ' 2026-11'):
+        replies.extend([_call(PERFORMANCE, {**args, 'month': month}), _text('Please choose a month.')])
+        invalid = _ask(admin, f'Show budget variance for {company} in {month}.')
+        assert 'Which month should I use? Enter YYYY-MM.' in invalid['questions']
+        assert not invalid.get('blocks') and len(calls) == 1
     replies.extend([_call(PERFORMANCE, args), _text('Which company should I use?')])
     missing = _ask(admin, 'Show November 2026 budget variance.', output['session_id'])
     assert missing['questions'] and not missing.get('blocks') and len(calls) == 1
