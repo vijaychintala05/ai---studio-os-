@@ -15,10 +15,26 @@ from fastapi.testclient import TestClient
 from studioos.db import Base,engine,init_db
 from studioos.main import app
 
-@pytest.fixture
-def client():
+def _rebuild_database():
+    """The original reset: drop every table and run the whole migration chain."""
     Base.metadata.drop_all(engine)
     init_db()
+
+
+# STUDIOOS_TEST_FAST_RESET=1 keeps a snapshot of the freshly built database and puts it back
+# before each test instead of rebuilding (about 1 second a test saved). Off by default; see
+# tests/db_reset.py. Either way a test starts from the same fresh, migrated, seeded database.
+from tests.db_reset import DatabaseResetter
+_resetter = DatabaseResetter(engine, _rebuild_database)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    _resetter.close()
+
+
+@pytest.fixture
+def client():
+    _resetter.reset()
     with TestClient(app) as c:
         yield c
 
