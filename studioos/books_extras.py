@@ -111,10 +111,11 @@ def client_refunded(db: Session, source_kind: str, source_id: int) -> int:
         SalesClientRefund.journal_id.is_not(None), unreversed(SalesClientRefund.journal_id))) or 0)
 
 
-def supplier_refunded(db: Session, source_kind: str, source_id: int) -> int:
+def supplier_refunded(db: Session, source_kind: str, source_id: int, *, as_of: str | None = None) -> int:
     return int(db.scalar(select(func.coalesce(func.sum(FinanceSupplierRefund.amount_paise), 0)).where(
         FinanceSupplierRefund.source_kind == source_kind, FinanceSupplierRefund.source_id == source_id,
-        FinanceSupplierRefund.journal_id.is_not(None), unreversed(FinanceSupplierRefund.journal_id))) or 0)
+        FinanceSupplierRefund.journal_id.is_not(None), unreversed(FinanceSupplierRefund.journal_id),
+        *([FinanceSupplierRefund.refund_date <= as_of] if as_of else []))) or 0)
 
 
 def live_write_off():

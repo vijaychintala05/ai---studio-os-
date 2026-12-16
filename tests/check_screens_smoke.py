@@ -1714,3 +1714,46 @@ def test_mobile_time_error_leaves_correction_reachable(admin, browser):
         form.get_by_role('button', name='Save time entry').click()
         expect(page.get_by_text('Fictional measure', exact=True)).to_be_visible()
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_apply_supplier_credit_from_bill_payment_then_pay_remaining(admin, browser, width):
+    from .test_books_balance_consistency import BILL_PAYABLE, _vendor_credit
+    from .test_integrity_direct_bills import _bill
+    from .test_v098_universal_accounting import save
+    from .test_zoho_bookkeeping import _acc_by_code, _setup_with_chart
+
+    entity, project, vendor = _setup_with_chart(admin)
+    cement, ap = _acc_by_code(entity, 'CEMENT'), _acc_by_code(entity, '2100')
+    bill = _bill(admin, entity, vendor, project, cement)
+    save(admin, _vendor_credit(admin, entity, vendor, project, ap, cement, 'DN-PAY-SMOKE', 500_000).json())
+
+    with browser.new_context(viewport={'width': width, 'height': 850}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        page.evaluate('(id) => openParty(id)', vendor)
+        expect(page.get_by_text('Available supplier credit:', exact=False)).to_contain_text('₹5,000')
+        expect(page.get_by_text('DN-PAY-SMOKE', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Pay open bills').click()
+        page.get_by_role('button', name='Apply credit to', exact=False).click()
+        form = page.locator('#bkApplySourceForm')
+        expect(form.get_by_label('Credit note').locator('option:checked')).to_contain_text('DN-PAY-SMOKE')
+        form.get_by_label('Credit to apply').fill('999999')
+        expect(form.get_by_role('button', name='Send credit for approval')).to_be_disabled()
+        form.get_by_label('Credit to apply').fill('2000')
+        expect(form.locator('[data-bk-credit-preview]')).to_contain_text('21,400 left on the bill')
+        expect(form.locator('[data-bk-credit-preview]')).to_contain_text('3,000 credit left')
+
+        with page.expect_response(lambda response: response.url.endswith('/api/books/bills/allocate')) as drafted:
+            form.get_by_role('button', name='Send credit for approval').click()
+        assert drafted.value.ok, drafted.value.text()
+        ticket = drafted.value.json()['ticket_id']
+        assert admin.get(f'/api/books/parties/{vendor}').json()['owed_paise'] == BILL_PAYABLE
+        save(admin, {'ticket_id': ticket})
+        page.reload()
+        screen.open_view('books')
+        page.get_by_role('button', name='Bills due & Pay', exact=True).click()
+        remaining = page.locator(f'input[name="due_amt_direct_bill_{bill}"]')
+        expect(remaining).to_have_value('21400.00')
+        expect(page.get_by_text('₹3,000 supplier credit available', exact=True)).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
