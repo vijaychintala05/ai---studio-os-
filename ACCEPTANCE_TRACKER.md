@@ -79,3 +79,12 @@ Screenshots (Chromium emulation, not a physical phone) are in the project folder
 ## Recommendation
 
 **NO-GO for enabling Ask Studio V2 or proactive automation for everyone yet.** Money safety, approval gating and automation gates held under every probe run here, and the interface has no overflow defect. But the parity comparison for every write workflow, physical-device checks, live-model validation and several recovery drills are not demonstrated. A limited owner-only pilot with the gates still behind flags is reasonable after CI is green and checklist items 1 and 2 are done.
+
+## PR C follow-up · release gate evidence (pending execution)
+
+Baseline: d8606b6f20be59e5c03075ad603f01bede536f7e. Do not count test collection or syntax checks as passing acceptance.
+
+- tests/test_pr_c_parity_more.py: compare posted supplier bills and taxable sales invoices from screen routes vs scripted chat, including paise, line items and ledger entries. Require no posting before approval and one posting after repeated approval.
+- tests/check_agent_chat_metering_mobile.py: emulate a lost acknowledgement after server admission at 360 and 390 px. Require one request identity on retry, one draft, zero expenses and no page overflow.
+- tests/test_pr_c_restart.py: two Python processes share a temporary fictional SQLite marker store. Exercise same-window replay, manual retry, disabling and restoring V2. This isolates automation persistence; it does not prove whole-server restart or active chat rollback.
+- Still required: physical phone, second-person review and isolated rollback drill with an active turn. Live-model evaluation needs separate authorization. No production activation.

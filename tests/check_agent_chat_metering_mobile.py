@@ -103,3 +103,53 @@ def test_ask_studio_workspace(admin, browser, monkeypatch, width):
         page.keyboard.press('Escape')
         expect(composer).to_have_value('Fictional project' + ('\n' if width <= 700 else ''))
         assert not screen.errors, screen.errors
+
+
+# Include recovery in the browser suite that CI actually collects.
+from tests.test_agent_work_notes import drafts, model  # noqa: E402,F401
+from tests.test_chat_v2_pilot_flows import one_company  # noqa: E402,F401
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_phone_expense_timeout_after_admission(admin, one_company, model, drafts, browser, width, monkeypatch, tmp_path):
+    """The server finishes, but the phone receives a timeout instead of the first acknowledgement."""
+    from tests.check_pr_c_recovery_browser import _counts, _expense_args, _lake_house, _login, _call, _text
+    from tests.check_screens_smoke import ORIGIN
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.setenv('STUDIOOS_TURN_WORKER', 'inline')
+    monkeypatch.setenv('STUDIOOS_AI_USAGE_DB', str(tmp_path / 'usage.sqlite3'))
+    project, _ = _lake_house()
+    replies, _ = model
+    replies.extend([_call('draft_action', _expense_args(project), 'first'),
+                    _text('Your expense is ready for you to check and approve.')])
+    attempts = []
+
+    with _login('site.dw') as site, browser.new_context(**_phone(width)) as context:
+        screen = Screen(context, site)
+        page = screen.page
+        screen.open_view('assistant')
+
+        def timeout_once(route):
+            req = route.request
+            if req.method != 'POST':
+                return route.fallback()
+            attempts.append(req.post_data_json['client_request_id'])
+            if len(attempts) > 1:
+                return route.fallback()
+            response = site.post('/api/ai/turns', content=req.post_data_buffer, headers={
+                'Content-Type': 'application/json', 'X-CSRF-Token': site.cookies.get('studioos_csrf', '')})
+            assert response.is_success, response.text
+            route.fulfill(status=408, json={'detail': 'Fictional acknowledgement timeout'})
+
+        page.route(ORIGIN + '/api/ai/turns', timeout_once)
+        page.locator('#chatInput').fill('add an expense of 2,500 for cement at Fictional Lake House, paid from my pocket')
+        page.locator('#chatSend').click()
+        expect(page.get_by_text('Draft ready for your approval', exact=False).last).to_be_visible(timeout=15000)
+        assert len(attempts) == 2 and attempts[0] and attempts[0] == attempts[1]
+        assert _counts() == (1, 0)
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+        page.reload()
+        screen.open_view('assistant')
+        expect(page.locator('#chatInput')).to_be_visible()
+        assert _counts() == (1, 0)
+        assert not screen.errors, screen.errors
