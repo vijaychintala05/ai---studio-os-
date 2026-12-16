@@ -187,6 +187,22 @@ function aiExperiencePanel(){
     <p>Reported spend per completed operation: ${operations.reported_micro_per_completed==null?'Unavailable':usd(operations.reported_micro_per_completed)}. Includes reported spend on failed attempts in this period.</p>`:'';
   const brief=data.briefing;
   const briefOutcome={ok:'Prepared',failed:'Failed',paused:'Paused',already_prepared:'Already prepared',reviewer_unavailable:'Reviewer unavailable'};
+  const workflows=brief?.automations||[];
+  const automationPanel=workflows.length?`<h3>In-app automations</h3>
+    <p>Reviewer: ${esc(brief.reviewer||'Not configured')} · Studio time. Configure recipients and scope in All settings → Chat.</p>
+    ${workflows.map(flow=>{
+      const label=!flow.server_enabled?'Server disabled':flow.paused?'Paused':flow.ready?'Active':'Check reviewer, recipient and scope';
+      const outcomes={...briefOutcome,clear:'Nothing needs attention',already_prepared:'No new delivery'};
+      const runText=r=>esc(r.on)+' · '+esc(outcomes[r.outcome]||r.outcome);
+      return `<section class="panel section-gap"><div class="panel-body">
+        <strong>${esc(flow.scope)}</strong><p>${esc(label)} · ${esc(flow.schedule)}</p>
+        ${flow.recipient?`<p>For ${esc(flow.recipient)}${flow.company?' · '+esc(flow.company):''}</p>`:''}
+        ${flow.runs.length?`<details><summary>Last check: ${runText(flow.runs[0])}</summary><ul>${flow.runs.map(r=>'<li>'+runText(r)+'</li>').join('')}</ul></details>`:'<p>No runs yet.</p>'}
+        <div class="row-actions">
+        ${flow.server_enabled?`<button type="button" class="btn btn-secondary" data-action="ask-auto-pause" data-job="${esc(flow.job)}" data-paused="${flow.paused}">${flow.paused?'Resume':'Pause'}</button>`:''}
+        ${flow.can_retry?`<button type="button" class="btn btn-secondary" data-action="ask-auto-run" data-job="${esc(flow.job)}">${flow.runs[0]?.outcome==='failed'?'Retry':'Check now'}</button>`:''}
+        </div></div></section>`;
+    }).join('')}`:'';
   const briefing=brief?`<h3>Scheduled Ask Studio briefing</h3>
     <p>${!brief.server_enabled?'Disabled on the server':brief.paused?'Paused':'Scheduled'} · ${String(Number(brief.hour)).padStart(2,'0')}:00 studio time · ${esc(brief.reviewer||'No active reviewer')}</p>
     <p>In-app only. Change the reviewer, time or pause in All settings under Chat.</p>
@@ -196,7 +212,7 @@ function aiExperiencePanel(){
   content=`<p>Last ${Number(data.days)} days · ${Number(data.feedback.up||0)} helpful · ${Number(data.feedback.down||0)} not helpful</p>
    ${rows?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Provider and model</th><th>Calls</th><th>Reported spend</th><th>Reserved</th><th>5 seconds or more</th><th>Billing to check</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No metered calls in this period.</p>'}
    ${operationSummary}
-   ${briefing}
+   ${briefing}${automationPanel}
    ${reasons?`<h3>Recent feedback reasons</h3><ul>${reasons}</ul>`:''}
    <form id="aiRoutingForm" class="g-form mt-12">
    <label class="g-field"><span>Model for simple messages</span><select name="fast_model" class="form-input">${options('fast_model')}</select></label>
@@ -1313,6 +1329,24 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  }
  if(a==='complete'){await withBusyButton(b,'Submitting…',async()=>{try{const draft=await api('/api/tasks/'+b.dataset.id+'/complete',{method:'PATCH'});await refresh();notify('Task completion request #'+draft.ticket_id+' opened. Review it in Change requests to save the change.');}catch(err){notify(err.message,true);}});return;}
  if(a==='switch-provider'){await withBusyButton(b,'Switching…',async()=>{try{await api('/api/settings/provider',{method:'POST',body:JSON.stringify({provider:b.dataset.provider})});notify('AI provider changed; project data is untouched.');await refresh();}catch(err){notify(err.message,true);}});return;}
+ if(a==='ask-auto-pause'||a==='ask-auto-run'){
+  const flow=state.aiExperience?.briefing?.automations?.find(row=>row.job===b.dataset.job);
+  if(!flow||!/^ask_auto_[a-z]+$/.test(flow.job))return;
+  await withBusyButton(b,'Checking…',async()=>{try{
+   let message;
+   if(a==='ask-auto-pause'){
+    const paused=b.dataset.paused!=='true';
+    await api('/api/settings/all/chat_auto_'+flow.job.slice(9)+'_paused',{method:'PUT',body:JSON.stringify({value:paused})});
+    message=paused?'Automation paused.':'Pause removed. Check that the workflow is active.';
+   }else{
+    const result=await api('/api/rhythm/run/'+flow.job,{method:'POST'});
+    const outcomes={ok:'Prepared for in-app review.',already_prepared:'Already prepared. No duplicate created.',clear:'Nothing needs attention.',paused:'Check settings and current access.',reviewer_unavailable:'Only the configured reviewer can run this check.',failed:'Check failed. Retry when the source is available.'};
+    message=outcomes[result.outcome]||'Check the run history.';
+   }
+   state.aiExperience=await api('/api/settings/ai-experience');render();notify(message);
+  }catch(err){notify(err.message,true);}});
+  return;
+ }
  if(a==='retry-ask-studio-brief'){await withBusyButton(b,'Preparing…',async()=>{try{
   const res=await api('/api/rhythm/run/ask_studio_brief',{method:'POST'});
   const messages={ok:'The briefing is ready in Ask Studio.',already_prepared:'Today’s briefing is already available.',paused:'The briefing is paused.',reviewer_unavailable:'Only the active reviewer can prepare this briefing.',failed:'The briefing could not be prepared. Try again.'};

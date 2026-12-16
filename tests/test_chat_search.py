@@ -143,7 +143,7 @@ def test_comparison_needs_two_current_approved_passages(monkeypatch):
     assert 'error' in agent_pilot.find_project_documents(None, None, {**args, 'document_ids': [1, 1]}, sink)
 
 
-def test_approved_document_keyword_benchmark_and_comparison_access(admin, tmp_path, monkeypatch):
+def test_approved_document_keyword_benchmark_and_comparison_access(admin, ai, tmp_path, monkeypatch):
     from studioos.agent_pilot import find_project_documents
     from studioos.chat_search import search_approved_documents
     from studioos.db import SessionLocal, User

@@ -53,13 +53,13 @@ def _has_delivery(db, user_id, today):
                      SummaryDelivery.user_id == user_id, SummaryDelivery.period == today.isoformat())) is not None
 
 
-def _insert_delivery(db, user_id, today):
+def _insert_delivery(db, user_id, today, *, key=DELIVERY_KEY, marker=MARKER_TEXT):
     from sqlalchemy.dialects.postgresql import insert as pg_insert
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
     insert = pg_insert if db.get_bind().dialect.name == 'postgresql' else sqlite_insert
-    stmt = insert(SummaryDelivery).values(summary_key=DELIVERY_KEY, user_id=user_id,
-        period=today.isoformat(), text=MARKER_TEXT, channels={'in_app': 'kept'})
+    stmt = insert(SummaryDelivery).values(summary_key=key, user_id=user_id,
+        period=today.isoformat(), text=marker, channels={'in_app': 'kept'})
     return db.execute(stmt.on_conflict_do_nothing(index_elements=['summary_key', 'user_id', 'period'])).rowcount == 1
 
 
@@ -100,7 +100,8 @@ def card(db, user, today):
 
 
 def admin_status(db, user, today: date):
-    owner = _owner(db) if _server_enabled() else None
+    from . import chat_automations
+    owner = _owner(db) if _server_enabled() or chat_automations.enabled() else None
     ready = _ready(db)
     return {'job': JOB, 'server_enabled': _server_enabled(), 'paused': not ready,
             'reviewer': (owner.display_name or owner.username) if owner else None,

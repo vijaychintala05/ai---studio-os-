@@ -234,3 +234,24 @@ Keep legacy chat available for new requests. Do not run this procedure against p
 - Retry a failed attachment handoff with the retained File in the same account, conversation and project. Check the intake ID is reused. A reselected file or reload is not covered by this in-memory safeguard. Check Inbox and Tickets before uploading again.
 - Search two approved fictional documents and compare by their returned IDs. Verify extracted line references; page labels require retained page boundaries. Revoke one document and repeat: expect no comparison or excerpts. This is keyword retrieval, not semantic indexing.
 - Release remains gated. These checks do not demonstrate background delivery or physical-device acceptance.
+
+### PR B · In-app automation recovery pilot (disabled)
+
+Do not enable before interactive sign-off. This is a separate gate from the owner-only briefing.
+For an authorized isolated drill only, enable V2 and STUDIOOS_CHAT_AUTOMATIONS, then configure the active
+Admin reviewer and one pilot recipient per briefing in All settings → Chat. Set the Books company explicitly.
+Site and leave also require their existing preview switches. When the new server gate is present, these
+two alerts run through the reviewer-scoped scheduler rather than the legacy on-open preview.
+
+- Resume one workflow at a time in AI settings. Staff, site and Books use the configured studio hour;
+  site blockers, leave and unlinked uploads are polled in 15-minute windows on scheduler ticks. This is
+  not a real-time push service. Only the configured reviewer can run a check manually.
+- Recheck the same window twice. Expect one opaque card marker per recipient, date, workflow version,
+  scope and event snapshot. The history can show multiple attempts. No text is saved in marker or job history.
+- Fail a reader, then retry in AI settings. Pause, change reviewer, revoke access, cancel leave or link the
+  upload to a ticket and reopen Ask Studio. The old card must disappear. A changed event waits for a fresh scan.
+- Recovery shows the uploader their own unlinked image/PDF IDs. Open Inbox and review the original source.
+  It does not assume every upload is a bill, call a model, send notifications or create a second ticket.
+  Bill extraction and approval remain on the existing attachment and Inbox paths.
+- Roll back by pausing each job. Pause both legacy preview settings before removing the automation server
+  gate to avoid reverting to legacy on-open alerts. Keep all historical markers and ticket records.

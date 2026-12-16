@@ -46,6 +46,11 @@ def run(job: str, user: User = Depends(permit('admin'))):
         from .improve_wiring import _studio_local
         from .db import now
         return chat_briefing.run(_studio_local(now()).date(), requested_by=user.id)
+    from . import chat_automations
+    if job in chat_automations.JOBS:
+        from .improve_wiring import _studio_local
+        from .db import now
+        return chat_automations.run(job, _studio_local(now()), requested_by=user.id)
     if job not in rhythm.JOBS:
         raise HTTPException(404, 'Unknown job')
     return rhythm.run_job(job, _today())

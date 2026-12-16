@@ -111,7 +111,10 @@ def quality(_user: User = Depends(ADMIN), db=Depends(get_db)):
     from .chat_briefing import admin_status
     from .improve_wiring import _studio_local
     from .db import now
-    briefing = admin_status(db, _user, _studio_local(now()).date())
+    from . import chat_automations
+    local = _studio_local(now())
+    briefing = admin_status(db, _user, local.date())
+    briefing['automations'] = chat_automations.status(db, _user, local)
     return {'provider': provider, 'models': available_models(provider), 'briefing': briefing, 'routing': configured_routing(db, provider),
             'days': 7, 'usage': ai_usage.usage_report(start.isoformat()), 'operations': _operation_summary(db, start.isoformat()),
             'feedback': counts, 'reasons': reasons}

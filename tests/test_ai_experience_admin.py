@@ -241,3 +241,90 @@ def test_revoked_reviewer_cannot_retry_or_open_prepared_brief(admin, monkeypatch
     with SessionLocal() as db:
         owner = db.get(User, owner_id)
         assert chat_briefing.card(db, owner, today) is None
+
+
+def test_automation_scope_retry_and_live_recovery(admin, monkeypatch):
+    from datetime import datetime
+    from sqlalchemy import select
+    from studioos import chat_automations as auto, improve_wiring, mywork_routes
+    from studioos.db import SessionLocal, SummaryDelivery, User, JobRun
+
+    time = datetime(2027, 1, 14, 10)
+    monkeypatch.setattr(improve_wiring, '_studio_local', lambda now: time)
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.delenv('STUDIOOS_CHAT_AUTOMATIONS', raising=False)
+    owner = admin.get('/api/auth/me').json()['user']['id']
+    member = add_user(admin, 'fictional.auto.staff', 'architect')
+    job = 'ask_auto_staff'
+    url = '/api/rhythm/run/' + job
+
+    def configure(key, value):
+        result = write(admin, 'put', '/api/settings/all/' + key, {'value': value})
+        assert result.status_code == 200, result.text
+
+    configure('chat_brief_owner_id', owner)
+    configure('chat_auto_staff_recipient', member)
+    configure('chat_brief_hour', 9)
+    assert auto.tick(time) == []
+    monkeypatch.setenv('STUDIOOS_CHAT_AUTOMATIONS', 'true')
+    assert write(admin, 'post', url, {}).json()['outcome'] == 'paused'
+    configure('chat_auto_staff_paused', False)
+    assert auto.tick(time.replace(hour=8)) == []
+
+    def fail(*args, **kwargs):
+        raise ValueError('fictional private detail')
+
+    monkeypatch.setattr(mywork_routes, 'build_brief_for_user', fail)
+    assert auto.tick(time) == [{'job': job, 'outcome': 'failed'}]
+    assert auto.tick(time) == []
+    data = {'text': 'Fictional first summary'}
+
+    def read(db, user, **kwargs):
+        assert user.id == member and kwargs['allow_ai'] is False
+        return data
+
+    monkeypatch.setattr(mywork_routes, 'build_brief_for_user', read)
+    with client_for('fictional.auto.staff') as staff:
+        assert write(staff, 'post', url, {}).status_code == 403
+    assert write(admin, 'post', url, {}).json()['outcome'] == 'ok'
+    assert write(admin, 'post', url, {}).json()['outcome'] == 'already_prepared'
+    data['text'] = 'Fictional updated summary'
+    with SessionLocal() as db:
+        viewer = db.get(User, member)
+        assert auto.cards(db, viewer, time.date())[0]['text'] == data['text']
+        assert not auto.cards(db, db.get(User, owner), time.date())
+        rows = db.scalars(select(SummaryDelivery).where(SummaryDelivery.user_id == member,
+                          SummaryDelivery.summary_key.startswith('ask-auto:'))).all()
+        assert len(rows) == 1 and rows[0].text == auto.MARKER
+        assert not any('fictional' in row.detail for row in db.scalars(select(JobRun).where(JobRun.job == job)))
+        assert not any(row['summary'].startswith('ask-auto:') for row in improve_wiring.my_summaries(db, viewer))
+    configure('chat_auto_staff_paused', True)
+    with SessionLocal() as db:
+        assert not auto.cards(db, db.get(User, member), time.date())
+    configure('chat_auto_staff_paused', False)
+    configure('chat_brief_owner_id', member)
+    assert write(admin, 'post', url, {}).json()['outcome'] == 'paused'
+    with SessionLocal() as db:
+        assert not auto.cards(db, db.get(User, member), time.date())
+
+
+def test_automation_event_replay_and_cancelled_source(admin, monkeypatch):
+    from datetime import datetime
+    from studioos import chat_alerts, chat_automations as auto
+    from studioos.db import SessionLocal, User
+
+    local = datetime(2027, 1, 14, 9, 5)
+    owner = admin.get('/api/auth/me').json()['user']['id']
+    for env in ('STUDIOOS_CHAT_V2', 'STUDIOOS_CHAT_AUTOMATIONS', 'STUDIOOS_CHAT_LEAVE_CONFLICTS'):
+        monkeypatch.setenv(env, 'true')
+    for key, val in [('chat_brief_owner_id', owner), ('chat_auto_leave_paused', False)]:
+        assert write(admin, 'put', '/api/settings/all/' + key, {'value': val}).status_code == 200
+    source = [{'key': 'approved_leave_conflicts', 'text': 'Fictional conflict'}]
+    monkeypatch.setattr(chat_alerts, '_approved_leave_conflicts', lambda *a: source[0])
+    assert auto.tick(local)[0]['outcome'] == 'ok'
+    assert auto.tick(local.replace(minute=13)) == []
+    assert auto.tick(local.replace(minute=16))[0]['outcome'] == 'already_prepared'
+    source[0] = None
+    with SessionLocal() as db:
+        assert auto.cards(db, db.get(User, owner), local.date()) == []
+    assert auto.tick(local.replace(minute=31))[0]['outcome'] == 'clear'
