@@ -168,8 +168,10 @@ def propose(key: str, args: dict, user, source_id: str, sink: dict | None = None
     except ValueError as error:
         return {'error': str(error)}
     from .people_rules import LEAVE_REQUEST_TYPE
-    if kind == LEAVE_REQUEST_TYPE:
+    if key == 'request_own_leave':
         payload['user_id'] = user.id
+    elif kind in (LEAVE_REQUEST_TYPE, 'people_attendance_fix'):
+        payload.setdefault('user_id', user.id)
     if db is not None and kind == 'sales_receipt':
         from .access import can_access_project
         from .db import SalesInvoice

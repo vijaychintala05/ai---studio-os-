@@ -1,7 +1,7 @@
 """One provider-neutral tool loop: ask, run the requested tools, send the results back, repeat.
 
-Bounded: at most ``max_rounds`` model requests per message, and at most ``MAX_CALLS_PER_ROUND`` tool calls per
-round. On the last round the model may not call a tool, so it must answer. A tool that fails returns an error
+Bounded by ``max_rounds`` (plus one optional legacy form round) and ``MAX_CALLS_PER_ROUND``.
+The final request is answer-only unless the legacy caller enables closing proposals. A tool that fails returns an error
 result to the model; it never ends the turn with an exception.
 """
 from __future__ import annotations
@@ -23,6 +23,11 @@ RESERVED_NOTE = ('\n\nThis is your last round for tools. Only propose_ tools and
                  'If you cannot propose, say plainly what is missing. Never say a draft is ready unless a propose_ tool '
                  'just answered that it is.')
 RESERVED_REFUSAL = 'No more lookups are possible. Propose now, or answer the person in words.'
+# Sent with the last request of a turn, when tools are switched off. Some models (gpt-oss on Groq) call a tool anyway and the
+# provider then answers HTTP 400 "Tool choice is none, but model called a tool"; saying so in words stops that.
+LAST_ROUND_NOTE = ("\n\nThis is your last request for this message: tools are now switched off. Do not call any tool. "
+                   "Answer in words from what the tools already returned. If something is still missing, say exactly what "
+                   "and ask the person for it.")
 LIMIT_REPLY = ('I reached the limit of lookups for one question. Try asking about one project, one person or one '
                'month at a time.')
 
@@ -32,31 +37,67 @@ class AgentError(RuntimeError):
 
 
 def run(adapter, *, model, system, question, tools, execute, post, key, max_tokens=1200, max_rounds=MAX_ROUNDS,
-        reserve=None):
+        reserve=None, extra_round_after=None, closing_prefix=None, closing_text=''):
     """Return the model's final text. ``execute(name, args) -> str`` must never raise. ``post(url, headers, body)``
     sends one request and returns the decoded JSON reply (injected so tests and the metered caller can wrap it).
 
     ``tools`` is read again for every request, so ``execute`` may add to it during the turn (a form the agent opens).
 
-    ``reserve`` (optional) is a function ``name -> bool``. When given, the last round that may call tools only runs
-    the tools it accepts (the proposals), so one round is always left for the proposal itself."""
+    ``extra_round_after`` names a tool (``open_form``). If the model has just called it when the last round arrives, one
+    more round is granted so the model can use what it opened: otherwise it asks for the form on the last-but-one round,
+    is then forbidden to call the proposal tool and either errors (Groq: HTTP 400 "Tool choice is none") or says a
+    draft is ready when none exists.
+
+    ``closing_prefix`` / ``closing_text``: on the last request only tools whose name starts with the prefix (the
+    ``propose_`` tools) stay callable, for models whose adapter sets ``closing_proposals`` (OpenAI and Groq). Without
+    this, gpt-oss still asks for the proposal on the last request, which is switched off, and Groq refuses the whole
+    request (HTTP 400). If it does propose, the proposal is run and ``closing_text`` is the reply, with no further
+    request.
+
+    With a reserve predicate, keep the bounded V2 proposal round. Legacy closing options do not apply."""
     url = adapter.url.format(model=model)
     headers = adapter.headers(key)
     messages = adapter.start(question)
-    for round_number in range(max_rounds):
+    round_number = 0
+    opened_last_round = False
+    while round_number < max_rounds:
         last_round = round_number == max_rounds - 1
         reserved_round = reserve is not None and max_rounds >= 3 and round_number == max_rounds - 2
-        body = adapter.request(model, system + (RESERVED_NOTE if reserved_round else ''), messages, tools, max_tokens, allow_calls=not last_round)
+        if last_round and opened_last_round and extra_round_after and reserve is None:
+            max_rounds += 1             # once: the next round is the last, and it ends the turn
+            last_round = False
+            opened_last_round = False
+            extra_round_after = None    # a form opened at any earlier round counts: the model may not have proposed yet
+        closing = ([t for t in tools if t['name'].startswith(closing_prefix)]
+                   if last_round and reserve is None and closing_prefix and getattr(adapter, 'closing_proposals', False) else [])
+        if closing:
+            body = adapter.request(model, system + LAST_ROUND_NOTE.replace('Do not call any tool.', 'Only a propose_ tool may be called.'),
+                                   messages, closing, max_tokens, allow_calls=True)
+        else:
+            note = LAST_ROUND_NOTE if last_round else RESERVED_NOTE if reserved_round else ''
+            body = adapter.request(model, system + note, messages, tools, max_tokens, allow_calls=not last_round)
         try:
             turn = adapter.parse(post(url, headers, body))
         except ReplyError as error:
             raise AgentError(str(error)) from None
+        except RuntimeError as error:
+            if last_round and 'HTTP 400' in str(error):
+                return LIMIT_REPLY      # the model insisted on another lookup after tools were switched off; say so plainly
+            raise
         if not turn.calls:
             if not turn.text.strip():
                 raise AgentError('The AI did not return an answer.')
             return turn.text.strip()
+        if last_round and closing:
+            ran = [call for call in turn.calls[:MAX_CALLS_PER_ROUND] if call.name.startswith(closing_prefix)]
+            for call in ran:
+                _safe(execute, call.name, call.args)
+            if ran:
+                return closing_text
         if last_round:
             break
+        opened_last_round = opened_last_round or (bool(extra_round_after) and any(call.name == extra_round_after for call in turn.calls))
+        round_number += 1
         results = []
         for number, call in enumerate(turn.calls):
             if reserved_round and not reserve(call.name):

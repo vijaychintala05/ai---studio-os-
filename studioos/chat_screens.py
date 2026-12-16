@@ -35,7 +35,7 @@ _BY_SCREEN = {
     'tasks': ('time_workload_read',),
     'mytime': ('time_and_status_propose', 'timer_and_work_propose'),
     'myclaims': ('my_petty_cash_and_claims',),
-    'leave': ('request_own_leave',),
+    'leave': ('request_own_leave', 'people_leave_draft'),
     'site': ('site_expense_draft',),
     'tickets': ('tickets_and_approvals_read', 'approvals_manager_review', 'viewspecs_and_dashboards', 'records_and_views_read'),
     'settings': ('go_to_screen',),

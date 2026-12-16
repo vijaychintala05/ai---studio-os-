@@ -62,8 +62,12 @@ def test_tool_properties_match_the_form_models_and_hide_internal_fields(drafts_o
         props = set(tool['parameters']['properties']) - {'operation'}
         extra = {'quote_id'} if key == 'draft_sales_quote' else set()    # the accept step's quotation number
         assert props == _form_fields(key) | extra, key
+        # Checked per operation: one tool can serve several (the leave tool hides user_id on a leave request but
+        # needs it to fix someone's attendance), so the tool's combined properties may hold a field one operation hides.
+        offered = structured.schemas(key, _user('admin'), ad._action_fields_schema, agent=True)
         for operation, (module, name, kind) in structured.OPERATIONS[key].items():
-            assert not (structured._hidden_fields(kind) & props), (key, operation)
+            if operation in offered:
+                assert not (structured._hidden_fields(kind) & {f['name'] for f in offered[operation]}), (key, operation)
 
 
 def test_operation_choice_is_offered_when_there_is_more_than_one(drafts_on):

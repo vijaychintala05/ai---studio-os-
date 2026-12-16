@@ -75,6 +75,8 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^\w+ /api/(tickets/policy|approval-limits)(/.*)?$', LINK, 'approvalrules'),
     (r'^\w+ /api/users.*$', LINK, 'team'),
     (r'^GET /api/people/calendar$', LINK, 'workcalendar'),   # People tab: a person's job, pay and contacts are sensitive
+    (r'^POST /api/people/leave/ask$', READY, 'request_own_leave'),
+    (r'^POST /api/people/(attendance/fix|leave/\{leave_id\}/cancel)$', READY, 'people_leave_draft'),
     (r'^\w+ /api/people(/.*)?$', LINK, 'people'),
     (r'^\w+ /api/(settings|ai/settings).*$', LINK, 'settings'),
     (r'^\w+ /api/connector-(tokens|calls).*$', LINK, 'admintools'),
@@ -213,6 +215,8 @@ _NARROW_ACTION_ROUTES = {
     'project_budget_and_rates': frozenset({'GET /api/budgets/project/{project_id}/money', 'GET /api/time/rates'}),
     'viewspecs_and_dashboards': frozenset(),
     'time_and_status_propose': frozenset(),
+    'people_leave_draft': frozenset(),
+    'request_own_leave': frozenset(),
     'timer_and_work_propose': frozenset(),
     'books_bills_due': frozenset({'GET /api/books/bills-due'}),
     'sales_summary': frozenset({'GET /api/sales/summary'}),

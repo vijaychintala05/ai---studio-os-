@@ -17,7 +17,9 @@ from tests.conftest import write
 
 # SHA-256 of the two prompts as they were before AI Chat V2 (origin/claude/adoring-lamport-8aqki0).
 BASELINE_SYSTEM = 'c84510bde96913f5a4960e1557ef83f818d1f9e451ee0782afc15e501380e7a8'
-BASELINE_SYSTEM_DRAFTS = 'b0a7403144202ca7ea714aa17fdf4d523f2eaf4b631e54cb08102e988bf0d131'
+# Chat parity round 1 deliberately added one rule to this prompt (propose at once instead of asking to confirm), so
+# its fingerprint moved from b0a7403144202ca7ea714aa17fdf4d523f2eaf4b631e54cb08102e988bf0d131 on purpose.
+BASELINE_SYSTEM_DRAFTS = 'c6ab2c22fb8c92d0754fdd2e4493d04ffd0e593ed2c6f9f68aa78aa323172232'
 
 
 def _sha(text):
@@ -54,7 +56,10 @@ def test_v2_off_sends_the_old_prompt_to_the_model(admin, model, drafts, monkeypa
     replies.append(_text('Nothing to report.'))
     r = write(admin, 'post', '/api/chat', {'message': 'What is open on the fictional Harbour House project?'})
     assert r.status_code == 200, r.text
-    assert bodies and bodies[0]['system'] == agent_chat.SYSTEM_DRAFTS
+    # The old prompt, then the one-line note of what this person's role may change (added in chat parity round 1).
+    system = bodies[0]['system']
+    assert bodies and system.startswith(agent_chat.SYSTEM_DRAFTS)
+    assert system[len(agent_chat.SYSTEM_DRAFTS):].startswith("\n- This person's role is admin.")
 
 
 def _told(body):

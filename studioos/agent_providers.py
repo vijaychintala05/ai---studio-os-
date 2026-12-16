@@ -79,6 +79,7 @@ class Anthropic:
 class OpenAI:
     """OpenAI and Groq share this format."""
     name = 'openai'
+    closing_proposals = True    # the last request may still call propose_ tools (agent_loop.run, closing_prefix)
     url = 'https://api.openai.com/v1/chat/completions'
 
     def headers(self, key):

@@ -126,6 +126,9 @@ ACTIONS = (
      'about': 'BOQ balance of a project, the last three rates for an item, the open orders of a supplier, and the orders not yet fully billed.'},
     {'key': 'time_and_status_propose', 'label': 'Log time or daily status', 'kind': 'draft', 'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
      'about': 'Proposes a time entry or daily status update for approval.'},
+    {'key': 'people_leave_draft', 'label': 'Cancel leave or fix attendance', 'kind': 'draft',
+     'roles': ('accounts', 'admin', 'architect', 'manager', 'site_engineer'),
+     'about': 'Drafts a leave request, a leave cancellation or an attendance fix for approval, the same as the People screen.'},
     {'key': 'time_workload_read', 'label': 'Check team workload', 'kind': 'read', 'roles': ('admin', 'architect', 'manager'),
      'about': 'Checks team workload and capacity before assigning tasks.'},
     {'key': 'timer_and_work_propose', 'label': 'Timers and work structure', 'kind': 'draft', 'roles': ('admin', 'architect', 'manager', 'site_engineer'),
@@ -190,6 +193,7 @@ EXAMPLES = {'open_pdf': 'open invoice INV-12 with payments',
     'project_budget_and_rates': 'show project budget for Kapoor Villa',
     'purchase_and_boq_read': 'last rates for 18mm plywood',
     'time_and_status_propose': 'log 2 hours on Kapoor Villa',
+    'people_leave_draft': 'cancel my approved leave',
     'time_workload_read': 'check team workload',
     'timer_and_work_propose': 'start timer on task #1',
     'project_and_work_manage': 'show recycle bin',
@@ -1059,7 +1063,7 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
             return _reply(str(error))
     if key == 'record_client_receipt':
         return _validate_and_build_receipt_draft(db, user, fields, source_id)
-    if key == 'request_own_leave':
+    if key in ('request_own_leave', 'people_leave_draft'):
         from .chat_screens import fallback
         return fallback(key, user)
     if structured.enabled() and key in structured.OPERATIONS:
