@@ -170,6 +170,7 @@ Rules every action follows:
 | `project_budget_and_rates` | read | admin, manager, accounts | Views project budgets, money totals, and billable time rates. |
 | `purchase_and_boq_read` | read | admin, manager, accounts | BOQ balance of a project (ordered against planned, with the 8% allowance), the last three rates for an item, the open orders of a supplier and the orders not yet fully billed. Read-only; projects you may see only. |
 | `time_and_status_propose` | draft | accounts, admin, architect, manager, site_engineer | Proposes a time entry or daily status update for approval. |
+| `people_leave_draft` | draft | accounts, admin, architect, manager, site_engineer | Drafts a leave request, a leave cancellation or an attendance fix for approval, the same as the People screen. |
 | `time_workload_read` | read | admin, architect, manager | Checks team workload and capacity before assigning tasks. |
 | `timer_and_work_propose` | draft | admin, architect, manager, site_engineer | Starts or stops a task timer, proposes work structure changes, and drafts project notes, task comments and new tasks from what the person says. |
 | `project_and_work_manage` | draft | admin, manager | Views project members, recycle bin, templates, transitions, and proposes project budgets. |
@@ -194,8 +195,8 @@ Plan: `CHAT_EVERYTHING_PLAN.md`. The rule: only what the person's role may do; s
 | Label | Routes | Meaning |
 | --- | --- | --- |
 | `ready` | 72 | Chat can do it today. |
-| `link` | 170 | Sensitive screen: chat gives a link, never a change. |
-| `unsupported` | 206 | This operation is not implemented as a chat answer or proposal. |
+| `link` | 167 | Sensitive screen: chat gives a link, never a change. |
+| `unsupported` | 209 | This operation is not implemented as a chat answer or proposal. |
 | `never` | 132 | Not for chat (sign-in, health, file transfer, the portal, and similar). |
 | `later` | 0 | Planned phase of `CHAT_EVERYTHING_PLAN.md`. |
 

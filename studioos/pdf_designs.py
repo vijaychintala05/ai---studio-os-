@@ -166,10 +166,12 @@ def _invoice_a(d, look, history):
     story += _total_in_words(total, look)
     if d.get('note'):
         story += [gap(10), Label('Notes', look.text), gap(3), P(d['note'], look, size=9)]
-    pay = [Rule(look.colour, 0.8, (3, 3)), Label('How to pay', look.text), gap(6),
-           columns([[P(f"Quote {d['invoice_number']} as the payment reference", look, 'Helvetica-Bold', 14)],
-                    [P(f"Due {pretty_date(d['due_date'])}", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.66, CW * 0.34]), *_bank_line(look)]
-    story += [gap(16), keep(pay), _sign_off(look)]
+    if owed > 0 and not d.get('reversed'):
+        pay = [Rule(look.colour, 0.8, (3, 3)), Label('How to pay', look.text), gap(6),
+               columns([[P(f"Quote {d['invoice_number']} as the payment reference", look, 'Helvetica-Bold', 14)],
+                        [P(f"Due {pretty_date(d['due_date'])}", look, 'Helvetica-Bold', 12, look.text, 2)]], [CW * 0.66, CW * 0.34]), *_bank_line(look)]
+        story += [gap(16), keep(pay)]
+    story += [_sign_off(look)]
     return build_pdf(story, look, d['invoice_number'], f"Tax invoice {d['invoice_number']}")
 
 
