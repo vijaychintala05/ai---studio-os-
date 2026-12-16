@@ -1255,7 +1255,7 @@
   .cx-workspace .cx-context-toggle { font-size: 13px; padding-inline: 6px; }
   .cx-workspace .cx-bar [data-action="new-conversation"] { display: none; }
   .cx-review-panel { height: auto; max-height: 92dvh; margin: auto 0 0; width: 100%; border-radius: 18px 18px 0 0; }
-  .cx-workspace :is(.cx-link, .cx-chip, .cx-tool, .cx-send, .cx-review-panel button) { min-height: 44px; }
+  .cx-workspace :is(.cx-link, .cx-chip, .cx-tool, .cx-send, .cx-jump, .cx-hfilter, .cx-review-panel button) { min-height: 44px; }
 }
 
 /* Recorded speech stays in a review field until the person adds it to their message. */
