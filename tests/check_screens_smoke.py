@@ -1756,4 +1756,14 @@ def test_apply_supplier_credit_from_bill_payment_then_pay_remaining(admin, brows
         remaining = page.locator(f'input[name="due_amt_direct_bill_{bill}"]')
         expect(remaining).to_have_value('21400.00')
         expect(page.get_by_text('₹3,000 supplier credit available', exact=True)).to_be_visible()
+        pay = page.locator('#bkPaySelectedForm')
+        pay.locator(f'input[name="due_pick"][value="direct_bill:{bill}"]').check()
+        pay.locator('[name=payment_reference]').fill('FICTIONAL-CREDIT-BALANCE')
+        with page.expect_response(lambda response: response.url.endswith('/api/books/pay-selected')) as payment:
+            pay.get_by_role('button', name='Pay selected', exact=True).click()
+        assert payment.value.ok, payment.value.text()
+        save(admin, payment.value.json())
+        supplier = admin.get(f'/api/books/parties/{vendor}').json()
+        assert supplier['owed_paise'] == 0
+        assert supplier['available_supplier_credit_paise'] == 300_000
         assert not screen.errors, sorted(screen.errors)
