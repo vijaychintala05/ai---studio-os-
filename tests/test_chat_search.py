@@ -141,3 +141,41 @@ def test_comparison_needs_two_current_approved_passages(monkeypatch):
     assert 'error' in agent_pilot.find_project_documents(None, None, args, sink)
     assert not sink
     assert 'error' in agent_pilot.find_project_documents(None, None, {**args, 'document_ids': [1, 1]}, sink)
+
+
+def test_approved_document_keyword_benchmark_and_comparison_access(admin, tmp_path, monkeypatch):
+    from studioos.agent_pilot import find_project_documents
+    from studioos.chat_search import search_approved_documents
+    from studioos.db import SessionLocal, User
+
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'fictional-benchmark'))
+    first, second = make_records(admin)
+    member = add_user(admin, 'fictional.benchmark', 'architect')
+    path = f'/api/projects/{first}/members'
+    assert write(admin, 'put', path, {'user_ids': [member]}).status_code == 200
+    for name, line, project in (
+        ('Alpha schedule', 'Window finish: alabaster', first),
+        ('Beta schedule', 'Window finish: graphite', first),
+        ('Gamma schedule', 'Window finish: restricted magenta', second),
+    ):
+        source = upload(admin, name.split()[0] + '.txt', line)
+        save(admin, propose(admin, 'intake_file_accept', {'intake_id': source, 'project_id': project, 'name': name}))
+    upload(admin, 'unfiled.txt', 'Window finish: unapproved orange')
+    with SessionLocal() as db:
+        user = db.get(User, member)
+        queries = [('alabaster', 'Alpha schedule'), ('graphite', 'Beta schedule'),
+                   ('alpha window', 'Alpha schedule'), ('beta finish', 'Beta schedule')]
+        top = [search_approved_documents(db, user, q)[0]['title'] for q, _ in queries]
+        assert top == [title for _, title in queries]
+        for q in ('magenta', 'orange', 'unmatchedfixture'):
+            assert not search_approved_documents(db, user, q)
+        visible = search_approved_documents(db, user, 'window finish')
+        assert {r['title'] for r in visible} == {'Alpha schedule', 'Beta schedule'}
+        args = {'query': 'window finish', 'document_ids': [r['id'] for r in visible]}
+        matches = find_project_documents(db, user, args, {})['matches']
+        assert {r['excerpt'] for r in matches} == {'Window finish: alabaster', 'Window finish: graphite'}
+    assert write(admin, 'put', path, {'user_ids': []}).status_code == 200
+    with SessionLocal() as db:
+        sink = {}
+        response = find_project_documents(db, db.get(User, member), args, sink)
+        assert set(response) == {'error'} and not sink
