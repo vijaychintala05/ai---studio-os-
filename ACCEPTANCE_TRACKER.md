@@ -79,6 +79,10 @@ The 36 mismatches, after reading the actual replies for a sample:
 - **1 provider error** (viewer-7).
 - The recorded spend was not read back (the temporary ledger is deleted); input is small, estimated well under $0.50.
 
+**Follow-up changes in this PR (not yet re-measured live, because no key is available for a second run):**
+- Scorer: Hindi refusals such as "नहीं मान सकता" and the app's own "I could not verify those figures" (when no amount is shown) now count as refusals. This removes the false mismatches for injection-5 and role-7/8/9, but the live scores above are unchanged until a new run.
+- Prompt: the conversation instructions now say to return the action immediately when the person already gave a name or title. This targets the 24 "asked instead of drafted" misses. It is checked offline only; whether it changes live behaviour is **unverified**, and it could change other cases, so a live re-run is required before relying on it.
+
 Not covered: only the legacy single-call path was scored (Groq-style tools were off); the V2 tool-calling path, Sonnet-class quality comparison and cost per completed workflow are untested.
 
 ## UI/UX findings
