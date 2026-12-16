@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from . import rhythm, rhythm_core, rhythm_summaries
+from . import rhythm, rhythm_core, rhythm_summaries, settings_catalog
 from .access import visible_project_ids
 from .chart_of_accounts import local_today
 from .db import ChatAlertPreference, FinanceAttachment, FinanceExpense, FinanceReversal, GLJournal
@@ -110,6 +110,8 @@ def _approved_leave_conflicts(db, user, today):
 
     if user.role not in ADMIN_ONLY or os.getenv('STUDIOOS_CHAT_LEAVE_CONFLICTS', '').strip().lower() not in {'1', 'true'}:
         return None
+    if settings_catalog.value('chat_leave_preview_paused', db):
+        return None
     end = today + timedelta(days=29)
     allowed = visible_project_ids(db, user)
     people = {}
@@ -153,6 +155,73 @@ def _approved_leave_conflicts(db, user, today):
             'text': text, 'view': 'tasks', 'read_only': True}
 
 
+def _declared_blocker_names(note):
+    """Recognize an explicit Blocked: <task title> line. Leave free prose as evidence only."""
+    names = set()
+    for line in str(note or '').splitlines():
+        prefix, sep, detail = line.strip().partition(':')
+        if sep and prefix.casefold() == 'blocked' and detail.strip():
+            names.add(' '.join(detail.casefold().split()))
+    return names
+
+
+def _site_blocker_preview(db, user, today):
+    """Show only recent, open dependencies called out in a project's latest saved site report."""
+    from .access import task_visible
+    from .db import SiteReport, Task
+    from .roles import ADMIN_ONLY
+    from .validators import day_or_none
+    from .work_rules import active_links
+
+    if user.role not in ADMIN_ONLY or os.getenv('STUDIOOS_CHAT_SITE_BLOCKERS', '').strip().lower() not in {'1', 'true'}:
+        return None
+    if settings_catalog.value('chat_site_preview_paused', db):
+        return None
+    allowed = visible_project_ids(db, user)
+    start, end = today - timedelta(days=6), today + timedelta(days=29)
+    query = (select(SiteReport, Project.name).join(Project, SiteReport.project_id == Project.id)
+             .where(SiteReport.deleted_at.is_(None), Project.deleted_at.is_(None),
+                    SiteReport.report_date >= start.isoformat(), SiteReport.report_date <= today.isoformat())
+             .order_by(SiteReport.report_date.desc(), SiteReport.id.desc()).limit(100))
+    if allowed is not None:
+        query = query.where(SiteReport.project_id.in_(allowed))
+    latest = {}
+    for report, project_name in db.execute(query):
+        latest.setdefault(report.project_id, (report, project_name))
+    blocked_projects = {}
+    for project_id, (report, name) in latest.items():
+        declared = _declared_blocker_names(report.note)
+        if declared:
+            blocked_projects[project_id] = (report, name, declared)
+    if not blocked_projects:
+        return None
+    tasks = {t.id: t for t in db.scalars(select(Task).where(Task.project_id.in_(blocked_projects),
+                                                           Task.deleted_at.is_(None)))
+             if task_visible(user, allowed, t)}
+    statuses = {tid: task.status for tid, task in tasks.items()}
+    links = active_links(db, tasks)
+    lines = []
+    for tid, task in sorted(tasks.items(), key=lambda item: (item[1].due_date or '', item[0])):
+        due = day_or_none(task.due_date)
+        if not due or not today <= due <= end or task.status in rhythm_core.CLOSED:
+            continue
+        report, project_name, declared = blocked_projects[task.project_id]
+        for before in rhythm_core.open_blockers(tid, links, statuses):
+            predecessor = tasks.get(before)
+            if (predecessor is not None and predecessor.project_id == task.project_id
+                    and ' '.join(predecessor.title.casefold().split()) in declared):
+                lines.append(f'{project_name} · {task.title} due {due.isoformat()} · '
+                             f'{predecessor.title} flagged in site report #{report.id} ({report.report_date})')
+                if len(lines) == 8:
+                    break
+        if len(lines) == 8:
+            break
+    if not lines:
+        return None
+    return {'key': 'site_blocker_preview', 'title': 'Possible blockers from site reports',
+            'text': '\n'.join(lines), 'view': 'tasks', 'read_only': True}
+
+
 @router.get('/api/chat/alerts')
 def chat_alerts(user: User = Depends(current_user), db=Depends(get_db)):
     rows = preferences(db, user.id)
@@ -160,9 +229,10 @@ def chat_alerts(user: User = Depends(current_user), db=Depends(get_db)):
     today = local_today()
     keys = LABEL if user.role in FINANCE_READ else {key: LABEL[key] for key in ('morning', 'overdue', 'whatsapp')}
     alerts = cards_for(db, user, today, rows)
-    leave_conflicts = _approved_leave_conflicts(db, user, today)
-    if leave_conflicts:
-        alerts.append(leave_conflicts)
+    for preview in (_approved_leave_conflicts, _site_blocker_preview):
+        card = preview(db, user, today)
+        if card:
+            alerts.append(card)
     return {'date': today.isoformat(), 'alerts': alerts,
             'preferences': [{'key': key, 'label': label,
                              'enabled': (not rows[key].disabled if key in rows else key != 'whatsapp'),

@@ -148,3 +148,14 @@ def test_approved_leave_overlap_is_an_opt_in_owner_preview_and_clears_after_canc
     assert cancel.status_code == 200
     assert decide(admin, cancel.json()['ticket_id']).status_code == 200
     assert key not in alerts(admin)
+
+
+def test_site_blocker_preview_requires_an_explicit_current_callout():
+    note = (
+        'The previous visit was blocked: False ceiling.\n'
+        'No longer blocked: Moving furniture\n'
+        'Blocked: Flooring delivery\n'
+        'Blocked:  Cable   delivery\n'
+        'Blocked: '
+    )
+    assert chat_alerts._declared_blocker_names(note) == {'flooring delivery', 'cable delivery'}

@@ -116,6 +116,12 @@ SETTINGS: tuple[Setting, ...] = (
          kind='guidance', edit=PANEL, default='',
          note='Studio preferences apply first. Your team preferences take priority on wording and format.')
       for key, label in CHAT_GUIDANCE),
+    _s('chat_leave_preview_paused', 'chat', 'Pause approved-leave deadline preview',
+       'Hide the owner preview while it is paused. The server must enable it first.',
+       kind='bool', edit=PANEL, default=False),
+    _s('chat_site_preview_paused', 'chat', 'Pause possible site blockers',
+       'Hide the owner preview while it is paused. The server must enable it first.',
+       kind='bool', edit=PANEL, default=False),
     _s('chat_agent', 'chat', 'Agent chat', 'The chat works as an agent: it looks things up and drafts changes for you to '
        'approve.', kind='bool', edit=PANEL, env='STUDIOOS_AGENT_CHAT', default=False,
        note='Needs "Agent drafts" and "Cards in chat" on too.'),

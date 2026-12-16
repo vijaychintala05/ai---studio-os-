@@ -785,3 +785,34 @@ def test_sop_search_ranks_exact_code_and_finds_distinct_responsibilities_terms()
     assert [row['id'] for row in agent_pilot.rank_sop_candidates(rows, 'LAB-SAMPLE-33')][:1] == [3]
     assert [row['id'] for row in agent_pilot.rank_sop_candidates(rows, 'hygrometer hygrometer')] == [2]
     assert agent_pilot.rank_sop_candidates(rows, '  ') == []
+
+
+def test_site_blocker_uses_latest_saved_report_and_hard_dependency(admin, late_lake_house, monkeypatch):
+    from tests.conftest import approved_form
+
+    key = 'site_blocker_preview'
+    def alerts(client):
+        result = client.get('/api/chat/alerts')
+        assert result.status_code == 200, result.text
+        return {row['key']: row for row in result.json()['alerts']}
+
+    def report(note):
+        return approved_form(admin, 'post', '/api/site-reports',
+                             {'project_id': late_lake_house, 'note': note, 'date': local_today().isoformat()})
+
+    monkeypatch.delenv('STUDIOOS_CHAT_SITE_BLOCKERS', raising=False)
+    assert report('Blocked: Fictional plaster the north wall').status_code == 200
+    assert key not in alerts(admin)
+    monkeypatch.setenv('STUDIOOS_CHAT_SITE_BLOCKERS', 'true')
+    notice = alerts(admin)[key]
+    assert notice['read_only'] is True and notice['view'] == 'tasks'
+    assert 'Fictional tile laying' in notice['text'] and 'site report #' in notice['text']
+    settings = '/api/settings/all/chat_site_preview_paused'
+    assert write(admin, 'put', settings, {'value': True}).status_code == 200
+    assert key not in alerts(admin)
+    assert write(admin, 'put', settings, {'value': False}).status_code == 200
+    assert key in alerts(admin)
+    with _login('site.dw') as site:
+        assert key not in alerts(site)
+    assert report('No longer blocked: Fictional plaster the north wall').status_code == 200
+    assert key not in alerts(admin)
