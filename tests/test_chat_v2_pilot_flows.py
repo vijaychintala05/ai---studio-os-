@@ -1047,3 +1047,42 @@ def test_project_profitability_never_returns_other_projects_or_zero_for_missing_
             rows.pop()
         else:
             assert not result.get('blocks') and 'No recorded project activity' in _result_told(bodies[-1])
+
+
+def test_distribution_excludes_overload_and_is_stable():
+    from studioos.agent_workflows import _distribution
+    people = [dict(user_id=i, username=f'fictional{i}', open_tasks=0, overdue_tasks=0, overloaded=i == 1)
+              for i in (3, 2, 1)]
+    assert _distribution([21, 18], people) == [(18, 'fictional2'), (21, 'fictional3')]
+    assert _distribution([18, 21], people[::-1]) == [(18, 'fictional2'), (21, 'fictional3')]
+    assert not _distribution([18, 21], people[1:])
+
+
+def test_distribution_is_review_only_and_rejects_partial_batches(admin, late_lake_house, model, drafts):
+    from studioos.agent_workflows import DISTRIBUTE, distribute, distribution_tool
+    with SessionLocal() as db:
+        ids = list(db.scalars(select(Task.id).where(Task.project_id == late_lake_house,
+                         Task.title.in_(('Fictional plaster the north wall', 'Fictional tile laying'))).order_by(Task.id)))
+        owner = db.scalar(select(User).where(User.username == 'admin'))
+        site = db.scalar(select(User).where(User.username == 'site.dw'))
+        args = {'project_id': late_lake_house, 'task_ids': ids, 'candidates': ['site.dw', 'manager.dw']}
+        assert distribution_tool(site) is None
+        sink = {}
+        assert 'error' in distribute(db, site, args, 'fixture', sink)
+        assert 'error' in distribute(db, owner, {**args, 'task_ids': [ids[0], 987654321]}, 'fixture', sink)
+        assert not sink.get('proposals')
+        assert 'question' in distribute(db, owner, {**args, 'candidates': ['site.dw', 'site.dw']}, 'fixture', sink)
+        assert not sink.get('proposals')
+    replies, bodies = model
+    replies.extend([_call(DISTRIBUTE, args), _text('Please review these changes.')])
+    output = _ask(admin, f'Distribute tasks {ids[0]} and {ids[1]} between site.dw and manager.dw.')
+    assert DISTRIBUTE in [tool['name'] for tool in bodies[0]['tools']]
+    assert len(output['drafts']) == 2
+    proposed = {item['after']['id']: item['after']['assignee'] for item in output['preview']['items']}
+    assert set(proposed) == set(ids) and set(proposed.values()) == {'site.dw', 'manager.dw'}
+    with SessionLocal() as db:
+        assert all(db.get(Task, i).assignee == 'Ravi Fict' for i in ids)
+    response = write(admin, 'post', f"/api/tickets/{output['ticket_id']}/approve-and-save", {'confirmed': []})
+    assert response.status_code == 200, response.text
+    with SessionLocal() as db:
+        assert all(db.get(Task, i).assignee == proposed[i] for i in ids)

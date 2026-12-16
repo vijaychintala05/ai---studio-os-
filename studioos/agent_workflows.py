@@ -94,7 +94,7 @@ def read_register(db, user, args, sink):
             'note': 'Only the listed fields are verified. For evidence or changes, open the Work hub.'}
 
 
-def draft_bulk(db, user, args, source_id, sink):
+def draft_bulk(db, user, args, source_id, sink, *, individual=False):
     """Validate the complete selection before staging a single proposal. The domain write is still a ticket commit."""
     from . import chat_structured_drafts as structured, task_panel
     from .access import can_access_project
@@ -109,7 +109,7 @@ def draft_bulk(db, user, args, source_id, sink):
     ident, ids, chosen = args.get('project_id'), args.get('task_ids'), args.get('assignee')
     if type(ident) is not int or ident < 1:
         return ask(sink, 'Which project are these tasks in?')
-    if (not isinstance(ids, list) or not 2 <= len(ids) <= MAX_PROPOSALS
+    if (not isinstance(ids, list) or not (1 if individual else 2) <= len(ids) <= MAX_PROPOSALS
             or any(type(key) is not int or key < 1 for key in ids) or len(set(ids)) != len(ids)):
         return {'error': f'Choose between 2 and {MAX_PROPOSALS} different existing tasks from one project.'}
     if not isinstance(chosen, str) or not chosen.strip() or len(chosen) > 120:
@@ -275,3 +275,91 @@ def performance(db, user, args, sink, message):
     return {'title': f'{title} · {company} · {month}', 'columns': columns, 'rows': rows[:MAX_ROWS],
             'truncated': len(rows) > MAX_ROWS,
             'note': 'Recorded amounts only. Missing costs are not estimated. Not a completion forecast.'}
+
+
+DISTRIBUTE = 'propose_task_distribution'
+
+
+def distribution_tool(user):
+    from .roles import APPROVER_ROLES, WORK_ROLES
+    from .agent_drafts import MAX_PROPOSALS
+
+    if not bulk_tool(user) or user.role not in APPROVER_ROLES or user.role not in WORK_ROLES:
+        return None
+    return {'name': DISTRIBUTE,
+            'description': 'Only when asked to distribute specific open tasks among named project members. '
+                           'Propose a workload-based split for review. Do not choose the candidate pool yourself.',
+            'parameters': {'type': 'object', 'required': ['project_id', 'task_ids', 'candidates'], 'properties': {
+                'project_id': {'type': 'integer'},
+                'task_ids': {'type': 'array', 'items': {'type': 'integer'}, 'minItems': 2, 'maxItems': MAX_PROPOSALS},
+                'candidates': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 2, 'maxItems': MAX_ROWS},
+            }}}
+
+
+def _distribution(ids, people):
+    """Stable suggestion only. An unestimated task is one task, never an invented number of hours."""
+    load = {r['user_id']: r['open_tasks'] for r in people if not r['overloaded']}
+    available = [r for r in people if r['user_id'] in load]
+    if len(available) < 2:
+        return []
+    plan = []
+    for ident in sorted(ids):
+        person = min(available, key=lambda r: (load[r['user_id']], r['overdue_tasks'], r['user_id']))
+        load[person['user_id']] += 1
+        plan.append((ident, person['username']))
+    return plan
+
+
+def distribute(db, user, args, source_id, sink):
+    from .agent_drafts import MAX_PROPOSALS
+    from .agent_pilot import ask
+    from .access import can_access_project
+    from .task_panel import task_form_options
+    from .work_mgmt_routes import team_capacity
+
+    if not distribution_tool(user):
+        return {'error': 'Team planning is unavailable for this role.'}
+    ident, ids, names = args.get('project_id'), args.get('task_ids'), args.get('candidates')
+    if type(ident) is not int or ident <= 0 or not can_access_project(db, user, ident):
+        return ask(sink, 'Which project are these tasks in?')
+    if (not isinstance(ids, list) or not 2 <= len(ids) <= MAX_PROPOSALS
+            or any(type(i) is not int or i <= 0 for i in ids) or len(set(ids)) != len(ids)):
+        return ask(sink, f'Which 2 to {MAX_PROPOSALS} distinct tasks should I distribute?')
+    if (not isinstance(names, list) or not 2 <= len(names) <= MAX_ROWS
+            or any(not isinstance(n, str) or not n.strip() or len(n) > 120 for n in names)):
+        return ask(sink, 'Which team members should share these tasks?')
+    context = task_form_options(db, user, ident)['project_context']
+    if not context:
+        return {'error': 'Choose an active project.'}
+    selected = {}
+    for name in names:
+        matches = [p for p in context['members'] if name.strip().casefold() in
+                   (p['username'].casefold(), p['display_name'].strip().casefold())]
+        if len(matches) != 1 or matches[0]['id'] in selected:
+            return ask(sink, 'Choose different project members by their exact usernames.')
+        selected[matches[0]['id']] = matches[0]['username']
+    board = [dict(r, username=selected[r['user_id']]) for r in team_capacity(user, db)['capacity']
+             if r['user_id'] in selected]
+    plan = _distribution(ids, board)
+    if len(board) != len(selected) or not plan:
+        return ask(sink, 'Choose at least two project members who are not marked overloaded on the Work hub.')
+    # Keep incomplete batches out of the real turn, including the original proposal list.
+    stage = {'proposals': list(sink.get('proposals', []))}
+    before = len(stage['proposals'])
+    for task_id, username in plan:
+        result = draft_bulk(db, user, {'project_id': ident, 'task_ids': [task_id], 'assignee': username},
+                            source_id, stage, individual=True)
+        if 'question' in result:
+            return ask(sink, result['question'], result.get('choices', []))
+        if 'error' in result:
+            return result
+    if len(stage['proposals']) == before:
+        return {'status': 'No assignee changes needed. Nothing drafted.'}
+    sink['proposals'] = stage['proposals']
+    sink.setdefault('bulk_task_ids', set()).update(ids)
+    chat_sources.note(sink, 'project', ident)
+    chat_sources.note(sink, 'scope', user.id, 'team_capacity')
+    return {'status': 'Review the proposed assignees in Tickets. No tasks have changed.',
+            'changes': [{'task_id': p['payload']['id'], 'assignee': p['payload']['assignee']}
+                        for p in stage['proposals'][before:]],
+            'basis': 'Current open task counts with overdue counts as a tie-breaker. Not a guarantee of availability.'}

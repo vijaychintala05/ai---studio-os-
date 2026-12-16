@@ -271,6 +271,8 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 tools.append(action)
             if v2 and (batch := agent_workflows.bulk_tool(user)):
                 tools.append(batch)
+                if distribution := agent_workflows.distribution_tool(user):
+                    tools.append(distribution)
             max_rounds = agent_loop.V2_MAX_ROUNDS_WITH_FORMS if v2 else agent_loop.MAX_ROUNDS_WITH_FORMS
             reserve = _is_proposal_tool if v2 else None
 
@@ -291,11 +293,12 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                     if block not in sink.setdefault('blocks', []):
                         sink['blocks'].append(block)
                 return json.dumps({'untrusted_records': masker.mask_values(result)}, ensure_ascii=False, default=str)
-            if v2 and name == agent_workflows.BULK_REASSIGN and drafts_enabled():
+            if v2 and name in (agent_workflows.BULK_REASSIGN, agent_workflows.DISTRIBUTE) and drafts_enabled():
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
-                result = agent_workflows.draft_bulk(db, user, args, source_id, sink)
+                handler = agent_workflows.distribute if name == agent_workflows.DISTRIBUTE else agent_workflows.draft_bulk
+                result = handler(db, user, args, source_id, sink)
                 return json.dumps(masker.mask_values(result), ensure_ascii=False)
             if v2 and name in agent_pilot.READ_TOOLS:
                 args, problem = restore_args(masker, args)

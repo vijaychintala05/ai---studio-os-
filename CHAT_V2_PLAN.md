@@ -62,6 +62,12 @@ This is a current snapshot for reviewers, not automatic assignment or a predicti
 Books performance reads one calendar month of company budget variance or one project's recorded profitability.
 Only the selected project's rows are returned. Missing costs are not imputed. The card is not a forecast.
 
+### Distribution proposals
+
+Owners and managers may request a split of two to five open project tasks across named members.
+Use Work hub overload flags, open counts and overdue counts. Suggestions are not a schedule or an hours forecast.
+A failed validation stages no part of the split. The existing ticket review remains mandatory.
+
 ## 1. Goal
 One assistant across Projects, My Work, Site, SOPs and Books. It answers and writes naturally, uses StudioOS records when the
 answer depends on them, and prepares changes for review in the same conversation. It survives a dropped phone connection, keeps
