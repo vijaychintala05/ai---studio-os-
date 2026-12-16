@@ -21,6 +21,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ctx = vm.createContext({assert, esc: t => String(t ?? ''), state: {}, render() {}, refresh() {}, switchView() {},
   document: {addEventListener() {}, querySelector() { return null; }}});
+require(path.join(process.argv[2], '..', '..', 'tests', 'format_loader.cjs'))(ctx);
 vm.runInContext(fs.readFileSync(path.join(process.argv[2], 'sales.js'), 'utf8'), ctx);
 vm.runInContext(String.raw`
 assert.equal(salesNeedAccount(7, 'sales income'), 7);

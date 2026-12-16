@@ -18,3 +18,6 @@
 .notify-field select{flex:1;min-height:36px}
 .notify-link{display:block;width:100%;box-sizing:border-box;margin:0 0 8px;font-size:12px;min-height:36px}
 .notify-setup .btn+.btn{margin-left:6px}
+.notify-body{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.notify-panel{overflow-x:hidden;box-sizing:border-box}
+@media (max-width:640px){.notify-wrap{position:static}.notify-panel{position:fixed;left:12px;right:12px;width:auto;top:calc(env(safe-area-inset-top,0px) + 112px);max-height:calc(100dvh - 112px - 88px - env(safe-area-inset-top,0px))}}

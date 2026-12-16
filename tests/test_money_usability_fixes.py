@@ -96,6 +96,7 @@ def test_js_money_usability_helpers_and_guards():
 const fs = require('fs');
 const vm = require('vm');
 
+const fmtSrc = fs.readFileSync({json.dumps(str(STATIC / 'format.js'))}, 'utf8');   // the page's shared helpers
 // 1. Period Close readiness & date fields
 const periodSrc = fs.readFileSync({json.dumps(str(STATIC / 'period.js'))}, 'utf8');
 const ctx = {{
@@ -106,7 +107,7 @@ const ctx = {{
   api: () => Promise.resolve({{}}),
   document: {{ addEventListener: () => {{}}, querySelectorAll: () => [] }},
 }};
-vm.runInNewContext(periodSrc + `;
+vm.runInNewContext(fmtSrc + ';' + periodSrc + `;
   if (!PC_DATE_FIELDS.includes('entry_date') || !PC_DATE_FIELDS.includes('expense_date')) throw new Error('missing PC_DATE_FIELDS');
   if (!PC_MONEY_VIEWS.includes('chart')) throw new Error('missing chart in PC_MONEY_VIEWS');
   if (!/^[0-9]{{4}}-[0-9]{{2}}$/.test(pcDefaultMonth())) throw new Error('bad pcDefaultMonth: ' + pcDefaultMonth());
@@ -128,7 +129,7 @@ const rpCtx = {{
   localTodayIso: () => '2026-06-15', localMonthIso: () => '2026-06',
   esc: (s) => String(s ?? ''),
 }};
-vm.runInNewContext(rpSrc + `;
+vm.runInNewContext(fmtSrc + ';' + rpSrc + `;
   const [fyStart, fyEnd] = rpDateRangePreset('this_fy', '2026-06-15');
   if (fyStart !== '2026-04-01' || fyEnd !== '2026-06-15') throw new Error('bad this_fy: ' + fyStart + '..' + fyEnd);
   const [lfyStart, lfyEnd] = rpDateRangePreset('last_fy', '2026-06-15');

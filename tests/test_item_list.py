@@ -50,7 +50,7 @@ def test_v101_upgrade_matches_fresh_schema(tmp_path):
         conn.execute(text("INSERT INTO schema_migrations(version, description, applied_at) VALUES (100, 'v100', CURRENT_TIMESTAMP)"))
     apply_migrations(upgraded)
     with upgraded.connect() as conn:
-        assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION == 101
+        assert conn.scalar(text('SELECT MAX(version) FROM schema_migrations')) == LATEST_VERSION >= 101   # later versions add on top
     fi, ui = inspect(fresh), inspect(upgraded)
     assert set(fi.get_table_names()) == set(ui.get_table_names())
     for tbl in ('finance_items', 'finance_direct_bill_lines'):

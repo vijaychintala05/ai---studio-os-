@@ -38,7 +38,7 @@ def _name(u):
 
 
 def _row(u, job, profile, names, viewer):
-    out = {'id': u.id, 'name': _name(u), 'username': u.username, 'role': u.role, 'active': u.active,
+    out = {'id': u.id, 'name': _name(u), 'display_name': u.display_name or '', 'username': u.username, 'role': u.role, 'active': u.active,
            'email': u.email or '', 'phone': u.phone or '', 'joining_date': u.joining_date or '',
            'designation': job['designation'], 'department': job['department'], 'manager_id': job['manager_id'],
            'manager_name': names.get(job['manager_id'], ''), 'work_state': job['work_state'],

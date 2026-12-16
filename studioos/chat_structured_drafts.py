@@ -1,16 +1,20 @@
 """Allowlisted chat drafts using the same input models as the manual forms."""
+import re
 from importlib import import_module
 from typing import Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
 from .chat_query import enabled
+from .people_rules import LEAVE_REQUEST_TYPE
 from .project_membership import TYPE as MEMBERSHIP
 from .security import FINANCE_WRITE
 from .ticket_intelligence import SPLIT_LIMIT_PAISE
 
 # The assistant selects a named operation. Ticket kinds, validators and request keys are server-owned.
 OPERATIONS = {
+    'request_own_leave': {'create': ('people_routes', 'LeaveAsk', LEAVE_REQUEST_TYPE)},
+    'record_client_receipt': {'create': ('sales_routes', 'SalesReceiptIn', 'sales_receipt')},
     'supplier_bill_draft': {'create': ('books_routes', 'DirectBillIn', 'finance_direct_bill')},
     'bill_payment_draft': {
         'supplier_bill': (__name__, 'BillPaymentChatIn', 'finance_direct_bill_payment'),
@@ -95,7 +99,8 @@ OPERATIONS = {
 }
 # Offered only to the agent (STUDIOOS_AGENT_DRAFTS). The older chat path has its own wording for notes and tasks, and
 # its prompt is already close to the request size limit (ai_usage.reserve), so it does not list these.
-AGENT_ONLY = {'timer_and_work_propose': frozenset({'project_note', 'task_comment', 'create_task', 'update_task'}),
+AGENT_ONLY = {'request_own_leave': frozenset({'create'}), 'record_client_receipt': frozenset({'create'}),
+              'timer_and_work_propose': frozenset({'project_note', 'task_comment', 'create_task', 'update_task'}),
               'project_and_work_manage': frozenset({'create_client', 'update_client', 'create_vendor', 'update_vendor',
                                                     'create_project', 'update_project'})}
 # How open_form names a form to the agent when the action table's label does not say what the agent may draft there.
@@ -109,7 +114,7 @@ AGENT_LABELS = {
 CONTACT_AND_PROJECT_KINDS = frozenset({'create_client', 'update_client', 'create_vendor', 'update_vendor',
                                        'create_project', 'update_project', 'update_task'})
 ADDITIONAL_ROLES = {'books_ledger_draft': FINANCE_WRITE}
-IDEMPOTENT = {'sales_advance', 'sales_allocate_advance', 'finance_transfer', 'finance_manual_journal',
+IDEMPOTENT = {'sales_receipt', 'sales_advance', 'sales_allocate_advance', 'finance_transfer', 'finance_manual_journal',
               'finance_direct_bill_payment', 'finance_payment'}
 TICKET_KINDS = frozenset(entry[2] for variants in OPERATIONS.values() for entry in variants.values())
 
@@ -119,6 +124,8 @@ def _model(module, name):
 
 
 def _hidden_fields(kind):
+    if kind == LEAVE_REQUEST_TYPE:
+        return {'user_id'}
     if kind == 'finance_expense':
         return {'request_key', 'site_expense', 'receipt_id', 'receipt_ids', 'receipt_intake_id'}
     if kind == 'finance_direct_bill':
@@ -188,6 +195,8 @@ def prepare(key, fields, source_id, *, agent=False):
     choices = OPERATIONS[key]
     if not agent:
         choices = {op: entry for op, entry in choices.items() if op not in AGENT_ONLY.get(key, ())}
+    if not choices:
+        raise ValueError('This form is available in Ask Studio.')
     supplied = dict(fields)
     operation = supplied.pop('operation', next(iter(choices)))
     if not isinstance(operation, str) or operation not in choices:
@@ -210,6 +219,8 @@ def prepare(key, fields, source_id, *, agent=False):
         if set(supplied) - _allowed(kind):
             raise ValueError('Some details do not belong to this action. Check the details and try again.')
         payload = supplied
+    if kind == LEAVE_REQUEST_TYPE:
+        payload = {field: value for field, value in payload.items() if value is not None}
     if kind == MEMBERSHIP:
         payload['change'] = 'assign' if operation == 'assign_member' else 'remove'
     if kind == 'finance_direct_bill':
@@ -265,6 +276,7 @@ class TaskCreateChatIn(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     due_date: str | None = Field(default=None, min_length=10, max_length=10)
+    subtasks: list[str] | None = Field(default=None, max_length=30)
     assignee: str | None = Field(default=None, max_length=120)
     priority: str | None = Field(default=None, max_length=20)
 
@@ -339,6 +351,7 @@ class TaskUpdateChatIn(BaseModel):
     """A change to an existing task: its number from the tasks table and only what changes."""
     id: int = Field(gt=0)
     title: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    subtasks: list[str] | None = Field(default=None, max_length=30)
     assignee: Optional[str] = Field(default=None, max_length=120)
     due_date: Optional[str] = Field(default=None, min_length=10, max_length=10)
     progress: Optional[int] = Field(default=None, ge=0, le=100)
@@ -421,6 +434,14 @@ class ViewCreateChatIn(BaseModel):
     date_field: str | None = None
 
 
+def _view_suffix(source_id) -> str:
+    """The end of a view id. A stable message id ("m" and digits, AI Chat V2) keeps 24 characters so the whole id
+    survives; any other id (the old chat's random ids) keeps the last 6 characters as it always did.
+    5+28+1+24 fits the 60-character spec id limit."""
+    text = str(source_id)
+    return text[-24:] if re.fullmatch(r'm\d+', text) else text[-6:]
+
+
 def _compile_view_create_payload(payload, source_id):
     scope = payload.get('scope') or 'user'
     if scope not in ('user', 'system'):
@@ -443,7 +464,7 @@ def _compile_view_create_payload(payload, source_id):
         item['filter'] = {'and': filters}
     spec = {
         'spec_version': 1,
-        'id': f'chat.{slug}.{str(source_id)[-6:]}',
+        'id': f'chat.{slug}.{_view_suffix(source_id)}',
         'name': name[:80],
         'primitive': look,
         'source': {'items': [item]},

@@ -1,4 +1,5 @@
 """v0.26: faster screens: a refresh asks only for what the open screen needs. NAS documents and agent data load when that screen opens."""
+from tests.format_js import FORMAT_JS
 import json
 import pathlib
 import subprocess
@@ -10,7 +11,7 @@ def keys(view, role='admin', must2fa=False):
     fn = JS[JS.index('const VIEW_DATA'):JS.index('async function refresh()')]
     script = (f"const state={{view:{json.dumps(view)},user:{{role:{json.dumps(role)}}},mustSetup2fa:{json.dumps(must2fa)},ticketPageOffset:0}};"
               "const hasFinance=()=>['admin','manager','accounts'].includes(state.user.role);const isApprover=()=>['admin','manager'].includes(state.user.role);const isAdmin=()=>state.user.role==='admin';\n"
-              + fn + "\nconsole.log(JSON.stringify(refreshKeys()));")
+              + FORMAT_JS + fn + "\nconsole.log(JSON.stringify(refreshKeys()));")
     return json.loads(subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True).stdout)
 
 

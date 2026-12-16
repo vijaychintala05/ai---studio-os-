@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import AccountingEntity, FinanceDirectBill, FinanceReversal, Party, SalesInvoice, SalesReceipt
+from .amount_text import AmountError, paise_from_digits
 
 TOLERANCE_PAISE = 100
 MAX_ROWS = 20000
@@ -19,13 +20,15 @@ HEADS = ('taxable_paise', 'cgst_paise', 'sgst_paise', 'igst_paise')
 
 
 def _paise(value) -> int:
+    text = str(value if value not in (None, '') else '0').strip() or '0'
     try:
-        d = Decimal(str(value or '0').replace(',', '').strip() or '0')
-    except InvalidOperation:
+        return paise_from_digits(text)
+    except AmountError as error:
+        if error.reason == 'negative':
+            raise ValueError('An amount in the GSTR-2B file is negative.')
+        if error.reason == 'decimals':
+            raise ValueError(f'"{value}" has more than two decimals.')
         raise ValueError(f'"{value}" is not an amount.')
-    if d < 0:
-        raise ValueError('An amount in the GSTR-2B file is negative.')
-    return int((d * 100).to_integral_value())
 
 
 def norm_invoice(number: str) -> str:

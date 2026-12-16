@@ -4,6 +4,7 @@ Books printed dates as 2026-11-10 while the rest of the app shows 10 Nov 2026, a
 "Bill draft #41 sent for approval." without saying that nothing is saved yet or where to find the draft."""
 from __future__ import annotations
 
+from tests.format_js import FORMAT_JS
 import json
 import re
 import shutil
@@ -29,7 +30,7 @@ const pill = text => text;
 const inr = value => `Rs ${value}`;
 const api = async () => ({});
 const notify = () => {};
-""" + DAY_TEXT + "\n" + (STATIC / 'books.js').read_text(encoding='utf-8') + """
+""" + FORMAT_JS + "\n" + DAY_TEXT + "\n" + (STATIC / 'books.js').read_text(encoding='utf-8') + """
 const bills = bkAllBillsHtml({bills: [{id: 4, kind: 'direct_bill', supplier_id: 2, supplier_name: 'Fictional Timber',
   invoice_number: 'FT-9', bill_date: '2026-11-10', due_date: '2026-12-01', status: 'Open', amount_paise: 100000,
   owed_paise: 100000}], counts: {Open: 1}, total: 1});

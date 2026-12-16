@@ -151,6 +151,7 @@ const ctx = {{
 const FIELDS = {json.dumps(fields)};
 ctx.createFields = type => type === 'task' ? FIELDS : [];
 vm.createContext(ctx);
+require({json.dumps(str(STATIC.parents[1] / "tests" / "format_loader.cjs"))})(ctx);
 vm.runInContext({json.dumps(reg)}, ctx);
 vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / 'taskpanel.js'))}, 'utf8'), ctx);
 vm.runInContext(`
@@ -295,6 +296,7 @@ const ctx = {{
 const FIELDS = {json.dumps(PROJECT_FIELDS)};
 ctx.createFields = type => type === 'project' ? FIELDS : [];
 vm.createContext(ctx);
+require({json.dumps(str(STATIC.parents[1] / "tests" / "format_loader.cjs"))})(ctx);
 vm.runInContext({json.dumps(reg)}, ctx);
 vm.runInContext(fs.readFileSync({json.dumps(str(STATIC / 'projectpanel.js'))}, 'utf8'), ctx);
 vm.runInContext(`ppFormState.options = {json.dumps(options)};

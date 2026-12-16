@@ -19,14 +19,14 @@ from sqlalchemy.orm import Session, aliased
 from .access import visible_project_ids
 from .accounting_kernel import BILL_DATE_FIELDS
 from .books_details import DEFAULT_PAYMENT_TERMS_DAYS   # Net 30 for a new client or supplier
-from .chart_rules import postable_clause
+from .chart_rules import newer_mask, postable_clause
 from .tax_engine import DEFAULT_GST_RATE_BPS   # the rate a new line starts at
 from .db import (AccountingEntity, ApprovalTicket, ChatMessage, ChatSession, ClosedAccountingPeriod, Document,
                  FinanceAdvanceAllocation, FinanceBankReconciliation, FinanceCashAdvanceAllocation,
                  FinanceDirectBill, FinanceDirectBillAllocation, FinanceDirectBillLine, FinanceVendorCredit, FinanceDirectBillPayment, GLAccount,
                  FinancePurchaseOrder, FinanceReversal, FinanceSupplierAdvance, FinanceSupplierBill,
                  FinanceSupplierCashAdvance, FinanceSupplierCashPayment, FinanceSupplierPayment,
-                 GLJournal, GLLine, Party, Project, RegisteredBank, User)
+                 FinanceExpenseLine, GLJournal, GLLine, Party, Project, RegisteredBank, User)
 from .deps import get_db
 from .money_format import inr
 from .operating_totals import company_expense_totals, portfolio_totals
@@ -61,6 +61,18 @@ def bank_balance_rows(db):
                                         GLJournal.status == 'posted'))
              .group_by(bank.entity_id, bank.id, bank.display_name, bank.masked_identifier, bank.gl_account_id)
              .order_by(bank.entity_id, bank.id))
+    return db.execute(query)
+
+
+def cash_balance_rows(db):
+    """Each cash account (cash on hand and petty cash) with its balance from posted journals, like bank_balance_rows."""
+    net = case((GLJournal.id.is_(None), 0), (GLLine.side == 'debit', GLLine.amount_paise), else_=-GLLine.amount_paise)
+    query = (select(GLAccount.entity_id, GLAccount.id, GLAccount.name, func.coalesce(func.sum(net), 0).label('balance_paise'))
+             .select_from(GLAccount).outerjoin(GLLine, GLLine.account_id == GLAccount.id)
+             .outerjoin(GLJournal, and_(GLJournal.id == GLLine.journal_id, GLJournal.entity_id == GLAccount.entity_id,
+                                        GLJournal.status == 'posted'))
+             .where(GLAccount.kind == 'cash')
+             .group_by(GLAccount.entity_id, GLAccount.id, GLAccount.name).order_by(GLAccount.entity_id, GLAccount.id))
     return db.execute(query)
 
 
@@ -300,8 +312,11 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
     banks = defaultdict(list)
     for entity_id, bank_id, name, masked, balance, gl_account_id in bank_balance_rows(db):
         # gl_account_id lets the bank feed open a client payment with this bank already chosen as Received into.
-        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': masked, 'balance_paise': int(balance),
+        banks[entity_id].append({'id': bank_id, 'name': name, 'masked': newer_mask(db, gl_account_id) or masked, 'balance_paise': int(balance),
                                  'gl_account_id': gl_account_id})
+    cash = defaultdict(list)
+    for entity_id, account_id, name, balance in cash_balance_rows(db):
+        cash[entity_id].append({'gl_account_id': account_id, 'name': name, 'balance_paise': int(balance)})
     from .sales_receipts import open_invoice_balances
     receivable = defaultdict(lambda: [0, 0])
     for inv, owed in open_invoice_balances(db):
@@ -319,7 +334,7 @@ def books_home(user: User = Depends(permit(*BOOKS_ROLES)), db: Session = Depends
         companies.append({'entity_id': ent.id, 'name': ent.name, 'payable_paise': sum(r['owed_paise'] for r in rows), 'open_bills': sum(1 for r in rows if r['owed_paise'] > 0),
                           'receivable_paise': receivable[ent.id][0], 'open_invoices': receivable[ent.id][1],
                           'posted_expense_paise': expenses.get(ent.id, 0), 'projects': projects[ent.id],
-                          'ageing': ageing(rows), 'banks': banks[ent.id], 'closed_months': list(closed),
+                          'ageing': ageing(rows), 'banks': banks[ent.id], 'cash': cash[ent.id], 'closed_months': list(closed),
                           'unmatched_payments': unmatched_payment_totals(db, ent.id),
                           'owed_by_supplier': sorted(({'party_id': k, 'name': names.get(k, ''), 'owed_paise': v} for k, v in by_supplier.items()), key=lambda x: -x['owed_paise'])[:10]})
     return {'date': today.isoformat(), 'companies': companies, 'projects_without_company': projects[None], 'note': 'Unpaid balances are aged from their due date.'}
@@ -362,6 +377,10 @@ def party_page(party_id: int, date_from: str | None = None, date_to: str | None 
                      'bank_ifsc': getattr(party, 'bank_ifsc', None),
                      'bank_masked_number': getattr(party, 'bank_masked_number', None)},
            'projects': projects, 'amounts': amounts}
+    if user.role in FINANCE_WRITE:
+        out['party']['shipping_address'] = party.shipping_address
+        if party.kind == 'vendor':
+            out['party']['bank_account_name'] = party.bank_account_name
     if user.role in AMOUNT_ROLES:
         if party.kind in CLIENT_KINDS:
             try:
@@ -922,6 +941,7 @@ EXPENSES_LIST_LIMIT = 200
 
 @router.get('/expenses')
 def expenses_list(entity_id: int | None = None, submitted_by: int | None = None, billing: str | None = None, date_from: str | None = None,
+                  project_id: int | None = None,
                   date_to: str | None = None, q: str | None = Query(default=None, max_length=80),
                   user: User = Depends(permit(*AMOUNT_ROLES)), db: Session = Depends(get_db)):
     """Recorded expenses that still stand, newest first, so a wrong one can be reversed or corrected from Books."""
@@ -937,6 +957,8 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
     _report_dates(date_from, date_to)
     if entity_id is not None:
         query = query.where(FinanceExpense.entity_id == entity_id)
+    if project_id is not None:
+        query = query.where(FinanceExpense.project_id == project_id)
     if submitted_by is not None:
         query = query.where(FinanceExpense.submitted_by_id == submitted_by)
     if date_from:
@@ -959,6 +981,12 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
     projects = {p.id: p.name for p in db.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
     out = []
     people = {u.id: (u.display_name or u.username) for u in db.scalars(select(User).where(User.id.in_({r.submitted_by_id for r in rows})))} if rows else {}
+    # The GST rate of a one-line expense, so its Change form opens with it (several lines: None, set line by line).
+    tax_rates, line_counts = {}, {}
+    if rows:
+        for ln in db.scalars(select(FinanceExpenseLine).where(FinanceExpenseLine.expense_id.in_([r.id for r in rows]))):
+            line_counts[ln.expense_id] = line_counts.get(ln.expense_id, 0) + 1
+            tax_rates[ln.expense_id] = ln.tax_bps if line_counts[ln.expense_id] == 1 else None
     want = billing   # the filter the caller asked for; `billing` below is each expense's own status
     for r in rows:
         billing = status_of(db, r)
@@ -981,6 +1009,7 @@ def expenses_list(entity_id: int | None = None, submitted_by: int | None = None,
                     'vendor_id': r.vendor_id, 'expense_account_id': r.expense_account_id, 'project_id': r.project_id,
                     'no_vendor_name': r.no_vendor_name or '', 'paid_through_id': r.paid_through_id,
                     'customer_id': r.customer_id, 'billable_flag': bool(r.billable),
+                    'tax_bps': tax_rates.get(r.id, 0), 'tax_lines': line_counts.get(r.id, 0),
                     'submitted_by_id': r.submitted_by_id, 'submitted_by': people.get(r.submitted_by_id, ''),
                     'can_reverse': not blocked, 'blocked_reason': blocked})
     return {'expenses': out, 'truncated': truncated}
@@ -1720,6 +1749,28 @@ class ExpenseImportIn(BaseModel):
 class ExpenseBulkIn(BaseModel):
     expenses: list[dict] = Field(min_length=1, max_length=50)
     batch_key: str = Field(min_length=8, max_length=80)
+
+
+class EntrySplitIn(BaseModel):
+    entries: list[dict] = Field(min_length=2, max_length=2)
+
+
+@router.post('/entry-split')
+def split_payment_draft(v: EntrySplitIn, user: User = Depends(permit(*FINANCE_WRITE)), db: Session = Depends(get_db)):
+    """One supplier payment or client receipt made partly by bank and partly in cash: two entries on one ticket."""
+    def shared(entry):
+        slots, accounts = entry.get('slots'), entry.get('accounts')
+        if not isinstance(slots, dict) or not isinstance(accounts, dict):
+            raise HTTPException(422, 'Open the form and try again.')
+        return ({k: x for k, x in entry.items() if k not in ('slots', 'accounts', 'idempotency_key')},
+                {k: x for k, x in slots.items() if k not in ('amount', 'settlement')},
+                {k: x for k, x in accounts.items() if k != 'bank'})
+    first, second = v.entries
+    if (shared(first) != shared(second) or first.get('recipe') not in ('vendor_payment', 'client_receipt')
+            or sorted(str(e['slots'].get('settlement')) for e in v.entries) != ['bank', 'cash']):
+        raise HTTPException(422, 'A split is one supplier payment or client receipt, part by bank and part in cash.')
+    t = _multi_item_ticket(db, user, 'finance_text_entry', v.entries, 'Payment split between bank and cash')
+    return {'ticket_id': t.id, 'status': t.status}
 
 
 @router.post('/expenses/split')
@@ -2509,8 +2560,14 @@ def report_export_csv(entity_id: int, kind: str, date_from: str | None = None, d
         body = report_to_csv(kind, data)
     except (ValueError, LookupError) as exc:
         raise HTTPException(404, str(exc))
+    if kind == 'budget-vs-actual':
+        period = year_month
+    elif kind in ('balance-sheet', 'ar-ageing', 'ap-ageing'):
+        period = f'as_of_{as_of or date_to or _today().isoformat()}'
+    else:
+        period = f'{date_from or "start"}_to_{date_to or "latest"}'
     return Response(content=body, media_type='text/csv; charset=utf-8',
-                    headers={'Content-Disposition': f'attachment; filename="studioos-{kind}-{entity_id}.csv"'})
+                    headers={'Content-Disposition': f'attachment; filename="studioos-{kind}-{entity_id}-{period}.csv"'})
 
 
 @router.get('/banks/{bank_id}/brs')
@@ -2583,6 +2640,8 @@ class UpdateAccountIn(BaseModel):
     display_code: str | None = Field(default=None, max_length=30)
     aliases_add: list[str] | None = None
     aliases_remove: list[str] | None = None
+    masked_identifier: str | None = Field(default=None, max_length=40)
+    is_group: bool | None = None
     why: str = Field(default='', max_length=400)
     request_key: str | None = Field(default=None, max_length=120)
 
@@ -2843,6 +2902,8 @@ class PartyEditIn(BaseModel):
     pan: str | None = Field(default=None, max_length=10)
     state_code: str | None = Field(default=None, max_length=2)
     billing_address: str | None = Field(default=None, max_length=300)
+    shipping_address: str | None = Field(default=None, max_length=300)
+    bank_account_name: str | None = Field(default=None, max_length=120)
     payment_terms_days: int | None = Field(default=None, ge=0, le=365)
     default_tds_section: str | None = Field(default=None, max_length=16)
     bank_ifsc: str | None = Field(default=None, max_length=11)
@@ -2869,7 +2930,7 @@ def edit_party_draft(party_id: int, v: PartyEditIn, user: User = Depends(permit(
     changes = {k: (DEFAULT_PAYMENT_TERMS_DAYS if k == 'payment_terms_days' else '') if val is None else val
                for k, val in changes.items()}
     if kind == 'update_client':
-        changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_ifsc', 'bank_masked_number')}
+        changes = {k: val for k, val in changes.items() if k not in ('default_tds_section', 'bank_account_name', 'bank_ifsc', 'bank_masked_number')}
     changes = {k: val for k, val in changes.items() if getattr(party, k, None) != val}
     if not changes:
         raise HTTPException(422, 'Nothing has changed.')
@@ -2986,9 +3047,12 @@ def supplier_bill_payment_history(bill_id: int, user: User = Depends(permit(*FIN
     """Every payment, credit and advance applied to one supplier bill, with how many part-payments were made."""
     from .bookkeeping_share import compose_message, share_block
     from .paid_through import list_accounts
+    from .bill_payment_drafts import payment_availability, pending_payment_totals
     from .pdf_branding import bill_payment_history, load_brand
     bill = _posted_bill_for(db, user, bill_id)
     hist = bill_payment_history(db, bill_id)
+    hist = {**hist, **payment_availability({'direct_bill': True, 'id': bill.id, 'owed_paise': hist['owed_paise']},
+                                           pending_payment_totals(db))}
     vendor = db.get(Party, bill.supplier_id)
     company = db.get(AccountingEntity, bill.entity_id)
     subject, body = compose_message('bill', party=vendor.name if vendor else '', company=company.name if company else '',

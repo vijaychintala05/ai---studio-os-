@@ -5,7 +5,7 @@
 
 Object.assign(state, {coaTool: null, coaDetails: null, coaWatch: null, coaImport: null, coaMoveLines: null, coaMoved: null, coaLedgerId: null});
 
-function catEsc(v) { return esc(String(v ?? '')); }
+const catEsc = esc;
 function catMoney(p) { return coaMoney(Math.abs(Number(p || 0))) + (p > 0 ? ' Dr' : p < 0 ? ' Cr' : ''); }
 
 function catAccountOptions(ch, withBlank, filterFn) {

@@ -300,3 +300,8 @@
 /api/books/journal-templates
 /api/books/manual-journals/{manual_journal_id}/print.pdf
 /api/books/suppliers/{supplier_id}/gst-treatment
+/api/ai/config
+/api/ai/drafts/{draft_id}
+/api/ai/drafts/{draft_id}/receipt
+/api/ai/turns/{turn_id}
+/api/ai/turns/{turn_id}/events

@@ -2,7 +2,7 @@
    Uses the design tokens when they are loaded and plain fallbacks when they are not. Hidden above phone width. */
 .tab-bar{display:none}
 @media (max-width:599px){
-  .tab-bar{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:60;height:calc(64px + env(safe-area-inset-bottom,0px));
+  .tab-bar{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;position:fixed;left:0;right:0;bottom:0;z-index:60;height:calc(64px + env(safe-area-inset-bottom,0px));
     padding-bottom:env(safe-area-inset-bottom,0px);background:var(--card);border-top:var(--line-width,1px) solid var(--line)}
   .tab-bar[hidden]{display:none}
   .tab-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:48px;min-width:48px;padding:6px 2px;border:0;background:transparent;
@@ -26,9 +26,9 @@
 .tab-icon{display:grid;place-items:center;position:relative}
 .tab-btn[aria-current="page"] .icon{stroke-width:2.5}
 
-/* Integration of the theme switch (design tokens) with the 48px icon buttons. Tablets (600px to 760px): the top bar wraps onto a second row so the theme switch and the 44px buttons do not run off the
+/* Integration of the theme switch (design tokens) with the 48px icon buttons. Tablets (600px to 1140px): the top bar wraps onto a second row so the theme switch and the 44px buttons do not run off the
    right edge. Phones (under 600px) keep one slim row: nav.css sets that and loads after this file, so it wins there. */
-@media (min-width: 600px) and (max-width: 760px) {
+@media (min-width: 600px) and (max-width: 1140px) {
   .topbar { height: auto; min-height: 74px; flex-wrap: wrap; row-gap: 6px; padding-top: 8px; padding-bottom: 8px; }
   .top-right { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; row-gap: 6px; }
   .theme-switch { margin-right: 0; }

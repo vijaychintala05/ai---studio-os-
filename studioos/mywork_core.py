@@ -450,10 +450,12 @@ def daily_brief(
     # 2. Waiting on you (approvals)
     if approvals and len(lines) < 4:
         n_app = len(approvals)
-        money_paise = sum(int(i.get('amount_paise') or 0) for i in approvals if i['work_type'] == 'money_approval')
+        amounts = [int(i.get('amount_paise') or 0) for i in approvals if i['work_type'] == 'money_approval']
+        money_paise = sum(amounts)
         base = f"{n_app} approval{'s' if n_app != 1 else ''} waiting for your decision"
         if role in ('accounts', 'admin') and money_paise > 0:
-            base += f" ({format_inr_paise(money_paise)} total)"
+            scope = "with an amount shown" if any(not amount for amount in amounts) else "total"
+            base += f" ({format_inr_paise(money_paise)} {scope})"
         lines.append({'text': base + '.', 'item_id': approvals[0]['id']})
 
     # 3. Blocked

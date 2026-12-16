@@ -29,7 +29,7 @@ function ibMarkText(text, unsure) {
 const IB_NATIVE_TYPES = [{key:'system.supplier',title:'Suppliers'},{key:'system.client',title:'Clients'},{key:'system.task',title:'Project tasks'}];
 function ibTablePanel(it) {
   const t = state.ib.table;
-  if (!t) return `<div class="ib-actions"><label>Into<select class="form-input" id="ibTableType"><option value="">A new kind of record</option>${[...(['admin','manager'].includes(state.user?.role) ? IB_NATIVE_TYPES : []), ...(state.ib.types || [])].map(x =>
+  if (!t) return `<div class="ib-actions"><label>Into<select class="form-input" id="ibTableType"><option value="">A new kind of record</option>${[...(roleIn('APPROVER_ROLES') ? IB_NATIVE_TYPES : []), ...(state.ib.types || [])].map(x =>
     `<option value="${esc(x.key)}">${esc(x.title)}</option>`).join('')}</select></label><label>Project (for task lists)<select class="form-input" id="ibImportProject"><option value="">Choose a project</option>${(state.projects || []).map(p => `<option value="${Number(p.id)}">${esc(p.name)}</option>`).join('')}</select></label> <button class="btn btn-secondary btn-sm" data-ib="table">Match columns</button></div>`;
   if (t.new_type) return `<p><strong>New kind of record: ${esc(t.new_type.title)}</strong> (${Number(t.rows)} rows)</p><ul class="rs-impact">${t.new_type.fields.map(f =>
     `<li>${esc(f.meaning)} → ${esc(f.type)}${f.options ? ' (' + esc(f.options.join(', ')) + ')' : ''}</li>`).join('')}</ul>

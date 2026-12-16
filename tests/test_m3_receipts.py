@@ -109,3 +109,36 @@ def test_v58_upgraded_schema_matches_fresh_schema(tmp_path):
     finally:
         fresh.dispose()
         upgraded.dispose()
+
+
+def test_project_accounting_separates_cash_received_from_tds_withheld(admin):
+    """Finding 35: 'settled' includes the client's TDS; the money that reached the bank does not."""
+    from studioos.financial_statements import project_accounting_summary
+    entity_id, _, _, _, proj_id = _setup_company_and_vendor(admin)
+    sa = _setup_sales_accounts(entity_id)
+    with SessionLocal() as db:
+        tds_rec = GLAccount(entity_id=entity_id, code='1211', name='TDS Receivable', kind='asset', active=True, posting_allowed=True)
+        bank = db.query(GLAccount).filter_by(entity_id=entity_id, kind='bank').first()
+        db.add(tds_rec)
+        db.commit()
+        tds_id, bank_id = tds_rec.id, bank.id
+    inv = write(admin, 'post', '/api/sales/invoices', {
+        'entity_id': entity_id, 'client_id': sa['client_id'], 'project_id': proj_id,
+        'invoice_number': 'INV-TDS-001', 'invoice_date': '2026-11-10', 'due_date': '2026-12-10',
+        'supply_type': 'intra', 'ar_account_id': sa['ar_id'],
+        'cgst_account_id': sa['cgst_id'], 'sgst_account_id': sa['sgst_id'],
+        'lines': [{'income_account_id': sa['rev_id'], 'description': 'Design milestone', 'sac_hsn': '998391',
+                   'quantity': 1, 'rate_paise': 100_000, 'tax_rate_bps': 1800}]})
+    assert write(admin, 'post', f'/api/tickets/{inv.json()["ticket_id"]}/approve-and-save', {'confirmed': [], 'note': 'ok'}).status_code == 200
+    inv_id = admin.get(f'/api/sales/invoices?entity_id={entity_id}').json()['invoices'][0]['id']
+    rec = write(admin, 'post', '/api/sales/receipts', {
+        'invoice_id': inv_id, 'deposit_account_id': bank_id, 'tds_account_id': tds_id,
+        'amount_paise': 100_000, 'tds_paise': 18_000, 'receipt_date': '2026-11-12', 'reference': 'NEFT-TDS-1'})
+    assert rec.status_code == 200, rec.text
+    assert write(admin, 'post', f'/api/tickets/{rec.json()["ticket_id"]}/approve-and-save', {'confirmed': [], 'note': 'ok'}).status_code == 200
+    with SessionLocal() as db:
+        acc = project_accounting_summary(db, proj_id)
+    assert acc['invoiced_paise'] == 118_000 and acc['receivable_paise'] == 0
+    assert acc['collected_paise'] == 118_000            # settled, including the tax the client withheld
+    assert acc['received_paise'] == 100_000             # money that reached the bank
+    assert acc['tds_withheld_paise'] == 18_000

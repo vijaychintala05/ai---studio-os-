@@ -12,7 +12,7 @@ from sqlalchemy import func, select, true
 
 from . import time_rules_core as core
 from .access import can_access_project, can_access_task
-from .db import ApprovalTicket, Config, Task, TicketRecordEvent, User, add_audit, now
+from .db import ApprovalTicket, ApprovalTicketItem, Config, Task, TicketRecordEvent, User, add_audit, now
 from .form_fields import SALARY_TYPE
 from .time_models import CostRate, StaffSalary, TaskEstimate, TimeEntry, TimeEntryLog, WorkHoliday, WorkLeave
 from .work_mgmt_models import LeaveRequest
@@ -46,7 +46,7 @@ SETTING_LABELS = {   # what the Working time screen calls each setting, so an er
     'work_monthly_hours': 'The hours worked in a month',
 }
 from .roles import RATE_ROLES       # everyone else never sees a rate or a cost
-from .roles import MANAGE_ROLES
+from .roles import MANAGE_ROLES, TIME_LOG_ROLES
 
 
 def studio_zone():
@@ -187,7 +187,7 @@ def validate(db, item):
 
 def _validate_time_log(db, item, d):
     user = _actor(db, item)
-    _need_roles(user, ('admin', 'manager', 'architect', 'site_engineer'))
+    _need_roles(user, TIME_LOG_ROLES)
     if d.get('source', 'manual') not in ('manual', 'timer'):
         raise ValueError('source must be manual or timer')
     activity = d.get('activity') or None
@@ -225,7 +225,15 @@ def _review(db, item, d, action):
 
 
 def _validate_time_submit(db, item, d):
-    _review(db, item, d, 'submit')
+    entry, _ = _review(db, item, d, 'submit')
+    last_change = db.scalar(select(TimeEntryLog.created_at).where(
+        TimeEntryLog.entry_id == entry.id, TimeEntryLog.action.in_(('edited', 'sent_back')),
+    ).order_by(TimeEntryLog.id.desc()).limit(1))
+    if last_change and item.created_at:
+        changed = last_change.replace(tzinfo=last_change.tzinfo or dt.timezone.utc)
+        drafted = item.created_at.replace(tzinfo=item.created_at.tzinfo or dt.timezone.utc)
+        if drafted <= changed:
+            raise ValueError('This time entry changed after it was submitted. Ask the person to submit it again.')
 
 
 def _closed_month_check(db, e):
@@ -297,6 +305,13 @@ def _validate_leave_cancel(db, item, d):
     row = _leave_row(db, d)
     if row is None or getattr(row, 'retired_at', None) or getattr(row, 'status', 'approved') not in ('approved', 'pending'):
         raise ValueError('That leave does not exist or was already cancelled')
+    own_id = getattr(item, 'id', None)
+    for other in db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.item_type == 'leave_cancel',
+                                                             ApprovalTicketItem.status == 'pending')):
+        data = other.after_data or {}
+        if other.id != own_id and data.get('leave_id') == d.get('leave_id') \
+                and (data.get('source') or '') == (d.get('source') or ''):
+            raise ValueError('A cancellation for this leave is already waiting for a decision')
     if row.user_id != user.id:
         _need_roles(user, MANAGE_ROLES)
 

@@ -21,11 +21,11 @@ EXPENSE_FIELDS = {
 }
 EXPENSE_EVENT = 'DIRECT_EXPENSE_POSTED'
 CORRECTION_REQUIRED = {'expense_id', 'before_amount_paise', 'amount_paise', 'reason'}
-# What a correction may change besides the amount and note: the rest of the expense's own create fields. Everything
-# else (tax, receipt, mark-up) is carried over from the posted expense.
+# What a correction may change besides the amount and note: the rest of the expense's own create fields, and the GST
+# rate of a one-line expense (tax_bps). The receipt and mark-up are carried over from the posted expense.
 CORRECTION_CHANGES = ('date', 'vendor_id', 'no_vendor_name', 'paid_through_id', 'expense_account_id', 'project_id',
                       'customer_id', 'billable', 'reference_number')
-CORRECTION_FIELDS = CORRECTION_REQUIRED | {'note'} | set(CORRECTION_CHANGES)
+CORRECTION_FIELDS = CORRECTION_REQUIRED | {'note', 'tax_bps'} | set(CORRECTION_CHANGES)
 ASK_EXPENSE_REQUEST_PREFIX = 'ask-expense:'
 DEFAULT_NO_VENDOR_LIMIT = 200_000
 
@@ -411,6 +411,47 @@ def reverse(db, item, actor):
     return {'type': 'reversing_journal', 'id': journal.id, 'item_id': item.id, 'journal_id': journal.id}
 
 
+def _expense_lines(db, expense_id):
+    from .db import FinanceExpenseLine
+    return list(db.scalars(select(FinanceExpenseLine).where(FinanceExpenseLine.expense_id == expense_id)
+                           .order_by(FinanceExpenseLine.id)))
+
+
+def _one_rate(lines):
+    """The GST rate of an expense: 0 without lines, the line's rate for one line, None for several lines."""
+    if not lines:
+        return 0
+    return lines[0].tax_bps if len(lines) == 1 else None
+
+
+def _carry_tax(original, replacement, old_lines, new_bps, amount, tax_changed):
+    """The replacement keeps the expense's GST lines, or takes the new GST rate. The corrected amount is what was paid,
+    so a rate is taken as included in it. An itemised expense (several lines) keeps its lines only at the same amount."""
+    replacement.pop('tax_mode', None)
+    replacement.pop('place_of_supply', None)
+    if len(old_lines) > 1:
+        if tax_changed:
+            raise ValueError('This expense has several lines, so its GST is set line by line. Reverse it and record it again to change the GST.')
+        if amount != original.amount_paise:
+            raise ValueError('This expense has several lines, so its amount is set line by line. Reverse it and record it again to change the amount.')
+        if replacement.get('expense_account_id') != old_lines[0].account_id:
+            raise ValueError('This expense has several lines; its first line keeps its account. Reverse it and record it again to change it.')
+        replacement['lines'] = [{'expense_account_id': ln.account_id, 'description': ln.description,
+                                 'amount_paise': ln.typed_paise, 'tax_bps': ln.tax_bps} for ln in old_lines]
+        replacement['tax_mode'] = original.tax_mode
+        if original.place_of_supply:
+            replacement['place_of_supply'] = original.place_of_supply
+        return
+    if not new_bps:
+        return   # no GST: a plain expense, as Record expense posts one
+    description = old_lines[0].description if old_lines else ''
+    replacement['lines'] = [{'expense_account_id': replacement.get('expense_account_id'), 'description': description,
+                             'amount_paise': amount, 'tax_bps': new_bps}]
+    replacement['tax_mode'] = 'inclusive'
+    if original.place_of_supply:
+        replacement['place_of_supply'] = original.place_of_supply
+
+
 def correction_details(db, data, actor):
     from .accounting_kernel import positive_minor
 
@@ -426,9 +467,15 @@ def correction_details(db, data, actor):
     changes = {key: data[key] for key in CORRECTION_CHANGES if key in data and data[key] != getattr(original, key)}
     if 'reference_number' in changes and (changes['reference_number'] or None) == (original.reference_number or None):
         changes.pop('reference_number')
+    old_lines = _expense_lines(db, original.id)
+    old_bps = _one_rate(old_lines)
+    new_bps = data.get('tax_bps', old_bps)
+    if new_bps is not None and (type(new_bps) is not int or new_bps < 0):
+        raise ValueError('Choose a GST rate for the expense.')
+    tax_changed = new_bps != old_bps
     if (original.amount_paise == data['amount_paise'] and isinstance(note, str) and original.note == note.strip()
-            and not changes):
-        raise ValueError('Change the amount, date, supplier, paid through, account, customer, project, reference or note of the expense first.')
+            and not changes and not tax_changed):
+        raise ValueError('Change the amount, date, supplier, paid through, account, customer, project, reference, tax or note of the expense first.')
     replacement = {key: getattr(original, key) for key in (
         'date', 'vendor_id', 'no_vendor_name', 'category_id', 'paid_through_id', 'expense_account_id',
         'project_id', 'receipt_id', 'note', 'tax_mode', 'place_of_supply', 'billable',
@@ -452,6 +499,7 @@ def correction_details(db, data, actor):
             replacement[key] = value
     if not replacement.get('billable'):
         replacement.pop('markup_bps', None)   # a mark-up is only for a billable expense
+    _carry_tax(original, replacement, old_lines, new_bps, data['amount_paise'], tax_changed)
     replacement.update(no_vendor=replacement.get('vendor_id') is None, amount_paise=data['amount_paise'], note=note,
                        request_key=f"correct-expense:{original.id}:{data['amount_paise']}")
     validate(db, replacement, actor)

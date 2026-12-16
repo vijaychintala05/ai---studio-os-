@@ -14,6 +14,7 @@ PRESETS = ('this_month', 'last_month', 'this_quarter', 'last_quarter', 'this_yea
            'month_to_date', 'quarter_to_date', 'year_to_date', 'custom')
 MAX_COMPARE = 6
 from .chart_of_accounts import FY_START_MONTH, fy_start as _fy_start   # the one financial-year rule
+from .validators import day_or_none
 
 
 def _quarter_start(day: date) -> date:
@@ -61,13 +62,10 @@ def preset_range(preset: str, today: date | None = None) -> tuple[str, str]:
 
 
 def _day(value, label):
-    try:
-        d = date.fromisoformat(str(value))
-        if d.isoformat() != str(value):
-            raise ValueError
-        return d
-    except ValueError:
+    d = day_or_none(value)
+    if d is None:
         raise ValueError(f'{label} must be a real day written as YYYY-MM-DD.')
+    return d
 
 
 def resolve_period(params: dict) -> tuple[str | None, str | None]:

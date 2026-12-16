@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from .validators import day_or_none
 
 LINK_KINDS = ('hard', 'soft', 'related', 'duplicate')
 PRECEDENCE_KINDS = ('hard', 'soft')            # these have a direction, so a loop through them is refused
@@ -36,10 +37,10 @@ def _key(value, what):
 
 
 def _date(value, what):
-    try:
-        return dt.date.fromisoformat(value)
-    except (TypeError, ValueError):
-        raise ValueError(f'{what} must be a date like 2026-03-31') from None
+    day = day_or_none(value)
+    if day is None:
+        raise ValueError(f'{what} must be a date like 2026-03-31')
+    return day
 
 
 # ---------------------------------------------------------------- dependencies

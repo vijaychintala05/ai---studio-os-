@@ -50,8 +50,10 @@ def test_the_supplier_page_row_shows_reversed_not_paid():
     import subprocess
 
     from .test_books_render import BOOKS_SCRIPT
+    from .format_js import FORMAT_JS
     script = """
 const state = {user: {role: 'admin'}};
+""" + FORMAT_JS + """
 const document = {addEventListener() {}};
 let render = () => {};
 let switchView = () => {};

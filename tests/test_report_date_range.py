@@ -50,3 +50,15 @@ def test_the_to_date_box_cannot_be_set_before_the_from_date():
     import pathlib
     js = (pathlib.Path(__file__).resolve().parents[1] / 'studioos' / 'static' / 'reports.js').read_text()
     assert 'needsFrom && state.rp.dateFrom ? ` min="${esc(state.rp.dateFrom)}"`' in js
+
+
+def test_csv_filename_identifies_the_selected_period(admin):
+    entity, _, _ = _setup_with_chart(admin)
+    url = '/api/books/reports/export.csv'
+    dated = admin.get(url, params={'entity_id': entity, 'kind': 'trial-balance',
+                                   'date_from': '2026-04-01', 'date_to': '2026-04-30'})
+    assert dated.status_code == 200
+    assert '2026-04-01_to_2026-04-30' in dated.headers['content-disposition']
+    as_of = admin.get(url, params={'entity_id': entity, 'kind': 'balance-sheet', 'as_of': '2026-04-30'})
+    assert as_of.status_code == 200
+    assert 'as_of_2026-04-30' in as_of.headers['content-disposition']

@@ -22,6 +22,7 @@ global.render = () => {};
 global.api = async () => ({});
 global.rpReportsView = () => '<div>reports</div>';
 global.RP_VIEWS = {reports: ['Financial Reports', global.rpReportsView]};
+require('node:vm').runInThisContext(fs.readFileSync(process.argv[1].replace('books_more.js', 'format.js'), 'utf8'));
 eval(fs.readFileSync(process.argv[1], 'utf8') + '\nglobal.__bm = {bmPaise, bmTables};');
 const out = {};
 out.none = rpReportsView();

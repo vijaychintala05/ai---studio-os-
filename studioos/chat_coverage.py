@@ -88,6 +88,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     # ---- never: not for chat ---------------------------------------------------------------------------------------
     (r'^GET /$', NEVER, 'The app page itself.'),
     (r'^GET /(health|sw\.js|manifest\.webmanifest)$', NEVER, 'Health check, offline helper and install details for the browser.'),
+    (r'^\w+ /api/ai/(turns|drafts|config)', NEVER, 'The chat\'s own delivery routes (AI Chat V2): they carry the conversation itself, so they are not something to ask the chat to do.'),
     (r'^\w+ /mcp$', NEVER, 'The external AI connector has its own sign-in (a later decision in the plan).'),
     (r'^\w+ /portal-api/.*$', NEVER, 'The client portal is for clients, on its own address.'),
     (r'^POST /api/auth/(login|logout)$', NEVER, 'Signing in and out is not a chat action.'),
@@ -162,7 +163,7 @@ RULES: tuple[tuple[str, str, object], ...] = (
     (r'^POST /api/books/account-budgets/(year|copy-year)$', LINK, 'books'),
     (r'^GET /api/books/suppliers/\{supplier_id\}/gst-treatment$', LINK, 'books'),
     (r'^(POST /api/books/(journal-templates|journal-templates/\{template_id\}/remove|journal-templates/\{template_id\}/use|manual-journals/import|manual-journals/\{manual_journal_id\}/(copy|reverse-on))|GET /api/books/(journal-templates|manual-journals/\{manual_journal_id\}/print\.pdf))$', LINK, 'books'),
-    (r'^(POST /api/books/(tags|tags/assign|fixed-assets|fixed-assets/depreciate|expenses/split|expenses/bulk|expenses/import|expenses/\{expense_id\}/clone)|GET /api/books/(tags|fixed-assets|expenses/inbox-matches))$', LINK, 'books'),
+    (r'^(POST /api/books/(tags|tags/assign|fixed-assets|fixed-assets/depreciate|entry-split|expenses/split|expenses/bulk|expenses/import|expenses/\{expense_id\}/clone)|GET /api/books/(tags|fixed-assets|expenses/inbox-matches))$', LINK, 'books'),
     (r'^GET /api/books/(bank-lines/set-aside|deposits/pending|finance-people)$', LINK, 'books'),
     (r'^GET /api/books/(reports/moved-entries|bank-dashboard/\{bank_id\})$', LINK, 'books'),
     (r'^POST /api/books/(bank-matches(/undo|/pairs)?|bank-lines/(exclude|restore|categorise)|bank-periods/(reconcile|undo)|deposits|bank-access|bank-feed/\{bank_id\}/approve-suggested)$', LINK, 'books'),

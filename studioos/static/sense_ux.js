@@ -10,7 +10,7 @@ const SENSE_AI = {thinking: false, messages: []};
 
 function senseQuickItemsForRole(role) {
   const groups = [];
-  if (['admin', 'accounts'].includes(role)) {
+  if (roleIn('BOOKS_ROLES', role)) {
     groups.push({
       label: 'Books & Purchases',
       items: [
@@ -26,7 +26,7 @@ function senseQuickItemsForRole(role) {
       ],
     });
   }
-  if (['admin', 'manager', 'accounts'].includes(role)) {
+  if (roleIn('MONEY_READ_ROLES', role)) {
     groups.push({
       label: 'Sales & Projects',
       items: [
@@ -35,7 +35,7 @@ function senseQuickItemsForRole(role) {
       ],
     });
   }
-  if (['admin', 'manager', 'site_engineer'].includes(role)) {
+  if (roleIn('SITE_EXPENSE_ROLES', role)) {
     groups.push({
       label: 'Studio & Site',
       items: [
@@ -102,6 +102,7 @@ function closeSenseDrawer() {
   SENSE_DRAWER.open = false;
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.ticketId = null;
+  SENSE_DRAWER.review = null;
   scrim.classList.remove('open');
   drawer.classList.remove('open', 'sense-drawer-ask');
   setTimeout(() => {
@@ -216,8 +217,9 @@ async function senseOpenAction(actionId) {
   if (actionId === 'expenses') {
     openSenseDrawer('Expenses', 'Recorded expenses, newest first. Change or reverse a wrong one; both go for approval.', '<div class="loading">Loading expenses…</div>', '', 'expenses');
     try {
-      const d = await api('/api/books/expenses');
-      if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
+      const projectId = state.scope?.project_id;
+      const d = await api('/api/books/expenses' + (projectId ? '?project_id=' + Number(projectId) : ''));
+      if (state.scope?.project_id === projectId && SENSE_DRAWER.open && SENSE_DRAWER.kind === 'expenses') $('senseDrawerBody').innerHTML = bkExpensesHtml(d);
     } catch (err) {
       notify(err.message, true);
       closeSenseDrawer();
@@ -270,6 +272,9 @@ function senseReviewRows(items) {
   const words = key => String(key).replace(/_paise$/, '').replace(/_bps$/, '').replace(/_id$/, '').replace(/_/g, ' ');
   const hidden = ['request_key', 'idempotency_key'];
   return (items || []).map(it => {
+    if (it.shared_review) {
+      return `<dt><strong>Change</strong></dt><dd><strong>${esc(it.title)}</strong>${proposedValues(it, it.after)}${approvalFiles(it)}${approvalWarnings(it)}</dd>`;
+    }
     const shown = it.display_values || {};
     // An id the server could not name ("bill 1", "paid through 3") means nothing to the reader, so it is left out.
     const fields = Object.entries(it.after || {}).filter(([k, v]) => !hidden.includes(k) && v !== null && v !== '' &&
@@ -283,6 +288,7 @@ function senseReviewRows(items) {
 
 async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
   if (!ticketId) return;
+  SENSE_DRAWER.review = null;
   SENSE_DRAWER.ticketId = Number(ticketId);
   const session = state.session;
   const isCurrent = () => state.session === session && SENSE_DRAWER.open &&
@@ -312,6 +318,7 @@ async function senseOfferImmediateReview(ticketId, heading = 'Draft created') {
     const foot = `${approveBtn}<button type="button" class="btn btn-secondary" data-sense-goto-inbox="1">Open Inbox</button>` +
       `<button type="button" class="btn btn-secondary" data-sense-close="1">Done</button>`;
     if (isCurrent()) {
+      SENSE_DRAWER.review = ticket;
       $('senseDrawerBody').innerHTML = body;
       const footEl = $('senseDrawerFoot');
       if (footEl) { footEl.innerHTML = foot; footEl.hidden = false; }
@@ -374,8 +381,13 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('[data-sense-goto-inbox]')) {
+    const review = SENSE_DRAWER.review;
+    state.ticketDetail = review && review.id === SENSE_DRAWER.ticketId ? review : null;
+    state.ticketFilter = 'all';
+    state.ticketPageOffset = 0;
     closeSenseDrawer();
     switchView('tickets');
+    document.getElementById('ticketReview')?.scrollIntoView({block: 'start'});
     return;
   }
   const approveBtn = e.target.closest('[data-sense-approve]');
@@ -409,7 +421,7 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.defaultPrevented && !$('dpSheet')) {
     senseCloseQuickMenu();
     if (SENSE_DRAWER.open) closeSenseDrawer();
   }
@@ -462,6 +474,8 @@ document.addEventListener('submit', async e => {
     const btn = aForm.querySelector('button[type="submit"]');
     if (btn) btn.disabled = true;
     try {
+      const codeProblem = accountCodeProblem(aForm.code.value, 'new');
+      if (codeProblem) throw new Error(codeProblem);
       const res = await api('/api/books/accounts', {
         method: 'POST',
         body: JSON.stringify({
@@ -512,7 +526,8 @@ function senseContactsBodyHtml() {
     [['all', 'All'], ['vendor', 'Suppliers'], ['client', 'Clients']].map(([k, l]) =>
       `<button type="button" class="sense-filter-pill${SENSE_CONTACTS.filter === k ? ' active' : ''}" data-sense-cfilter="${k}">${l}</button>`
     ).join('') +
-    `<input type="search" class="form-input" id="senseContactSearch" placeholder="Filter by name or GSTIN…" value="${esc(SENSE_CONTACTS.query)}">` +
+    `<label class="form-label" for="senseContactSearch">Filter by name or GSTIN</label>` +
+    `<input type="search" class="form-input" id="senseContactSearch" value="${esc(SENSE_CONTACTS.query)}">` +
     `</div>`;
   const rows = all.map(c => {
     const client = c.kind === 'client';
@@ -641,7 +656,7 @@ if (typeof tickets === 'function') {
       : empty('◇', 'No matching requests', 'Change requests for this filter appear here.');
     const rightPane = state.ticketDetail
       ? ticketDetail(state.ticketDetail)
-      : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Pick any request on the left to review its fields, journal lines, and approve or reject.')}</div></section>`;
+      : !filtered.length ? '' : `<section class="panel"><div class="panel-body">${empty('◇', 'Select a change request', 'Choose a request from the list to review its details and available actions.')}</div></section>`;
     const rangeText = allRows.length ? `Showing ${offset + 1}–${offset + allRows.length}` : 'Showing 0';
     return head('Change requests', 'Review proposed changes side by side and approve what is ready.') +
       filters +

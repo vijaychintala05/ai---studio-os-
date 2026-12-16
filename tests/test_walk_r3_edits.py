@@ -51,7 +51,7 @@ const ctx = vm.createContext({esc: s => String(s ?? '').replace(/&/g, '&amp;').r
       parties: [{id: 11, name: 'Fictional Paints'}, {id: 12, name: 'Fictional Tiles'}],
       customers: [{id: 41, name: 'Fictional Client'}],
       paid_through: [{id: 51, name: 'Fictional Cash'}, {id: 52, name: 'Fictional Bank'}]}]}}}}});
-for (const f of ['bkParsePaise', 'bkExpenseEditOpts', 'bkExpenseEditHtml', 'bkExpenseEditChanges', 'bkExpensesHtml']) vm.runInContext(pick(f), ctx);
+for (const f of ['bkParsePaise', 'bkExpenseEditOpts', 'bkExpenseTaxField', 'bkExpenseEditHtml', 'bkExpenseEditChanges', 'bkExpensesHtml']) vm.runInContext(pick(f), ctx);
 const row = {id: 3, entity_id: 1, date: '2026-11-30', vendor: 'Fictional Paints', vendor_id: 11, note: 'Primer', project: 'Fictional Villa',
   project_id: 31, expense_account_id: 21, paid_through: 'Fictional Cash', paid_through_id: 51, amount_paise: 12345,
   reference_number: 'INV-1', customer_id: null, billable_flag: false, no_vendor_name: '', can_reverse: true};
@@ -258,3 +258,43 @@ def test_a_quote_line_with_a_discount_shows_the_rate_it_saves():
     sales = (STATIC / 'sales.js').read_text(encoding='utf-8')
     preview = sales[sales.index('function salesPreview'):sales.index("if (['quote', 'revise', 'invoice'].includes(type)) {\n      const site")]
     assert 'Rate after discount' in preview and '(saved as the rate)' in preview
+
+
+# ------------------------------------------------------------------ 3. found by the fourth walk (run 9)
+
+@needs_node
+def test_an_account_code_the_server_would_refuse_is_named_before_sending():
+    got = _node(r"""
+const fs = require('node:fs'); const vm = require('node:vm');
+const ctx = vm.createContext({esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')});
+vm.runInContext(fs.readFileSync('studioos/static/account_fields.js', 'utf8'), ctx);
+ctx.acct = {id: 9, name: 'Fictional Bank Charges', account_type: 'expense', code: 'BANK_CHARGES', display_code: 'BANK_CHARGES'};
+let spaced = '';
+try { vm.runInContext("accountEditChanges(acct, {display_code: 'BANK_CHARGES W'})", ctx); } catch (e) { spaced = e.message; }
+console.log(JSON.stringify({
+  spaced,
+  dotted: vm.runInContext("accountEditChanges(acct, {display_code: 'BANK.CHG-2'})", ctx),
+  newSpaced: vm.runInContext("accountCodeProblem('LIGHT FIT', 'new')", ctx),
+  newDotted: vm.runInContext("accountCodeProblem('LIGHT.FIT', 'new')", ctx),
+  newOk: vm.runInContext("accountCodeProblem('LIGHT_FIT', 'new')", ctx),
+  empty: vm.runInContext("accountCodeProblem('', 'new')", ctx),
+  createHtml: vm.runInContext('accountCreateFieldsHtml({types: []})', ctx),
+  editHtml: vm.runInContext('accountEditFieldsHtml(acct, {types: []})', ctx)}));
+""")
+    assert 'no spaces' in got['spaced']                       # the walk's 'BANK_CHARGES W' reached the server and failed
+    assert got['dotted'] == {'display_code': 'BANK.CHG-2'}
+    assert 'no spaces' in got['newSpaced'] and got['newDotted'] and got['newOk'] == '' and got['empty'] == ''
+    assert 'name="code" class="form-input" maxlength="30" pattern=' in got['createHtml']
+    assert 'name="display_code" class="form-input" maxlength="30" pattern=' in got['editHtml']
+    for name in ('chart.js', 'sense_ux.js'):                   # both New account forms check before sending
+        assert "accountCodeProblem(" in (STATIC / name).read_text(encoding='utf-8'), name
+
+
+@needs_node
+def test_the_expense_change_form_has_a_billable_tick_box_like_record_expense():
+    got = _node(EXPENSE)
+    assert '<input type="checkbox" name="billable" value="true">' in got['html']
+    assert 'name="billable" class="form-input"' not in got['html']   # no longer a Yes/No list
+    books = (STATIC / 'books.js').read_text(encoding='utf-8')
+    submit = books[books.index("closest?.('#bkExpenseEditForm')"):]
+    assert "el.type === 'checkbox' ? (el.checked ? el.value : '')" in submit[:800]

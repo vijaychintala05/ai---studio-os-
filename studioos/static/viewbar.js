@@ -234,7 +234,7 @@ function fbBuilderPanel() {
     `${b.error ? `<p class="fb-error" role="alert">${esc(b.error)}</p>` : ''}${preview}` +
     `<div class="fb-actions"><button type="button" class="btn btn-secondary" data-fb="b-preview"${b.busy ? ' disabled' : ''}>Check it</button>` +
     `<button type="button" class="btn btn-primary" data-fb="b-save" data-scope="user"${b.busy ? ' disabled' : ''}>Save just for me</button>` +
-    `${['admin', 'manager'].includes(state.user?.role) ? `<button type="button" class="btn btn-primary" data-fb="b-save" data-scope="system"${b.busy ? ' disabled' : ''}>Send for approval for everyone</button>` : ''}` +
+    `${roleIn('APPROVER_ROLES') ? `<button type="button" class="btn btn-primary" data-fb="b-save" data-scope="system"${b.busy ? ' disabled' : ''}>Send for approval for everyone</button>` : ''}` +
     `<button type="button" class="btn btn-secondary" data-fb="b-close">Cancel</button></div></form></section>`;
 }
 

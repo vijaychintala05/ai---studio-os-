@@ -8,7 +8,7 @@ const bkDay = typeof dayText === 'function' ? dayText : day => String(day ?? '')
 
 Object.assign(state, {bk: {home: null, party: null, partyId: null, activePanel: null, billOpts: null, billPrefillVendor: null, dueData: null, dueCompanyId: null, dueFilterVendor: null, journalOpts: null}});
 
-const bkRs = p => inr(Number(p || 0) / 100);
+const bkRs = paiseText;
 const BK_AGE = {not_due: 'Not due yet', current: '1 to 30 days late', days_31_60: '31 to 60 days late', days_61_90: '61 to 90 days late', over_90: 'Over 90 days late'};
 
 // Where an unpaid bill stands against its due date, in words.
@@ -74,19 +74,24 @@ function bkAgeing(a) {
 function bkCompanyProjects(projects, label = 'Projects') {
   if (!projects?.length) return '';
   const rows = projects.map(p => '<tr><td><button type="button" class="cx-link" data-project-open="'+Number(p.id)+'">'+esc(p.name)+
-    '</button></td><td class="num">'+esc(bkRs(p.budget_paise))+'</td><td class="num">'+esc(bkRs(p.cost_to_date_paise))+'</td></tr>').join('');
+    '</button></td><td class="num">'+esc(p.budget_undecided||p.budget_paise==null?'Not decided':bkRs(p.budget_paise))+'</td><td class="num">'+esc(bkRs(p.cost_to_date_paise))+'</td></tr>').join('');
   return '<h3 class="w-sub">'+esc(label)+'</h3><div class="w-table-wrap"><table class="w-table">'+
     '<thead><tr><th scope="col">Project</th><th scope="col" class="num">Budget</th><th scope="col" class="num">Cost to date</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function bkHomeView() {
-  if (!['admin', 'accounts'].includes(state.user?.role)) return head('Books', 'Books are for the owner and accounts.');
+  if (!roleIn('BOOKS_ROLES')) return head('Books', 'Books are for the owner and accounts.');
   if (!state.bk.home) {
     bkLoad('books');
     return head('Books', 'What is owed, what is in the bank.') + '<div class="loading">Loading…</div>';
   }
   const h = state.bk.home;
+  const projectId = state.scope?.project_id;
+  const scoped = projects => projectId ? (projects||[]).filter(p=>Number(p.id)===Number(projectId)) : projects;
   const cards = h.companies.map(c => {
-    const totalBankPaise = (c.banks || []).reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
+    const cash = c.cash || [];
+    const accountCount = c.banks.length + cash.length;
+    const totalBankPaise = [...c.banks, ...cash].reduce((sum, b) => sum + Number(b.balance_paise || 0), 0);
+    const cashRows = cash.map(a => `<tr><td>${esc(a.name)} <span class="muted">Cash</span></td><td class="num">${esc(bkRs(a.balance_paise))}</td></tr>`).join('');
     const banks = c.banks.map(b => `<tr><td>${esc(b.name)} <span class="muted">${esc(b.masked)}</span></td><td class="num">${esc(bkRs(b.balance_paise))}</td></tr>`).join('');
     const owed = c.owed_by_supplier.map(s => `<tr><td><button type="button" class="cx-link" data-bk="party" data-id="${Number(s.party_id)}">${esc(s.name || 'Supplier ' + s.party_id)}</button></td><td class="num">${esc(bkRs(s.owed_paise))}</td></tr>`).join('');
     const unmatchedCount = Number(c.unmatched_payments?.count || 0);
@@ -96,18 +101,18 @@ function bkHomeView() {
       : '<span class="muted">none yet</span>';
     return `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">${esc(c.name)}</div><div class="panel-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'} · ${esc(bkRs(c.payable_paise))} owed to suppliers</div></div></div><div class="panel-body">` +
       `<div class="sense-kpi-grid">` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${c.banks.length} account${c.banks.length === 1 ? '' : 's'}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Bank &amp; cash</div><div class="sense-kpi-val">${esc(bkRs(totalBankPaise))}</div><div class="sense-kpi-sub">${accountCount} account${accountCount === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Clients owe you</div><div class="sense-kpi-val">${esc(bkRs(c.receivable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_invoices || 0)} unpaid invoice${c.open_invoices === 1 ? '' : 's'}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Owed to suppliers</div><div class="sense-kpi-val">${esc(bkRs(c.payable_paise))}</div><div class="sense-kpi-sub">${Number(c.open_bills)} unpaid bill${c.open_bills === 1 ? '' : 's'}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Posted expenses</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Approved &amp; posted</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Net posted expense costs</div><div class="sense-kpi-val">${esc(bkRs(c.posted_expense_paise))}</div><div class="sense-kpi-sub">Includes supplier bill costs. GST in tax accounts is separate.</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Unmatched payments</div><div class="sense-kpi-val">${esc(bkRs(unmatchedPaise))}</div><div class="sense-kpi-sub">${unmatchedCount} payment${unmatchedCount === 1 ? '' : 's'} to match</div></div>` +
       `</div>` +
       `<div class="w-sub">What you owe suppliers, by due date</div>${bkAgeing(c.ageing)}` +
       `<div class="money-split-grid">` +
-      `<div class="money-split-col"><div class="w-sub">Bank accounts</div>${banks ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}</tbody></table></div>` : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
+      `<div class="money-split-col"><div class="w-sub">Bank and cash accounts</div>${banks || cashRows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Account</th><th scope="col" class="num">Balance</th></tr></thead><tbody>${banks}${cashRows}</tbody></table></div>` : ''}${banks ? '' : '<p class="muted">No bank account yet. Add one so payments and receipts have somewhere to go.</p><button type="button" class="btn btn-secondary btn-sm" data-sense-new="account">+ Add a bank account</button>'}</div>` +
       `<div class="money-split-col"><div class="w-sub">Owed, by supplier</div>${owed ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Owed</th></tr></thead><tbody>${owed}</tbody></table></div>` : '<p class="muted">Nothing owed.</p>'}</div>` +
       `</div>` +
-      bkCompanyProjects(c.projects) +
+      bkCompanyProjects(scoped(c.projects),projectId?'Selected project':'Projects') +
       `<div class="money-foot-row"><div class="muted">Closed months: ${closedPills}</div>` +
       (unmatchedCount > 0 ? `<button type="button" class="btn btn-secondary btn-sm" data-view="bankfeed">Match ${unmatchedCount} in Bank feed →</button>` : `<span class="muted">All supplier payments matched to bank.</span>`) +
       `</div></div></section>`;
@@ -141,7 +146,7 @@ function bkHomeView() {
     `<button type="button" class="btn btn-secondary btn-sm" data-sense-new="entries"${off}>Past journals &amp; moves</button>` +
     `</div></details></div>` +
     (ap === 'vendor' ? bkVendorFormHtml() : ap === 'bill' ? bkBillFormHtml() : ap === 'due' ? bkBillsDueHtml() : ap === 'transfer' ? bkTransferFormHtml() : ap === 'journal' ? bkManualJournalFormHtml() : '');
-  return head('Books', 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(h.projects_without_company, 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
+  return head('Books', projectId ? 'The project table shows the selected project. The company summary covers all projects.' : 'What is owed, what is in the bank, and which months are closed.') + addBillBtn + (cards || empty('₹', 'Set up your company first', 'Set up a company and chart of accounts in Accounting & setup.') + '<div class="section-gap"><button type="button" class="btn btn-primary" data-view="ledger">Open Accounting &amp; setup</button></div>') + bkCompanyProjects(scoped(h.projects_without_company), 'Projects waiting for a company') + `<p class="muted">${esc(h.note)}</p>`;
 }
 
 function bkDueGroupHtml(title, rows) {
@@ -223,12 +228,7 @@ function bkBillsDueHtml() {
     `<div class="money-form-actions"><button type="submit" class="btn btn-primary">Pay selected</button><button type="button" class="btn btn-secondary" data-bk="close-panel">Cancel</button></div></form></div></section>`;
 }
 
-function bkAddDays(iso, days) {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
-  const d = new Date(iso + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + Math.max(0, Number(days) || 0));
-  return d.toISOString().slice(0, 10);
-}
+const bkAddDays = addDaysIso;
 
 /* One definition of a supplier's or client's details. New supplier, New client and Edit details all draw from it, so
    Edit details always shows every field the create panel asked for, filled with what was saved, and the two cannot
@@ -246,19 +246,29 @@ function partyFields(kind) {
     {name: 'name', label: supplier ? 'Supplier name *' : 'Client name *', attrs: ' required minlength="2" maxlength="200"',
      placeholder: supplier ? 'e.g. Sri Ram Traders' : 'e.g. Meera & Rohan Residence'},
     {name: 'gst_treatment', label: 'GST treatment *', type: 'gst'},
-    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15"', placeholder: '29ABCDE1234F1Z5'},
-    {name: 'pan', label: 'PAN', attrs: ' maxlength="10"', placeholder: 'ABCDE1234F'},
-    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric"', placeholder: '29'},
-    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric"', placeholder: '9876543210'},
+    {name: 'gstin', label: 'GSTIN (mandatory if registered)', attrs: ' maxlength="15" data-party-format pattern="[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z][Zz][0-9A-Za-z]" title="Enter a 15-character GSTIN such as 29ABCDE1234F1Z5."', placeholder: '29ABCDE1234F1Z5'},
+    {name: 'pan', label: 'PAN', attrs: ' maxlength="10" data-party-format pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" title="Enter five letters, four digits and one letter, like ABCDE1234F."', placeholder: 'ABCDE1234F'},
+    {name: 'state_code', label: 'State code (2-digit)', attrs: ' maxlength="2" inputmode="numeric" data-party-format pattern="[0-9]{2}" title="Enter the two-digit GST state code, for example 29."', placeholder: '29'},
+    {name: 'phone', label: 'Phone (10 digits)', attrs: ' maxlength="10" inputmode="numeric" data-party-format pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian phone number starting with 6, 7, 8 or 9."', placeholder: '9876543210'},
     {name: 'email', label: 'Email', attrs: ' type="email" maxlength="120"', placeholder: supplier ? 'accounts@vendor.example' : 'client@example.com'},
-    ...(supplier ? [{name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: 'Tiles, Carpentry, Electrical'}] : []),
+    {name: 'trade', label: 'Trade / category', attrs: ' maxlength="120"', placeholder: supplier ? 'Tiles, Carpentry, Electrical' : 'e.g. Hospitality'},
     {name: 'payment_terms_days', label: 'Payment terms (days)', type: 'number', attrs: ' type="number" min="0" max="365"'},
     ...(supplier ? [{name: 'default_tds_section', label: 'Default TDS section', type: 'tds'}] : []),
     {name: 'billing_address', label: 'Billing address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
-    ...(supplier ? [{name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11"', placeholder: 'HDFC0001234'},
-                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40"', placeholder: 'XXXX1234'}] : []),
+    {name: 'shipping_address', label: 'Shipping address', attrs: ' maxlength="300"', placeholder: 'Street, City, State'},
+    ...(supplier ? [{name: 'bank_account_name', label: 'Bank account name', attrs: ' maxlength="120"', placeholder: 'Name on the account'},
+                    {name: 'bank_ifsc', label: 'Bank IFSC', attrs: ' maxlength="11" data-party-format pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" title="Enter an 11-character IFSC with zero after the first four letters, like HDFC0001234."', placeholder: 'HDFC0001234'},
+                    {name: 'bank_masked_number', label: 'Bank account (last digits only)', attrs: ' maxlength="40" data-party-format pattern="(?![0-9]{5,}$).*" title="Use only the last four digits or a masked value like XXXX1234."', placeholder: 'XXXX1234'}] : []),
   ];
 }
+
+// Chrome may omit the pattern hint from its validation bubble.
+document.addEventListener('input', event => {
+  const field = event.target;
+  if (field.matches?.('input[data-party-format]')) {
+    field.setCustomValidity(field.validity.patternMismatch ? field.title : '');
+  }
+});
 
 // One supplier or client field's control. ``editing`` is true when ``saved`` is a saved record's value: a GST
 // treatment that was never set then stays "Not set" until someone picks one, instead of quietly becoming Unregistered.
@@ -566,16 +576,28 @@ function bkQtyAmount(qr) {
 
 /* When quantity and rate are both typed, the taxable amount is their product, so the three can't disagree. */
 function bkFillLineAmount(row) {
-  let qr = null;
-  try { qr = bkLineQtyRate(row); } catch (_) { return; }
-  if (!qr) return;
   const box = row.querySelector('[name="line_amount"]');
-  if (box) box.value = (bkQtyAmount(qr) / 100).toFixed(2);
+  if (!box) return;
+  const quantity = row.querySelector('[name="line_qty"]')?.value.trim();
+  const rate = row.querySelector('[name="line_rate"]')?.value.trim();
+  const wasCalculated = box.readOnly;
+  box.readOnly = Boolean(quantity || rate);
+  if (!box.readOnly) {
+    if (wasCalculated) box.value = '';
+    return;
+  }
+  try {
+    const calculated = bkLineQtyRate(row);
+    box.value = (bkQtyAmount(calculated) / 100).toFixed(2);
+  } catch (_) {
+    box.value = '';
+  }
 }
 
 function bkUpdateBillTotal(form) {
   let taxable = 0, gst = 0;
   for (const row of form.querySelectorAll('.bk-bill-line')) {
+    bkFillLineAmount(row);
     const amt = bkParsePaise(row.querySelector('[name="line_amount"]')?.value);
     const bps = Number(row.querySelector('[name="line_gst"]')?.value || 0);
     taxable += amt;
@@ -727,8 +749,9 @@ function bkProposeEntryReversal(kind, id, reason) {
 /* Recorded expenses, like Zoho's Expenses list: reverse a wrong one or correct its amount; both drafts go for approval. */
 function bkExpensesHtml(d) {
   if (state.bk) state.bk.expenses = d;
-  const rows = d?.expenses || [];
-  if (!rows.length) return '<p class="muted">No expenses recorded yet.</p>';
+  const scope = state.scope?.project_id;
+  const rows = (d?.expenses || []).filter(x=>!scope||Number(x.project_id)===Number(scope));
+  if (!rows.length) return scope ? '<p class="muted">No expenses recorded for this project.</p>' : '<p class="muted">No expenses recorded yet.</p>';
   const canWrite = BK_WRITE_ROLES.includes(state.user?.role);
   const manyCompanies = new Set(rows.map(x => x.company || '')).size > 1;
   const billing = {unbilled: '<span class="tag warn">To bill the client</span>', invoiced: '<span class="tag good">Billed to the client</span>'};
@@ -742,8 +765,8 @@ function bkExpensesHtml(d) {
     const tags = (billing[x.billing] || '') + (x.staff_claim ? ' <span class="tag">Staff claim</span>' : '');
     const find = [x.date, x.vendor, x.note, x.project, x.category, x.reference_number, x.company, x.paid_through]
       .filter(Boolean).join(' ').toLowerCase();
-    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td>${esc(bkDay(x.date))}</td><td>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</td>` +
-      `<td>${esc(x.paid_through)}</td><td class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
+    return `<tr data-bk-exp-row data-find="${esc(find)}" data-paise="${Number(x.amount_paise)}"><td data-label="Date">${esc(bkDay(x.date))}</td><td data-label="Paid to"><div>${esc(x.vendor || '—')}<div class="muted">${sub}</div>${tags ? `<div>${tags}</div>` : ''}</div></td>` +
+      `<td data-label="Paid through">${esc(x.paid_through)}</td><td data-label="Amount" class="num">${esc(bkRs(x.amount_paise))}</td><td>${actions}</td></tr>`;
   }).join('');
   const total = rows.reduce((sum, x) => sum + Number(x.amount_paise || 0), 0);
   // The list holds the latest 200; say so rather than let an older expense look missing.
@@ -752,7 +775,7 @@ function bkExpensesHtml(d) {
   return `${editing ? bkExpenseEditHtml(editing) : ''}<div data-bk-exp-list><label class="form-label" for="bkExpSearch">Search supplier, note, project, category or reference</label>` +
     `<input type="search" id="bkExpSearch" class="form-input" data-bk-exp-search autocomplete="off">` +
     `<p class="muted" data-bk-exp-summary aria-live="polite">${rows.length} expense${rows.length === 1 ? '' : 's'} · Total ${esc(bkRs(total))}</p>` +
-    `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
+    `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>Paid to</th><th>Paid through</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` +
     `<p class="muted" data-bk-exp-none hidden>No expenses match.</p>${more}</div>`;
 }
 
@@ -871,6 +894,19 @@ function bkExpenseEditOpts(entityId) {
   return r ? (r.recipes || []).find(x => x.key === 'expense') || null : null;
 }
 
+// The Tax box of the Change form, with Record expense's GST rates. The amount is what was paid, so a rate is taken as
+// included in it. An expense with several lines keeps its GST line by line.
+function bkExpenseTaxField(x, recipe) {
+  const rates = recipe?.gst?.rates_bps || (typeof gstRatesBps === 'function' ? gstRatesBps() : [0, 500, 1200, 1800, 2800]);
+  if (Number(x.tax_lines) > 1) {
+    return '<label class="g-field"><span>Tax</span><select name="tax_bps" class="form-input" disabled><option>Set line by line (several lines)</option></select></label>';
+  }
+  const now = String(Number(x.tax_bps || 0));
+  const options = rates.map(b => `<option value="${Number(b)}"${String(Number(b)) === now ? ' selected' : ''}>${Number(b) === 0 ? 'Non-taxable' : `GST ${Number(b) / 100}%`}</option>`).join('');
+  return `<label class="g-field"><span>Tax</span><select name="tax_bps" class="form-input">${options}</select></label>` +
+    '<p class="muted" data-bk-exp-tax-note>The amount is what was paid, so any GST is taken as included in it.</p>';
+}
+
 function bkExpenseEditHtml(x) {
   const o = state.bk.billOpts;
   const r = bkExpenseEditOpts(x.entity_id);
@@ -905,12 +941,14 @@ function bkExpenseEditHtml(x) {
     field('Date *', `<input type="date" name="date" class="form-input" required value="${esc(x.date)}">`) +
     field('Expense Account *', `<select name="expense_account_id" class="form-input" required>${accounts}</select>`) +
     field('Amount *', `<input name="amount" class="form-input" required inputmode="decimal" value="${(Number(x.amount_paise) / 100).toFixed(2)}">`) +
+    bkExpenseTaxField(x, r) +
     field('Paid Through *', `<select name="paid_through_id" class="form-input"${staffClaim ? ' disabled' : ' required'}>${paid}</select>`) +
     field('Supplier *', `<select name="vendor_id" class="form-input" required>${vendors}</select>`) +
     field('Who was paid? (only for No supplier)', `<input name="no_vendor_name" class="form-input" maxlength="120" value="${esc(x.no_vendor_name || '')}">`) +
     field('Invoice#', `<input name="reference_number" class="form-input" maxlength="80" value="${esc(x.reference_number || '')}">`) +
     field('Customer Name', `<select name="customer_id" class="form-input">${customers}</select>`) +
-    `<label class="g-field"><span>Billable</span><select name="billable" class="form-input">${opt('false', 'No', String(Boolean(x.billable_flag)))}${opt('true', 'Yes, bill it to the customer', String(Boolean(x.billable_flag)))}</select></label>` +
+    // A tick box, as on Record expense; it is sent only with a customer chosen.
+    `<label class="zx-inline"><input type="checkbox" name="billable" value="true"${x.billable_flag ? ' checked' : ''}> <span>Billable</span></label>` +
     field('Project', `<select name="project_id" class="form-input"><option value="">Office / common costs</option>${knownProject ? '' : opt(x.project_id, x.project || 'Its project', x.project_id)}${projects.map(pr => opt(pr.id, pr.name, x.project_id)).join('')}</select>`) +
     field('Notes', `<textarea name="note" class="form-input" rows="3" maxlength="400">${esc(x.note || '')}</textarea>`) +
     field('Why *', '<input name="reason" class="form-input" required maxlength="400">') +
@@ -940,10 +978,15 @@ function bkExpenseEditChanges(x, v) {
   if (v.paid_through_id !== undefined && !x.staff_claim && id(v.paid_through_id) !== (x.paid_through_id ?? null)) data.paid_through_id = id(v.paid_through_id);
   if (id(v.expense_account_id) !== (x.expense_account_id ?? null)) data.expense_account_id = id(v.expense_account_id);
   if (id(v.customer_id) !== (x.customer_id ?? null)) data.customer_id = id(v.customer_id);
-  const billable = v.billable === 'true';
+  const billable = v.billable === 'true' || v.billable === true || v.billable === '1';
   if (billable && id(v.customer_id) === null) throw new Error('Choose a customer to make this expense billable.');
   if (billable !== Boolean(x.billable_flag)) data.billable = billable;
   if (id(v.project_id) !== (x.project_id ?? null)) data.project_id = id(v.project_id);
+  if (Number(x.tax_lines) <= 1 && v.tax_bps !== undefined && v.tax_bps !== '') {
+    const bps = Number(v.tax_bps);
+    if (!Number.isInteger(bps) || bps < 0) throw new Error('Choose a GST rate for the expense.');
+    if (bps !== Number(x.tax_bps || 0)) data.tax_bps = bps;
+  }
   const ref = String(v.reference_number || '').trim();
   if (ref !== String(x.reference_number || '')) data.reference_number = ref;
   const note = String(v.note || '').trim();
@@ -958,7 +1001,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const x = (state.bk.expenses?.expenses || []).find(r => r.id === Number(form.dataset.id));
   if (!x) return;
-  const v = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.value]));
+  // A tick box counts only when ticked (its value is there either way).
+  const v = Object.fromEntries([...form.elements].filter(el => el.name).map(el => [el.name, el.type === 'checkbox' ? (el.checked ? el.value : '') : el.value]));
   const button = form.querySelector('button[type="submit"]');
   try {
     const data = bkExpenseEditChanges(x, v);
@@ -1401,7 +1445,7 @@ function bkSupplierAccount(acc) {
 }
 
 // Edit a client's or supplier's details (BOOKS_PROJECTS_GAPS A7). The change is a draft until a person approves it.
-function bkMayEditParty() { return ['admin', 'manager', 'accounts'].includes(state.user?.role); }
+function bkMayEditParty() { return roleIn('MONEY_READ_ROLES'); }
 
 // What the contact page lists: every field the New and Edit forms collect, with the same labels, shown as read.
 function bkPartyDetails(p) {
@@ -1619,7 +1663,9 @@ document.addEventListener('click', e => {
       });
     return;
   }
-  if (e.target.closest('[data-bk="close-panel"]')) {
+  const closePanel = e.target.closest('[data-bk="close-panel"]');
+  if (closePanel) {
+    if (closePanel.closest('#senseDrawer')) closeSenseDrawer();
     state.bk.activePanel = null;
     state.bk.dueFilterVendor = null;
     render();

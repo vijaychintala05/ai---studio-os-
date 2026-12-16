@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from .chart_rules import account_is_postable
 from .db import AccountingEntity, FinanceAssetDepreciation, FinanceFixedAsset, GLAccount
+from .validators import day_or_none
 
 ASSET_TYPES = frozenset({'finance_asset_register', 'finance_asset_depreciate'})
 ASSET_FIELDS = {
@@ -22,13 +23,10 @@ METHODS = ('slm', 'wdv')
 
 
 def _day(v, label):
-    try:
-        d = date.fromisoformat(str(v))
-        if d.isoformat() != str(v):
-            raise ValueError
-        return d
-    except ValueError:
+    d = day_or_none(v)
+    if d is None:
         raise ValueError(f'{label} must be a real day written as YYYY-MM-DD.')
+    return d
 
 
 def _ym(v):

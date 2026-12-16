@@ -1,0 +1,24 @@
+'use strict';
+// For node tests that run a page script in a vm context with their own stubs: load the real format.js first
+// (paiseText, roleIn, addDaysIso) and give state the role lists the server sends at sign-in (from studioos/roles.py).
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { spawnSync } = require('node:child_process');
+
+const root = path.join(__dirname, '..');
+const lists = JSON.parse(spawnSync('python', ['-c',
+  'import json; from studioos.roles import role_lists; print(json.dumps(role_lists()))'], { cwd: root, encoding: 'utf8' }).stdout);
+
+const facts = JSON.parse(spawnSync('python', ['-c',
+  'import json; from studioos.form_fields import PRIORITIES, PROJECT_TYPES; print(json.dumps({"project_types": list(PROJECT_TYPES), "priorities": list(PRIORITIES)}))'],
+  { cwd: root, encoding: 'utf8' }).stdout);
+
+module.exports = function loadFormat(ctx) {
+  vm.runInContext(fs.readFileSync(path.join(root, 'studioos/static/format.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'studioos/static/fields.js'), 'utf8'), ctx);   // fieldRow, fieldControl, peopleChoices
+  vm.runInContext(`if (typeof studioProjectTypes === 'undefined') var studioProjectTypes = () => ${JSON.stringify(facts.project_types)};
+if (typeof taskPriorities === 'undefined') var taskPriorities = () => ${JSON.stringify(facts.priorities)};`, ctx);   // app.js serves these from the server's lists
+  vm.runInContext('if (typeof state !== "undefined" && state && !state.roles) state.roles = ' + JSON.stringify(lists) + ';', ctx);
+};
+module.exports.lists = lists;

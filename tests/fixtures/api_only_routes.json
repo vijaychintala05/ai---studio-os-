@@ -18,6 +18,7 @@
     "POST /api/payments/{payment_id}/reverse": "Retired tracker compatibility response. Reverse payments in Books.",
     "POST /api/books/tags/assign": "The screen for this comes in plan step 25.",
     "POST /api/work-mgmt/leave": "Older Work leave route, kept for chat and scripts. The page asks for leave in People, Leave.",
-    "PATCH /api/work-mgmt/leave/{leave_id}": "Older Work leave decision route, kept for chat and scripts. The page decides leave in People, Leave."
+    "PATCH /api/work-mgmt/leave/{leave_id}": "Older Work leave decision route, kept for chat and scripts. The page decides leave in People, Leave.",
+    "POST /api/ai/drafts/{draft_id}/approve": "AI Chat V2: approving from chat is an owner decision still pending, and the route is off unless STUDIOOS_CHAT_APPROVE is true. The Tickets screen is where drafts are approved today."
   }
 }

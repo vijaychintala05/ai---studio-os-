@@ -26,6 +26,7 @@ from .access import sees_all_projects
 from .data_safety import environment
 from .db import (SessionLocal, Project, add_audit, User, LoginSession, now, ProjectMember, LoginAttempt, Config)
 from .deps import get_db
+from .roles import role_lists
 from .security import (current_user, permit, ROLES, hash_password, password_ok, make_session, rotate_session, user_dict,
                        check_new_password, end_user_sessions, admin_needs_2fa, admin_2fa_required, setup_code, passwordless)
 
@@ -170,7 +171,7 @@ def login(v:LoginIn, request:Request, response:Response):
         db.execute(delete(LoginAttempt).where(LoginAttempt.key_type=='user',LoginAttempt.key==key))
         token,csrf=make_session(db,user)
         _session_cookies(response,token,csrf)
-        return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user)}
+        return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'roles': role_lists()}
 
 
 # ---- first-time owner setup ---------------------------------------------------
@@ -229,7 +230,7 @@ def owner_setup(v:OwnerSetupIn,request:Request,response:Response):
             return {'enrolment_link':link_url(token),'enrolment_expires_at':expires.isoformat()}
         token,csrf=make_session(db,owner)
         _session_cookies(response,token,csrf)
-        return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner)}
+        return {'user':user_dict(owner),'two_factor_setup_required':admin_needs_2fa(owner), 'roles': role_lists()}
 
 
 # ---- forgot password ----------------------------------------------------------
@@ -278,7 +279,7 @@ def forgot_password(v:ForgotPasswordIn,request:Request):
 
 @router.get('/api/auth/me')
 def whoami(user:User=Depends(current_user)):
-    return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user)}
+    return {'user':user_dict(user),'two_factor_setup_required':admin_needs_2fa(user), 'roles': role_lists()}
 
 
 # ---- v0.6.3 two-factor login (TOTP) -------------------------------------------

@@ -32,7 +32,7 @@ async function gPropose(kind, data, evidence) {
 // ------------------------------------------------------------------ views
 
 function gTabs() {
-  const canWf = ['admin', 'manager'].includes(state.user?.role);
+  const canWf = roleIn('APPROVER_ROLES');
   const tabs = [['records', 'Records']]
     .concat(canWf ? [['workflows', 'Workflows']] : [])
     .concat([['viewsdash', 'Views & Dashboards'], ['notices', 'Notices']])

@@ -35,9 +35,8 @@ def test_my_time_panels_and_drafts():
   await settle(twMyPanels);                       // the panel shows that form, from the entries it loaded
   await any.submit.editTime({dataset: {id: '30'}, values: {work_date: '2026-10-01', hours: '2', note: ''}});
   await any.click.cancelLeave({dataset: {id: '8'}});
-  let both = '';
-  try { await any.submit.add({values: {task_id: '5', activity: 'also', work_date: '2026-10-03', hours: '1', note: ''}}); } catch (e) { both = e.message; }
-  console.log(JSON.stringify({page, sent: sent(), both}));
+  await any.submit.add({values: {task_id: '5', activity: 'also', work_date: '2026-10-03', hours: '1', note: ''}});
+  console.log(JSON.stringify({page, sent: sent(), both: twTimeDraft().error}));
 })();
 """)
     assert 'data-gk-click="submit"' in got['page'] and 'Fictional drawing' in got['page'] and 'Sick' in got['page']
@@ -94,3 +93,57 @@ def test_working_time_settings():
 def test_wired():
     assert_wired('timework.js', 'timesheets', accounts=False)
     assert_wired('timework.js', 'worktime', accounts=False)
+
+
+@needs_node
+def test_note_only_edit_preserves_a_quarter_hour_and_one_minute():
+    got = run(['timework.js'], SETUP + r"""
+(async () => {
+  const [entry] = replies['/api/time/entries'];
+  await settle(twMyPanels);
+  for (const minutes of [1, 15, 75]) {
+    entry.minutes = minutes;
+    await settle(twMyPanels);
+    const hours = twEditForm(entry).match(/name="hours" value="([^"]+)"/)[1];
+    await twAny.submit.editTime({dataset: {id: '30'}, values: {hours, note: 'Fictional note correction'}});
+  }
+  console.log(JSON.stringify(sent()));
+})();
+""")
+    assert [draft['data'] for draft in got] == [
+        {'entry_id': 30, 'note': 'Fictional note correction'}
+    ] * 3
+
+
+@needs_node
+def test_time_submit_ignores_a_second_click_while_pending():
+    run(['timework.js'], SETUP + r"""
+(async () => {
+  let release;
+  replies['/api/time/propose'] = new Promise(resolve => { release = resolve; });
+  const button = {dataset: {id: '30'}, disabled: false};
+  const first = twAny.click.submit(button);
+  const second = twAny.click.submit({dataset: button.dataset});
+  assert.equal(sent().length, 1);
+  assert.equal(button.disabled, true);
+  release({direct_saved: true});
+  await Promise.all([first, second]);
+  console.log(JSON.stringify(true));
+})();
+""")
+
+
+@needs_node
+def test_time_form_retains_unsaved_values_after_bad_date():
+    got = run(['timework.js'], SETUP + r"""
+(async () => {
+  const values = {task_id: '5', work_date: '2099-10-01', hours: '1.25', note: 'Fictional takeoff'};
+  replies['/api/time/propose'] = Promise.reject(new Error('Time cannot be logged for a future date.'));
+  try { await twAny.submit.add({values}); } catch (_) {}
+  const page = await settle(twMyPanels);
+  console.log(JSON.stringify(page));
+})();
+""")
+    assert 'value="1.25"' in got
+    assert 'value="2099-10-01"' in got
+    assert 'Fictional takeoff' in got

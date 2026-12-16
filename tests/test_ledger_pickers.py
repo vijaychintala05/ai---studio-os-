@@ -1,5 +1,6 @@
 """Ledger correction forms pick from lists instead of typed numbers, and the supplier advance setup is a form,
 not a box of JSON. Fictional data only."""
+from tests.format_js import FORMAT_JS
 import json
 import shutil
 import subprocess
@@ -41,7 +42,7 @@ def _run(body):
                "const moneyAmountField = (id, label) => `<input name=\"amount\" id=\"${id}\">`;"
                "const rupeesToPaise = v => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) : null; };"
                "const localMonthIso = () => '2026-06';\n")
-    out = subprocess.run(['node', '-'], input=prelude + _helpers() + body, text=True, capture_output=True)
+    out = subprocess.run(['node', '-'], input=prelude + FORMAT_JS + _helpers() + body, text=True, capture_output=True)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

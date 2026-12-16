@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from . import form_field_defs   # the one field registry
 from .accounting_kernel import BILL_DATE_FIELDS, PAYMENT_DATE_FIELDS
 from .direct_bills import DIRECT_BILL_FIELDS, DIRECT_BILL_TYPES, display_values as direct_bill_display
 from .transfers_journals import TRANSFER_JOURNAL_FIELDS, TRANSFER_JOURNAL_TYPES, display_values as tj_display
@@ -71,13 +72,13 @@ ALLOWED_FIELDS={
  task_controls.TASK_CONTROLS_TYPE: {'task_code_prefix','default_view','working_days','personal_task_auto_approve','evidence_required_for_review','evidence_required_types','allow_direct_progress_move','default_checklists'},
  task_controls.TASK_TEMPLATE_CREATE_TYPE: {'name','stage','task_type','title','description','priority','review_requirement','checklist','due_offset_days'},
  task_controls.TASK_TEMPLATE_DELETE_TYPE: {'template_id','id'},
- 'create_project':{'name','client','client_phone','location','amount_paise','stage','company_id','client_id','custom','service_type','cost_centre','contract_value_paise','contract_status','budget_status'} | set(form_fields.PROJECT_FIELDS),
+ 'create_project':set(form_field_defs.ticket_keys('project')),   # the form's fields plus the ticket-only keys, from the one registry
  'update_project':{'id','name','client','client_phone','location','start_date','amount_paise','stage','company_id','client_id','service_type','cost_centre','contract_value_paise','contract_status','budget_status','project_type','manager','end_date','description','custom'},
  'create_client':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'update_client':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','trade'},
  'create_vendor':{'name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
  'update_vendor':{'id','name','phone','email','gstin','pan','gst_treatment','state_code','billing_address','shipping_address','payment_terms_days','default_tds_section','bank_account_name','bank_ifsc','bank_masked_number','trade'},
- 'create_task':{'project','title','assignee','due_date','progress','custom'} | set(form_fields.TASK_FIELDS) | task_panel.EXTRA_TASK_TICKET_FIELDS,
+ 'create_task':set(form_field_defs.ticket_keys('task')) | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'update_task':{'id','project','title','assignee','due_date','progress','status','add_time_minutes','custom'} | task_panel.EXTRA_TASK_TICKET_FIELDS,
  'task_comment':{'id','project','note'},
  'record_cost':{'project','kind','title','vendor','amount_paise','payment_mode','date','gst_included','category'},
@@ -972,7 +973,7 @@ def apply_item(db:Session,item,actor):
         c_status = d.get('contract_status') or ('estimated' if c_val is not None else 'not_decided')
         obj=Project(name=d['name'].strip(),client=client.name if client else d.get('client',''),
           client_id=client.id if client else None,company_id=d.get('company_id'),
-          client_phone=d.get('client_phone',''),location=d.get('location',''),
+          client_phone=clean_phone(d.get('client_phone','')),location=d.get('location',''),   # stored as the 10 digits
           budget_paise=approved_amt or 0, approved_budget_paise=approved_amt, budget_status=b_status,
           contract_value_paise=c_val, contract_status=c_status,
           service_type=(d.get('service_type') or '').strip()[:60] or None,
@@ -989,7 +990,7 @@ def apply_item(db:Session,item,actor):
         before_budget=project_budget.effective_budget_paise(obj)
         for k,v in d.items():
             if k in ('id','amount_paise','custom'):continue
-            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else v)
+            setattr(obj,k,v.strip() if k=='name' and isinstance(v,str) else clean_phone(v) if k=='client_phone' else v)
         if 'amount_paise' in d:
             # One budget: the approved figure, the legacy column and the Work project budget move together
             # (BOOKS_PROJECTS_GAPS B1, B3, G1).
@@ -1223,6 +1224,79 @@ def review_fingerprint(item) -> str:
     return sha256(json.dumps(values, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
 
 
+def review_details(db, item):
+    from .db import FinanceDirectBill, FinanceSupplierBill
+    from .people_leave import HALVES
+    from .people_rules import LEAVE_REQUEST_TYPE
+    from .time_models import TimeEntry, WorkLeave
+    from .work_mgmt_models import LeaveRequest
+
+    data = item.after_data or {}
+    kind = item.item_type
+
+    def read(model, value):
+        return db.get(model, value) if type(value) is int else None
+
+    def name(model, value, field='name'):
+        return getattr(read(model, value), field, None)
+
+    shared_layout = kind in {'sales_quote', 'sales_invoice', 'finance_expense', 'time_submit',
+                             'leave_cancel', 'update_project', LEAVE_REQUEST_TYPE} | DIRECT_BILL_TYPES | TRANSFER_JOURNAL_TYPES | BOOKS_BILL_PAYMENT_KINDS
+    if not shared_layout:
+        return {}
+    fields, details = {}, {'shared_review': True}
+    if kind == 'finance_direct_bill_payment' or kind in BOOKS_BILL_PAYMENT_KINDS:
+        bill = read(FinanceDirectBill if kind == 'finance_direct_bill_payment' else FinanceSupplierBill, data.get('bill_id'))
+        if bill:
+            supplier = name(Party, bill.supplier_id)
+            if supplier:
+                details['payment_supplier'] = supplier
+                fields['supplier_id'] = supplier
+    if isinstance(data.get('lines'), list):
+        models = {'account_id': GLAccount, 'income_account_id': GLAccount, 'expense_account_id': GLAccount,
+                  'project_id': Project, 'supplier_id': Party}
+        details['line_names'] = [
+            {key: shown for key, model in models.items() if (shown := name(model, line.get(key)))}
+            if isinstance(line, dict) else {} for line in data['lines']
+        ]
+    if kind in ('sales_quote', 'sales_invoice') and data.get('lines'):
+        from .quantity import line_amount, parse_quantity
+        from .sales_invoices import round_nearest_rupee_paise
+
+        try:
+            bases = [line_amount(parse_quantity(row['quantity'], 'Quantity'), row['rate_paise']) for row in data['lines']]
+            tax = sum((amount * row['tax_rate_bps'] + 5000) // 10000
+                      for amount, row in zip(bases, data['lines'], strict=True))
+            total = sum(bases) + tax
+            fields.update(subtotal_paise=sum(bases), tax_paise=tax,
+                          total_paise=round_nearest_rupee_paise(total)[0] if kind == 'sales_invoice' else total)
+        except (KeyError, ValueError, TypeError):
+            pass  # Invalid drafts still show their submitted values and cannot be posted.
+    if kind == 'update_project':
+        project = read(Project, data.get('id'))
+        if project:
+            fields['project_id'] = project.name
+            fields['location'] = data.get('location', project.location)
+    if kind == 'time_submit':
+        entry = read(TimeEntry, data.get('entry_id'))
+        if entry:
+            fields.update(person=name(User, entry.user_id, 'display_name'),
+                          task=name(Task, entry.task_id, 'title') or entry.activity,
+                          work_date=entry.work_date, minutes=entry.minutes, note=entry.note)
+    if kind == LEAVE_REQUEST_TYPE:
+        fields['user_id'] = name(User, data.get('user_id'), 'display_name')
+        fields['half_day'] = HALVES.get(data.get('half_day'), 'Full day') if isinstance(data.get('half_day'), (str, type(None))) else None
+    if kind == 'leave_cancel':
+        row = read(LeaveRequest if data.get('source') == 'leave_requests' else WorkLeave, data.get('leave_id'))
+        if row:
+            fields.update(person=name(User, row.user_id, 'display_name'),
+                          from_date=getattr(row, 'from_date', None) or row.start_date,
+                          to_date=getattr(row, 'to_date', None) or row.end_date,
+                          half_day=HALVES.get(getattr(row, 'half_day', None), 'Full day'))
+    details['review_details'] = {key: value for key, value in fields.items() if value is not None}
+    return details
+
+
 def public_ticket(db:Session,ticket,include_conversation=False,items=None):
     from .expense_images import for_ticket_item
     from .chat_ux import ITEM_TITLES
@@ -1353,12 +1427,13 @@ def public_ticket(db:Session,ticket,include_conversation=False,items=None):
     out={'id':ticket.id,'session_id':ticket.session_id,'submitter_id':ticket.submitter_id,
          'summary':ticket.summary,'status':ticket.status,'created_at':ticket.created_at.isoformat(),
          'reversed_at':ticket.reversed_at.isoformat() if ticket.reversed_at else None,
-         'items':[{'id':i.id,'title':ITEM_TITLES.get(i.item_type,'Proposed change'),'item_type':i.item_type,'status':i.status,'before':i.before_data,
+         'items':[{'id':i.id,'title':{'time_submit': 'Submit time entry', 'leave_cancel': 'Cancel leave'}.get(i.item_type, ITEM_TITLES.get(i.item_type,'Proposed change')),'item_type':i.item_type,'status':i.status,'before':i.before_data,
                    'after':i.after_data,'diff':item_diff(i.before_data,i.after_data),'flags':current_flags(i),
                    'field_evidence':{**({'name':{'marker':'missing','source_words':None}} if i.item_type=='create_project' and not i.after_data.get('name') else {}),
                                      **({'location':{'marker':'missing','source_words':None}} if i.item_type=='create_project' and not i.after_data.get('location') else {}),
                                      **(i.field_evidence or {})}, 'source_message_id':i.source_message_id,
                    **display_values(i),
+                   **review_details(db, i),
                    **for_ticket_item(db, ticket, i),
                    'decided_by':i.decided_by,'note':i.review_note,'review_fingerprint':review_fingerprint(i)} for i in items]}
     out['committed_through_message_id']=ticket.committed_through_message_id

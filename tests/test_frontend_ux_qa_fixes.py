@@ -31,7 +31,7 @@ def test_overlays_removes_role_preview_for_non_admin_and_hides_new_for_viewer():
 def test_app_fixes_timestamps_tasks_permissions_and_raw_values():
     js = (STATIC / 'app.js').read_text(encoding='utf-8')
     assert "raw.replace(' ','T')+'Z'" in js
-    assert "const canComplete=['admin','manager','architect','site_engineer'].includes(state.user?.role);" in js
+    assert "const canComplete=roleIn('WORK_ROLES');" in js
     assert '<th>Due date</th>' in js
     assert "const rangeText=rows.length?`Showing ${offset+1}–${offset+rows.length}`:'Showing 0';" in js
     assert "if(typeof value==='boolean')shown=value?'Yes':'No';" in js

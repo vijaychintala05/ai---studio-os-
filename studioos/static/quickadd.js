@@ -92,16 +92,16 @@ async function qaBuildBodyHtml(kind, select) {
       await api('/api/projects/progressive-options').catch(() => ({}));
     const companies = opts.companies || [];
     const stages = opts.stages || ['Enquiry', 'Proposal', 'Design and planning', 'Execution'];
-    const ptypes = opts.project_types || ['Residential', 'Commercial', 'Interior', 'Other'];
+    const ptypes = opts.project_types || studioProjectTypes();
     const services = opts.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey'];
     const compOpts = companies.map(c => `<option value="${Number(c.id)}">${esc(c.name)}</option>`).join('');
     return `<div class="g-form">` +
-      `<label class="g-field"><span>Project name *</span><input name="name" class="form-input" required maxlength="200" placeholder="e.g. Sharma Residence"></label>` +
+      fieldRow('project', 'name', {id: 'qa-p-name', maxlength: 200, placeholder: 'e.g. Sharma Residence'}) +
       (compOpts ? `<label class="g-field"><span>Company</span><select name="company_id" class="form-input">${compOpts}</select></label>` : '') +
-      `<label class="g-field"><span>Project type</span><select name="project_type" class="form-input">${ptypes.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></label>` +
+      fieldRow('project', 'project_type', {id: 'qa-p-type', kind: 'select', options: ptypes, blank: false}) +
       `<label class="g-field"><span>Service type</span><select name="service_type" class="form-input">${services.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label>` +
       `<label class="g-field"><span>Stage</span><select name="stage" class="form-input">${stages.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label>` +
-      `<label class="g-field"><span>Site location</span><input name="location" class="form-input" maxlength="200" placeholder="City / address"></label>` +
+      fieldRow('project', 'location', {id: 'qa-p-location', maxlength: 200, placeholder: 'City / address'}) +
       `</div>`;
   }
   return `<div class="field"><label for="qa-name">Name *</label><input class="form-input" id="qa-name" name="name" required maxlength="180"></div>`;
@@ -111,44 +111,12 @@ function qaCollectPayload(kind, form, select, requestKey) {
   const val = n => String(form.elements[n]?.value ?? '').trim();
   const name = val('name');
   if (name.length < 2) throw new Error(`Enter a ${QA_LABELS[kind]} name (at least 2 characters).`);
-  if (kind === 'client') {
+  if (kind === 'client' || kind === 'vendor') {
+    const values = partyFormValues(form, kind);
     return {
-      url: '/api/books/clients',
+      url: kind === 'client' ? '/api/books/clients' : '/api/books/vendors',
       label: name,
-      body: {
-        name,
-        gst_treatment: val('gst_treatment') || 'unregistered',
-        gstin: val('gstin'),
-        pan: val('pan'),
-        state_code: val('state_code'),
-        phone: val('phone'),
-        email: val('email'),
-        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
-        billing_address: val('billing_address'),
-        request_key: requestKey,
-      },
-    };
-  }
-  if (kind === 'vendor') {
-    return {
-      url: '/api/books/vendors',
-      label: name,
-      body: {
-        name,
-        gst_treatment: val('gst_treatment') || 'unregistered',
-        gstin: val('gstin'),
-        pan: val('pan'),
-        state_code: val('state_code'),
-        phone: val('phone'),
-        email: val('email'),
-        trade: val('trade'),
-        payment_terms_days: Number(val('payment_terms_days') || defaultTermsDays()),
-        default_tds_section: val('default_tds_section'),
-        billing_address: val('billing_address'),
-        bank_ifsc: val('bank_ifsc'),
-        bank_masked_number: val('bank_masked_number'),
-        request_key: requestKey,
-      },
+      body: {...values, payment_terms_days: values.payment_terms_days ?? defaultTermsDays(), request_key: requestKey},
     };
   }
   if (kind === 'account') {

@@ -13,7 +13,7 @@ function ppPoBilling(po) {
   return billed >= total ? 'Fully billed' : 'Partly billed';
 }
 const PP_TITLES = {tasks: 'Tasks', snags: 'Snags', site: 'Site', money: 'Money & Accounting', files: 'Files', people: 'People'};
-const ppRs = p => inr(Number(p || 0) / 100);
+const ppRs = paiseText;
 const ppContactRole = role => ({vendor:'Supplier', consultant:'Consultant', contractor:'Contractor', 'co-client':'Co-client', client:'Client'})[role] || role;
 
 function ppSelect(id) {
@@ -33,7 +33,7 @@ async function ppLoad(id, opening = false) {
     state.pp.data = data;
     state.pp.accounting = null;
     const role = state.user?.role;
-    if (['admin', 'accounts', 'manager'].includes(role)) {
+    if (roleIn('MONEY_READ_ROLES', role)) {
       let accounting = null;
       try { accounting = await api(`/api/books/projects/${Number(id)}/accounting`); } catch (e) { /* optional */ }
       if (!current()) return false;
@@ -68,8 +68,8 @@ function ppSeverity(value) {
 
 function ppSection(key, d) {
   if (key === 'tasks') {
-    const canDelete = ['admin', 'manager'].includes(state.user?.role);
-    const canAct = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const canDelete = roleIn('PROJECT_MANAGE_ROLES');
+    const canAct = roleIn('WORK_ROLES');
     const list = d.all_items || d.items || [];
     const summary = `<p class="muted">${Number(d.open)} open · ${Number(d.overdue)} overdue · ${Number(d.done)} done</p>`;
     if (typeof tpRenderTaskViews === 'function') {
@@ -80,7 +80,7 @@ function ppSection(key, d) {
       (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>Task</th><th>Who</th><th>Due</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('☑', 'No tasks yet', 'Tasks added to this project appear here.'));
   }
   if (key === 'snags') {
-    const canPhoto = ['admin', 'manager', 'architect', 'site_engineer'].includes(state.user?.role);
+    const canPhoto = roleIn('WORK_ROLES');
     const rows = d.items.map(x => `<tr tabindex="-1" data-record-type="snag" data-record-id="${Number(x.id)}"><td>${esc(x.title)}<div class="pp-photos">${(x.photos || []).map(ph => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img class="pp-photo" src="${esc(ph.url)}" alt="${esc(ph.slot || 'Photo')} photo of ${esc(x.title)}" width="64" height="64" loading="lazy"></a>`).join('')}</div>` +
       `${canPhoto ? `<div class="pp-photo-add"><button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="before">Photo before</button> <button type="button" class="btn btn-secondary btn-sm" data-pp="photo" data-id="${Number(x.id)}" data-slot="after">Photo after</button></div>` : ''}</td>` +
       `<td>${esc(ppSeverity(x.severity))}</td><td>${x.due && String(x.due) < localTodayIso() ? pill(dayText(x.due), 'critical') + ' <span class="muted">Overdue</span>' : esc(x.due ? dayText(x.due) : '—')}</td></tr>`).join('');
@@ -92,7 +92,7 @@ function ppSection(key, d) {
     return d.items.length ? `<ul class="w-entries">${d.items.map(r => `<li><strong>${esc(dayText(r.date))}</strong> ${esc(r.note)}</li>`).join('')}</ul>${more}` : empty('▧', 'No site reports yet', 'Site reports for this project appear here.');
   }
   if (key === 'money') {
-    const canDerive = ['admin', 'manager'].includes(state.user?.role);
+    const canDerive = roleIn('PROJECT_MANAGE_ROLES');
     const undecided = Boolean(d.budget_undecided);
     const contractLabel = d.contract_value_paise != null ? ppRs(d.contract_value_paise) : 'Not decided';
     const budgetLabel = !undecided ? ppRs(d.approved_budget_paise ?? d.budget_paise) : 'Not decided';
@@ -123,7 +123,7 @@ function ppSection(key, d) {
     const kpis = `<div class="sense-kpi-grid section-gap">` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Ordered from suppliers (POs)</div><div class="sense-kpi-val">${esc(ppRs(acc.po_committed_paise))}</div><div class="sense-kpi-sub">Not yet billed ${esc(ppRs(acc.po_remaining_paise))}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Supplier bills</div><div class="sense-kpi-val">${esc(ppRs(acc.bills_total_paise))}</div><div class="sense-kpi-sub">Owed ${esc(ppRs(acc.bills_owed_paise))}</div></div>` +
-      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Invoiced to the client</div><div class="sense-kpi-val">${esc(ppRs(acc.invoiced_paise))}</div><div class="sense-kpi-sub">Collected ${esc(ppRs(acc.collected_paise))}${acc.tds_withheld_paise ? ` (received ${esc(ppRs(acc.received_paise))} + TDS ${esc(ppRs(acc.tds_withheld_paise))})` : ''}</div></div>` +
       `<div class="sense-kpi"><div class="sense-kpi-label">Net profit in Books (invoiced less costs)</div><div class="sense-kpi-val ${netTone}">${esc(ppRs(acc.pnl.net_profit_paise))}</div><div class="sense-kpi-sub">Gross ${esc(ppRs(acc.pnl.gross_profit_paise))} · staff time ${esc(ppRs(acc.staff_time_paise || 0))}</div></div>` +
       `</div>`;
     // Projects and Cash (BOOKS_PROJECTS_GAPS): what came in, what went out, and what is still loose on this project.
@@ -161,7 +161,7 @@ function ppContacts(data) {
   const options = data.contact_options;
   const edit = state.pp.contactEdit;
   const contacts = data.contacts || [];
-  const mayOpen = ['admin', 'manager', 'architect'].includes(state.pp.data?.as_role || state.user?.role);
+  const mayOpen = roleIn('PORTAL_STAFF_ROLES', state.pp.data?.as_role || state.user?.role);
   const rows = contacts.map(contact => {
     const name = mayOpen
       ? `<button type="button" class="cx-link" data-bk="party" data-id="${Number(contact.party_id)}">${esc(contact.name)}</button>`
@@ -187,7 +187,7 @@ function ppContacts(data) {
 
 // What is waiting on this project, worst first: late tasks, then tasks due soon, open snags and unfinished set-up.
 function ppAttention(d) {
-  const today = d.today, rows = [], canManage = ['admin', 'manager'].includes(state.user?.role);
+  const today = d.today, rows = [], canManage = roleIn('PROJECT_MANAGE_ROLES');
   const row = (title, meta, action, late) => `<li><div class="pp-attn-main"><strong>${esc(title)}</strong><span${late ? ' class="pl-late"' : ''}>${esc(meta)}</span></div>${action}</li>`;
   const button = (label, attrs) => `<button type="button" class="btn btn-secondary btn-sm" ${attrs}>${esc(label)}</button>`;
   (d.data?.tasks?.items || []).filter(t => t.overdue || (plDays(t.due, today) ?? 99) <= 7).forEach(t =>
@@ -208,7 +208,7 @@ function ppOverviewPanel(d, blocker) {
     line('Approved spending budget', money.budget_undecided ? 'Not decided' : esc(ppRs(money.approved_budget_paise ?? money.budget_paise))) +
     line('Spent so far', esc(ppRs(money.cost_to_date_paise))) +
     line('Ordered, not yet billed', esc(ppRs(money.committed_paise || 0))) +
-    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) : '') +
+    (acc ? line('Invoiced to client', esc(ppRs(acc.invoiced_paise))) + line('Collected', esc(ppRs(acc.collected_paise))) + (acc.tds_withheld_paise ? line('Received in bank', esc(ppRs(acc.received_paise))) + line('TDS withheld by clients', esc(ppRs(acc.tds_withheld_paise))) : '') : '') +
     '</dl>', more('Accounting', 'money')) : '';
   const sitePanel = d.data?.site ? panel('Latest from site', report
     ? `<p class="muted">${esc(plDate(report.date))}</p><p>${esc(report.note)}</p>` : '<p class="muted">No site report yet.</p>', more('Site and snags', 'site'), Boolean(moneyPanel)) : '';
@@ -265,10 +265,10 @@ function ppView() {
     bodyPanel = chat;
   }
 
-  const client = p.client_name ? (p.client_id && ['admin', 'accounts', 'manager', 'architect'].includes(d.as_role || state.user?.role)
+  const client = p.client_name ? (p.client_id && roleIn('CONTACT_ROLES', d.as_role || state.user?.role)
     ? '<button type="button" class="cx-link" data-bk="party" data-id="'+Number(p.client_id)+'">'+esc(p.client_name)+'</button>'
     : esc(p.client_name)) : '';
-  const canEditDetails = !d.as_role && ['admin', 'manager'].includes(state.user?.role);
+  const canEditDetails = !d.as_role && roleIn('PROJECT_MANAGE_ROLES');
   const may = roles => !d.as_role && roles.includes(state.user?.role);
   const actions = (d.sections.includes('tasks') && may(['admin', 'manager', 'architect', 'site_engineer']) ? '<button type="button" class="btn btn-primary" data-pp="add-task">Add task</button>' : '') +
     (d.sections.includes('site') && may(['admin', 'manager', 'site_engineer']) ? '<button type="button" class="btn btn-secondary" data-pp="add-report">Add site report</button>' +
@@ -276,8 +276,8 @@ function ppView() {
   const fact = (label, value) => value ? `<div class="pp-fact">${label}<b>${value}</b></div>` : '';
   const top = `<div class="pp-top"><button type="button" class="pp-back" data-pp="all">All projects</button>` +
     `<div class="pp-title-row"><div class="pp-title"><h1>${esc(p.name)}</h1>${d.data?.tasks && !(d.data.tasks.open + d.data.tasks.done) ? '' : pill(hl, tone)}</div><div class="pp-actions">${actions}</div></div>` +
-    `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact('Location', esc(p.location || ''))}${fact('Manager', esc(p.manager || ''))}` +
-    `${fact('Target end', p.end_date ? esc(plDate(p.end_date)) : '')}${fact('Code', esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
+    `<div class="pp-facts">${plStageLine(p.stage, d.stages)}${fact('Client', client)}${fact(fieldLabel('project', 'location'), esc(p.location || ''))}${fact(fieldLabel('project', 'manager'), esc(p.manager || ''))}` +
+    `${fact(fieldLabel('project', 'end_date'), p.end_date ? esc(plDate(p.end_date)) : '')}${fact(fieldLabel('project', 'project_code'), esc(p.project_code || ''))}${fact('Company', esc(p.company_name || ''))}` +
     `<div class="pp-edit">${canEditDetails ? '<button type="button" class="pp-back" data-pp="edit-details">Edit project details</button>' : ''}</div></div></div>`;
   return top + tabBar + bodyPanel;
 }

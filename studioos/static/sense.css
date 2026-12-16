@@ -460,3 +460,4 @@ select.form-input{padding-top:6px;padding-bottom:6px;line-height:1.35}
 .qa-dialog { max-width: 680px; width: min(92vw, 680px); max-height: 90vh; overflow-y: auto; }
 .qa-head { margin-bottom: 12px; }
 .qa-head h3 { margin: 0 0 4px; }
+@media (max-width:640px){.sense-quick-wrap{position:static}.sense-quick-menu{position:fixed;left:12px;right:12px;width:auto;top:calc(env(safe-area-inset-top,0px) + 64px);max-height:calc(100dvh - 64px - 96px - env(safe-area-inset-top,0px))}}

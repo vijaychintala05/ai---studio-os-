@@ -105,3 +105,23 @@ def test_v52_upgraded_schema_matches_fresh_schema(tmp_path):
     finally:
         fresh.dispose()
         upgraded.dispose()
+
+
+def test_bill_details_show_the_payment_already_waiting_for_approval(admin):
+    """Finding 40: the bill details sheet offers what is left after payments awaiting approval."""
+    entity_id, vendor_id, acc1, _, proj_id = _setup_company_and_vendor(admin)
+    today = _today()
+    _create_approved_bill(admin, entity_id, vendor_id, acc1, proj_id, 'FICT-DET-1', today.isoformat(),
+                          (today + timedelta(days=30)).isoformat(), 30, 100_000)
+    due = admin.get('/api/books/bills-due').json()
+    bill_id = due['due_later'][0]['bill_id']
+    paying_id = due['paying_accounts'][str(entity_id)][0]['id']
+    before = admin.get(f'/api/books/bills/{bill_id}/payment-history').json()
+    assert (before['pending_payment_paise'], before['available_payment_paise']) == (0, 100_000)
+    pay = write(admin, 'post', '/api/books/pay-selected', {
+        'entity_id': entity_id, 'paid_through_id': paying_id, 'payment_date': today.isoformat(),
+        'payment_reference': 'UTR-DET-1', 'items': [{'kind': 'direct_bill', 'bill_id': bill_id, 'amount_paise': 30_000}]})
+    assert pay.status_code == 200, pay.text
+    after = admin.get(f'/api/books/bills/{bill_id}/payment-history').json()
+    assert after['owed_paise'] == 100_000                       # nothing is paid until a person approves
+    assert (after['pending_payment_paise'], after['available_payment_paise']) == (30_000, 70_000)

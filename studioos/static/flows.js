@@ -46,7 +46,7 @@ function flowInboxSplit(rows) {
 
 function flowSave() {
   if (!state.user || state.mustSetup2fa) return;
-  try { localStorage.setItem(FLOW_LAST + ':' + state.user.username, JSON.stringify({view: state.view, ts: Date.now(), pid: state.view === 'project' ? state.pp.id : null})); } catch (e) { /* not kept */ }
+  try { localStorage.setItem(FLOW_LAST + ':' + state.user.username, JSON.stringify({view: state.view, ts: Date.now(), pid: state.view === 'project' ? state.pp.id : null, ticket: state.view === 'tickets' ? state.ticketDetail?.id || state.flow.restoringTicket : null})); } catch (e) { /* not kept */ }
 }
 function flowLoad() {
   try { return JSON.parse(localStorage.getItem(FLOW_LAST + ':' + state.user.username) || 'null'); } catch (e) { return null; }
@@ -88,6 +88,17 @@ render = function () {
     const start = flowChooseStart(saved, Date.now(), flowViews(saved), homeViewFor(state.user.role));
     if (start === 'project' && saved && Number.isInteger(saved.pid)) ppSelect(saved.pid);
     if (start !== state.view) state.view = start;
+    if (start === 'tickets' && Number.isSafeInteger(saved?.ticket)) {
+      const id = saved.ticket, session = state.session;
+      state.flow.restoringTicket = id;
+      api('/api/tickets/' + id).then(ticket => {
+        if (state.session === session && state.view === 'tickets' && !state.ticketDetail) state.ticketDetail = ticket;
+      }).catch(() => {}).finally(() => {
+        if (state.session !== session) return;
+        state.flow.restoringTicket = null;
+        render();
+      });
+    }
     try { history.replaceState({v: state.view, owner: state.user.username, pid: start === 'project' ? saved.pid : null}, ''); } catch (e) { /* ignore */ }
   }
   _flowRender();

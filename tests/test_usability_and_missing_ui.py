@@ -184,3 +184,19 @@ def test_bud01_bk15_and_prj06_backend_endpoints_accept_ui_payloads(admin):
     })
     assert r_prj.status_code == 200, r_prj.text
     assert r_prj.json().get("ticket_id")
+
+
+def _inbox_labels(*keys):
+    source = (STATIC / "app.js").read_text(encoding="utf-8")
+    helper = re.search(r"function changeFieldLabel\([^)]*\)\{[\s\S]*?\n\}", source)
+    return _run_node(helper.group(0) + f"\nconsole.log(JSON.stringify({json.dumps(keys)}.map(changeFieldLabel)));")
+
+
+def test_inbox_correction_labels_both_amounts_in_displayed_currency():
+    assert _inbox_labels("before_amount_paise", "amount_paise") == ["Previous amount (₹)", "Amount (₹)"]
+
+
+def test_inbox_client_labels_match_billing_form():
+    assert _inbox_labels("gst_treatment", "gstin", "pan", "payment_terms_days") == [
+        "GST treatment", "GSTIN", "PAN", "Payment terms (days)"
+    ]

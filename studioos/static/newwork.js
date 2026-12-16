@@ -11,7 +11,7 @@ const NW_REASON = {overdue: ['Overdue', 'critical'], due_today: ['Due today', 'w
 const NW_STATUS = {draft: 'Not submitted', submitted: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back'};
 const NW_HEALTH = {on_track: ['On track', 'good'], at_risk: ['At risk', 'warn'], overrun: ['Over budget', 'critical']};
 const nwMins = m => { m = Number(m) || 0; return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`; };
-const nwRs = p => p === null || p === undefined ? '—' : inr(Number(p) / 100);
+const nwRs = p => paiseText(p, {empty: '—'});
 function nwElapsedMinutes(startedAt) {
   if (!startedAt) return 0;
   const raw = String(startedAt).trim();
@@ -94,7 +94,7 @@ function nwPeopleNames() {
 }
 
 function nwWorkloadPanel() {
-  if (!['admin', 'manager', 'architect'].includes(state.user?.role)) return '';
+  if (!roleIn('TASK_CREATE_ROLES')) return '';
   const r = state.nw.workload;
   const out = !r ? '' : `<div class="w-sub">Result</div>` + (r.warnings.length ? `<ul>${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p>No load or leave problem found.</p>') +
     `<p class="muted">Busiest day: ${esc(nwMins(r.peak_minutes))}.${r.overloaded_days.length ? ' Over capacity on ' + r.overloaded_days.map(x => esc(dayText(x))).join(', ') + '.' : ''}${r.person_known ? '' : ' That person was not found, so leave is not considered.'}</p>`;
@@ -119,10 +119,10 @@ function nwTimeView() {
     `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
   // The calendar holds everyone's leave; this list is your own.
-  const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}</li>`).join('');
+  const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}${l.half_day&&PE_HALVES[l.half_day]?' · '+esc(PE_HALVES[l.half_day]):''}</li>`).join('');
   const hol = (cal.holidays || []).map(h => `<li>${esc(dayText(h.date))} · ${esc(h.name)}</li>`).join('');
   return head('My time', `Approved so far: ${esc(nwMins(approved))}. Limits: ${esc(nwMins(settings.time_daily_limit_minutes))} a day, ${esc(nwMins(settings.time_weekly_limit_minutes))} a week.`) +
-    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${nwTimerPanel(timer)}</section>` +
+    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${settings.can_log_time === false ? '<div class="panel-body"><p class="muted">Your role does not log time, so there is no timer here. Leave and holidays are below.</p></div>' : nwTimerPanel(timer)}</section>` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. ${state.user?.role === 'admin' ? 'You can decide on your own time.' : 'Someone else decides on your own time.'}</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + shownNote + '</section>' +
@@ -162,7 +162,7 @@ function nwPlanBody(p) {
 }
 
 function nwPlanForms(pid) {
-  if (!['admin', 'manager'].includes(state.user?.role)) return '';
+  if (!roleIn('MANAGE_ROLES')) return '';
   const plan = state.nw.plan || {};
   const tasks = (plan.structure && plan.structure.tasks) || [];
   const stages = (plan.structure && plan.structure.stages) || [];
@@ -217,7 +217,7 @@ switchView = function (view) {
 };
 
 function nwRecycleView() {
-  if (!['admin', 'manager'].includes(state.user?.role)) return head('Recycle and templates', 'Only the Admin and managers can see this.');
+  if (!roleIn('MANAGE_ROLES')) return head('Recycle and templates', 'Only the Admin and managers can see this.');
   if (!state.nw.recycle) {
     nwLoadRecycle().then(render).catch(err => { state.nw.recycle = {recycle: {items: [], restore_days: 0}, templates: [], workflows: []}; notify(err.message, true); render(); });
     return head('Recycle and templates', 'Deleted tasks, project templates and workflows.') + '<div class="loading">Loading…</div>';
@@ -261,7 +261,7 @@ function nwViewsView() {
   const body = !r ? '' : (r.error || r.primitive === 'feed' || typeof fbRunPanel !== 'function') ? plain(r) : fbRunPanel(r);
   const tpl = (state.nw.templates || []).map(t => `<div class="approval-card ticket-list-row"><div><strong>${esc(t.title)}</strong> <span class="muted">${esc(t.primitive)}</span>${t.in_use ? ' ' + pill('In use', 'good') : ''}<p>${esc(t.about)}</p></div>` +
     `<div><button type="button" class="btn btn-secondary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="user">Add for me</button>` +
-    `${['admin', 'manager'].includes(state.user?.role) && !t.in_use ? ` <button type="button" class="btn btn-primary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="system">Add for everyone</button>` : ''}</div></div>`).join('');
+    `${roleIn('MANAGE_ROLES') && !t.in_use ? ` <button type="button" class="btn btn-primary btn-sm" data-nw="use-template" data-key="${esc(t.key)}" data-scope="system">Add for everyone</button>` : ''}</div></div>`).join('');
   const readyMade = tpl ? `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Ready-made views</div><div class="panel-sub">Adding one opens a change request; it appears once it is approved.</div></div></div><div class="panel-body">${tpl}</div></section>` : '';
   const cvdNewBtn = typeof cvdCanBuildView === 'function' && cvdCanBuildView() ? '<div class="section-gap"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-view">+ New custom view</button></div>' : '';
   return head('Saved views', 'Views set up by your team, run for you with your own access. New views and changes go through a change request.') + cvdNewBtn + (typeof fbBuilderPanel === 'function' ? fbBuilderPanel() : '') + readyMade +

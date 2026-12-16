@@ -92,7 +92,7 @@ function wfSlug(text, fallback) {
 }
 
 function wfCanManage() {
-  return ['admin', 'manager'].includes(state.user?.role);
+  return roleIn('APPROVER_ROLES');
 }
 
 async function wfLoadList(force) {

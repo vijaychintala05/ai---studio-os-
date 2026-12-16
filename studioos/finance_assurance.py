@@ -14,6 +14,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import case,func,or_,select
 from sqlalchemy.orm import Session
+from .validators import day_or_none
 
 from .db import (AccountingEntity, AccountingPolicy, FinanceAdvanceAllocation,
                  FinanceDirectBill, FinanceSupplierBill, FinanceSupplierPayment, FinanceReversal, FinanceVendorCredit,
@@ -41,13 +42,10 @@ def _date(value: str | None, label: str) -> date | None:
         return None
     if not isinstance(value, str) or len(value) != 10:
         raise ValueError(f'{label} must be YYYY-MM-DD')
-    try:
-        day = date.fromisoformat(value)
-        if day.isoformat() != value:
-            raise ValueError()
-        return day
-    except ValueError:
-        raise ValueError(f'{label} must be a valid YYYY-MM-DD date') from None
+    day = day_or_none(value)
+    if day is None:
+        raise ValueError(f'{label} must be a valid YYYY-MM-DD date')
+    return day
 
 
 def _date_window(start_date: str | None, end_date: str | None):
@@ -307,7 +305,8 @@ def ledger_integrity(db: Session, entity_id: int) -> dict:
         gl=db.get(GLAccount,bank.gl_account_id)
         if gl is None or gl.entity_id!=entity_id or gl.kind!='bank':
             problem('INVALID_BANK_MAPPING','Bank mapping is not an eligible same-entity bank GL account',bank_id=bank.id)
-        banks.append({'bank_id':bank.id,'masked_identifier':bank.masked_identifier,
+        from .chart_rules import bank_mask
+        banks.append({'bank_id':bank.id,'masked_identifier':bank_mask(db,bank),
                       'bank_book_signed_debit_paise':account_net[bank.gl_account_id],
                       'statement_reconciliation_is_separate':True})
     total_debit=sum(l.amount_paise for l,a,j in lines if l.side=='debit' and type(l.amount_paise) is int)

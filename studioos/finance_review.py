@@ -4,7 +4,17 @@ Warnings supplement the existing validators and require explicit recorded review
 from datetime import timedelta
 import re
 from sqlalchemy import select
-from .db import FinanceTextEntry,GLAccount,GLPostingRecipe,now
+from .db import ApprovalTicketItem,FinanceTextEntry,GLAccount,GLPostingRecipe,now
+
+
+def _other_half(db,data,ticket_id):
+    """The reference of the other half of a bank-and-cash split, only when that half is on the same ticket."""
+    base,_,side=str(data.get('idempotency_key') or '').rpartition(':')
+    if ticket_id is None or not base or side not in ('bank','cash'):return None
+    other=base+':'+('cash' if side=='bank' else 'bank')
+    on_ticket=db.scalars(select(ApprovalTicketItem.after_data).where(ApprovalTicketItem.ticket_id==ticket_id,
+        ApprovalTicketItem.item_type=='finance_text_entry'))
+    return other if any((d or {}).get('idempotency_key')==other for d in on_ticket) else None
 
 
 def flags(db,data,ticket_id=None,plan=None,recipe=None):
@@ -32,6 +42,8 @@ def flags(db,data,ticket_id=None,plan=None,recipe=None):
     peers=db.execute(select(FinanceTextEntry.id,FinanceTextEntry.total_paise,
         FinanceTextEntry.reference,FinanceTextEntry.entry_date).where(*scope)
         .order_by(FinanceTextEntry.id.desc())).all()
+    other=_other_half(db,data,ticket_id)
+    mine=db.scalar(select(FinanceTextEntry.id).where(FinanceTextEntry.idempotency_key==other)) if other else None
     reference=str(data.get('slots',{}).get('reference')or'').strip().casefold()
     chosen={v for v in data.get('accounts',{}).values()if type(v)is int and v not in shared}
     amount_matches=set()
@@ -41,6 +53,7 @@ def flags(db,data,ticket_id=None,plan=None,recipe=None):
             if chosen&{v for v in (accounts or {}).values()if type(v)is int}:
                 amount_matches.add(entry_id)
     for entry in peers:
+        if entry.id==mine:continue   # one payment in two halves is not a duplicate of itself
         same_ref=bool(reference and reference==entry.reference.strip().casefold())
         same_amount=entry.id in amount_matches
         if same_ref or same_amount:

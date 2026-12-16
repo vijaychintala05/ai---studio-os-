@@ -112,7 +112,7 @@ function ppRenderProjectPanel() {
   if (!d) return '';
   const stages = o.stages || (state.facts && state.facts.project_stages) || ['Enquiry', 'Proposal', 'Design and planning', 'Commercial finalisation', 'Execution', 'Handover and closure'];
   const services = o.service_types || ['To be decided', 'Architecture', 'Interior design', 'Turnkey', 'Design only', 'PMC', 'Landscape', 'Renovation'];
-  const ptypes = o.project_types || ['Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other'];
+  const ptypes = o.project_types || studioProjectTypes();
   const clients = o.clients || [];
   const managers = o.managers || [];
   const companies = o.companies || [];
@@ -141,10 +141,7 @@ function ppRenderProjectPanel() {
         <span class="pp-step-badge">01 · Project details</span>
         <span class="muted">Only Project name is mandatory</span>
       </div>
-      <div class="field">
-        <label for="f-name">Project name <span class="req-star">*</span></label>
-        <input class="form-input" id="f-name" name="name" type="text" required maxlength="200" placeholder="e.g. Sharma Residence" value="${esc(d.name)}" data-pp-f="name">
-      </div>
+      ${fieldRow('project', 'name', {maxlength: 200, placeholder: 'e.g. Sharma Residence', value: d.name, attrs: 'data-pp-f="name"'})}
       <div class="tp-grid-2">
         <div class="field">
           <label for="ppClient">Client (optional)</label>
@@ -159,22 +156,11 @@ function ppRenderProjectPanel() {
           <label for="ppClientNew">New client name</label>
           <input class="form-input" id="ppClientNew" type="text" maxlength="200" placeholder="e.g. Meera Rao" value="${esc(d.client_new)}" data-pp-f="client_new">
         </div>
-        <div class="field">
-          <label for="ppClientPhone">Client phone (optional)</label>
-          <input class="form-input" id="ppClientPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(d.client_phone)}" data-pp-f="client_phone">
-        </div>` : ''}
-        <div class="field">
-          <label for="ppLocation">Site location</label>
-          <input class="form-input" id="ppLocation" type="text" maxlength="200" placeholder="e.g. Guntur, Hyderabad" value="${esc(d.location)}" data-pp-f="location">
-        </div>
+        ${fieldRow('project', 'client_phone', {id: 'ppClientPhone', placeholder: '10-digit mobile', value: d.client_phone, attrs: 'inputmode="tel" data-pp-f="client_phone"'})}` : ''}
+        ${fieldRow('project', 'location', {id: 'ppLocation', maxlength: 200, placeholder: 'e.g. Guntur, Hyderabad', value: d.location, attrs: 'data-pp-f="location"'})}
       </div>
       <div class="tp-grid-3">
-        <div class="field">
-          <label for="ppPType">Project type</label>
-          <select class="form-input tp-select" id="ppPType" data-pp-f="project_type">
-            ${ppOptions(ptypes, d.project_type)}
-          </select>
-        </div>
+        ${fieldRow('project', 'project_type', {id: 'ppPType', kind: 'select', ctrlClass: 'tp-select', options: ptypes, blank: false, value: d.project_type, attrs: 'data-pp-f="project_type"'})}
         <div class="field">
           <label for="ppService">Service type</label>
           <select class="form-input tp-select" id="ppService" data-pp-f="service_type">
@@ -202,19 +188,9 @@ function ppRenderProjectPanel() {
         <span class="muted">Optional — can be decided later</span>
       </div>
       <div class="tp-grid-3">
-        <div class="field">
-          <label for="ppManager">Project manager</label>
-          <input class="form-input" id="ppManager" list="ppMgrList" maxlength="150" placeholder="Assign later" value="${esc(d.manager)}" data-pp-f="manager">
-          <datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>
-        </div>
-        <div class="field">
-          <label for="ppStart">Start date</label>
-          <input class="form-input" id="ppStart" type="date" value="${esc(d.start_date)}" data-pp-f="start_date">
-        </div>
-        <div class="field">
-          <label for="ppEnd">Target completion</label>
-          <input class="form-input" id="ppEnd" type="date" value="${esc(d.end_date)}" data-pp-f="end_date">
-        </div>
+        ${fieldRow('project', 'manager', {id: 'ppManager', maxlength: 150, placeholder: 'Assign later', value: d.manager, attrs: 'list="ppMgrList" data-pp-f="manager"', after: `<datalist id="ppMgrList">${managers.map(m => `<option value="${esc(m.display_name)}">`).join('')}</datalist>`})}
+        ${fieldRow('project', 'start_date', {id: 'ppStart', value: d.start_date, attrs: 'data-pp-f="start_date"'})}
+        ${fieldRow('project', 'end_date', {id: 'ppEnd', value: d.end_date, attrs: 'data-pp-f="end_date"'})}
       </div>
     </div>
 

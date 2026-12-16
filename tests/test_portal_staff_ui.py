@@ -24,4 +24,4 @@ replies['/api/portal/7/conversations/3/add-items'] = {ticket_id: 5};
 
 def test_decisions_are_asked_for_only_by_roles_the_server_allows():
     js = (STATIC / 'portal_admin.js').read_text(encoding='utf-8')
-    assert "['admin', 'manager'].includes(state.user?.role)) a.decisions" in js and 'data-pa="add-items"' in js
+    assert "roleIn('CLIENT_LINK_ROLES')) a.decisions" in js and 'data-pa="add-items"' in js

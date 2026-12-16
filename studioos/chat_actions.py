@@ -31,11 +31,13 @@ from .finance_text import read_entry
 from .project_links import CLIENT_KINDS
 from .security import FINANCE_READ, FINANCE_WRITE
 
-from .roles import AMOUNT_ROLES
+from .roles import STAFF_WRITE_ROLES, AMOUNT_ROLES
 from .roles import ADMIN_ONLY
 
 # key, plain label, kind (read / draft / screen), roles, what it does. Kept in sync with ONTOLOGY.md by a test.
 ACTIONS = (
+    {'key': 'request_own_leave', 'label': 'Request my own leave', 'kind': 'draft',
+     'roles': STAFF_WRITE_ROLES, 'about': 'Draft a leave request for yourself for a person to review.'},
     {'key': 'open_pdf', 'label': 'Open a PDF', 'kind': 'read', 'roles': FINANCE_WRITE,
      'about': 'Link to the PDF of an invoice, bill, receipt, credit note, quotation, purchase order, payment voucher or remittance advice, with or without payment history.'},
     {'key': 'supplier_bill_draft', 'label': 'Draft a supplier bill', 'kind': 'draft', 'roles': FINANCE_WRITE,
@@ -1055,6 +1057,11 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
             return structured.prepare_site_expense(db, user, fields, source_id)
         except ValueError as error:
             return _reply(str(error))
+    if key == 'record_client_receipt':
+        return _validate_and_build_receipt_draft(db, user, fields, source_id)
+    if key == 'request_own_leave':
+        from .chat_screens import fallback
+        return fallback(key, user)
     if structured.enabled() and key in structured.OPERATIONS:
         if not structured.available_for(key, user):
             return _no(action['label'].lower())
@@ -1062,8 +1069,6 @@ def run_ai_action(db, user, action_key: str, fields: dict | None, source_id: int
             return structured.prepare(key, fields, source_id)
         except ValueError as error:
             return _reply(str(error))
-    if key == 'record_client_receipt':
-        return _validate_and_build_receipt_draft(db, user, fields, source_id)
     if key == 'capabilities':
         return _capabilities(db, user)
     if key == 'overdue_invoices':

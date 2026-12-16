@@ -18,7 +18,7 @@ from . import rhythm
 from . import rhythm_core
 from .work_rules_core import CLOSED_TASK_STATUSES
 from .access import task_visible, visible_project_ids
-from .books_routes import BOOKS_ROLES, bank_balance_rows, bill_rows, unmatched_payment_totals
+from .books_routes import BOOKS_ROLES, bank_balance_rows, cash_balance_rows, bill_rows, unmatched_payment_totals
 from .db import (ApprovalTicket, ApprovalTicketItem, FlexibleRecord, Project, SiteReport, Task, User)
 from .deps import get_db
 from .security import MONEY_ITEM_TYPES, current_user
@@ -68,6 +68,8 @@ OUTCOME_TONE = {'committed': 'good', 'rejected': 'critical', 'reversed': 'gray',
 
 def _my_requests(db, user):
     """The person's own recent change requests with the outcome each one reached, newest first."""
+    from .chat_ux import ITEM_TITLES
+
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=14)
     tickets = db.scalars(select(ApprovalTicket).where(ApprovalTicket.submitter_id == user.id, ApprovalTicket.created_at >= cutoff)
                          .order_by(ApprovalTicket.id.desc()).limit(30)).all()
@@ -75,7 +77,11 @@ def _my_requests(db, user):
     for t in tickets:
         items = db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.ticket_id == t.id).order_by(ApprovalTicketItem.id)).all()
         outcome = ticket_outcome(t, items)
-        rows.append({'label': f"Change request #{t.id}: {(t.summary or 'no summary')[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
+        summary = (t.summary or '').split(' {', 1)[0].splitlines()
+        label = summary[0].strip() if summary else ''
+        if not label or label.startswith('Typed form reviewed as a draft'):
+            label = ITEM_TITLES.get(items[0].item_type, 'Submitted from a form') if items else 'Submitted from a form'
+        rows.append({'label': f"Change request #{t.id}: {label[:60]}", 'status': OUTCOME_WORDS.get(outcome, 'Waiting for approval'),
                      'tone': OUTCOME_TONE.get(outcome, 'warn'), 'screen': 'tickets'})
     return _review_decisions(db, user, cutoff) + rows
 
@@ -109,8 +115,8 @@ def _review_decisions(db, user, cutoff):
 
 
 def _cash(db):
-    banks = bank_balance_rows(db).all()
-    return sum(int(row.balance_paise) for row in banks), bool(banks)
+    rows = [*bank_balance_rows(db).all(), *cash_balance_rows(db).all()]
+    return sum(int(row.balance_paise) for row in rows), bool(rows)
 
 
 def _snags(db, allowed, owner_names=None):
@@ -171,14 +177,17 @@ def build(db, user, today):
     meet = [d for r in db.scalars(select(FlexibleRecord).where(FlexibleRecord.record_type == 'meeting_note', FlexibleRecord.deleted_at.is_(None))) if (d := (r.data or {})).get('meeting_date') == today.isoformat()] if 'meetings_today' in widgets else []
     out['meetings_today'] = lambda: listing('meetings_today', "Today's meetings and visits", [{'label': f"{d.get('meeting_type') or 'Meeting'}: {str(d.get('decisions') or d.get('attendees') or '')[:60]}"} for d in meet], 'No meetings recorded for today.')
     if user.role in ('admin', 'accounts'):
-        n = db.scalar(select(func.count()).select_from(ApprovalTicketItem).join(ApprovalTicket).where(
+        from .tickets import can_review
+        waiting = db.execute(select(ApprovalTicketItem, ApprovalTicket.submitter_id).join(ApprovalTicket).where(
             ApprovalTicketItem.item_type.in_(set(MONEY_ITEM_TYPES) - RETIRED_TRACKER_KINDS),
             ApprovalTicketItem.status == 'pending', ApprovalTicket.status.not_in(('committed', 'reversed')),
-        ))
+        )).all()
+        # Only requests this person may decide, or sent by them: the same rule My work and Inbox use.
+        n = sum(1 for item, submitter in waiting if submitter == user.id or can_review(db, user.role, item.item_type, item, user_id=user.id))
         out['money_waiting'] = lambda: metric('money_waiting', 'Money waiting for approval', n, 'Books entries', 'warn' if n else 'good', 'tickets')
     if user.role in BOOKS_ROLES:
         cash, has = _cash(db)
-        out['cash_bank'] = lambda: metric('cash_bank', 'Cash and bank', cash, 'From the ledger' if has else 'No bank account registered', '', 'books')
+        out['cash_bank'] = lambda: metric('cash_bank', 'Cash and bank', cash, 'From the ledger' if has else 'No bank or cash account yet', '', 'books')
         owed = {}
         for r in bill_rows(db, today):
             if r['owed_paise'] > 0:

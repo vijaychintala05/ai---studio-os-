@@ -7,7 +7,9 @@ from sqlalchemy import select
 from .db import CustomFieldValue, FieldRule, User, add_audit
 
 
-from .form_field_defs import PERSON_FIELDS, PROJECT_FIELDS, TASK_FIELDS   # the one definition of the form columns
+from . import validators
+from .validators import day_or_none
+from .form_field_defs import PERSON_FIELDS, PROJECT_FIELDS, REGISTRY, TASK_FIELDS, core_fields   # the one definition of the form columns
 
 from .work_rules_core import ACCEPTED_PRIORITIES as _ACCEPTED_PRIORITIES, TASK_PRIORITIES as PRIORITIES   # the one list
 PROJECT_TYPES = ('Residential', 'Commercial', 'Interior', 'Hospitality', 'Institutional', 'Landscape', 'Other')
@@ -21,31 +23,14 @@ TICKET_FORMS = {'create_project': 'project', 'create_task': 'task'}
 _FORMS = {'project': PROJECT_FIELDS, 'task': TASK_FIELDS, 'person': PERSON_FIELDS}
 _FORM_NAMES = {'projects': 'project', 'tasks': 'task', 'people': 'person'}
 
-_CORE_FIELDS = {
-    'project': (
-        ('name', 'Project name', 'text', True),
-        ('location', 'Location', 'text', False),
-        ('client_phone', 'Client phone', 'tel', False),
-    ),
-    'task': (
-        ('project_id', 'Project', 'project', True),
-        ('title', 'Task title', 'text', True),
-        ('assignee', 'Owner', 'person', False),
-        ('due_date', 'Due date', 'date', False),
-    ),
-    'person': (
-        ('username', 'Username', 'text', True),
-        ('display_name', 'Display name', 'text', True),
-        ('role', 'Role', 'select', True),
-        ('password', 'Password', 'password', True),
-    ),
-}
+_CORE_FIELDS = {form: core_fields(form) for form in REGISTRY}   # from the one registry (form_field_defs.py)
 
 
 def form_specs(db):
     from .security import passwordless
     """Define controls once for typed forms and the review editor."""
-    choices = {'project_type': PROJECT_TYPES, 'priority': PRIORITIES}
+    lists = {'project_types': PROJECT_TYPES, 'priorities': PRIORITIES}   # the named option lists the registry points at
+    options_of = {(form, row['key']): lists[row['options']] for form, rows in REGISTRY.items() for row in rows if row['options']}
     result = {}
     for form, fields in _FORMS.items():
         core = [{'name': name, 'label': label, 'type': kind, 'required': required, 'locked': required}
@@ -55,8 +40,8 @@ def form_specs(db):
         for name, (label, kind, length) in fields.items():
             field = {'name': name, 'label': label, 'type': kind, 'maxlength': length,
                      'required': False, 'extra': True}
-            if name in choices:
-                field.update(type='select', options=choices[name])
+            if (form, name) in options_of:
+                field.update(type='select', options=options_of[(form, name)])
             extras.append(field)
         result[form] = {'fields': core + extras}
     active_rules = db.scalars(select(FieldRule).where(FieldRule.active.is_(True)).order_by(FieldRule.id))
@@ -88,17 +73,14 @@ def details(data, fields):
         if not value:
             continue
         if kind == 'date':
-            try:
-                if date.fromisoformat(value).isoformat() != value:
-                    raise ValueError()
-            except ValueError:
-                raise ValueError(f'{label} must be a valid calendar date.') from None
+            if day_or_none(value) is None:
+                raise ValueError(f'{label} must be a valid calendar date.')
         elif kind == 'select' and key == 'priority' and value not in _ACCEPTED_PRIORITIES:
             raise ValueError('Choose a valid task priority.')
-        elif kind == 'email' and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
-            raise ValueError('Enter a valid email address.')
-        elif kind == 'tel' and not re.fullmatch(r'\+?[\d ()-]+', value):
-            raise ValueError('Enter a valid phone number.')
+        elif kind == 'email':
+            value = validators.email(value)
+        elif kind == 'tel':
+            validators.phone(value, label)   # checked here; a project's client phone is cut to its 10 digits when the ticket is applied (tickets.clean_phone), a person's phone is kept as typed
         out[key] = value
     return out
 

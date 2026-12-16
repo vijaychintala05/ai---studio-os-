@@ -23,7 +23,7 @@ const BF_COLUMN_FIELDS = [
   ['debit', 'Money out (rupees)'], ['credit', 'Money in (rupees)'],
 ];
 const BF_TABS = [['feed', 'To match'], ['matched', 'Matched'], ['statement', 'Statement'], ['book', 'Bank book'], ['brs', 'Reconciliation statement']];
-const bfRs = p => inr(Math.abs(Number(p || 0)) / 100);
+const bfRs = p => paiseText(p, {abs: true});
 const bfKey = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : 'bf-' + Date.now() + '-' + Math.random().toString(36).slice(2));
 
 function bfBanks() {

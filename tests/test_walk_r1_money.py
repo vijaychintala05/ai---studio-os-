@@ -43,6 +43,7 @@ const ctx = vm.createContext({console, state: {bk: {}}, render: noop, refresh: n
   document: {addEventListener: noop, getElementById: () => null, querySelector: () => null},
   esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
   formRequestKey: () => 'k', accountName: a => a.name});
+require('./tests/format_loader.cjs')(ctx);
 for (const f of ['account_fields.js', 'chart.js', 'sense_ux.js']) vm.runInContext(fs.readFileSync('studioos/static/' + f, 'utf8'), ctx);
 const types = [{key: 'expense', nature: 'expense', label: 'Fictional Expense'}, {key: 'bank', nature: 'asset', label: 'Fictional Bank'}];
 const fields = html => Array.from(html.matchAll(/<(input|select)[^>]*name="([^"]+)"[^>]*>/g), m => [m[2], (m[0].match(/maxlength="(\d+)"/) || [])[1] || null])
@@ -149,6 +150,7 @@ const fs = require('node:fs'); const vm = require('node:vm');
 const ctx = vm.createContext({render() {}, refresh() {}, switchView() {}, document: {addEventListener() {}}, state: {},
   esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), pill: l => l,
   bkWaitingProjects: () => '', gstRatesBps: () => [0, 500, 1800]});
+require('./tests/format_loader.cjs')(ctx);
 vm.runInContext(fs.readFileSync('studioos/static/sales.js', 'utf8'), ctx);
 const book = (companyState, clientState) => ({companyId: 1, clientId: null, tab: 'quotes',
   options: {today: '2026-06-15', companies: [{id: 1, name: 'Fictional Studio', state_code: companyState, accounts: {}, income_accounts: [], deposit_accounts: []}],

@@ -21,7 +21,7 @@ const populated = {
 
 function renderSummary(summary) {
   const ctx = { state: {}, esc: String, inr: n => '₹' + n, render() {}, document: { addEventListener() {} } };
-  vm.runInNewContext(source, ctx);
+  vm.createContext(ctx); require('./format_loader.cjs')(ctx); vm.runInContext(source, ctx);
   ctx.state.pp.accounting = summary;
   return {
     accounting: ctx.ppSection('money', {}),
@@ -87,7 +87,7 @@ function projectScreen(api) {
       addEventListener(event, fn) { if (event === 'click') handlers.push(fn); },
     },
   };
-  vm.runInNewContext(source, ctx);
+  vm.createContext(ctx); require('./format_loader.cjs')(ctx); vm.runInContext(source, ctx);
   function click(selector, dataset) {
     const target = { closest: query => query === selector ? { dataset } : null };
     handlers.forEach(fn => fn({ target }));
