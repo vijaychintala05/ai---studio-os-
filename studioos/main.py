@@ -2251,8 +2251,9 @@ def _agent_reply(db, user, msg, provider, session, original_id, memory_scope=Non
         if sink.get('balance_choices'):
             db.info['balance_choices'] = sink['balance_choices']
         extra = {'questions': list(sink.get('questions') or [])}      # a question card (which company, which client)
-        if sink.get('document_links'):
-            extra['links'] = sink['document_links']
+        links = [*(sink.get('document_links') or []), *(sink.get('report_links') or [])]
+        if links:
+            extra['links'] = links
     proposals = sink.get('proposals') or []
     if not proposals:
         return (agent_pilot.without_false_claim(text, False, agent_chat.drafts_enabled()) if v2 else text), blocks, None, extra

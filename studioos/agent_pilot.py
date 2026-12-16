@@ -31,13 +31,21 @@ FIND_SOP = 'find_sop'
 CLIENT_BALANCE = 'client_balance'
 APPROVED_LEAVE = 'approved_leave'
 FIND_PROJECT_DOCUMENTS = 'find_project_documents'
-READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE, APPROVED_LEAVE, FIND_PROJECT_DOCUMENTS)
+BOOKS_AGEING = 'books_ageing'
+READ_TOOLS = (EXPLAIN_DELAY, FIND_SOP, CLIENT_BALANCE, APPROVED_LEAVE, FIND_PROJECT_DOCUMENTS, BOOKS_AGEING)
 MAX_LISTED = 10
 SOP_TEXT_FIELDS = ('purpose', 'scope', 'responsibilities', 'definitions', 'records_kept', 'references_text')
 MAX_SOP_TEXT = 700
 MAX_SOPS = 3
 
 TOOL_DEFS = {
+    BOOKS_AGEING: {
+        'name': BOOKS_AGEING,
+        'description': 'Books receivables or payables ageing totals for one company and as-of date.',
+        'parameters': {'type': 'object', 'required': ['report'], 'properties': {
+            'report': {'type': 'string', 'enum': ['ar_ageing', 'ap_ageing']},
+            'company': {'type': 'string', 'description': 'Name only when selected by the person.'},
+            'as_of': {'type': 'string', 'description': 'YYYY-MM-DD or omit for today.'}}}},
     FIND_PROJECT_DOCUMENTS: {
         'name': FIND_PROJECT_DOCUMENTS,
         'description': 'Search indexed text of approved project documents. Open the cited document for its full contents.',
@@ -74,12 +82,15 @@ TOOL_DEFS = {
 
 def tools_for(user, ws) -> list[dict]:
     """The pilot read tools this person may use (a tool they could never use is not offered)."""
+    from .roles import BOOKS_ROLES
     from .security import FINANCE_READ
     out = [TOOL_DEFS[EXPLAIN_DELAY], TOOL_DEFS[APPROVED_LEAVE], TOOL_DEFS[FIND_PROJECT_DOCUMENTS]]
     if 'record_sop' in ws.tables:
         out.append(TOOL_DEFS[FIND_SOP])
     if user is not None and user.role in FINANCE_READ:
         out.append(TOOL_DEFS[CLIENT_BALANCE])
+    if user is not None and user.role in BOOKS_ROLES:
+        out.append(TOOL_DEFS[BOOKS_AGEING])
     return out
 
 
@@ -88,6 +99,9 @@ def result_blocks(name, result):
     from .agent_blocks import table
     from .chart_of_accounts import local_today
 
+    if name == BOOKS_AGEING and 'rows' in result:
+        return [table({'columns': ['Due bucket', 'Outstanding'], 'rows': result['rows']},
+                      f"{result['title']} · {result['company']} · {result['as_of']}")]
     if name == APPROVED_LEAVE and result.get('leave'):
         return [table({'columns': ['Person', 'From', 'To'],
                        'rows': [[r['name'], r['from_date'], r['to_date']] for r in result['leave']],
@@ -120,6 +134,8 @@ def result_blocks(name, result):
 def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     """Run one pilot read tool. Returns data for the model. Never changes anything."""
     args = args if isinstance(args, dict) else {}
+    if name == BOOKS_AGEING:
+        return books_ageing(db, user, args, sink)
     if name == FIND_PROJECT_DOCUMENTS:
         return find_project_documents(db, user, args, sink)
     if name == APPROVED_LEAVE:
@@ -131,6 +147,44 @@ def run(name: str, args: dict, *, db, user, ws, sink: dict) -> dict:
     if name == CLIENT_BALANCE:
         return client_balance(db, user, args, sink)
     return {'error': 'There is no lookup called that.'}
+
+
+def books_ageing(db, user, args, sink):
+    """Use the normal Books report engine, returning only aggregate bucket totals."""
+    from .ageing import AGEING_BUCKETS
+    from .report_engine import run_report
+    from .roles import BOOKS_ROLES
+    from .validators import day_or_none
+
+    if user is None or user.role not in BOOKS_ROLES:
+        return {'error': 'Your role does not include Books ageing reports.'}
+    report = args.get('report')
+    if report not in ('ar_ageing', 'ap_ageing'):
+        return {'error': 'Choose receivables or payables ageing.'}
+    as_of = args.get('as_of')
+    if as_of and not day_or_none(as_of):
+        return {'error': 'Enter the as-of date as YYYY-MM-DD.'}
+    hint = args.get('company')
+    if hint is not None and not isinstance(hint, str):
+        return {'error': 'Choose the company by name.'}
+    choice = er.resolve_entity(db, user, hint=hint)
+    if choice.reason == er.AMBIGUOUS_ENTITY:
+        return _company_question(sink, choice)
+    if not choice.resolved:
+        return {'error': 'Choose an available accounting company.'}
+    try:
+        data = run_report(db, report, {'entity_id': choice.entity_id, 'date_to': as_of}, user)
+    except ValueError:
+        return {'error': 'The Books report could not be generated for that company and date.'}
+    buckets = data['ageing']
+    rows = [[label, inr(buckets[key])] for key, label in AGEING_BUCKETS]
+    rows.append(['Total', inr(sum(buckets.values()))])
+    chat_sources.note(sink, 'finance', choice.entity_id, 'books_ageing')
+    link = {'kind': 'screen', 'view': 'reports', 'label': 'Open Books reports'}
+    if link not in sink.setdefault('report_links', []):
+        sink['report_links'].append(link)
+    return {'title': 'Receivables ageing' if report == 'ar_ageing' else 'Payables ageing',
+            'company': dict(choice.candidates)[choice.entity_id], 'as_of': data['as_of'], 'rows': rows}
 
 
 def find_project_documents(db, user, args, sink):

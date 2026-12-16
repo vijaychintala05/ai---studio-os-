@@ -816,3 +816,25 @@ def test_site_blocker_uses_latest_saved_report_and_hard_dependency(admin, late_l
         assert key not in alerts(site)
     assert report('No longer blocked: Fictional plaster the north wall').status_code == 200
     assert key not in alerts(admin)
+
+
+def test_books_ageing_matches_the_same_screen_for_the_same_company(admin, books, model, drafts):
+    from studioos.ageing import AGEING_BUCKETS
+
+    with SessionLocal() as db:
+        company = db.get(AccountingEntity, books['design']).name
+    response = admin.get('/api/books/reports/ar-ageing', params={'entity_id': books['design']})
+    assert response.status_code == 200, response.text
+    screen = response.json()
+    replies, _ = model
+    replies.extend([
+        _call('books_ageing', {'report': 'ar_ageing', 'company': company}),
+        _text('Here is the Books receivables ageing report.'),
+    ])
+    result = _ask(admin, f'Show receivables ageing for {company}.')
+    assert result['blocks'][0]['rows'] == (
+        [[label, inr(screen['ageing'][key])] for key, label in AGEING_BUCKETS]
+        + [['Total', inr(screen['total_receivable_paise'])]]
+    )
+    assert company in result['blocks'][0]['title']
+    assert ('finance', books['design'], 'books_ageing') in _sources(result['session_id'])

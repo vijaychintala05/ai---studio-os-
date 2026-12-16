@@ -272,7 +272,7 @@ def answer(db, user, message: str, provider: str, *, model: str, key: str, post,
                 args, problem = restore_args(masker, args)
                 if problem:
                     return json.dumps({'error': problem})
-                if name == agent_pilot.CLIENT_BALANCE:
+                if name in (agent_pilot.CLIENT_BALANCE, agent_pilot.BOOKS_AGEING):
                     # A model may repeat a company from an earlier turn. Only this message can select it.
                     company = ' '.join(str(args.get('company') or '').casefold().split())
                     if company and company not in ' '.join(message.casefold().split()):

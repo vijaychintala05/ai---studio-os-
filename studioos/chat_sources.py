@@ -170,6 +170,10 @@ def _visible(db, user, row, ctx: dict) -> bool:
         if 'scope' not in ctx:
             ctx['scope'] = current_scope(db, user)
         return bool(row.scope_hash) and row.scope_hash == ctx['scope']
+    if row.resource_kind == 'finance' and row.resource_key == 'books_ageing':
+        from .db import AccountingEntity
+        from .roles import BOOKS_ROLES
+        return user.role in BOOKS_ROLES and db.get(AccountingEntity, row.resource_id) is not None
     if row.resource_kind == 'finance':
         if getattr(user, 'role', None) not in MONEY_READ_ROLES:
             return False
