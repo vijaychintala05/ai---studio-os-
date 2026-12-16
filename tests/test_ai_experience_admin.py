@@ -126,3 +126,26 @@ def test_operation_cost_includes_failed_attempts_and_no_ids(admin, monkeypatch):
     assert result['reported_micro_per_completed'] == 40
     assert (result['reserved_micro'], result['blocked'], result['unresolved']) == (120, 1, 1)
     assert 'fictional' not in json.dumps(result)
+
+
+def test_guidance_restore_appends_a_revision_and_cannot_cross_scopes(admin):
+    root = '/api/settings/all'
+    key = 'chat_guidance_design'
+    def save(value, reason):
+        r = write(admin, 'put', f'{root}/{key}', {'value': value, 'reason': reason})
+        assert r.status_code == 200, r.text
+
+    save('Fictional first version.', 'Initial format')
+    before = admin.get(f'{root}/history').json()[0]
+    save('Fictional second version.', 'Revised format')
+    rejected = write(admin, 'put', f'{root}/chat_guidance_site', {'restore_revision': before['id']})
+    assert rejected.status_code == 404
+    restored = write(admin, 'put', f'{root}/{key}', {'restore_revision': before['id'], 'reason': 'Restore test'})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()['value'] == 'Fictional first version.'
+    revisions = [row for row in admin.get(f'{root}/history').json() if 'guidance_revision' in row]
+    assert [row['guidance_revision']['value'] for row in revisions[:3]] == [
+        'Fictional first version.', 'Fictional second version.', 'Fictional first version.',
+    ]
+    assert revisions[0]['id'] != before['id'] and revisions[2] == before
+    assert revisions[0]['guidance_revision']['reason'] == 'Restore test'

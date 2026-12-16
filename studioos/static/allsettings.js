@@ -71,8 +71,11 @@ function asChange(s) {
   if (s.edit === 'request') {
     return `<form class="as-form" data-gk-submit="as-request" ${attrs}>${asInput(s)}<button type="submit" class="btn btn-secondary btn-sm" aria-label="Ask to change ${name}">Ask to change</button></form>`;
   }
+  const reason = s.kind === 'guidance'
+    ? '<input class="form-input" name="reason" maxlength="100" aria-label="Reason for change" placeholder="Reason for change (optional)">'
+    : '';
   const reset = s.source === 'saved' ? gkButton('as-reset', s.server_shown ? 'Use server value' : 'Use default', `${attrs} aria-label="${s.server_shown ? 'Use the server value' : 'Use the default'} for ${name}"`) : '';
-  return `<form class="as-form" data-gk-submit="as-save" ${attrs}>${asInput(s)}<button type="submit" class="btn btn-primary btn-sm" aria-label="Save ${name}">Save</button>${reset}</form>`;
+  return `<form class="as-form" data-gk-submit="as-save" ${attrs}>${asInput(s)}${reason}<button type="submit" class="btn btn-primary btn-sm" aria-label="Save ${name}">Save</button>${reset}</form>`;
 }
 
 function asRow(s) {
@@ -90,8 +93,18 @@ function asGroupHtml(group, query) {
 function asHistoryHtml() {
   const rows = gkGet('as:history', () => api(AS_URL + '/history'));
   if (!rows || rows.gkError) return gkPanel('Changes', '', gkWait(rows));
-  return gkPanel('Changes', 'The latest setting changes, newest first. This list cannot be edited.',
-    gkStackTable(['When', 'Who', 'What'], rows.map(r => [esc(r.when ? new Date(r.when).toLocaleString() : ''), esc(r.who), esc(r.what)]), 'No setting has been changed yet.'));
+  const summary = row => {
+    const revision = row.guidance_revision;
+    if (!revision) return esc(row.what);
+    const id = Number(row.id);
+    return `<details><summary>${esc(row.what)}</summary>
+      <p>${esc(revision.value || 'No guidance')}</p>
+      ${revision.reason ? `<p class="muted">${esc(revision.reason)}</p>` : ''}
+      ${gkButton('as-restore-guidance', 'Restore as a new version', `data-key="${esc(revision.key)}" data-id="${id}"`)}
+    </details>`;
+  };
+  return gkPanel('Changes', 'Newest first. Restoring guidance writes a new entry.',
+    gkStackTable(['When', 'Who', 'What'], rows.map(r => [esc(r.when ? new Date(r.when).toLocaleString() : ''), esc(r.who), summary(r)]), 'No setting has been changed yet.'));
 }
 
 function asView() {
@@ -124,9 +137,24 @@ async function asSave(form) {
   if (!s) return;
   const typed = asTyped(s, form.elements.value.value);
   if (typed.error) { notify(typed.error, true); return; }
-  const r = await api(`${AS_URL}/${encodeURIComponent(s.key)}`, {method: 'PUT', body: JSON.stringify({value: typed.value})});
+  const body = {value: typed.value};
+  if (s.kind === 'guidance') body.reason = form.elements.reason?.value || '';
+  const r = await api(`${AS_URL}/${encodeURIComponent(s.key)}`, {method: 'PUT', body: JSON.stringify(body)});
   gkForget('as:');
   notify(r.message || 'Saved.');
+}
+
+async function asRestoreGuidance(el) {
+  const key = el.dataset.key;
+  const id = Number(el.dataset.id);
+  const row = state.gk.data['as:history']?.value?.find?.(entry => entry.id === id);
+  if (!row?.guidance_revision || row.guidance_revision.key !== key) return;
+  const session = state.session;
+  if (!await askConfirm('Restore this guidance as a new version?', 'Restore version') || state.session !== session) return;
+  const response = await api(`${AS_URL}/${encodeURIComponent(key)}`, {method: 'PUT',
+    body: JSON.stringify({restore_revision: id, reason: 'Restored from settings history'})});
+  gkForget('as:');
+  notify(response.message || 'Guidance restored.');
 }
 
 async function asReset(el) {
@@ -148,7 +176,7 @@ async function asRequest(form) {
 
 gkScreen('allsettings', {
   title: 'All settings', roles: ['admin'], view: asView,
-  click: {'as-reset': asReset, 'as-clear': () => { state.gk.ui.asQuery = ''; }},
+  click: {'as-reset': asReset, 'as-restore-guidance': asRestoreGuidance, 'as-clear': () => { state.gk.ui.asQuery = ''; }},
   change: {},
   submit: {'as-save': asSave, 'as-request': asRequest, 'as-find': form => { state.gk.ui.asQuery = String(form.elements.q.value || '').trim(); }},
 });

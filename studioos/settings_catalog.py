@@ -260,8 +260,11 @@ BY_KEY = {s.key: s for s in SETTINGS}
 
 def parse(spec: Setting, raw) -> object:
     """A typed value from text (the server file or the settings table), or raise ValueError with plain words."""
-    if spec.kind == 'guidance' and not isinstance(raw, str):
-        raise ValueError(f'{spec.label} must be text.')
+    if spec.kind == 'guidance':
+        if not isinstance(raw, str):
+            raise ValueError(f'{spec.label} must be text.')
+        if any(ord(char) < 32 and char not in '\n\t\r' for char in raw):
+            raise ValueError(f'{spec.label} contains an unsupported control character.')
     text = str(raw).strip()
     if spec.kind == 'bool':
         low = text.casefold()

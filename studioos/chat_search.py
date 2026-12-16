@@ -1,6 +1,8 @@
 """Project-scoped keyword search over approved records and indexed documents."""
 from dataclasses import dataclass
 from datetime import timezone
+import hashlib
+import json
 import unicodedata
 
 from sqlalchemy import String, case, cast, func, or_, select
@@ -111,6 +113,52 @@ def search(db, user, args):
         unique.setdefault((hit.kind, hit.id), hit)
     return list(unique.values())[:MAX_RESULTS]
 
+
+
+def approved_document_proof(db, user, document_id):
+    """Current searchable text and its content fingerprint, reusing the acceptance join."""
+    allowed = visible_project_ids(db, user)
+    stmt = (_approved_text().join(Project, Project.id == Document.project_id)
+            .where(Document.id == document_id, Project.deleted_at.is_(None)))
+    if allowed is not None:
+        stmt = stmt.where(Document.project_id.in_(allowed))
+    row = db.execute(stmt.with_only_columns(Document.project_id, Document.name, Project.name,
+                                           IntakeItem.sha256, IntakeItem.text).limit(1)).first()
+    if row is None or not row[4]:
+        return None
+    project_id, title, project, digest, text = row
+    payload = json.dumps([project_id, title, project, digest, text], ensure_ascii=False, separators=(',', ':'))
+    return {'project_id': project_id, 'title': title, 'project': project, 'text': text,
+            'version': hashlib.sha256(payload.encode('utf-8')).hexdigest()[:40]}
+
+
+def search_approved_documents(db, user, query, project=''):
+    """Search approved extracted text using the existing index and ranker. Never include an unfiled upload."""
+    words = _terms(query)
+    if not words:
+        return []
+    found = _ranked(db, _approved_text().where(IntakeItem.text.is_not(None)),
+                    kind='document', ident=Document.id, project_id=Document.project_id,
+                    title=Document.name, content=IntakeItem.text, created=Document.created_at,
+                    allowed=visible_project_ids(db, user), project=project, words=words)
+    results = []
+    seen = set()
+    for hit in found:
+        if hit.id in seen:
+            continue
+        seen.add(hit.id)
+        proof = approved_document_proof(db, user, hit.id)
+        if not proof or (project and str(proof['project']).casefold() != project.casefold()):
+            continue
+        current = (str(proof['title']) + ' ' + proof['text']).casefold()
+        if not any(word in current for word in words):
+            continue
+        results.append({'id': hit.id, 'project_id': proof['project_id'], 'project': proof['project'],
+                        'title': proof['title'], 'excerpt': _excerpt(proof['text'], words),
+                        'version': proof['version']})
+        if len(results) == MAX_RESULTS:
+            break
+    return results
 
 TOOL = protocol.Tool(
     'search_records', 'Search project records',
