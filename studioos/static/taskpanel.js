@@ -1357,11 +1357,12 @@ function tpRenderTimeline(list, {showProject}) {
       const width = Math.max(14, Math.min(1000 - x1, x2 - x1));
       const curStatus = tpNormStatus(t.status);
       const overdue = Boolean(t.is_overdue || t.overdue);
-      const barCls = overdue ? 'tp-tl-bar tp-tl-bar-overdue'
+      const cancelled = String(t.status || '').toLowerCase() === 'cancelled';
+      const barCls = cancelled ? 'tp-tl-bar tp-tl-bar-cancelled'
+        : overdue ? 'tp-tl-bar tp-tl-bar-overdue'
         : curStatus === 'done' ? 'tp-tl-bar tp-tl-bar-done'
         : t.is_personal ? 'tp-tl-bar tp-tl-bar-personal'
         : 'tp-tl-bar';
-      const cancelled = String(t.status || '').toLowerCase() === 'cancelled';
       const dateLabel = (sStr && dStr ? `${dayText(sStr)} to ${dayText(dStr)}` : (sStr ? `Starts ${dayText(sStr)}` : `Due ${dayText(dStr)}`))
         + (cancelled ? ' · Cancelled' : '');
       return `<tr tabindex="0" data-record-type="task" data-record-id="${Number(t.id)}">
@@ -1389,6 +1390,7 @@ function tpRenderTimeline(list, {showProject}) {
         <span><span class="tp-tl-swatch tp-tl-swatch-open"></span>Project</span>
         <span><span class="tp-tl-swatch tp-tl-swatch-personal"></span>Personal</span>
         <span><span class="tp-tl-swatch tp-tl-swatch-done"></span>Done</span>
+        <span><span class="tp-tl-swatch tp-tl-swatch-cancelled"></span>Cancelled</span>
         <span><span class="tp-tl-swatch tp-tl-swatch-overdue"></span>Overdue</span>
       </div>
     </div>
