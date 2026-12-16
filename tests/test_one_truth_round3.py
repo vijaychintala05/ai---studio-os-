@@ -42,7 +42,7 @@ def test_approvals_this_month_and_quiet_hours_follow_the_time_zone_setting(monke
     monkeypatch.setenv('STUDIOOS_TIMEZONE', 'Europe/London')
     assert notification_core.is_quiet(when, 21, 7)
     with SessionLocal() as db:                                         # runs in the setting's zone without error
-        assert approved_this_month_paise(db, 1, at=when) == 0
+        assert approved_this_month_paise(db, 987654, at=when) == 0   # a user no other test approves for
 
 
 def test_daily_jobs_and_the_calendar_feed_use_the_studio_zone(monkeypatch):
