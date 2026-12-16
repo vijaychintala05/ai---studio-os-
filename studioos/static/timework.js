@@ -114,7 +114,8 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
       if (twSavingEntry) return;
       const v = gkValues(form);
       twSavingEntry = true;
-      form.querySelector('button[type=submit]').disabled = true;
+      const save = form.querySelector?.('button[type=submit]');
+      if (save) save.disabled = true;
       const draft = {owner: state.user.id, values: v};
       state.gk.ui.timeDraft = draft;
       try {
