@@ -20,7 +20,7 @@ from studioos.db import Base, FinanceExpense, FinanceExpenseLine, GLAccount, Par
 from studioos.migrations import LATEST_VERSION, apply_migrations
 from studioos.work_mgmt_models import LeaveRequest
 from tests.conftest import write
-from tests.gk_harness import STATIC, needs_node
+from tests.gk_harness import STATIC, needs_node, run
 
 
 def _ok(r):
@@ -222,16 +222,41 @@ def test_a_waiting_leave_request_can_be_changed_under_the_same_rules(admin):
         manager.close()
 
 
+@needs_node
 def test_my_requests_offers_change_on_a_waiting_leave_request():
-    people = (STATIC / 'people.js').read_text(encoding='utf-8')
-    view = people[people.index('function peLeaveView'):]
-    view = view[:view.index('\n}\n')]
-    assert "gkButton('changeLeave', 'Change'" in view and 'peLeaveChangeForm(' in view
-    form = people[people.index('function peLeaveChangeForm'):]
-    form = form[:form.index('\n}\n')]
+    got = run(['people.js'], r"""
+(async () => {
+  const waiting = {kind: 'leave', status: 'waiting', item_id: 72, user_id: 1,
+    leave_type: 'Fictional leave', from_date: '2026-06-22', to_date: '2026-06-22',
+    half_day: 'first', reason: 'Fictional appointment'};
+  replies['/api/people/requests'] = {mine: [waiting, {...waiting, item_id: 73, status: 'approved'}]};
+  replies['/api/people/leave?month=2026-06'] = {leave: []};
+  replies['/api/people/1/leave?year=2026&month=2026-06'] = {
+    balances: {year: 2026, types: []}, leave_types: ['Fictional leave'], attendance: {days: []}
+  };
+  const list = await settle(peLeaveView);
+  const leaveScreen = GK_SCREENS.leave;
+  leaveScreen.click.changeLeave({dataset: {id: '72'}});
+  const form = peLeaveView().match(/<form[^>]*data-gk-submit="changeLeave"[\s\S]*?<\/form>/)?.[0];
+  const url = '/api/tickets/items/72';
+  replies[url] = {};
+  const values = {...waiting, half_day: 'second', reason: 'Fictional appointment moved'};
+  await leaveScreen.submit.changeLeave({dataset: {id: '72', user: '1'}, values});
+  console.log(JSON.stringify({list, form, update: calls.find(call => call[0] === url)}));
+})();
+""")
+    assert 'data-gk-click="changeLeave" data-id="72"' in got['list']
+    assert 'data-gk-click="changeLeave" data-id="73"' not in got['list']
+    assert got['form'] is not None
     for name in ('leave_type', 'from_date', 'to_date', 'half_day', 'reason'):
-        assert f"'{name}'" in form, name
-    assert "/api/tickets/items/" in people and "method: 'PATCH'" in people
+        assert f'name="{name}"' in got['form'], name
+    assert 'value="Fictional leave" selected' in got['form']
+    assert 'value="first" selected' in got['form']
+    assert got['update'][:2] == ['/api/tickets/items/72', 'PATCH']
+    assert got['update'][2]['after'] == {
+        'user_id': 1, 'leave_type': 'Fictional leave', 'from_date': '2026-06-22',
+        'to_date': '2026-06-22', 'half_day': 'second', 'reason': 'Fictional appointment moved',
+    }
 
 
 # ------------------------------------------------------------------ 5. bank number and group-only can change
