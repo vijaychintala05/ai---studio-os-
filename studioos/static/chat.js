@@ -1261,7 +1261,7 @@ function cxShowStreamText(text) {
 }
 
 async function cxStreamChat(body, controller, session) {
-  const response = await fetch('/api/chat/stream', {
+  const response = await cxFetch('/api/chat/stream', {
     method: 'POST', credentials: 'same-origin', signal: controller.signal,
     headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf()},
     body: JSON.stringify(body),
@@ -1415,9 +1415,19 @@ function cxTurnEvent(rec, ev) {
   return false;
 }
 
+// The browser's own network error text ("Load failed" in Safari, "Failed to fetch" elsewhere) means nothing to a person.
+// Same plain wording as api() in app.js; it stays a TypeError with no status, so Retry still treats it as "may not have arrived".
+async function cxFetch(url, options) {
+  try { return await fetch(url, options); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new TypeError('Could not reach StudioOS. Check your connection and tap Retry.', {cause: error});
+  }
+}
+
 // Read one live connection. Ends when the server closes it (it does so every ~25 seconds) or the turn is over.
 async function cxTurnReadStream(rec, signal) {
-  const response = await fetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
+  const response = await cxFetch(`/api/ai/turns/${encodeURIComponent(rec.turn_id)}/events?after_seq=${rec.last_seq}`, {
     credentials: 'same-origin', signal, headers: {Accept: 'text/event-stream', 'Last-Event-ID': String(rec.last_seq)},
   });
   if (!response.ok || !(response.headers.get('content-type') || '').includes('text/event-stream') || !response.body) {
