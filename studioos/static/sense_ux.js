@@ -352,11 +352,12 @@ function senseApplyVendorDefaults(form) {
   }
 }
 
-// Hook into render so Global + New menu updates with current user role
+// Run after the screen's render, including screens that do not call the base renderer.
 const _senseUxRender = render;
 render = function () {
   _senseUxRender();
   senseRenderQuickMenu();
+  senseRenderAskDrawer();
 };
 
 document.addEventListener('click', async e => {
@@ -609,26 +610,23 @@ async function senseSendAiDrawerMessage(text) {
   if (typeof sendChat === 'function') await sendChat(clean);
 }
 
-if (typeof onAfterRender === 'function') {
-  onAfterRender(() => {
-    if (SENSE_DRAWER.open && SENSE_DRAWER.kind === 'ask') {
-      if (state.view === 'assistant') {
-        closeSenseDrawer();
-        return;
-      }
-      const body = $('senseDrawerBody');
-      if (body) {
-        const hadFocus = document.activeElement?.id === 'chatInput';
-        const pos = hadFocus ? document.activeElement.selectionStart : null;
-        body.innerHTML = senseAiDrawerBodyHtml();
-        if (typeof afterChatRender === 'function') afterChatRender();
-        if (hadFocus) {
-          const inp = body.querySelector('#chatInput') || $('chatInput');
-          if (inp) { inp.focus(); try { if (pos !== null) inp.setSelectionRange(pos, pos); } catch (_) {} }
-        }
-      }
-    }
-  });
+function senseRenderAskDrawer() {
+  if (!SENSE_DRAWER.open || SENSE_DRAWER.kind !== 'ask') return;
+  if (state.view === 'assistant') {
+    closeSenseDrawer();
+    return;
+  }
+  const body = $('senseDrawerBody');
+  if (!body) return;
+  const focusedInput = body.querySelector('#chatInput:focus');
+  const caret = focusedInput?.selectionStart;
+  body.innerHTML = senseAiDrawerBodyHtml();
+  if (typeof afterChatRender === 'function') afterChatRender();
+  if (!focusedInput) return;
+  const input = body.querySelector('#chatInput');
+  if (!input) return;
+  input.focus();
+  if (caret != null) input.setSelectionRange(caret, caret);
 }
 
 // ------------------------------------------------------------------ Split-Pane Approvals Inbox
