@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from .chart_of_accounts import chart_rows, local_date
 from .db import (AccountingEntity, FinanceAutoReversal, FinanceJournalTemplate, FinanceManualJournal, GLAccount, GLLine, User)
+from .validators import day_or_none
 
 MAX_TEMPLATES = 50
 MAX_IMPORT_JOURNALS = 50
@@ -163,7 +164,10 @@ def parse_import(db: Session, entity_id: int, text: str) -> list[dict]:
         if not any(r.values()):
             continue
         try:
-            d = date.fromisoformat(r.get('date', '')).isoformat()
+            d = day_or_none(r.get('date', ''))
+            if d is None:
+                raise ValueError
+            d = d.isoformat()
             deb = Decimal(r.get('debit', '').replace(',', '') or '0'); cre = Decimal(r.get('credit', '').replace(',', '') or '0')
         except (ValueError, InvalidOperation):
             raise ValueError(f'Line {n}: the date must be YYYY-MM-DD and debit and credit must be numbers.')

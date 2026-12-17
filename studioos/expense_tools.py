@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from .chart_of_accounts import local_date
 from .db import FinanceExpense
 from .expense_entry import EXPENSE_FIELDS
+from .validators import day_or_none
 
 MAX_BULK = 50
 MAX_SPLIT = 20
@@ -83,7 +84,6 @@ def parse_csv(text: str) -> list[dict]:
     """Rows of {date, amount_paise, note} from a CSV with the columns date, amount and (optionally) note. Amounts are in rupees."""
     import csv
     import io
-    from datetime import date as _date
     from decimal import Decimal, InvalidOperation
     text = (text or '').strip()
     if not text or len(text) > 1_000_000:
@@ -98,7 +98,9 @@ def parse_csv(text: str) -> list[dict]:
         if not any(r.values()):
             continue
         try:
-            d = _date.fromisoformat(r.get('date', ''))
+            d = day_or_none(r.get('date', ''))
+            if d is None:
+                raise ValueError
             amt = Decimal(r.get('amount', '').replace(',', '').replace('₹', ''))
         except (ValueError, InvalidOperation):
             raise ValueError(f'Line {n}: the date must be YYYY-MM-DD and the amount a number.')

@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
+from .validators import day_or_none
 from .db import (AccountingEntity, GLAccount, GLAccountProfile, GLJournal, GLLine, GLPostingRecipe,
                  FinanceStandardInstall, FinanceTextEntry, FinanceReversal, RegisteredBank, ClosedAccountingPeriod,
                  ApprovalTicketItem, Party, Project, add_audit, FinanceChartSettings, FinanceDefaultAccount)
@@ -407,10 +408,10 @@ def coerce_slot(name: str, value):
             raise ValueError('Choose one of: ' + ', '.join(CHOICE_LABELS[c] for c in SLOT_CHOICES[name] if c != 'unknown'))
         return v
     if kind == 'date':
-        try:
-            return date.fromisoformat(str(value)).isoformat()
-        except ValueError:
+        day = day_or_none(value)
+        if day is None:
             raise ValueError('Give the date as YYYY-MM-DD')
+        return day.isoformat()
     text = str(value).strip()
     if len(text) > 120:
         raise ValueError('Keep it under 120 characters')
