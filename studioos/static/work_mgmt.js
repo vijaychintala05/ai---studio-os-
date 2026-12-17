@@ -20,7 +20,39 @@ state.wm = state.wm || {
   otherLoading: false,
   otherError: false,
   sendForRevision: false,
+  rfiDraft: null,
+  rfiSaving: false,
+  rfiDraftClearPending: false,
 };
+
+function wmCaptureRfiDraft() {
+  if (state.wm.rfiSaving) return;
+  if (state.wm.rfiDraftClearPending) {
+    state.wm.rfiDraftClearPending = false;
+    return;
+  }
+  const form = $('wmRfiForm');
+  if (!form) return;
+  state.wm.rfiDraft = Object.fromEntries(Array.from(form.elements)
+    .filter(field => field.name)
+    .map(field => [field.name, field.value]));
+}
+
+function wmRestoreRfiDraft() {
+  const draft = state.wm.rfiDraft;
+  const form = $('wmRfiForm');
+  if (!draft || !form) return;
+  for (const [name, value] of Object.entries(draft)) {
+    const field = form.elements.namedItem(name);
+    if (field && (field.tagName !== 'SELECT' || Array.from(field.options).some(option => option.value === value))) {
+      field.value = value;
+    }
+  }
+}
+
+function wmSetRfiFormDisabled(disabled) {
+  $('wmRfiForm')?.querySelectorAll('input, select, button').forEach(field => { field.disabled = disabled; });
+}
 
 async function wmLoadAll() {
   if (state.wm.loading) return;
@@ -357,9 +389,12 @@ document.addEventListener('click', e => {
 const _wmPrevRender = render;
 render = function () {
   if (state.view !== 'workmgmt') { _wmPrevRender(); return; }
+  wmCaptureRfiDraft();
   document.body.classList.remove('chat-mode');
   updateIdentity();
   $('mainContent').innerHTML = workMgmtView();
+  wmRestoreRfiDraft();
+  wmSetRfiFormDisabled(state.wm.rfiSaving);
   $('breadcrumb').textContent = 'Drawings and milestones';
   navRefresh();
 };
@@ -475,7 +510,14 @@ document.addEventListener('submit', async e => {
     } catch (err) { notify(err.message, true); }
   } else if (e.target.id === 'wmRfiForm') {
     e.preventDefault();
+    if (state.wm.rfiSaving) return;
+    const wm = state.wm, session = state.session;
     const f = new FormData(e.target);
+    wm.rfiDraft = Object.fromEntries(Array.from(e.target.elements)
+      .filter(field => field.name)
+      .map(field => [field.name, field.value]));
+    wm.rfiSaving = true;
+    wmSetRfiFormDisabled(true);
     try {
       await api('/api/work-mgmt/rfis', {
         method: 'POST',
@@ -487,9 +529,20 @@ document.addEventListener('submit', async e => {
           due_date: String(f.get('due_date') || '') || null,
         }),
       });
+      if (session !== state.session || state.wm !== wm) return;
+      wm.rfiDraft = null;
+      wm.rfiSaving = false;
+      wm.rfiDraftClearPending = true;
+      if (e.target.isConnected) e.target.reset();
+      wmSetRfiFormDisabled(false);
       notify('RFI / Submittal saved.');
       wmLoadAll();
-    } catch (err) { notify(err.message, true); }
+    } catch (err) {
+      if (session !== state.session || state.wm !== wm) return;
+      wm.rfiSaving = false;
+      wmSetRfiFormDisabled(false);
+      notify(err.message, true);
+    }
   } else if (e.target.id === 'wmBoqForm') {
     e.preventDefault();
     const f = new FormData(e.target);
