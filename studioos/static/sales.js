@@ -1363,6 +1363,21 @@ document.addEventListener('input', event => {
   }
 });
 
+// Native constraint validation runs before a form's submit event. Explain blocked sends in the form itself,
+// since the browser's tooltip can be easy to miss on mobile.
+document.addEventListener('invalid', event => {
+  const field = event.target;
+  const form = field.closest('[data-sales-form]');
+  if (!form || !SALES_VIEWS[state.view] || !hasFinance()) return;
+  const errorBox = form.querySelector('[data-sales-error]');
+  if (!errorBox) return;
+  const firstInvalid = form.querySelector('input:invalid, select:invalid, textarea:invalid') || field;
+  const label = firstInvalid.labels?.[0]?.textContent?.trim() ||
+    firstInvalid.closest('.field')?.querySelector('span')?.textContent?.trim() || firstInvalid.name || 'This field';
+  errorBox.textContent = `${label}: ${firstInvalid.validationMessage || 'Check this field before sending.'}`;
+  errorBox.hidden = false;
+}, true);
+
 document.addEventListener('submit', async event => {
   const form = event.target.closest('[data-sales-form]');
   if (!form || !SALES_VIEWS[state.view] || !hasFinance()) return;
