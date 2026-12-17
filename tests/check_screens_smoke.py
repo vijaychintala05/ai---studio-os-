@@ -1036,6 +1036,64 @@ def test_project_start_date_can_be_submitted_from_the_create_form(admin, browser
         context.close()
 
 
+@pytest.mark.parametrize('width', [320, 360, 390, 1280])
+def test_projectpanel_dates_fit_team_card_on_new_and_edit(admin, browser, width):
+    finance_setup(admin)
+    project = approved_form(admin, 'post', '/api/projects', {
+        'name': 'Fictional Mobile Layout Studio',
+        'start_date': '2026-11-03', 'end_date': '2027-04-30',
+    }).json()
+    with browser.new_context(viewport={'width': width, 'height': 760}, has_touch=width < 640,
+                             is_mobile=width < 640, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+
+        def check_panel_dates(expected_start, expected_end, prepopulated=False):
+            card = page.locator('.pp-step-team')
+            expect(card).to_be_visible()
+            content = card.evaluate('''card => {
+                const style = getComputedStyle(card), rect = card.getBoundingClientRect();
+                return {
+                    left: rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
+                    right: rect.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
+                };
+            }''')
+            manager_box = page.locator('#ppManager').bounding_box()
+            assert manager_box and manager_box['x'] >= content['left'] - 0.5
+            assert manager_box['x'] + manager_box['width'] <= content['right'] + 0.5
+            for selector, value in (('#ppStart', expected_start), ('#ppEnd', expected_end)):
+                field = page.locator(selector)
+                expect(field).to_be_visible()
+                expect(field).to_have_value(value if prepopulated else '')
+                box = field.bounding_box()
+                assert box
+                assert field.evaluate('(input) => getComputedStyle(input).minInlineSize') == '0px'
+                assert box['x'] >= content['left'] - 0.5
+                assert box['x'] + box['width'] <= content['right'] + 0.5
+                assert box['height'] >= (44 if width < 640 else 40), f'{selector} should remain comfortably tappable'
+                field.click()
+                field.fill(value)
+                expect(field).to_have_value(value)
+            for name in ('Cancel', 'Send for approval'):
+                button = page.locator('#entryDialog').get_by_role('button', name=name, exact=True)
+                expect(button).to_be_visible()
+                button.scroll_into_view_if_needed()
+                box = button.bounding_box()
+                assert box and 0 <= box['y'] < 760 and box['y'] + box['height'] <= 760
+
+        screen.open_view('projects')
+        page.locator('#mainContent [data-action="project"]').click()
+        check_panel_dates('2026-11-02', '2027-04-29')
+        page.locator('#cancelModal').click()
+        expect(page.locator('#entryDialog')).to_be_hidden()
+
+        page.evaluate('(id) => openProject(id)', project['id'])
+        expect(page.locator('#mainContent').get_by_role('heading', name='Fictional Mobile Layout Studio').first).to_be_visible()
+        page.locator('[data-pp="edit-details"]').first.click()
+        check_panel_dates('2026-11-03', '2027-04-30', prepopulated=True)
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_report_date_filters_keep_focus_and_hide_empty_balanced_badge(admin, browser):
     post_example_invoice(admin)
     context = browser.new_context(locale='en-US', service_workers='block')
