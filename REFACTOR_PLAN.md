@@ -1,6 +1,6 @@
 # StudioOS consolidation audit and refactoring plan
 
-Status: **phases 0-7 done on branch `claude/adoring-fermi-kh935m` (one commit per phase). Not merged; needs Vijay's yes (see section 8).** Counts in sections 2-3 are from the original audit.
+Status: **phases 0-7 done and merged to `main` as PR #365 (2026-12-15). Follow-up audit of dates and amounts: section 9.** Counts in sections 2-3 are from the original audit.
 Rules that shape the plan (AGENTS.md): one task per branch, every PR green on SQLite and PostgreSQL, no weakened tests, no inline scripts or styles, approval tickets stay the only write path, and PRs touching `db.py`, `access.py`, `chain.py`, `data_workspace.py`, `AGENTS.md`, `CLAUDE.md` or `.github/` wait for Vijay's yes.
 
 ## 1. What is already good (keep and extend)
@@ -82,6 +82,7 @@ Each PR states what was and was not tested, as AGENTS.md requires. Phases 1, 2, 
 2. **Phone:** Indian mobile, 10 digits starting 6-9, with an optional `+91` prefix (spaces and dashes allowed).
 3. **Quick-add project types:** all 7, from the server list.
 4. **Amounts:** more than 2 decimals is refused; no silent rounding (`gst_recon` changes).
+   **Exception (Vijay, kept on purpose):** amounts the AI reads from a bill photo (`bill_photo._money`) still round half a paisa up, because supplier rates often print three decimals and refusing them would make the whole bill unreadable. Do not change this to refuse.
 5. **Label:** "Task title" everywhere. The person field is labelled "Assignee" everywhere (today the server form says "Owner").
 6. **Legacy "Urgent" priority:** keep accepting it on input and treat it as Critical.
 
@@ -101,3 +102,9 @@ Not done or not verified:
 - Static `roles:` registrations in some page scripts and two role literals in `home.js` remain.
 - `data_workspace.py` (a guarded file) labels were left untouched.
 - Merge needs approval: sign-in, login and passkey responses now include a `roles` key, and many test helpers changed.
+
+## 9. Follow-up audit: dates and amounts (after PR #365)
+- **Dates (done).** Most helpers already used `validators.day_or_none`. Seven typed-input places still called `date.fromisoformat`, which on Python 3.11+ also takes `20260430` and week dates (`2026-W18-4`): the chart-of-accounts date field, the chat due-date card, chat query dates (`graph_core`), record-type date fields (`universal_engine`), the expense and journal CSV imports, and the bank-line date check (`period_rules`). They now use `day_or_none`; `tests/test_one_date_rule.py` covers them. Places that already compare the result back to the typed text, and the ones that only read dates already saved, were left as they are. The thin `_iso`/`_day` wrappers differ only in message wording and were not merged.
+- **Amounts (nothing to change).** `bank_formats`, `gst_recon`, `bank_feed` and `bookkeeping_find` all read through `amount_text.paise_from_digits`, and the rupee text wrappers all call `money_format.inr`. Findings A3 and A4 are resolved. The one difference left is the bill-photo reader, kept on purpose (section 6, decision 4).
+- **Not done:** the books, sales and money-entry forms still keep their own markup (section 8); static `roles:` literals in some page scripts remain.
+
