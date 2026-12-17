@@ -60,10 +60,18 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
 
         screen.open_view('home')
         page.get_by_role('button', name='Jump to', exact=True).click()
+        pin = page.get_by_role('button', name='Pin Tasks', exact=True)
+        pin.click()
+        expect(pin).to_have_attribute('aria-pressed', 'true')
+        page.keyboard.press('Escape')
+        page.get_by_role('button', name='Jump to', exact=True).click()
+        expect(page.locator('.studio-destination [data-view]').first).to_have_text('Tasks')
         page.get_by_role('searchbox', name='Search destinations').fill('courtyard')
         page.locator('#studio-jump').get_by_role('button', name='Fictional Courtyard', exact=True).click()
         expect(page.locator('#mainContent').get_by_role('heading', name='Fictional Courtyard').first).to_be_visible()
         screen.open_view('home')
+        expect(page.get_by_role('button', name='Resume Fictional Courtyard')).to_be_visible()
+        expect(page.locator('.hub-home-snapshot .hub-metric')).to_have_count(4)
         page.get_by_role('button', name='Ask StudioOS', exact=True).click()
         drawer = page.get_by_role('dialog', name='Ask StudioOS')
         expect(drawer.get_by_role('textbox', name='Message')).to_be_visible()
@@ -83,6 +91,9 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         page.locator('#senseDrawerClose').click()
         agenda.get_by_role('button', name='Due today 0').click()
         expect(task).to_have_count(0)
+        tabs.get_by_role('button', name='Home', exact=True).click()
+        page.get_by_role('button', name='Finish evening update').click()
+        expect(page.get_by_role('textbox', name='Your evening status')).to_have_value('Fictional update to keep')
 
         with page.expect_response(lambda response: urlsplit(response.url).path == '/api/time/entries') as entries:
             tabs.get_by_role('button', name='My time', exact=True).click()
@@ -106,7 +117,7 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         assert not screen.errors, sorted(screen.errors)
 
 
-@pytest.mark.parametrize('width', [320, 360, 768, 1024, 1280, 1920])
+@pytest.mark.parametrize('width', [320, 360, 390, 430, 768, 1024, 1280, 1440, 1920])
 def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width):
     with browser.new_context(viewport={'width': width, 'height': 800}, service_workers='block') as context:
         screen = Screen(context, admin)
@@ -148,7 +159,9 @@ def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width)
         search.fill('zzz')
         expect(rail.get_by_role('status')).to_have_text('No matches')
         search.fill('proj')
-        expect(jump.get_by_role('button', name='Projects')).to_be_visible()
+        expect(jump.get_by_role('button', name='Projects', exact=True)).to_be_visible()
+        search.press('ArrowDown')
+        expect(jump.get_by_role('button', name='Projects', exact=True)).to_be_focused()
         expect(quick).to_be_hidden()
         page.keyboard.press('Escape')
         expect(jump).to_be_hidden()
@@ -156,6 +169,31 @@ def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width)
         expect(quick.get_by_role('button', name='New task')).to_be_in_viewport()
         assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
         assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_home_role_destinations_and_small_screen_layout(admin, browser, role):
+    username = f'fictional.hub.{role}'
+    if role != 'admin':
+        add_user(admin, username, role)
+    client = admin if role == 'admin' else client_for(username)
+    try:
+        with browser.new_context(viewport={'width': 390, 'height': 844}, service_workers='block') as context:
+            screen = Screen(context, client)
+            screen.open_view('home')
+            page = screen.page
+            expect(page.locator('.studio-home')).to_be_visible()
+            page.evaluate("document.documentElement.dataset.theme = 'dark'")
+            page.get_by_role('button', name='Jump to', exact=True).click()
+            expect(page.get_by_role('searchbox', name='Search destinations')).to_be_visible()
+            assert page.locator('#studio-jump [data-view]').evaluate_all(
+                '(links) => links.length > 0 && links.every(link => navCanOpen(link.dataset.view))')
+            page.keyboard.press('Escape')
+            assert page.locator('.studio-home').evaluate('el => el.scrollWidth <= el.clientWidth')
+            assert not screen.errors, sorted(screen.errors)
+    finally:
+        if client is not admin:
+            client.close()
 
 
 def test_home_prioritizes_pending_approvals(admin, browser):

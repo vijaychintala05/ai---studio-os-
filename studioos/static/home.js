@@ -140,14 +140,44 @@ function senseHomeQuickStrip() {
     <div class="hub-actions">${actions.join('')}</div></section>` : '';
 }
 
+// Store only screen keys. Recheck access whenever the menu is built.
+function studioPins() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('home-pins:' + state.user.id));
+    if (Array.isArray(saved)) return saved;
+  } catch { /* Storage may be unavailable. */ }
+  return state.home.pins || [];
+}
+
 function homeShortcuts() {
   const destinations = [
-    ['mywork', 'My work', 'task'], ['projects', 'Projects', 'projects'], ['inbox', 'Files to sort', 'attach'],
-    ['people', 'People', 'gang'], ['mytime', 'My time', 'overdue'], ['insights', 'Dashboards', 'moodboard'],
-    ['myclaims', 'My claims', 'payment'], ['site', 'Site reports', 'report'],
+    ['mywork', 'My work', 'task'], ['projects', 'Projects', 'projects'], ['tasks', 'Tasks', 'task'],
+    ['inbox', 'Files to sort', 'attach'], ['people', 'People', 'gang'], ['mytime', 'My time', 'overdue'],
+    ['insights', 'Dashboards', 'moodboard'], ['myclaims', 'My claims', 'payment'], ['site', 'Site reports', 'report'],
+    ['tickets', 'Change requests', 'inbox'], ['books', 'Books', 'books'], ['today', 'Today', 'overdue'],
   ];
-  const links = destinations.map(([view, label, glyph]) => homeLink(view, label, glyph)).join('');
-  return links ? `<section class="panel hub-rail-panel hub-jump-panel" aria-label="Jump to"><h2>Jump to</h2><div class="hub-actions">${links}</div></section>` : '';
+  const pins = studioPins();
+  const links = destinations.filter(([view]) => navCanOpen(view))
+    .sort(([a], [b]) => Number(pins.includes(b)) - Number(pins.includes(a)))
+    .map(([view, label, glyph]) => {
+      const pinned = pins.includes(view);
+      return `<div class="studio-destination">${homeLink(view, label, glyph)}
+        <button type="button" class="studio-pin" aria-label="Pin ${label}" aria-pressed="${pinned}" data-pin="${view}">
+          <span aria-hidden="true">${pinned ? '★' : '☆'}</span></button></div>`;
+    }).join('');
+  return links ? `<section class="studio-destinations" aria-label="Jump to">${links}</section>` : '';
+}
+
+function studioContinue() {
+  const drafts = [
+    state.nw?.statusText?.trim() && navCanOpen('today') ? homeOpen('Finish evening update', 'data-view="today"') : '',
+    typeof twTimeDraft === 'function' && twTimeDraft().values && navCanOpen('mytime')
+      ? homeOpen('Finish time entry', 'data-view="mytime"') : '',
+  ].join('');
+  const projects = navCanOpen('projects') ? state.home.recent || [] : [];
+  const links = drafts + projects.map(id => (state.projects || []).find(p => Number(p.id) === id))
+    .filter(Boolean).map(p => homeOpen('Resume ' + p.name, `data-home-project="${Number(p.id)}"`)).join('');
+  return links ? `<section class="hub-section"><h2>Continue working</h2><div class="studio-recent">${links}</div></section>` : '';
 }
 
 function homeActionRail() {
@@ -189,6 +219,9 @@ function studioDay(day) {
 function homeView() {
   if (state.home.owner !== state.session) {
     state.home.owner = state.session;
+    state.home.recent = [];
+    state.home.pins = [];
+    state.home.day = null;
     state.home.data = null;
     state.home.failed = false;
   }
@@ -197,11 +230,25 @@ function homeView() {
   const widgets = (d?.widgets || []).filter(w => w.key !== 'site_report_today' || (state.projects || []).length > 0);
   const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d?.role) && state.myworkBrief
     ? mwBriefCard(state.myworkBrief, {compact: true}) : '';
-  const metrics = widgets.filter(w => w.kind === 'metric').map(homeWidget).join('') + homeStudioMetrics();
+  const figures = widgets.filter(w => w.kind === 'metric');
+  const featuredKeys = ['approvals', 'site_today', 'site_report_today', 'unmatched_payments'];
+  if (!figures.some(w => w.key === 'approvals')) featuredKeys.push('money_waiting');
+  const featured = figures.filter(w => featuredKeys.includes(w.key));
+  const budget = state.summary && hasFinance() && navCanOpen('budget') && featured.length < 2
+    ? homeMetric({title: 'Budget alerts', value: state.summary.budget_alerts, glyph: 'attention',
+        tone: state.summary.budget_alerts ? 'warn' : '', open: homeOpen('Review budgets', 'data-view="budget"')}) : '';
+  const metrics = homeStudioMetrics() + featured.map(homeWidget).join('') + budget;
+  const extras = figures.filter(w => !featured.includes(w)).map(homeWidget).join('');
   const claims = d?.owed_to_you_paise ? homeMetric({title: 'Owed to you', value: homeRs(d.owed_to_you_paise),
     glyph: 'payment', open: navCanOpen('myclaims') ? homeOpen('View claims', 'data-view="myclaims"') : ''}) : '';
   const lists = widgets.filter(w => w.kind === 'list');
-  const updates = lists.filter(w => w.rows.length).map(homeWidget).join('');
+  const health = lists.find(w => ['project_health', 'projects_at_risk'].includes(w.key));
+  const updates = lists.filter(w => w.rows.length && w !== health && !(w.key === 'my_tasks' && state.home.day))
+    .map(homeWidget).join('');
+  const portfolio = health?.rows.length ? homeWidget({...health, title: health.key === 'project_health' ? 'Project health' : health.title}) : '';
+  const recent = navCanOpen('activity') && state.activity?.some(a => !ACTIVITY_BOOKKEEPING.has(a.action))
+    ? `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Recent activity</h2>
+        ${homeOpen('View all', 'data-view="activity"')}</div><div class="panel-body">${activityList(3, true)}</div></section>` : '';
   const quiet = lists.filter(w => !w.rows.length);
   const summary = quiet.length ? `<details class="hub-quiet-summary">
     <summary>${esc(quiet.map(w => w.empty).join(' '))}</summary>
@@ -212,7 +259,10 @@ function homeView() {
   const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
   const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
     : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
-  const heading = homeHeading('Home', '', '', d?.date);
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const first = state.user?.display_name?.trim().split(/\s+/)[0];
+  const heading = homeHeading(first ? `${greeting}, ${first}` : greeting, '', '', d?.date);
   const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
   const reminder = overdue ? `${overdue} overdue ${overdue === 1 ? 'task' : 'tasks'} on your agenda.`
     : state.home.day?.items?.length ? 'Your agenda is ready. Choose a task to get started.' : 'Check your agenda and plan your next task.';
@@ -221,27 +271,33 @@ function homeView() {
   const attention = focus.filter(w => w !== priority).map(w => `<li><div><strong>${esc(w.title)} · ${esc(w.value)}</strong>
     ${w.detail ? `<p class="hub-empty">${esc(w.detail)}</p>` : ''}</div>
     ${homeOpen(HOME_WIDGET_LINKS[w.key] || 'Review', `data-view="${esc(w.screen)}"`)}</li>`).join('');
+  const risks = (health?.rows || []).filter(row => row.tone !== 'good').slice(0, 3).map(row =>
+    `<li><div><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
+      ${homeOpen('View project', `data-home-project="${Number(row.project_id)}"`)}</li>`).join('');
   const status = state.home.failed
     ? '<div class="notice fail" role="alert">Home updates could not be loaded. <button type="button" class="btn btn-secondary btn-sm" data-home="retry">Try again</button></div>'
     : '<div class="loading" role="status">Loading studio updates…</div>';
   return `<div class="studio-home">
-    ${heading}
-    ${homeActionRail()}
+    <div class="studio-top">${heading}${homeActionRail()}</div>
+    ${metrics ? `<section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot">
+      <h2 id="home-snapshot">Studio snapshot</h2><div class="hub-metrics">${metrics}</div></section>` : ''}
     ${d ? `<div class="studio-pair">
       <section class="panel hub-list studio-focus">
-        <div class="panel-head"><h2 class="panel-title">${priority || focus.length || overdue ? 'Needs attention' : 'Your next step'}</h2>
+        <div class="panel-head"><h2 class="panel-title">${priority || focus.length || overdue || risks ? 'Needs attention' : 'Your next step'}</h2>
         <div class="hub-heading-actions">${next}</div></div>
         <div class="panel-body">
-          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
-          ${attention ? `<ul>${attention}</ul>` : ''}
+          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${attention || risks ? `<ul>${attention}${risks}</ul>` : ''}
           ${homeBrief}
         </div>
       </section>${day || ''}
     </div>` : status}
-    ${metrics || claims ? `<section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot"><h2 id="home-snapshot">Studio snapshot</h2>
-      <div class="hub-metrics">${metrics}${claims}</div></section>` : ''}
-    ${lists.length ? `<section class="hub-section hub-home-updates" aria-labelledby="home-updates"><h2 id="home-updates">Work and updates</h2>
-      ${updates ? `<div class="home-grid">${updates}</div>` : ''}${summary}</section>` : ''}
+    ${portfolio || recent || lists.length || extras || claims ? `<section class="hub-section hub-home-updates"><h2>Work and updates</h2>
+      ${portfolio || recent ? `<div class="studio-pair">${portfolio}${recent}</div>` : ''}
+      ${updates ? `<div class="home-grid">${updates}</div>` : ''}
+      ${extras || claims ? `<div class="hub-metrics studio-extra">${extras}${claims}</div>` : ''}
+      ${summary}</section>` : ''}
+    ${studioContinue()}
   </div>`;
 }
 
@@ -256,6 +312,17 @@ render = function () {
 };
 
 document.addEventListener('click', e => {
+  const pin = e.target.closest('[data-pin]');
+  if (pin) {
+    const key = pin.dataset.pin;
+    const pins = studioPins();
+    const active = !pins.includes(key);
+    state.home.pins = active ? [...pins, key] : pins.filter(value => value !== key);
+    try { localStorage.setItem('home-pins:' + state.user.id, JSON.stringify(state.home.pins)); } catch { /* Session only. */ }
+    pin.setAttribute('aria-pressed', String(active));
+    pin.querySelector('span').textContent = active ? '★' : '☆';
+    return;
+  }
   const action = e.target.closest('.studio-menu button:not([popovertarget])');
   if (action) action.closest('.studio-menu').hidePopover();
   if (e.target.closest('[data-view="home"]')) { state.home.data = null; state.home.failed = false; }
@@ -268,7 +335,12 @@ document.addEventListener('click', e => {
   const portal = e.target.closest('[data-home="portal"]');
   if (portal) { paFocus(Number(portal.dataset.id), portal.dataset.tab); return; }      // opens that project's page, at its Client portal
   const project = e.target.closest('[data-home-project]');
-  if (project) { openProject(Number(project.dataset.homeProject)); return; }
+  if (project) {
+    const id = Number(project.dataset.homeProject);
+    state.home.recent = [id, ...(state.home.recent || []).filter(value => value !== id)].slice(0, 3);
+    openProject(id);
+    return;
+  }
 });
 
 document.addEventListener('change', async event => {
@@ -303,7 +375,7 @@ document.addEventListener('input', event => {
   const menu = event.target.closest('.studio-menu');
   const query = event.target.value.trim().toLowerCase();
   let matches = 0;
-  menu.querySelectorAll('button:not([popovertarget])').forEach(button => {
+  menu.querySelectorAll('.studio-destination, .studio-project-links button').forEach(button => {
     button.hidden = !button.textContent.toLowerCase().includes(query);
     if (!button.hidden) matches++;
   });
@@ -323,7 +395,24 @@ window.addEventListener('keydown', event => {
 
 document.addEventListener('beforetoggle', event => {
   if (event.target.id !== 'studio-jump' || event.newState !== 'open') return;
+  const destinations = event.target.querySelector('.studio-destinations');
+  if (destinations) destinations.outerHTML = homeShortcuts();
   const input = event.target.querySelector('input');
   input.value = '';
   input.dispatchEvent(new Event('input', {bubbles: true}));
 }, true);
+
+document.addEventListener('keydown', event => {
+  const menu = event.target.closest('#studio-jump');
+  if (!menu || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+  const results = [...menu.querySelectorAll('.studio-destination:not([hidden]) [data-view], [data-home-project]:not([hidden])')];
+  if (!results.length) return;
+  if (event.key === 'Enter') {
+    if (event.target.matches('input')) { event.preventDefault(); results[0].click(); }
+    return;
+  }
+  event.preventDefault();
+  const index = results.indexOf(event.target);
+  const next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? results.length : index) - 1;
+  results[(next + results.length) % results.length].focus();
+});
