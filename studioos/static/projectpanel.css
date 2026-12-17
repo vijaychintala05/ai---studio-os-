@@ -27,6 +27,17 @@
   background: var(--card);
 }
 
+.pp-step-team .tp-grid-3 > .field {
+  min-inline-size: 0;
+}
+
+.pp-step-team input[type="date"] {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
 .pp-step-finance {
   border-left-color: var(--info);
   background: var(--card);
