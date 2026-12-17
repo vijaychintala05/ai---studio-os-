@@ -1237,11 +1237,14 @@ document.addEventListener('change', async event => {
     render();
   } else if (field.name === 'statement_client') {
     const clientId = Number(field.value) || null;
+    const closedApply = book.form?.type === 'apply';
+    if (closedApply) book.form = null;
     book.clientId = clientId;
     book.statement = null;
     book.statementError = null;
     book.statementLoading = Boolean(clientId);
     render();
+    if (closedApply) notify('Retainer form closed. Check Inbox for any application you sent.');
     if (!clientId) return;
     try {
       const statement = await api(salesStatementUrl(book, clientId));
