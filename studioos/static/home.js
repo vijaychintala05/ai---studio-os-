@@ -20,8 +20,10 @@ function homeLoad() {
   state.home.failed = false;
   const brief = ['architect', 'site_engineer', 'accounts'].includes(state.user?.role)
     ? api('/api/my-work/brief').catch(() => null) : Promise.resolve(null);
-  Promise.all([api('/api/home'), brief]).then(([data, work]) => {
+  const agenda = navCanOpen('today') ? api('/api/rhythm/mine').catch(() => null) : null;
+  Promise.all([api('/api/home'), brief, agenda]).then(([data, work, day]) => {
     if (state.session !== session) return;
+    state.home.day = day;
     state.home.data = data;
     if (work) state.myworkBrief = work;
   }).catch(() => {
@@ -151,14 +153,37 @@ function homeShortcuts() {
 function homeActionRail() {
   const quick = siteQuickActions() + senseHomeQuickStrip();
   const jump = homeShortcuts();
-  const pane = quick && (state.home.railPane !== 'jump' || !jump) ? 'quick' : 'jump';
-  const switcher = quick && jump ? `<div class="hub-rail-switch" role="group" aria-label="Home shortcuts">
-    <button type="button" data-home-pane="quick" aria-controls="homeQuickPane" aria-pressed="${pane === 'quick'}">${icon('plus', 18)} Quick actions</button>
-    <button type="button" data-home-pane="jump" aria-controls="homeJumpPane" aria-pressed="${pane === 'jump'}">${icon('arrowRight', 18)} Jump to</button>
+  const menu = (id, label, glyph, contents) => contents ? `
+    <button type="button" class="btn ${id === 'quick' ? 'btn-primary' : 'btn-secondary'}" popovertarget="studio-${id}">
+      ${icon(glyph, 16)} ${label} <span aria-hidden="true">⌄</span>
+    </button>
+    <div id="studio-${id}" class="studio-menu" popover>
+      <div class="studio-menu-head"><strong>${label}</strong><button type="button" aria-label="Close ${label}" popovertarget="studio-${id}" popovertargetaction="hide">×</button></div>
+      ${id === 'jump' ? '<input class="form-input" type="search" aria-label="Search destinations" placeholder="Find a screen or project" autofocus>' : ''}
+      ${contents}
+      <p role="status" hidden>No matches</p>
     </div>` : '';
-  return `<aside class="hub-rail" aria-label="Home actions" data-home-active-pane="${pane}">${switcher}
-    ${quick ? `<div id="homeQuickPane" class="hub-rail-pane">${quick}</div>` : ''}
-    ${jump ? `<div id="homeJumpPane" class="hub-rail-pane">${jump}</div>` : ''}</aside>`;
+  const projects = navCanOpen('projects') ? (state.projects || []).map(project =>
+    homeOpen(project.name, `data-home-project="${Number(project.id)}"`)).join('') : '';
+  return `<aside class="studio-tools" aria-label="Home actions">
+    ${menu('quick', 'Quick actions', 'plus', quick)}
+    ${menu('jump', 'Jump to', 'arrowRight', jump + (projects ? `<div class="studio-project-links">${projects}</div>` : ''))}
+    <button type="button" class="btn btn-secondary" data-home="ask">${icon('capture', 18)} Ask StudioOS</button>
+  </aside>`;
+}
+
+function studioDay(day) {
+  if (!navCanOpen('today')) return '';
+  const items = day?.items || [];
+  const rows = items.slice(0, 3).map(item => {
+    const [reason, tone] = NW_REASON[item.reason] || [item.reason, ''];
+    const title = item.task_id ? homeOpen(item.title, `data-action="open-task-detail" data-id="${Number(item.task_id)}"`) : esc(item.title);
+    return `<li><div>${title}<p class="hub-empty">${esc(item.project || 'Personal')}</p></div>${pill(reason, tone)}</li>`;
+  }).join('');
+  return `<section class="panel hub-list studio-day"><div class="panel-head"><h2 class="panel-title">Your day</h2>
+    ${homeOpen('Full agenda', 'data-view="today"')}</div><div class="panel-body">
+    ${rows ? `<ul>${rows}</ul>` : `<p class="hub-empty">${day ? 'No tasks on your agenda today.' : 'Open Today to check your agenda.'}</p>`}
+    </div></section>`;
 }
 
 function homeView() {
@@ -187,20 +212,37 @@ function homeView() {
   const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
   const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
     : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
-  const heading = homeHeading('Home', priority ? `${priority.title} · ${count}` : '',
-    next + `<button type="button" class="btn btn-secondary" data-home="ask">${icon('capture', 18)} Ask StudioOS</button>`, d?.date);
+  const heading = homeHeading('Home', '', '', d?.date);
+  const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
+  const reminder = overdue ? `${overdue} overdue ${overdue === 1 ? 'task' : 'tasks'} on your agenda.`
+    : state.home.day?.items?.length ? 'Your agenda is ready. Choose a task to get started.' : 'Check your agenda and plan your next task.';
+  const day = d && studioDay(state.home.day);
+  const focus = widgets.filter(w => w.kind === 'metric' && ['critical', 'warn'].includes(w.tone) && w.screen && navCanOpen(w.screen));
+  const attention = focus.filter(w => w !== priority).map(w => `<li><div><strong>${esc(w.title)} · ${esc(w.value)}</strong>
+    ${w.detail ? `<p class="hub-empty">${esc(w.detail)}</p>` : ''}</div>
+    ${homeOpen(HOME_WIDGET_LINKS[w.key] || 'Review', `data-view="${esc(w.screen)}"`)}</li>`).join('');
   const status = state.home.failed
     ? '<div class="notice fail" role="alert">Home updates could not be loaded. <button type="button" class="btn btn-secondary btn-sm" data-home="retry">Try again</button></div>'
     : '<div class="loading" role="status">Loading studio updates…</div>';
-  return heading + `<div class="hub-columns">
-      ${homeActionRail()}
-      <section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot"><h2 id="home-snapshot">Studio snapshot</h2>
-        ${metrics || claims ? `<div class="hub-metrics">${metrics}${claims}</div>` : ''}${d ? '' : status}</section>
-      <section class="hub-section hub-home-updates" aria-labelledby="home-updates"><h2 id="home-updates">Work and updates</h2>
-        ${homeBrief}${updates ? `<div class="home-grid">${updates}</div>` : ''}${summary}
-        ${d && !lists.length && !homeBrief ? '<p class="hub-empty">No updates to show.</p>' : ''}
-      </section>
-    </div>`;
+  return `<div class="studio-home">
+    ${heading}
+    ${homeActionRail()}
+    ${d ? `<div class="studio-pair">
+      <section class="panel hub-list studio-focus">
+        <div class="panel-head"><h2 class="panel-title">${priority || focus.length || overdue ? 'Needs attention' : 'Your next step'}</h2>
+        <div class="hub-heading-actions">${next}</div></div>
+        <div class="panel-body">
+          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${attention ? `<ul>${attention}</ul>` : ''}
+          ${homeBrief}
+        </div>
+      </section>${day || ''}
+    </div>` : status}
+    ${metrics || claims ? `<section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot"><h2 id="home-snapshot">Studio snapshot</h2>
+      <div class="hub-metrics">${metrics}${claims}</div></section>` : ''}
+    ${lists.length ? `<section class="hub-section hub-home-updates" aria-labelledby="home-updates"><h2 id="home-updates">Work and updates</h2>
+      ${updates ? `<div class="home-grid">${updates}</div>` : ''}${summary}</section>` : ''}
+  </div>`;
 }
 
 const _homeRender = render;
@@ -214,16 +256,8 @@ render = function () {
 };
 
 document.addEventListener('click', e => {
-  const pane = e.target.closest('[data-home-pane]');
-  if (pane) {
-    const rail = pane.closest('.hub-rail');
-    const key = pane.dataset.homePane;
-    state.home.railPane = key;
-    rail.dataset.homeActivePane = key;
-    rail.querySelectorAll('[data-home-pane]').forEach(button =>
-      button.setAttribute('aria-pressed', String(button.dataset.homePane === key)));
-    return;
-  }
+  const action = e.target.closest('.studio-menu button:not([popovertarget])');
+  if (action) action.closest('.studio-menu').hidePopover();
   if (e.target.closest('[data-view="home"]')) { state.home.data = null; state.home.failed = false; }
 }, true);
 
@@ -263,3 +297,33 @@ document.addEventListener('change', async event => {
     if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = prevText; }
   }
 });
+
+document.addEventListener('input', event => {
+  if (!event.target.matches('#studio-jump input')) return;
+  const menu = event.target.closest('.studio-menu');
+  const query = event.target.value.trim().toLowerCase();
+  let matches = 0;
+  menu.querySelectorAll('button:not([popovertarget])').forEach(button => {
+    button.hidden = !button.textContent.toLowerCase().includes(query);
+    if (!button.hidden) matches++;
+  });
+  menu.querySelector('[role="status"]').hidden = matches > 0;
+});
+
+// Keep Escape inside the open menu so the shell does not move focus to the profile.
+window.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || state.view !== 'home') return;
+  const menu = document.querySelector('.studio-menu:popover-open');
+  if (!menu) return;
+  event.preventDefault();
+  event.stopPropagation();
+  menu.hidePopover();
+  document.querySelector(`[popovertarget="${menu.id}"]`)?.focus({preventScroll: true});
+}, true);
+
+document.addEventListener('beforetoggle', event => {
+  if (event.target.id !== 'studio-jump' || event.newState !== 'open') return;
+  const input = event.target.querySelector('input');
+  input.value = '';
+  input.dispatchEvent(new Event('input', {bubbles: true}));
+}, true);
