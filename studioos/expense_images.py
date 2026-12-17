@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, tuple_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import intake_core, intake_wiring
@@ -28,6 +29,7 @@ BOOKS_ITEM_KINDS = {
 class ReceiptUpload(BaseModel):
     filename: str = Field(min_length=1, max_length=200)
     base64: str = Field(min_length=4, max_length=12_000_000)
+    request_key: str | None = Field(default=None, min_length=16, max_length=100, pattern=r'^[A-Za-z0-9_-]+$')
 
 
 def public_receipt(item):
@@ -38,6 +40,43 @@ def public_receipt(item):
 def _is_receipt(item):
     return bool(item and item.status == RECEIPT_STATUS and item.media_type in RECEIPT_TYPES
                 and item.scan not in ('infected', 'scan_error'))
+
+
+def _matching_upload(db, external_id, user, meta):
+    if not external_id:
+        return None
+    existing = db.scalar(select(IntakeItem).where(IntakeItem.external_id == external_id))
+    if _upload_matches(existing, user, meta):
+        return existing
+    return None
+
+
+def _upload_matches(existing, user, meta):
+    return bool(existing and existing.uploaded_by == user.id and existing.source == 'upload'
+                and existing.sha256 == meta['sha256'] and existing.filename == meta['filename'] and _is_receipt(existing))
+
+
+def _stage_receipt(db, data, filename, user, external_id, meta):
+    """Stage and commit once; recover a concurrent retry whether uniqueness fails at flush or commit."""
+    try:
+        item = intake_wiring.receive_file(
+            db, data, filename, 'upload', sender=user.username,
+            sender_match={'kind': 'staff', 'id': user.id}, uploaded_by=user.id, note='Books receipt', read=False,
+            external_id=external_id,
+        )
+        if item.scan in ('infected', 'scan_error'):
+            raise HTTPException(422, 'This file did not pass the safety scan.')
+        item.status = RECEIPT_STATUS
+        add_audit(db, 'receipt_uploaded', 'intake_item', item.id, 'Staged a file for Books review.', actor=user.username)
+        db.commit()
+    except IntegrityError:
+        # receive_file flushes its INSERT, so a competing retry may lose here before commit.
+        db.rollback()
+        existing = _matching_upload(db, external_id, user, meta)
+        if existing:
+            return public_receipt(existing)
+        raise HTTPException(409, 'This upload key could not be saved. Select the file again.') from None
+    return public_receipt(item)
 
 
 def validate_receipts(db, ids, submitter):
@@ -126,20 +165,18 @@ def upload_receipt(body: ReceiptUpload, user: User = Depends(current_user), db: 
     except (ValueError, binascii.Error):
         raise HTTPException(422, 'The file did not arrive whole.') from None
     try:
-        if intake_core.check_file(data, body.filename)['media_type'] not in RECEIPT_TYPES:
+        meta = intake_core.check_file(data, body.filename)
+        if meta['media_type'] not in RECEIPT_TYPES:
             raise intake_core.IntakeError('Attach a JPG, PNG or PDF.')
-        item = intake_wiring.receive_file(
-            db, data, body.filename, 'upload', sender=user.username,
-            sender_match={'kind': 'staff', 'id': user.id}, uploaded_by=user.id, note='Books receipt', read=False,
-        )
+        external_id = f'ask-receipt-upload:{user.id}:{body.request_key}' if body.request_key else None
+        existing = db.scalar(select(IntakeItem).where(IntakeItem.external_id == external_id)) if external_id else None
+        if existing:
+            if _upload_matches(existing, user, meta):
+                return public_receipt(existing)
+            raise HTTPException(409, 'This upload key belongs to a different or unavailable file. Select the file again.')
     except intake_core.IntakeError as error:
         raise HTTPException(422, str(error)) from None
-    if item.scan in ('infected', 'scan_error'):
-        raise HTTPException(422, 'This file did not pass the safety scan.')
-    item.status = RECEIPT_STATUS
-    add_audit(db, 'receipt_uploaded', 'intake_item', item.id, 'Staged a file for Books review.', actor=user.username)
-    db.commit()
-    return public_receipt(item)
+    return _stage_receipt(db, data, body.filename, user, external_id, meta)
 
 
 @router.get('/{item_id}')

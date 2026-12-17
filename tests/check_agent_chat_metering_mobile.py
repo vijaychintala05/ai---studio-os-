@@ -1,11 +1,17 @@
 """Exercise the real chat UI with metering and a scripted provider, not real AI."""
 from urllib.parse import urlsplit
+import base64
+import struct
+import zlib
 
 import pytest
 from playwright.sync_api import expect
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from studioos.db import ProjectMember, SessionLocal
+from studioos import intake_wiring
+from studioos.db import (ApprovalTicketItem, FinanceExpense, IntakeItem, ProjectMember, RecordAttachment,
+                         SessionLocal)
+from studioos.intake_core import FakeScanner
 from tests.check_screens_smoke import Screen, browser  # noqa: F401
 from tests.check_task_assignee_enter import _phone
 from tests.test_agent_chat_wiring import _tickets
@@ -250,6 +256,110 @@ def test_successful_text_send_clears_scoped_recovery_after_server_ack(admin, wor
 # Include recovery in the browser suite that CI actually collects.
 from tests.test_agent_work_notes import drafts, model  # noqa: E402,F401
 from tests.test_chat_v2_pilot_flows import one_company  # noqa: E402,F401
+
+
+def _tiny_png(seed=0):
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    raw = zlib.compress(bytes([0, (30 + seed) % 256, 80, 120]))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) + chunk(b'IDAT', raw) + chunk(b'IEND', b'')
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_expense_receipt_retry_reuses_one_stage_until_approval(admin, browser, monkeypatch, tmp_path, width):
+    """The receipt is accepted locally, its acknowledgement is lost, and Retry reuses the same staged file."""
+    from tests.check_screens_smoke import ORIGIN
+    from tests.test_v0100_one_graph import add_user, client_for
+    from tests.test_v0914_chart_of_accounts import approve, books
+
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.setenv('STUDIOOS_PROVIDER', 'demo')
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'receipts'))
+    monkeypatch.setattr(intake_wiring, 'SCANNER', FakeScanner())
+    books(admin)
+    png = _tiny_png()
+    upload_requests = []
+    with browser.new_context(**_phone(width)) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+
+        def accept_then_timeout(route):
+            req = route.request
+            if req.method == 'POST' and urlsplit(req.url).path == '/api/expense-images':
+                upload_requests.append(req.post_data_json)
+                if len(upload_requests) > 1:
+                    return route.fallback()
+                accepted = admin.post('/api/expense-images', content=req.post_data_buffer, headers={
+                    'Content-Type': 'application/json', 'X-CSRF-Token': admin.cookies.get('studioos_csrf', '')})
+                assert accepted.status_code == 200, accepted.text
+                route.fulfill(status=408, json={'detail': 'Fictional acknowledgement was lost'})
+            else:
+                route.fallback()
+
+        page.route(ORIGIN + '/api/expense-images', accept_then_timeout)
+        page.locator('#chatInput').fill('Record expense Rs 120 for transport by cash; No vendor: Fictional street taxi')
+        page.locator('#chatFiles').set_input_files({'name': 'fictional-taxi.png', 'mimeType': 'image/png', 'buffer': png})
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('button', name='Retry', exact=True).last).to_be_visible()
+        assert len(upload_requests) == 1
+        with SessionLocal() as db:
+            rows = list(db.scalars(select(IntakeItem).where(IntakeItem.external_id.like('ask-receipt-upload:%'))))
+            assert len(rows) == 1 and rows[0].external_id and rows[0].external_id.startswith('ask-receipt-upload:')
+            staged_id = rows[0].id
+            assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
+            assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 0
+
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat'
+                                  and response.request.method == 'POST') as drafted:
+            page.get_by_role('button', name='Retry', exact=True).last.click()
+        assert drafted.value.ok, drafted.value.text
+        reply = drafted.value.json()
+        assert len(upload_requests) == 2
+        assert upload_requests[0] == upload_requests[1]
+        with SessionLocal() as db:
+            rows = list(db.scalars(select(IntakeItem).where(IntakeItem.external_id.like('ask-receipt-upload:%'))))
+            proposals = list(db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.item_type == 'finance_expense')))
+            assert len(rows) == 1 and rows[0].id == staged_id
+            preview = reply['preview']['items']
+            assert len(preview) == 1 and preview[0]['item_type'] == 'finance_expense'
+            assert preview[0]['after']['receipt_ids'] == [staged_id]
+            assert len(proposals) == 1 and proposals[0].after_data['receipt_ids'] == [staged_id]
+            assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
+            assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 0
+            assert proposals[0].ticket_id == reply['ticket_id']
+
+        saved = approve(admin, reply)
+        assert saved.status_code == 200, saved.text
+        with SessionLocal() as db:
+            expense = db.scalar(select(FinanceExpense))
+            link = db.scalar(select(RecordAttachment))
+            assert expense is not None and link is not None
+            assert link.kind == 'expense' and link.record_id == expense.id and link.intake_item_id == staged_id
+            assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 1
+            assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 1
+
+        # Identical bytes with a new request key or another user are distinct intentional uploads.
+        first_key = upload_requests[0]['request_key']
+        csrf = admin.cookies.get('studioos_csrf', '')
+        payload = {'filename': 'fictional-taxi.png', 'base64': base64.b64encode(png).decode(), 'request_key': first_key}
+        same_user_retry = admin.post('/api/expense-images', json=payload, headers={'X-CSRF-Token': csrf})
+        assert same_user_retry.status_code == 200 and same_user_retry.json()['id'] == staged_id
+        changed_file = {**payload, 'base64': base64.b64encode(_tiny_png(1)).decode()}
+        assert admin.post('/api/expense-images', json=changed_file, headers={'X-CSRF-Token': csrf}).status_code == 409
+        payload['request_key'] = f'{first_key}-new-selection'
+        separate = admin.post('/api/expense-images', json=payload, headers={'X-CSRF-Token': csrf})
+        assert separate.status_code == 200 and separate.json()['id'] != staged_id
+        add_user(admin, 'fictional.receipt.retry.other', 'accounts')
+        other = client_for('fictional.receipt.retry.other')
+        try:
+            other_resp = other.post('/api/expense-images', json={'filename': 'fictional-taxi.png',
+                'base64': base64.b64encode(png).decode(), 'request_key': first_key},
+                headers={'X-CSRF-Token': other.cookies.get('studioos_csrf', '')})
+            assert other_resp.status_code == 200 and other_resp.json()['id'] not in (staged_id, separate.json()['id'])
+        finally:
+            other.close()
+        assert not screen.errors, screen.errors
 
 
 @pytest.mark.parametrize('width', [360, 390])

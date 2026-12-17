@@ -1667,6 +1667,31 @@ function cxRetryPayload(text, files, body, requestId) {
 // Keep upload identity only while the original File remains in this tab's retry state.
 const cxIntakeAttempts = new WeakMap();
 
+// Keep key and encoded bytes only with the in-memory File; a new selection gets a fresh key even if bytes match.
+const cxExpenseReceiptAttempts = new WeakMap();
+async function cxUploadExpenseReceipt(file) {
+  const scope = JSON.stringify([state.session, state.user?.username, state.sessionId, state.scope?.project_id]);
+  let attempt = cxExpenseReceiptAttempts.get(file);
+  if (attempt && attempt.scope !== scope) throw new Error('The conversation changed. Select the receipt again before retrying.');
+  if (!attempt) {
+    const key = globalThis.crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    attempt = {scope, key};
+    cxExpenseReceiptAttempts.set(file, attempt);
+  }
+  if (!attempt.encoded) {
+    const enc = await encodeFile(await cxCompressImage(file));
+    if (scope !== JSON.stringify([state.session, state.user?.username, state.sessionId, state.scope?.project_id])) {
+      throw new Error('The conversation changed. Select the receipt again before retrying.');
+    }
+    attempt.encoded = {filename: enc.filename, base64: enc.base64};
+  }
+  const saved = await api('/api/expense-images', {method: 'POST', body: JSON.stringify({
+    ...attempt.encoded, request_key: attempt.key,
+  })});
+  attempt.id = saved.id;
+  return saved;
+}
+
 async function cxSendProjectAttachment(file) {
   const scope = () => JSON.stringify([state.session, state.user?.username, state.sessionId, state.scope?.project_id]);
   const original = scope();
@@ -1733,9 +1758,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
       // words plus photos or PDFs: the photos are the receipt of the expense or payment drafted from the words
       const ids = [];
       for (const f of files) {
-        const prepared = await cxCompressImage(f);
-        const enc = await encodeFile(prepared);
-        const saved = await api('/api/expense-images', {method: 'POST', body: JSON.stringify({filename: enc.filename, base64: enc.base64})});
+        const saved = await cxUploadExpenseReceipt(f);
         ids.push(saved.id);
       }
       state.thinkingText = 'Drafting your entry…'; render();
