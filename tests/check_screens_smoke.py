@@ -40,6 +40,25 @@ REPORT_EXPORTS = {
 FORM_FAILURES: set[str] = set()
 
 
+def test_ask_drawer_on_home_shows_sent_message_and_reply(admin, browser):
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('home')
+        page = screen.page
+        page.get_by_role('button', name='Ask', exact=True).click()
+        drawer = page.get_by_role('dialog', name='Ask StudioOS')
+        question = 'List my projects.'
+        message = drawer.get_by_role('textbox', name='Message')
+        message.fill(question)
+        drawer.get_by_role('button', name='Send', exact=True).click()
+
+        conversation = drawer.get_by_role('log', name='Conversation')
+        expect(conversation.get_by_text(question, exact=True)).to_be_visible()
+        expect(conversation.locator('.cx-msg.ai')).to_contain_text('No projects')
+        expect(message).to_have_value('')
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_chat_company_followup_reopens_and_opens_chart(admin, browser, monkeypatch):
     from .test_v098_universal_accounting import propose, save
 
