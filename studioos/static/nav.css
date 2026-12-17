@@ -223,7 +223,6 @@ body.chat-mode .section-tabs,body.chat-mode .section-subtabs{display:none}
 }
 @media (max-width: 599px) {
   .shell .page .topbar { justify-content: space-between; flex-wrap: wrap; row-gap: 0; }
-  .shell .topbar #userMenu { display: none; }
   .shell .topbar .top-left { flex: 1 1 0; }
   .shell #ovButtons { gap: 0; }
   .shell #envLabel { order: -1; }

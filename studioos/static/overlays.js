@@ -68,7 +68,7 @@ function ovBody(kind) {
       `<button type="button" class="ov-row" data-ov="peek" data-group="${esc(g)}" data-i="${rows.indexOf(x)}"><strong>${esc(x.title)}</strong><span class="muted">${esc(x.detail || '')}</span></button>`).join('')).join('') : '';
     const screens = typeof ovScreenRows === 'function' ? ovScreenRows(o.q) : '';          // screens that match, from the menu map (nav.js)
     const shortcuts = !qTrim ? OV_NEW.filter(item => item.roles.includes(state.user?.role)).map(item =>
-      `<button type="button" class="ov-row" data-ov="new" data-action="${item.action}"><strong>${esc(item.label)}</strong><span class="muted">Create</span></button>`
+      `<button type="button" class="ov-row" data-ov="new" data-action="${item.action}"><strong>${esc(item.label)}</strong><span class="muted">${icon('plus', 16)} Create</span></button>`
     ).join('') : '';
     const hint = qTrim.length === 1 ? '<p class="muted">Type at least 2 characters to search.</p>' : '';
     const loading = o.searching ? '<p class="muted" role="status">Searching…</p>' : '';
