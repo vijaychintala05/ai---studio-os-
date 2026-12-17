@@ -142,24 +142,45 @@ function vAnswerPanel() {
 
 function vHomePanel() {
   const h = state.v.home;
-  if (!h) return '<div class="loading">Loading your dashboard…</div>';
+  if (!h) return state.v.homeFailed
+    ? '<div class="notice fail" role="alert">Saved dashboards could not load. <button type="button" class="btn btn-secondary btn-sm" data-v="reload-home">Try again</button></div>'
+    : '<div class="loading" role="status">Loading your dashboard…</div>';
   if (!h.dashboard) return `<section class="panel v-pad"><p class="muted">No dashboard for your role yet.${isAdmin() ? ' Build one visually with the button below, or ask a question and save it as a report.' : ' Ask the Owner / Admin to set up a dashboard for your role.'}</p>${isAdmin() ? '<div class="row-actions"><button type="button" class="btn btn-primary btn-sm" data-cvd="new-dash">+ New dashboard</button></div>' : ''}</section>`;
+  if (!h.tiles.length) return `<section class="panel v-pad"><p class="hub-empty">${esc(h.dashboard.title)} has no widgets yet.</p>
+    ${isAdmin() ? `<button type="button" class="btn btn-primary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</section>`;
   return `<div class="v-dash-head"><h2>${esc(h.dashboard.title)}</h2>${isAdmin() ? `<button type="button" class="btn btn-secondary btn-sm" data-cvd="edit-dash" data-key="${esc(h.dashboard.key)}">Edit dashboard</button> <button type="button" class="btn btn-secondary btn-sm" data-cvd="new-dash">+ New dashboard</button>` : ''}</div><div class="v-dash">${h.tiles.map(t =>
     `<section class="panel v-dash-tile"><div class="panel-head"><div class="panel-title">${esc(t.title)}</div></div><div class="v-pad">${vRender(t.view)}</div></section>`).join('')}</div>`;
 }
 
 function viewsView() {
-  if (!state.v.home) vApi('/api/views/home').then(h => { state.v.home = h; render(); }).catch(err => { state.v.home = {dashboard: null, tiles: []}; notify(err.message, true); });
-  const myTime = typeof navCanOpen === 'function' && navCanOpen('mytime') ? '<p class="v-shortcuts"><button type="button" class="btn btn-secondary btn-sm" data-view="mytime">My time</button></p>' : '';   // a quick way to the timer and your hours
-  return head('Ask and dashboards', 'Ask about your records in plain words. The answer is shown first; saving it is a ticket.') + myTime +
-    vHomePanel() + `<section class="panel v-pad v-askbox"><form id="vAsk" class="v-ask"><input class="form-input" id="vQ" name="q" maxlength="300" placeholder="e.g. Open issues by owner" value="${esc(state.v.q)}" aria-label="Your question"><button class="btn btn-primary" type="submit" ${state.v.busy ? 'disabled' : ''}>Ask</button></form></section>` + vAnswerPanel();
+  const view = state.v;
+  if (!view.home && !view.homeFailed && !view.homeRequest) {
+    view.homeRequest = vApi('/api/views/home').then(home => { view.home = home; })
+      .catch(() => { view.homeFailed = true; }).finally(() => {
+        view.homeRequest = null;
+        if (state.v === view && state.view === 'insights') render();
+      });
+  }
+  const suggestions = ['Open issues by owner', 'Total hours this week by person', 'List delayed milestones'];
+  return homeHeading('Dashboards', '') +
+    `<section class="panel v-pad hub-report" aria-labelledby="hub-report-title"><h2 id="hub-report-title">Ask about your records</h2>
+      <form id="vAsk" class="v-ask"><input class="form-input" id="vQ" name="q" maxlength="300" required
+        placeholder="e.g. Open issues by owner" value="${esc(view.q)}" aria-label="Your question"${view.busy ? ' readonly' : ''}>
+        <button class="btn btn-primary" type="submit"${view.busy ? ' disabled' : ''}>${view.busy ? 'Searching…' : 'Ask'}</button></form>
+      <p class="hub-notice hub-hint">Choose a question to run it now</p><div class="hub-actions" aria-label="Example report questions">${suggestions.map(q =>
+        `<button type="button" class="btn btn-secondary btn-sm" data-v="sample" data-question="${esc(q)}"${view.busy ? ' disabled' : ''}>${esc(q)}</button>`).join('')}</div>
+      ${view.askError ? `<p class="notice fail hub-notice" role="alert">${esc(view.askError)}</p>` : ''}</section>
+    ${vAnswerPanel()}<section class="hub-reports-section" aria-label="Saved dashboards">${vHomePanel()}</section>`;
 }
 
 async function vAsk(q) {
-  state.v.q = q; state.v.busy = true; state.v.display = null; state.v.shown = null; state.v.calMonth = null; render();
-  try { state.v.answer = await vApi('/api/views/ask', {question: q}); }
-  catch (err) { notify(err.message, true); }
-  finally { state.v.busy = false; render(); }
+  const view = state.v;
+  if (view.busy) return;
+  view.q = q; view.busy = true; view.answer = null; view.askError = ''; view.display = null; view.shown = null; view.calMonth = null;
+  render();
+  try { view.answer = await vApi('/api/views/ask', {question: q}); }
+  catch (err) { view.askError = err.message || 'This report could not load. Try asking again.'; }
+  finally { view.busy = false; if (state.v === view && state.view === 'insights') render(); }
 }
 
 function vSlug(t) { const s = String(t).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40); return /^[a-z]/.test(s) && s.length > 1 ? s : 'report_' + s; }
@@ -170,7 +191,7 @@ render = function () {
     document.body.classList.remove('chat-mode');
     updateIdentity();
     $('mainContent').innerHTML = viewsView();
-    $('breadcrumb').textContent = 'Ask and dashboards';
+    $('breadcrumb').textContent = 'Dashboards';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     return;
   }
@@ -183,14 +204,19 @@ document.addEventListener('submit', e => {
   const q = String(new FormData(e.target).get('q') || '').trim();
   if (q) vAsk(q);
 });
+document.addEventListener('input', e => {
+  if (e.target.id === 'vQ') state.v.q = e.target.value;
+});
 
 document.addEventListener('click', async e => {
-  if (e.target.closest('[data-view="insights"]')) { state.v.home = null; return; }
+  if (e.target.closest('[data-view="insights"]')) { state.v.home = null; state.v.homeFailed = false; return; }
   const b = e.target.closest('[data-v]');
   if (!b) return;
   e.preventDefault();
   const v = state.v, a = v.answer;
   try {
+    if (b.dataset.v === 'sample') { await vAsk(b.dataset.question); return; }
+    if (b.dataset.v === 'reload-home') { v.home = null; v.homeFailed = false; render(); return; }
     if (b.dataset.v === 'form') {
       v.display = a.displays[Number(b.dataset.i)];
       v.calMonth = null;

@@ -53,15 +53,16 @@ function senseRenderQuickMenu() {
   if (!menu || !btn) return;
   const role = state.user?.role || '';
   const groups = senseQuickItemsForRole(role);
-  btn.hidden = groups.length === 0;
-  if (!groups.length) { menu.hidden = true; return; }
+  const forms = typeof OV_NEW !== 'undefined' && OV_NEW.some(k => k.roles.includes(role));
+  btn.hidden = !groups.length && !forms;
+  if (btn.hidden) { menu.hidden = true; return; }
   menu.innerHTML = groups.map(g =>
     `<div class="sense-quick-group">${esc(g.label)}</div>` +
     g.items.map(it =>
       `<button type="button" class="sense-quick-item" role="menuitem" data-sense-new="${esc(it.id)}">` +
       `<span>${esc(it.title)}</span><span class="sense-quick-hint">${esc(it.hint)}</span></button>`
     ).join('')
-  ).join('');
+  ).join('') + (forms ? '<button type="button" role="menuitem" class="sense-quick-item" data-sense-forms>All forms</button>' : '');
 }
 
 function senseCloseQuickMenu() {
@@ -78,6 +79,8 @@ function openSenseDrawer(title, subtitle, bodyHtml, footHtml = '', kind = null) 
   SENSE_DRAWER.generation += 1;
   SENSE_DRAWER.open = true;
   SENSE_DRAWER.kind = kind;
+  drawer.classList.toggle('sense-drawer-ask', kind === 'ask');
+  senseDrawerLayout();
   $('senseDrawerTitle').textContent = title || 'StudioOS';
   $('senseDrawerSub').textContent = subtitle || '';
   $('senseDrawerBody').innerHTML = bodyHtml || '';
@@ -104,6 +107,7 @@ function closeSenseDrawer() {
   SENSE_DRAWER.kind = null;
   SENSE_DRAWER.ticketId = null;
   SENSE_DRAWER.review = null;
+  senseDrawerLayout();
   scrim.classList.remove('open');
   drawer.classList.remove('open', 'sense-drawer-ask');
   setTimeout(() => {
@@ -361,6 +365,11 @@ render = function () {
 };
 
 document.addEventListener('click', async e => {
+  if (e.target.closest('[data-sense-forms]')) {
+    senseCloseQuickMenu();
+    ovOpen('newform');
+    return;
+  }
   const qBtn = e.target.closest('#senseQuickNewBtn');
   if (qBtn) {
     const menu = $('senseQuickNewMenu');
@@ -369,6 +378,7 @@ document.addEventListener('click', async e => {
     const opening = menu.hidden;
     menu.hidden = !opening;
     qBtn.setAttribute('aria-expanded', String(opening));
+    if (opening) menu.querySelector('[role="menuitem"]')?.focus({preventScroll: true});
     return;
   }
   const qItem = e.target.closest('[data-sense-new]');
@@ -424,6 +434,22 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('keydown', e => {
+  const menu = $('senseQuickNewMenu');
+  if (menu && !menu.hidden && menu.contains(e.target)) {
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = items.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1);
+      items[(next + items.length) % items.length]?.focus();
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      senseCloseQuickMenu();
+      $('senseQuickNewBtn')?.focus();
+      return;
+    }
+  }
   if (e.key === 'Escape' && !e.defaultPrevented && !$('dpSheet')) {
     senseCloseQuickMenu();
     const bill = document.querySelector('#senseDrawer #bkBillForm');
@@ -588,6 +614,27 @@ function senseAiDrawerBodyHtml() {
   return typeof assistant === 'function' ? assistant() : '';
 }
 
+function senseDrawerLayout() {
+  const drawer = $('senseDrawer');
+  const docked = SENSE_DRAWER.kind === 'ask' && window.matchMedia('(min-width: 1440px)').matches;
+  drawer.setAttribute('aria-modal', String(!docked));
+  drawer.classList.toggle('ask-wide', Boolean(SENSE_AI.wide && docked));
+}
+
+if (typeof window !== 'undefined' && window.matchMedia) {
+  window.matchMedia('(min-width: 1440px)').addEventListener('change', () => {
+    if (SENSE_DRAWER.open) senseDrawerLayout();
+  });
+}
+
+document.addEventListener('click', event => {
+  const toggle = event.target.closest('[data-ask-width]');
+  if (!toggle) return;
+  SENSE_AI.wide = !SENSE_AI.wide;
+  toggle.textContent = SENSE_AI.wide ? 'Narrower' : 'Wider';
+  senseDrawerLayout();
+});
+
 function senseOpenAskDrawer() {
   // If already on the full-screen Assistant view, focus it instead of rendering a duplicate #chatInput inside the drawer.
   if (state.view === 'assistant') {
@@ -597,10 +644,12 @@ function senseOpenAskDrawer() {
     return;
   }
   // Renders the unified full-view Chat component (which posts to /api/chat) inside the side drawer.
-  const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>`;
+  const foot = `<button type="button" class="btn btn-secondary btn-sm" data-sense-full-chat="1">Open full view</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-ask-width>${SENSE_AI.wide ? 'Narrower' : 'Wider'}</button>`;
   openSenseDrawer('Ask StudioOS', 'Drafts require approval before anything is saved.', senseAiDrawerBodyHtml(), foot, 'ask');
-  const drawer = $('senseDrawer');
-  if (drawer) drawer.classList.add('sense-drawer-ask');
+  if (typeof state.scope?.name === 'string' && state.scope.name) {
+    $('senseDrawerSub').textContent = state.scope.name + ' · Drafts require approval.';
+  }
   if (typeof afterChatRender === 'function') afterChatRender();
 }
 

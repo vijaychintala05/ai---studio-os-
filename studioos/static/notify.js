@@ -21,7 +21,20 @@
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 
   const wrap = el('div', 'notify-wrap');
-  const btn = el('button', 'icon-btn notify-btn', '🔔');
+  const btn = el('button', 'icon-btn notify-btn');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '20');
+  svg.setAttribute('height', '20');
+  svg.setAttribute('aria-hidden', 'true');
+  const bell = document.createElementNS(svg.namespaceURI, 'path');
+  bell.setAttribute('d', 'M6 9a6 6 0 0 1 12 0c0 6 3 6 3 8H3c0-2 3-2 3-8M10 20a2.5 2.5 0 0 0 4 0');
+  bell.setAttribute('fill', 'none');
+  bell.setAttribute('stroke', 'currentColor');
+  bell.setAttribute('stroke-width', '2');
+  bell.setAttribute('stroke-linejoin', 'round');
+  svg.appendChild(bell);
+  btn.appendChild(svg);
   btn.type = 'button'; btn.setAttribute('aria-label', 'Notices'); btn.title = 'Notices'; btn.setAttribute('aria-expanded', 'false');
   const badge = el('span', 'notify-badge'); badge.hidden = true;
   btn.appendChild(badge);
@@ -192,6 +205,13 @@
     const open = panel.hidden;
     panel.hidden = !open; btn.setAttribute('aria-expanded', String(open));
     if (open) render();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || panel.hidden) return;
+    event.preventDefault();
+    panel.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    btn.focus();
   });
   document.addEventListener('click', e => { if (!wrap.contains(e.target) && !panel.hidden) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', () => refreshCount());

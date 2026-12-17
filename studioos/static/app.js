@@ -54,7 +54,7 @@ async function refresh(){
  if(!state.user)return;
  const gen=state.session, seq=++_refreshSeq;
  const keys=refreshKeys();
- if(state.home)state.home.data=null;
+ if(state.home){state.home.data=null;state.home.failed=false;}
  const results=await Promise.allSettled(keys.map(k=>api('/api/'+k)));
  if(gen!==state.session||seq!==_refreshSeq)return;
  state.refreshFailed=failedKeys(results,keys);
@@ -158,7 +158,22 @@ function activityList(limit=7,everyday=false) {
   }).join('');
 }
 function safetyBanner(){const s=state.safety;if(!isAdmin()||!s||s.overall!=='fail')return '';const bad=s.checks.filter(c=>c.level==='fail').map(c=>esc(c.title)).join(' · ');return `<div class="notice fail"><span><strong>Data safety needs attention:</strong> ${bad}</span><button class="btn btn-secondary btn-sm" data-view="safety">Open Data safety</button></div>`;}
-function overview(){const s=state.summary||{projects:0,open_tasks:0,budget_alerts:0,total_budget:0,costs:{actual:0,commitments:0,known_costs:0}};return safetyBanner()+head('Good to see you, '+(state.user?.display_name||state.user?.username||'team')+'.','Projects, money and activity across your studio.','New project','project')+`<div class="stats"><div class="stat"><div class="stat-top"><span>Active projects</span><span class="stat-icon">▤</span></div><div class="stat-value">${s.projects}</div><div class="stat-foot">Project portfolios</div></div><div class="stat"><div class="stat-top"><span>Open tasks</span><span class="stat-icon">☑</span></div><div class="stat-value">${s.open_tasks}</div><div class="stat-foot">Across all projects</div></div><div class="stat"><div class="stat-top"><span>Incurred costs</span><span class="stat-icon">₹</span></div><div class="stat-value stat-value-sm">${hasFinance()?inr(s.costs.actual):'—'}</div><div class="stat-foot">${s.costs.basis==='posted_books'?'From approved books':'Approved entries'}</div></div><div class="stat stat-warn"><div class="stat-top"><span>Budget alerts</span><span class="stat-icon">!</span></div><div class="stat-value">${hasFinance()?s.budget_alerts:'—'}</div><div class="stat-foot">Expenses and orders over budget</div></div></div><div class="grid-2"><section class="panel"><div class="panel-head"><div><div class="panel-title">Project portfolio</div><div class="panel-sub">Budgets and known financial exposure</div></div><button class="link-btn" data-view="projects">View projects</button></div>${hasFinance()?projectRows(5):'<div class="panel-body">Project financial details are limited to authorized roles.</div>'}</section><section class="panel"><div class="panel-head"><div><div class="panel-title">Recent activity</div><div class="panel-sub">Every confirmed change is logged</div></div><button class="link-btn" data-view="activity">View all activity</button></div><div class="panel-body">${activityList(6,true)}</div></section></div><div class="section-gap"><div class="budget-banner"><div><h2>Describe the work in the chat. StudioOS drafts the change for you to approve.</h2><p>AI suggests changes. An authorized person reviews and saves them.</p></div><button class="btn btn-primary" data-view="assistant">Open the chat</button></div></div>`;}
+function overview() {
+  const actions = (roleIn('APPROVER_ROLES') ? `<button type="button" class="btn btn-primary" data-action="project">${icon('plus', 16)} New project</button>` : '') +
+    '<button type="button" class="btn btn-secondary" data-view="assistant">Open the chat</button>';
+  const figures = homeStudioMetrics(true);
+  const portfolio = hasFinance() ? projectRows(5) : `<div class="panel-body">${(state.projects || []).slice(0, 5).map(project =>
+    `<div>${homeOpen(project.name, `data-home-project="${Number(project.id)}"`)}</div>`).join('') || '<p class="hub-empty">No projects to show.</p>'}</div>`;
+  return safetyBanner() + homeHeading('Overview', '', actions) +
+    `<section class="hub-section" aria-labelledby="overview-totals"><h2 id="overview-totals">Studio totals</h2>
+      ${figures ? `<div class="hub-metrics">${figures}</div>` : '<p class="hub-empty">Studio totals are currently unavailable.</p>'}</section>
+    <div class="hub-panels">
+      <section class="panel"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Project portfolio</h2>
+        ${homeOpen('View projects', 'data-view="projects"')}</div>${portfolio}</section>
+      ${navCanOpen('activity') ? `<section class="panel"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Recent activity</h2>
+        ${homeOpen('View all activity', 'data-view="activity"')}</div><div class="panel-body">${activityList(6,true)}</div></section>` : ''}
+    </div>`;
+}
 function roleDisplayLabel(role){const map={admin:'Owner',manager:'Manager',architect:'Architect',accounts:'Accounts',site_engineer:'Site engineer',viewer:'Viewer'};return map[role]||(role?String(role).replaceAll('_',' '):'Team member');}
 function draftSentMessage(approverHint){return `Sent for approval${approverHint?' to '+approverHint:''}. It is not saved yet. Find it in Inbox → Waiting.`;}
 function plainStructuredValue(val){if(val===null||val===undefined||val==='')return '—';if(typeof val==='boolean')return val?'Yes':'No';if(Array.isArray(val))return val.length?val.map(plainStructuredValue).join('; '):'None';if(typeof val==='object'){const parts=Object.entries(val).filter(([,v])=>v!==null&&v!==undefined&&v!=='').map(([k,v])=>`${changeFieldLabel(k)}: ${plainStructuredValue(v)}`);return parts.length?parts.join(' · '):'—';}return String(val);}
@@ -1272,7 +1287,16 @@ document.addEventListener('click',async e=>{let b=e.target.closest('[data-view],
  if(['open-ticket','close-ticket','approve-ticket-item','reject-ticket-item','return-item','resubmit-item','edit-ticket-item','edit-ticket-field','reverse-ticket','commit-ticket','approve-bank-batch','approve-save-change'].includes(a)){
   try{
    if(a==='close-ticket'){state.ticketDetail=null;render();return;}
-   if(a==='open-ticket'){const gen=state.session;const t=await api('/api/tickets/'+b.dataset.id);if(gen!==state.session)return;state.ticketDetail=t;render();document.getElementById('ticketReview')?.scrollIntoView({behavior:'smooth'});return;}
+   if(a==='open-ticket'){
+     const gen=state.session, fromHome=b.hasAttribute('data-open-inbox');
+     if(fromHome)await switchView('tickets');
+     if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
+     const t=await api('/api/tickets/'+b.dataset.id);
+     if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;
+     state.ticketDetail=t;render();
+     document.getElementById('ticketReview')?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+     return;
+   }
    if(a==='approve-save-change'){
     const id=Number(b.dataset.id), session=state.session;
     const review=b.dataset.review?JSON.parse(b.dataset.review):changeSaveReview(id);

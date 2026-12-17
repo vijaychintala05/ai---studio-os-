@@ -23,6 +23,20 @@ def check_fields(drafts):
 
 
 @needs_node
+def test_time_edit_uses_the_entries_shown_by_home():
+    got = run(['timework.js'], SETUP + r"""
+(async () => {
+  state.nw = {time: {entries: replies['/api/time/entries']}};
+  await GK_SCREENS._any.submit.editTime({dataset: {id: '30'}, values: {
+    task_id: '5', activity: '', work_date: '2026-10-01', hours: '1.5', note: 'Updated note'
+  }});
+  console.log(JSON.stringify(sent()));
+})();
+""")
+    assert got[0]['data'] == {'entry_id': 30, 'note': 'Updated note'}
+
+
+@needs_node
 def test_my_time_panels_and_drafts():
     got = run(['timework.js'], SETUP + r"""
 (async () => {

@@ -19,7 +19,7 @@ state.view = 'findetail';
 
 @needs_node
 def test_shows_bill_detail_stock_costs_and_path_without_typing_ids():
-    got = run(['findetail.js'], SETUP + r"""
+    got = run(['home.js', 'findetail.js'], SETUP + r"""
 (async () => {
   await settle(fdView);
   GK_SCREENS.findetail.click.bill({dataset: {id: '9'}});
@@ -32,7 +32,7 @@ def test_shows_bill_detail_stock_costs_and_path_without_typing_ids():
 
 @needs_node
 def test_stock_drafts_use_the_ledger_field_names():
-    got = run(['findetail.js'], SETUP + r"""
+    got = run(['home.js', 'findetail.js'], SETUP + r"""
 (async () => {
   await settle(fdView);
   const s = GK_SCREENS.findetail.submit;
@@ -93,7 +93,7 @@ def test_stock_drafts_use_the_ledger_field_names():
 
 @needs_node
 def test_my_claims():
-    got = run(['findetail.js'], SETUP + r"""
+    got = run(['home.js', 'findetail.js'], SETUP + r"""
 state.view = 'myclaims';
 (async () => { console.log(JSON.stringify(await settle(claimsView))); })();
 """)
@@ -102,7 +102,7 @@ state.view = 'myclaims';
 
 @needs_node
 def test_my_claims_distinguishes_unavailable_from_empty_and_can_retry():
-    got = run(['findetail.js'], SETUP + r"""
+    got = run(['home.js', 'findetail.js'], SETUP + r"""
 state.view = 'myclaims';
 (async () => {
   const history = '/api/reimbursements/mine?include_history=true';

@@ -2,7 +2,7 @@
 /* StudioOS Home, by role (App Flows map): the widgets this person's role gets, each a figure or a short list that opens its screen.
    Read-only. Money widgets exist only for roles that may see money. No inline styles (strict CSP). Loaded after app.js. */
 
-Object.assign(state, {home: {data: null}});
+Object.assign(state, {home: {data: null, request: null, failed: false}});
 
 const HOME_TONE = {good: 'good', warn: 'warn', critical: 'critical'};
 const homeRs = paiseText;
@@ -12,25 +12,99 @@ function homeDate(iso) {   // 2026-11-25 -> Wednesday, 25 November 2026
   return Number.isNaN(d.getTime()) ? String(iso || '') : d.toLocaleDateString('en-IN', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
 }
 
-async function homeLoad() {
-  state.home.data = await api('/api/home');
-  if (state.user && ['architect', 'site_engineer', 'accounts'].includes(state.user.role)) {
-    try { state.myworkBrief = await api('/api/my-work/brief'); } catch (_) {}
-  }
+function homeLoad() {
+  const session = state.session;
+  if (state.home.request && state.home.request.session === session) return;
+  const request = {session};
+  state.home.request = request;
+  state.home.failed = false;
+  const brief = ['architect', 'site_engineer', 'accounts'].includes(state.user?.role)
+    ? api('/api/my-work/brief').catch(() => null) : Promise.resolve(null);
+  const agenda = navCanOpen('today') ? api('/api/rhythm/mine').catch(() => null) : null;
+  Promise.all([api('/api/home'), brief, agenda]).then(([data, work, day]) => {
+    if (state.session !== session) return;
+    state.home.day = day;
+    state.home.data = data;
+    if (work) state.myworkBrief = work;
+  }).catch(() => {
+    if (state.session === session) state.home.failed = true;
+  }).finally(() => {
+    if (state.home.request === request) state.home.request = null;
+    if (state.session === session && state.view === 'home') render();
+  });
 }
 
-function homeWidget(w) {
-  const open = w.screen ? ` <button type="button" class="cx-link" data-home="open" data-screen="${esc(w.screen)}">Open</button>` : '';
-  if (w.kind === 'metric') {
-    const value = w.key === 'cash_bank' ? homeRs(w.value) : esc(w.value);
-    return `<section class="panel"><div class="panel-head"><div class="panel-title">${esc(w.title)}</div></div><div class="panel-body"><div class="v-tile"><div class="v-tile-value">${value}</div>` +
-      `<div class="v-tile-label">${w.tone ? pill(w.tone === 'good' ? 'All clear' : w.tone === 'critical' ? 'Needs attention' : 'Waiting', HOME_TONE[w.tone] || '') : ''}</div></div>` +
-      `${w.detail ? `<p class="muted">${esc(w.detail)}</p>` : ''}${open}</div></section>`;
+function homeHeading(title, detail, actions = '', date = '') {
+  return `<header class="headline hub-heading"><div>${date ? `<time datetime="${esc(date)}">${esc(homeDate(date))}</time>` : ''}
+    <h1>${esc(title)}</h1><p>${esc(detail)}</p></div>${actions ? `<div class="hub-heading-actions">${actions}</div>` : ''}</header>`;
+}
+
+function homeLink(view, text, glyph = '', variant = 'btn-secondary') {
+  if (!navCanOpen(view)) return '';
+  return `<button type="button" class="btn ${variant}" data-view="${esc(view)}">${glyph ? icon(glyph, 16) : ''}${esc(text)}</button>`;
+}
+
+function homeOpen(label, attrs) {
+  return `<button type="button" class="hub-open" ${attrs}><span>${esc(label)}</span>${icon('arrowRight', 16)}</button>`;
+}
+
+function homeMetric({title, value, detail = '', glyph = '', tone = '', open = ''}) {
+  return `<section class="panel hub-metric${tone ? ` hub-tone-${esc(tone)}` : ''}">
+    <div class="hub-metric-label">${glyph ? icon(glyph, 20) : ''}<h3>${esc(title)}</h3></div>
+    <strong class="hub-number">${esc(value)}</strong>
+    ${detail ? `<p>${esc(detail)}</p>` : ''}${open}</section>`;
+}
+
+function homeStudioMetrics(includeMoney = false) {
+  const summary = state.summary;
+  if (!summary) return '';
+  const figures = [
+    {title: 'Active projects', value: summary.projects, glyph: 'projects', view: 'projects', link: 'View projects'},
+    {title: 'Open tasks', value: summary.open_tasks, glyph: 'task', view: 'tasks', link: 'View tasks'},
+  ];
+  if (includeMoney && hasFinance()) {
+    figures.push(
+      {title: 'Incurred costs', value: inr(summary.costs?.actual), glyph: 'books', view: 'budget', link: 'View costs',
+        detail: summary.costs?.basis === 'posted_books' ? 'From approved books' : 'Approved entries'},
+      {title: 'Budget alerts', value: summary.budget_alerts, glyph: 'attention', view: 'budget', link: 'Review budgets',
+        tone: summary.budget_alerts ? 'warn' : '', detail: 'Expenses and orders over budget'},
+    );
   }
-  // Client portal rows (they carry a tab) keep their "Open client portal" button; other project rows link to the project.
-  const rows = w.rows.map(r => `<li>${r.status ? pill(r.status, r.tone) + ' ' : r.tone ? pill(r.tone === 'critical' ? 'Needs attention' : r.tone === 'warn' ? 'Waiting' : 'On track', HOME_TONE[r.tone] || '') + ' ' : ''}${r.project_id && !r.tab ? `<button type="button" class="cx-link" data-home-project="${Number(r.project_id)}">${esc(r.label)}</button>` : esc(r.label)}${r.amount_paise !== undefined ? ` <strong class="num">${esc(homeRs(r.amount_paise))}</strong>` : ''}${r.project_id && r.tab ? ` <button type="button" class="cx-link" data-home="portal" data-id="${Number(r.project_id)}" data-tab="${esc(r.tab)}">Open client portal</button>` : ''}</li>`).join('');
-  return `<section class="panel"><div class="panel-head"><div class="panel-title">${esc(w.title)}</div></div><div class="panel-body">${rows ? `<ul>${rows}</ul>` : `<p class="muted">${esc(w.empty)}</p>`}` +
-    `${w.more ? `<p class="muted">and ${Number(w.more)} more</p>` : ''}${open}</div></section>`;
+  return figures.map(f => homeMetric({...f, open: navCanOpen(f.view) ? homeOpen(f.link, `data-view="${f.view}"`) : ''})).join('');
+}
+
+const HOME_WIDGET_LINKS = {
+  approvals: 'Review approvals', project_health: 'View projects', projects_at_risk: 'View projects',
+  snags_urgent: 'Browse projects', money_waiting: 'Review money requests', cash_bank: 'Open Books',
+  my_requests: 'View change requests', tasks_overdue: 'View tasks', my_tasks: 'Open Today',
+  tasks_week: 'View tasks', site_today: 'View site reports', site_report_today: 'View site reports',
+  vendor_balances: 'Open Books', unmatched_payments: 'Open Books',
+};
+const HOME_WIDGET_ICONS = {
+  approvals: 'inbox', cash_bank: 'books', money_waiting: 'bill', snags_urgent: 'attention', site_today: 'report',
+  site_report_today: 'report', unmatched_payments: 'reconcile', owed: 'payment',
+};
+
+function homeWidget(w) {
+  const open = w.screen && navCanOpen(w.screen) ? homeOpen(HOME_WIDGET_LINKS[w.key] || 'See details', `data-view="${esc(w.screen)}"`) : '';
+  if (w.kind === 'metric') {
+    const value = w.key === 'cash_bank' ? homeRs(w.value) : w.value;
+    return homeMetric({title: w.title, value, detail: w.detail,
+      glyph: HOME_WIDGET_ICONS[w.key], tone: HOME_TONE[w.tone], open});
+  }
+  const rows = w.rows.map(r => {
+    const status = r.status || ({critical: 'Needs attention', warn: 'Waiting', good: 'On track'})[r.tone];
+    const label = r.ticket_id && navCanOpen('tickets') ? homeOpen(r.label, `data-action="open-ticket" data-id="${Number(r.ticket_id)}" data-open-inbox`)
+      : r.task_id ? homeOpen(r.label, `data-action="open-task-detail" data-id="${Number(r.task_id)}"`)
+      : r.project_id && !r.tab ? homeOpen(r.title || r.label, `data-home-project="${Number(r.project_id)}"`) : esc(r.label);
+    const portal = r.project_id && r.tab ? homeOpen('Open client portal',
+      `data-home="portal" data-id="${Number(r.project_id)}" data-tab="${esc(r.tab)}"`) : '';
+    return `<li><div>${label}${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}${portal}</div>${status ? pill(status, r.tone) : ''}
+      ${r.amount_paise !== undefined ? `<strong class="num">${esc(homeRs(r.amount_paise))}</strong>` : ''}</li>`;
+  }).join('');
+  return `<section class="panel hub-list${rows ? "" : " hub-quiet"}"><div class="panel-head"><h3 class="panel-title">${esc(w.title)}</h3></div>
+    <div class="panel-body">${rows ? `<ul>${rows}</ul>` : `<p class="hub-empty">${esc(w.empty)}</p>`}
+    ${w.more ? `<p class="muted">${Number(w.more)} more in the full list</p>` : ''}${open}</div></section>`;
 }
 
 function siteQuickActions() {
@@ -46,38 +120,194 @@ function siteQuickActions() {
 
 function senseHomeQuickStrip() {
   const role = state.user?.role;
-  if (!roleIn('MONEY_READ_ROLES', role)) return '';
   const actions = [];
-  if (roleIn('BOOKS_ROLES', role)) {
-    actions.push('<button type="button" class="btn btn-accent btn-sm" data-sense-new="bill">+ Supplier bill</button>');
-    actions.push('<button type="button" class="btn btn-secondary btn-sm" data-sense-new="vendor">+ New supplier</button>');
-    actions.push('<button type="button" class="btn btn-secondary btn-sm" data-sense-new="due">Pay bills due</button>');
+  if (roleIn('VIEW_PROPOSER_ROLES', role)) {
+    actions.push(`<button type="button" class="btn btn-secondary" data-action="task">${icon('plus', 16)} New task</button>`);
   }
-  actions.push('<button type="button" class="btn btn-secondary btn-sm" data-home="open" data-screen="tickets">Review inbox</button>');
-  if (roleIn('BOOKS_ROLES', role)) {
-    actions.push('<button type="button" class="btn btn-secondary btn-sm" data-home="open" data-screen="books">Open Books</button>');
+  if (roleIn('APPROVER_ROLES', role)) {
+    actions.push(`<button type="button" class="btn btn-secondary" data-action="project">${icon('projects', 16)} New project</button>`);
   }
-  return `<section class="sense-home-strip" aria-label="Quick studio actions">` +
-    `<div><div class="eyebrow">SENSE STUDIOS · STUDIO OS</div><strong>Quick actions</strong></div>` +
-    `<div class="sense-home-actions">${actions.join('')}</div></section>`;
+  if (roleIn('BOOKS_ROLES', role)) {
+    actions.push(`<button type="button" class="btn btn-secondary" data-sense-new="bill">${icon('bill', 16)} Supplier bill</button>`);
+    actions.push(`<button type="button" class="btn btn-secondary" data-sense-new="vendor">${icon('vendor', 16)} New supplier</button>`);
+    actions.push(`<button type="button" class="btn btn-secondary" data-sense-new="due">${icon('payment', 16)} Pay bills due</button>`);
+  }
+  if (roleIn('MONEY_READ_ROLES', role)) actions.push(homeLink('tickets', 'Review inbox', 'inbox'));
+  if (roleIn('BOOKS_ROLES', role)) {
+    actions.push(homeLink('books', 'Open Books', 'books'));
+  }
+  return actions.length ? `<section class="panel hub-rail-panel" aria-label="Quick studio actions"><h2>Quick actions</h2>
+    <div class="hub-actions">${actions.join('')}</div></section>` : '';
+}
+
+// Store only screen keys. Recheck access whenever the menu is built.
+function studioPins() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('home-pins:' + state.user.id));
+    if (Array.isArray(saved)) return saved;
+  } catch { /* Storage may be unavailable. */ }
+  return state.home.pins || [];
+}
+
+function studioSavePins(pins) {
+  state.home.pins = pins;
+  try { localStorage.setItem('home-pins:' + state.user.id, JSON.stringify(pins)); } catch { /* Session only. */ }
+  navPaintPins();
+}
+
+function homeShortcuts() {
+  const destinations = [
+    ['mywork', 'My work', 'task'], ['projects', 'Projects', 'projects'], ['tasks', 'Tasks', 'task'],
+    ['inbox', 'Files to sort', 'attach'], ['people', 'People', 'gang'], ['mytime', 'My time', 'overdue'],
+    ['insights', 'Dashboards', 'moodboard'], ['myclaims', 'My claims', 'payment'], ['site', 'Site reports', 'report'],
+    ['tickets', 'Change requests', 'inbox'], ['books', 'Books', 'books'], ['today', 'Today', 'overdue'],
+  ];
+  const pins = studioPins();
+  const links = destinations.filter(([view]) => navCanOpen(view))
+    .sort(([a], [b]) => {
+      const rank = key => pins.includes(key) ? pins.indexOf(key) : pins.length;
+      return rank(a) - rank(b);
+    })
+    .map(([view, label, glyph]) => {
+      const pinned = pins.includes(view);
+      return `<div class="studio-destination">${homeLink(view, label, glyph)}
+        <button type="button" class="studio-pin" aria-label="Pin ${label}" aria-pressed="${pinned}" data-pin="${view}">
+          <span aria-hidden="true">${pinned ? '★' : '☆'}</span></button></div>`;
+    }).join('');
+  return links ? `<section class="studio-destinations" aria-label="Jump to">${links}</section>` : '';
+}
+
+function studioContinue() {
+  const drafts = [
+    state.nw?.statusText?.trim() && navCanOpen('today') ? homeOpen('Finish evening update', 'data-view="today"') : '',
+    typeof twTimeDraft === 'function' && twTimeDraft().values && navCanOpen('mytime')
+      ? homeOpen('Finish time entry', 'data-view="mytime"') : '',
+  ].join('');
+  const projects = navCanOpen('projects') ? state.home.recent || [] : [];
+  const links = drafts + projects.map(id => (state.projects || []).find(p => Number(p.id) === id))
+    .filter(Boolean).map(p => homeOpen('Resume ' + p.name, `data-home-project="${Number(p.id)}"`)).join('');
+  return links ? `<section class="hub-section"><h2>Continue working</h2><div class="studio-recent">${links}</div></section>` : '';
+}
+
+function homeActionRail() {
+  const quick = siteQuickActions() + senseHomeQuickStrip();
+  const jump = homeShortcuts();
+  const menu = (id, label, glyph, contents) => contents ? `
+    <button type="button" class="btn ${id === 'quick' ? 'btn-primary' : 'btn-secondary'}" popovertarget="studio-${id}">
+      ${icon(glyph, 16)} ${label} <span aria-hidden="true">⌄</span>
+    </button>
+    <div id="studio-${id}" class="studio-menu" popover>
+      <div class="studio-menu-head"><strong>${label}</strong><button type="button" aria-label="Close ${label}" popovertarget="studio-${id}" popovertargetaction="hide">×</button></div>
+      ${id === 'jump' ? '<input class="form-input" type="search" aria-label="Search destinations" placeholder="Find a screen or project" autofocus>' : ''}
+      ${contents}
+      <p role="status" hidden>No matches</p>
+    </div>` : '';
+  const projects = navCanOpen('projects') ? (state.projects || []).map(project =>
+    homeOpen(project.name, `data-home-project="${Number(project.id)}"`)).join('') : '';
+  return `<aside class="studio-tools" aria-label="Home actions">
+    ${menu('quick', 'Quick actions', 'plus', quick)}
+    ${menu('jump', 'Jump to', 'arrowRight', jump + (projects ? `<div class="studio-project-links">${projects}</div>` : ''))}
+    <button type="button" class="btn btn-secondary" data-home="ask" aria-label="Ask StudioOS">${icon('capture', 18)} <span>Ask StudioOS</span></button>
+  </aside>`;
+}
+
+function studioDay(day) {
+  if (!navCanOpen('today')) return '';
+  const items = day?.items || [];
+  const rows = items.slice(0, 3).map(item => {
+    const [reason, tone] = NW_REASON[item.reason] || [item.reason, ''];
+    const title = item.task_id ? homeOpen(item.title, `data-action="open-task-detail" data-id="${Number(item.task_id)}"`) : esc(item.title);
+    return `<li><div>${title}<p class="hub-empty">${esc(item.project || 'Personal')}</p></div>${pill(reason, tone)}</li>`;
+  }).join('');
+  return `<section class="panel hub-list studio-day"><div class="panel-head"><h2 class="panel-title">Your day</h2>
+    ${homeOpen('Full agenda', 'data-view="today"')}</div><div class="panel-body">
+    ${rows ? `<ul>${rows}</ul>` : `<p class="hub-empty">${day ? 'No tasks on your agenda today.' : 'Open Today to check your agenda.'}</p>`}
+    </div></section>`;
 }
 
 function homeView() {
-  if (!state.home.data) {
-    homeLoad().then(render).catch(err => { state.home.data = {widgets: [], role: '', date: ''}; notify(err.message, true); render(); });
-    return head('Home', 'What needs you today.') + siteQuickActions() + senseHomeQuickStrip() + '<div class="loading">Loading…</div>';
+  if (state.home.owner !== state.session) {
+    state.home.owner = state.session;
+    state.home.recent = [];
+    state.home.pins = [];
+    state.home.day = null;
+    state.home.data = null;
+    state.home.failed = false;
   }
   const d = state.home.data;
-  const widgets = d.widgets.filter(w => w.key !== 'site_report_today' || (state.projects || []).length > 0);
-  const sub = d.role === 'viewer' ? `${esc(homeDate(d.date))} · Your project workspace.` : `${esc(homeDate(d.date))} · What needs you today.`;
-  const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d.role) && state.myworkBrief
+  if (!d && !state.home.failed) homeLoad();
+  const widgets = (d?.widgets || []).filter(w => w.key !== 'site_report_today' || (state.projects || []).length > 0);
+  const homeBrief = ['architect', 'site_engineer', 'accounts'].includes(d?.role) && state.myworkBrief
     ? mwBriefCard(state.myworkBrief, {compact: true}) : '';
-  return head('Home', sub) +
-    homeBrief +
-    siteQuickActions() +
-    senseHomeQuickStrip() +
-    (d.owed_to_you_paise ? `<p class="muted">Owed to you <strong>${esc(homeRs(d.owed_to_you_paise))}</strong></p>` : '') +
-    (widgets.length ? `<div class="home-grid">${widgets.map(homeWidget).join('')}</div>` : empty('⌂', "You're all caught up", 'Nothing is waiting for you.'));
+  const figures = widgets.filter(w => w.kind === 'metric');
+  const featuredKeys = ['approvals', 'site_today', 'site_report_today', 'unmatched_payments'];
+  if (!figures.some(w => w.key === 'approvals')) featuredKeys.push('money_waiting');
+  const featured = figures.filter(w => featuredKeys.includes(w.key));
+  const budget = state.summary && hasFinance() && navCanOpen('budget') && featured.length < 2
+    ? homeMetric({title: 'Budget alerts', value: state.summary.budget_alerts, glyph: 'attention',
+        tone: state.summary.budget_alerts ? 'warn' : '', open: homeOpen('Review budgets', 'data-view="budget"')}) : '';
+  const metrics = homeStudioMetrics() + featured.map(homeWidget).join('') + budget;
+  const extras = figures.filter(w => !featured.includes(w)).map(homeWidget).join('');
+  const claims = d?.owed_to_you_paise ? homeMetric({title: 'Owed to you', value: homeRs(d.owed_to_you_paise),
+    glyph: 'payment', open: navCanOpen('myclaims') ? homeOpen('View claims', 'data-view="myclaims"') : ''}) : '';
+  const lists = widgets.filter(w => w.kind === 'list');
+  const health = lists.find(w => ['project_health', 'projects_at_risk'].includes(w.key));
+  const updates = lists.filter(w => w.rows.length && w !== health && !(w.key === 'my_tasks' && state.home.day))
+    .map(homeWidget).join('');
+  const portfolio = health?.rows.length ? homeWidget({...health, title: health.key === 'project_health' ? 'Project health' : health.title}) : '';
+  const recent = navCanOpen('activity') && state.activity?.some(a => !ACTIVITY_BOOKKEEPING.has(a.action))
+    ? `<section class="panel hub-list"><div class="panel-head"><h2 class="panel-title">Recent activity</h2>
+        ${homeOpen('View all', 'data-view="activity"')}</div><div class="panel-body">${activityList(3, true)}</div></section>` : '';
+  const quiet = lists.filter(w => !w.rows.length);
+  const summary = quiet.length ? `<details class="hub-quiet-summary">
+    <summary>${esc(quiet.map(w => w.empty).join(' '))}</summary>
+    <div class="home-grid">${quiet.map(homeWidget).join('')}</div></details>` : '';
+  const priority = ['snags_urgent', 'approvals', 'tasks_overdue', 'my_tasks', 'money_waiting', 'unmatched_payments']
+    .map(key => widgets.find(w => w.key === key))
+    .find(w => w && navCanOpen(w.screen) && (w.kind === 'metric' ? w.value > 0 : w.rows.length));
+  const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
+  const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
+    : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const first = state.user?.display_name?.trim().split(/\s+/)[0];
+  const heading = homeHeading(first ? `${greeting}, ${first}` : greeting, '', '', d?.date);
+  const overdue = state.home.day?.items?.filter(item => item.reason === 'overdue').length || 0;
+  const reminder = overdue ? `${overdue} overdue ${overdue === 1 ? 'task' : 'tasks'} on your agenda.`
+    : state.home.day?.items?.length ? 'Your agenda is ready. Choose a task to get started.' : 'Check your agenda and plan your next task.';
+  const day = d && studioDay(state.home.day);
+  const focus = widgets.filter(w => w.kind === 'metric' && ['critical', 'warn'].includes(w.tone) && w.screen && navCanOpen(w.screen));
+  const attention = focus.filter(w => w !== priority).map(w => `<li><div><strong>${esc(w.title)} · ${esc(w.value)}</strong>
+    ${w.detail ? `<p class="hub-empty">${esc(w.detail)}</p>` : ''}</div>
+    ${homeOpen(HOME_WIDGET_LINKS[w.key] || 'Review', `data-view="${esc(w.screen)}"`)}</li>`).join('');
+  const risks = (health?.rows || []).filter(row => row.tone !== 'good').slice(0, 3).map(row =>
+    `<li><div><strong>${esc(row.title || row.label)}</strong><p class="hub-empty">${esc(row.status)}</p></div>
+      ${homeOpen('View project', `data-home-project="${Number(row.project_id)}"`)}</li>`).join('');
+  const status = state.home.failed
+    ? '<div class="notice fail" role="alert">Home updates could not be loaded. <button type="button" class="btn btn-secondary btn-sm" data-home="retry">Try again</button></div>'
+    : '<div class="loading" role="status">Loading studio updates…</div>';
+  return `<div class="studio-home">
+    <div class="studio-top">${heading}${homeActionRail()}</div>
+    ${metrics ? `<section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot">
+      <h2 id="home-snapshot">Studio snapshot</h2><div class="hub-metrics">${metrics}</div></section>` : ''}
+    ${d ? `<div class="studio-pair">
+      <section class="panel hub-list studio-focus">
+        <div class="panel-head"><h2 class="panel-title">${priority || focus.length || overdue || risks ? 'Needs attention' : 'Your next step'}</h2>
+        <div class="hub-heading-actions">${next}</div></div>
+        <div class="panel-body">
+          ${priority ? `<p class="studio-lead">${esc(priority.title)} · ${esc(count)}</p>` : !focus.length && !risks ? `<p class="hub-empty">${esc(reminder)}</p>` : ''}
+          ${attention || risks ? `<ul>${attention}${risks}</ul>` : ''}
+          ${homeBrief}
+        </div>
+      </section>${day || ''}
+    </div>` : status}
+    ${portfolio || recent || lists.length || extras || claims ? `<section class="hub-section hub-home-updates"><h2>Work and updates</h2>
+      ${portfolio || recent ? `<div class="studio-pair">${portfolio}${recent}</div>` : ''}
+      ${updates ? `<div class="home-grid">${updates}</div>` : ''}
+      ${extras || claims ? `<div class="hub-metrics studio-extra">${extras}${claims}</div>` : ''}
+      ${summary}</section>` : ''}
+    ${studioContinue()}
+  </div>`;
 }
 
 const _homeRender = render;
@@ -85,20 +315,40 @@ render = function () {
   if (state.view !== 'home') { _homeRender(); return; }
   document.body.classList.remove('chat-mode');
   updateIdentity();
-  $('mainContent').innerHTML = homeView().replace(/STUDIOOS \/ [A-Z]+/, 'STUDIOOS / HOME');
+  $('mainContent').innerHTML = homeView();
   $('breadcrumb').textContent = 'Home';
   document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === 'home'));
 };
 
 document.addEventListener('click', e => {
-  if (e.target.closest('[data-view="home"]')) { state.home.data = null; return; }
-  if (e.target.closest('[data-home="photo"]')) { $('homeCamera').click(); return; }
+  const pin = e.target.closest('[data-pin]');
+  if (pin) {
+    const key = pin.dataset.pin;
+    const pins = studioPins();
+    const active = !pins.includes(key);
+    studioSavePins(active ? [...pins, key] : pins.filter(value => value !== key));
+    pin.setAttribute('aria-pressed', String(active));
+    pin.querySelector('span').textContent = active ? '★' : '☆';
+    return;
+  }
+  const action = e.target.closest('.studio-menu button:not([popovertarget])');
+  if (action) action.closest('.studio-menu').hidePopover();
+  if (e.target.closest('[data-view="home"]')) { state.home.data = null; state.home.failed = false; }
+}, true);
+
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-home="retry"]')) { homeLoad(); render(); return; }
+  if (e.target.closest('[data-home="ask"]')) { senseOpenAskDrawer(); return; }
+  if (e.target.closest('[data-home="photo"]')) { $('homeCamera')?.click(); return; }
   const portal = e.target.closest('[data-home="portal"]');
   if (portal) { paFocus(Number(portal.dataset.id), portal.dataset.tab); return; }      // opens that project's page, at its Client portal
   const project = e.target.closest('[data-home-project]');
-  if (project) { openProject(Number(project.dataset.homeProject)); return; }
-  const b = e.target.closest('[data-home="open"]');
-  if (b) switchView(b.dataset.screen);
+  if (project) {
+    const id = Number(project.dataset.homeProject);
+    state.home.recent = [id, ...(state.home.recent || []).filter(value => value !== id)].slice(0, 3);
+    openProject(id);
+    return;
+  }
 });
 
 document.addEventListener('change', async event => {
@@ -126,4 +376,51 @@ document.addEventListener('change', async event => {
     input.value = '';
     if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = prevText; }
   }
+});
+
+document.addEventListener('input', event => {
+  if (!event.target.matches('#studio-jump input')) return;
+  const menu = event.target.closest('.studio-menu');
+  const query = event.target.value.trim().toLowerCase();
+  let matches = 0;
+  menu.querySelectorAll('.studio-destination, .studio-project-links button').forEach(button => {
+    button.hidden = !button.textContent.toLowerCase().includes(query);
+    if (!button.hidden) matches++;
+  });
+  menu.querySelector('[role="status"]').hidden = matches > 0;
+});
+
+// Keep Escape inside the open menu so the shell does not move focus to the profile.
+window.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || state.view !== 'home') return;
+  const menu = document.querySelector('.studio-menu:popover-open');
+  if (!menu) return;
+  event.preventDefault();
+  event.stopPropagation();
+  menu.hidePopover();
+  document.querySelector(`[popovertarget="${menu.id}"]`)?.focus({preventScroll: true});
+}, true);
+
+document.addEventListener('beforetoggle', event => {
+  if (event.target.id !== 'studio-jump' || event.newState !== 'open') return;
+  const destinations = event.target.querySelector('.studio-destinations');
+  if (destinations) destinations.outerHTML = homeShortcuts();
+  const input = event.target.querySelector('input');
+  input.value = '';
+  input.dispatchEvent(new Event('input', {bubbles: true}));
+}, true);
+
+document.addEventListener('keydown', event => {
+  const menu = event.target.closest('#studio-jump');
+  if (!menu || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+  const results = [...menu.querySelectorAll('.studio-destination:not([hidden]) [data-view], [data-home-project]:not([hidden])')];
+  if (!results.length) return;
+  if (event.key === 'Enter') {
+    if (event.target.matches('input')) { event.preventDefault(); results[0].click(); }
+    return;
+  }
+  event.preventDefault();
+  const index = results.indexOf(event.target);
+  const next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? results.length : index) - 1;
+  results[(next + results.length) % results.length].focus();
 });

@@ -45,6 +45,14 @@ def test_site_staff_and_leads_get_no_money_widget(admin):
             c.close()
 
 
+def test_home_approval_widget_shows_the_inbox_count_without_form_fields(admin):
+    result = write(admin, 'post', '/api/projects', {'name': 'Fictional Pending Studio', 'budget': '50000'})
+    assert result.is_success and result.json()['ticket_id']
+    approvals = widget(admin, 'approvals')
+    assert approvals['value'] == admin.get('/api/work-queue').json()['to_review'] == 1
+    assert approvals['detail'] == ''
+
+
 def test_figures_come_from_the_data(admin):
     pid, supplier, entity = books(admin)
     approved_form(admin, 'post', '/api/tasks', {'project_id': pid, 'title': 'Pour slab', 'assignee': 'StudioOS Administrator', 'due_date': '2020-01-01'})

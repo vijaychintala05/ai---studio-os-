@@ -411,7 +411,7 @@ let renders = 0;
 const render = () => {renders++;};
 """ + body + """
 (async () => {
-  const send = values => submit({target: {id: 'nwTimerForm', values}, preventDefault() {}});
+  const send = values => submit({target: {id: 'nwTimerForm', values, querySelector: () => ({disabled: false})}, preventDefault() {}});
   await send({task_id: '7', activity: 'Fictional site visit'});
   await send({task_id: '', activity: ''});
   const rejected = {calls: calls.length, renders, notices: notices.length};

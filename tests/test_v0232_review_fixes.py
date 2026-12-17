@@ -37,4 +37,10 @@ def test_late_responses_from_an_earlier_session_are_ignored():
 
 def test_ticket_open_ignores_a_late_answer_from_an_earlier_session():
     js = pathlib.Path('studioos/static/app.js').read_text()
-    assert "const gen=state.session;const t=await api('/api/tickets/'+b.dataset.id);if(gen!==state.session)return;" in js
+    # Home can switch to the inbox before fetching. Guard both asynchronous steps.
+    handler = js.split("if(a==='open-ticket'){", 1)[1].split('state.ticketDetail=t;', 1)
+    assert len(handler) == 2
+    before, after = handler[0].split("const t=await api('/api/tickets/'+b.dataset.id);")
+    guard = "if(gen!==state.session||(fromHome&&state.view!=='tickets'))return;"
+    assert before.index('const gen=state.session') < before.index("await switchView('tickets')") < before.index(guard)
+    assert after.strip() == guard
