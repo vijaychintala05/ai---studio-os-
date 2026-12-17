@@ -34,6 +34,7 @@ const ctx = vm.createContext({
   notify: (message, error) => calls.push(['notify', message, Boolean(error)]),
   askText: async () => replies.reason, askConfirm: async () => replies.confirm !== false,
   updateIdentity() {}, $: () => ({}), render() {}, switchView() {}, refresh() {},
+  window: {addEventListener() {}},
   document: {body: {classList: {remove() {}}}, addEventListener() {}, getElementById: () => null, querySelector: () => null},
   FormData: class { constructor(form) { const entries = Object.entries(form.values); entries.get = k => form.values[k]; return entries; } },
   async api(url, opts = {}) {
