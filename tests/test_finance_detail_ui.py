@@ -36,23 +36,59 @@ def test_stock_drafts_use_the_ledger_field_names():
 (async () => {
   await settle(fdView);
   const s = GK_SCREENS.findetail.submit;
+  const scope = fdInvoiceScope(state.gk.ui);
   await s.grn({values: {quantity: '5', unit: '350.50', reference: 'DN-1'}});
+  const beforeIncomplete = calls.filter(c => c[0] === '/api/finance-ledger/proposals').length;
   await s.invbill({values: {invoice: 'INV-1', amount: '1752.50', bill_date: '', due_date: '', terms: ''}});
+  const incomplete = state.gk.ui.fdInvoiceErrors[scope];
+  const afterIncomplete = calls.filter(c => c[0] === '/api/finance-ledger/proposals').length;
+  const retainedIncomplete = state.gk.ui.fdInvoiceDrafts[scope];
+  await s.invbill({values: {invoice: 'INV-MISSING-DUE', amount: '1752.50', bill_date: '2026-12-10', due_date: '', terms: '15'}});
+  const missingDue = state.gk.ui.fdInvoiceErrors[scope];
+  const retainedMissingDue = state.gk.ui.fdInvoiceDrafts[scope];
+  const afterMissingDue = calls.filter(c => c[0] === '/api/finance-ledger/proposals').length;
+  await s.invbill({values: {invoice: 'INV-15', amount: '1752.50', bill_date: '2026-12-10', due_date: '2026-12-25', terms: '14'}});
+  const mismatchCalls = calls.filter(c => c[0] === '/api/finance-ledger/proposals').length;
+  const mismatch = state.gk.ui.fdInvoiceErrors[scope];
+  const retainedMismatch = state.gk.ui.fdInvoiceDrafts[scope];
+  await s.invbill({values: {invoice: 'INV-15', amount: '1752.50', bill_date: '2026-12-10', due_date: '2026-12-25', terms: '15'}});
+  await s.invbill({values: {invoice: 'INV-0', amount: '1752.50', bill_date: '2026-12-10', due_date: '2026-12-10', terms: '0'}});
+  let fractional = '';
+  await s.invbill({values: {invoice: 'INV-BAD2', amount: '1752.50', bill_date: '2026-12-10', due_date: '2026-12-25', terms: '15.5'}});
+  fractional = state.gk.ui.fdInvoiceErrors[scope];
+  let negative = '';
+  await s.invbill({values: {invoice: 'INV-BAD3', amount: '1752.50', bill_date: '2026-12-10', due_date: '2026-12-25', terms: '-1'}});
+  negative = state.gk.ui.fdInvoiceErrors[scope];
   await s.issue({values: {quantity: '2', reference: 'IS-1'}});
   await s.enable({values: {inventory_code: '1400', grni_code: '2200'}});
   let bad = '';
   try { await s.grn({values: {quantity: '1.5', unit: '10', reference: 'x'}}); } catch (e) { bad = e.message; }
-  console.log(JSON.stringify({bad, sent: calls.filter(c => c[0] === '/api/finance-ledger/proposals').map(c => c[2])}));
+  const html = await settle(fdView);
+  console.log(JSON.stringify({bad, incomplete, beforeIncomplete, afterIncomplete, retainedIncomplete, missingDue, retainedMissingDue, afterMissingDue, mismatch, mismatchCalls, retainedMismatch, fractional, negative, html,
+    sent: calls.filter(c => c[0] === '/api/finance-ledger/proposals').map(c => c[2])}));
 })();
 """)
     kinds = [d['kind'] for d in got['sent']]
-    assert kinds == ['finance_goods_receipt', 'finance_inventory_bill', 'finance_material_issue', 'finance_enable_inventory']
-    grn, bill, issue, enable = (d['data'] for d in got['sent'])
+    assert kinds == ['finance_goods_receipt', 'finance_inventory_bill', 'finance_inventory_bill', 'finance_material_issue', 'finance_enable_inventory']
+    grn, bill_15, bill_0, issue, enable = (d['data'] for d in got['sent'])
     assert set(grn) == {'po_id', 'quantity', 'unit_cost_paise', 'receipt_reference', 'idempotency_key'} and grn['unit_cost_paise'] == 35050
-    assert bill == {'po_id': 4, 'invoice_number': 'INV-1', 'amount_paise': 175250}
+    assert bill_15 == {'po_id': 4, 'invoice_number': 'INV-15', 'amount_paise': 175250, 'bill_date': '2026-12-10', 'due_date': '2026-12-25', 'payment_terms_days': 15}
+    assert bill_0 == {'po_id': 4, 'invoice_number': 'INV-0', 'amount_paise': 175250, 'bill_date': '2026-12-10', 'due_date': '2026-12-10', 'payment_terms_days': 0}
     assert set(issue) == {'po_id', 'quantity', 'issue_reference', 'idempotency_key'}
     assert set(enable) == {'entity_id', 'inventory_code', 'grni_code'}
     assert 'whole number' in got['bad']
+    assert 'both dates' in got['incomplete'] and got['beforeIncomplete'] == got['afterIncomplete'] == 1
+    assert got['retainedIncomplete'] == {'invoice': 'INV-1', 'amount': '1752.50', 'bill_date': '', 'due_date': '', 'terms': ''}
+    assert 'both dates' in got['missingDue'] and got['afterMissingDue'] == 1
+    assert got['retainedMissingDue'] == {'invoice': 'INV-MISSING-DUE', 'amount': '1752.50', 'bill_date': '2026-12-10', 'due_date': '', 'terms': '15'}
+    assert 'must equal' in got['mismatch'] and 'whole number' in got['fractional'] and 'whole number' in got['negative']
+    assert got['mismatchCalls'] == 1
+    assert got['retainedMismatch'] == {'invoice': 'INV-15', 'amount': '1752.50', 'bill_date': '2026-12-10', 'due_date': '2026-12-25', 'terms': '14'}
+    assert 'All three fields are required' in got['html'] and 'use 0' in got['html'].lower()
+    assert 'name="bill_date"' in got['html'] and 'type="date"' in got['html']
+    assert 'name="due_date"' in got['html'] and 'type="date"' in got['html']
+    assert 'name="terms"' in got['html']
+    assert got['html'].count(' required') >= 8
 
 
 @needs_node
