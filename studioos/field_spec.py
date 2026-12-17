@@ -147,12 +147,3 @@ def validate_record(design,record,level='approve'):
             'note':'Stage A preview validation only; no proposed business record is created'}
 
 
-def usage_counts(assessments):
-    d={}
-    for outcome in assessments:
-        for f in outcome['field_states']:
-            v=d.setdefault(f['name'],{'required_unknown':0,'optional_filled':0,'observations':0})
-            v['observations']+=1
-            if f['required_level']!='optional' and f['state']=='unknown':v['required_unknown']+=1
-            if f['required_level']=='optional' and f['state']=='filled':v['optional_filled']+=1
-    return d

@@ -530,5 +530,3 @@ def draft_line(drafts: list[dict]) -> str:
     return '\n\n' + '\n'.join(lines) + '\nNothing is saved until a person approves it.'
 
 
-def to_json(result: dict) -> str:
-    return json.dumps(result, ensure_ascii=False, default=str)

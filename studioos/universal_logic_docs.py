@@ -7,7 +7,7 @@ Document output is an unapproved, watermarked preview; it is NOT a posted financ
 """
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, DivisionByZero
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from html import escape
 from io import BytesIO
 import base64

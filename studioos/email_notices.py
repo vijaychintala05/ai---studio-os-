@@ -141,15 +141,6 @@ def items_for(user: User, body: str) -> tuple[list[str], int, int]:
     return shown, len(parts) - len(shown), extra
 
 
-def details_for(user: User, body: str) -> str:
-    """The notice's details as this person may read them in an email: amounts only for roles that may see amounts."""
-    shown, hidden, extra = items_for(user, body)
-    if not shown:
-        return ''
-    text = '; '.join(shown)
-    more = hidden + extra
-    return text + (f' and {more} more' if more else '')
-
 
 def _notes(shown: list[str], hidden: int, extra: int, had_body: bool) -> list[str]:
     if had_body and not shown:
