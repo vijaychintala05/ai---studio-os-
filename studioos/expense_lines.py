@@ -42,13 +42,6 @@ def company_state(db, entity_id: int) -> str:
     return code if isinstance(code, str) and len(code) == 2 and code.isdecimal() else ''
 
 
-def require_company_state(db, entity_id: int) -> str:
-    """The company's GST state code, or a clear request to set it."""
-    code = company_state(db, entity_id)
-    if not code:
-        raise ValueError(STATE_NOT_SET)
-    return code
-
 
 def tax_accounts(db, entity_id: int) -> dict:
     """Resolve active posting Input CGST / SGST / IGST accounts for an entity."""

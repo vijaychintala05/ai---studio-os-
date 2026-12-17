@@ -423,11 +423,6 @@ def value(key: str, db=None):
     return source_and_value(key, db)[1]
 
 
-def server_raw(key: str) -> str | None:
-    """The server's text for a setting, or None (for display; never for secrets)."""
-    spec = BY_KEY[key]
-    return os.getenv(spec.env) if spec.env else None
-
 
 # ---------------------------------------------------------------- changing values (Admin, All settings screen)
 

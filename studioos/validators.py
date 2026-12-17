@@ -49,17 +49,6 @@ def iso_day(value, label: str = 'Date', *, required: bool = True) -> dt.date | N
     return day
 
 
-def not_in_future(day: dt.date, today: dt.date, label: str = 'Date') -> dt.date:
-    if day > today:
-        raise ValueError(f'{label} cannot be in the future.')
-    return day
-
-
-def day_order(first: dt.date | None, last: dt.date | None, first_label: str, last_label: str) -> None:
-    """`last` may not come before `first` (either may be missing)."""
-    if first and last and last < first:
-        raise ValueError(f'{last_label} cannot be before {first_label.lower()}.')
-
 
 def phone_digits(value) -> str | None:
     """The 10-digit Indian mobile number inside the text, or None when it is not one.

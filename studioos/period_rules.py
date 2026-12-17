@@ -6,6 +6,7 @@ from sqlalchemy import select
 from . import period_core as core
 from .db import AccountingEntity, ApprovalTicket, Party, Project, TicketRecordEvent, User, add_audit, now
 from .period_models import LegalHold, PartyTaxProfile, PeriodAreaLock
+from .validators import day_or_none
 
 PERIOD_TYPES = {'period_area_lock', 'period_area_reopen', 'legal_hold_place', 'legal_hold_release', 'party_tax_profile'}
 PERIOD_FIELDS = {
@@ -170,8 +171,6 @@ def check_bank_line_date(db, d):
     date = d.get('booking_date')
     if not bank or not isinstance(date, str):
         return
-    try:
-        dt.date.fromisoformat(date)
-    except ValueError:
+    if day_or_none(date) is None:
         return
     check_document_date(db, bank.entity_id, 'bank', date)

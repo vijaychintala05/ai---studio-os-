@@ -13,6 +13,7 @@ from .work_rules_core import CLOSED_TASK_STATUSES
 
 ACTION_TITLES = {'complete': 'Mark done', 'due_date': 'Change due date', 'reassign': 'Reassign', 'comment': 'Add comment'}
 from .roles import CARD_ACTION_ROLES as ACTION_ROLES
+from .validators import day_or_none
 INPUT_TITLES = {'due_date': 'New due date', 'reassign': 'Team member name or username', 'comment': 'Comment'}
 TOKEN_TTL = timedelta(minutes=10)
 
@@ -90,10 +91,10 @@ def task_draft(db, user, task_id, action, value):
     if action == 'complete':
         data.update(status='done', progress=100)
     elif action == 'due_date':
-        try:
-            data['due_date'] = date.fromisoformat(value).isoformat()
-        except ValueError:
-            raise ValueError('Enter a valid due date.') from None
+        day = day_or_none(value)
+        if day is None:
+            raise ValueError('Enter a valid due date.')
+        data['due_date'] = day.isoformat()
     elif action == 'reassign':
         matches = [member for member in db.scalars(select(User).where(User.active.is_(True), User.role != 'viewer'))
                    if value.casefold() in (member.username.casefold(), (member.display_name or '').casefold())]

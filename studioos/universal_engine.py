@@ -17,6 +17,7 @@ from .access import require_project_access, visible_project_ids, can_access_proj
 from . import graph_core as G
 from .record_types import is_money_field
 from .security import FINANCE_READ
+from .validators import day_or_none
 
 KEY = re.compile(r'^[a-z][a-z0-9_]{1,59}$')
 PRIMITIVES = set(G.PRIMITIVES)   # v0.10.0 adds 'reference' (to staff, tasks, projects, clients, suppliers, files or a type)
@@ -278,8 +279,9 @@ def normalize_values(fields:list[dict], values:dict, existing_values:dict|None=N
             out[name]=v
         elif typ=='date':
             if not isinstance(v,str):raise ValueError(f'{name}: ISO date required')
-            try:out[name]=dt.date.fromisoformat(v).isoformat()
-            except ValueError:raise ValueError(f'{name}: invalid ISO date')
+            day=day_or_none(v)
+            if day is None:raise ValueError(f'{name}: invalid ISO date')
+            out[name]=day.isoformat()
         elif typ=='datetime':
             if not isinstance(v,str):raise ValueError(f'{name}: ISO timezone-aware timestamp required')
             try:parsed=dt.datetime.fromisoformat(v)

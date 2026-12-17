@@ -51,6 +51,7 @@ def _sibling(name):
     return module
 
 
+day_or_none = _sibling('validators').day_or_none          # the one date rule (REFACTOR_PLAN.md section 6)
 ROLES = _sibling('roles').ALL_ROLES
 APPROVER_ROLES = _sibling('roles').RECORD_APPROVER_ROLES          # Admin can always approve
 
@@ -226,10 +227,9 @@ def resolve_date(value, today: dt.date) -> str:
                 days = int(m.group(3)) * (1 if m.group(2) == '+' else -1)
                 base = base + dt.timedelta(days=days)
             return base.isoformat()
-        try:
-            return dt.date.fromisoformat(value.strip()).isoformat()
-        except ValueError:
-            pass
+        day = day_or_none(value)
+        if day is not None:
+            return day.isoformat()
     raise GraphError('Date must be YYYY-MM-DD or today, today-7, week_start, month_start')
 
 
