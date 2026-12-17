@@ -149,6 +149,12 @@ function studioPins() {
   return state.home.pins || [];
 }
 
+function studioSavePins(pins) {
+  state.home.pins = pins;
+  try { localStorage.setItem('home-pins:' + state.user.id, JSON.stringify(pins)); } catch { /* Session only. */ }
+  navPaintPins();
+}
+
 function homeShortcuts() {
   const destinations = [
     ['mywork', 'My work', 'task'], ['projects', 'Projects', 'projects'], ['tasks', 'Tasks', 'task'],
@@ -158,7 +164,10 @@ function homeShortcuts() {
   ];
   const pins = studioPins();
   const links = destinations.filter(([view]) => navCanOpen(view))
-    .sort(([a], [b]) => Number(pins.includes(b)) - Number(pins.includes(a)))
+    .sort(([a], [b]) => {
+      const rank = key => pins.includes(key) ? pins.indexOf(key) : pins.length;
+      return rank(a) - rank(b);
+    })
     .map(([view, label, glyph]) => {
       const pinned = pins.includes(view);
       return `<div class="studio-destination">${homeLink(view, label, glyph)}
@@ -317,8 +326,7 @@ document.addEventListener('click', e => {
     const key = pin.dataset.pin;
     const pins = studioPins();
     const active = !pins.includes(key);
-    state.home.pins = active ? [...pins, key] : pins.filter(value => value !== key);
-    try { localStorage.setItem('home-pins:' + state.user.id, JSON.stringify(state.home.pins)); } catch { /* Session only. */ }
+    studioSavePins(active ? [...pins, key] : pins.filter(value => value !== key));
     pin.setAttribute('aria-pressed', String(active));
     pin.querySelector('span').textContent = active ? '★' : '☆';
     return;

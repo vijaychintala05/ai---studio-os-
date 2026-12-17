@@ -104,6 +104,7 @@
         <div class="nav-divider" role="separator"></div>
         <button class="nav-link" data-section="settings" data-view="team"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">Settings</span><span class="nav-beta safety-dot" id="safetyBadge" hidden aria-label="Needs attention">!</span></button>
       </nav>
+      <div id="shellPins" hidden></div>
       <div class="sidebar-foot">
         <button class="nav-link foot-user" data-view="account" aria-label="My account"><span class="avatar" aria-hidden="true">S</span><span class="nav-text"><span class="foot-name"><span id="userDisplay">StudioOS</span></span><span class="foot-detail"><span id="userRole">Local workspace</span> · v__APP_VERSION__</span></span></button>
         <button class="nav-link nav-collapse" id="navCollapse" type="button" aria-label="Make the menu narrower" aria-pressed="false"><span class="nav-icon" aria-hidden="true"></span><span class="nav-text">Narrower menu</span></button>
@@ -111,13 +112,13 @@
     </aside>
     <div class="page">
       <header class="topbar">
-        <div class="top-left"><button class="icon-btn menu-toggle" id="menuBtn" aria-label="Toggle menu" title="Toggle menu">☰</button><span class="breadcrumb-muted" id="crumbSection" hidden></span><span class="breadcrumb-dash" id="crumbDash" aria-hidden="true" hidden>›</span><span id="breadcrumb"></span></div>
+        <div class="top-left"><button class="icon-btn menu-toggle" id="menuBtn" aria-label="Toggle menu" title="Toggle menu">☰</button><button type="button" class="breadcrumb-muted" id="crumbSection" hidden></button><span class="breadcrumb-dash" id="crumbDash" aria-hidden="true" hidden>›</span><span id="breadcrumb"></span></div>
         <div class="top-right">
           <div class="sense-quick-wrap" id="senseQuickWrap">
-            <button class="btn btn-accent btn-sm sense-quick-btn" id="senseQuickNewBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="senseQuickNewMenu">+ <span class="sense-quick-label">New</span></button>
+            <button class="btn btn-accent btn-sm sense-quick-btn" id="senseQuickNewBtn" aria-label="New" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="senseQuickNewMenu">+ <span class="sense-quick-label">New</span></button>
             <div class="sense-quick-menu" id="senseQuickNewMenu" role="menu" aria-label="Quick create" hidden></div>
           </div>
-          <button class="btn btn-primary btn-sm ask-btn" id="askBtn" data-view="assistant" type="button"><span class="sense-orbs-mini" aria-hidden="true"><span class="sense-orb-dot sense-orb-1"></span><span class="sense-orb-dot sense-orb-2"></span><span class="sense-orb-dot sense-orb-3"></span><span class="sense-orb-dot sense-orb-4"></span><span class="sense-orb-dot sense-orb-5"></span></span><span class="ask-icon" aria-hidden="true"></span>Ask</button><span class="online env-label" id="envLabel" data-env="development"><span class="green-dot"></span> <span id="envText">DEVELOPMENT</span></span><span id="notifyMount"></span><button class="icon-btn" id="refreshBtn" aria-label="Refresh data" title="Refresh data">↻</button>
+          <button class="btn btn-primary btn-sm ask-btn" id="askBtn" data-view="assistant" type="button"><span class="sense-orbs-mini" aria-hidden="true"><span class="sense-orb-dot sense-orb-1"></span><span class="sense-orb-dot sense-orb-2"></span><span class="sense-orb-dot sense-orb-3"></span><span class="sense-orb-dot sense-orb-4"></span><span class="sense-orb-dot sense-orb-5"></span></span><span class="ask-icon" aria-hidden="true"></span>Ask</button><span class="online env-label" id="envLabel" data-env="development"><span class="green-dot"></span> <span id="envText">DEVELOPMENT</span><span class="env-short" aria-hidden="true"></span></span><span id="notifyMount"></span><button class="icon-btn" id="refreshBtn" aria-label="Refresh data" title="Refresh data">↻</button>
           <div class="user-menu" id="userMenu">
             <button class="user-menu-btn" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="userMenuPanel" aria-label="Account menu"><span class="avatar" id="userMenuAvatar" aria-hidden="true">S</span></button>
             <div class="user-menu-panel" id="userMenuPanel" role="group" aria-label="Account" hidden>

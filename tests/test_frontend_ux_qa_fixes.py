@@ -25,7 +25,11 @@ def test_formatter_keeps_integer_paise_and_whole_rupee_display():
 def test_overlays_removes_role_preview_for_non_admin_and_hides_new_for_viewer():
     js = (STATIC / 'overlays.js').read_text(encoding='utf-8')
     assert "if (state.user.role !== 'admin' && preview) preview.remove();" in js
-    assert 'if (newBtn) newBtn.hidden = !canAdd;' in js
+    # Both creation menus now share the same trigger. Neither source may offer a viewer a form.
+    quick = (STATIC / 'sense_ux.js').read_text(encoding='utf-8')
+    assert 'OV_NEW.some(k => k.roles.includes(role))' in quick
+    assert 'btn.hidden = !groups.length && !forms;' in quick
+    assert 'data-kind="newform"' not in js
 
 
 def test_app_fixes_timestamps_tasks_permissions_and_raw_values():

@@ -247,12 +247,26 @@ function navRefresh() {
   navUserMenuFill();
   const role = navRole(), menu = navMenu();
   const active = navSectionOf(state.view, state.ntTab);
+  if (state.navOwner !== state.session) {
+    state.navOwner = state.session;
+    state.lastSectionTab = {};
+  }
+  state.lastSectionTab ||= {};
   NAV_SECTIONS.forEach(sec => {
     const btn = nav.querySelector('[data-section="' + sec.id + '"]');
     if (!btn) return;
     const tabs = navTabsFor(sec, role, menu);
     btn.hidden = !tabs.length;
-    if (tabs.length) btn.dataset.view = tabs[0].view;
+    btn.title = sec.label;
+    if (tabs.length) {
+      // Home, Inbox and Settings always keep their familiar landing screens.
+      if (['projects', 'money', 'people'].includes(sec.id) && active === sec.id &&
+          tabs.some(t => t.view === state.view && !t.parent && !t.inside)) {
+        state.lastSectionTab[sec.id] = state.view;
+      }
+      const remembered = tabs.find(t => t.view === state.lastSectionTab[sec.id]);
+      btn.dataset.view = active === sec.id ? tabs[0].view : (remembered || tabs[0]).view;
+    }
     btn.classList.toggle('active', sec.id === active);
     if (sec.id === active) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
   });
@@ -288,7 +302,15 @@ function navRefresh() {
   const leaf = document.getElementById('breadcrumb');
   const same = Boolean(sec && leaf && leaf.textContent.trim() === sec.label);          // 'Home › Home' says nothing twice
   if (crumb) { crumb.textContent = sec ? sec.label : ''; crumb.hidden = !sec || same; }
+  if (crumb) {
+    const root = sec && nav.querySelector('[data-section="' + sec.id + '"]');
+    if (root?.dataset.view) crumb.dataset.view = root.dataset.view;
+    else delete crumb.dataset.view;
+  }
   if (dash) dash.hidden = !sec || same;
+  navPaintPins();
+  const environment = document.getElementById('envLabel');
+  if (environment) environment.title = document.getElementById('envText')?.textContent || '';
   const ask = document.getElementById('askBtn');
   if (ask) { ask.hidden = !role || state.view === 'assistant'; }
 
@@ -325,6 +347,17 @@ function navRefresh() {
   strip.innerHTML = indexed
     ? navGroupTabs(tabs).map(g => `<div class="section-group" role="group" aria-label="${esc(g.name)}"><div class="section-group-name" aria-hidden="true">${esc(g.name)}</div>${g.tabs.map(tabButton).join('')}</div>`).join('')
     : tabs.map(tabButton).join('');
+  if (!indexed && tabs.length > 3 && sec.id !== 'home') {
+    strip.insertAdjacentHTML('beforeend', `<select class="shell-more" aria-label="More ${esc(sec.label)} screens">
+      <option value="">More</option>${tabs.map((tab, index) => `<option value="${index}">${esc(tab.label)}</option>`).join('')}
+    </select>`);
+    const more = strip.querySelector('.shell-more');
+    more.addEventListener('change', () => {
+      if (more.value === '') return;
+      strip.querySelectorAll('.section-tab')[Number(more.value)]?.click();
+      strip.querySelector('[aria-current="page"]')?.focus({preventScroll: true});
+    });
+  }
   if (!strip.dataset.scrollBound) {
     strip.dataset.scrollBound = '1';
     strip.addEventListener('scroll', () => navUpdateTabFade(strip), {passive: true});
@@ -354,6 +387,23 @@ function navRefresh() {
 }
 
 /* The Me page (the phone's last tab): who you are, the colour theme, and every screen you may open, by place. */
+function navPinnedEntries() {
+  if (typeof studioPins !== 'function' || !state.user) return [];
+  const entries = navEntriesFor(navRole(), navMenu());
+  return studioPins().map(view => entries.find(entry => entry.view === view && !entry.tab)).filter(Boolean);
+}
+
+function navPaintPins() {
+  const holder = document.getElementById('shellPins');
+  if (!holder) return;
+  const entries = navPinnedEntries();
+  holder.hidden = !entries.length;
+  holder.innerHTML = entries.length ? '<div class="shell-pin-label">Pinned</div>' + entries.map((entry, index) =>
+    `<div class="shell-pin"><button type="button" class="nav-link" data-view="${esc(entry.view)}" title="${esc(entry.label)}">${esc(entry.label)}</button>
+    ${index ? `<button type="button" data-pin-up="${esc(entry.view)}" aria-label="Move ${esc(entry.label)} up" title="Move up">↑</button>` : ''}</div>`
+  ).join('') : '';
+}
+
 function navMeView() {
   const u = state.user || {};
   const name = u.display_name || u.username || 'StudioOS', role = String(u.role || '').replace('_', ' ');
@@ -417,18 +467,24 @@ document.addEventListener('focusout', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') navUserMenuClose(true); });
 
 /* The menu can be made narrower (icons only); the choice is remembered on this device. */
-function navSetNarrow(on) {
+function navSetNarrow(on, persist = true) {
   const bar = document.getElementById('sidebar');
   if (!bar) return;
   bar.classList.toggle('rail', on);
   const b = document.getElementById('navCollapse');
   if (b) { b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', on ? 'Make the menu wider' : 'Make the menu narrower'); }
+  if (!persist) return;
   try { localStorage.setItem(NAV_RAIL_KEY, on ? '1' : '0'); } catch (e) { /* storage may be blocked: the menu still works */ }
 }
 document.addEventListener('DOMContentLoaded', () => {
-  let narrow = false;
-  try { narrow = localStorage.getItem(NAV_RAIL_KEY) === '1'; } catch (e) { narrow = false; }
-  navSetNarrow(narrow);
+  const compact = window.matchMedia('(min-width: 741px) and (max-width: 1023px)');
+  const applyRail = () => {
+    let saved = null;
+    try { saved = localStorage.getItem(NAV_RAIL_KEY); } catch { /* Use the viewport default. */ }
+    navSetNarrow(saved === null ? compact.matches : saved === '1', false);
+  };
+  applyRail();
+  compact.addEventListener('change', applyRail);
 });
 document.addEventListener('click', e => {
   if (e.target.closest('#navCollapse')) navSetNarrow(!document.getElementById('sidebar').classList.contains('rail'));
@@ -438,10 +494,17 @@ document.addEventListener('click', e => {
    Only screens this person may open are listed. Ctrl+K opens the search from anywhere; the / key already does too. */
 function ovScreenRows(q) {
   const query = String(q || '').trim();
-  if (query.length < 2) return '';
-  const found = navSearch(navEntriesFor(navRole(), navMenu()), query, 5);
-  if (!found.length) return '';
-  return '<div class="w-sub">Screens</div>' + found.map(e => `<button type="button" class="ov-row" data-nav-go data-go-view="${esc(e.view)}"` +
+  if (query.length === 1) return '';
+  const entries = navEntriesFor(navRole(), navMenu());
+  const pinned = navPinnedEntries();
+  const found = query ? navSearch(entries, query, 5) : pinned;
+  const recents = !query && state.home?.owner === state.session && navCanOpen('projects')
+    ? (state.home.recent || []).map(id => (state.projects || []).find(p => Number(p.id) === id))
+      .filter(Boolean).map(p => `<button type="button" class="ov-row" data-recent-project="${Number(p.id)}"><strong>${esc(p.name)}</strong></button>`).join('')
+    : '';
+  const projects = recents ? '<div class="w-sub">Recent projects</div>' + recents : '';
+  if (!found.length) return projects;
+  return projects + (query ? '<div class="w-sub">Screens</div>' : '<div class="w-sub">Pinned</div>') + found.map(e => `<button type="button" class="ov-row" data-nav-go data-go-view="${esc(e.view)}"` +
     `${e.tab ? ` data-go-tab="${esc(e.tab)}"` : ''}><strong>${esc(e.label)}</strong><span class="muted">${esc(e.section)}</span></button>`).join('');
 }
 
@@ -449,6 +512,23 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && state.user && typeof ovOpen === 'function' && !state.ov) { e.preventDefault(); ovOpen('search'); }
 });
 document.addEventListener('click', e => {
+  const up = e.target.closest('[data-pin-up]');
+  if (up) {
+    const order = navPinnedEntries().map(entry => entry.view);
+    const index = order.indexOf(up.dataset.pinUp);
+    if (index > 0) {
+      [order[index - 1], order[index]] = [order[index], order[index - 1]];
+      studioSavePins(order);
+      document.querySelectorAll('#shellPins .nav-link')[index - 1]?.focus();
+    }
+    return;
+  }
+  const project = e.target.closest('[data-recent-project]');
+  if (project && navCanOpen('projects')) {
+    ovClose(true);
+    openProject(Number(project.dataset.recentProject));
+    return;
+  }
   const row = e.target.closest('[data-nav-go]');
   if (!row) return;
   const targetView = row.dataset.goView;

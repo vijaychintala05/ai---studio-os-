@@ -67,12 +67,15 @@ function ovBody(kind) {
     const groups = o.results ? Object.entries(o.results.groups).map(([g, rows]) => `<div class="w-sub">${esc(g)}</div>` + rows.map(x =>
       `<button type="button" class="ov-row" data-ov="peek" data-group="${esc(g)}" data-i="${rows.indexOf(x)}"><strong>${esc(x.title)}</strong><span class="muted">${esc(x.detail || '')}</span></button>`).join('')).join('') : '';
     const screens = typeof ovScreenRows === 'function' ? ovScreenRows(o.q) : '';          // screens that match, from the menu map (nav.js)
+    const shortcuts = !qTrim ? OV_NEW.filter(item => item.roles.includes(state.user?.role)).map(item =>
+      `<button type="button" class="ov-row" data-ov="new" data-action="${item.action}"><strong>${esc(item.label)}</strong><span class="muted">Create</span></button>`
+    ).join('') : '';
     const hint = qTrim.length === 1 ? '<p class="muted">Type at least 2 characters to search.</p>' : '';
     const loading = o.searching ? '<p class="muted" role="status">Searching…</p>' : '';
     const none = !o.searching && !screens && o.results && !o.results.total ? `<p class="muted">Nothing found${state.scope ? ' in ' + esc(state.scope.name) : ''}.</p>` : '';
     return `<label class="ov-field"><span class="muted">${state.scope ? 'Searching in ' + esc(state.scope.name) : 'Searching everything you can see'}</span>` +
       `<input class="form-input" id="ovQuery" type="search" inputmode="search" autocomplete="off" maxlength="80" placeholder="A screen, project, task, snag, file or contact" aria-label="Search" value="${esc(o.q || '')}"></label>` +
-      `<div id="ovResults">${hint}${screens}${loading}${groups}${none}</div>`;
+      `<div id="ovResults">${hint}${screens}${loading}${groups}${none}${shortcuts ? '<div class="w-sub">New</div>' + shortcuts : ''}</div>`;
   }
   if (kind === 'scope') {
     const list = ovProjects().map(p => `<button type="button" class="ov-row${state.scope && state.scope.project_id === p.id ? ' current' : ''}" data-ov="pick-scope" data-id="${Number(p.id)}"><strong>${esc(p.name)}</strong><span class="muted">${esc(p.stage || '')}</span></button>`).join('');
@@ -298,16 +301,12 @@ function ovChrome() {
     const box = document.createElement('span');
     box.id = 'ovButtons';
     box.className = 'ov-buttons';
-    box.innerHTML = `<button type="button" class="icon-btn" data-ov="open" data-kind="search" aria-label="Search" title="Search (press /)">${icon('search', 24)}</button>` +
-      `<button type="button" class="icon-btn" data-ov="open" data-kind="scope" aria-label="Choose project" title="Choose project">${icon('scope', 24)}</button>` +
-      `<button type="button" class="icon-btn" data-ov="open" data-kind="newform" aria-label="New" title="New">${icon('plus', 24)}</button>`;
+    box.innerHTML = `<button type="button" class="icon-btn" data-ov="open" data-kind="search" aria-label="Search" title="Search (Ctrl+K or /)">${icon('search', 20)}<span class="shell-search-label">Search</span><kbd>Ctrl K</kbd></button>` +
+      `<button type="button" class="icon-btn" data-ov="open" data-kind="scope" aria-label="Choose project" title="Choose project">${icon('scope', 20)}</button>`;
     tr.insertBefore(box, tr.firstChild);
   }
   const box = document.getElementById('ovButtons');
   if (box) {
-    const canAdd = OV_NEW.some(k => k.roles.includes(state.user.role));
-    const newBtn = box.querySelector('[data-kind="newform"]');
-    if (newBtn) newBtn.hidden = !canAdd;
     let extra = box.querySelector('[data-kind="filter"]');
     if (state.view === 'tasks' && !extra) {
       box.insertAdjacentHTML('beforeend', `<button type="button" class="icon-btn" data-ov="open" data-kind="filter" aria-label="Filter and sort" title="Filter and sort">${icon('filter', 24)}</button>`);

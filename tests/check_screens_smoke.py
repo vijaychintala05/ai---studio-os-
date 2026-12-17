@@ -188,6 +188,9 @@ def test_home_role_destinations_and_small_screen_layout(admin, browser, role):
             screen.open_view('home')
             page = screen.page
             expect(page.locator('.studio-home')).to_be_visible()
+            if role == 'viewer':
+                expect(page.locator('#senseQuickNewBtn')).to_be_hidden()
+                expect(page.locator('#ovButtons [data-kind="newform"]')).to_have_count(0)
             page.evaluate("document.documentElement.dataset.theme = 'dark'")
             page.get_by_role('button', name='Jump to', exact=True).click()
             expect(page.get_by_role('searchbox', name='Search destinations')).to_be_visible()
@@ -199,6 +202,56 @@ def test_home_role_destinations_and_small_screen_layout(admin, browser, role):
     finally:
         if client is not admin:
             client.close()
+
+
+@pytest.mark.parametrize('width', [320, 390, 599, 600, 768, 1024, 1280, 1440])
+def test_compact_shell_navigation(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 820}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        header = page.locator('.topbar')
+        assert header.evaluate('el => el.offsetHeight <= 60 && el.scrollWidth <= el.clientWidth')
+        expect(header.locator('#envLabel')).to_be_in_viewport()
+        expect(header.get_by_role('button', name='Choose project')).to_be_in_viewport()
+        header.get_by_role('button', name=re.compile('^Notices')).click()
+        expect(page.locator('.notify-panel')).to_be_in_viewport()
+        page.keyboard.press('Escape')
+        expect(page.locator('.notify-panel')).to_be_hidden()
+        header.get_by_role('button', name='Search', exact=True).click()
+        expect(page.locator('#ovQuery')).to_be_visible()
+        page.keyboard.press('Escape')
+        page.locator('#senseQuickNewBtn').click()
+        page.get_by_role('menuitem', name='All forms').click()
+        expect(page.locator('[data-ov="new"]').first).to_be_visible()
+        page.keyboard.press('Escape')
+        if width < 600:
+            page.locator('[data-shell-tab="projects"]').click()
+            page.get_by_role('combobox', name='More Projects screens').select_option(label='Site reports')
+            expect(page.locator('#sectionTabs [aria-current="page"]')).to_have_text('Site reports')
+            assert page.locator('#tabBar').evaluate('el => el.offsetHeight === 56')
+            page.locator('[data-shell-tab="me"]').click()
+            expect(page.locator('.me-actions')).to_be_visible()
+        elif width >= 1280:
+            page.locator('[popovertarget="studio-jump"]').first.click()
+            page.get_by_role('button', name='Pin Tasks', exact=True).click()
+            page.get_by_role('button', name='Pin Projects', exact=True).click()
+            page.keyboard.press('Escape')
+            page.get_by_role('button', name='Move Projects up').click()
+            expect(page.locator('#shellPins [data-view]').first).to_have_text('Projects')
+            page.keyboard.press('Control+k')
+            expect(page.locator('#ovResults [data-nav-go]').first).to_contain_text('Projects')
+            expect(page.locator('#ovResults [data-ov="new"]').first).to_be_visible()
+            page.keyboard.press('Escape')
+            page.locator('#mainNav [data-section="projects"]').click()
+            page.locator('#sectionTabs [data-view="site"]').click()
+            page.locator('#mainNav [data-section="home"]').click()
+            page.locator('#mainNav [data-section="projects"]').click()
+            expect(page.locator('#sectionTabs [aria-current="page"]')).to_have_text('Site reports')
+            page.locator('#navCollapse').click()
+            expect(page.locator('#sidebar')).to_have_class(re.compile('rail'))
+            page.locator('#navCollapse').click()
+        assert not screen.errors, sorted(screen.errors)
 
 
 def test_home_prioritizes_pending_approvals(admin, browser):
@@ -277,8 +330,9 @@ def test_home_site_actions_open_the_forms_and_send_a_photo_to_inbox(browser, sit
         assert not screen.errors, sorted(screen.errors)
 
 
-def test_ask_drawer_on_home_shows_sent_message_and_reply(admin, browser):
-    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+@pytest.mark.parametrize('width', [1280, 1600])
+def test_ask_drawer_on_home_shows_sent_message_and_reply(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin)
         screen.open_view('home')
         page = screen.page
@@ -287,6 +341,13 @@ def test_ask_drawer_on_home_shows_sent_message_and_reply(admin, browser):
         question = 'List my projects.'
         message = drawer.get_by_role('textbox', name='Message')
         message.fill(question)
+        if width >= 1440:
+            expect(drawer).to_have_attribute('aria-modal', 'false')
+            drawer.get_by_role('button', name='Wider').click()
+            expect(drawer).to_have_css('width', '540px')
+            assert page.locator('.shell').bounding_box()['width'] <= width - 540
+            page.locator('#sectionTabs [data-view="today"]').click()
+            expect(message).to_have_value(question)
         drawer.get_by_role('button', name='Send', exact=True).click()
 
         conversation = drawer.get_by_role('log', name='Conversation')
