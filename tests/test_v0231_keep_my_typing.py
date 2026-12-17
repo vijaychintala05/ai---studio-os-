@@ -16,6 +16,13 @@ def test_typed_chat_and_form_values_are_kept():
     assert '"chat":"Log expense 2000"' in out and 'Fictional tiles' in out and '"requestKey":"form-abc"' in out
 
 
+def test_chat_recovery_keeps_only_scoped_context_and_attachment_boolean():
+    out = _node("typingToKeep('fictional-user','Fictional note','','', '',{tab:'tab-1',sessionId:'chat-1',projectId:17,attachmentPending:true})")
+    assert '"chat":"Fictional note"' in out and '"tab":"tab-1"' in out
+    assert '"sessionId":"chat-1"' in out and '"projectId":17' in out
+    assert '"attachmentPending":true' in out and 'fictional-taxi.png' not in out
+
+
 def test_nothing_typed_keeps_nothing():
     assert _node("typingToKeep('fictional-user','   ','cost',{title:'',amount:' '},'form-abc')") == 'null'
 
@@ -30,6 +37,11 @@ def test_text_is_saved_on_timeout_and_on_sign_out_and_restored_after_sign_in():
     assert "$('logoutBtn').addEventListener('click',signOut);" in JS
     assert 'showLogin();' in JS[JS.index('async function signOut'):JS.index('async function signOut') + 400]
     assert 'restoreTyping()' in JS[JS.index('async function refresh()'):JS.index('async function refresh()') + 1500]
+
+
+def test_chat_recovery_is_scoped_to_the_same_tab_and_project():
+    assert "context.tab===kept.chatContext.tab&&context.projectId===kept.chatContext.projectId" in JS
+    assert "cxComposerContext()" in JS and "kept.chatContext.sessionId" in JS
 
 
 def test_error_messages_stay_until_closed():

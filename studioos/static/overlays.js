@@ -19,7 +19,19 @@ function ovSaveScope() {
   try { sessionStorage.setItem('studioos-scope:' + state.user.username, String(state.scope?.project_id || '')); } catch (e) { /* kept for this page only */ }
 }
 function ovSetScope(project) {
-  state.scope = project ? {project_id: Number(project.id), name: project.name} : null;
+  const nextId = project ? Number(project.id) : null;
+  const currentId = state.scope?.project_id ? Number(state.scope.project_id) : null;
+  if (nextId === currentId) return;
+  const selectedFileNeedsCue = !!(state.attachments?.length || state.cxPendingFileReminder);
+  if (typeof cxStoreComposer === 'function') cxStoreComposer();
+  state.scope = project ? {project_id: nextId, name: project.name} : null;
+  if (typeof cxClearAttachments === 'function') cxClearAttachments();
+  if (typeof state !== 'undefined') { state.draftText = ''; state.cxPendingFileReminder = false; }
+  if (typeof cxRestoreComposer === 'function') cxRestoreComposer();
+  if (selectedFileNeedsCue) {
+    state.cxPendingFileReminder = true;
+    if (typeof cxStoreComposer === 'function') cxStoreComposer();
+  }
   ovSaveScope();
 }
 

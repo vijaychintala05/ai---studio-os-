@@ -5,7 +5,7 @@
    business data by itself: drafts become records only through "Approve and save"
    (a full ticket approval and atomic commit on the server). */
 
-Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false});
+Object.assign(state, {view: 'assistant', thinking: false, thinkingText: '', editing: null, attachments: [], historyOpen: false, sessions: [], sessionsLoading: false, historyQuery: '', historyFilter: 'all', draggingFiles: false, cxPendingFileReminder: false});
 
 const CX_SAMPLES = [
   {label: 'Log an expense', hint: 'Type an amount or attach a bill', icon: 'payment', fill: 'Paid ₹ ', roles: ['admin', 'manager', 'accounts']},
@@ -122,6 +122,46 @@ function cxOpenDraft() {
   return card && !['committed', 'reversed'].includes(card.status) && (card.items || []).some(it => it.status === 'pending') ? card : null;
 }
 function cxCanSend() { return !state.thinking && !state.voiceStatus && (Boolean(String(state.draftText || '').trim()) || state.attachments.length > 0); }
+
+// Keep only unsent text and a boolean attachment reminder. File bytes and File objects stay in memory.
+function cxComposerContext() {
+  try {
+    let tab = sessionStorage.getItem('studioos-chat-tab');
+    if (!tab) { tab = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`); sessionStorage.setItem('studioos-chat-tab', tab); }
+    return {tab, sessionId: state.sessionId || 'new', projectId: state.scope?.project_id || 'all'};
+  } catch (_) { return null; }
+}
+function cxComposerKey() {
+  if (!state.user?.username) return '';
+  const context = cxComposerContext();
+  if (!context) return '';
+  return `studioos-chat-composer:${JSON.stringify([state.user.username, context.tab, context.sessionId, context.projectId])}`;
+}
+function cxStoreComposer() {
+  const key = cxComposerKey();
+  if (!key) return;
+  try {
+    const text = String(state.draftText || '');
+    const hasFile = !!state.cxPendingFileReminder || state.attachments.length > 0;
+    if (!text && !hasFile) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify({text, attachmentPending: hasFile}));
+  } catch (_) {}
+}
+function cxRestoreComposer() {
+  const key = cxComposerKey();
+  if (!key) return;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (!saved || typeof saved !== 'object') return;
+    state.draftText = typeof saved.text === 'string' ? saved.text : '';
+    state.cxPendingFileReminder = saved.attachmentPending === true;
+  } catch (_) {}
+}
+function cxForgetComposer() {
+  const key = cxComposerKey();
+  if (key) try { sessionStorage.removeItem(key); } catch (_) {}
+  state.cxPendingFileReminder = false;
+}
 
 /* Pure rule for whether to show the morning brief card in chat (tested with node). */
 function briefShouldShow(seenDate, today, hour, pref, role) {
@@ -779,9 +819,12 @@ function cxComposer() {
         return `<span class="cx-att">${preview}<span class="cx-att-name">${esc(f.name)}</span><button type="button" data-action="cx-unattach" data-i="${i}" aria-label="Remove ${esc(f.name)}">${cxIcon('close', 14, '✕')}</button></span>`;
       }).join('')}<div class="cx-fine">Attachments are kept unchanged for review.</div></div>`
     : '';
+  const fileReminder = state.cxPendingFileReminder && !state.attachments.length
+    ? '<div class="cx-scope-bar" role="status"><span>A selected file was not saved. Reattach it before sending, or remove this reminder to continue without it.</span><button type="button" class="cx-link" data-action="cx-dismiss-file-reminder">Remove reminder</button></div>' : '';
   return `<div class="cx-composer"${state.historyOpen ? ' inert' : ''}>
     <button type="button" class="cx-jump" id="cxJump" data-action="cx-jump-bottom" aria-label="Jump to latest" hidden>${cxIcon('arrowDown', 15, '↓')}<span>Latest</span></button>
     ${attached}
+    ${fileReminder}
     ${state.chatRevision ? '<div class="cx-scope-bar"><strong>Editing your last message</strong><button type="button" class="cx-link" data-action="cx-cancel-message-edit">Cancel</button></div>' : ''}
     <form class="cx-form" id="chatForm">
       ${state.user?.role === 'viewer' || state.chatRevision ? '' : `<label class="cx-tool" title="Attach a photo or file" aria-label="Attach a photo or file">${cxIcon('attach', 22, '＋')}<input type="file" id="chatFiles" multiple accept="image/*,.pdf,.txt,.csv" class="cx-file-input"></label>`}
@@ -1164,10 +1207,14 @@ function cxAddFiles(fileList) {
       if (cxIsActive()) render();
     }, () => {});
   }
+  if (state.attachments.length) state.cxPendingFileReminder = false;
+  cxStoreComposer();
   render();
 }
 function cxRemoveAttachment(index) {
   state.attachments.splice(index, 1);
+  if (!state.attachments.length) state.cxPendingFileReminder = false;
+  cxStoreComposer();
   render();
 }
 function cxClearAttachments() {
@@ -1653,6 +1700,10 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const attached = revision ? [] : retryFiles ? retryFiles.slice() : state.attachments.slice();
   const files = attached.map(a => (a && a.file ? a.file : a));
   if ((!v && !files.length) || state.thinking || state.voiceStatus) return;
+  if (state.cxPendingFileReminder && !files.length) {
+    notify('Reattach the file or remove its reminder before sending.', true);
+    return;
+  }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     // Do not stage a turn or write files while offline. Retry stays attached to its original message.
     notify('You’re offline. Nothing was sent. Reconnect and send again. Closing this tab may lose unsent text or files.', true);
@@ -1663,7 +1714,7 @@ async function sendChat(content, retryFiles = null, replaceIndex = -1, revision 
   const controller = files.length ? null : new AbortController();
   if (replaceIndex >= 0 && state.messages[replaceIndex]) state.messages.splice(replaceIndex, 1, outgoing);
   else state.messages.push(outgoing);
-  if (!retryFiles) { state.draftText = ''; cxClearAttachments(); }
+  if (!retryFiles) { cxForgetComposer(); state.draftText = ''; cxClearAttachments(); }
   state.thinking = true;
   state.chatController = controller;
   state.streamText = '';
@@ -1782,7 +1833,19 @@ async function openSession(id) {
   const previous = state.sessionId;
   const h = await api('/api/chat/history/' + encodeURIComponent(id));
   if (request !== cxOpeningSession || session !== state.session || previous !== state.sessionId) return;
-  state.sessionId = id; try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
+  if (previous !== id) {
+    const selectedFileNeedsCue = state.attachments.length > 0 || state.cxPendingFileReminder;
+    cxStoreComposer();
+    state.draftText = '';
+    state.cxPendingFileReminder = false;
+    cxClearAttachments();
+    state.sessionId = id;
+    try { sessionStorage.setItem('studioos-chat-id', id); } catch (e) {}
+    cxRestoreComposer();
+    if (selectedFileNeedsCue) { state.cxPendingFileReminder = true; cxStoreComposer(); }
+  } else if (!state.draftText && !state.attachments.length && !state.cxPendingFileReminder) {
+    cxRestoreComposer();
+  }
   state.memoryForgotten = !!h.memory_forgotten;
   state.messages = h.messages.filter(m => !m.superseded).map(m => ({role: m.speaker === 'user' ? 'user' : m.speaker === 'system' ? 'system' : 'assistant', id: m.id, reply: cleanStored(m.content), links: m.links || [], sources: m.sources || [], sourcesHidden: !!m.sources_hidden, figures: m.figures, blocks: m.blocks || [], blocksHidden: m.blocks_unavailable === true, recordCards: m.record_cards, recordSummary: m.record_summary, refreshed: m.refreshed === true, feedback: m.feedback, afterSaving: !!m.after_saving, createdAt: m.created_at || ''}));
   if (state.messages.at(-1)?.role === 'assistant') state.messages.at(-1).suggestions = h.suggestions || [];
@@ -1970,11 +2033,12 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.action;
   if (state.voiceStatus && ['new-conversation', 'cx-history', 'cx-open-session'].includes(a)) return;
-  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
+  if (a === 'new-conversation') { e.stopImmediatePropagation(); if (state.thinking) return; cxForgetComposer(); cxOpeningSession++; state.sessionId = ''; state.messages = []; state.draftText = ''; cxClearAttachments(); state.historyOpen = false; state.memoryForgotten = false; state.editing = null; try { sessionStorage.removeItem('studioos-chat-id'); } catch (x) {} if (!cxIsActive()) state.view = 'assistant'; render(); return; }
   e.stopImmediatePropagation();
   if (state.thinking && ['cx-history','cx-open-session'].includes(a)) return;
   try {
     if (a === 'cx-stop') { cxStop(); return; }
+    if (a === 'cx-dismiss-file-reminder') { state.cxPendingFileReminder = false; cxStoreComposer(); render(); return; }
     if (a === 'cx-alerts') {
       state.alertsOpen = !state.alertsOpen;
       state.keepScroll = true;
@@ -2300,6 +2364,7 @@ document.addEventListener('input', e => {
     state.voiceLanguage = e.target.value;
   } else if (e.target.id === 'chatInput') {
     state.draftText = e.target.value;
+    cxStoreComposer();
     sizeInput();
     const sendBtn = e.target.closest('form')?.querySelector('#chatSend') || $('chatSend');
     if (sendBtn) sendBtn.disabled = !cxCanSend();
@@ -2371,6 +2436,8 @@ refresh = async function () {
     if (state.view !== 'assistant' || !state.messages.length) render();
   }
   await restoreConversation();
+  cxRestoreComposer();
+  if (state.view === 'assistant') render();
   cxResumeTurn();
 };
 

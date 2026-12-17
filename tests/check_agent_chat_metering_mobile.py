@@ -8,9 +8,14 @@ from sqlalchemy import select
 from studioos.db import ProjectMember, SessionLocal
 from tests.check_screens_smoke import Screen, browser  # noqa: F401
 from tests.check_task_assignee_enter import _phone
+from tests.test_agent_chat_wiring import _tickets
 from tests.test_agent_chat_metering import _result, metered  # noqa: F401
 from tests.test_agent_draft_wiring import _admin_id, _ids, _tool
 from tests.test_data_workspace import world  # noqa: F401
+
+
+def _m65_screen(context, client):
+    return Screen(context, client, timeout=20_000, wait_until='domcontentloaded')
 
 
 @pytest.mark.parametrize('width', [360, 390])
@@ -102,6 +107,143 @@ def test_ask_studio_workspace(admin, browser, monkeypatch, width):
         expect(dialog.locator('[data-view="settings"]').first).to_be_visible()
         page.keyboard.press('Escape')
         expect(composer).to_have_value('Fictional project' + ('\n' if width <= 700 else ''))
+        assert not screen.errors, screen.errors
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_phone_reload_keeps_text_and_requires_receipt_reattachment(admin, browser, width):
+    with browser.new_context(**_phone(width)) as context:
+        screen = _m65_screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+        post_calls = []
+
+        def observe(route):
+            req = route.request
+            if req.method == 'POST' and urlsplit(req.url).path in {
+                '/api/chat', '/api/ai/turns', '/api/expense-images', '/api/intake/upload',
+                '/api/chat/attachment', '/api/new-types/intake',
+            }:
+                post_calls.append(urlsplit(req.url).path)
+            route.fallback()
+
+        page.route('**/api/**', observe)
+        text = 'Record expense Rs 120 for transport by cash; No vendor: Fictional street taxi'
+        page.locator('#chatInput').fill(text)
+        page.locator('#chatFiles').set_input_files({
+            'name': 'fictional-taxi.png', 'mimeType': 'image/png', 'buffer': b'fictional receipt bytes',
+        })
+        expect(page.get_by_text('fictional-taxi.png', exact=True)).to_be_visible()
+        assert not post_calls
+
+        page.reload()
+        screen.open_view('assistant')
+        expect(page.locator('#chatInput')).to_have_value(text)
+        expect(page.get_by_text('A selected file was not saved.', exact=False)).to_be_visible()
+        saved = page.evaluate("""() => Object.entries(sessionStorage)
+          .filter(([key]) => key.startsWith('studioos-chat-composer:'))
+          .map(([, value]) => JSON.parse(value))""")
+        assert saved and saved[-1] == {'text': text, 'attachmentPending': True}
+        assert page.evaluate("Object.keys(localStorage).some(key => key.startsWith('studioos-chat-composer:'))") is False
+        assert page.evaluate("Object.values(sessionStorage).join(' ').includes('fictional-taxi.png')") is False
+        assert page.evaluate("Object.values(sessionStorage).join(' ').includes('fictional receipt bytes')") is False
+        identities = page.evaluate("""() => {
+          const user = state.user, sessionId = state.sessionId, scope = state.scope;
+          const tab = sessionStorage.getItem('studioos-chat-tab');
+          const base = cxComposerKey();
+          state.user = {...user, username: 'fictional-other-person'}; const otherPerson = cxComposerKey();
+          state.user = user; state.sessionId = (sessionId || 'new') + '-other'; const otherConversation = cxComposerKey();
+          state.sessionId = sessionId; state.scope = {project_id: 99002}; const otherProject = cxComposerKey();
+          state.scope = scope; sessionStorage.setItem('studioos-chat-tab', tab + '-other'); const otherTab = cxComposerKey();
+          sessionStorage.setItem('studioos-chat-tab', tab);
+          return [base, otherPerson, otherConversation, otherProject, otherTab];
+        }""")
+        assert len(set(identities)) == 5
+        assert not post_calls
+
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('alert').get_by_text('Reattach the file or remove its reminder before sending.')).to_be_visible()
+        assert not post_calls
+        page.get_by_role('button', name='Remove reminder').click()
+        expect(page.get_by_text('A selected file was not saved.', exact=False)).to_have_count(0)
+        saved = page.evaluate("""() => Object.entries(sessionStorage)
+          .filter(([key]) => key.startsWith('studioos-chat-composer:'))
+          .map(([, value]) => JSON.parse(value))""")
+        assert saved and saved[-1] == {'text': text, 'attachmentPending': False}
+        page.reload()
+        screen.open_view('assistant')
+        expect(page.locator('#chatInput')).to_have_value(text)
+        expect(page.get_by_text('A selected file was not saved.', exact=False)).to_have_count(0)
+        assert not post_calls
+        page.locator('[data-action="new-conversation"]').first.click()
+        expect(page.locator('#chatInput')).to_have_value('')
+        assert page.evaluate("Object.keys(sessionStorage).some(key => key.startsWith('studioos-chat-composer:'))") is False
+        assert not screen.errors, screen.errors
+
+
+def test_reselecting_context_keeps_file_and_switching_context_shows_reattach_cue(admin, browser):
+    with browser.new_context(**_phone(390)) as context:
+        screen = _m65_screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+        result = page.evaluate("""() => {
+          state.scope = {project_id: 99011, name: 'Fictional M65 One'};
+          state.draftText = 'Fictional M65 note';
+          const file = {name: 'fictional-taxi.png'};
+          state.attachments = [{file, name: file.name, type: 'image/png'}];
+          cxStoreComposer();
+          ovSetScope({id: 99011, name: 'Fictional M65 One'});
+          const keptOnReselect = state.attachments.length === 1 && state.attachments[0].file === file;
+          ovSetScope({id: 99012, name: 'Fictional M65 Two'});
+          const cueAfterSwitch = state.attachments.length === 0 && state.cxPendingFileReminder;
+          const noTextCarryover = state.draftText === '';
+          return {keptOnReselect, cueAfterSwitch, noTextCarryover};
+        }""")
+        assert result == {'keptOnReselect': True, 'cueAfterSwitch': True, 'noTextCarryover': True}
+
+        conversation_result = page.evaluate("""async () => {
+          const originalApi = window.api;
+          window.api = async () => ({memory_forgotten: false, messages: [], suggestions: []});
+          try {
+            state.sessionId = 'fictional-m65-chat-one';
+            state.draftText = 'Fictional chat one text';
+            const file = {name: 'fictional-taxi.png'};
+            state.attachments = [{file, name: file.name, type: 'image/png'}];
+            await openSession('fictional-m65-chat-one');
+            const keptOnReselect = state.attachments.length === 1 && state.attachments[0].file === file;
+            await openSession('fictional-m65-chat-two');
+            return {keptOnReselect, cueAfterSwitch: state.attachments.length === 0 && state.cxPendingFileReminder,
+              noTextCarryover: state.draftText === ''};
+          } finally { window.api = originalApi; }
+        }""")
+        assert conversation_result == {'keptOnReselect': True, 'cueAfterSwitch': True, 'noTextCarryover': True}
+
+
+def test_successful_text_send_clears_scoped_recovery_after_server_ack(admin, world, metered, browser):
+    script, requests = metered
+    script.extend([
+        lambda _: [_tool('describe_data', {}, 'm65-description')],
+        lambda _: [{'type': 'text', 'text': 'Fictional acknowledgement'}],
+    ])
+    before_tickets = _tickets()
+    with browser.new_context(**_phone(390)) as context:
+        screen = _m65_screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+        page.locator('#chatInput').fill('Fictional M65 read only question')
+        key = page.evaluate('cxComposerKey()')
+        with page.expect_response(lambda response: urlsplit(response.url).path in ('/api/chat', '/api/chat/stream')
+                                 and response.request.method == 'POST') as sent:
+            page.locator('#chatSend').tap()
+        assert sent.value.ok, sent.value.text
+        expect(page.get_by_text('Fictional acknowledgement', exact=True).last).to_be_visible()
+        assert key and page.evaluate('(key) => sessionStorage.getItem(key) === null', key)
+        after_send = page.evaluate('() => ({sessionId: state.sessionId, key: cxComposerKey()})')
+        assert after_send['sessionId'] and after_send['key'] != key
+        assert page.evaluate('(key) => sessionStorage.getItem(key) === null', after_send['key'])
+        assert page.evaluate("Object.keys(localStorage).filter(key => key.startsWith('studioos-chat-composer:')).length === 0")
+        assert len(requests) == 2 and max(requests) <= 30_000
+        assert _tickets() == before_tickets
         assert not screen.errors, screen.errors
 
 
