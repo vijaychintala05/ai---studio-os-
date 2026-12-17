@@ -1,5 +1,10 @@
 """Receipt uploads and links use only fictional files and disposable storage."""
+from types import SimpleNamespace
+
+from sqlalchemy.exc import IntegrityError
+
 from studioos import intake_core, intake_wiring
+from studioos import expense_images as receipt_uploads
 from sqlalchemy import MetaData, select
 from studioos.db import Base, RecordAttachment, SessionLocal
 from studioos.migrations import apply_migrations
@@ -10,6 +15,56 @@ from .test_snag_photos import b64, png
 from .test_v0100_one_graph import add_user, client_for
 from .test_v0914_chart_of_accounts import books
 from .test_v68_form_schema import isolated_engine, table_shape
+
+
+def test_receipt_retry_recovers_a_unique_conflict_during_receive_file_flush(monkeypatch):
+    """A concurrent insert wins during receive_file.flush(); recovery returns that exact user's same file."""
+    item = SimpleNamespace(id=991, uploaded_by=44, source='upload', sha256='fictional-sha256',
+                           filename='fictional-receipt.png', status=receipt_uploads.RECEIPT_STATUS,
+                           media_type='image/png', scan='clean', size_bytes=123)
+
+    class ConflictSession:
+        rolled_back = False
+        rollback_calls = 0
+        commit_calls = 0
+        lookup_calls = 0
+
+        def flush(self):
+            raise IntegrityError('INSERT INTO intake_items', {}, RuntimeError('unique external_id conflict'))
+
+        def rollback(self):
+            self.rolled_back = True
+            self.rollback_calls += 1
+
+        def scalar(self, _statement):
+            assert self.rolled_back
+            self.lookup_calls += 1
+            return item
+
+        def commit(self):
+            self.commit_calls += 1
+            raise AssertionError('the losing insert must not commit')
+
+    db = ConflictSession()
+    insert_calls, audit_calls = [], []
+
+    def receive_with_unique_conflict(session, *_args, **_kwargs):
+        insert_calls.append(True)
+        session.flush()
+
+    monkeypatch.setattr(receipt_uploads.intake_wiring, 'receive_file', receive_with_unique_conflict)
+    monkeypatch.setattr(receipt_uploads, 'add_audit', lambda *args, **kwargs: audit_calls.append((args, kwargs)))
+    user = SimpleNamespace(id=44, username='fictional-uploader')
+    meta = {'filename': 'fictional-receipt.png', 'sha256': 'fictional-sha256', 'media_type': 'image/png'}
+
+    result = receipt_uploads._stage_receipt(
+        db, b'fictional receipt bytes', meta['filename'], user,
+        'ask-receipt-upload:44:fictional-key-0001', meta,
+    )
+
+    assert result == receipt_uploads.public_receipt(item)
+    assert len(insert_calls) == 1 and db.rollback_calls == 1 and db.lookup_calls == 1
+    assert db.commit_calls == 0 and audit_calls == []
 
 
 def test_receipt_upload_checks_file_bytes_and_keeps_the_staged_file_private(admin, tmp_path, monkeypatch):

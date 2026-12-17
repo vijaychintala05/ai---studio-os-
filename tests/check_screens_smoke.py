@@ -84,17 +84,18 @@ def browser():
 
 
 class Screen:
-    def __init__(self, context, client):
+    def __init__(self, context, client, timeout=5000, wait_until='load'):
         self.client = client
         self.errors = set()
         self.page = context.new_page()
-        self.page.set_default_timeout(5000)
+        self.page.set_default_timeout(timeout)
+        self.page.set_default_navigation_timeout(timeout)
         self.page.on('pageerror', lambda error: self.errors.add(f'JavaScript: {error}'))
         self.page.on('console', self.console)
         self.page.on('response', self.response)
         self.page.route('**/*', self.relay)
-        self.page.goto(ORIGIN)
-        expect(self.page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible()
+        self.page.goto(ORIGIN, wait_until=wait_until, timeout=timeout)
+        expect(self.page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible(timeout=timeout)
 
     def relay(self, route):
         request = route.request
@@ -156,6 +157,158 @@ def test_admin_can_view_ai_usage_and_save_a_priced_model(admin, browser, ai, mon
         assert not screen.errors
     finally:
         context.close()
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_work_mgmt_rfi_draft_survives_status_recovery_and_pending_save(admin, browser, width):
+    from tests.test_work_management import _make_project
+
+    first_project = _make_project('Fictional M36 Current First Project')
+    second_project = _make_project('Fictional M36 Current Second Project')
+    with browser.new_context(service_workers='block', viewport={'width': width, 'height': 844}) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('workmgmt')
+        page.get_by_role('button', name='RFIs & BOQ').click()
+
+        form = page.locator('#wmRfiForm')
+        form.locator('[name=project_id]').select_option(str(first_project))
+        form.locator('[name=rfi_no]').fill('M36-RFI-001')
+        form.locator('[name=title]').fill('Fictional first RFI')
+        with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/api/work-mgmt/rfis')):
+            form.get_by_role('button', name='Save RFI').click()
+        expect(page.locator('#mainContent tr').filter(has_text='M36-RFI-001')).to_be_visible()
+
+        form.locator('[name=project_id]').select_option(str(second_project))
+        form.locator('[name=rfi_no]').fill('M36-SUB-002')
+        form.locator('[name=kind]').select_option('submittal')
+        form.locator('[name=title]').fill('Fictional pending material submittal')
+        form.locator('[name=due_date]').fill('2026-12-24')
+
+        first_row = page.locator('#mainContent tr').filter(has_text='M36-RFI-001')
+        status = first_row.get_by_role('combobox', name='Change status')
+        status_endpoint = '/api/work-mgmt/rfis/' + status.get_attribute('data-wm-status').split(':')[1]
+        status.evaluate('(node) => { window.__m36OldStatus = node; }')
+        with page.expect_response(lambda response: response.request.method == 'PATCH' and response.url.endswith(status_endpoint)) as patched, \
+             page.expect_response(lambda response: response.request.method == 'GET' and response.url.endswith('/api/work-mgmt/rfis')) as refreshed:
+            status.select_option('answered')
+        assert patched.value.status == 200
+        assert refreshed.value.status == 200
+        page.wait_for_function('() => !window.__m36OldStatus.isConnected')
+        expect(first_row.get_by_role('combobox', name='Change status')).to_have_value('answered')
+        expect(form.locator('[name=project_id]')).to_have_value(str(second_project))
+        expect(form.locator('[name=rfi_no]')).to_have_value('M36-SUB-002')
+        expect(form.locator('[name=kind]')).to_have_value('submittal')
+        expect(form.locator('[name=title]')).to_have_value('Fictional pending material submittal')
+        expect(form.locator('[name=due_date]')).to_have_value('2026-12-24')
+
+        page.evaluate("""(endpoint) => {
+          window.__m36OriginalFetch = window.fetch;
+          window.__m36PatchFailureCount = 0;
+          window.fetch = async (input, init) => {
+            const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+            if (url.pathname === endpoint && init?.method === 'PATCH') {
+              window.__m36PatchFailureCount += 1;
+              return new Response(JSON.stringify({detail: 'Fictional temporary status failure'}), {
+                status: 422, headers: {'Content-Type': 'application/json'},
+              });
+            }
+            return window.__m36OriginalFetch(input, init);
+          };
+        }""", status_endpoint)
+        status = first_row.get_by_role('combobox', name='Change status')
+        status.evaluate('(node) => { window.__m36OldStatus = node; }')
+        with page.expect_response(lambda response: response.request.method == 'GET' and response.url.endswith('/api/work-mgmt/rfis')) as recovered:
+            status.select_option('closed')
+        assert page.evaluate('() => window.__m36PatchFailureCount') == 1
+        assert recovered.value.status == 200
+        page.wait_for_function('() => !window.__m36OldStatus.isConnected')
+        expect(first_row.get_by_role('combobox', name='Change status')).to_have_value('answered')
+        expect(form.locator('[name=project_id]')).to_have_value(str(second_project))
+        expect(form.locator('[name=rfi_no]')).to_have_value('M36-SUB-002')
+        expect(form.locator('[name=kind]')).to_have_value('submittal')
+        expect(form.locator('[name=title]')).to_have_value('Fictional pending material submittal')
+        expect(form.locator('[name=due_date]')).to_have_value('2026-12-24')
+        page.evaluate('() => { window.fetch = window.__m36OriginalFetch; delete window.__m36OriginalFetch; }')
+
+        page.evaluate("""() => {
+          window.__m36OriginalFetch = window.fetch;
+          window.__m36RfiFailureCount = 0;
+          window.fetch = async (input, init) => {
+            const url = typeof input === 'string' ? input : input.url;
+            if (new URL(url, location.href).pathname === '/api/work-mgmt/rfis' && init?.method === 'POST') {
+              window.__m36RfiFailureCount += 1;
+              return new Response(JSON.stringify({detail: 'Fictional temporary RFI failure'}), {
+                status: 422, headers: {'Content-Type': 'application/json'},
+              });
+            }
+            return window.__m36OriginalFetch(input, init);
+          };
+        }""")
+        form.get_by_role('button', name='Save RFI').click()
+        page.wait_for_function('() => window.__m36RfiFailureCount === 1 && !document.querySelector("#wmRfiForm button[type=submit]").disabled')
+        expect(form.locator('[name=project_id]')).to_have_value(str(second_project))
+        expect(form.locator('[name=rfi_no]')).to_have_value('M36-SUB-002')
+        expect(form.locator('[name=kind]')).to_have_value('submittal')
+        expect(form.locator('[name=title]')).to_have_value('Fictional pending material submittal')
+        expect(form.locator('[name=due_date]')).to_have_value('2026-12-24')
+        page.evaluate('() => { window.fetch = window.__m36OriginalFetch; delete window.__m36OriginalFetch; }')
+
+        page.evaluate("""() => {
+          window.__m36OriginalFetch = window.fetch;
+          window.__m36PostStarted = false;
+          window.__m36PostCount = 0;
+          let release;
+          window.__m36PostGate = new Promise(resolve => { release = resolve; });
+          window.__m36ReleasePost = () => release();
+          window.fetch = async (input, init) => {
+            const url = typeof input === 'string' ? input : input.url;
+            if (new URL(url, location.href).pathname === '/api/work-mgmt/rfis' && init?.method === 'POST') {
+              window.__m36PostStarted = true;
+              window.__m36PostCount += 1;
+              await window.__m36PostGate;
+            }
+            return window.__m36OriginalFetch(input, init);
+          };
+        }""")
+        form.get_by_role('button', name='Save RFI').click()
+        page.wait_for_function('() => window.__m36PostStarted === true')
+        expect(form.locator('[name=project_id]')).to_be_disabled()
+        expect(form.locator('[name=rfi_no]')).to_be_disabled()
+        expect(form.locator('[name=kind]')).to_be_disabled()
+        expect(form.locator('[name=title]')).to_be_disabled()
+        expect(form.locator('[name=due_date]')).to_be_disabled()
+        expect(form.get_by_role('button', name='Save RFI')).to_be_disabled()
+        form.evaluate("(node) => node.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}))")
+        assert page.evaluate('() => window.__m36PostCount') == 1
+
+        first_row = page.locator('#mainContent tr').filter(has_text='M36-RFI-001')
+        status = first_row.get_by_role('combobox', name='Change status')
+        status_endpoint = '/api/work-mgmt/rfis/' + status.get_attribute('data-wm-status').split(':')[1]
+        status.evaluate('(node) => { window.__m36OldStatus = node; }')
+        with page.expect_response(lambda response: response.request.method == 'PATCH' and response.url.endswith(status_endpoint)) as patched, \
+             page.expect_response(lambda response: response.request.method == 'GET' and response.url.endswith('/api/work-mgmt/rfis')) as refreshed:
+            status.select_option('closed')
+        assert patched.value.status == 200
+        assert refreshed.value.status == 200
+        page.wait_for_function('() => !window.__m36OldStatus.isConnected')
+        expect(first_row.get_by_role('combobox', name='Change status')).to_have_value('closed')
+        expect(form.locator('[name=rfi_no]')).to_have_value('M36-SUB-002')
+        expect(form.locator('[name=kind]')).to_have_value('submittal')
+        expect(form.locator('[name=title]')).to_have_value('Fictional pending material submittal')
+        expect(form.locator('[name=rfi_no]')).to_be_disabled()
+
+        with page.expect_response(lambda response: response.request.method == 'POST' and response.url.endswith('/api/work-mgmt/rfis')) as saved, \
+             page.expect_response(lambda response: response.request.method == 'GET' and response.url.endswith('/api/work-mgmt/rfis')) as refreshed:
+            page.evaluate('() => window.__m36ReleasePost()')
+        assert saved.value.status == 200
+        assert refreshed.value.status == 200
+        assert page.evaluate('() => window.__m36PostCount') == 1
+        page.evaluate('() => { window.fetch = window.__m36OriginalFetch; delete window.__m36OriginalFetch; }')
+        expect(form.locator('[name=rfi_no]')).to_have_value('')
+        expect(form.locator('[name=kind]')).to_have_value('rfi')
+        expect(page.locator('#mainContent tr').filter(has_text='M36-SUB-002')).to_have_count(1)
+        assert not screen.errors, sorted(screen.errors)
 
 
 RECORD_CHAT_STREAMS = """

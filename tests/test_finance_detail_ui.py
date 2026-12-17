@@ -64,6 +64,49 @@ state.view = 'myclaims';
     assert 'Owed to you' in got and 'Rs 15' in got and 'Fictional tiles taxi' in got
 
 
+@needs_node
+def test_my_claims_distinguishes_unavailable_from_empty_and_can_retry():
+    got = run(['findetail.js'], SETUP + r"""
+state.view = 'myclaims';
+(async () => {
+  const history = '/api/reimbursements/mine?include_history=true';
+  const basicApi = api;
+  let fail;
+  let callsToHistory = 0;
+  api = (url, opts) => {
+    if (url !== history) return basicApi(url, opts);
+    if (++callsToHistory === 1) return new Promise((_, reject) => { fail = reject; });
+    return basicApi(url, opts);
+  };
+  claimsView();
+  await new Promise(r => setTimeout(r, 0));
+  const loading = claimsView();
+  await new Promise(r => setTimeout(r, 0));
+  fail(new Error('Fictional backend detail'));
+  const failed = await settle(claimsView);
+  replies[history] = {pending: [], rejected: [], paid: [
+    {date: '2026-10-02', amount_paise: 12345, note: 'Fictional paid taxi'}
+  ]};
+  GK_SCREENS.myclaims.click['retry-history']();
+  const recovered = await settle(claimsView);
+  replies[history] = {pending: [], rejected: [], paid: []};
+  GK_SCREENS.myclaims.click['retry-history']();
+  const empty = await settle(claimsView);
+  console.log(JSON.stringify({loading, failed, recovered, empty, callsToHistory,
+    basicReads: calls.filter(c => c[0] === '/api/reimbursements/mine').length}));
+})();
+""")
+    assert 'Loading payment history' in got['loading']
+    for state in ('loading', 'failed', 'recovered', 'empty'):
+        assert 'Fictional tiles taxi' in got[state]
+    assert 'Unavailable' in got['failed'] and 'Try again' in got['failed']
+    assert 'Fictional backend detail' not in got['failed']
+    assert 'No reimbursements paid yet' not in got['failed']
+    assert 'Fictional paid taxi' in got['recovered'] and 'Rs 123.45' in got['recovered']
+    assert 'No reimbursements paid yet' in got['empty']
+    assert got['callsToHistory'] == 3 and got['basicReads'] == 1
+
+
 def test_stock_buttons_no_longer_ask_for_typed_ids():
     js = (STATIC / 'universal.js').read_text(encoding='utf-8')
     for word in ('finance_goods_receipt', 'finance_material_issue', 'finance_inventory_bill', 'finance_enable_inventory'):
