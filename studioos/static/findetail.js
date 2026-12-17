@@ -147,10 +147,22 @@ function claimsView() {
   const title = 'My claims';
   const c = gkGet('claims:mine', () => api('/api/reimbursements/mine'));
   if (!c || !c.claims) return head(title) + gkWait(c);
-  const h = gkGet('claims:history', () => api('/api/reimbursements/mine?include_history=true').catch(() => ({})));
-  const pending = (h && h.pending) || c.pending || [];
-  const rejected = (h && h.rejected) || c.rejected || [];
-  const paid = (h && h.paid) || c.paid || [];
+  const h = gkGet('claims:history', () => api('/api/reimbursements/mine?include_history=true'));
+  if (!h || h.gkError) {
+    const historyState = h && h.gkError
+      ? `<div class="notice warn" role="alert"><p>Payment history is unavailable.</p>${gkButton('retry-history', 'Try again')}</div>`
+      : '<div class="loading" role="status">Loading payment history…</div>';
+    const count = () => h && h.gkError ? 'Unavailable' : 'Loading…';
+    return head(title, 'Track your out-of-pocket expenses from submission through approval and payout.') +
+      `<div class="sense-kpi-grid"><div class="sense-kpi"><div class="sense-kpi-label">Owed to you (approved)</div><div class="sense-kpi-val">${esc(gkRs(c.owed_paise))}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Pending approval</div><div class="sense-kpi-val">${count()}</div></div>` +
+      `<div class="sense-kpi"><div class="sense-kpi-label">Paid back (recent)</div><div class="sense-kpi-val">${count()}</div></div></div>` +
+      gkPanel('Approved — awaiting payout', '', gkTable(['Date', 'What for', 'Amount'], c.claims.map(x => [esc(x.date), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'Nothing is owed to you right now.')) +
+      gkPanel('Claim history', '', historyState);
+  }
+  const pending = h.pending || [];
+  const rejected = h.rejected || [];
+  const paid = h.paid || [];
   const pendingTotal = pending.reduce((s, x) => s + Number(x.amount_paise || 0), 0);
   const paidTotal = paid.reduce((s, x) => s + Number(x.amount_paise || 0), 0);
   return head(title, 'Track your out-of-pocket expenses from submission through approval and payout.') +
@@ -165,4 +177,6 @@ function claimsView() {
     gkPanel('Paid history', '', gkTable(['Expense date', 'Paid on', 'What for', 'Amount'], paid.map(x => [esc(x.date), esc(x.payment_date || ''), esc(x.note || ''), esc(gkRs(x.amount_paise))]), 'No reimbursements paid yet.'));
 }
 
-gkScreen('myclaims', {title: 'My claims', view: claimsView});
+gkScreen('myclaims', {title: 'My claims', view: claimsView,
+  click: {'retry-history': () => gkForget('claims:history')},
+});
