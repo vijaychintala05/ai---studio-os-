@@ -1,16 +1,27 @@
 """Exercise the real chat UI with metering and a scripted provider, not real AI."""
 from urllib.parse import urlsplit
+import base64
+import struct
+import zlib
 
 import pytest
 from playwright.sync_api import expect
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from studioos.db import ProjectMember, SessionLocal
+from studioos import intake_wiring
+from studioos.db import (ApprovalTicketItem, FinanceExpense, IntakeItem, ProjectMember, RecordAttachment,
+                         SessionLocal)
+from studioos.intake_core import FakeScanner
 from tests.check_screens_smoke import Screen, browser  # noqa: F401
 from tests.check_task_assignee_enter import _phone
+from tests.test_agent_chat_wiring import _tickets
 from tests.test_agent_chat_metering import _result, metered  # noqa: F401
 from tests.test_agent_draft_wiring import _admin_id, _ids, _tool
 from tests.test_data_workspace import world  # noqa: F401
+
+
+def _m65_screen(context, client):
+    return Screen(context, client, timeout=20_000, wait_until='domcontentloaded')
 
 
 @pytest.mark.parametrize('width', [360, 390])
@@ -105,9 +116,250 @@ def test_ask_studio_workspace(admin, browser, monkeypatch, width):
         assert not screen.errors, screen.errors
 
 
+@pytest.mark.parametrize('width', [360, 390])
+def test_phone_reload_keeps_text_and_requires_receipt_reattachment(admin, browser, width):
+    with browser.new_context(**_phone(width)) as context:
+        screen = _m65_screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+        post_calls = []
+
+        def observe(route):
+            req = route.request
+            if req.method == 'POST' and urlsplit(req.url).path in {
+                '/api/chat', '/api/ai/turns', '/api/expense-images', '/api/intake/upload',
+                '/api/chat/attachment', '/api/new-types/intake',
+            }:
+                post_calls.append(urlsplit(req.url).path)
+            route.fallback()
+
+        page.route('**/api/**', observe)
+        text = 'Record expense Rs 120 for transport by cash; No vendor: Fictional street taxi'
+        page.locator('#chatInput').fill(text)
+        page.locator('#chatFiles').set_input_files({
+            'name': 'fictional-taxi.png', 'mimeType': 'image/png', 'buffer': b'fictional receipt bytes',
+        })
+        expect(page.get_by_text('fictional-taxi.png', exact=True)).to_be_visible()
+        assert not post_calls
+
+        page.reload()
+        screen.open_view('assistant')
+        expect(page.locator('#chatInput')).to_have_value(text)
+        expect(page.get_by_text('A selected file was not saved.', exact=False)).to_be_visible()
+        saved = page.evaluate("""() => Object.entries(sessionStorage)
+          .filter(([key]) => key.startsWith('studioos-chat-composer:'))
+          .map(([, value]) => JSON.parse(value))""")
+        assert saved and saved[-1] == {'text': text, 'attachmentPending': True}
+        assert page.evaluate("Object.keys(localStorage).some(key => key.startsWith('studioos-chat-composer:'))") is False
+        assert page.evaluate("Object.values(sessionStorage).join(' ').includes('fictional-taxi.png')") is False
+        assert page.evaluate("Object.values(sessionStorage).join(' ').includes('fictional receipt bytes')") is False
+        identities = page.evaluate("""() => {
+          const user = state.user, sessionId = state.sessionId, scope = state.scope;
+          const tab = sessionStorage.getItem('studioos-chat-tab');
+          const base = cxComposerKey();
+          state.user = {...user, username: 'fictional-other-person'}; const otherPerson = cxComposerKey();
+          state.user = user; state.sessionId = (sessionId || 'new') + '-other'; const otherConversation = cxComposerKey();
+          state.sessionId = sessionId; state.scope = {project_id: 99002}; const otherProject = cxComposerKey();
+          state.scope = scope; sessionStorage.setItem('studioos-chat-tab', tab + '-other'); const otherTab = cxComposerKey();
+          sessionStorage.setItem('studioos-chat-tab', tab);
+          return [base, otherPerson, otherConversation, otherProject, otherTab];
+        }""")
+        assert len(set(identities)) == 5
+        assert not post_calls
+
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('alert').get_by_text('Reattach the file or remove its reminder before sending.')).to_be_visible()
+        assert not post_calls
+        page.get_by_role('button', name='Remove reminder').click()
+        expect(page.get_by_text('A selected file was not saved.', exact=False)).to_have_count(0)
+        saved = page.evaluate("""() => Object.entries(sessionStorage)
+          .filter(([key]) => key.startsWith('studioos-chat-composer:'))
+          .map(([, value]) => JSON.parse(value))""")
+        assert saved and saved[-1] == {'text': text, 'attachmentPending': False}
+        page.reload()
+        screen.open_view('assistant')
+        expect(page.locator('#chatInput')).to_have_value(text)
+        expect(page.get_by_text('A selected file was not saved.', exact=False)).to_have_count(0)
+        assert not post_calls
+        page.locator('[data-action="new-conversation"]').first.click()
+        expect(page.locator('#chatInput')).to_have_value('')
+        assert page.evaluate("Object.keys(sessionStorage).some(key => key.startsWith('studioos-chat-composer:'))") is False
+        assert not screen.errors, screen.errors
+
+
+def test_reselecting_context_keeps_file_and_switching_context_shows_reattach_cue(admin, browser):
+    with browser.new_context(**_phone(390)) as context:
+        screen = _m65_screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+        result = page.evaluate("""() => {
+          state.scope = {project_id: 99011, name: 'Fictional M65 One'};
+          state.draftText = 'Fictional M65 note';
+          const file = {name: 'fictional-taxi.png'};
+          state.attachments = [{file, name: file.name, type: 'image/png'}];
+          cxStoreComposer();
+          ovSetScope({id: 99011, name: 'Fictional M65 One'});
+          const keptOnReselect = state.attachments.length === 1 && state.attachments[0].file === file;
+          ovSetScope({id: 99012, name: 'Fictional M65 Two'});
+          const cueAfterSwitch = state.attachments.length === 0 && state.cxPendingFileReminder;
+          const noTextCarryover = state.draftText === '';
+          return {keptOnReselect, cueAfterSwitch, noTextCarryover};
+        }""")
+        assert result == {'keptOnReselect': True, 'cueAfterSwitch': True, 'noTextCarryover': True}
+
+        conversation_result = page.evaluate("""async () => {
+          const originalApi = window.api;
+          window.api = async () => ({memory_forgotten: false, messages: [], suggestions: []});
+          try {
+            state.sessionId = 'fictional-m65-chat-one';
+            state.draftText = 'Fictional chat one text';
+            const file = {name: 'fictional-taxi.png'};
+            state.attachments = [{file, name: file.name, type: 'image/png'}];
+            await openSession('fictional-m65-chat-one');
+            const keptOnReselect = state.attachments.length === 1 && state.attachments[0].file === file;
+            await openSession('fictional-m65-chat-two');
+            return {keptOnReselect, cueAfterSwitch: state.attachments.length === 0 && state.cxPendingFileReminder,
+              noTextCarryover: state.draftText === ''};
+          } finally { window.api = originalApi; }
+        }""")
+        assert conversation_result == {'keptOnReselect': True, 'cueAfterSwitch': True, 'noTextCarryover': True}
+
+
+def test_successful_text_send_clears_scoped_recovery_after_server_ack(admin, world, metered, browser):
+    script, requests = metered
+    script.extend([
+        lambda _: [_tool('describe_data', {}, 'm65-description')],
+        lambda _: [{'type': 'text', 'text': 'Fictional acknowledgement'}],
+    ])
+    before_tickets = _tickets()
+    with browser.new_context(**_phone(390)) as context:
+        screen = _m65_screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+        page.locator('#chatInput').fill('Fictional M65 read only question')
+        key = page.evaluate('cxComposerKey()')
+        with page.expect_response(lambda response: urlsplit(response.url).path in ('/api/chat', '/api/chat/stream')
+                                 and response.request.method == 'POST') as sent:
+            page.locator('#chatSend').tap()
+        assert sent.value.ok, sent.value.text
+        expect(page.get_by_text('Fictional acknowledgement', exact=True).last).to_be_visible()
+        assert key and page.evaluate('(key) => sessionStorage.getItem(key) === null', key)
+        after_send = page.evaluate('() => ({sessionId: state.sessionId, key: cxComposerKey()})')
+        assert after_send['sessionId'] and after_send['key'] != key
+        assert page.evaluate('(key) => sessionStorage.getItem(key) === null', after_send['key'])
+        assert page.evaluate("Object.keys(localStorage).filter(key => key.startsWith('studioos-chat-composer:')).length === 0")
+        assert len(requests) == 2 and max(requests) <= 30_000
+        assert _tickets() == before_tickets
+        assert not screen.errors, screen.errors
+
+
 # Include recovery in the browser suite that CI actually collects.
 from tests.test_agent_work_notes import drafts, model  # noqa: E402,F401
 from tests.test_chat_v2_pilot_flows import one_company  # noqa: E402,F401
+
+
+def _tiny_png(seed=0):
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    raw = zlib.compress(bytes([0, (30 + seed) % 256, 80, 120]))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0)) + chunk(b'IDAT', raw) + chunk(b'IEND', b'')
+
+
+@pytest.mark.parametrize('width', [360, 390])
+def test_expense_receipt_retry_reuses_one_stage_until_approval(admin, browser, monkeypatch, tmp_path, width):
+    """The receipt is accepted locally, its acknowledgement is lost, and Retry reuses the same staged file."""
+    from tests.check_screens_smoke import ORIGIN
+    from tests.test_v0100_one_graph import add_user, client_for
+    from tests.test_v0914_chart_of_accounts import approve, books
+
+    monkeypatch.setenv('STUDIOOS_CHAT_V2', 'true')
+    monkeypatch.setenv('STUDIOOS_PROVIDER', 'demo')
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path / 'receipts'))
+    monkeypatch.setattr(intake_wiring, 'SCANNER', FakeScanner())
+    books(admin)
+    png = _tiny_png()
+    upload_requests = []
+    with browser.new_context(**_phone(width)) as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('assistant')
+
+        def accept_then_timeout(route):
+            req = route.request
+            if req.method == 'POST' and urlsplit(req.url).path == '/api/expense-images':
+                upload_requests.append(req.post_data_json)
+                if len(upload_requests) > 1:
+                    return route.fallback()
+                accepted = admin.post('/api/expense-images', content=req.post_data_buffer, headers={
+                    'Content-Type': 'application/json', 'X-CSRF-Token': admin.cookies.get('studioos_csrf', '')})
+                assert accepted.status_code == 200, accepted.text
+                route.fulfill(status=408, json={'detail': 'Fictional acknowledgement was lost'})
+            else:
+                route.fallback()
+
+        page.route(ORIGIN + '/api/expense-images', accept_then_timeout)
+        page.locator('#chatInput').fill('Record expense Rs 120 for transport by cash; No vendor: Fictional street taxi')
+        page.locator('#chatFiles').set_input_files({'name': 'fictional-taxi.png', 'mimeType': 'image/png', 'buffer': png})
+        page.locator('#chatSend').click()
+        expect(page.get_by_role('button', name='Retry', exact=True).last).to_be_visible()
+        assert len(upload_requests) == 1
+        with SessionLocal() as db:
+            rows = list(db.scalars(select(IntakeItem).where(IntakeItem.external_id.like('ask-receipt-upload:%'))))
+            assert len(rows) == 1 and rows[0].external_id and rows[0].external_id.startswith('ask-receipt-upload:')
+            staged_id = rows[0].id
+            assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
+            assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 0
+
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/chat'
+                                  and response.request.method == 'POST') as drafted:
+            page.get_by_role('button', name='Retry', exact=True).last.click()
+        assert drafted.value.ok, drafted.value.text
+        reply = drafted.value.json()
+        assert len(upload_requests) == 2
+        assert upload_requests[0] == upload_requests[1]
+        with SessionLocal() as db:
+            rows = list(db.scalars(select(IntakeItem).where(IntakeItem.external_id.like('ask-receipt-upload:%'))))
+            proposals = list(db.scalars(select(ApprovalTicketItem).where(ApprovalTicketItem.item_type == 'finance_expense')))
+            assert len(rows) == 1 and rows[0].id == staged_id
+            preview = reply['preview']['items']
+            assert len(preview) == 1 and preview[0]['item_type'] == 'finance_expense'
+            assert preview[0]['after']['receipt_ids'] == [staged_id]
+            assert len(proposals) == 1 and proposals[0].after_data['receipt_ids'] == [staged_id]
+            assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 0
+            assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 0
+            assert proposals[0].ticket_id == reply['ticket_id']
+
+        saved = approve(admin, reply)
+        assert saved.status_code == 200, saved.text
+        with SessionLocal() as db:
+            expense = db.scalar(select(FinanceExpense))
+            link = db.scalar(select(RecordAttachment))
+            assert expense is not None and link is not None
+            assert link.kind == 'expense' and link.record_id == expense.id and link.intake_item_id == staged_id
+            assert db.scalar(select(func.count()).select_from(FinanceExpense)) == 1
+            assert db.scalar(select(func.count()).select_from(RecordAttachment)) == 1
+
+        # Identical bytes with a new request key or another user are distinct intentional uploads.
+        first_key = upload_requests[0]['request_key']
+        csrf = admin.cookies.get('studioos_csrf', '')
+        payload = {'filename': 'fictional-taxi.png', 'base64': base64.b64encode(png).decode(), 'request_key': first_key}
+        same_user_retry = admin.post('/api/expense-images', json=payload, headers={'X-CSRF-Token': csrf})
+        assert same_user_retry.status_code == 200 and same_user_retry.json()['id'] == staged_id
+        changed_file = {**payload, 'base64': base64.b64encode(_tiny_png(1)).decode()}
+        assert admin.post('/api/expense-images', json=changed_file, headers={'X-CSRF-Token': csrf}).status_code == 409
+        payload['request_key'] = f'{first_key}-new-selection'
+        separate = admin.post('/api/expense-images', json=payload, headers={'X-CSRF-Token': csrf})
+        assert separate.status_code == 200 and separate.json()['id'] != staged_id
+        add_user(admin, 'fictional.receipt.retry.other', 'accounts')
+        other = client_for('fictional.receipt.retry.other')
+        try:
+            other_resp = other.post('/api/expense-images', json={'filename': 'fictional-taxi.png',
+                'base64': base64.b64encode(png).decode(), 'request_key': first_key},
+                headers={'X-CSRF-Token': other.cookies.get('studioos_csrf', '')})
+            assert other_resp.status_code == 200 and other_resp.json()['id'] not in (staged_id, separate.json()['id'])
+        finally:
+            other.close()
+        assert not screen.errors, screen.errors
 
 
 @pytest.mark.parametrize('width', [360, 390])

@@ -84,17 +84,18 @@ def browser():
 
 
 class Screen:
-    def __init__(self, context, client):
+    def __init__(self, context, client, timeout=5000, wait_until='load'):
         self.client = client
         self.errors = set()
         self.page = context.new_page()
-        self.page.set_default_timeout(5000)
+        self.page.set_default_timeout(timeout)
+        self.page.set_default_navigation_timeout(timeout)
         self.page.on('pageerror', lambda error: self.errors.add(f'JavaScript: {error}'))
         self.page.on('console', self.console)
         self.page.on('response', self.response)
         self.page.route('**/*', self.relay)
-        self.page.goto(ORIGIN)
-        expect(self.page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible()
+        self.page.goto(ORIGIN, wait_until=wait_until, timeout=timeout)
+        expect(self.page.locator('#mainContent :is(h1, #chatInput)').first).to_be_visible(timeout=timeout)
 
     def relay(self, route):
         request = route.request

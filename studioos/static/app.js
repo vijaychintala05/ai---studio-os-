@@ -75,14 +75,14 @@ function notify(message,error=false,pendingTicket=null){if(!message||!state.user
  if(pendingTicket)node.dataset.pendingTicket=String(pendingTicket);
  $('toasts').appendChild(node);if(!error)setTimeout(()=>node.remove(),4200);}
 const TYPING_KEY='studioos-kept-typing';
-function typingToKeep(username,chatText,dialogType,dialogValues,requestKey){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';if(!chat&&!hasValues)return null;return {user:username,chat,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
-function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'');if(kept)sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}catch(e){}}   // so a sign-out or timeout does not lose what was typed
+function typingToKeep(username,chatText,dialogType,dialogValues,requestKey,chatContext){const hasValues=dialogValues&&Object.values(dialogValues).some(v=>String(v||'').trim());const chat=String(chatText||'').trim()?String(chatText):'';const filePending=chatContext?.attachmentPending===true;if(!chat&&!hasValues&&!filePending)return null;return {user:username,chat,chatContext:chat||filePending?chatContext:null,dialogType:hasValues?dialogType:'',dialogValues:hasValues?dialogValues:{},requestKey:hasValues?requestKey:''};}
+function keepTyping(){try{if(!state.user)return;const form=$('entryForm'),d=$('entryDialog');const open=d&&d.open&&form&&['project','task','cost','payment','site','siteexpense'].includes(d.dataset.type);const chatContext=typeof cxComposerContext==='function'?cxComposerContext():null;if(chatContext)chatContext.attachmentPending=!!(state.attachments?.length||state.cxPendingFileReminder);const kept=typingToKeep(state.user.username,$('chatInput')?.value,open?d.dataset.type:'',open?Object.fromEntries(new FormData(form).entries()):{},open?d.dataset.requestKey:'',chatContext);if(kept){if((kept.chat||kept.chatContext?.attachmentPending)&&typeof cxStoreComposer==='function')cxStoreComposer();sessionStorage.setItem(TYPING_KEY,JSON.stringify(kept));}}catch(e){}}   // so sign-out recovery is limited to this person, tab, conversation and project
 async function restoreTyping(){
  try{
   const raw=sessionStorage.getItem(TYPING_KEY);
   if(!raw||!state.user)return;
   const kept=JSON.parse(raw), session=state.session;
-  if(kept.user!==state.user.username)return;
+  if(kept.user!==state.user.username){sessionStorage.removeItem(TYPING_KEY);return;}
   sessionStorage.removeItem(TYPING_KEY);
   let restored=false;
   if(kept.dialogType){
@@ -99,11 +99,18 @@ async function restoreTyping(){
     restored=true;
    }
   }
-  if(kept.chat){
-   state.draftText=kept.chat;
-   const input=$('chatInput');
-   if(input)input.value=kept.chat;
-   restored=true;
+  if((kept.chat||kept.chatContext?.attachmentPending)&&kept.chatContext&&typeof cxComposerContext==='function'){
+   const context=cxComposerContext();
+   if(context&&context.tab===kept.chatContext.tab&&context.projectId===kept.chatContext.projectId){
+    state.sessionId=kept.chatContext.sessionId==='new'?'':kept.chatContext.sessionId;
+    try{if(state.sessionId)sessionStorage.setItem('studioos-chat-id',state.sessionId);else sessionStorage.removeItem('studioos-chat-id');}catch(e){}
+    if(typeof cxRestoreComposer==='function')cxRestoreComposer();
+    if(!String(state.draftText||'').trim())state.draftText=kept.chat;
+    if(kept.chatContext.attachmentPending)state.cxPendingFileReminder=true;
+    if(typeof cxStoreComposer==='function')cxStoreComposer();
+    const input=$('chatInput');if(input)input.value=state.draftText;
+    restored=true;
+   }
   }
   if(restored)notify('Welcome back. What you were typing has been kept.');
  }catch(e){}
