@@ -177,17 +177,18 @@
     try { const data = await api('/api/notifications/mine'); setBadge(data.unread || 0); return data; } catch (e) { return null; }
   }
 
+  let renderVersion = 0;
   async function render() {
+    const version = ++renderVersion;
     const data = await refreshCount();
-    const box = await setupBox();
+    if (version !== renderVersion || panel.hidden) return;
     panel.replaceChildren();
     const head = el('div', 'notify-head'); head.appendChild(el('strong', '', 'Notices'));
-    panel.append(head, box);
+    const pushSlot = el('div', 'notify-push-slot');
     const more = el('details', 'notify-more'); more.appendChild(el('summary', '', 'Email, calendar and quiet hours'));
-    for (const extra of await Promise.all([emailBox(), calendarBox(), quietBox()])) if (extra) more.appendChild(extra);
-    panel.appendChild(more);
-    if (!data || !data.items.length) { panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.')); return; }
-    for (const item of data.items) {
+    panel.append(head, pushSlot, more);
+    if (!data || !data.items.length) { panel.appendChild(el('div', 'notify-empty', 'Nothing new. Notices that need you will show here.')); }
+    for (const item of (data && data.items) || []) {
       const row = el('button', 'notify-item' + (item.read ? '' : ' is-unread') + (item.urgency === 'urgent' ? ' is-urgent' : ''));
       row.type = 'button';
       row.appendChild(el('span', 'notify-title', item.title));
@@ -199,21 +200,32 @@
       });
       panel.appendChild(row);
     }
+    const fillWhenReady = (request, destination) => request.then(box => {
+      if (box && version === renderVersion && !panel.hidden) destination.appendChild(box);
+    });
+    // Optional settings can wait on push, email, calendar or quiet-hours services.
+    // Render notices first, then let each settings section arrive independently.
+    fillWhenReady(setupBox(), pushSlot);
+    fillWhenReady(emailBox(), more);
+    fillWhenReady(calendarBox(), more);
+    fillWhenReady(quietBox(), more);
   }
 
   btn.addEventListener('click', () => {
     const open = panel.hidden;
     panel.hidden = !open; btn.setAttribute('aria-expanded', String(open));
     if (open) render();
+    else renderVersion++;
   });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || panel.hidden) return;
     event.preventDefault();
     panel.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
+    renderVersion++;
     btn.focus();
   });
-  document.addEventListener('click', e => { if (!wrap.contains(e.target) && !panel.hidden) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+  document.addEventListener('click', e => { if (!wrap.contains(e.target) && !panel.hidden) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); renderVersion++; } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', () => refreshCount());
 
   // Count unread now and every minute while signed in. A signed-out page just gets a refusal, which is ignored.
