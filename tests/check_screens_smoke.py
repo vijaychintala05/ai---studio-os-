@@ -40,6 +40,148 @@ REPORT_EXPORTS = {
 FORM_FAILURES: set[str] = set()
 
 
+@pytest.mark.parametrize('width', [390, 1280])
+def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
+    project = approved_form(admin, 'post', '/api/projects', {'name': 'Fictional Courtyard'}).json()
+    approved_form(admin, 'post', '/api/tasks', {
+        'title': 'Review courtyard plans', 'project_id': project['id'],
+        'assignee': 'StudioOS Administrator', 'due_date': '2020-01-01',
+    })
+    with browser.new_context(viewport={'width': width, 'height': 900}, service_workers='block',
+                             reduced_motion='reduce') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        expect(page.get_by_role('heading', name='Studio snapshot')).to_be_visible()
+        expect(page.get_by_role('heading', name='Work and updates')).to_be_visible()
+        expect(page.get_by_role('heading', name='Active projects')).to_be_visible()
+        page.get_by_role('button', name='Fictional Courtyard', exact=True).click()
+        expect(page.locator('#mainContent').get_by_role('heading', name='Fictional Courtyard').first).to_be_visible()
+
+        screen.open_view('home')
+        page.get_by_role('button', name='Ask StudioOS', exact=True).click()
+        drawer = page.get_by_role('dialog', name='Ask StudioOS')
+        expect(drawer.get_by_role('textbox', name='Message')).to_be_visible()
+        drawer.get_by_role('button', name='Close panel').click()
+        expect(drawer).to_be_hidden()
+
+        tabs = page.get_by_role('navigation', name='Home screens')
+        tabs.get_by_role('button', name='Today', exact=True).click()
+        agenda = page.get_by_role('group', name='Filter agenda')
+        page.get_by_role('textbox', name='Your evening status').fill('Fictional update to keep')
+        agenda.get_by_role('button', name='Overdue 1').click()
+        expect(page.get_by_role('textbox', name='Your evening status')).to_have_value('Fictional update to keep')
+        task = page.get_by_role('button', name='Review courtyard plans', exact=True)
+        expect(task).to_be_visible()
+        task.click()
+        expect(page.get_by_role('dialog', name=re.compile('Review courtyard plans'))).to_be_visible()
+        page.locator('#senseDrawerClose').click()
+        agenda.get_by_role('button', name='Due today 0').click()
+        expect(task).to_have_count(0)
+
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/time/entries') as entries:
+            tabs.get_by_role('button', name='My time', exact=True).click()
+        assert parse_qs(urlsplit(entries.value.url).query)['user_id'] == [str(admin.get('/api/auth/me').json()['user']['id'])]
+        expect(page.get_by_role('region', name='Time summary')).to_be_visible()
+        expect(page.get_by_role('button', name='Start timer')).to_be_visible()
+        expect(page.get_by_role('tab', name='Add time')).to_be_visible()
+        page.locator('#mainContent').get_by_role('button', name='My claims', exact=True).click()
+        expect(page.get_by_role('heading', name='My claims', exact=True)).to_be_visible()
+
+        tabs.get_by_role('button', name='Overview', exact=True).click()
+        expect(page.get_by_role('heading', name='Studio totals')).to_be_visible()
+        tabs.get_by_role('button', name='Dashboards', exact=True).click()
+        expect(page.get_by_role('heading', name='Ask about your records')).to_be_visible()
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/views/ask') as response:
+            page.get_by_role('button', name='Open issues by owner', exact=True).click()
+        assert response.value.ok
+        expect(page.get_by_role('textbox', name='Your question')).to_have_value('Open issues by owner')
+        expect(page.get_by_role('region', name='Saved dashboards')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+        assert not screen.errors, sorted(screen.errors)
+
+
+@pytest.mark.parametrize('width', [320, 360, 768, 1024, 1280, 1920])
+def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width):
+    with browser.new_context(viewport={'width': width, 'height': 800}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('home')
+        page = screen.page
+        rail = page.get_by_role('complementary', name='Home actions')
+        quick = rail.get_by_role('region', name='Quick studio actions')
+        jump = rail.get_by_role('region', name='Jump to')
+        expect(quick.get_by_role('button', name='New task')).to_be_in_viewport()
+        tabs = page.get_by_role('navigation', name='Home screens')
+        expect(tabs.get_by_role('button', name='Dashboards')).to_be_in_viewport()
+        assert tabs.evaluate('strip => strip.scrollWidth <= strip.clientWidth')
+        if width <= 1050:
+            shortcuts = rail.get_by_role('group', name='Home shortcuts')
+            jump_button = shortcuts.get_by_role('button', name='Jump to')
+            expect(jump_button).to_be_in_viewport()
+            jump_button.click()
+            expect(jump_button).to_have_attribute('aria-pressed', 'true')
+            expect(jump.get_by_role('button', name='Projects', exact=True)).to_be_in_viewport()
+            expect(quick).to_be_hidden()
+            shortcuts.get_by_role('button', name='Quick actions').click()
+            expect(quick.get_by_role('button', name='New task')).to_be_in_viewport()
+        else:
+            expect(jump.get_by_role('button', name='Projects', exact=True)).to_be_in_viewport()
+        assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_home_quick_actions_open_the_existing_forms_and_destinations(admin, browser):
+    books(admin)
+    with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        page = screen.page
+        screen.open_view('home')
+        actions = page.get_by_role('region', name='Quick studio actions')
+        actions.get_by_role('button', name='New task', exact=True).click()
+        expect(page.get_by_role('dialog', name='Create task')).to_be_visible()
+        page.keyboard.press('Escape')
+        for label, destination in (
+            ('Supplier bill', '#bkBillForm'),
+            ('New supplier', '#bkVendorForm'),
+            ('Pay bills due', '#senseDrawer'),
+        ):
+            actions.get_by_role('button', name=label, exact=True).click()
+            expect(page.locator(destination)).to_be_visible()
+            page.locator('#senseDrawerClose').click()
+            expect(page.locator('#senseDrawer')).to_be_hidden()
+        actions.get_by_role('button', name='New project', exact=True).click()
+        expect(page.locator('#entryDialog #f-name')).to_be_visible()
+        page.keyboard.press('Escape')
+        actions.get_by_role('button', name='Review inbox', exact=True).click()
+        expect(page.get_by_role('heading', name='Change requests', exact=True)).to_be_visible()
+        screen.open_view('home')
+        actions.get_by_role('button', name='Open Books', exact=True).click()
+        expect(page.locator('#mainContent').get_by_role('heading', name=re.compile('Books')).first).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_home_site_actions_open_the_forms_and_send_a_photo_to_inbox(browser, site, tmp_path, monkeypatch):
+    _, _, engineer, _, _ = site
+    monkeypatch.setenv('STUDIOOS_INTAKE_DIR', str(tmp_path))
+    monkeypatch.setattr(intake_wiring, 'SCANNER', intake_core.FakeScanner())
+    with browser.new_context(viewport={'width': 390, 'height': 820}, service_workers='block') as context:
+        screen = Screen(context, engineer)
+        screen.open_view('home')
+        page = screen.page
+        actions = page.get_by_role('region', name='Site actions')
+        for label, field in (('Log site report', 'Work done today'), ('Record expense', 'What was it for?')):
+            actions.get_by_role('button', name=label, exact=True).click()
+            expect(page.locator('#entryDialog').get_by_role('textbox', name=field, exact=False)).to_be_visible()
+            page.keyboard.press('Escape')
+        with page.expect_file_chooser() as chooser:
+            actions.get_by_role('button', name='Take photo', exact=True).click()
+        with page.expect_response(lambda response: urlsplit(response.url).path == '/api/intake/upload') as upload:
+            chooser.value.set_files({'name': 'fictional-courtyard-photo.png', 'mimeType': 'image/png', 'buffer': png()})
+        assert upload.value.ok
+        expect(page.get_by_text('Photo added to your inbox.', exact=True)).to_be_visible()
+        assert not screen.errors, sorted(screen.errors)
+
+
 def test_ask_drawer_on_home_shows_sent_message_and_reply(admin, browser):
     with browser.new_context(viewport={'width': 1280, 'height': 900}, service_workers='block') as context:
         screen = Screen(context, admin)

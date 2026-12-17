@@ -31,24 +31,43 @@ function nwTaskNames(ids) {
 
 // ------------------------------------------------------------------ Today
 async function nwLoadToday() {
-  state.nw.today = await nwApi('/api/rhythm/mine');
+  const work = state.nw;
+  const today = await nwApi('/api/rhythm/mine');
+  if (state.nw === work) work.today = today;
 }
 
 function nwTodayView() {
+  const actions = homeLink('mywork', 'Open My work', 'task') + homeLink('mytime', 'Log time', 'overdue');
   if (!state.nw.today) {
-    nwLoadToday().then(render).catch(err => { state.nw.today = {items: [], date: ''}; notify(err.message, true); render(); });
-    return head('Today', 'Your list for the day.') + '<div class="loading">Loading…</div>';
+    const work = state.nw;
+    if (!work.todayRequest && !work.todayFailed) {
+      work.todayRequest = nwLoadToday().catch(() => { work.todayFailed = true; }).finally(() => {
+        work.todayRequest = null;
+        if (state.nw === work && state.view === 'today') render();
+      });
+    }
+    return homeHeading('Today', 'Plan what to work on next.', actions) + (work.todayFailed
+      ? '<div class="notice fail" role="alert">Today’s agenda could not load. <button type="button" class="btn btn-secondary btn-sm" data-today-retry>Try again</button></div>'
+      : '<div class="loading" role="status">Loading your agenda…</div>');
   }
   const t = state.nw.today;
-  const rows = t.items.map(i => {
+  const filters = [['all', 'All', t.items.length], ...Object.entries(NW_REASON).map(([key, [label]]) =>
+    [key, label, t.items.filter(item => item.reason === key).length])];
+  const active = state.nw.todayFilter || 'all';
+  const rows = t.items.filter(i => active === 'all' || active === i.reason).map(i => {
     const [label, tone] = NW_REASON[i.reason] || [i.reason, ''];
-    return `<tr><td>${pill(label, tone)}</td><td>${esc(i.title)}</td><td>${esc(i.project)}</td><td>${esc(i.due ? dayText(i.due) : '—')}</td>` +
-      `<td>${i.blocked_by.length ? `<span class="muted">Waiting on ${esc(nwTaskNames(i.blocked_by))}</span>` : ''}</td></tr>`;
+    const title = i.task_id ? homeOpen(i.title, `data-action="open-task-detail" data-id="${Number(i.task_id)}"`) : esc(i.title);
+    const due = [i.project, i.due ? dayText(i.due) : ''].filter(Boolean).join(' · ');
+    const waiting = i.blocked_by.length ? nwTaskNames(i.blocked_by) : '';
+    return `<li><div>${title}${due ? `<p class="hub-empty">${esc(due)}</p>` : ''}
+      ${waiting ? `<p class="hub-empty">Waiting on ${esc(waiting)}</p>` : ''}</div>${pill(label, tone)}</li>`;
   }).join('');
-  return head('Today', `Overdue first, then due today, then ready to start. ${esc(dayText(t.date))}`) +
-    nwStatusPanel() + `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Your list</div><div class="panel-sub">${t.items.length} task${t.items.length === 1 ? '' : 's'}. Closing a task still needs everything it depends on to be done.</div></div></div>` +
-    (rows ? `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>When</th><th>Task</th><th>Project</th><th>Due</th><th>Blocked</th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : empty('☑', 'Nothing needs you today', 'No overdue or due-today tasks, and nothing newly ready to start.')) + '</section>';
+  return homeHeading('Today', 'Overdue work, tasks due today and what’s ready to start.', actions, t.date) +
+    `<div class="hub-panels"><section class="panel hub-list"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Your agenda</h2></div>
+      <div class="panel-body"><div class="hub-actions hub-agenda-filters" role="group" aria-label="Filter agenda">${filters.map(([key, label, count]) =>
+        `<button type="button" class="btn btn-secondary" data-today-filter="${key}" aria-pressed="${key === active}">${esc(label)} <span>${count}</span></button>`).join('')}</div>
+      ${rows ? `<ul aria-label="Agenda items">${rows}</ul>` : `<p class="hub-empty hub-notice">${active === 'all' ? 'You’re caught up for today.' : 'No items in this group.'}</p>`}
+      </div></section>${nwStatusPanel()}</div>`;
 }
 
 // ------------------------------------------------------------------ Evening status (the 7 pm reply, sorted under the evening headings)
@@ -58,15 +77,18 @@ function nwStatusPanel() {
   const rows = !r ? '' : `<div class="w-table-wrap"><table class="w-table"><thead><tr><th>You said</th><th>Filed under</th><th>What happened</th></tr></thead><tbody>${r.pieces.map(p =>
     `<tr><td>${esc(p.text)}</td><td>${p.needs_review ? pill('Not sure', 'warn') : pill(p.label, 'gray')}</td><td>${esc(p.detail || '')}${p.ticket_id ? ` <span class="muted">(change request #${Number(p.ticket_id)})</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` +
     `<p class="muted">${Number(r.drafts)} draft${r.drafts === 1 ? '' : 's'} opened for approval. Nothing is saved until it is approved.</p>`;
-  return `<section class="panel"><div class="panel-head"><div><div class="panel-title">Evening status</div><div class="panel-sub">Say what happened today in your own words. It is sorted under the evening headings; clear matches become drafts for approval.</div></div></div><div class="panel-body">` +
-    `<form id="nwStatusForm"><textarea class="form-input" name="text" rows="4" maxlength="4000" placeholder="e.g. Slab pour completed at Villa B. Paid Rs 25,000 to the tile vendor. Will visit tomorrow." aria-label="Your evening status" required></textarea>` +
-    `<button class="btn btn-primary" type="submit">Sort my reply</button></form>${rows}</div></section>`;
+  const busy = state.nw.statusBusy;
+  return `<section class="panel hub-status"><div class="panel-head"><div><h2 class="panel-title hub-panel-heading">Evening status</h2><div class="panel-sub">Write an update. StudioOS sorts it and prepares any drafts for approval.</div></div></div><div class="panel-body">` +
+    `<form id="nwStatusForm"><textarea class="form-input" name="text" rows="4" maxlength="4000" placeholder="e.g. Finished checking the tile layout. Site visit tomorrow." aria-label="Your evening status" required${busy ? ' readonly' : ''}>${esc(state.nw.statusText || '')}</textarea>` +
+    `<button class="btn btn-primary" type="submit"${busy ? ' disabled' : ''}>${busy ? 'Sorting…' : 'Sort my reply'}</button></form>${rows}</div></section>`;
 }
 
 // ------------------------------------------------------------------ My time
 async function nwLoadTime() {
-  const [timer, entries, cal, settings] = await Promise.all([nwApi('/api/time/timer'), nwApi('/api/time/entries'), nwApi('/api/time/calendar'), nwApi('/api/time/settings')]);
-  state.nw.time = {timer, entries, cal, settings};
+  const work = state.nw;
+  const userId = Number(state.user.id);
+  const [timer, entries, cal, settings] = await Promise.all([nwApi('/api/time/timer'), nwApi(`/api/time/entries?user_id=${userId}`), nwApi('/api/time/calendar'), nwApi('/api/time/settings')]);
+  if (state.nw === work) work.time = {timer, entries, cal, settings};
 }
 
 function nwTimerPanel(tm) {
@@ -107,10 +129,18 @@ function nwWorkloadPanel() {
 
 const NW_LEAVE_WORDS = {leave: 'Leave', sick: 'Sick', comp_off: 'Comp off', casual: 'Casual', earned: 'Earned', holiday: 'Holiday', other: 'Other'};
 
-function nwTimeView() {
+function nwTimeView(tools = null) {
   if (!state.nw.time) {
-    nwLoadTime().then(render).catch(err => { state.nw.time = {timer: {running: false}, entries: [], cal: {holidays: [], leave: []}, settings: {}}; notify(err.message, true); render(); });
-    return head('My time', 'Timer, entries and leave.') + '<div class="loading">Loading…</div>';
+    const work = state.nw;
+    if (!work.timeRequest && !work.timeFailed) {
+      work.timeRequest = nwLoadTime().catch(() => { work.timeFailed = true; }).finally(() => {
+        work.timeRequest = null;
+        if (state.nw === work && state.view === 'mytime') render();
+      });
+    }
+    return homeHeading('My time', 'Timer, entries and leave.') + (work.timeFailed
+      ? '<div class="notice fail" role="alert">Time and leave could not load. <button type="button" class="btn btn-secondary btn-sm" data-time-retry>Try again</button></div>'
+      : '<div class="loading" role="status">Loading time and leave…</div>');
   }
   const {timer, entries, cal, settings} = state.nw.time;
   const money = entries.some(e => 'cost_paise' in e);
@@ -118,17 +148,29 @@ function nwTimeView() {
   const rows = entries.slice(0, 40).map(e => `<tr><td data-label="Date">${esc(dayText(e.work_date))}</td><td data-label="On">${e.task_id ? esc(nwTaskNames([e.task_id])) : esc(e.activity)}</td><td class="num" data-label="Time">${esc(nwMins(e.minutes))}</td>` +
     `<td data-label="Status">${pill(NW_STATUS[e.status] || e.status, e.status === 'approved' ? 'good' : e.status === 'rejected' ? 'critical' : 'warn')}</td>${money ? `<td class="num" data-label="Cost">${esc(nwRs(e.cost_paise))}</td>` : ''}</tr>`).join('');
   const approved = entries.filter(e => e.status === 'approved').reduce((t, e) => t + e.minutes, 0);
+  const submitted = entries.filter(e => e.status === 'submitted').reduce((t, e) => t + e.minutes, 0);
   // The calendar holds everyone's leave; this list is your own.
   const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}${l.half_day&&PE_HALVES[l.half_day]?' · '+esc(PE_HALVES[l.half_day]):''}</li>`).join('');
   const hol = (cal.holidays || []).map(h => `<li>${esc(dayText(h.date))} · ${esc(h.name)}</li>`).join('');
-  return head('My time', `Approved so far: ${esc(nwMins(approved))}. Limits: ${esc(nwMins(settings.time_daily_limit_minutes))} a day, ${esc(nwMins(settings.time_weekly_limit_minutes))} a week.`) +
-    `<section class="panel"><div class="panel-head"><div><div class="panel-title">Timer</div><div class="panel-sub">One timer at a time.</div></div></div>${settings.can_log_time === false ? '<div class="panel-body"><p class="muted">Your role does not log time, so there is no timer here. Leave and holidays are below.</p></div>' : nwTimerPanel(timer)}</section>` +
+  const controls = tools ? tools() : '';
+  return homeHeading('My time', 'Track your hours, submit entries and check leave.',
+    homeLink('myclaims', 'My claims', 'payment') + homeLink('leave', 'Open Leave', 'visit')) +
+    `<section class="hub-section" aria-label="Time summary"><div class="hub-metrics">
+      ${homeMetric({title: 'Approved time', value: nwMins(approved), glyph: 'done'})}
+      ${homeMetric({title: 'Waiting for approval', value: nwMins(submitted), glyph: 'overdue', tone: submitted ? 'warn' : ''})}
+      ${settings.can_log_time !== false ? homeMetric({title: 'Daily limit', value: nwMins(settings.time_daily_limit_minutes), glyph: 'info',
+        detail: `Weekly limit: ${nwMins(settings.time_weekly_limit_minutes)}`}) : ''}
+    </div></section>
+    <div class="hub-panels"><div class="hub-time-primary">
+    <section class="panel"><div class="panel-head"><div><h2 class="panel-title hub-panel-heading">Timer</h2><div class="panel-sub">One timer at a time.</div></div></div>${settings.can_log_time === false ? '<div class="panel-body"><p class="muted">Your role does not log time.</p></div>' : nwTimerPanel(timer)}</section>
+    ${controls ? '<section aria-label="Manage time and leave">' + controls + '</section>' : ''}</div>
+    <div class="hub-time-primary">` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. ${state.user?.role === 'admin' ? 'You can decide on your own time.' : 'Someone else decides on your own time.'}</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
       : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + shownNote + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Leave and holidays</div></div><div class="panel-body">` +
     (leave ? `<div class="w-sub">Your leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded for you.</p>') +
-    (hol ? `<div class="w-sub">Holidays</div><ul>${hol}</ul>` : '') + '</div></section>' + nwWorkloadPanel();
+    (hol ? `<div class="w-sub">Holidays</div><ul>${hol}</ul>` : '') + '</div></section>' + nwWorkloadPanel() + '</div></div>';
 }
 
 // ------------------------------------------------------------------ Plan and budget (one project)
@@ -291,18 +333,48 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', async e => {
   if (e.target.id !== 'nwTimerForm') return;
   e.preventDefault();
+  const button = e.target.querySelector('button[type="submit"]');
+  if (button.disabled) return;
   const f = new FormData(e.target), tid = Number(f.get('task_id')) || 0, act = String(f.get('activity') || '').trim();
   if (Boolean(tid) === Boolean(act)) {
     notify('Choose one: a task or a general activity.', true);
     return; // leave both inputs visible and unchanged so the person can choose
   }
-  try { await nwApi('/api/time/timer/start', tid ? {task_id: tid} : {activity: act}); state.nw.time = null; } catch (err) { notify(err.message, true); }
-  render();
+  const work = state.nw;
+  button.disabled = true;
+  button.textContent = 'Starting…';
+  try {
+    await nwApi('/api/time/timer/start', tid ? {task_id: tid} : {activity: act});
+    work.time = null;
+    if (state.nw === work && state.view === 'mytime') render();
+  } catch (err) {
+    if (state.nw === work) notify(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Start timer';
+  }
 });
 
 document.addEventListener('click', async e => {
+  if (e.target.closest('[data-time-retry]')) {
+    state.nw.timeFailed = false;
+    render();
+    return;
+  }
+  if (e.target.closest('[data-today-retry]')) {
+    state.nw.todayFailed = false;
+    render();
+    return;
+  }
+  const filter = e.target.closest('[data-today-filter]');
+  if (filter) {
+    state.nw.todayFilter = filter.dataset.todayFilter;
+    render();
+    document.querySelector('[data-today-filter][aria-pressed="true"]')?.focus();
+    return;
+  }
   const nav = e.target.closest('[data-view="today"],[data-view="mytime"],[data-view="planbudget"],[data-view="recycle"],[data-view="savedviews"]');
-  if (nav) { state.nw.views = null; state.nw.ran = null; state.nw.recycle = null; state.nw.today = null; state.nw.time = null; state.nw.plan = null; return; }
+  if (nav) { state.nw.views = null; state.nw.ran = null; state.nw.recycle = null; state.nw.today = null; state.nw.todayFailed = false; state.nw.time = null; state.nw.timeFailed = false; state.nw.plan = null; return; }
   const b = e.target.closest('[data-nw]');
   if (!b) return;
   e.preventDefault();
@@ -416,6 +488,23 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'nwStatusForm') return;
   e.preventDefault();
   const text = String(new FormData(e.target).get('text') || '').trim();
-  try { state.nw.status = await nwApi('/api/rhythm/status/reply', {text}); } catch (err) { state.nw.status = null; notify(err.message, true); }
+  const work = state.nw;
+  if (!text || work.statusBusy) return;
+  work.statusText = text;
+  work.statusBusy = true;
   render();
+  try {
+    const result = await nwApi('/api/rhythm/status/reply', {text});
+    if (state.nw !== work) return;
+    work.status = result;
+    work.statusText = '';
+  } catch (err) {
+    if (state.nw === work) notify(err.message, true);
+  } finally {
+    work.statusBusy = false;
+    if (state.nw === work && state.view === 'today') render();
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.closest('#nwStatusForm') && e.target.name === 'text') state.nw.statusText = e.target.value;
 });

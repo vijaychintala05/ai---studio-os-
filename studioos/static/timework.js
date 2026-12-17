@@ -38,13 +38,13 @@ document.addEventListener('input', event => {
 
 function twMyPanels() {
   if (state.user?.role === 'viewer') return '';
-  const mine = gkGet('tw:mine', async () => (await api('/api/time/entries')).filter(e => e.user_id === state.user.id));
+  const mine = state.nw.time.entries;
   const cal = gkGet('tw:cal', () => api('/api/time/calendar'));
   const tasks = twTasks();
   const draft = twTimeDraft();
   const values = draft.values || {};
   const error = draft.error ? `<p class="notice fail" role="alert">${esc(draft.error)}</p>` : '';
-  const add = gkForm('add', error + twTargetFields(values) + gkInput('Date', 'work_date', 'required', 'date', values.work_date) +
+  const add = gkForm('add', error + twTargetFields(values) + gkInput('Date', 'work_date', 'required', 'date', values.work_date ?? localTodayIso()) +
     gkInput('Hours', 'hours', 'required inputmode="decimal" placeholder="1.5"', 'text', values.hours) +
     gkInput('Note (optional)', 'note', 'maxlength="1000"', 'text', values.note), 'Save time entry', 'data-time-entry');
   let list = gkWait(mine);
@@ -176,7 +176,7 @@ Object.assign(GK_SCREENS._any.submit, twAny.submit);
 
 if (typeof NW_VIEWS !== 'undefined') {
   const twBase = NW_VIEWS.mytime[1];
-  NW_VIEWS.mytime = ['My time', () => twBase() + twMyPanels()];
+  NW_VIEWS.mytime = ['My time', () => twBase(twMyPanels)];
   const twRender = render;
   render = function () {
     twRender();

@@ -295,6 +295,17 @@ function navRefresh() {
   // the tabs of the current section (primary tabs only; grouped sub-views render as a compact switcher below)
   const strip = document.getElementById('sectionTabs');
   if (!strip) return;
+  const main = document.getElementById('mainContent');
+  const hubView = sec?.id === 'home' ? state.view : '';
+  if (main && (main.dataset.hubView || '') !== hubView) {
+    main.dataset.hubView = hubView;
+    if (hubView && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      main.getAnimations().forEach(animation => animation.cancel());
+      main.animate([{opacity: 0.65, transform: 'translateY(4px)'}, {opacity: 1, transform: 'none'}],
+        {duration: 180, easing: 'ease-out'});
+    }
+  }
+  strip.classList.toggle('hub-tabs', sec?.id === 'home');
   const tabs = sec ? navPrimaryTabsFor(sec, role, menu) : [];
   const indexed = Boolean(sec && sec.id === 'settings' && tabs.length > 1 && state.view !== 'assistant');
   if (strip.parentElement) strip.parentElement.classList.toggle('has-settings-index', indexed);   // Settings lists its screens down the side
@@ -306,6 +317,7 @@ function navRefresh() {
   }
   strip.hidden = false;
   strip.setAttribute('aria-label', sec.label + ' screens');
+  const focusedView = sec.id === 'home' && strip.contains(document.activeElement) ? document.activeElement.dataset.view : '';
   const tabButton = t => {
     const current = navTabIsCurrent(t, state.view, state.ntTab, sec);
     return `<button type="button" class="section-tab" data-view="${esc(t.view)}"${t.tab ? ` data-tab="${esc(t.tab)}"` : ''}${current ? ' aria-current="page"' : ''}>${esc(t.label)}${tabCount(t)}</button>`;
@@ -318,6 +330,7 @@ function navRefresh() {
     strip.addEventListener('scroll', () => navUpdateTabFade(strip), {passive: true});
   }
   const activeTab = strip.querySelector('[aria-current="page"]');
+  if (focusedView) [...strip.querySelectorAll('button')].find(tab => tab.dataset.view === focusedView)?.focus({preventScroll: true});
   if (activeTab && typeof activeTab.scrollIntoView === 'function') activeTab.scrollIntoView({inline: 'nearest', block: 'nearest'});
   navUpdateTabFade(strip);
   const subs = navSubTabsFor(sec, state.view, role, menu);
