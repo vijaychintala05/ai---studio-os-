@@ -100,7 +100,7 @@ function homeWidget(w) {
     return `<li><div>${label}${r.detail ? `<p class="hub-empty">${esc(r.detail)}</p>` : ''}${portal}</div>${status ? pill(status, r.tone) : ''}
       ${r.amount_paise !== undefined ? `<strong class="num">${esc(homeRs(r.amount_paise))}</strong>` : ''}</li>`;
   }).join('');
-  return `<section class="panel hub-list"><div class="panel-head"><h3 class="panel-title">${esc(w.title)}</h3></div>
+  return `<section class="panel hub-list${rows ? "" : " hub-quiet"}"><div class="panel-head"><h3 class="panel-title">${esc(w.title)}</h3></div>
     <div class="panel-body">${rows ? `<ul>${rows}</ul>` : `<p class="hub-empty">${esc(w.empty)}</p>`}
     ${w.more ? `<p class="muted">${Number(w.more)} more in the full list</p>` : ''}${open}</div></section>`;
 }
@@ -126,9 +126,9 @@ function senseHomeQuickStrip() {
     actions.push(`<button type="button" class="btn btn-secondary" data-action="project">${icon('projects', 16)} New project</button>`);
   }
   if (roleIn('BOOKS_ROLES', role)) {
-    actions.push(`<button type="button" class="btn btn-accent" data-sense-new="bill">${icon('plus', 16)} Supplier bill</button>`);
+    actions.push(`<button type="button" class="btn btn-secondary" data-sense-new="bill">${icon('bill', 16)} Supplier bill</button>`);
     actions.push(`<button type="button" class="btn btn-secondary" data-sense-new="vendor">${icon('vendor', 16)} New supplier</button>`);
-    actions.push('<button type="button" class="btn btn-secondary btn-sm" data-sense-new="due">Pay bills due</button>');
+    actions.push(`<button type="button" class="btn btn-secondary" data-sense-new="due">${icon('payment', 16)} Pay bills due</button>`);
   }
   if (roleIn('MONEY_READ_ROLES', role)) actions.push(homeLink('tickets', 'Review inbox', 'inbox'));
   if (roleIn('BOOKS_ROLES', role)) {
@@ -175,10 +175,20 @@ function homeView() {
   const metrics = widgets.filter(w => w.kind === 'metric').map(homeWidget).join('') + homeStudioMetrics();
   const claims = d?.owed_to_you_paise ? homeMetric({title: 'Owed to you', value: homeRs(d.owed_to_you_paise),
     glyph: 'payment', open: navCanOpen('myclaims') ? homeOpen('View claims', 'data-view="myclaims"') : ''}) : '';
-  const lists = widgets.filter(w => w.kind === 'list').map(homeWidget).join('');
-  const heading = homeHeading('Home', 'Updates across the projects you can access.',
-    homeLink('today', 'Open Today', 'overdue') +
-    `<button type="button" class="btn btn-primary" data-home="ask">${icon('capture', 18)} Ask StudioOS</button>`, d?.date);
+  const lists = widgets.filter(w => w.kind === 'list');
+  const updates = lists.filter(w => w.rows.length).map(homeWidget).join('');
+  const quiet = lists.filter(w => !w.rows.length);
+  const summary = quiet.length ? `<details class="hub-quiet-summary">
+    <summary>${esc(quiet.map(w => w.empty).join(' '))}</summary>
+    <div class="home-grid">${quiet.map(homeWidget).join('')}</div></details>` : '';
+  const priority = ['snags_urgent', 'approvals', 'tasks_overdue', 'my_tasks', 'money_waiting', 'unmatched_payments']
+    .map(key => widgets.find(w => w.key === key))
+    .find(w => w && navCanOpen(w.screen) && (w.kind === 'metric' ? w.value > 0 : w.rows.length));
+  const count = priority?.kind === 'list' ? priority.rows.length + (priority.more || 0) : priority?.value;
+  const next = priority ? homeLink(priority.screen, HOME_WIDGET_LINKS[priority.key], HOME_WIDGET_ICONS[priority.key] || 'task', 'btn-primary')
+    : homeLink('today', 'Open Today', 'overdue', 'btn-primary');
+  const heading = homeHeading('Home', priority ? `${priority.title} · ${count}` : '',
+    next + `<button type="button" class="btn btn-secondary" data-home="ask">${icon('capture', 18)} Ask StudioOS</button>`, d?.date);
   const status = state.home.failed
     ? '<div class="notice fail" role="alert">Home updates could not be loaded. <button type="button" class="btn btn-secondary btn-sm" data-home="retry">Try again</button></div>'
     : '<div class="loading" role="status">Loading studio updates…</div>';
@@ -187,7 +197,8 @@ function homeView() {
       <section class="hub-section hub-home-snapshot" aria-labelledby="home-snapshot"><h2 id="home-snapshot">Studio snapshot</h2>
         ${metrics || claims ? `<div class="hub-metrics">${metrics}${claims}</div>` : ''}${d ? '' : status}</section>
       <section class="hub-section hub-home-updates" aria-labelledby="home-updates"><h2 id="home-updates">Work and updates</h2>
-        ${homeBrief}${lists ? `<div class="home-grid">${lists}</div>` : d ? '<p class="hub-empty">No updates to show.</p>' : ''}
+        ${homeBrief}${updates ? `<div class="home-grid">${updates}</div>` : ''}${summary}
+        ${d && !lists.length && !homeBrief ? '<p class="hub-empty">No updates to show.</p>' : ''}
       </section>
     </div>`;
 }

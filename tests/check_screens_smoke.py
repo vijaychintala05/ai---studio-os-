@@ -85,7 +85,7 @@ def test_home_hub_opens_project_and_covers_home_tabs(admin, browser, width):
         expect(page.get_by_role('region', name='Time summary')).to_be_visible()
         expect(page.get_by_role('button', name='Start timer')).to_be_visible()
         expect(page.get_by_role('tab', name='Add time')).to_be_visible()
-        page.locator('#mainContent').get_by_role('button', name='My claims', exact=True).click()
+        page.get_by_role('tablist', name='Related screens').get_by_role('tab', name='My claims', exact=True).click()
         expect(page.get_by_role('heading', name='My claims', exact=True)).to_be_visible()
 
         tabs.get_by_role('button', name='Overview', exact=True).click()
@@ -114,6 +114,20 @@ def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width)
         tabs = page.get_by_role('navigation', name='Home screens')
         expect(tabs.get_by_role('button', name='Dashboards')).to_be_in_viewport()
         assert tabs.evaluate('strip => strip.scrollWidth <= strip.clientWidth')
+        expect(page.locator('.hub-metric').first).to_be_in_viewport()
+        assert rail.locator('button:visible').evaluate_all(
+            '(buttons) => buttons.every(b => b.offsetHeight >= 44 && b.scrollWidth <= b.clientWidth)')
+        primary = page.locator('.hub-heading .btn-primary')
+        expect(primary).to_have_text('Open Today')
+        assert 44 <= primary.evaluate('button => button.offsetHeight') <= 64
+        card = page.locator('.hub-metric').filter(has_text='Active projects')
+        expect(card).to_be_visible()
+        assert card.evaluate('''el => {
+            el.scrollIntoView({block: "center"});
+            const box = el.getBoundingClientRect();
+            return document.elementFromPoint(box.left + 14, box.top + 14)?.closest("button")?.dataset.view === "projects";
+        }''')
+        page.locator('.hub-heading').scroll_into_view_if_needed()
         if width <= 1050:
             shortcuts = rail.get_by_role('group', name='Home shortcuts')
             jump_button = shortcuts.get_by_role('button', name='Jump to')
@@ -127,6 +141,23 @@ def test_home_shortcuts_are_reachable_across_screen_sizes(admin, browser, width)
         else:
             expect(jump.get_by_role('button', name='Projects', exact=True)).to_be_in_viewport()
         assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+        assert not screen.errors, sorted(screen.errors)
+
+
+def test_home_prioritizes_pending_approvals(admin, browser):
+    assert write(admin, 'post', '/api/projects', {'name': 'Fictional Pavilion'}).is_success
+    with browser.new_context(viewport={'width': 360, 'height': 800}, service_workers='block') as context:
+        screen = Screen(context, admin)
+        screen.open_view('home')
+        page = screen.page
+        primary = page.locator('.hub-heading .btn-primary')
+        expect(primary).to_have_text('Review approvals')
+        expect(primary).to_be_in_viewport()
+        expect(page.locator('.hub-heading')).to_contain_text('Approvals waiting')
+        page.locator('.hub-quiet-summary summary').click()
+        expect(page.locator('.hub-quiet').first).to_be_visible()
+        primary.click()
+        page.wait_for_function("state.view === 'tickets'")
         assert not screen.errors, sorted(screen.errors)
 
 

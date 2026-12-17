@@ -162,13 +162,12 @@ function viewsView() {
       });
   }
   const suggestions = ['Open issues by owner', 'Total hours this week by person', 'List delayed milestones'];
-  return homeHeading('Ask and dashboards', 'Check saved reports or ask a new question about your records.',
-    homeLink('mytime', 'My time', 'overdue')) +
+  return homeHeading('Dashboards', '') +
     `<section class="panel v-pad hub-report" aria-labelledby="hub-report-title"><h2 id="hub-report-title">Ask about your records</h2>
       <form id="vAsk" class="v-ask"><input class="form-input" id="vQ" name="q" maxlength="300" required
         placeholder="e.g. Open issues by owner" value="${esc(view.q)}" aria-label="Your question"${view.busy ? ' readonly' : ''}>
         <button class="btn btn-primary" type="submit"${view.busy ? ' disabled' : ''}>${view.busy ? 'Searching…' : 'Ask'}</button></form>
-      <div class="hub-actions hub-notice" aria-label="Example report questions">${suggestions.map(q =>
+      <p class="hub-notice hub-hint">Choose a question to run it now</p><div class="hub-actions" aria-label="Example report questions">${suggestions.map(q =>
         `<button type="button" class="btn btn-secondary btn-sm" data-v="sample" data-question="${esc(q)}"${view.busy ? ' disabled' : ''}>${esc(q)}</button>`).join('')}</div>
       ${view.askError ? `<p class="notice fail hub-notice" role="alert">${esc(view.askError)}</p>` : ''}</section>
     ${vAnswerPanel()}<section class="hub-reports-section" aria-label="Saved dashboards">${vHomePanel()}</section>`;
@@ -192,7 +191,7 @@ render = function () {
     document.body.classList.remove('chat-mode');
     updateIdentity();
     $('mainContent').innerHTML = viewsView();
-    $('breadcrumb').textContent = 'Ask and dashboards';
+    $('breadcrumb').textContent = 'Dashboards';
     document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
     return;
   }

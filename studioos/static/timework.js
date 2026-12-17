@@ -38,7 +38,8 @@ document.addEventListener('input', event => {
 
 function twMyPanels() {
   if (state.user?.role === 'viewer') return '';
-  const mine = state.nw.time.entries;
+  const mine = state.nw?.time?.entries ?? gkGet('tw:mine', async () =>
+    (await api('/api/time/entries')).filter(e => e.user_id === state.user.id));
   const cal = gkGet('tw:cal', () => api('/api/time/calendar'));
   const tasks = twTasks();
   const draft = twTimeDraft();
@@ -132,7 +133,7 @@ const twAny = {   // handlers for the panels added to My time (not a screen of i
     estimate: async form => { const v = gkValues(form); await twPropose('task_estimate', {task_id: Number(v.task_id), minutes: twMinutes(v.hours, 1666)}); },
     editTime: async form => {
       const id = Number(form.dataset.id);
-      const mine = state.gk.data['tw:mine']?.value;
+      const mine = state.nw?.time?.entries ?? state.gk.data['tw:mine']?.value;
       const e = (Array.isArray(mine) ? mine : []).find(x => x.id === id) || {};
       const v = gkValues(form);
       const data = {entry_id: id};

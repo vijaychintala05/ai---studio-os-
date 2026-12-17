@@ -145,8 +145,7 @@ gkScreen('findetail', {
 
 function claimsView() {
   const title = 'My claims';
-  const heading = homeHeading(title, 'Track your out-of-pocket expenses from submission through payout.',
-    homeLink('mytime', 'My time', 'overdue'));
+  const heading = homeHeading(title, '');
   const c = gkGet('claims:mine', () => api('/api/reimbursements/mine'));
   if (!c || !c.claims) return heading + (c?.gkError
     ? '<p class="notice fail" role="alert">Your claims are unavailable. ' + gkButton('retry-claims', 'Try again') + '</p>' : gkWait(c));

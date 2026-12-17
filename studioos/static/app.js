@@ -164,7 +164,7 @@ function overview() {
   const figures = homeStudioMetrics(true);
   const portfolio = hasFinance() ? projectRows(5) : `<div class="panel-body">${(state.projects || []).slice(0, 5).map(project =>
     `<div>${homeOpen(project.name, `data-home-project="${Number(project.id)}"`)}</div>`).join('') || '<p class="hub-empty">No projects to show.</p>'}</div>`;
-  return safetyBanner() + homeHeading('Overview', 'Totals and recent changes across the projects you can see.', actions) +
+  return safetyBanner() + homeHeading('Overview', '', actions) +
     `<section class="hub-section" aria-labelledby="overview-totals"><h2 id="overview-totals">Studio totals</h2>
       ${figures ? `<div class="hub-metrics">${figures}</div>` : '<p class="hub-empty">Studio totals are currently unavailable.</p>'}</section>
     <div class="hub-panels">

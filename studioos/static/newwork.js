@@ -62,7 +62,7 @@ function nwTodayView() {
     return `<li><div>${title}${due ? `<p class="hub-empty">${esc(due)}</p>` : ''}
       ${waiting ? `<p class="hub-empty">Waiting on ${esc(waiting)}</p>` : ''}</div>${pill(label, tone)}</li>`;
   }).join('');
-  return homeHeading('Today', 'Overdue work, tasks due today and what’s ready to start.', actions, t.date) +
+  return homeHeading('Today', t.items.length ? `${t.items.length} ${t.items.length === 1 ? 'item' : 'items'} on your agenda` : '', actions, t.date) +
     `<div class="hub-panels"><section class="panel hub-list"><div class="panel-head"><h2 class="panel-title hub-panel-heading">Your agenda</h2></div>
       <div class="panel-body"><div class="hub-actions hub-agenda-filters" role="group" aria-label="Filter agenda">${filters.map(([key, label, count]) =>
         `<button type="button" class="btn btn-secondary" data-today-filter="${key}" aria-pressed="${key === active}">${esc(label)} <span>${count}</span></button>`).join('')}</div>
@@ -104,8 +104,8 @@ function nwTimerPanel(tm) {
     ? `<select class="form-input" name="task_id" aria-label="Task"><option value="">Choose a task (optional)</option>${openTasks.map(t => `<option value="${Number(t.id)}">#${Number(t.id)} · ${esc(t.title)}${t.project ? ' (' + esc(t.project) + ')' : ''}</option>`).join('')}</select>`
     : `<input class="form-input" name="task_id" inputmode="numeric" placeholder="Task number" aria-label="Task number">`;
   return `<form class="panel-body" id="nwTimerForm"><div class="v-ask">${taskControl}` +
-    `<input class="form-input" name="activity" maxlength="80" placeholder="or a general activity, e.g. site visit" aria-label="General activity">` +
-    `<button class="btn btn-primary" type="submit">Start timer</button></div><p class="muted">Pick one: a task, or a named activity.</p></form>`;
+    `<input class="form-input" name="activity" maxlength="80" placeholder="Activity, e.g. site visit" aria-label="General activity">` +
+    `<button class="btn btn-primary" type="submit">Start timer</button></div><p class="muted">Choose a task or enter an activity.</p></form>`;
 }
 
 // People to pick from: active staff, and anyone already assigned a task.
@@ -153,8 +153,8 @@ function nwTimeView(tools = null) {
   const leave = (cal.leave || []).filter(l => Number(l.user_id) === Number(state.user?.id)).map(l => `<li>${esc(dayText(l.start_date))} to ${esc(dayText(l.end_date))}${l.kind ? ' · ' + esc(NW_LEAVE_WORDS[l.kind] || String(l.kind).replaceAll('_', ' ')) : ''}${l.half_day&&PE_HALVES[l.half_day]?' · '+esc(PE_HALVES[l.half_day]):''}</li>`).join('');
   const hol = (cal.holidays || []).map(h => `<li>${esc(dayText(h.date))} · ${esc(h.name)}</li>`).join('');
   const controls = tools ? tools() : '';
-  return homeHeading('My time', 'Track your hours, submit entries and check leave.',
-    homeLink('myclaims', 'My claims', 'payment') + homeLink('leave', 'Open Leave', 'visit')) +
+  return homeHeading('My time', '',
+    homeLink('leave', 'Open Leave', 'visit')) +
     `<section class="hub-section" aria-label="Time summary"><div class="hub-metrics">
       ${homeMetric({title: 'Approved time', value: nwMins(approved), glyph: 'done'})}
       ${homeMetric({title: 'Waiting for approval', value: nwMins(submitted), glyph: 'overdue', tone: submitted ? 'warn' : ''})}
@@ -162,12 +162,12 @@ function nwTimeView(tools = null) {
         detail: `Weekly limit: ${nwMins(settings.time_weekly_limit_minutes)}`}) : ''}
     </div></section>
     <div class="hub-panels"><div class="hub-time-primary">
-    <section class="panel"><div class="panel-head"><div><h2 class="panel-title hub-panel-heading">Timer</h2><div class="panel-sub">One timer at a time.</div></div></div>${settings.can_log_time === false ? '<div class="panel-body"><p class="muted">Your role does not log time.</p></div>' : nwTimerPanel(timer)}</section>
+    <section class="panel"><div class="panel-head"><div><h2 class="panel-title hub-panel-heading">Timer</h2><div class="panel-sub">Track work as you go.</div></div></div>${settings.can_log_time === false ? '<div class="panel-body"><p class="muted">Your role does not log time.</p></div>' : nwTimerPanel(timer)}</section>
     ${controls ? '<section aria-label="Manage time and leave">' + controls + '</section>' : ''}</div>
     <div class="hub-time-primary">` +
     `<section class="panel section-gap"><div class="panel-head"><div><div class="panel-title">Time entries</div><div class="panel-sub">Newest first. ${state.user?.role === 'admin' ? 'You can decide on your own time.' : 'Someone else decides on your own time.'}</div></div></div>` +
     (rows ? `<div class="w-table-wrap"><table class="w-table w-table-stack"><thead><tr><th>Date</th><th>On</th><th>Time</th><th>Status</th>${money ? '<th>Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`
-      : empty('◷', 'No time recorded yet', 'Start the timer, or ask in the chat to log time.')) + shownNote + '</section>' +
+      : empty('◷', 'No time recorded yet', settings.can_log_time === false ? '' : 'Choose Start timer for work in progress or Add time for past work.')) + shownNote + '</section>' +
     `<section class="panel section-gap"><div class="panel-head"><div class="panel-title">Leave and holidays</div></div><div class="panel-body">` +
     (leave ? `<div class="w-sub">Your leave</div><ul>${leave}</ul>` : '<p class="muted">No leave recorded for you.</p>') +
     (hol ? `<div class="w-sub">Holidays</div><ul>${hol}</ul>` : '') + '</div></section>' + nwWorkloadPanel() + '</div></div>';
